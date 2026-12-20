@@ -6,7 +6,6 @@ use super::migrate;
 use super::roles;
 use super::{
     ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, boundary_file, include,
-    pattern,
 };
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
@@ -182,7 +181,7 @@ pub(super) fn project_layer(
     let Some(mut tree) = read_toml(root, file, found) else {
         return Ok(None);
     };
-    if let Some(diag) = migrate::check_min_version(&tree, running_version) {
+    if let Some(diag) = super::versions::check(&tree, running_version) {
         return Err(diag.into());
     }
     migrate::normalize_layer(&mut tree, &LayerKind::Project, found);
@@ -267,13 +266,19 @@ fn main_and_includes(
     (layers, own)
 }
 
-/// The lines of `.fastgate/.fastignore` as the project's ignore list, each glob with the place of its
+/// The lines of `.fastignore` as the project's ignore list, each glob with the place of its
 /// line. A line that cannot be kept is refused, because leaving it out would count its files.
 fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
     found
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
+    if found.given(file).is_none()
+        && let Err(e) = fastgate_base::fs::inspect::regular(root, Path::new(super::FASTIGNORE))
+    {
+        found.faults.push(unreadable(file, &e));
+        return None;
+    }
     let text = found.read_file(file)?;
     let shown = shown(root, file);
     let mut items = Vec::new();
@@ -283,19 +288,10 @@ fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
             line: number,
             column: 1,
         };
-        match pattern::globs(line) {
-            Ok(globs) => {
-                for glob in globs.into_iter().flatten() {
-                    let mut node = Node::new(Value::String(glob), source.clone());
-                    node.local_index = Some(items.len());
-                    items.push(node);
-                }
-            }
-            Err(why) => {
-                let why = format!("`{line}`: {why}");
-                let diag = Diagnostic::error(&codes::config::IGNORE_LINE, why);
-                found.faults.push(source.place(diag, ""));
-            }
+        if !line.starts_with('#') && !line.trim().is_empty() {
+            let mut node = Node::new(Value::String(line.to_owned()), source);
+            node.local_index = Some(items.len());
+            items.push(node);
         }
     }
     let top = Source::File {

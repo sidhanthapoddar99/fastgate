@@ -2,7 +2,8 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Part, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, TargetCost, TargetDay, TargetPhases,
+    Writes,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -12,8 +13,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-/// How many of the newest commands the document lists.
-const RUNS: usize = 100;
+/// How many of the newest commands the document lists when no setting says: the default of
+/// `[retention] listed-runs`.
+pub(crate) const RUNS: usize = 1_000;
 /// How many causes the document lists, the ones met last first.
 pub const CAUSES: usize = 100;
 
@@ -29,12 +31,29 @@ pub(crate) struct Read {
     pub today: Option<kept::Today>,
 }
 
-/// Reads the kept commands.
-pub(crate) fn read(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<Read> {
+/// The newest commands of every project: as many as `runs` says, or [`RUNS`] until the setting
+/// is read.
+pub(crate) fn every_project(runs: crate::gather::Runs) -> Listed {
+    let limit = match runs {
+        crate::gather::Runs::Setting => RUNS as u64,
+        crate::gather::Runs::Exactly(n) => n,
+    };
+    Listed {
+        project: None,
+        limit,
+    }
+}
+
+/// Reads the kept commands, with the newest of those `listed` names.
+pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_diag::Result<Read> {
+    let listing = kept::Listing {
+        project: listed.project.as_deref(),
+        limit: usize::try_from(listed.limit).unwrap_or(usize::MAX),
+    };
     let read = kept::read(
         reader,
         i64::try_from(now_ms).unwrap_or(i64::MAX),
-        (RUNS, CAUSES),
+        (listing, CAUSES),
     )?;
     let Some(read) = read else {
         return Ok(Read {
@@ -49,6 +68,7 @@ pub(crate) fn read(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<Read> 
     Ok(Read {
         commands: Some(Commands {
             runs,
+            listed: listed.clone(),
             kept: read.kept,
             ahead: read.ahead,
             oldest_ms: read.oldest_ms,

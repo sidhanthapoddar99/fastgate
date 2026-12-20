@@ -60,6 +60,9 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
 /// The newest run of the project, whatever the range is.
 fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     let Some(run) = sums.c.runs.iter().find(|r| cx.shows(&r.project)) else {
+        if !cx.runs_listed_here() {
+            return (Line::raw("…"), Line::raw(fitting(&["still reading"], room)));
+        }
         let words = fitting(&["no run is kept yet", "none kept"], room);
         return (Line::raw("none"), Line::raw(words));
     };

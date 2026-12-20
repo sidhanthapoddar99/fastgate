@@ -274,6 +274,89 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
     Ok(())
 }
 
+/// The most a log read keeps of each stream, and the longest it may run.
+const LOG_BYTES: u64 = 16 << 20;
+const LOG_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What the container `id` wrote from `from` to `until`, by Docker's own stamps: the server's log
+/// over that time alone. `None` when Docker cannot give it, as with a log driver that keeps
+/// nothing, or when it gives more than [`LOG_BYTES`] or takes longer than [`LOG_TIME`].
+pub(crate) fn logs(
+    id: &str,
+    from: std::time::SystemTime,
+    until: std::time::SystemTime,
+) -> Option<String> {
+    let stamp = |t: std::time::SystemTime| {
+        let t = t.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(format!("{}.{:09}", t.as_secs(), t.subsec_nanos()))
+    };
+    let (since, until) = (stamp(from)?, stamp(until)?);
+    let mut command = Command::new("docker");
+    command.args(["logs", "--since", &since, "--until", &until, id]);
+    let (stdout, stderr) = bounded(command, LOG_BYTES, LOG_TIME)?;
+    let mut text = String::from_utf8_lossy(&stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&stdout));
+    Some(text)
+}
+
+/// The output of `command`, each stream up to `bytes`, once it exited with success within `time`.
+/// `None` when it failed, wrote more or ran longer; it is stopped then.
+fn bounded(
+    mut command: Command,
+    bytes: u64,
+    time: std::time::Duration,
+) -> Option<(Vec<u8>, Vec<u8>)> {
+    use std::io::Read;
+    let deadline = std::time::Instant::now() + time;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = fastgate_base::launch::spawn(&mut command).ok()?;
+    let (sent, read) = std::sync::mpsc::channel();
+    let streams: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take()?),
+        Box::new(child.stderr.take()?),
+    ];
+    for (index, stream) in streams.into_iter().enumerate() {
+        let sent = sent.clone();
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            let whole = stream
+                .take(bytes + 1)
+                .read_to_end(&mut kept)
+                .is_ok_and(|n| n as u64 <= bytes);
+            let _ = sent.send((index, whole.then_some(kept)));
+        });
+    }
+    drop(sent);
+    let mut kept = [None, None];
+    let stop = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match read.recv_timeout(left) {
+            Ok((index, Some(stream))) => kept[index] = Some(stream),
+            _ => {
+                stop(&mut child);
+                return None;
+            }
+        }
+    }
+    match fastgate_base::launch::wait_until(&mut child, deadline) {
+        Ok(Some(status)) if status.success() => {
+            let [stdout, stderr] = kept;
+            Some((stdout?, stderr?))
+        }
+        _ => {
+            stop(&mut child);
+            None
+        }
+    }
+}
+
 /// Whether the Docker daemon answers.
 pub(crate) fn available() -> fastgate_diag::Result<()> {
     let out = docker(&["version", "--format", "{{.Server.Version}}"])?;
@@ -287,6 +370,27 @@ pub(crate) fn available() -> fastgate_diag::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_read_is_bounded_in_bytes_and_time() {
+        let sh = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let second = std::time::Duration::from_secs(1);
+        let (out, err) = bounded(sh("echo out; echo err >&2"), 100, 10 * second).unwrap();
+        assert_eq!((&out[..], &err[..]), (&b"out\n"[..], &b"err\n"[..]));
+        assert!(bounded(sh("head -c 2000 /dev/zero"), 1000, 10 * second).is_none());
+        assert!(bounded(sh("head -c 2000 /dev/zero >&2"), 1000, 10 * second).is_none());
+        assert!(bounded(sh("exit 3"), 100, 10 * second).is_none());
+        let started = std::time::Instant::now();
+        assert!(bounded(sh("exec sleep 30"), 100, second / 5).is_none());
+        assert!(
+            started.elapsed() < 5 * second,
+            "a stalled read is stopped at its time"
+        );
+    }
 
     #[test]
     fn no_docker_argument_holds_the_password() {

@@ -112,7 +112,8 @@ fn our_own_boundaries_follow_the_crates_they_hold() {
     let all = crates(&root);
     let mut home: BTreeMap<String, String> = BTreeMap::new();
     for (target, keys) in &config.project.target {
-        let RunKind::Rust(run) = &config.config.runs[target].kind else {
+        // A lint or typecheck unit is no run, and only a Rust run tests crates.
+        let Some(RunKind::Rust(run)) = config.config.runs.get(target).map(|run| &run.kind) else {
             continue;
         };
         let boundary = &keys.value.boundary.as_ref().expect("a boundary").value;

@@ -8,6 +8,7 @@ mod probe;
 mod worker;
 
 pub(super) use gate::{SharedClippy, borrowed_rung};
+pub(super) use probe::drift;
 
 use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -43,11 +44,19 @@ impl Kind {
         }
     }
 
-    fn rungs(self) -> &'static [Rung] {
+    /// The unit rung whose proof this command asks for: a format unit never proves lint.
+    fn unit_rung(self) -> Rung {
+        match self {
+            Self::Lint => Rung::Lint,
+            Self::Typecheck => Rung::Typecheck,
+        }
+    }
+
+    pub(in crate::commands) fn rungs(self) -> &'static [Rung] {
         self.gate_rung().units()
     }
 
-    fn gate_rung(self) -> GateRung {
+    pub(in crate::commands) fn gate_rung(self) -> GateRung {
         match self {
             Self::Lint => GateRung::Lint,
             Self::Typecheck => GateRung::Typecheck,
@@ -128,7 +137,6 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
 fn verify_receipt(
     receipt: &mut fastgate_lint::inputs::receipt::FileReceipt,
     loaded: &Loaded,
-    pick: &pick::Pick,
 ) -> Result<(), Failure> {
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     receipt.verify().map_err(|why| {
@@ -138,61 +146,38 @@ fn verify_receipt(
     })?;
     receipt
         .verify_window()
-        .map_err(|why| scan_failed(&why, loaded, pick))?;
+        .map_err(|why| scan_failed(&why, loaded))?;
     Ok(())
 }
 
 /// A scan window that could not start, or could not be read, gives no pass, because it cannot
-/// tell an edit during the check from no edit. The scan reads every file below the checkout,
-/// Git-ignored ones too, but the names `[cache] exclude` lists where Git tracks nothing, so a path
-/// it cannot read must become readable or be left out.
-fn scan_failed(why: &std::io::Error, loaded: &Loaded, pick: &pick::Pick) -> Failure {
+/// tell an edit during the check from no edit.
+fn scan_failed(why: &std::io::Error, loaded: &Loaded) -> Failure {
     let unsure = "could not confirm that no file changed during the check: scan refused";
+    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    let hint = || {
+        let path = fastgate_lint::inputs::receipt::failed_at(why)?;
+        let root = fastgate_base::path::canonical(&loaded.root).ok()?;
+        let relative = path.strip_prefix(root).ok()?;
+        redactor.visible_ignored(relative)?;
+        loaded.project.fastignore.hint(relative)
+    };
     let text = match why.kind() {
         std::io::ErrorKind::InvalidData => format!("scan refused: {why}"),
-        std::io::ErrorKind::PermissionDenied => match exclusion(why, loaded, pick) {
-            Some(name) => format!(
+        std::io::ErrorKind::PermissionDenied => {
+            let mut text = format!(
                 "{unsure}: permission denied at {why}. Give the user that runs fastgate read \
-                 access to it, or, if no check reads it, leave it out of the scan with \
-                 `exclude = [{name}]` under `[cache]` in fastgate.toml. The scan reads every \
-                 file below the checkout, even one Git ignores, but leaves out each name that \
-                 list holds where Git tracks nothing"
-            ),
-            None => format!(
-                "{unsure}: permission denied at {why}. Give the user that runs fastgate read \
-                 access to it, or move it out of the folders the check reads; the scan reads \
-                 every file there, even one Git ignores"
-            ),
-        },
+                 access to it."
+            );
+            if let Some(hint) = hint() {
+                text.push(' ');
+                text.push_str(&hint);
+            }
+            text
+        }
         _ => format!("{unsure}: {why}"),
     };
-    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     probe::drift(redactor.apply(&text))
-}
-
-/// The name, written as TOML writes it, that `[cache] exclude` takes to leave out the path `why`
-/// names. None when that path is not below the checkout, Git tracks it or something below it, the
-/// key refuses its name, or the list holds it already.
-fn exclusion(why: &std::io::Error, loaded: &Loaded, pick: &pick::Pick) -> Option<String> {
-    let path = fastgate_lint::inputs::receipt::failed_at(why)?;
-    let root = fastgate_base::path::canonical(&loaded.root).ok()?;
-    let parts = path.strip_prefix(root).ok()?.components();
-    let parts: Option<Vec<_>> = parts.map(|part| part.as_os_str().to_str()).collect();
-    let below = parts?.join("/");
-    let name = path.file_name()?.to_str()?;
-    let tracked = |file: &String| {
-        file.strip_prefix(&below)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
-    let listed = loaded
-        .project
-        .cache
-        .exclude
-        .iter()
-        .any(|listed| listed.value == name);
-    let usable = fastgate_workspace::config::CacheSection::takes_exclusion(name);
-    (!below.is_empty() && usable && !listed && !pick.tracked.iter().any(tracked))
-        .then(|| toml::Value::String(name.to_owned()).to_string())
 }
 
 fn load_pick(
@@ -202,14 +187,17 @@ fn load_pick(
     base: &mut Option<String>,
     notices: Option<&mut Vec<Diagnostic>>,
 ) -> Result<(Loaded, Repo, pick::Pick), Failure> {
-    let loaded = super::run::session_environment::load(m)?;
+    let mut loaded = super::run::session_environment::load(m)?;
     let repo = Repo::open(&loaded.root)?;
     let (changed, inventory) =
         repo.changed_inventory(reference, |path| loaded.compiled.ignores_untracked(path))?;
     *base = Some(changed.base.clone());
     let target = m.get_one::<String>("target").map(String::as_str);
     let pick = pick::pick(kind, &loaded, &repo, &changed, &inventory, target)?;
-    let pick = pick.require_native(kind)?;
+    let mut pick = pick.require_native(kind)?;
+    let chosen = crate::selection::checkers(&mut loaded, &pick.names())?;
+    pick.warnings.extend(chosen.notes);
+    pick.checkers = chosen.checkers;
     if let Some(notices) = notices {
         let names: Vec<_> = pick.units.iter().map(|unit| unit.name.clone()).collect();
         notices.extend(crate::selection::boundaries::warnings(
@@ -243,26 +231,29 @@ fn outcome(
     pick: &pick::Pick,
     results: &[UnitResult],
     skipped: &[String],
-) -> Outcome {
+    credit: &[&UnitResult],
+) -> Judged {
     let kind = pick.kind;
-    let uncovered = coverage::uncovered(loaded, pick, results);
-    let no_work = results.is_empty() && uncovered.is_none();
+    let coverage::Decision {
+        uncovered,
+        credited,
+        waived,
+    } = coverage::decide(loaded, pick, results, credit);
+    let no_work = results.is_empty() && credited.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
     let exit = match summary.exit() {
         None => Exit::Passed,
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
-    let text = if json {
-        String::new()
-    } else if no_work {
-        format!("no changed file required {} checks\n", kind.label())
-    } else if results.is_empty() {
-        String::new()
-    } else {
-        match results_text(kind, results) {
-            Ok(text) => text,
-            Err(why) => return comparison(kind, reference, Some(&pick.base), "").diagnostic(*why),
+    let text = match human_text(json, kind, no_work, results, (&credited, &waived)) {
+        Ok(text) => text,
+        Err(why) => {
+            let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
+            return Judged {
+                outcome,
+                credited: false,
+            };
         }
     };
     let report = comparison(kind, reference, Some(&pick.base), &text)
@@ -283,6 +274,21 @@ fn outcome(
         .field("skipped_units", skipped)
         .diagnostics(pick.warnings.iter().cloned())
         .diagnostics(report::problems(results));
+    let report = if pick.checkers.is_empty() {
+        report
+    } else {
+        report.field("checkers", &pick.checkers)
+    };
+    let report = if credited.is_empty() {
+        report
+    } else {
+        report.field("lint_credit", &credited)
+    };
+    let report = if waived.is_empty() {
+        report
+    } else {
+        report.field("waived", &waived)
+    };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(
             &code::FINDINGS,
@@ -291,21 +297,58 @@ fn outcome(
     } else {
         report
     };
-    report.diagnostics(uncovered).exit(exit)
+    Judged {
+        outcome: report.diagnostics(uncovered).exit(exit),
+        credited: !credited.is_empty(),
+    }
+}
+
+/// The report's text: nothing for JSON, the units' results, and what the rung took from another.
+fn human_text(
+    json: bool,
+    kind: Kind,
+    no_work: bool,
+    results: &[UnitResult],
+    (credited, waived): (
+        &std::collections::BTreeMap<String, Vec<String>>,
+        &[coverage::Waived],
+    ),
+) -> fastgate_diag::Result<String> {
+    if json {
+        return Ok(String::new());
+    }
+    let mut text = if no_work {
+        format!("no changed file required {} checks\n", kind.label())
+    } else if results.is_empty() {
+        String::new()
+    } else {
+        results_text(kind, results)?
+    };
+    text.push_str(&coverage::credit_text(kind.name(), credited));
+    text.push_str(&coverage::waived_text(kind.name(), waived));
+    Ok(text)
+}
+
+/// A native rung's report, and whether a pass carried from another rung proved part of it, which
+/// the gate must confirm again before it keeps the rung.
+struct Judged {
+    outcome: Outcome,
+    credited: bool,
 }
 
 use worker::report::text as results_text;
 
-fn report_budget() -> fastgate_lint::ReportBudget {
-    fastgate_lint::ReportBudget::new(8 << 20, 20_000)
-}
+/// What each native unit's report may hold. Every unit gets its own allowance under these.
+const REPORT_LIMITS: fastgate_lint::ReportLimits = fastgate_lint::ReportLimits {
+    bytes: 8 << 20,
+    findings: 20_000,
+};
 
 fn check_context<'a>(
     loaded: &'a fastgate_workspace::config::Loaded,
     pick: &'a pick::Pick,
     observed: &'a probe::Observation,
     threads: usize,
-    report_budget: &'a fastgate_lint::ReportBudget,
     control: fastgate_lint::Control<'a>,
 ) -> fastgate_lint::Ctx<'a> {
     fastgate_lint::Ctx {
@@ -314,7 +357,7 @@ fn check_context<'a>(
         threads,
         limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
         control: fastgate_lint::Control {
-            report_budget: Some(report_budget),
+            report_limits: Some(REPORT_LIMITS),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
             ..control

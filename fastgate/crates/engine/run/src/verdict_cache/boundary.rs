@@ -39,6 +39,14 @@ impl Contracts {
                 let path = layer.file.as_ref()?.strip_prefix(&loaded.root).ok()?;
                 fastgate_base::path::slashes(path)
             })
+            .chain(
+                loaded
+                    .project
+                    .fastignore
+                    .files()
+                    .filter(|f| *f != ".fastignore")
+                    .map(str::to_owned),
+            )
             .collect::<Vec<_>>();
         let ids = repo.committed_blobs(&names).map_err(Unkeyable)?;
         let mut verified = BTreeSet::new();
@@ -57,6 +65,44 @@ impl Contracts {
         Ok(verified)
     }
 
+    pub(super) fn rules(
+        &self,
+        loaded: &Loaded,
+        repo: &Repo,
+    ) -> Result<Option<(String, String)>, Unkeyable> {
+        if let Some(path) = &loaded.missing_rule {
+            return Err(Unkeyable(format!(
+                "commit the removal of `{path}` before reusing a pass"
+            )));
+        }
+        if loaded.project.fastignore.is_empty() {
+            return Ok(None);
+        }
+        for file in loaded.project.fastignore.files() {
+            if !self
+                .0
+                .get_or_init(|| Self::verified(loaded, repo))
+                .as_ref()
+                .map_err(Clone::clone)?
+                .contains(file)
+            {
+                return Err(Unkeyable(format!(
+                    "commit `{file}` before relying on its ignore rules"
+                )));
+            }
+        }
+        Ok(Some((
+            ".fastignore".to_owned(),
+            fastgate_base::hex::encode(loaded.project.fastignore.digest()),
+        )))
+    }
+
+    /// Only a successful Git comparison can establish that the user is
+    /// running with an uncommitted boundary. A failed lookup proves nothing.
+    pub(super) fn uncommitted(&self, loaded: &Loaded, repo: &Repo, target: &str) -> bool {
+        self.check(loaded, repo, target).is_err() && matches!(self.0.get(), Some(Ok(_)))
+    }
+
     pub(super) fn check(
         &self,
         loaded: &Loaded,
@@ -70,7 +116,7 @@ impl Contracts {
             let assigns = ["boundary", "reads", "rewrites"]
                 .iter()
                 .any(|key| layer.tree.at(&["target", target, key]).is_some());
-            let excludes = ["exclude", "data-names"]
+            let excludes = ["data-names"]
                 .iter()
                 .any(|key| layer.tree.at(&["cache", key]).is_some());
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
@@ -147,31 +193,49 @@ impl Run<'_> {
         let Some(whole) = before.inputs().whole() else {
             return;
         };
-        let prefix = &self.place.repo.prefix;
-        let reach = if before.computed.is_empty() {
-            watch::Reach::of(&self.loaded.project, prefix, target)
-        } else {
-            watch::Reach::checkout()
-        };
+        let reach = self.watch_reach(target, pending);
         let root = before.files.root();
         pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
     }
 
+    fn watch_reach(&self, target: &str, pending: &Pending) -> watch::Reach {
+        if pending.before.computed.is_empty() {
+            watch::Reach::of(&self.loaded.project, &self.place.repo.prefix, target)
+        } else {
+            watch::Reach::checkout()
+        }
+    }
+
+    fn watch_for(&mut self, target: &str) -> Option<&mut Watch> {
+        if self.audit
+            && let Some(watch) = self.unkeyed.get_mut(target)
+        {
+            return Some(watch);
+        }
+        self.pending
+            .get_mut(target)
+            .map(|pending| &mut pending.watch)
+    }
+
     /// The target starts: its planned watch begins.
     pub(crate) fn target_starts(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target)
-            && matches!(pending.watch, Watch::Planned(_))
-        {
+        if let Some(watch @ Watch::Planned(_)) = self.watch_for(target) {
             let _watch = fastgate_base::trace::target_span("cache_input_watch", target);
-            pending.watch.advance(watch::Moment::Start);
+            watch.advance(watch::Moment::Start);
         }
     }
 
     /// The target ended: its watch stops, so what later targets of the run do is not its own.
     pub(crate) fn target_ends(&mut self, target: &str) {
-        if let Some(pending) = self.pending.get_mut(target) {
-            pending.watch.advance(watch::Moment::End);
+        if let Some(watch) = self.watch_for(target) {
+            watch.advance(watch::Moment::End);
         }
+    }
+
+    /// A parent watch can still report a single excluded file in a mixed directory.
+    fn excluded_read(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.loaded.root)
+            .is_ok_and(|p| self.loaded.project.fastignore.skips(p, false))
     }
 
     /// What the key of `target`, whose look before its run is in `pending`, counts.
@@ -215,7 +279,7 @@ impl Run<'_> {
         if observed.stable.is_empty() && observed.changed.is_empty() {
             return None;
         }
-        let whole = pending.before.inputs().whole()?;
+        pending.before.inputs().whole()?;
         let claims = match self.claims(target, pending) {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),
@@ -224,12 +288,11 @@ impl Run<'_> {
         let view = observed::View {
             redactor: self.redactor(),
             root,
-            uncovered: whole.uncovered(),
-            claims: &|path| claims.holds(path),
+            claims: &|path| claims.holds(path) || self.excluded_read(path),
         };
-        let done = observed::conclude(observed, &view, observed::BOUND);
-        if let Some((path, name)) = &done.changed {
-            self.warn_changed(&target.name, path, name);
+        let mut done = observed::conclude(observed, &view, observed::BOUND);
+        if let (Some(path), Some(why)) = (&done.changed, &mut done.withhold) {
+            self.warn_changed(&target.name, path, why);
         }
         if let Some(stamped) = &done.stamped {
             self.warn_stamped(&target.name, stamped);

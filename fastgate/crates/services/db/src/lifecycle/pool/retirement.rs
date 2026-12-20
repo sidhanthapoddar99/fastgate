@@ -18,6 +18,7 @@ pub(crate) fn defer(run: &RunFile, opened: &Opened) -> fastgate_diag::Result<Opt
         return Ok(None);
     }
     let started = Instant::now();
+    release_prepared(run, &lease)?;
     finish_hook(run, opened, &mut lease)?;
     let hook_ms = fastgate_base::time::millis(started.elapsed());
     fence(run, &mut lease)?;
@@ -55,6 +56,20 @@ fn finish_hook(run: &RunFile, opened: &Opened, lease: &mut Lease) -> fastgate_di
         before_drop(run, &opened.urls, &opened.bound, lease, hook, None)?;
     }
     Ok(())
+}
+
+/// Ends what the case left prepared in its copy while the copy still takes connections: the hook
+/// would wait on its locks, and a fenced copy takes no connection to end it.
+fn release_prepared(run: &RunFile, lease: &Lease) -> fastgate_diag::Result<()> {
+    let copy = lease.copy(run);
+    let mut conn = management(run, lease.shard)?;
+    let gids = copy::prepared(&mut conn, &copy)?;
+    if gids.is_empty() {
+        return Ok(());
+    }
+    let inside = crate::server::target(run.ports[lease.shard], &run.password, &copy.name);
+    let disposable = || crate::server::dedicated(&run.server_dir());
+    copy::release_prepared(&mut conn, &copy, &gids, (&inside, &disposable))
 }
 
 fn fence(run: &RunFile, lease: &mut Lease) -> fastgate_diag::Result<()> {

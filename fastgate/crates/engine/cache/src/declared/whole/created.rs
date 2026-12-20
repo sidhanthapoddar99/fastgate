@@ -3,7 +3,6 @@
 //! from, so the next look counts it.
 
 use super::{Outputs, Whole};
-use crate::files::ignored::Ignored;
 use std::path::PathBuf;
 
 /// What every counted ignored path that appeared during a run comes to.
@@ -23,7 +22,7 @@ impl Whole {
     /// `out` that name them and its answer over all of them. A folder that counts by being there,
     /// whose entry ends with a slash, stands for nothing of its own when a path that appeared lies
     /// in it: that path is judged and named instead. Any other folder is judged as a path.
-    pub(super) fn sort_created(&self, mut created: Vec<PathBuf>, out: &mut Outputs, now: &Ignored) {
+    pub(super) fn sort_created(&self, mut created: Vec<PathBuf>, out: &mut Outputs) {
         if created.is_empty() {
             return;
         }
@@ -40,7 +39,7 @@ impl Whole {
                 true => out.appeared_written.add(path),
                 false => {
                     declared = false;
-                    out.appeared.add_ignored(path, |path| now.line(path));
+                    out.appeared.add(path);
                 }
             }
         }

@@ -31,7 +31,7 @@ fn every_kind() -> Place {
         "[[skip]]\ntarget = 'py'\ncase = 'tests/test_pay.py test_refund'\nreason = 'down'\nuntil = 2099-01-01\n",
     );
     put(".fastgate/local/mine.toml", "[test]\nthreads = 4\n");
-    put(".fastgate/.fastignore", "*.snap\n");
+    put(".fastignore", "*.snap\n");
     place
 }
 
@@ -59,7 +59,7 @@ fn every_other_file_is_listed_once_with_its_role_and_keys() {
     assert_eq!(role(".fastgate/skip.toml").role, "skip list");
     let local = role(".fastgate/local/mine.toml");
     assert_eq!((local.role, local.layer), ("local file", Layer::Local));
-    let ignored = role(".fastgate/.fastignore");
+    let ignored = role(".fastignore");
     assert_eq!(
         (ignored.role, ignored.layer),
         ("ignore list", Layer::Project)
@@ -89,4 +89,39 @@ fn only_the_project_s_config_files_can_be_read() {
         refused.contains("is not one of this project's config files"),
         "{refused}"
     );
+}
+
+#[test]
+fn the_config_files_are_the_layers_own_that_exist_then_every_other_once() {
+    let place = every_kind();
+    place.write(
+        crate::config::keys::global::GLOBAL_FILE,
+        "[retention]\nlisted-runs = 200\n",
+    );
+    let files = crate::config::catalogue::config_files(&place.options());
+    let names: Vec<String> = files
+        .iter()
+        .map(|f| {
+            let base = f
+                .strip_prefix(&place.root)
+                .or_else(|_| f.strip_prefix(&place.home));
+            base.expect("inside the project or the home")
+                .display()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(names[..2], ["fastgate.toml", "fastgate.toml"], "{names:?}");
+    for named in [
+        ".fastgate/boundaries/core.toml",
+        ".fastgate/boundaries/web.toml",
+        "ci/fastgate.ci.toml",
+        ".fastgate/skip.toml",
+        ".fastgate/local/mine.toml",
+    ] {
+        assert_eq!(
+            names.iter().filter(|n| *n == named).count(),
+            1,
+            "{named} in {names:?}"
+        );
+    }
 }

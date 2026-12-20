@@ -398,3 +398,80 @@ fn the_projects_folder_widens_a_changed_plan_only_when_it_changes() {
     std::fs::remove_file(root.join(".fastgate/boundaries/more.toml")).expect("removed");
     plan("a deleted file", &["d", "t"]);
 }
+
+fn step_tree() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let mut config = String::from("[[rule]]\npaths = ['**']\nignore = true\n");
+    for (name, input) in [("folder", "data"), ("pattern", "data/**/*.json")] {
+        config.push_str(&format!(
+            "[target.{name}]\nrunner='command'\ncommand=['true']\nselection='affected'\nneeds=['{name}']\n\
+             [step.{name}]\ncommand=['true']\ninputs=['{input}']\n"
+        ));
+    }
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    write(root, ".gitignore", ".git-fixture-home/\n/data/local/\n");
+    write(root, "notes.md", "before");
+    write(root, "data/nested/input.json", "before");
+    write(root, "data/nested/info.txt", "before");
+    crate::common::commit(root, "a folder and a step glob");
+    sample
+}
+
+fn selected(sample: &Sample, want: &[&str]) {
+    let (doc, output) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&output), 0, "{doc}");
+    assert_eq!(names(&doc), want, "{doc}");
+}
+
+#[test]
+fn step_tree_inputs_compare_changed_paths_even_when_ownership_ignores_them() {
+    let sample = step_tree();
+    sample.write("notes.md", "after");
+    selected(&sample, &[]);
+    sample.write("data/nested/info.txt", "after");
+    selected(&sample, &["folder"]);
+    sample.write("data/nested/input.json", "after");
+    selected(&sample, &["folder", "pattern"]);
+}
+
+#[test]
+fn step_tree_inputs_count_removed_and_new_files() {
+    let sample = step_tree();
+    let path = sample.dir.path().join("data/nested/input.json");
+    std::fs::remove_file(path).unwrap();
+    selected(&sample, &["folder", "pattern"]);
+    sample.write("data/nested/input.json", "before");
+    selected(&sample, &[]);
+    sample.write("data/new.json", "new");
+    selected(&sample, &["folder", "pattern"]);
+}
+
+#[test]
+fn step_tree_inputs_keep_hidden_members_unverified() {
+    let sample = step_tree();
+    sample.write("data/local/new.json", "invisible to Git");
+    selected(&sample, &["folder", "pattern"]);
+}
+
+#[test]
+fn step_tree_inputs_keep_linked_members_unverified() {
+    let sample = step_tree();
+    let root = sample.dir.path();
+    sample.write("source/input.json", "before");
+    std::os::unix::fs::symlink("../source", root.join("data/alias")).unwrap();
+    crate::common::commit(root, "a tracked alias in the input tree");
+    sample.write("source/input.json", "after");
+    selected(&sample, &["folder", "pattern"]);
+}
+
+#[test]
+fn step_tree_inputs_count_a_staged_directory_link_deletion() {
+    let sample = step_tree();
+    let root = sample.dir.path();
+    sample.write("source/input.json", "before");
+    std::os::unix::fs::symlink("../source", root.join("data/alias")).unwrap();
+    crate::common::commit(root, "track a folder link");
+    git(root, &["rm", "data/alias"]);
+    selected(&sample, &["folder", "pattern"]);
+}

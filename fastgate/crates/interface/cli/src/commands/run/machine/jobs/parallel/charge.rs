@@ -5,7 +5,9 @@ use fastgate_queue::lease::CapacityEvents;
 
 pub(super) struct Charge {
     events: Option<CapacityEvents>,
-    settled: Option<usize>,
+    /// What the last look saw: how many leaves had settled, and whether the shared steps ran. Either
+    /// changing ends a charge, so the demand is counted again.
+    settled: Option<(usize, bool)>,
 }
 
 impl Charge {
@@ -33,10 +35,11 @@ impl Charge {
         batch: &mut Batch,
     ) -> Result<(), Failure> {
         let released = std::mem::take(&mut batch.capacity_changed);
-        if !owns_grant(driver) || !released && self.settled == Some(batch.results.len()) {
+        let settled = (batch.results.len(), batch.preparing.is_some());
+        if !owns_grant(driver) || !released && self.settled == Some(settled) {
             return Ok(());
         }
-        self.settled = Some(batch.results.len());
+        self.settled = Some(settled);
         let needed = demand(&driver.work.loaded.config, batch);
         if needed == 0 {
             return Ok(());

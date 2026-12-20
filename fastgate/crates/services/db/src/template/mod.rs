@@ -14,14 +14,17 @@ pub use build::server_url;
 pub use scan::scan_sql;
 
 use crate::ident::{self, Identity};
+use crate::lock;
+use crate::runfile::RunFile;
 use crate::server::{Server, sql_error};
 use crate::spec::Database;
 use crate::wire::{Conn, ident as q, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-const KEY_FORMAT: &str = "fast-gate-db template 4";
+const KEY_FORMAT: &str = "fast-gate-db template 5";
 const KEY_LEN: usize = 24;
 const SEALED: &str = "fast-gate sealed template";
 
@@ -45,6 +48,35 @@ pub const BUILD_PASSES: &[&str] = &["PATH", "HOME", "USER", "LOGNAME", "TMPDIR"]
 /// The variables of the caller's environment that change what a build makes, so the key hashes their
 /// values: the build sees them as they are.
 pub const BUILD_KEYED: &[&str] = &["LANG", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "TZ"];
+
+/// The variables a build of `db` starts with, as far as they are known before it has a server:
+/// this process's in `BUILD_PASSES` and `BUILD_KEYED`, then `build-env` expanded as the build
+/// expands it. `None` for a variable whose value depends on the build's server, database or
+/// schema, which nothing before the build can know. For finding the file the build starts.
+pub fn known_build_env(db: &Database) -> BTreeMap<String, Option<String>> {
+    let mut env: BTreeMap<String, Option<String>> = BUILD_PASSES
+        .iter()
+        .chain(BUILD_KEYED)
+        .filter_map(|name| Some(((*name).to_owned(), Some(std::env::var(name).ok()?))))
+        .collect();
+    let urls = |seen: &str| crate::spec::Urls {
+        server: format!("postgresql://{seen}"),
+        database: seen.to_owned(),
+        schemas: (0..db.schemas.len())
+            .map(|i| format!("{seen}{i}"))
+            .collect(),
+        root: db.project_root.clone(),
+    };
+    let (one, two) = (urls("a"), urls("b"));
+    for (name, value) in &db.build_env {
+        let known = match (one.expand(value), two.expand(value)) {
+            (Ok(one), Ok(two)) => (one == two).then_some(one),
+            _ => None,
+        };
+        env.insert(name.clone(), known);
+    }
+    env
+}
 
 /// The template's key: its inputs by content, every word of the build command that names a file in
 /// the project and that file's content, the build's variables and the keyed part of its
@@ -86,7 +118,20 @@ pub fn key(db: &Database, identity: &Identity) -> fastgate_diag::Result<String> 
         part(10, &word);
         part(9, &hash);
     }
+    part(14, &program_revision(db.build_program.as_deref()));
     Ok(fastgate_base::hex::encode(h.finalize())[..KEY_LEN].to_owned())
+}
+
+/// The file the build starts, by its real place and its revision, so a tool upgraded in place
+/// builds a new template although every word and input is the same. Empty when no file was found.
+fn program_revision(program: Option<&std::path::Path>) -> String {
+    let Some(program) = program else {
+        return String::new();
+    };
+    let real = fastgate_base::path::canonical(program).unwrap_or_else(|_| program.to_owned());
+    let revision = fastgate_base::fs::inspect::Identity::of_plain_file(&real);
+    let revision = serde_json::to_string(&revision).unwrap_or_default();
+    format!("{}\0{revision}", real.display())
 }
 
 /// What `ensure` did.
@@ -97,46 +142,138 @@ pub struct Ready {
     pub built_ms: Option<u64>,
 }
 
-/// The template `name` on shard `shard`, built first when absent.
+impl Ready {
+    fn found(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            built_ms: None,
+        }
+    }
+}
+
+/// The template `name` on shard `shard`, built first when absent, by a caller outside a session:
+/// the build may hold as many connections as one case of `db`.
 pub fn ensure(
     server: &Server,
     shard: usize,
     db: &Database,
     name: &str,
 ) -> fastgate_diag::Result<Ready> {
-    let mut mgmt = server
-        .management(shard)
-        .map_err(|e| sql_error("reach the management database", &e))?;
-    wait_build_lock(&mut mgmt, name, BUILD_WAIT)?;
+    ensure_in(server, shard, db, name, None)
+}
+
+/// As [`ensure`], for the session of `file`. Its build holds one case's room on the server while it
+/// runs when its cases reserve their own, because a migration tool opens a pool as a case does; the
+/// turn is let go while that room is waited for, then taken again and the template looked for
+/// again. Its waits, for another run's build and for the broker's places, and its build end at the
+/// target's deadline.
+pub(crate) fn ensure_in(
+    server: &Server,
+    shard: usize,
+    db: &Database,
+    name: &str,
+    file: Option<&RunFile>,
+) -> fastgate_diag::Result<Ready> {
+    let until = file
+        .and_then(|f| f.within.as_ref())
+        .map(|within| within.until);
+    let port = server.record.shards[shard].port;
+    let turn_held = turn(port, name, until)?;
+    let mut mgmt = locked_build(server, shard, name, until)?;
     unchanged_inputs(db, server, name)?;
     if exists(&mut mgmt, name, &server.password)? {
-        return Ok(Ready {
-            name: name.to_owned(),
-            built_ms: None,
-        });
+        return Ok(Ready::found(name));
     }
+    let Some(file) = file.filter(|f| crate::capacity::per_case(f)) else {
+        let _turn = turn_held;
+        return build_new(server, (shard, &mut mgmt), db, name, until);
+    };
+    // The room is waited for holding neither a place nor the turn: cases give theirs back through
+    // a place, and a session that holds room may itself wait for this turn.
+    drop((mgmt, turn_held));
+    crate::capacity::when_free(file.within.as_ref(), || {
+        let mut mgmt = file.management(shard).map_err(|e| reach(&e))?;
+        crate::capacity::take(file, &mut mgmt)
+    })?;
+    let built = turn(port, name, until).and_then(|_turn| {
+        let mut mgmt = locked_build(server, shard, name, until)?;
+        match exists(&mut mgmt, name, &server.password)? {
+            true => Ok(Ready::found(name)),
+            false => build_new(server, (shard, &mut mgmt), db, name, until),
+        }
+    });
+    // Given back on a connection of its own, so a build that broke its connection still returns it.
+    let returned = file
+        .management(shard)
+        .map_err(|e| reach(&e))
+        .and_then(|mut mgmt| crate::capacity::give_back(file, &mut mgmt));
+    built.and_then(|ready| returned.map(|()| ready))
+}
+
+/// The turn to build the template `name` on the server at `port`, waited for until `until`.
+fn turn(port: u16, name: &str, until: Option<Instant>) -> fastgate_diag::Result<lock::Held> {
+    crate::server::admin::build_turn(port, name, until).map_err(|e| {
+        let why = format!("could not wait for template {name}'s build: {e}");
+        let code = match e.kind() {
+            std::io::ErrorKind::TimedOut => &code::SERVER_FULL,
+            _ => &code::TEMPLATE_FAILED,
+        };
+        Diagnostic::error(code, why).boxed()
+    })
+}
+
+fn reach(e: &crate::wire::PgError) -> Box<Diagnostic> {
+    sql_error("reach the management database", e)
+}
+
+/// A management connection of `shard` that holds the build lock of the template `name`.
+fn locked_build(
+    server: &Server,
+    shard: usize,
+    name: &str,
+    until: Option<Instant>,
+) -> fastgate_diag::Result<Conn> {
+    let mut mgmt = server
+        .management_until(shard, until)
+        .map_err(|e| reach(&e))?;
+    wait_build_lock(&mut mgmt, name, BUILD_WAIT)?;
+    Ok(mgmt)
+}
+
+/// Builds and seals the template `name`. The build signs in as the broker's superuser, so a
+/// migration may create what only a superuser can, such as an event trigger; the server holds no
+/// superuser to a connection limit, so the room it was given counts what it declares, not what it
+/// can open.
+fn build_new(
+    server: &Server,
+    (shard, mgmt): (usize, &mut Conn),
+    db: &Database,
+    name: &str,
+    until: Option<Instant>,
+) -> fastgate_diag::Result<Ready> {
     let started = Instant::now();
     let inputs = crate::inputs::Watch::start(db)?;
     unchanged_inputs(db, server, name)?;
-    drop_stale_builds(&mut mgmt, name, &server.password)?;
+    drop_stale_builds(mgmt, name, &server.password)?;
     let build = build_name(name, "")?;
     mgmt.execute(&format!(
         "CREATE DATABASE {} TEMPLATE template0 ALLOW_CONNECTIONS false",
         q(&build)
     ))
     .map_err(|e| sql_error("create the template's build database", &e))?;
-    ownership::mark(&mut mgmt, &build, &server.password, false)?;
-    mgmt.execute(&crate::roles::build_sql(&build))
-        .map_err(|e| sql_error("restrict the template's build database", &e))?;
-    let outcome = build::migrate(server, shard, db, &build, name)
-        .and_then(|()| scan::scan(server, shard, &mut mgmt, db, &build, name))
+    ownership::mark(mgmt, &build, &server.password, false)?;
+    let outcome = mgmt
+        .execute(&crate::roles::build_sql(&build))
+        .map_err(|e| sql_error("restrict the template's build database", &e))
+        .and_then(|()| build::migrate(server, shard, db, (&build, name), until))
+        .and_then(|()| scan::scan(server, shard, mgmt, db, &build, name))
         .and_then(|()| unchanged_inputs(db, server, name))
         .and_then(|()| inputs.unchanged());
     if let Err(e) = outcome {
-        let _ = drop_database(&mut mgmt, &build, &server.password);
+        let _ = drop_database(mgmt, &build, &server.password);
         return Err(e);
     }
-    build::seal(&mut mgmt, &build, name, &server.password)?;
+    build::seal(mgmt, &build, name, &server.password)?;
     Ok(Ready {
         name: name.to_owned(),
         built_ms: Some(fastgate_base::time::millis(started.elapsed())),

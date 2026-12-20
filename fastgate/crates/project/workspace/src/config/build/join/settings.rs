@@ -169,6 +169,12 @@ impl Resolver {
         self.flag(wide_clippy_no_deps_paths(rung))
     }
 
+    /// `typescript.typecheck.checker`: whether the project keeps its `tsc` targets on tsc.
+    pub fn typescript_keeps_tsc(&self) -> bool {
+        self.setting::<String>(None, &[&["typescript", "typecheck", "checker"]])
+            .is_some_and(|checker| checker == "tsc")
+    }
+
     pub fn mypy_incremental(&self) -> bool {
         self.setting(None, &[&["python", "typecheck", "mypy", "incremental"]])
             .unwrap_or(false)

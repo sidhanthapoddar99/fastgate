@@ -5,11 +5,14 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/aws/_server.sh"
 
-usage() { print_help "aws up" "start the benchmark server" 'aws up [--name NAME] [--hours N] [--dry-run] [-h]' \
-"Starts one $INSTANCE_TYPE tagged project=$TAG. It costs about \$$HOURLY_USD an hour while it runs, and it ends
-by itself after the hours given.
+usage() { print_help "aws up" "start the benchmark server" 'aws up [--type TYPE] [--name NAME] [--hours N] [--dry-run] [-h]' \
+"Starts one server tagged project=$TAG, of $TIMED_TYPE unless --type says otherwise. It costs its type's
+price an hour while it runs, and it ends by itself after the hours given; before the launch it prints that
+price and the most the hours can cost.
 
 Options
+$TYPE_HELP
+                only $TIMED_TYPE timings are published; the bigger types are for correctness checks
   --name NAME   start it beside other servers, under this name
   --hours N     1 to $MAX_HOURS   (default: BENCH_AWS_HOURS in .env, else $MAX_HOURS)
   --dry-run     print every command and run none
@@ -25,6 +28,7 @@ hours='' name=''
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
+    --type) check_type "${2:-}"; use_type "$2"; shift 2 ;;
     --hours) hours="${2:-}"; shift 2 || die "--hours needs a number" ;;
     --name) name="${2:-}"; shift 2 || die "--name needs a name"; check_name "$name" ;;
     --dry-run) DRY=1; shift ;;
@@ -44,6 +48,8 @@ if [[ -n $running ]]; then
 fi
 
 step "launching"
+say "type      $INSTANCE_TYPE, about \$$HOURLY_USD an hour in us-east-1; at most $(cost_of $(( hours * 3600 ))) for its $hours hours, and the disk"
+[[ $INSTANCE_TYPE == "$TIMED_TYPE" ]] || warn "only $TIMED_TYPE timings are published; use this one for correctness checks"
 mkdir -p "$LOGS_DIR/aws"
 boot="$LOGS_DIR/aws/user-data${name:+-$name}.sh"    # its own file, because several may start at once
 { head -n 1 "$CTL_ROOT/scripts/aws/_boot.sh"; echo "HOURS=$hours"; tail -n +2 "$CTL_ROOT/scripts/aws/_boot.sh"; } > "$boot"
@@ -94,4 +100,4 @@ trap - EXIT INT TERM HUP
 hr
 say "server    ${name:+$name, }$id ($INSTANCE_TYPE)"
 say "ends      by itself at $(date -u -d "$LAUNCHED + $hours hours" '+%F %H:%M UTC')"
-say "cost      about \$$HOURLY_USD an hour in us-east-1, at most \$$(awk -v h="$hours" -v r="$HOURLY_USD" 'BEGIN { printf "%.2f", h * r }'), and the disk"
+say "cost      about \$$HOURLY_USD an hour in us-east-1, at most $(cost_of $(( hours * 3600 ))), and the disk"

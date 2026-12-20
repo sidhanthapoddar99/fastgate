@@ -262,3 +262,56 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     let time = time.unwrap_or_else(|| panic!("no time\n{screen}"));
     assert!(time.contains("2m 41s,"), "{time}");
 }
+
+/// 41 runs of a quiet project, all older than 1,000 runs of another one.
+fn behind_newer_runs() -> Status {
+    let mut doc = story();
+    let c = commands(&mut doc);
+    let model = c
+        .runs
+        .iter()
+        .find(|r| r.result == "passed")
+        .expect("a run")
+        .clone();
+    let run = |n: usize, project: &str, ago_ms: i64| {
+        let mut run = model.clone();
+        (run.id, run.project) = (format!("{project}-{n}"), project.to_owned());
+        run.started_ms = model.started_ms - ago_ms;
+        run
+    };
+    let newer = (0..1_000).map(|n| run(n, &model.project, i64::try_from(n).unwrap() * 1_000));
+    let older = (0..41).map(|n| run(n, "quietly", 3_600_000 + i64::try_from(n).unwrap() * 60_000));
+    c.runs = newer.chain(older).collect();
+    // The days count every kept command, so the picker knows the project.
+    let mut day = c.days[0].clone();
+    day.project = "quietly".into();
+    c.days.push(day);
+    doc
+}
+
+#[test]
+fn a_project_behind_newer_runs_of_others_lists_its_own_and_its_last_run() {
+    let mut stage = Stage::new(behind_newer_runs());
+    stage.press("2");
+    let all = stage.screen(FULL.0, FULL.1);
+    assert!(!all.contains("quietly"), "{all}");
+    stage.press("p quietly enter");
+    let screen = stage.screen(FULL.0, FULL.1);
+    says(&screen, &["of 41"]);
+    let last = boxes(&screen).take(3).collect::<Vec<_>>().join("\n");
+    assert!(
+        last.contains("quietly"),
+        "Last run names the quiet project's newest\n{screen}"
+    );
+}
+
+#[test]
+fn a_project_just_picked_is_read_and_never_said_to_have_no_run() {
+    let mut stage = Stage::new(behind_newer_runs());
+    stage.slow_runs = true;
+    stage.press("2 p quietly enter");
+    let screen = stage.screen(FULL.0, FULL.1);
+    says(&screen, &["Reading the runs of quietly…", "still reading"]);
+    assert!(!screen.contains("no run is kept"), "{screen}");
+    assert!(!screen.contains("none is among"), "{screen}");
+}

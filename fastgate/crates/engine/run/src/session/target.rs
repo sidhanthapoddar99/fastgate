@@ -5,7 +5,7 @@
 use super::{Phase, Request, RunUnit, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, Listing, RunCtx, Schedule};
+use crate::contract::{Filter, Listing, RunCtx, Schedule, ToolReplay};
 use crate::driver::{self, Driven, Event};
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
@@ -21,7 +21,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::{Run, RunKind};
-use std::{collections::BTreeMap, time::Instant};
+use std::{collections::BTreeMap, path::Path, time::Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
@@ -67,6 +67,30 @@ impl In<'_> {
             language.limit_env(self.share, req.queue_job, &mut env);
         }
         env
+    }
+
+    /// Every file in a command target inherits the same environment.
+    fn launch_env(
+        &self,
+        req: &Request<'_>,
+        replay: ToolReplay,
+    ) -> fastgate_diag::Result<BTreeMap<String, String>> {
+        let mut env = self.environment(req);
+        if req.config.strict_env {
+            let root = match self.run.kind {
+                RunKind::PerFile(_) => self.run.cwd.as_deref().unwrap_or(req.root),
+                _ => req.root,
+            };
+            env = super::environment::strict(req.config, req.languages, root, &self.run.env, env)?;
+        }
+        if replay == ToolReplay::Off
+            && let Some(command) = super::go_flags::Command::target(req.root, self.run)
+        {
+            req.languages
+                .go_flags
+                .guard(self.name, command, &mut env, req.config.strict_env)?;
+        }
+        Ok(env)
     }
 }
 
@@ -142,10 +166,13 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
-    (watch, programs, replay): (&LoadWatch, Option<&crate::contract::Programs>, bool),
+    (watch, programs, replay): (
+        &LoadWatch,
+        Option<&crate::contract::Programs>,
+        crate::contract::ToolReplay,
+    ),
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    isolated_env: Option<BTreeMap<String, String>>,
     (probes, test_files): (Option<crate::verdict_cache::Probes<'_>>, Option<&[String]>),
 ) -> Leaf {
     let scoped_target = In {
@@ -155,8 +182,12 @@ pub(super) fn run(
     let t = &scoped_target;
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    if let fastgate_workspace::config::RunKind::PerFile(settings) = &t.run.kind {
-        return super::per_file::execute(req, t, settings, watch, progress, phase);
+    let env = match t.launch_env(req, replay) {
+        Ok(env) => env,
+        Err(fault) => return Leaf::blocked(faulted(t.name, log, *fault)),
+    };
+    if let RunKind::PerFile(settings) = &t.run.kind {
+        return super::per_file::execute(req, t, settings, env, watch, progress, phase);
     }
     let width = match req.languages.case_memory(t.run) {
         Some(memory) => memory_width(t.share, memory.bytes),
@@ -175,7 +206,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name, isolated_env) {
+    let (folder, launcher) = match launcher(req, t, &log_name, env) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -212,6 +243,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
+    let broker = BrokerWait::start(t.run);
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -276,6 +308,7 @@ pub(super) fn run(
         binaries: pass.binaries,
         stale_guard: pass.stale_guard,
         in_run_queue_ms: None,
+        broker_wait_ms: broker.since(),
         compiled_inputs: pass.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -291,6 +324,23 @@ pub(super) fn run(
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
     Leaf { report, outcome }
+}
+
+/// The broker's waits from a target's start: one process runs one target at a time, so the waits
+/// the process counts meanwhile are the target's. Only a target with a database meets the broker.
+pub(super) struct BrokerWait(Option<u64>);
+
+impl BrokerWait {
+    pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
+        let counted = &fastgate_base::waited::DATABASE_BROKER;
+        Self(run.database.as_ref().map(|_| counted.ms()))
+    }
+
+    /// The milliseconds waited since the start.
+    pub(super) fn since(&self) -> Option<u64> {
+        let now = fastgate_base::waited::DATABASE_BROKER.ms();
+        self.0.map(|then| now.saturating_sub(then))
+    }
 }
 
 /// Whether the run looked for every case of the target, so one it did not find is in none of it.
@@ -434,16 +484,14 @@ fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
-    isolated_env: Option<BTreeMap<String, String>>,
+    mut env: BTreeMap<String, String>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
         .claim_child(t.name)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
     let slice = target_slice(t);
-    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let isolated = isolated_env.is_some();
-    let mut env = isolated_env.unwrap_or_else(|| t.environment(req));
+    let cwd = start_folder(t.name, t.run, req.root)?;
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
@@ -455,11 +503,34 @@ fn launcher(
         t.share,
         redactor,
         &t.run.env,
-        isolated,
+        req.config.strict_env,
     )
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
     Ok((folder, launcher))
+}
+
+/// The folder the target `name`, which is `run`, starts in. A `cwd` that is not there fails here
+/// with its name, because starting the program there would blame the program instead.
+pub(super) fn start_folder<'a>(
+    name: &str,
+    run: &'a Run,
+    root: &'a Path,
+) -> fastgate_diag::Result<&'a Path> {
+    let Some(cwd) = run.cwd.as_deref() else {
+        return Ok(root);
+    };
+    if cwd.is_dir() {
+        return Ok(cwd);
+    }
+    let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
+    let why = format!(
+        "target `{name}` cannot start in `{shown}`, its `cwd`, because no such folder exists. A step it \
+needs must make it, or `cwd` must name a folder that exists"
+    );
+    Err(Diagnostic::error(&code::CANNOT_START, why)
+        .next("fastgate config show")
+        .boxed())
 }
 
 fn drive(
@@ -476,6 +547,7 @@ fn drive(
     if let Some(r) = language {
         driver::drive(&*r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
+        let r = r.served(languages.databases());
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
         let d = Diagnostic::error(

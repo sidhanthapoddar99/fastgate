@@ -7,7 +7,7 @@ pub(super) fn write_run_file(
     server: &server::Server,
     db: &Database,
     template: &str,
-    row: &RunRow,
+    (row, within): (&RunRow, Option<&crate::target::Within>),
     options: &SessionOptions,
     grant: crate::capacity::Grant,
     (worker, worker_scope): (Option<Worker>, Option<fastgate_base::RunId>),
@@ -20,6 +20,14 @@ pub(super) fn write_run_file(
         let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
         let _ = fastgate_base::fs::atomic::create_dir(&timings)?;
     }
+    let (launch, withheld, unwritable) = match within {
+        Some(within) => {
+            let recorded = within.env.recorded(std::env::vars_os());
+            let proofs = crate::withheld::proofs(&server.dir, &recorded.withheld)?;
+            (Some(recorded.launch), proofs, recorded.unwritable)
+        }
+        None => Default::default(),
+    };
     let file = RunFile {
         format: FORMAT,
         run: row.run.clone(),
@@ -46,6 +54,9 @@ pub(super) fn write_run_file(
         hook_socket: worker,
         worker_scope,
         within: None,
+        launch,
+        withheld,
+        unwritable,
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));
@@ -89,29 +100,46 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
 }
 
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
-pub(super) fn record(server: &Server, row: &RunRow, connections: u32) -> fastgate_diag::Result<()> {
-    let _held = crate::capacity::lock_admissions(&server.dir)?;
-    for shard in 0..server.record.shards.len() {
-        if let Err(e) = record_shard(server, shard, row, connections) {
-            return Err(undo_record(server, &row.run, shard, e));
+/// `room` is what the run reserves on each shard, and what one of its cases may hold when its
+/// cases reserve their own.
+///
+/// The management connections come before the admissions lock, as they do for every case that
+/// reserves its room: the other order lets a run hold the lock while it waits for a connection
+/// that cases hold while they wait for the lock. A failure is undone after both are let go.
+pub(super) fn record(
+    server: &Server,
+    row: &RunRow,
+    room: (u32, Option<u32>),
+    until: Option<std::time::Instant>,
+) -> fastgate_diag::Result<()> {
+    let mut connections = (0..server.record.shards.len())
+        .map(|shard| {
+            server
+                .management_until(shard, until)
+                .map_err(|e| sql_error("reach the management database", &e))
+        })
+        .collect::<fastgate_diag::Result<Vec<_>>>()?;
+    // The shard whose step failed, after those before it were recorded.
+    let mut recorded = || -> Result<(), (usize, Box<fastgate_diag::Diagnostic>)> {
+        let _held = crate::capacity::lock_admissions(&server.dir).map_err(|e| (0, e))?;
+        for (shard, mgmt) in connections.iter_mut().enumerate() {
+            record_shard(mgmt, row, room).map_err(|e| (shard, e))?;
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    let recorded = recorded();
+    drop(connections);
+    recorded.map_err(|(shard, e)| undo_record(server, &row.run, shard, e))
 }
 
 fn record_shard(
-    server: &Server,
-    shard: usize,
+    mgmt: &mut crate::wire::Conn,
     row: &RunRow,
-    connections: u32,
+    (connections, first_case): (u32, Option<u32>),
 ) -> fastgate_diag::Result<()> {
-    let mut mgmt = server
-        .management(shard)
-        .map_err(|e| sql_error("reach the management database", &e))?;
-    records::check_format(&mut mgmt)
-        .map_err(|e| sql_error("read the broker's record format", &e))?;
-    crate::capacity::check(&mut mgmt, connections)?;
-    records::reserve_run(&mut mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
+    records::check_format(mgmt).map_err(|e| sql_error("read the broker's record format", &e))?;
+    crate::capacity::check(mgmt, connections, first_case)?;
+    records::reserve_run(mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
 }
 
 pub(super) fn undo_record(

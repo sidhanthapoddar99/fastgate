@@ -26,19 +26,22 @@ pub(super) fn execute(
     req: &Request<'_>,
     target: &target::In<'_>,
     settings: &PerFile,
+    env: std::collections::BTreeMap<String, String>,
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
 ) -> target::Leaf {
     let log_name = format!("{}.log", target.name);
     let log = target.dir.path().join(&log_name);
-    let run = verified_plan(req, target)
-        .and_then(|plan| Group::new(req, target, settings, &log_name).map(|group| (plan, group)));
+    let run = verified_plan(req, target).and_then(|plan| {
+        Group::new(req, target, settings, env, &log_name).map(|group| (plan, group))
+    });
     let (plan, group) = match run {
         Ok(run) => run,
         Err(fault) => return target::Leaf::blocked(faulted(target.name, log, *fault)),
     };
     let started = Instant::now();
+    let broker = target::BrokerWait::start(target.run);
     progress(target::in_part(
         Event::Start {
             target: target.name,
@@ -79,6 +82,7 @@ pub(super) fn execute(
         peak,
         used,
         wall: started.elapsed(),
+        broker_wait_ms: broker.since(),
     };
     let report = report(req, target, (verdict, list), batch, samples, log);
     target::Leaf { report, outcome }
@@ -265,6 +269,7 @@ struct Samples {
     peak: Option<u64>,
     used: busy::Used,
     wall: Duration,
+    broker_wait_ms: Option<u64>,
 }
 
 fn report(
@@ -297,6 +302,7 @@ fn report(
         binaries: Vec::new(),
         stale_guard: None,
         in_run_queue_ms: None,
+        broker_wait_ms: samples.broker_wait_ms,
         compiled_inputs: None,
         wall: samples.wall,
         peak_bytes: samples.peak,

@@ -32,6 +32,7 @@ fn rung(r: Rung) -> &'static str {
         Rung::Format => "format",
         Rung::Typecheck => "typecheck",
         Rung::Test => "test",
+        Rung::Check => "check",
     }
 }
 

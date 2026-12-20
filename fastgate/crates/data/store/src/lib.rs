@@ -17,6 +17,8 @@ pub mod version;
 pub use case_key::CaseKeys;
 pub use home::{Home, PROJECT_ID_FILE, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
-pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, Located, Source, locate, locate_from};
+pub use locate::{
+    DEFAULT_DIR, DEFAULT_TEXT, Located, Source, downloads, locate, locate_from, user_home,
+};
 pub use project::{MAX_LEN as MAX_PROJECT_ID_LEN, ProjectId};
 pub use version::{OLDEST_USABLE, STATE_FORMAT, Version};

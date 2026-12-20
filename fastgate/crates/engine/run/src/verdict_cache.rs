@@ -3,6 +3,7 @@
 mod answered;
 mod around;
 mod boundary;
+mod cargo_advice;
 mod check;
 mod checks;
 mod compiled;
@@ -15,6 +16,8 @@ mod left;
 mod narrowed;
 mod outside;
 mod permit;
+pub mod preparation;
+pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
@@ -25,21 +28,18 @@ mod snapshot;
 mod suites;
 mod tools;
 
-pub(crate) enum PreparationMismatch {
-    Changed,
-    Unproven,
-}
-
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
-pub use handoff::BeforeHandoff;
+pub use handoff::{BeforeHandoff, SealedFile};
+pub use permit::fresh_steps;
+pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{SharedMetadata, run as ask_tool};
+pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
@@ -130,7 +130,10 @@ pub struct Run<'a> {
     contracts: boundary::Contracts,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
-    /// Starting snapshot digests captured before the run started any target, keyed by target name.
+    /// Shared setup evidence is separate from the bounded diagnostic notes.
+    revisions: Option<preparation::Revisions>,
+    preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
+    /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
@@ -144,6 +147,9 @@ pub struct Run<'a> {
     settled: BTreeMap<String, String>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
+    /// A read audit watches every leaf, including those refused before a snapshot.
+    /// These watches have no key, no pass and no place in normal settlement.
+    unkeyed: BTreeMap<String, boundary::Watch>,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -199,6 +205,9 @@ pub struct StaleSharedBuild {
     pub change: SharedChange,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Why `files` is empty though files changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<String>,
 }
 
 pub type Notes = BTreeMap<String, VerdictNote>;
@@ -249,11 +258,14 @@ impl<'a> Run<'a> {
         let repo = run.repo;
         let store = Results::open_verdict(run.home, run.project).ok()?;
         let keys = run.home.case_keys().ok()?;
-        let excluded = run.loaded.project.cache.exclude.iter();
         let place = Place {
             compiled: &run.loaded.compiled,
             folder: store.folder().to_owned(),
-            exclude: excluded.map(|name| name.value.clone()).collect(),
+            exclude: run
+                .loaded
+                .project
+                .fastignore
+                .prefixed(std::path::Path::new(&repo.prefix)),
             hints: store.hints(&run.loaded.root),
             repo,
         };
@@ -287,11 +299,14 @@ impl<'a> Run<'a> {
             wrong: Vec::new(),
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
+            revisions: None,
+            preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             audit: false,
+            unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
             handoff: None,
@@ -317,12 +332,10 @@ impl<'a> Run<'a> {
         digest: Option<String>,
         started_at: Option<(i64, i64)>,
     ) {
-        // A multiply owned part has no unique key. Its worker was already
-        // excluded from lookup and must not compare one parent's key to another.
+        // Even a part excluded from pass lookup can have a shared recipe
+        // whose post-step snapshot the worker must verify.
         let target = target.into();
-        if let Some(digest) = digest
-            && !self.looked.contains(&target)
-        {
+        if let Some(digest) = digest {
             self.starting_snapshots.insert(target, digest);
         }
         self.run_started = started_at;
@@ -404,6 +417,7 @@ impl<'a> Run<'a> {
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
+                note.preparation = self.preparation.get(&name).cloned();
                 if let Some(changes) = &mut note.changed_ignored {
                     changes.redact(|name| redactor.protects(name));
                 }
@@ -513,7 +527,7 @@ impl<'a> Run<'a> {
             let moment = moments.find(|(files, _)| Arc::ptr_eq(files, &pending.before.files));
             let (_, listing) = moment.expect("each look has its moment after");
             let listing = listing.as_ref().map_err(Clone::clone)?;
-            reader.snapshot(name, &pending.environment, &pending.launched, listing)
+            reader.snapshot(name, &pending.environment, &pending.launched, listing, None)
         });
         let mut ready: BTreeMap<usize, (Pending, Result<Snapshot, Unkeyable>)> = jobs
             .into_iter()
@@ -646,7 +660,15 @@ impl<'a> Run<'a> {
         let unchanged =
             pending
                 .before
-                .verify_unchanged(&after, Some(&mut outputs), self.redactor());
+                .verify_unchanged(&after, Some(&mut outputs), self.redactor(), &|path| {
+                    cargo_advice::program(
+                        self.loaded,
+                        &self.place.repo,
+                        self.redactor(),
+                        path,
+                        false,
+                    )
+                });
         let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -689,13 +711,17 @@ impl<'a> Run<'a> {
             )
         {
             if let Some(change) = change {
-                let files = if change == SharedChange::Compiler {
-                    Vec::new()
+                let (files, unnamed) = if change == SharedChange::Compiler {
+                    (Vec::new(), None)
                 } else {
                     self.changed_files_since(&pending.before)
                 };
-                self.stale_shared_build
-                    .push((target.name.clone(), StaleSharedBuild { change, files }));
+                let stale = StaleSharedBuild {
+                    change,
+                    files,
+                    unnamed,
+                };
+                self.stale_shared_build.push((target.name.clone(), stale));
             }
             return Ok(why);
         }
@@ -793,7 +819,7 @@ impl<'a> Run<'a> {
         let mut text = format!(
             "{}. If `{target}` writes {it}, commit these lines in {}:\n[target.{target}]\n\
              {}\nOnly add this if this target is the only writer of the file during its run",
-            why.0,
+            why.0.trim_end_matches('.'),
             self.config_of(target),
             offer.line
         );
@@ -810,11 +836,17 @@ impl<'a> Run<'a> {
     ) {
         use fastgate_cache::declared::IgnoredChange;
         let message = match change {
-            IgnoredChange::Named { path, exclude } => format!(
-                "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
-                 kept and the next run starts `{target}` again. If no test reads what an earlier \
-                 run left there, add `{exclude}` to `[cache] exclude`"
-            ),
+            IgnoredChange::Named { path, hint } => {
+                let mut text = format!(
+                    "`{path}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+                     kept and the next run starts `{target}` again."
+                );
+                if let Some(hint) = hint {
+                    text.push(' ');
+                    text.push_str(&hint);
+                }
+                text
+            }
             IgnoredChange::Protected => format!(
                 "1 protected ignored file changed while `{target}` ran. The pass was not stored."
             ),
@@ -836,7 +868,7 @@ impl<'a> Run<'a> {
         let Some(text) = left::left_behind(
             target,
             appeared,
-            appeared.exclude(),
+            &self.place.exclude,
             written,
             self.redactor(),
         ) else {
@@ -849,20 +881,47 @@ impl<'a> Run<'a> {
         ));
     }
 
-    /// Up to three of the target's files that changed after the run began.
-    fn changed_files_since(&self, before: &Snapshot) -> Vec<String> {
+    /// Up to three paths of the key written after the run started, the ignored ones included,
+    /// or why none is named.
+    fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
         let Some(boundary) = self.run_started else {
-            return Vec::new();
+            let why = "the worker was not told when the run started";
+            return (Vec::new(), Some(why.into()));
         };
-        before
-            .inputs()
-            .changed_since(boundary, 3)
-            .into_iter()
-            .filter_map(|path| {
-                self.visible_ignored(path.strip_prefix(&self.loaded.root).unwrap_or(&path))
-            })
-            .collect()
+        let inputs = before.inputs();
+        let mut candidates = inputs.changed_since(boundary, usize::MAX);
+        // Only a name that may be shown is picked, so a protected one hides no other.
+        let shown = |path: &Path| self.visible_ignored(path).is_some();
+        candidates.extend(
+            inputs
+                .whole()
+                .and_then(|whole| whole.ignored_since(boundary, shown)),
+        );
+        let root = &self.loaded.root;
+        shown_changes(candidates, |path| {
+            self.visible_ignored(path.strip_prefix(root).unwrap_or(path))
+        })
     }
+}
+
+/// Up to three of the changed `candidates` that `shown` may show, picked after the protected ones
+/// are left out, or why none is named.
+fn shown_changes(
+    candidates: Vec<PathBuf>,
+    shown: impl Fn(&Path) -> Option<String>,
+) -> (Vec<String>, Option<String>) {
+    let found = candidates.len();
+    let files: Vec<_> = candidates
+        .iter()
+        .filter_map(|path| shown(path))
+        .take(3)
+        .collect();
+    let unnamed = match (files.is_empty(), found) {
+        (false, _) => None,
+        (true, 0) => Some("no path of its key written after the run started was identified"),
+        (true, _) => Some("the names of the changed paths are protected"),
+    };
+    (files, unnamed.map(str::to_owned))
 }
 
 /// Why a target the run never looked up reuses nothing.
@@ -890,6 +949,16 @@ impl Run<'_> {
         asked: Vec<(String, BTreeMap<String, String>)>,
         above: &[String],
     ) -> Decided {
+        // A worker with a multiply owned part cannot reuse or store its
+        // pass. Still verify this parent's preparation against its files.
+        if self.revisions.is_some()
+            && let [(name, _)] = asked.as_slice()
+            && self.looked.contains(name)
+        {
+            self.above.insert(name.clone(), above.to_vec());
+            self.snapshots(&asked);
+            return Decided::default();
+        }
         let mut once = Vec::new();
         for (target, environment) in asked {
             if self.looked.insert(target.clone()) {
@@ -915,23 +984,29 @@ impl Run<'_> {
         &mut self,
         target: &str,
         now: Option<&String>,
-    ) -> Result<(), PreparationMismatch> {
+        seal: &preparation::Seal,
+    ) -> Result<(), Unkeyable> {
         let prior = self.starting_snapshots.get(target);
-        // An unkeyable worker with no snapshot at either end has no pass to publish.
-        if prior == now {
+        let now = now.or_else(|| self.worker_revision(target).map(|row| &row.snapshot));
+        let same = prior
+            .zip(now)
+            .is_some_and(|(prior, now)| snapshot::handoff(prior) == snapshot::handoff(now));
+        if same && self.confirms(target, seal) {
             return Ok(());
         }
-        let mismatch = match prior {
-            Some(_) => PreparationMismatch::Changed,
-            None => PreparationMismatch::Unproven,
-        };
+        if prior.is_none() && now.is_none() && !seal.blocked() && !self.requires_preparation(target)
+        {
+            return Ok(());
+        }
         self.forget(target);
         self.settled.remove(target);
-        self.refuse(
-            target,
-            "the shared preparation inputs could not be verified",
-        );
-        Err(mismatch)
+        let why = "the shared preparation inputs could not be verified";
+        self.refuse(target, why);
+        Err(Unkeyable(why.into()))
+    }
+
+    pub(crate) fn inspected(&self, target: &str) -> bool {
+        self.pending.contains_key(target)
     }
 
     /// What a runner may do with the test programs of `target`, which the run looked up: `None`
@@ -940,10 +1015,11 @@ impl Run<'_> {
         use fastgate_reuse::program::Mode;
         // A program that does not run is not watched, so the ignored files it reads would be
         // missing from the new pass while a watch is planned or running.
-        if self
-            .pending
-            .get(target)
-            .is_some_and(|pending| pending.watch.watching())
+        if self.audit
+            || self
+                .pending
+                .get(target)
+                .is_some_and(|pending| pending.watch.watching())
         {
             return None;
         }
@@ -974,7 +1050,7 @@ impl Run<'_> {
 
     /// Keeps what a part that ran fresh proved, until the run stores its passes.
     pub(crate) fn part_ended(&mut self, part: &TargetReport) {
-        if self.pending.contains_key(&part.name) {
+        if self.audit || self.pending.contains_key(&part.name) {
             self.leaves.push(part.evidence());
         }
     }
@@ -1027,6 +1103,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
     tests::RELOADS.with(|count| count.set(count.get() + 1));
     fastgate_workspace::config::load(options).is_ok_and(|current| {
         current.root == loaded.root
+            && current.missing_rule == loaded.missing_rule
             && current.project == loaded.project
             && current.consulted_files == loaded.consulted_files
     })
@@ -1039,6 +1116,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         why: why.into(),
         changed: Vec::new(),
         changed_ignored: None,
+        preparation: None,
         ignored_pass: None,
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,

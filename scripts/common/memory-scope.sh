@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run a command from the current folder under the same memory lid as ctl gate.
+# Run a command, such as a raw cargo test, from the current folder under the per-user lock and the
+# memory lid of scripts/gate/_lock.sh, sized by the TESTING settings.
 set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$script_dir/_lib.sh"

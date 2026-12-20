@@ -328,7 +328,6 @@ fn shared_metadata_misses_when_cargo_symlink_or_path_order_changes() {
 mod recording {
     use super::*;
     use crate::verdict_cache::tools::Answers;
-    use std::collections::BTreeSet;
 
     /// A Cargo that prints the fixture's answer to `cargo metadata` in a folder.
     struct FakeCargo {
@@ -487,7 +486,7 @@ mod recording {
             Files::look(
                 &repo,
                 &root.join("index"),
-                &BTreeSet::new(),
+                &Default::default(),
                 Instant::now() + Duration::from_secs(10),
             )
             .unwrap(),
@@ -589,7 +588,7 @@ mod recording {
             Files::look(
                 &repo,
                 &dir.path().join("index"),
-                &BTreeSet::new(),
+                &Default::default(),
                 Instant::now() + Duration::from_secs(10),
             )
             .unwrap(),
@@ -725,7 +724,7 @@ mod recording {
             Files::look(
                 &repo,
                 &dir.path().join("idx"),
-                &BTreeSet::new(),
+                &Default::default(),
                 Instant::now() + Duration::from_secs(10),
             )
             .unwrap(),
@@ -907,7 +906,7 @@ mod recording {
             Files::look(
                 &repo,
                 &root.join("idx"),
-                &BTreeSet::new(),
+                &Default::default(),
                 Instant::now() + Duration::from_secs(10),
             )
             .unwrap(),

@@ -12,15 +12,10 @@ use crate::pages::opened::{facts, fault};
 use crate::pages::{Column, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
-use crate::widgets::{bar, cut, dash, ends, label};
+use crate::widgets::{bar, dash, label};
 use fastgate_status::{CommandFailure, CommandRun, Commands};
 use ratatui::text::{Line, Span};
 use std::path::Path;
-
-/// With fewer cells than this the count would leave no room for the cause.
-const COUNTED: u16 = 20;
-/// With fewer cells than this the place would take the room of the cause.
-const PLACED: u16 = 46;
 
 /// What is worked out once for each document.
 pub(super) struct Row {
@@ -235,12 +230,7 @@ pub(super) fn cells(
     }
     cells.push(whole(cx, row, run, set));
     let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
-    cells.push(instead(cx, run, bar_cells).unwrap_or_else(|| {
-        Line::from(match run.parts.read() {
-            Some(parts) => bar::phases(t, parts, bar_cells),
-            None => bar::bar(t, None, bar_cells),
-        })
-    }));
+    cells.push(went(cx, run, bar_cells));
     cells.push(written(cx, row, run));
     if !compact {
         cells.push(reused(cx, run));
@@ -298,12 +288,7 @@ pub(super) fn told_beside(
     let t = cx.theme;
     let name = super::detail::NAME;
     let cells = width.saturating_sub(name);
-    let bar = instead(cx, run, cells).unwrap_or_else(|| {
-        Line::from(match run.parts.read() {
-            Some(parts) => bar::phases(t, parts, cells),
-            None => bar::bar(t, None, cells),
-        })
-    });
+    let bar = went(cx, run, cells);
     let mut lines = vec![
         label(t, "Result", name, result(cx, run).spans),
         label(t, "Time went", name, bar.spans),
@@ -395,28 +380,49 @@ fn unknown(cx: &Cx<'_>) -> Line<'static> {
     Line::from(cx.theme.span(Role::Dim, UNKNOWN))
 }
 
-/// `3 of 60: api item 2 has its price   api.rs:118`. `None`: the bar says more.
-fn instead(cx: &Cx<'_>, run: &CommandRun, cells: u16) -> Option<Line<'static>> {
+/// Where the time went: the bar of its phases, and for a run that failed a mark at its end that
+/// says how much failed and where, `✗ 3 of 60 api.rs:118`. The bar gives the mark at most half
+/// of its cells, and the mark gives way from its file to its sign alone. The detail and the run's
+/// page say what failed.
+fn went(cx: &Cx<'_>, run: &CommandRun, cells: u16) -> Line<'static> {
+    let t = cx.theme;
     if silent(run).is_some() {
-        return Some(Line::from(lane::untold(cx.theme, run.parts.read(), cells)));
+        return Line::from(lane::untold(t, run.parts.read(), cells));
     }
-    let first = fault::first_failure(run)?;
-    let mut what = Line::raw(say::cause::of(first));
-    if let Some(much) = much(run, first).filter(|_| cells >= COUNTED) {
-        what.spans.insert(0, Span::raw(format!("{much}: ")));
-    }
-    let place = first.location.as_deref().filter(|_| cells >= PLACED);
-    let Some(place) = place.map(say::cause::place) else {
-        return Some(cut(what, cells));
+    let mark = fault::first_failure(run).map(|first| failed(cx, run, first, cells / 2));
+    let mark = mark.filter(|mark| mark.width() > 0).unwrap_or_default();
+    let room = cells.saturating_sub(u16::try_from(mark.width()).unwrap_or(cells));
+    let mut line = Line::from(match run.parts.read() {
+        Some(parts) => bar::phases(t, parts, room),
+        None => bar::bar(t, None, room),
+    });
+    line.extend(mark.spans);
+    line
+}
+
+/// ` ✗ 3 of 60 api.rs:118`, as much of it as fits in `room` cells.
+fn failed(cx: &Cx<'_>, run: &CommandRun, first: &CommandFailure, room: u16) -> Line<'static> {
+    let t = cx.theme;
+    let (sign, role) = match first.status.as_str() {
+        fastgate_status::outcome::NOT_RUN => ("!", Role::Warn),
+        _ => ("✗", Role::Bad),
     };
+    let much = much(run, first).map(|much| format!(" {much}"));
     // The folders say the least, and the detail has them.
-    let file = place.rsplit(['/', '\\']).next().unwrap_or(place);
-    let file = say::tail(file, usize::from(cells / 3));
-    Some(ends(
-        what,
-        Line::from(cx.theme.span(Role::Dim, file)),
-        cells,
-    ))
+    let place = first.location.as_deref().map(say::cause::place);
+    let file = place.map(|place| place.rsplit(['/', '\\']).next().unwrap_or(place));
+    let marks = [
+        (much.clone(), file.map(|file| format!(" {file}"))),
+        (much, None),
+        (None, None),
+    ];
+    let room = usize::from(room);
+    let fits = marks.into_iter().find_map(|(much, file)| {
+        let mut line = Line::from(t.span(role, format!(" {sign}{}", much.unwrap_or_default())));
+        line.extend(file.map(|file| t.span(Role::Dim, file)));
+        (line.width() <= room).then_some(line)
+    });
+    fits.unwrap_or_default()
 }
 
 /// How many tests failed and of how many, or the target that failed as a whole when the row does

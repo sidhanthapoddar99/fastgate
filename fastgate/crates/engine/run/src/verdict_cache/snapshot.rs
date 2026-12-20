@@ -17,9 +17,10 @@ use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInput
 use fastgate_workspace::select::Pattern;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -37,10 +38,7 @@ pub(super) fn until() -> Instant {
 
 /// The commands of the hooks around each copy of the target's database, which run from the root.
 pub(super) fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
-    let RunKind::Rust(rust) = &run.kind else {
-        return Vec::new();
-    };
-    let name = rust.database.as_ref();
+    let name = run.database.as_ref();
     let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
         return Vec::new();
     };
@@ -59,7 +57,7 @@ pub(super) struct Snapshot {
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
-    inputs: RunInputs,
+    inputs: Arc<RunInputs>,
     facts: Facts,
     digest: OnceLock<String>,
     toolchain: OnceLock<String>,
@@ -74,7 +72,7 @@ impl Snapshot {
     pub(super) fn new(
         warning: Option<String>,
         files: Arc<Files>,
-        inputs: RunInputs,
+        inputs: impl Into<Arc<RunInputs>>,
         facts: Facts,
         outputs: Outputs,
     ) -> Self {
@@ -84,7 +82,7 @@ impl Snapshot {
             data_note: String::new(),
             test_files: None,
             files,
-            inputs,
+            inputs: inputs.into(),
             facts,
             outputs: Arc::new(outputs),
             digest: OnceLock::new(),
@@ -103,7 +101,9 @@ impl Snapshot {
     #[cfg(test)]
     pub(super) fn include(&mut self, stamp: fastgate_cache::input::InputStamp) {
         self.digest.take();
-        self.inputs.include([stamp]);
+        Arc::get_mut(&mut self.inputs)
+            .expect("private test inputs")
+            .include([stamp]);
     }
 
     /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
@@ -112,11 +112,14 @@ impl Snapshot {
         after: &Self,
         outputs: Option<&mut fastgate_cache::declared::Outputs>,
         redactor: &crate::process::redact::Redactor,
+        advice: &dyn Fn(&std::path::Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
-        self.inputs
-            .verify_with_names(&after.inputs, outputs, &|path| {
-                redactor.visible_ignored(path)
-            })?;
+        self.inputs.verify_with_names(
+            &after.inputs,
+            outputs,
+            &|path| redactor.visible_ignored(path),
+            advice,
+        )?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }
@@ -133,23 +136,33 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
-    /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
-    /// change to only the compiler is never reported as a file change.
-    pub(super) fn digest(&self) -> &str {
+    /// The look one process hands another: three SHA-256 hex digests joined by `:`. The first
+    /// two are the [`handoff`] key: (1) every stamp with its filesystem observation, every counted
+    /// file and folder name and the non-compiler facts, and (2) the compiler and Cargo version
+    /// facts, so a change to only the compiler is never reported as a file change. The third adds
+    /// the stamps of the folders of declared reads to (1), which move with any new name in them,
+    /// even one made and removed again between the two looks.
+    pub(super) fn key(&self) -> &str {
         self.digest.get_or_init(|| {
             let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
             self.inputs.feed_verdict_state(&mut hash);
             let inputs = self.with_facts(hash, false);
-            format!("{inputs}:{}", self.toolchain_digest())
+            let strict = match self.inputs.folder_stamps() {
+                None => inputs.clone(),
+                Some(stamps) => {
+                    let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-folders-v1\0");
+                    hash.update(inputs.as_bytes());
+                    hash.update(stamps);
+                    fastgate_base::hex::encode(hash.finalize())
+                }
+            };
+            format!("{inputs}:{}:{strict}", self.toolchain_digest())
         })
     }
 
-    pub(super) fn inputs_digest(&self) -> &str {
-        self.digest()
-            .split_once(':')
-            .expect("the two joined digests")
-            .0
+    /// The third part of [`Self::key`].
+    pub(super) fn strict_inputs_digest(&self) -> &str {
+        self.key().rsplit(':').next().expect("three joined digests")
     }
 
     // The after-snapshot only needs this part, so checking it never hashes the files.
@@ -182,6 +195,15 @@ impl Snapshot {
     }
 }
 
+/// What two looks compare at the handoff after shared steps, where the steps' own proof already
+/// kept every folder's stamp: the first two parts of a [`Snapshot::key`], without the folders'
+/// stamps, which move with any new name beside a read, such as a build folder a tool makes.
+pub(super) fn handoff(key: &str) -> &str {
+    key.match_indices(':')
+        .nth(1)
+        .map_or(key, |(at, _)| &key[..at])
+}
+
 fn is_toolchain_fact(key: &str) -> bool {
     matches!(key, "rustc" | "cargo")
 }
@@ -190,6 +212,7 @@ fn is_toolchain_fact(key: &str) -> bool {
 /// `Reload` box and a shadow ledger that need not be `Sync`.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
+    audit: bool,
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
@@ -206,6 +229,7 @@ pub(super) struct Reader<'a> {
 impl<'a> Run<'a> {
     pub(super) fn reader(&self) -> Reader<'_> {
         Reader {
+            audit: self.audit,
             loaded: self.loaded,
             languages: self.languages,
             answers: &self.answers,
@@ -221,6 +245,24 @@ impl<'a> Run<'a> {
 }
 
 impl Reader<'_> {
+    /// Every launch of the target runs on a fresh copy of its database, so what builds and serves
+    /// the copy is part of what its pass proves. `None` for a target with no database and for a
+    /// check, which names none.
+    fn database_fact(
+        &self,
+        run: &fastgate_workspace::config::Run,
+        check: bool,
+        moment: &Arc<Files>,
+    ) -> Result<Option<(String, String)>, Unkeyable> {
+        let Some(name) = run.database.as_deref().filter(|_| !check) else {
+            return Ok(None);
+        };
+        let state = self
+            .answers
+            .database_state(name, moment, self.languages.databases());
+        Ok(Some(("database".into(), state.map_err(Unkeyable)?)))
+    }
+
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
     /// across threads.
     pub(super) fn snapshot(
@@ -229,13 +271,16 @@ impl Reader<'_> {
         environment: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
         listing: &Listing<'_>,
+        preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Snapshot, Unkeyable> {
-        fastgate_base::trace::record_input_snapshot();
         self.answers.look_at(listing.files());
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
+        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
+        let from = (cwd, asked);
         let check = self.checked.get(target);
         let definition = loaded.project.target.get(target);
         // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
@@ -262,13 +307,14 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, (environment, launched), listing)?
+                .derived(target, from, (environment, launched), listing)?
                 .unwrap_or_default(),
         };
         // The key of a target that may read any listed file in its reach needs the bytes of each.
         // The look after the run starts from this moment's own look, which the extended look of
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
+        facts.extend(self.database_fact(run, check.is_some(), &moment)?);
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
@@ -277,10 +323,18 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
         let reach = if inspect && check.is_none() {
-            self.commands(run, (beside_it, !images.is_empty()), launched, listing)?
+            self.commands(
+                target,
+                &steps,
+                (beside_it, !images.is_empty()),
+                launched,
+                listing,
+                preparation.filter(|_| !steps.is_empty()),
+            )?
         } else {
             Reach::default()
         };
+        facts.extend(self.contracts.rules(loaded, self.repo)?);
         let data_note = reach.data_note();
         facts.extend(
             reach
@@ -290,6 +344,7 @@ impl Reader<'_> {
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
+        beside.include_routes(loaded, target, computed);
         let wide = if computed || reach.needs_checkout {
             listing.checkout(until())?
         } else if whole_reach {
@@ -300,7 +355,7 @@ impl Reader<'_> {
         let listing = wide.as_deref().unwrap_or(listing);
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
-        let kind = (&run.kind, &ignored, promised.as_slice());
+        let kind = (run, &ignored, promised.as_slice());
         // A table can add reads, never remove lane inputs. An unavailable
         // optional package graph therefore cannot weaken the boundary.
         // Required build and doctest scans already returned errors above.
@@ -317,9 +372,8 @@ impl Reader<'_> {
                 files.extend(extra);
             }
         }
-        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
-        let which = around::which(self.answers, cwd, (environment, launched));
+        let which = around::which(self.answers, asked, (environment, launched));
         let request = declared::Request {
             root: &loaded.root,
             cwd,
@@ -348,17 +402,19 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
             let place = python::Place {
                 inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
+                asked,
                 search: request.search,
                 env: launched,
                 which: &*which,
             };
-            let ask = |query: &ToolQuery| self.answers.ask(query, environment, launched);
+            let ask =
+                |query: &ToolQuery| self.answers.ask(&moved(query, from), environment, launched);
             facts.extend(
                 python
                     .map(|home| place.packages(&home, until()))
@@ -369,19 +425,15 @@ impl Reader<'_> {
                 facts.extend(self.reached(run, &reach, reached, listing)?);
             }
         }
-        facts.extend(containers::images(
-            &images,
-            &reach.engines,
-            cwd,
-            &|query| {
-                let limit = containers::LIMIT;
-                self.answers.ask_within(query, environment, launched, limit)
-            },
-        )?);
+        let images = (&images[..], asked);
+        facts.extend(self.image_facts(target, &steps, images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
-        if check.is_none() {
-            scope(&mut inputs, &request, target, listing, &outputs, &reach)?;
-        }
+        let inputs = if check.is_none() {
+            scope(inputs, &request, target, listing, &outputs, &reach)?
+        } else {
+            fastgate_base::trace::record_input_snapshot();
+            Arc::new(inputs)
+        };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
         snapshot.computed = reach.computed;
@@ -389,14 +441,48 @@ impl Reader<'_> {
         Ok(snapshot)
     }
 
+    fn image_facts(
+        &self,
+        target: &str,
+        steps: &[(&str, &Step)],
+        (images, asked): (&[&str], &Path),
+        reach: &Reach,
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+    ) -> Result<Facts, Unkeyable> {
+        if images.is_empty() {
+            return Ok(Vec::new());
+        }
+        let config = &self.loaded.config;
+        let root = &self.loaded.root;
+        let mut facts = containers::images(images, &reach.engines, asked, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?;
+        facts.extend(
+            crate::session::go_flags::image_inputs(
+                self.languages,
+                (root, asked),
+                config,
+                target,
+                launched,
+                steps,
+            )
+            .map_err(Unkeyable)?,
+        );
+        Ok(facts)
+    }
+
     /// Find computed launches before deciding how much of the checkout to count.
     fn commands(
         &self,
-        run: &fastgate_workspace::config::Run,
+        target: &str,
+        steps: &[(&str, &Step)],
         (beside_it, images): (Vec<Vec<String>>, bool),
         env: &BTreeMap<String, String>,
         listing: &Listing<'_>,
+        mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
+        let run = &self.loaded.config.runs[target];
         let mut own = run.wrap.clone();
         // A Rust target's own words are a filter, which names tests and no program.
         if !matches!(run.kind, RunKind::Rust(_)) {
@@ -415,13 +501,37 @@ impl Reader<'_> {
         let cwd = run.cwd.as_deref().unwrap_or(listing.root());
         let cwd = fastgate_base::path::canonical(cwd).unwrap_or_else(|_| cwd.into());
         let root = listing.root();
+        let own_index = beside_it.len();
+        let uses_go = |index: usize| {
+            if let Some((name, _)) = steps.get(index) {
+                self.languages.go_flags.require(format!("step.{name}"));
+            } else if index == own_index {
+                self.languages.go_flags.require(target.into());
+            }
+        };
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
         let commands = beside_it.chain([(cwd, own)]);
-        let found = reach(self.sources, listing.files(), env, images, commands.clone())?;
+        let found = reach(
+            self.sources,
+            listing.files(),
+            env,
+            images,
+            commands.clone(),
+            uses_go,
+            preparation.as_deref_mut(),
+        )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(self.sources, all.files(), env, images, commands)?;
+            let mut complete = reach(
+                self.sources,
+                all.files(),
+                env,
+                images,
+                commands,
+                uses_go,
+                preparation,
+            )?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.
@@ -456,6 +566,7 @@ impl Reader<'_> {
     fn derived(
         &self,
         target: &str,
+        from: (&Path, &Path),
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
         listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
@@ -464,6 +575,7 @@ impl Reader<'_> {
             return Ok(None);
         }
         let ask = |query: &ToolQuery| {
+            let query = &*moved(query, from);
             let settled_by = self.languages.settled_by(run, query);
             let place = (listing, &settled_by[..]);
             self.answers.ask_settled_at(
@@ -472,6 +584,7 @@ impl Reader<'_> {
                 place,
                 |answer, settlers| {
                     let sub_ask = |sub: &ToolQuery| {
+                        let sub = &*moved(sub, from);
                         let sub_by = self.languages.settled_by(run, sub);
                         self.answers.ask_settled_at(
                             sub,
@@ -491,7 +604,7 @@ impl Reader<'_> {
             )
         };
         self.languages
-            .pass_inputs(&self.loaded.root, run, launched, &ask)
+            .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
             .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?
             .map(Some)
             .map_err(Unkeyable)
@@ -527,11 +640,11 @@ fn counted(
 fn table_reads<'t>(
     table: &'t Table,
     target: &str,
-    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
+    (run, ignored, promised): (&fastgate_workspace::config::Run, &Ignored, &[String]),
 ) -> Option<Reads<'t>> {
-    let (language, database) = match kind {
-        RunKind::Rust(rust) => (Language::Rust, rust.database.is_some()),
-        RunKind::Go(_) => (Language::Go, false),
+    let language = match &run.kind {
+        RunKind::Rust(_) => Language::Rust,
+        RunKind::Go(_) => Language::Go,
         RunKind::Suite(suite) => {
             let language = super::suites::language(suite)?;
             return fastgate_reuse::whole::suite(table, language, target);
@@ -541,33 +654,54 @@ fn table_reads<'t>(
     let mut read = matches!(ignored, Ignored::OwnPackages)
         .then(|| fastgate_reuse::whole::reads(table, language, promised))
         .flatten()?;
-    read.narrows &= !database;
+    read.narrows &= run.database.is_none();
     Some(read)
 }
 
 /// One scope determines both pass content and the revisions checked during a run.
 fn scope(
-    inputs: &mut RunInputs,
+    inputs: RunInputs,
     request: &declared::Request<'_>,
     target: &str,
     listing: &Listing<'_>,
     outputs: &Outputs,
     reach: &Reach,
-) -> Result<(), Unkeyable> {
-    if !reach.computed.is_empty() {
-        inputs.scope_to_checkout(listing, outputs)?;
-        if !fastgate_reuse::observe::AVAILABLE
-            && inputs.whole().is_some_and(|w| {
-                w.uncovered()
-                    .iter()
-                    .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
-            })
-        {
-            return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
-        }
-    } else {
-        inputs.scope_with_sources(request, target, outputs, &reach.sources)?;
+) -> Result<Arc<RunInputs>, Unkeyable> {
+    let sources = reach.computed.is_empty().then_some(&reach.sources);
+    let inputs = listing.project_inputs(inputs, request, target, outputs, sources)?;
+    if sources.is_none()
+        && !fastgate_reuse::observe::AVAILABLE
+        && inputs.whole().is_some_and(|w| {
+            w.uncovered()
+                .iter()
+                .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
+        })
+    {
+        return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
+    Ok(inputs)
+}
 
-    Ok(())
+/// `query` as the look asks it: a question in the target's `cwd`, or below it, is asked from the
+/// folder chosen for the look, `from.1`, while a step has yet to make `cwd`. Every process a look
+/// starts for a target, a language's version question included, goes through here.
+fn moved<'q>(query: &'q ToolQuery, (cwd, asked): (&Path, &Path)) -> Cow<'q, ToolQuery> {
+    if asked == cwd || !query.cwd.starts_with(cwd) {
+        return Cow::Borrowed(query);
+    }
+    Cow::Owned(ToolQuery {
+        cwd: asked.to_owned(),
+        ..query.clone()
+    })
+}
+
+/// The folder that the tools of a target starting in `cwd` are asked from. No step makes the
+/// `cwd` of a target that needs none, so its pass holds only while the folder is there: the
+/// target cannot start without it.
+fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path, Unkeyable> {
+    if !prepared && matches!(cwd.try_exists(), Ok(false)) {
+        let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
+        return Err(Unkeyable(format!("its `cwd`, `{shown}`, does not exist")));
+    }
+    Ok(super::tools::asked_from(cwd, prepared))
 }

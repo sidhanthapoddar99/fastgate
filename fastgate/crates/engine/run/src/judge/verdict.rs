@@ -61,6 +61,20 @@ pub enum Why {
     NoTime,
 }
 
+impl Why {
+    /// The word a report and the store give the reason, the one serde writes.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Flaky => "flaky",
+            Self::TimedOut => "timed_out",
+            Self::OverBudget => "over_budget",
+            Self::NoResult => "no_result",
+            Self::NoTime => "no_time",
+        }
+    }
+}
+
 /// One judged case.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Judged {

@@ -1,0 +1,202 @@
+use super::*;
+use std::cell::Cell;
+use std::fs;
+
+thread_local! {
+    /// How many times a decision looked for a rule file in a folder.
+    pub(super) static PROBES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn rules(text: &str) -> FastIgnore {
+    FastIgnore::parse([(".fastignore".into(), text.into())].into()).unwrap()
+}
+
+#[test]
+fn the_hint_reopens_the_excluded_parents_and_preserves_siblings() {
+    let old = "/bench-data/\n!/bench-data/logs/view\n";
+    let path = Path::new("bench-data/logs/view");
+    let ignores = rules(old);
+    assert!(ignores.skips(path, false));
+    let hint = ignores.hint(path).unwrap();
+    let (_, advice) = hint.split_once("If a test reads it, add ").unwrap();
+    let lines = advice
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let reopened = rules(&format!("{old}{lines}\n"));
+    assert!(!reopened.skips(path, false), "{hint}");
+    assert!(reopened.hint(path).is_none());
+    for sibling in ["bench-data/tmp", "bench-data/logs/tmp"] {
+        assert!(reopened.skips(sibling.as_ref(), false), "{hint}");
+    }
+}
+
+#[test]
+fn the_same_paths_are_ignored_as_in_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("app/logs")).unwrap();
+    fs::create_dir_all(root.join("logs")).unwrap();
+    fs::create_dir_all(root.join("app/deep")).unwrap();
+    let files = [
+        (
+            ".fastignore",
+            "/logs/\n!/logs/child\n*.tmp\n**/generated/**\n\\!flag\n\\#name\nspace\\ \n{a,b}\n#comment\n",
+        ),
+        ("app/.fastignore", "!/x.tmp\n/deep/*\n!/deep/[ab].js\n"),
+        ("logs/.fastignore", "!child\n"),
+    ];
+    for (name, text) in files {
+        fs::write(root.join(name.replace(".fastignore", ".gitignore")), text).unwrap()
+    }
+    let compiled =
+        FastIgnore::parse(files.map(|(p, t)| (p.to_owned(), t.to_owned())).into()).unwrap();
+    let git = |args: &[&str]| crate::git::run_git(root, args, &[1]).unwrap();
+    git(&["init", "-q"]);
+    let paths = [
+        "app/x.tmp",
+        "app/logs/x",
+        "app/nested/x.tmp",
+        "logs/child",
+        "logs",
+        "app/deep/a.js",
+        "app/deep/c.js",
+        "!flag",
+        "#name",
+        "generated/x",
+        "generated",
+        "app/generated/file",
+        "app/space ",
+        "app/{a,b}",
+        "app/a",
+    ];
+    let listed = git(&[&["check-ignore", "--no-index", "--"][..], &paths].concat());
+    let ignored = std::str::from_utf8(&listed.stdout)
+        .unwrap()
+        .lines()
+        .collect::<Vec<_>>();
+    for path in paths {
+        assert_eq!(
+            compiled.skips(path.as_ref(), root.join(path).is_dir()),
+            ignored.contains(&path),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn the_hint_uses_the_deepest_file_that_can_decide_and_quotes_git_literals() {
+    let rules = |line: &str| {
+        FastIgnore::parse([("lib/.fastignore".into(), format!("/out/\n{line}"))].into()).unwrap()
+    };
+    let path = Path::new("lib/out/a[1].log");
+    let mut hint = rules("").hint(path).unwrap();
+    assert!(
+        hint.contains(r#"`/out/a\[1\].log` to `lib/.fastignore`"#),
+        "{hint}"
+    );
+    let (_, advice) = hint.split_once("If a test reads it, add ").unwrap();
+    let lines = advice
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let fixed = rules(&lines);
+    assert!(fixed.keeps(path, false));
+    assert!(fixed.skips("lib/out/a1.log".as_ref(), false));
+    fixed.refresh_hints(&mut hint);
+    assert!(hint.is_empty());
+}
+
+#[test]
+fn reopening_a_parent_also_handles_its_newly_active_rules() {
+    let mut files = BTreeMap::from([
+        (".fastignore".to_owned(), "/logs/\n".to_owned()),
+        (
+            "logs/.fastignore".to_owned(),
+            "/input\n!/other\n".to_owned(),
+        ),
+    ]);
+    let path = Path::new("logs/input");
+    let mut hint = FastIgnore::parse(files.clone())
+        .unwrap()
+        .hint(path)
+        .unwrap();
+    let (_, advice) = hint.split_once("If a test reads it, add ").unwrap();
+    let (steps, _) = advice.split_once(" to keep it counted").unwrap();
+    for step in steps.split(", then add ") {
+        let (lines, file) = step
+            .split_once("` to `")
+            .map_or((step, ".fastignore"), |(lines, file)| {
+                (lines, file.trim_end_matches('`'))
+            });
+        let text = files.get_mut(file).expect("a named rule file");
+        for line in lines.split("`, then `") {
+            text.push_str(line.trim_matches('`'));
+            text.push('\n');
+        }
+    }
+    let fixed = FastIgnore::parse(files).unwrap();
+    assert!(fixed.keeps(path, false), "{hint}");
+    assert!(fixed.skips("logs/other".as_ref(), false), "{hint}");
+    fixed.refresh_hints(&mut hint);
+    assert!(hint.is_empty());
+}
+
+#[test]
+fn only_proven_blanket_exclusions_can_drop_a_parent_revision() {
+    let dir = Path::new("work");
+    let marker = |p: &Path| p == Path::new("work/.keep");
+    for text in [
+        "/work/",
+        "work/*",
+        "/work/**",
+        "work\n!/work/\n/work/*\n!/work/.keep",
+    ] {
+        assert!(rules(text).excludes_new_children(dir, marker), "{text}");
+    }
+    for text in [
+        "/work/*.tmp",
+        "/work/*\n!/work/missing",
+        "/work/*\n!/work/*.in",
+        "/work/*\n!input",
+        "/work/*\n!**/input",
+        "/work/*\n!/work/next/",
+        "/work/*\n!/work/.keep",
+    ] {
+        assert!(!rules(text).excludes_new_children(dir, |_| false), "{text}");
+    }
+    let nested = FastIgnore::parse(
+        [
+            (".fastignore".into(), "/work/*".into()),
+            ("work/.fastignore".into(), "!input".into()),
+        ]
+        .into(),
+    )
+    .unwrap();
+    assert!(!nested.excludes_new_children(dir, marker));
+    let own = rules("/work/*\n!/work/.keep").prefixed(Path::new("app"));
+    assert!(own.excludes_new_children(Path::new("app/work"), |p| p == Path::new("app/work/.keep")));
+    assert!(!own.excludes_new_children(dir, marker));
+}
+
+/// With an exception, a path is decided at each of its folders by the nearest rule file above
+/// that folder. The rule files above the path are found once, so a deeper path costs a probe per
+/// name, not one per name for each of its folders.
+#[test]
+fn a_deep_path_looks_for_rule_files_once_per_name() {
+    let ignores = rules("/logs/*\n!/logs/keep\n");
+    let names: Vec<String> = (0..20).map(|at| format!("d{at}")).collect();
+    let deep = PathBuf::from(names.join("/")).join("file.rs");
+    PROBES.set(0);
+    assert!(!ignores.skips(&deep, false));
+    let probes = PROBES.get();
+    assert!(probes <= 2 * (names.len() + 1), "{probes} probes");
+    // The same answers as before, whatever the depth.
+    assert!(ignores.skips(Path::new("logs/a/b/c.txt"), false));
+    assert!(ignores.keeps(Path::new("logs/keep"), false));
+    assert!(!ignores.skips(Path::new("app/logs/x"), false));
+}

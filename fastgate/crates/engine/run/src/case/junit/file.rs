@@ -17,7 +17,9 @@ pub(super) fn read_kept(
     read_copy(folder, name, folder, name, mask)
 }
 
-/// Reads private evidence and publishes only the masked copy.
+/// Reads private evidence and returns and keeps only its masked rows, so no secret the
+/// producer wrote reaches a judge, a report or a log. Names that masking makes equal are
+/// numbered as any other repeated names.
 pub fn read_copy(
     folder: &Folder,
     name: &str,
@@ -28,33 +30,28 @@ pub fn read_copy(
     let Some(bytes) = folder.read(name)? else {
         return Ok(None);
     };
-    let mut parsed = match std::str::from_utf8(&bytes) {
-        Ok(xml) => parse(xml),
+    let parsed = match std::str::from_utf8(&bytes) {
+        Ok(xml) => parse(xml).map(|rows| masked(rows, mask)),
         Err(e) => Err(format!("it is not UTF-8: {e}")),
     };
-    if let Ok(rows) = &mut parsed {
-        number_duplicates(rows);
-    }
     let kept = match &parsed {
-        Ok(rows) => {
-            let rows: Vec<CaseResult> = rows
-                .iter()
-                .map(|row| {
-                    let mut row = row.clone();
-                    row.id.0 = mask(&row.id.0);
-                    row.output = mask(&row.output);
-                    row.message = row.message.as_deref().map(mask);
-                    row
-                })
-                .collect();
-            serde_json::to_vec(&rows).map_err(|e| e.to_string())?
-        }
+        Ok(rows) => serde_json::to_vec(rows).map_err(|e| e.to_string())?,
         Err(_) => br#"{"error":"the producer's report was unreadable"}"#.to_vec(),
     };
     retained
         .replace(retained_name, &kept)
         .map_err(|e| format!("the masked report summary could not be written: {e}"))?;
     parsed.map(Some)
+}
+
+fn masked(mut rows: Vec<CaseResult>, mask: &dyn Fn(&str) -> String) -> Vec<CaseResult> {
+    for row in &mut rows {
+        row.id.0 = mask(&row.id.0);
+        row.output = mask(&row.output);
+        row.message = row.message.as_deref().map(mask);
+    }
+    number_duplicates(&mut rows);
+    rows
 }
 
 /// Numbers the cases that share a name, as `name [#1]` and `name [#2]`.

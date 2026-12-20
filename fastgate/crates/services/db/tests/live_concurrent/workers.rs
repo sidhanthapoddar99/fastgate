@@ -42,7 +42,7 @@ fn controller_workers_live() {
                     db,
                     share,
                     BTreeMap::new(),
-                    Instant::now(),
+                    build_time(),
                     (count, key),
                     drop,
                 )
@@ -116,11 +116,16 @@ fn open_one(
         db,
         (lease, common::maintain_borrower),
         BTreeMap::new(),
-        Instant::now(),
+        build_time(),
         (1, URLS),
         drop,
     )
     .map(|(target, _)| target)
+}
+
+/// A target's deadline that leaves its template build time to run; the build ends there.
+fn build_time() -> Instant {
+    Instant::now() + std::time::Duration::from_secs(120)
 }
 
 fn application(dir: &Path, root: &Path, db: &Database) -> fastgate_queue::Lease {

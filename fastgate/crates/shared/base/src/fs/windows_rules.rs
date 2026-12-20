@@ -12,6 +12,32 @@
 //! - A reparse point (a symbolic link, a junction, a mount point) at a pinned name is refused, as a
 //!   link is on Unix.
 
+/// How an input reaches its bytes. Pinned store entries have stricter rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Plain,
+    Filtered,
+    Redirect,
+}
+
+impl Input {
+    /// Rust's `is_symlink` uses the name-surrogate bit on Windows.
+    /// The reparse attribute alone also covers files supplied by filters.
+    pub fn of(meta: &std::fs::Metadata) -> Self {
+        Self::classify(super::file::is_link(meta), meta.is_symlink())
+    }
+
+    fn classify(reparse: bool, surrogate: bool) -> Self {
+        if surrogate {
+            Self::Redirect
+        } else if reparse {
+            Self::Filtered
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// The first byte a record lock covers. It is far past the largest record fastgate writes and past
 /// any file a test or a user can make, so no read of a record's bytes ever meets the lock.
 pub const RECORD_LOCK_OFFSET: u64 = 1 << 62;

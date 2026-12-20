@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # config/check.sh — `ctl check`. Conformance floor: the rules the layout and env contract impose.
-# Read-only. Prints every failure, exits non-zero if any. Runs as a gate rung too (gate/check.sh).
+# Read-only. Prints every failure, exits non-zero if any. `fastgate gate` runs it on its check rung.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
@@ -35,8 +35,6 @@ Rules
             200 lines, all of them together at most 32 KiB, and none holds a date (YYYY-MM-DD)
   template  every shared helper in scripts/common/ matches scripts/common/template-core.sha256 outside
             its [ADAPT] blocks, unless AGENTS.md records 'template-core <path>' as an exception
-  ladder    the 'Gate ladder' row in AGENTS.md lists the same rungs, in the same order, as RUNGS in
-            scripts/gate/all.sh — the audit reads the row and the gate runs the list, so they must agree
   lint      every app ships its lint config with the complexity floor: [tool.ruff] in pyproject.toml,
             .oxlintrc.json beside package.json, clippy.toml beside Cargo.toml, .golangci.yml beside go.mod —
             a linter run without its config reports only its defaults, and ruff's default has no complexity rule
@@ -191,18 +189,6 @@ step "template core"
 while IFS= read -r problem; do fail "$problem"; done < <(source scripts/common/_template-core.sh 2>/dev/null \
   || { echo "scripts/common/_template-core.sh is missing — copy scripts/common/ whole from the template"; exit; }; template_core_problems .)
 pass "scripts/common/ matches the template outside its [ADAPT] blocks"
-
-step "ladder"
-# The row is `| Gate ladder | \`lint typecheck test check\` |`: the first backtick span is the list.
-# RUNGS is the line `RUNGS=(lint typecheck test check)` in all.sh. Word lists, compared in order.
-if [[ -f AGENTS.md && -f scripts/gate/all.sh ]]; then
-  row=$(grep -E '^\| *Gate ladder *\|' AGENTS.md | head -1 | sed -E 's/^[^`]*`([^`]*)`.*/\1/' | xargs || true)
-  rungs=$(grep -E '^RUNGS=\(' scripts/gate/all.sh | head -1 | sed -E 's/^RUNGS=\(([^)]*)\).*/\1/' | xargs || true)
-  [[ -n $row ]]   || fail "AGENTS.md has no 'Gate ladder' row with a backticked rung list"
-  [[ -n $rungs ]] || fail "scripts/gate/all.sh has no RUNGS=(…) line"
-  if [[ -n $row && -n $rungs && $row != "$rungs" ]]; then fail "AGENTS.md Gate ladder row says '$row' but scripts/gate/all.sh RUNGS says '$rungs' — keep the two equal"; fi
-  pass "AGENTS.md Gate ladder row = RUNGS ($rungs)"
-else fail "AGENTS.md or scripts/gate/all.sh missing — the ladder has no record to compare"; fi
 
 step "lint config"
 # One config per ecosystem, beside the manifest, because a linter run without it reports only its

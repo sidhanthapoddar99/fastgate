@@ -3,7 +3,8 @@
 //! as at an input: a file that changed in between stores no pass, and one that stayed joins the new
 //! pass. A missing or stale record costs nothing but this protection.
 
-use super::observed::{BOUND, exclude_name, stamp_unchanged};
+use super::observed::{BOUND, stamp_unchanged};
+use crate::contract::ToolReplay;
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use crate::verdict_cache::{Pending, Run, snapshot::Snapshot};
@@ -68,16 +69,16 @@ impl Run<'_> {
         };
     }
 
-    /// Whether the target's own tool may answer from results it saved itself. Not while a file
-    /// the target's pass counts and Git never lists is other than the pass recorded it, because
-    /// such a tool keys a file by its size and time, which an edit can keep.
-    pub(crate) fn replays(&self, target: &str) -> bool {
-        let top = &self.place.repo.top;
-        let record = self
-            .pending
-            .get(target)
-            .and_then(|p| p.learned.record.as_ref());
-        record.is_none_or(|record| record.moved(top).next().is_none())
+    /// Only a completed snapshot can vouch for the commands a target starts.
+    pub(in crate::verdict_cache) fn inspected_replay(&self, target: &str) -> Option<ToolReplay> {
+        let record = self.pending.get(target)?.learned.record.as_ref();
+        Some(
+            if record.is_some_and(|record| record.moved(&self.place.repo.top).next().is_some()) {
+                ToolReplay::Forget
+            } else {
+                ToolReplay::Allow
+            },
+        )
     }
 
     /// Looks again at the learned files of a target that passed, after its run. One that is not as
@@ -92,7 +93,6 @@ impl Run<'_> {
         }
         let top = self.place.repo.top.clone();
         let whole = pending.before.inputs().whole();
-        let uncovered = whole.map_or(&[][..], |whole| whole.uncovered());
         for (path, was) in &pending.learned.before {
             let now = revision(&top, path);
             // A missing file has only a historical name. Keep the refusal without
@@ -106,12 +106,12 @@ impl Run<'_> {
             }
             let late = now.as_ref().and_then(Identity::changed);
             let changed = |run: &mut Self| {
-                let name = exclude_name(uncovered, Path::new(path));
-                run.warn_changed(&target.name, Path::new(path), &name);
-                Some(format!(
+                let mut why = format!(
                     "{}, which an earlier pass read, changed during the command, so no pass is stored",
                     run.redactor().ignored_description(Path::new(path))
-                ))
+                );
+                run.warn_changed(&target.name, Path::new(path), &mut why);
+                Some(why)
             };
             if now != *was || late.is_some_and(|late| late >= pending.learned.looked) {
                 return changed(self);

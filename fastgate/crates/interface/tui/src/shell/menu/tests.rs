@@ -37,15 +37,16 @@ fn a_tall_menu_puts_the_settings_under_a_heading_and_the_help_after_a_gap() {
         at(Spot::Entry(Entry::Page(Page::Integrations))),
         Some(help + 1)
     );
-    // Only a gap stands between the settings and the help.
-    let local = at(Spot::Entry(Entry::Page(Page::Local))).expect("project local");
-    assert_eq!(help, local + 2);
+    // Only a gap stands between the last of the settings and the help.
+    let last = at(Spot::Entry(Entry::Page(Page::Export))).expect("export");
+    assert_eq!(help, last + 2);
     let screen = Stage::new(story()).screen(120, 40);
     for said in [
         "Settings",
         "Help",
         "In force",
         "Project local",
+        "Export",
         "Integrations",
         "this project",
     ] {
@@ -88,5 +89,7 @@ fn the_arrows_in_the_menu_go_past_the_headings() {
     stage.press("up");
     assert_eq!(stage.app().page, Page::SlopGuard);
     stage.press("down down down down down");
+    assert_eq!(stage.app().page, Page::Export);
+    stage.press("down");
     assert_eq!(stage.app().page, Page::Integrations);
 }

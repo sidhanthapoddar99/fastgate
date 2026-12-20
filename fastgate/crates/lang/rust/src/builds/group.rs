@@ -2,7 +2,8 @@
 //!
 //! Targets join a group when they agree on everything that changes how Cargo builds or when it may
 //! build it, apart from the packages, features and target kinds they name: folder, command
-//! wrapper, variables, steps, manifest, output folder and profile. The group's call names every
+//! wrapper, variables, steps (those of every target that runs it as a part included), manifest,
+//! output folder and profile. The group's call names every
 //! member's packages, turns each member's features on in its own package by writing them
 //! `package/feature`, and selects every target kind a member names; each member takes only its
 //! own tests from it. Targets that take Cargo's default kinds group only with each other, because
@@ -42,7 +43,7 @@ use fastgate_workspace::config::{
 };
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `loaded` with the config a run with `selection` uses: each selected Rust target that builds with
 /// its group carries that group. Unchanged when no target does. A target's reused pass is keyed by
@@ -83,6 +84,7 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .iter()
         .flat_map(|target| config.execution_names(target))
         .collect();
+    let waits = waits_in(config, selection);
     declared(config)
         .into_iter()
         .filter_map(|mut group| {
@@ -92,6 +94,14 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
                 .filter(|name| selected.contains(name.as_str()))
                 .cloned()
                 .collect();
+            let recipes: BTreeSet<_> = members
+                .iter()
+                .filter_map(|name| waits.get(name.as_str()))
+                .flatten()
+                .collect();
+            if recipes.len() > 1 {
+                return None;
+            }
             let together = match (members.len(), config.rust.one_target) {
                 (0, _) | (1, OneTarget::Alone) => false,
                 (1, OneTarget::Auto) => {
@@ -105,9 +115,47 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .collect()
 }
 
+/// The steps each run of `selection` waits for before it builds, once for each of its leaves: its
+/// own, and those of the target that selects it as a part. A group's call builds every member, so
+/// its selected members must all wait for the same steps, or the call of one that waits for fewer
+/// builds the others before their steps ran, and they read that build.
+fn waits_in<'c>(
+    config: &'c Config,
+    selection: &[String],
+) -> BTreeMap<&'c str, BTreeSet<BTreeSet<&'c str>>> {
+    let mut waits: BTreeMap<&str, BTreeSet<BTreeSet<&str>>> = BTreeMap::new();
+    for (name, run) in selection
+        .iter()
+        .filter_map(|t| config.runs.get_key_value(t.as_str()))
+    {
+        let own = |run: &'c Run| run.needs.iter().map(String::as_str);
+        match &run.kind {
+            RunKind::Parts(parts) => {
+                for (part, leaf) in parts
+                    .iter()
+                    .filter_map(|p| config.runs.get_key_value(p.as_str()))
+                {
+                    let steps = own(run).chain(own(leaf)).collect();
+                    waits.entry(part.as_str()).or_default().insert(steps);
+                }
+            }
+            _ => {
+                waits
+                    .entry(name.as_str())
+                    .or_default()
+                    .insert(own(run).collect());
+            }
+        }
+    }
+    waits
+}
+
+/// The first run of a group that agrees, and the steps its parents wait for.
+type Agreement<'c> = (&'c Run, BTreeSet<&'c str>);
+
 /// Every declared group of two or more targets, in target name order.
 pub fn declared(config: &Config) -> Vec<RustGroup> {
-    let mut agreeing: Vec<(&Run, Vec<RustShare>)> = Vec::new();
+    let mut agreeing: Vec<(Agreement<'_>, Vec<RustShare>)> = Vec::new();
     for (name, run) in &config.runs {
         let RunKind::Rust(test) = &run.kind else {
             continue;
@@ -115,14 +163,17 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         let Some(share) = share(name, test) else {
             continue;
         };
-        match agreeing.iter_mut().find(|(first, _)| agree(first, run)) {
+        let waits = parents_wait_for(config, name);
+        let joins =
+            |((first, theirs), _): &&mut (Agreement<'_>, _)| *theirs == waits && agree(first, run);
+        match agreeing.iter_mut().find(joins) {
             Some((_, shares)) => shares.push(share),
-            None => agreeing.push((run, vec![share])),
+            None => agreeing.push(((run, waits), vec![share])),
         }
     }
     agreeing
         .into_iter()
-        .map(|(first, shares)| {
+        .map(|((first, _), shares)| {
             let build_settings = match &first.kind {
                 RunKind::Rust(test) => test.build.settings.clone(),
                 _ => BuildSettings::default(),
@@ -194,10 +245,11 @@ pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) ->
 /// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
 /// every setting that chooses it: folder, command wrapper, manifest, output folder, Cargo profile
 /// name and the variables that can choose it. This key is for funding builds that write to the same
-/// output folder, so it leaves out every other variable: two targets of one folder with a key each
-/// would wait for each other's builds and lend them no thread, while two folders under one key only
-/// build in turn. `None` for a target of another runner, or one that runs documentation tests
-/// alone, which builds no tests of its own.
+/// output folder, so it leaves out every other variable, those that tune a build's profile, flags
+/// or jobs included: Cargo locks the folder whatever those say, so two targets of one folder with a
+/// key each would wait for each other's builds and lend them no thread, while two folders under one
+/// key only build in turn. `None` for a target of another runner, or one that runs documentation
+/// tests alone, which builds no tests of its own.
 pub fn output_folder(run: &Run) -> Option<String> {
     let RunKind::Rust(test) = &run.kind else {
         return None;
@@ -240,11 +292,21 @@ pub fn output_folder(run: &Run) -> Option<String> {
     Some(fastgate_base::hex::encode(&digest.finalize()[..16]))
 }
 
-/// Whether the variable `name` can choose Cargo's output folder: one that Cargo or rustup reads, or
-/// one that names the home folder, where both keep their settings.
+/// Whether the variable `name` can choose Cargo's output folder or its lock: one that names the
+/// folder or the target triple below it, an unstable flag that can change the layout, Cargo's
+/// home, or one that chooses the toolchain or the home folder, where Cargo and rustup keep their
+/// settings.
 fn chooses_folder(name: &str) -> bool {
+    const FOLDER: [&str; 5] = [
+        "CARGO_HOME",
+        "CARGO_TARGET_DIR",
+        "CARGO_BUILD_TARGET_DIR",
+        "CARGO_BUILD_BUILD_DIR",
+        "CARGO_BUILD_TARGET",
+    ];
     let name = name.to_ascii_uppercase();
-    name.starts_with("CARGO")
+    FOLDER.contains(&name.as_str())
+        || name.starts_with("CARGO_UNSTABLE_")
         || name.starts_with("RUSTUP")
         || ["HOME", "USERPROFILE"].contains(&name.as_str())
 }
@@ -381,6 +443,19 @@ fn plain(package: &str) -> bool {
 /// A feature of the package itself, not a dependency's or a dependency's own name.
 fn plain_feature(feature: &str) -> bool {
     !feature.is_empty() && !feature.contains(['/', ':', '?'])
+}
+
+/// The steps every target that runs `name` as a part waits for. A part's leaf waits for them
+/// beside its own, so a Cargo call that builds it with a run whose parents wait for other steps
+/// could build it before its steps made what it reads.
+fn parents_wait_for<'c>(config: &'c Config, name: &str) -> BTreeSet<&'c str> {
+    let parents = config.runs.values().filter(
+        |run| matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name)),
+    );
+    parents
+        .flat_map(|run| &run.needs)
+        .map(String::as_str)
+        .collect()
 }
 
 /// Whether two Rust runs build the same way apart from their packages, features and kinds. Kinds

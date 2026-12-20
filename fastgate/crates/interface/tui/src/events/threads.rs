@@ -1,6 +1,7 @@
 //! The threads beside the screen's own: keys, documents, and small jobs.
 
 use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
+use crate::export::ExportMove;
 use crate::updates::{Errand, UpgradeMove};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
@@ -101,6 +102,7 @@ pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<A
                 Ask::Refresh => refresh = true,
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
+                Ask::RunsOf(project) => source.want_runs_of(project),
             }
         }
         if refresh {
@@ -122,6 +124,16 @@ impl Links {
                 Errand::Install => UpgradeMove::Installed(actions.install_update()),
             };
             drop(mail.send(Mail::Said(Msg::Updates(answer))));
+        })
+    }
+
+    /// An export reads every log and record, so it has a thread of its own and says each step.
+    pub(super) fn run_export(&mut self) -> std::io::Result<()> {
+        let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
+        thread("fastgate-tui-export", move || {
+            let said = |step| drop(mail.send(Mail::Said(Msg::Export(step))));
+            let done = actions.export(&mut |progress| said(ExportMove::Step(progress)));
+            said(ExportMove::Done(done));
         })
     }
 }

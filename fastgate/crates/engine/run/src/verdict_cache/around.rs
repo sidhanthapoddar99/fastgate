@@ -1,7 +1,7 @@
 //! What a target's key holds beside its declaration: the programs its runner starts, the files a
 //! per-file target runs, and the steps it needs.
 
-use super::tools::{Answers, NO_ANSWER};
+use super::tools::Answers;
 use crate::language::ToolQuery;
 use fastgate_cache::{Unkeyable, declared::Which};
 use fastgate_diag::Location;
@@ -95,6 +95,27 @@ impl Beside {
         Ok(beside)
     }
 
+    // A computed program uses a checkout listing without a boundary
+    // filter. Keep the positive include routes through excluded trees
+    // as reads, including those of boundaries the target depends on.
+    pub(super) fn include_routes(&mut self, loaded: &Loaded, target: &str, computed: bool) {
+        let project = &loaded.project;
+        if !computed || project.fastignore.is_empty() {
+            return;
+        }
+        let lanes = fastgate_workspace::boundary::lanes(project, target);
+        let local = lanes
+            .iter()
+            .flat_map(|name| &project.boundary[name].value.include);
+        let routes = project
+            .include
+            .iter()
+            .chain(local)
+            .filter(|route| !route.value.starts_with('!'))
+            .map(|route| unplaced(route.value.clone()));
+        self.reads.extend(routes);
+    }
+
     /// What the runner of `kind` starts and reads by itself.
     fn runner(kind: &RunKind) -> Self {
         match kind {
@@ -137,7 +158,7 @@ fn from_root(loaded: &Loaded, program: &str) -> String {
     loaded.root.join(program).to_string_lossy().into_owned()
 }
 
-fn placed(path: &StepPath) -> Pattern {
+pub(super) fn placed(path: &StepPath) -> Pattern {
     Pattern {
         glob: path.glob.clone(),
         source: path.source.clone(),
@@ -160,10 +181,6 @@ pub(super) fn which<'a>(
 ) -> Box<Which<'a>> {
     Box::new(move |manager, name| {
         let query = ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd);
-        match answers.ask(&query, effective, launched) {
-            Ok(path) => Ok(Some(path)),
-            Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
-            Err(why) => Err(why),
-        }
+        super::tools::manager_answer(answers.ask(&query, effective, launched))
     })
 }

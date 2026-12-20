@@ -54,10 +54,16 @@ impl Work<'_> {
                 // The lease gives the run a folder of its own, which no key holds.
                 env.remove("TMPDIR");
             }
+            // A partial answer cannot hand off stepped targets. When a
+            // part or a mandatory fresh run already guarantees a partial
+            // answer, let the coordinator decide those consumers together.
+            if asked.len() < self.picked.targets.len() {
+                asked.retain(|(name, _)| planned.runs[name].needs.is_empty());
+            }
             if asked.is_empty() {
                 return Answered::default();
             }
-            let mut answered = verdicts.answer(&asked, inspected);
+            let mut answered = verdicts.answer(&self.picked.targets, &asked, inspected);
             if !answered.left(&self.picked.targets).is_empty() {
                 answered.keep_within(CARRIED);
             }
@@ -208,5 +214,6 @@ pub(super) fn reused_run(targets: Vec<TargetReport>) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        prepared: None,
     }
 }

@@ -8,6 +8,7 @@ mod cover;
 mod glob;
 mod moved;
 mod node;
+mod observed;
 mod output;
 mod packages;
 mod python;
@@ -19,11 +20,11 @@ use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
 use crate::outputs::Outputs;
-use crate::outputs::excluded;
 use fastgate_workspace::boundary::Scope;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
+use observed::Entry;
+pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
 use sha2::{Digest, Sha256};
@@ -31,7 +32,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use walk::Walk;
+pub use walk::runs as is_program;
+use walk::{Phase, Walk};
 
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];
@@ -49,7 +51,7 @@ pub struct Wanted {
     pub seen: Where,
     /// The project's folder, relative to the checkout's top. The globs below begin there.
     pub project: PathBuf,
-    /// Ignored files and folders that `include-ignored` names. They count also where an excluded
+    /// Ignored files and folders that a rewrite names. They count also where an excluded
     /// name lies on the way.
     pub also: Vec<Pattern>,
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
@@ -91,10 +93,16 @@ pub enum Where {
 }
 
 pub struct Ignored {
-    installed: Digests,
+    pub(super) installed: Digests,
+    // Directories visited by this look, including those with no retained file.
+    pub(super) visited: Vec<String>,
     files: Digests,
     /// The revision of everything above, which also shows a change that was undone.
-    revisions: Digests,
+    pub(super) revisions: Digests,
+    /// Directory revisions for declared reads, compared only within a run.
+    pub(super) read_parents: Digests,
+    /// Only the final look classifies new entries. Handed-off starts never publish outputs.
+    reads: Option<(PathBuf, crate::globs::GlobScope)>,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
     /// Those that count by what was installed there.
@@ -119,6 +127,7 @@ pub(crate) struct IgnoredHandoff {
     installed: Digests,
     files: Digests,
     revisions: Digests,
+    read_parents: Digests,
     folders: Vec<String>,
     packages: Vec<String>,
     unwatched: Vec<PathBuf>,
@@ -134,6 +143,7 @@ impl Ignored {
             installed: self.installed.clone(),
             files: self.files.clone(),
             revisions: self.revisions.clone(),
+            read_parents: self.read_parents.clone(),
             folders: self.folders.clone(),
             packages: self.packages.clone(),
             unwatched: self.unwatched.clone(),
@@ -147,8 +157,11 @@ impl Ignored {
     pub(crate) fn from_handoff(handoff: IgnoredHandoff) -> Self {
         Self {
             installed: handoff.installed,
+            visited: Vec::new(),
             files: handoff.files,
             revisions: handoff.revisions,
+            read_parents: handoff.read_parents,
+            reads: None,
             folders: handoff.folders,
             packages: handoff.packages,
             unwatched: handoff.unwatched,
@@ -162,68 +175,7 @@ impl Ignored {
 
 type Digests = BTreeMap<String, [u8; 32]>;
 
-/// What Git ignored in a checkout at one moment, so that several questions about that moment ask
-/// Git once.
-pub struct Entries {
-    ignored: Vec<Entry>,
-    /// Folders without any file that Git does not ignore. No list of files shows that one is there.
-    empty: Vec<String>,
-}
-
-#[derive(Clone)]
-struct Entry {
-    /// Relative to the checkout's top.
-    path: String,
-    folder: bool,
-}
-
-impl Entries {
-    /// Builds an ignored inventory from `(path, is_folder)` pairs without touching the filesystem.
-    pub fn from_paths(entries: impl IntoIterator<Item = (String, bool)>) -> Self {
-        Self {
-            ignored: entries
-                .into_iter()
-                .map(|(path, folder)| Entry { path, folder })
-                .collect(),
-            empty: Vec::new(),
-        }
-    }
-
-    /// Every Git-ignored path relative to the checkout's top, with whether it is a folder.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.ignored
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.folder))
-    }
-}
-
 impl Files {
-    /// Asks Git what it ignores now.
-    pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
-        let (mut entries, mut empty) = (Vec::new(), Vec::new());
-        for tree in &self.trees {
-            let ignored = tree.ignored(until)?;
-            let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
-            empty.extend(folders.filter(|path| {
-                let path = path.trim_end_matches('/');
-                !self.nested.contains(path) && !self.holds_folder(Path::new(path))
-            }));
-            for path in ignored {
-                let path = tree.prefix.clone() + &path;
-                let (path, folder) = match path.strip_suffix('/') {
-                    Some(folder) => (folder.to_owned(), true),
-                    // A worktree often links its packages to those of another one.
-                    None => (path.clone(), self.root.join(&path).is_dir()),
-                };
-                entries.push(Entry { path, folder });
-            }
-        }
-        Ok(Entries {
-            ignored: entries,
-            empty,
-        })
-    }
-
     /// The ignored state of this look's checkout, as `wanted` asks for it.
     pub fn ignored(
         &self,
@@ -231,17 +183,36 @@ impl Files {
         wanted: &Wanted,
         until: Instant,
     ) -> Result<Ignored, Unkeyable> {
-        self.ignored_for(entries, wanted, until, None)
+        self.ignored_for(entries, wanted, until, (None, &Arc::default()))
     }
 
+    /// The ignored state as [`Files::ignored`] gives it, for a boundary's `scope`, reading the disk
+    /// through `observed`, which the walks of this look's moment share.
     pub(crate) fn ignored_for(
         &self,
         entries: &Entries,
         wanted: &Wanted,
         until: Instant,
-        scope: Option<Scope>,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
     ) -> Result<Ignored, Unkeyable> {
-        let look = Arc::new(look(&self.root, &self.exclude, until));
+        self.ignored_with_change_time(entries, wanted, until, (scope, observed), cfg!(unix))
+    }
+
+    pub(in crate::files) fn ignored_with_change_time(
+        &self,
+        entries: &Entries,
+        wanted: &Wanted,
+        until: Instant,
+        (scope, observed): (Option<Scope>, &Arc<Observation>),
+        change_time: bool,
+    ) -> Result<Ignored, Unkeyable> {
+        let look = Look {
+            observed: Some(Arc::clone(observed)),
+            ..look(&self.root, &self.exclude, until)
+        };
+        let look = Arc::new(look);
+        let filter = filter(self, entries, wanted, scope.as_ref());
+        let filter = format!("{}:{filter:016x}", observed.id());
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
         let outputs = Outputs::new(
@@ -255,8 +226,9 @@ impl Files {
         Ok(collect(
             entries,
             wanted,
-            (&globs, &outputs),
-            (&look, &self.repo, &index),
+            (globs, &outputs),
+            (&look, self, &index),
+            (change_time, filter),
         )?)
     }
 
@@ -298,8 +270,7 @@ impl Files {
     /// Where the stamps of ignored files that were read are kept, for each scope on its own.
     pub(in crate::files) fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
         let scope = format!("\0ignored {:?}", wanted.seen);
-        let parts = self.exclude.iter().cloned().chain([scope]).collect();
-        super::store::path(&self.folder, &self.root, &parts)
+        super::store::scoped_path(&self.folder, &self.root, &self.exclude, &scope)
     }
 }
 
@@ -323,23 +294,28 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// The counted files that `include-ignored`, `reads`, a boundary's `include` or `rewrites`
+    /// The counted files that `reads`, a boundary's `include` or `rewrites`
     /// names, relative to the checkout's top, sorted.
     pub fn named(&self) -> &[String] {
         &self.named
     }
 
-    /// The digest of every revision. It never holds in another checkout.
+    /// The digest of every counted file's revision. It never holds in another checkout. The
+    /// folders of declared reads are not in it: two looks compare it after the steps ended or
+    /// across processes, when these file rows already hold every file a read reaches, while a
+    /// folder's stamp moves with any new name in it, such as a build folder a tool makes beside a
+    /// manifest, and the set of folders with an empty one below a `**` read. A look that brackets
+    /// a command compares the folders' stamps with [`Self::same_read_parents`], and the steps' own
+    /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
     }
-}
 
-impl Entries {
-    /// Whether Git ignores the folder at `path`, or one above it.
-    pub fn hide(&self, path: &Path) -> bool {
-        let mut folders = self.ignored.iter().filter(|entry| entry.folder);
-        folders.any(|entry| path.starts_with(&entry.path))
+    /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
+    /// A folder's stamp moves when a name in it is made, even one made and removed again, so a
+    /// check that must see what happened between two looks compares it beside the files.
+    pub fn folder_stamps(&self) -> Option<[u8; 32]> {
+        (!self.read_parents.is_empty()).then(|| digest(&self.read_parents))
     }
 }
 
@@ -351,50 +327,71 @@ fn digest(digests: &Digests) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn collect(
-    entries: &Entries,
-    wanted: &Wanted,
-    (globs, outputs): (&Globs, &Outputs),
-    (look, repo, index): (&Arc<Look>, &Repo, &Path),
-) -> Result<Ignored, Stop> {
-    let mut walk = Walk::new(look, (wanted, globs, outputs), repo);
+/// Takes what counts of every path Git named as ignored, and returns the loose files that count.
+fn named(walk: &mut Walk<'_>, entries: &Entries) -> Result<Vec<String>, Stop> {
     let mut loose = Vec::new();
     for Entry { path, folder } in &entries.ignored {
-        if walk.output(path) {
+        if walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder).is_some()) {
             continue;
         }
         if *folder {
             walk.ignored_folder(path)?;
             continue;
         }
-        if !globs.file(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        let takes = globs.named(path) || wanted.seen.takes(path);
-        let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
-        if noise(path, link) && !globs.named(path) {
-            walk.omit(path)?;
-            continue;
-        }
-        if takes {
+        if walk.timed(Phase::Loose, |walk| walk.loose(path))? {
             loose.push(path.clone());
-        } else {
-            walk.unwatched.push(path.into());
-            walk.omit(path)?;
         }
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
-        let mut ignored = entries.ignored.iter();
-        if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
-            walk.empty_folder(path);
+        if !walk.output(path) && !entries.holds(path) {
+            walk.timed(Phase::EmptyFolders, |walk| walk.empty_folder(path))?;
         }
     }
-    if wanted.node && !look.exclude.contains("node_modules") {
-        node::above(look, &mut walk)?;
+    Ok(loose)
+}
+
+/// What decides a walk's answer besides the disk: the checkout and its `.fastignore`, Git's list
+/// of ignored entries, what the runner wants and the boundary's scope. Walks of one observation
+/// with the same value walk alike.
+fn filter(files: &Files, entries: &Entries, wanted: &Wanted, scope: Option<&Scope>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut state = std::hash::DefaultHasher::new();
+    files.root.hash(&mut state);
+    files.exclude.digest().hash(&mut state);
+    std::ptr::from_ref(entries).hash(&mut state);
+    format!("{wanted:?}").hash(&mut state);
+    scope.hash(&mut state);
+    state.finish()
+}
+
+fn collect(
+    entries: &Entries,
+    wanted: &Wanted,
+    (globs, outputs): (Globs, &Outputs),
+    (look, files, index): (&Arc<Look>, &Files, &Path),
+    (change_time, filter): (bool, String),
+) -> Result<Ignored, Stop> {
+    let _timer = fastgate_base::trace::span("cache_ignored_walk");
+    // One row per filter of an observation: its calls count the walks that filter served.
+    let _filter = fastgate_base::trace::agg_target_span("cache_ignored_walk_filter", filter);
+    let started = fastgate_base::trace::now_us();
+    fastgate_base::trace::record_ignored_walk();
+    let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
+    let loose = named(&mut walk, entries)?;
+    if wanted.node
+        && !look
+            .exclude
+            .skips(&wanted.project.join("node_modules"), true)
+    {
+        walk.timed(Phase::NodeAbove, |walk| node::above(look, walk))?;
     }
-    let links = walk.linked_folders();
+    let reads = |walk: &mut Walk<'_>| walk.explicit_reads(files, entries, &loose);
+    let read_parents = walk.timed(Phase::ExplicitReads, reads)?;
+    let guard_programs = !change_time && walk.over_listing_limit();
+    let links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    walk.phases
+        .record((started, fastgate_base::trace::now_us()));
     let Walk {
         folders,
         packages,
@@ -402,8 +399,8 @@ fn collect(
         mut unwatched,
         mut uncovered,
         counted,
-        folder_links: mut aliases,
-        file_links,
+        folder_links,
+        chains,
         cover,
         ..
     } = walk;
@@ -412,15 +409,17 @@ fn collect(
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
     // a link that leads elsewhere changes the key though neither folder changed.
-    aliases.extend(file_links.keys().cloned());
+    let mut aliases = folder_links;
+    aliases.extend(chains.keys().cloned());
     let output = Output {
         folders,
         loose,
-        links: aliases,
+        links: aliases.into_iter().collect(),
         cover,
     };
-    let mut read = output.read(look, index, wanted.opens.as_ref())?;
-    for (name, chain) in file_links {
+    drop(_timer);
+    let (mut read, cover) = output.read(look, index, wanted.opens.as_ref(), guard_programs)?;
+    for (name, chain) in chains {
         chain.bind(&name, &mut read)?;
     }
     // The slash keeps a folder apart from a file of the same name.
@@ -438,8 +437,11 @@ fn collect(
     });
     let named = named.unwrap_or_default();
     Ok(Ignored {
+        read_parents,
+        reads: Some(globs.into_reads()),
         named,
         installed: packages.content,
+        visited: cover.listed,
         files: read.files,
         revisions,
         folders: looked,
@@ -483,16 +485,4 @@ fn noise(path: &str, link: bool) -> bool {
         || name.starts_with(".coverage")
         || NOISE.iter().any(|ending| name.ends_with(ending));
     !link && left
-}
-
-#[cfg(test)]
-mod display_tests {
-    use super::*;
-
-    #[test]
-    fn protected_ignored_walk_limit_omits_the_name_and_exclusion_hint() {
-        let error = Unkeyable::from(walk::too_much("cache/.env.hidden", "is too large"));
-        assert!(error.0.contains("protected"));
-        assert!(!error.0.contains("hidden") && !error.0.contains("exclude"));
-    }
 }

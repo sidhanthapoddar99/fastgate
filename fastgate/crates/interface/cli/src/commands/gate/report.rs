@@ -61,6 +61,23 @@ impl Status {
     pub(super) fn stops(self) -> bool {
         matches!(self, Self::Failed | Self::Interrupted)
     }
+
+    /// Of two parts of one rung, the status the rung takes: one that stopped wins over one that
+    /// failed, which wins over one that could not run, and any of them over a pass.
+    fn worse(self, other: Self) -> Self {
+        let rank = |status: Self| match status {
+            Self::NotRun | Self::NoWork => 0,
+            Self::Passed => 1,
+            Self::CouldNotRun => 2,
+            Self::Failed => 3,
+            Self::Interrupted => 4,
+        };
+        if rank(other) > rank(self) {
+            other
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -167,6 +184,18 @@ impl Row {
                     );
                 }
             }
+            let credited = details.get("lint_credit").cloned();
+            if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
+                let said = crate::commands::native_check::coverage::credit_text(name, &credited);
+                text.push_str(&said);
+            }
+            let waived = details.get("waived").cloned();
+            if let Some(waived) =
+                waived.and_then(|said| serde_json::from_value::<Vec<_>>(said).ok())
+            {
+                let said = crate::commands::native_check::coverage::waived_text(name, &waived);
+                text.push_str(&said);
+            }
         }
         let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
         if name == "run" && stopped && details["targets"].is_array() {
@@ -177,6 +206,24 @@ impl Row {
             text.extend(said.filter_map(|diagnostic| diagnostic["rendered"].as_str()));
         }
         Self::new(status, elapsed, Some(details), text)
+    }
+
+    /// This rung's row joined with the row of its command units, which the test runner ran: the
+    /// worse status is the rung's, and their report goes under `commands`. They ran after the
+    /// rung's own checks and their time counts from the rung's start, so the joined row takes it.
+    pub(super) fn with_commands(mut self, commands: Row) -> Self {
+        self.status = self.status.worse(commands.status);
+        self.elapsed_ms = commands.elapsed_ms.or(self.elapsed_ms);
+        if let Some(details) = self.details.as_mut() {
+            details["commands"] = commands.details.unwrap_or(Value::Null);
+        }
+        if !commands.text.is_empty() {
+            if !self.text.is_empty() && !self.text.ends_with('\n') {
+                self.text.push('\n');
+            }
+            self.text.push_str(&commands.text);
+        }
+        self
     }
 
     pub(super) fn attach_temp(

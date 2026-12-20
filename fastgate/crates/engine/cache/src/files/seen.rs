@@ -4,9 +4,8 @@ use super::Stop;
 use super::stamp::{Stamp, Time, refused, sealed, unreadable};
 use crate::outputs::excluded;
 use fastgate_base::forbidden;
-use fastgate_base::fs::{file, regular};
+use fastgate_base::fs::regular;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -95,11 +94,15 @@ impl Seen {
 
 /// How one pass over the files looks.
 pub(super) struct Look {
+    #[cfg(test)]
+    pub(super) hashed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(super) root: PathBuf,
     /// Names that the config takes out of the key.
-    pub(super) exclude: BTreeSet<String>,
+    pub(super) exclude: fastgate_workspace::config::FastIgnore,
     pub(super) quiet: Time,
     pub(super) until: Instant,
+    /// What the ignored walks of this look's moment share, for a look that walks them.
+    pub(super) observed: Option<std::sync::Arc<super::ignored::Observation>>,
 }
 
 impl Look {
@@ -111,7 +114,7 @@ impl Look {
             let Some((meta, stamp)) = found else {
                 return Ok(Seen::ABSENT);
             };
-            if file::is_link(&meta) {
+            if meta.is_symlink() {
                 return self.link(path, &full, stamp, hint);
             }
             if meta.is_dir() {
@@ -248,7 +251,11 @@ impl Look {
             }
         }
         #[cfg(test)]
-        super::tests::after_read();
+        {
+            self.hashed
+                .fetch_add(stamp.size, std::sync::atomic::Ordering::Relaxed);
+            super::tests::after_read();
+        }
         Ok((Stamp::of(&file).map_err(failed)? == *stamp).then(|| hash.finalize().into()))
     }
 }

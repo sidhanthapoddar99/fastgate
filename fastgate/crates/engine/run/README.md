@@ -42,4 +42,4 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 
 Unit tests sit beside the code: the verdict table in `src/judge/verdict/tests/`, the JUnit reader's in `src/case/junit/tests.rs`, and others in `src/session/graph/tests.rs`, `src/folder/tests.rs`, `src/machine/tests.rs` and `src/width/tests.rs`. Whole runs with real runners are tested through the CLI, in `crates/interface/cli/tests/execution/` and `tests/runners/`.
 
-Run them with `./ctl test fastgate`, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-run`.
+Run them with `fastgate run engine` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-run`.

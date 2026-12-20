@@ -3,6 +3,8 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod admission;
+mod command_selection;
+mod command_units;
 mod coverage;
 mod delta;
 mod exact;
@@ -14,9 +16,14 @@ mod suite_budget;
 mod test_start;
 mod tmpfs_fit;
 mod units;
+mod waivers;
 mod worker;
 
 const CONFIG: &str = r#"
+# tsc, so a Bun on the machine never checks in its place.
+[typescript.typecheck]
+checker = "tsc"
+
 [share]
 memory = "1GiB"
 cpu = "2"

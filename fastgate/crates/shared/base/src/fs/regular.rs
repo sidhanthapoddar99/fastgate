@@ -27,7 +27,7 @@ pub fn open(path: &Path) -> Result<Option<File>, Refused> {
         Err(e) => return Err(Refused::Failed(e)),
     };
     let meta = file.metadata().map_err(Refused::Failed)?;
-    if file::is_link(&meta) {
+    if meta.is_symlink() {
         Err(Refused::NotRegular("a symbolic link"))
     } else if meta.is_file() {
         Ok(Some(file))
@@ -110,9 +110,19 @@ fn is_link_error(_: &io::Error) -> bool {
 
 /// Open an existing plain directory without following a link at its final component.
 pub fn open_plain_dir(path: &Path) -> io::Result<File> {
+    checked_directory(path, true)
+}
+
+/// A checkout directory may be managed by a storage filter. A private
+/// store still requires a plain directory with no reparse point.
+pub fn open_input_dir(path: &Path) -> io::Result<File> {
+    checked_directory(path, false)
+}
+
+fn checked_directory(path: &Path, pinned: bool) -> io::Result<File> {
     let directory = open_dir(path)?;
     let metadata = directory.metadata()?;
-    if file::is_link(&metadata) || !metadata.is_dir() {
+    if !metadata.is_dir() || (pinned && file::is_link(&metadata)) {
         return Err(io::Error::other("expected a plain directory"));
     }
     Ok(directory)

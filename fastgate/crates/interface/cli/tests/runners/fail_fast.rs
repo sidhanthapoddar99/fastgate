@@ -114,9 +114,12 @@ fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
     assert_stopped_report(&doc, parallel);
     assert_eq!(dir.join("peer-finished").is_file(), parallel);
     assert!(dir.join("neighbour-ran").is_file());
-    for marker in ["nested-ran", "omitted-ran", "later-ran"] {
+    for marker in ["nested-ran", "omitted-ran"] {
         assert!(!dir.join(marker).exists(), "{marker} unexpectedly exists");
     }
+    // On two lanes the command starts beside the Rust target, on its least width, so it is work
+    // the run admitted before the failure. On one lane it waits, and the stop keeps it out.
+    assert_eq!(dir.join("later-ran").exists(), parallel);
     let (history, _) = sample.json(&["times", "rust", "--slowest", "100"]);
     let rows = history["cases"].as_array().expect("stored case history");
     assert!(rows.iter().all(|row| {

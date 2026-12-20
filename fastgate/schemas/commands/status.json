@@ -358,6 +358,7 @@
           "required": [
             "state",
             "runs",
+            "listed",
             "ahead",
             "kept",
             "oldest_ms",
@@ -370,6 +371,15 @@
           "properties": {
             "state": {"const": "read"},
             "runs": {"type": "array", "items": {"$ref": "#/$defs/command_run"}},
+            "listed": {
+              "type": "object",
+              "required": ["project", "limit"],
+              "properties": {
+                "project": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+                "limit": {"type": "integer", "minimum": 0}
+              },
+              "description": "Whose commands runs holds: the newest limit of one project, or of every project when project is null. --runs sets the limit, 100 unless given."
+            },
             "ahead": {
               "type": "integer",
               "minimum": 0,

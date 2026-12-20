@@ -15,7 +15,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
-use fastgate_run::database::{Copy, Session};
+use fastgate_run::database::{Copy, Launched, Session, TargetDatabase};
 use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
 use libtest::{case_summary, witness};
@@ -244,12 +244,18 @@ fn list(
     }
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
+    // Listing runs the tests' own code, so it reaches no database when the target has one.
+    let none = ctx
+        .run
+        .database
+        .as_ref()
+        .map(|_| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
         argv: &args,
         extra_env: &binary.env,
-        copy: None,
+        copy: none.as_ref(),
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
         stop: Some(stop),
@@ -322,17 +328,29 @@ impl Case {
 
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
-    /// case could not be seen to end is left to the session's end.
+    /// case could not be seen to end is left to the session's end. A failed case is noted on the
+    /// target's database with its copy and its time.
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
         deadline: Instant,
-        (case_wrap, session): (&[String], Option<&dyn Session>),
+        (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
     ) -> Completed {
+        let session = database.map(|(session, _)| session);
         let run = || {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
+            let from = std::time::SystemTime::now();
             let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()))?;
+            let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut);
+            if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
+                target.failed(Launched {
+                    copy: copy.name.clone(),
+                    case: self.id.0.clone(),
+                    from,
+                    to: std::time::SystemTime::now(),
+                });
+            }
             if row.reported != Reported::Passed {
                 ctx.launcher.note(&row.log_block());
             }
@@ -483,8 +501,8 @@ impl Case {
         let mut row = CaseResult::new(self.id.clone(), reported, duration);
         row.message = died;
         row.retries = Some(0);
-        row.within_budget =
-            reported == Reported::Passed && ctx.run.budget.is_some_and(|budget| wall <= budget);
+        // The case's own process ran no longer than this, whatever its report says of its time.
+        row.at_most = (reported == Reported::Passed).then_some(wall);
         if forced_retirement && reported != Reported::TimedOut {
             row.reported = Reported::Failed;
             row.message = Some("the test left processes running and fastgate killed them".into());

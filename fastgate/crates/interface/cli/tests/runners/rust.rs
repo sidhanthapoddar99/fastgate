@@ -12,6 +12,7 @@ mod listing;
 mod pooled;
 mod reporting;
 mod tested;
+mod timed;
 mod unbuilt;
 mod width;
 

@@ -102,6 +102,8 @@ enum Origin {
 
 #[derive(Clone)]
 struct Line {
+    /// The top-level command this call came from.
+    entry: usize,
     words: Vec<String>,
     settings: Vec<String>,
     origin: Origin,
@@ -150,6 +152,7 @@ struct Reader<'a> {
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
+    uses_go: BTreeSet<usize>,
     reasons: judge::Refusals,
     callers: BTreeMap<String, BTreeSet<String>>,
 }
@@ -164,13 +167,21 @@ pub(super) fn reach(
     env: &BTreeMap<String, String>,
     containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+    uses_go: impl Fn(usize),
+    preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
     let reader = walk(sources, files, env, containers, commands);
-    if reader.reasons.is_empty() {
-        Ok(reader.found)
-    } else {
-        Err(reader.explain())
+    reader.uses_go.iter().copied().for_each(uses_go);
+    if !reader.reasons.is_empty() {
+        let why = reader.explain();
+        // Shared steps still need the file proof of an always-fresh
+        // command. Return its veto before any pass lookup is possible.
+        let Some(refusal) = preparation else {
+            return Err(why);
+        };
+        refusal.get_or_insert(why);
     }
+    Ok(reader.found)
 }
 
 fn walk<'a>(
@@ -188,13 +199,15 @@ fn walk<'a>(
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
+        uses_go: BTreeSet::new(),
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
-    for (folder, argv) in commands {
+    for (entry, (folder, argv)) in commands.into_iter().enumerate() {
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
         let terminal = proof::direct(&argv, env);
         reader.enqueue(Line {
+            entry,
             words: argv,
             settings: Vec::new(),
             origin: Origin::Call,
@@ -209,6 +222,15 @@ fn walk<'a>(
         });
     }
     while let Some(line) = reader.queue.pop() {
+        if line.origin == Origin::Call
+            && line.proof.is_none()
+            && line
+                .words
+                .first()
+                .is_some_and(|name| crate::session::go_flags::is_go(name))
+        {
+            reader.uses_go.insert(line.entry);
+        }
         reader.judge(&line);
         reader.follow(&line);
         reader.found.words.extend(line.words);

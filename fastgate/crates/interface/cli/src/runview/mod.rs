@@ -62,13 +62,22 @@ pub(crate) struct Picked {
 
 /// Every automatic test target in a whole test rung.
 pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> {
+    automatic(loaded, fastgate_workspace::select::Rung::Test)
+}
+
+/// Every automatic target on `rung` that the test runner runs: on the test rung every test
+/// target, and on the others their command units.
+pub(crate) fn automatic(
+    loaded: &Loaded,
+    rung: fastgate_workspace::select::Rung,
+) -> impl Iterator<Item = &String> {
     loaded
         .config
         .model
         .targets
         .iter()
-        .filter_map(|(name, target)| {
-            (target.rung == fastgate_workspace::select::Rung::Test
+        .filter_map(move |(name, target)| {
+            (target.rung == rung
                 && target.selection != SelectionKind::OptIn
                 && loaded.config.runs.contains_key(name))
             .then_some(name)
@@ -502,6 +511,7 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         seen: Seen::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        prepared: None,
     }
 }
 

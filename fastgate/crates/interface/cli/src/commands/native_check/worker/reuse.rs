@@ -96,7 +96,7 @@ impl<'a> Ground<'a> {
         (!ground.checks.is_empty()).then_some(ground)
     }
 
-    /// Deletes the pass of each check in `ran` that failed although nobody looked for its pass. The
+    /// Deletes the pass of each check in `failed` that failed although nobody looked for its pass. The
     /// next command would be answered from it. A clean run opens nothing.
     pub(super) fn failed(
         loaded: &Loaded,
@@ -104,15 +104,14 @@ impl<'a> Ground<'a> {
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        ran: &[UnitResult],
+        failed: &BTreeSet<&str>,
     ) {
-        let found = |unit: &&UnitResult| checked(unit).status == TargetStatus::Failed;
-        let failed: BTreeSet<_> = ran.iter().filter(found).map(UnitResult::name).collect();
         let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
         units.retain(|unit| failed.contains(unit.name.as_str()));
-        // Without reuse mypy's own cache is off, and the pass may come from a run that had it on.
+        // A unit that keeps state has a pass checked with it and one checked without, and the
+        // failure may come from either.
         for incremental in [false, true] {
-            units.retain(|unit| !incremental || unit.tool == Tool::Mypy);
+            units.retain(|unit| !incremental || unit.tool.keeps_state());
             if units.is_empty() {
                 return;
             }
@@ -218,14 +217,17 @@ impl<'a> Ground<'a> {
     }
 
     /// Stores the pass of each check in `ran` that found nothing.
-    pub(super) fn settle(&self, answers: Option<Answers<'_>>, ran: &[UnitResult]) -> Settled {
+    /// Settles the answers by what each check that `ran` proved, by its name.
+    pub(super) fn settle(
+        &self,
+        answers: Option<Answers<'_>>,
+        ran: Vec<(String, Checked)>,
+    ) -> Settled {
         let Some(Answers { verdicts, .. }) = answers else {
             return Settled::default();
         };
-        let ran = ran
-            .iter()
-            .filter(|unit| self.checks.contains_key(unit.name()));
-        let ran = ran.map(|unit| (unit.name().to_owned(), checked(unit)));
+        let ran = ran.into_iter();
+        let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
         (finished.notes, finished.wrong)
     }
@@ -265,6 +267,8 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
+        database: None,
+        connections_per_case: None,
     };
     let check = Check {
         inputs: PassInputs {
@@ -284,7 +288,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
 }
 
 /// What a fresh check proved. One with a finding of any level proves no pass.
-fn checked(unit: &UnitResult) -> Checked {
+pub(super) fn checked(unit: &UnitResult) -> Checked {
     let quiet = unit.findings().is_empty() && unit.problems().is_empty();
     let status = match unit.status() {
         Status::NotRun => TargetStatus::NotRun,

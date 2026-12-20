@@ -387,3 +387,165 @@ fn a_mostly_empty_file_gives_its_room_back_and_a_busy_store_is_left_as_it_is() {
     assert!(pages(&store) < full / 10);
     assert!(full > 5_000);
 }
+
+#[test]
+fn a_dump_hands_every_row_of_every_table_and_leaves_blobs_out() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    store
+        .connection_mut()
+        .execute_batch(
+            "CREATE TABLE zz_export (n INTEGER, x REAL, t TEXT, b BLOB, e);
+             INSERT INTO zz_export VALUES (7, 1.5, 'word', x'00ff', NULL);",
+        )
+        .expect("a table of every kind");
+    drop(store);
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let mut seen = Vec::new();
+    let dumped = reader
+        .dump(&mut |table, row| {
+            seen.push((table.to_owned(), row));
+            Ok(())
+        })
+        .expect("dump");
+    assert_eq!(dumped.rows, seen.len() as u64);
+    // A blob's bytes cannot be scrubbed, so only that one was there is told.
+    assert_eq!(dumped.blobs, 1);
+    assert!(seen.iter().any(|(t, _)| t == "meta"), "{seen:?}");
+    let ours: Vec<_> = seen.iter().filter(|(t, _)| t == "zz_export").collect();
+    assert_eq!(
+        ours[0].1,
+        serde_json::json!({"n": 7, "x": 1.5, "t": "word", "b": null, "e": null})
+    );
+}
+
+/// Each file in `folder` with its length, so a read that made or changed one shows.
+fn listing(folder: &Path) -> Vec<(String, u64)> {
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .expect("folder")
+        .flatten()
+        .map(|e| {
+            let len = e.metadata().map_or(0, |m| m.len());
+            (e.file_name().to_string_lossy().into_owned(), len)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn rows_in(reader: &Reader, table: &str) -> usize {
+    let mut rows = 0;
+    reader
+        .dump(&mut |name, _| {
+            rows += usize::from(name == table);
+            Ok(())
+        })
+        .expect("dump");
+    rows
+}
+
+#[test]
+fn a_snapshot_reads_the_rows_still_in_the_log_and_makes_nothing_beside_the_store() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_brief_at(&path, BUSY_TIMEOUT).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    let before = listing(dir.path());
+    assert!(
+        before
+            .iter()
+            .any(|(name, len)| name.ends_with("-wal") && *len > 0),
+        "a brief writer leaves its rows in the log: {before:?}"
+    );
+    let snapshot = Reader::snapshot(&path, MIGRATIONS).expect("snapshot");
+    assert_eq!(rows_in(snapshot.reader(), "zz_snap"), 1);
+    drop(snapshot);
+    assert_eq!(listing(dir.path()), before);
+}
+
+#[test]
+fn a_snapshot_of_a_store_with_no_log_makes_no_side_file() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    let before = listing(dir.path());
+    assert_eq!(
+        before.len(),
+        1,
+        "a closed store keeps its main file alone: {before:?}"
+    );
+    let snapshot = Reader::snapshot(&path, MIGRATIONS).expect("snapshot");
+    assert_eq!(rows_in(snapshot.reader(), "zz_snap"), 1);
+    assert_eq!(listing(dir.path()), before);
+}
+
+#[test]
+fn a_plain_reader_of_a_store_with_no_log_would_make_side_files() {
+    // Why the export reads a snapshot: SQLite makes the log's side files for a reader in WAL mode.
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    drop(Store::open_at(&path, MIGRATIONS).expect("open"));
+    let before = listing(dir.path());
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    rows_in(&reader, "meta");
+    assert_ne!(listing(dir.path()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_snapshot_s_copy_is_private_from_its_start_whatever_the_umask() {
+    // The umask belongs to the whole process, which a test must not change under its siblings,
+    // so the copy is made in a child of this test binary.
+    let test = "store::tests::a_snapshot_s_copy_is_private_from_its_start_whatever_the_umask";
+    if std::env::var_os("FG_TEST_SNAPSHOT_UMASK").is_some() {
+        return snapshot_under_an_ordinary_umask();
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this test"));
+    child
+        .args(["--exact", test, "--test-threads=1"])
+        .env("FG_TEST_SNAPSHOT_UMASK", "1");
+    let out = fastgate_base::launch::output(&mut child).expect("the child");
+    let said = String::from_utf8_lossy(&out.stdout);
+    // A name that matches no test also ends with success, so the count proves the child ran it.
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
+#[cfg(unix)]
+fn snapshot_under_an_ordinary_umask() {
+    use nix::sys::stat::{Mode, umask};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("s.sqlite");
+    let mut store = Store::open_brief_at(&path, BUSY_TIMEOUT).expect("open");
+    store
+        .connection_mut()
+        .execute_batch("CREATE TABLE zz_snap (n INTEGER); INSERT INTO zz_snap VALUES (1);")
+        .expect("rows");
+    drop(store);
+    // An ordinary account's umask, under which a plain new file can be read by everyone.
+    let before = umask(Mode::from_bits_truncate(0o022));
+    let snapshot = Reader::snapshot(&path, MIGRATIONS);
+    umask(before);
+    let snapshot = snapshot.expect("snapshot");
+    let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode(snapshot.folder()), 0o700);
+    let files: Vec<_> = std::fs::read_dir(snapshot.folder())
+        .expect("copy")
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert!(files.len() >= 2, "the main file and its log: {files:?}");
+    for file in files {
+        assert_eq!(mode(&file), 0o600, "{}", file.display());
+    }
+}

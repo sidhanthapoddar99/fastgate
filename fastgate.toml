@@ -4,8 +4,6 @@
 # This file holds the settings of the whole project. Each boundary has its own file,
 # `.fastgate/boundaries/<name>.toml`, with its paths, what it uses, its tests' environment and its
 # crates' tests.
-[general]
-min-version = "0.3.3"
 
 # Tests get the variables named here and the ones the tools need, so a pass holds in every shell and
 # under `ctl`, which exports its settings. Each switch below turns on tests or rewrites their files.
@@ -29,3 +27,8 @@ docs = "exclude"
 # Each boundary with tests sets two things that Cargo gives the tests it starts. `env` holds
 # FG_TEST_RUNTIME from `fastgate/.cargo/config.toml`, which keeps the scratch of test builds out of
 # the account's. `wrap` puts the pinned tools on PATH and makes fixture folders private.
+
+# `fastgate merge <branch>` lands a branch on main: it merges main in, gates the merged tree and moves
+# main. It runs no version step, because the version is raised only in a release commit.
+[merge]
+into = "main"

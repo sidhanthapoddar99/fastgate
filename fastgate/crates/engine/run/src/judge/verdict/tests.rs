@@ -114,6 +114,30 @@ fn over_budget_fails_and_on_an_over_full_machine_is_unjudged() {
     assert_eq!(fastgate_diag::exit_code(&v.diagnostics), 3);
 }
 
+/// A passed case whose report gives no time of its own, such as one whose libtest summary another
+/// harness's covers, is held to the bound of its time, the wall time of its process, by the rule a
+/// timed case gets. Only a case with neither a time nor a bound is unjudged.
+#[test]
+fn a_passed_case_with_no_time_is_held_to_its_bound_like_a_time() {
+    let sel = [id("a")];
+    let bounded = |ms: Option<u64>| {
+        let mut row = CaseResult::new(id("a"), Reported::Passed, None);
+        row.at_most = ms.map(Duration::from_millis);
+        end(0, Some(vec![row]))
+    };
+    let v = judge(&inputs(&sel, &bounded(Some(80)), false));
+    assert_eq!(v.status, TargetStatus::Passed, "{:?}", v.diagnostics);
+    let over = bounded(Some(150));
+    let v = judge(&inputs(&sel, &over, false));
+    assert_eq!(v.status, TargetStatus::Failed);
+    assert_eq!(v.cases[0].why, Some(Why::OverBudget));
+    let v = judge(&inputs(&sel, &over, true));
+    assert_eq!(v.cases[0].status, CaseStatus::Unjudged);
+    assert_eq!(v.cases[0].why, Some(Why::OverBudget));
+    let v = judge(&inputs(&sel, &bounded(None), false));
+    assert_eq!(v.cases[0].why, Some(Why::NoTime));
+}
+
 #[test]
 fn failures_and_time_outs_fail_and_skipped_selected_cases_are_not_run() {
     let sel = [id("a"), id("b"), id("c")];
@@ -286,4 +310,20 @@ fn each_status_name_is_the_word_serde_writes_and_reads_back() {
         assert_eq!(serde_json::to_value(status).expect("a word"), status.name());
     }
     assert_eq!(TargetStatus::named("filtered"), None);
+}
+
+#[test]
+fn a_reason_is_named_by_the_word_serde_writes() {
+    let all = [
+        Why::Failed,
+        Why::Flaky,
+        Why::TimedOut,
+        Why::OverBudget,
+        Why::NoResult,
+        Why::NoTime,
+    ];
+    for why in all {
+        let written = serde_json::to_value(why).expect("a reason writes");
+        assert_eq!(written, why.name(), "{why:?}");
+    }
 }

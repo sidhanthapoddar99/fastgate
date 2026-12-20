@@ -37,9 +37,8 @@ fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
     }
-    let cache = seed::suite_cache().map(|cache| ("GOCACHE", cache));
     let out = command
-        .envs(cache)
+        .env("GOCACHE", seed::cache(sample.home.path()))
         .current_dir(dir)
         .args(["run", "go", "--json"])
         .output();
@@ -140,10 +139,7 @@ fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
          if err != nil || string(text) != \"good\" { t.Fatal(err, string(text)) }\n}\n",
     );
     let dir = sample.dir.path();
-    let named = CONFIG.replace(
-        "threads = 2",
-        "threads = 2\ninclude-ignored = ['fixtures/data.txt']",
-    );
+    let named = CONFIG.replace("threads = 2", "threads = 2\nreads = ['fixtures/data.txt']");
     write(dir, "fastgate.toml", &crate::common::bounded(named));
     fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
     write(dir, ".gitignore", "/fixtures/\n");

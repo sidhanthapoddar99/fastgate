@@ -42,6 +42,12 @@ pub fn locate() -> fastgate_diag::Result<Located> {
     Ok(located)
 }
 
+/// The account's own home folder: `HOME`, else the system's user record, and the profile folder
+/// on Windows.
+pub fn user_home() -> Option<PathBuf> {
+    account_home()
+}
+
 #[cfg(unix)]
 fn account_home() -> Option<PathBuf> {
     std::env::home_dir()
@@ -50,6 +56,31 @@ fn account_home() -> Option<PathBuf> {
 #[cfg(windows)]
 fn account_home() -> Option<PathBuf> {
     dirs_sys::known_folder_profile()
+}
+
+/// Where the account keeps what it downloads, best first: the XDG download folder that
+/// `user-dirs.dirs` names, then `~/Downloads`, on Linux and the BSDs.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn downloads() -> Vec<PathBuf> {
+    let named = dirs_sys::user_dir("DOWNLOAD");
+    named.into_iter().chain(in_home("Downloads")).collect()
+}
+
+/// `~/Downloads`, which macOS makes for every account.
+#[cfg(target_os = "macos")]
+pub fn downloads() -> Vec<PathBuf> {
+    in_home("Downloads").into_iter().collect()
+}
+
+/// The Downloads known folder, which a person may have moved.
+#[cfg(windows)]
+pub fn downloads() -> Vec<PathBuf> {
+    dirs_sys::known_folder_downloads().into_iter().collect()
+}
+
+#[cfg(unix)]
+fn in_home(name: &str) -> Option<PathBuf> {
+    account_home().map(|home| home.join(name))
 }
 
 /// The home for these values of `FASTGATE_HOME` and `HOME`. `FASTGATE_HOME` must be an absolute

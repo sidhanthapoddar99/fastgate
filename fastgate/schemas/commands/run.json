@@ -366,6 +366,11 @@
         "poll_wakeups",
         "input_snapshots",
         "files_hashed",
+        "ignored_inventories",
+        "ignored_walks",
+        "ignored_folder_reads",
+        "ignored_record_reads",
+        "ignored_files_stamped",
         "child_processes",
         "re_execs"
       ],
@@ -388,6 +393,31 @@
           "type": "integer",
           "minimum": 0,
           "description": "Files of the checkout that reuse had to read, because the index of the last look could not vouch for them."
+        },
+        "ignored_inventories": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored inventories Git listed. The views of one moment share one."
+        },
+        "ignored_walks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored walks taken. Requests with the same filters in one look share one."
+        },
+        "ignored_folder_reads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Folders the ignored walks and package readers enumerated on disk."
+        },
+        "ignored_record_reads": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Package records the ignored walks read from disk."
+        },
+        "ignored_files_stamped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Ignored files whose stamps the ignored walks took, one by one."
         },
         "child_processes": { "type": "integer", "minimum": 0 },
         "re_execs": { "type": "integer", "minimum": 0 }
@@ -718,6 +748,11 @@
             "holder_pid": { "type": "integer", "minimum": 1 },
             "holder_target": { "type": ["string", "null"] }
           }
+        },
+        "broker_wait_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long the target waited, while it ran, for a place among the test database broker's own connections to its server, which other fastgate commands held. Absent for a target without a database."
         },
         "in_run_queue_ms": {
           "type": "integer",

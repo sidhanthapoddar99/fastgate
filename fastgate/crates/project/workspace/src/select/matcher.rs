@@ -119,11 +119,28 @@ impl PatternSet {
             .map(|i| &self.patterns[i])
     }
 
+    /// The first glob, in written order, that matches the path or a folder above it, as a
+    /// target's key counts every file below a folder its `reads` match. A deleted path counts the
+    /// same way.
+    pub fn first_covering(&self, path: &str) -> Option<&Pattern> {
+        let ancestors = path.match_indices('/').map(|(at, _)| &path[..at]);
+        let paths = std::iter::once(path).chain(ancestors.filter(|folder| !folder.is_empty()));
+        let first = paths
+            .filter_map(|at| self.set.matches(at).into_iter().min())
+            .min()?;
+        Some(&self.patterns[first])
+    }
+
     /// The index of every glob that matches the path, in written order.
     pub fn matching(&self, path: &str) -> Vec<usize> {
         let mut found = self.set.matches(path);
         found.sort_unstable();
         found
+    }
+
+    /// The globs, in written order.
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
     }
 
     pub fn is_match(&self, path: &str) -> bool {

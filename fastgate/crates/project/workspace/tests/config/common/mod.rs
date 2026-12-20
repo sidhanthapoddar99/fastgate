@@ -74,7 +74,7 @@ pub(super) fn every_key_document() -> toml::Table {
     }
     whole.insert("boundary".into(), boundaries.into());
     whole.insert("target".into(), targets.into());
-    let ignored = include_str!("../fixtures/every-key/.fastgate/.fastignore");
+    let ignored = include_str!("../fixtures/every-key/.fastignore");
     let lines = ignored.lines().filter(|line| !line.starts_with('#'));
     whole.insert("ignore".into(), lines.collect::<Vec<_>>().into());
     whole

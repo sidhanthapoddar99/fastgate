@@ -15,6 +15,7 @@ use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::skip::EndDate;
+use crate::config::keys::target::CacheInputs;
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, Target, Tier};
@@ -35,6 +36,8 @@ pub struct Config {
     pub strict_env: bool,
     /// `[cache] reuse`: which earlier passes a run reuses.
     pub reuse: Reuse,
+    /// `typescript.typecheck.checker = "tsc"`: `tsc` targets stay on tsc, never `bun check`.
+    pub keeps_tsc: bool,
     /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
     pub pass_env: Vec<String>,
     /// `general.tier`.
@@ -47,12 +50,16 @@ pub struct Config {
     pub log: Log,
     /// `[gate] without`: the rungs the project leaves empty on purpose, each once, in order.
     pub gate_without: Vec<crate::config::keys::gate::GateRung>,
+    /// `[gate.without-paths]`: the changed sources each rung leaves unchecked on purpose.
+    pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
     pub runs: BTreeMap<String, Run>,
+    /// Targets that require fresh test results even when the pass store is unavailable.
+    pub fresh_results: BTreeSet<String>,
     /// The executable leaves and their prepare dependencies.
     pub graph: RunGraph,
     /// Native check runners, by target name.
@@ -151,6 +158,7 @@ pub fn resolve(
     let default_tier = resolver.tier();
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
+        fastignore: file.fastignore.clone(),
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
         rules: file
             .rule
@@ -200,7 +208,13 @@ pub fn resolve(
     }
     let test_profile = resolver.rust_test_profile();
     let strict_profile_packages = resolver.rust_test_profile_strict_packages();
+    let mut fresh_results = BTreeSet::new();
     for (name, target) in &file.target {
+        if target.value.cache_inputs == CacheInputs::Never
+            || !target.value.container_images.is_empty()
+        {
+            fresh_results.insert(name.clone());
+        }
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         let effective_tier = resolver.target_tier(name);
@@ -224,6 +238,8 @@ pub fn resolve(
             faults.extend(super::runs::not_built(target));
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
+                let database = run.database.as_ref().and_then(|n| file.database.get(n));
+                run.connections_per_case = database.map(|db| db.value.connections_per_case());
                 apply_joined_run(
                     name,
                     &resolver,
@@ -262,6 +278,8 @@ pub fn resolve(
     super::skips::apply(file, today, &mut runs, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
+    let gate_without_paths =
+        super::gate::without_paths(&file.gate.without_paths, &gate_without, &mut faults);
     if !faults.is_empty() {
         return Err(faults);
     }
@@ -271,6 +289,7 @@ pub fn resolve(
             show_insights: resolver.show_insights(),
             strip_session_env,
             reuse: file.cache.reuse.value,
+            keeps_tsc: resolver.typescript_keeps_tsc(),
             strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
             pass_env,
             tier: default_tier,
@@ -278,8 +297,10 @@ pub fn resolve(
             fail_fast: resolver.fail_fast(),
             log,
             gate_without,
+            gate_without_paths,
             merge: Merge::of(&file.merge),
             model: model.into(),
+            fresh_results,
             graph: RunGraph::compile(&runs),
             runs,
             checks,

@@ -2,7 +2,9 @@ use super::*;
 
 #[cfg(unix)]
 mod links;
+mod omitted;
 mod outputs;
+mod routes;
 mod whole_reach;
 
 const CONFIG: &str = r#"
@@ -66,14 +68,7 @@ fn scoped(root: &Path) -> Result<RunInputs, Unkeyable> {
 }
 
 fn boundary_look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
-    let place = Place {
-        compiled: request.compiled,
-        repo: fastgate_workspace::git::Repo::open(request.root).unwrap(),
-        folder: INDEXES.with(|folder| folder.path().to_owned()),
-        exclude: BTreeSet::new(),
-        hints: Hints::new(),
-    };
-    Listing::look_scoped(Arc::new(place), deadline(), request.project, ["t"])
+    Listing::look_scoped(Arc::new(place(request)), deadline(), request.project, ["t"])
 }
 
 #[test]
@@ -446,4 +441,65 @@ fn the_inventory_identifies_the_exact_environment_already_keyed() {
         first.parts(),
         scoped(root).unwrap().whole().unwrap().parts()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn preparation_catches_a_transient_child_beside_an_ignored_sibling_in_scope() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/front/cache/\n").unwrap();
+    let nested = root.join("front/cache/nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("keep"), "persistent").unwrap();
+    fs::File::open(&nested)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let proof = || scoped(root).unwrap().preparation().unwrap();
+    let before = proof();
+    let temporary = nested.join("temporary");
+    fs::write(&temporary, "good").unwrap();
+    assert_eq!(fs::read(&temporary).unwrap(), b"good");
+    fs::remove_file(temporary).unwrap();
+    let after = proof();
+    assert_ne!(before, after);
+    assert_eq!(
+        before.changed(&after),
+        (vec!["front/cache/nested".into()], 0)
+    );
+    // After the steps ended, a temporary entry can no longer reach their outputs.
+    assert_eq!(before.digest(), after.digest());
+}
+
+#[cfg(unix)]
+#[test]
+fn preparation_tracks_candidate_parent_with_only_unmatched_siblings() {
+    let repo = fixture();
+    let root = repo.path();
+    git(root, &["rm", "-q", "-f", "data/input.md"]);
+    let folder = root.join("data");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("README"), "not in data/*.md").unwrap();
+    git(root, &["add", "data/README"]);
+    fs::File::open(&folder)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let proof = || scoped(root).unwrap().preparation().unwrap();
+    let before = proof();
+    let input = folder.join("override.md");
+    fs::write(&input, "temporary").unwrap();
+    assert_eq!(fs::read(&input).unwrap(), b"temporary");
+    fs::remove_file(input).unwrap();
+    let after = proof();
+    assert_eq!(before.changed(&after), (vec!["data".into()], 0));
+}
+
+#[test]
+fn preparation_step_glob_includes_a_removed_possible_link_prefix() {
+    let input = crate::globs::tests::globs(&["data/**/*.json"]);
+    let changes = ["data/alias".to_owned()];
+    assert!(may_read_paths(&input, &changes, &[], |_| true));
+    assert!(!may_read_paths(&input, &changes, &[], |_| false));
 }

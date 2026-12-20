@@ -340,3 +340,35 @@ fn a_key_another_file_of_the_project_sets_is_changed_there() {
         "{why}"
     );
 }
+
+#[test]
+fn the_runs_listed_are_a_machine_setting_of_a_thousand_that_a_save_changes() {
+    const KEY: &str = "retention.listed-runs";
+    let place = Place::new(PROJECT);
+    let listed = entry(&place.read(), KEY).clone();
+    assert_eq!(listed.layers, [Layer::Global]);
+    assert_eq!(listed.default.as_deref(), Some("1000"));
+    let set = |n| place.save(Layer::Global, KEY, Change::Set(Value::Number(n)));
+    let saved = set(2_500).expect("saved");
+    assert_eq!(saved.in_force.map(|h| h.value), Some("2500".into()));
+    assert_eq!(
+        place.text(Layer::Global),
+        "[retention]\nlisted-runs = 2500\n"
+    );
+    assert!(set(50).expect_err("too few").contains("out of range"));
+    assert_eq!(
+        place.text(Layer::Global),
+        "[retention]\nlisted-runs = 2500\n"
+    );
+}
+
+#[test]
+fn the_old_builds_cleanup_is_offered_for_the_machine_alone() {
+    let read = Place::new(PROJECT).read();
+    for key in [
+        "retention.old-builds-after-days",
+        "retention.old-builds-keep",
+    ] {
+        assert_eq!(entry(&read, key).layers, [Layer::Global], "{key}");
+    }
+}

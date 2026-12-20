@@ -9,9 +9,13 @@
         "target": { "type": "string" },
         "source": { "enum": ["current", "recorded"] },
         "run_id": { "type": ["string", "null"] },
+        "checker": {
+          "type": "string",
+          "description": "For a TypeScript type-check unit: the checker it runs. Bun's version, path and source (the pin file, or PATH) when Bun was chosen; otherwise the tool, version and program as configured, with the reason for any fallback. Such a unit has no test selection, so its explanation is null."
+        },
         "explanation": {
           "type": ["object", "null"],
-          "description": "Null when this checkout has no retained explanation for the requested run and target.",
+          "description": "Null when this checkout has no retained explanation for the requested run and target, or when the target is a check unit, which has no test selection.",
           "required": ["selection", "execution", "waits"],
           "properties": {
             "selection": {

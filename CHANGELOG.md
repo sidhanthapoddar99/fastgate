@@ -1,5 +1,183 @@
 # Changelog
 
+## 0.4.4
+
+Failures you can read
+
+- The live view reads a failure the same way on every page: its kind, a short gist with long values folded, and the two sides of a comparison. A failed run's row on the Runs page keeps its time bar and marks at its end how much failed and where. The Causes page keeps room for each cause's gist first, and where space is short its Where keeps the file, the line and the target before the folders.
+- An agent's failure block names the failure's kind and gist on its first line. When that line folds a long value, the whole first cause line follows it, so the two sides of a comparison stay readable, in seven lines at most.
+- The mouse over a target's row of a run's time line marks the row and tells its facts, as Tab does, without reading its log or changing the chosen target.
+- A click on the project chip of the Runs page's filter line opens the project list, also when that click opened the page.
+
+Speed
+
+- A formatter unit that checks file by file, such as oxfmt, asks the tool about the files it skipped last time, such as images, fonts and lock files, in one call of their own. On a 3,669-file web tree whose formatter skips 123 files, a run starts the tool 4 times instead of 437. The tool's own counts still decide every file, so a stale list costs starts, never a pass.
+
+The agent skill
+
+- The skill holds a testing guide: static checks, tests and suites, test speed, review passes and state machines. It adds templates for a starter project, a Bun web app and an apps stack, with a schema of its own. The starter shows `[merge]` hooks for a repository that raises its version at merge.
+- The install page names 0.4.3's known limits and what the test database build cannot do yet. The skill names every command and flag an agent types, including `fastgate config schema --fragment`, `fastgate run --max-output` and `--write-cap`, `fastgate tui theme` and `--project` on `cache` and `queue cancel`.
+
+Inside fastgate
+
+- Go test fixtures get the compiled standard library again, from one seed per toolchain that is pruned safely. Without it, every Go fixture compiled the standard library cold, and a slow CI runner stopped a case over its budget with FG6023.
+
+## 0.4.3
+
+**Before you update.** Three changes can stop or fail a run that passed on 0.4.2:
+
+- A project whose `[general] min-version` is below `"0.4.2"` stops with FG2060 and exit 2. Run `fastgate config migrate`, which converts anything old and raises `min-version`, then `fastgate check`, and commit. A project without `min-version` is read key by key, as before.
+- Each case of a database target may hold 16 connections on every machine, set by `connections-per-case` on `[database.<name>]`. Before, the limit was the test server's pool divided by the run's threads, at least 16, so a case that needed more passed on a narrow machine and failed on a wide one. A case that needs more now fails everywhere, with FG7022 naming the key, until you raise it.
+- The test database server is replaced once on its first use, because its log lines now carry what FG7022 reads.
+
+Which tests run
+
+- A target is looked up for ignored files on every change set only where its config spells a path into them: a `reads` glob or a boundary `include` whose part before the first wildcard lies at or below a folder Git ignores, such as `dist/**` for an ignored `dist/`. In 0.4.2, a wildcard that only reached an ignored dependency install, environment, cache or build output, such as `web/**` over `web/node_modules/`, planned its target on every edit. Such a wildcard now plans nothing for it, and the target's key still catches a new file there on its next run. A boundary `include` that spells a path into an ignored folder now plans its target as a read does. To make a gate watch an ignored folder, spell its path.
+- A `reads` entry that matches a folder, such as `shared` or `shared/*` over `shared/api`, selects its target when any file below the folder changes or is deleted, as the target's key counts them. Before, the entry had to match the changed path itself, so an edit below the folder could leave the reader out.
+
+How the gate covers a change
+
+- A passing lint Clippy unit credits the modules it checked on the gate's typecheck rung when it is the same build as the typecheck unit. A shared pass whose files a rung's command edits is confirmed again before it counts, with FG9013 if it no longer holds.
+- Clippy credit knows each target's `cfg`: fastgate asks rustc for every target a Clippy unit builds, so a module gated by `target_os` earns credit for the target it was built for. A build that can set `cfg` itself, through `--cfg` in its flags or an `@file` argument, proves nothing about a `cfg` it does not show.
+- `[gate.without-paths]` names lint or typecheck paths the gate may leave unchecked: a changed file that no unit checks then needs no pass on that rung. It never hides a finding, a failure or a selected target, and every gate report that uses it shows the files as intentionally unchecked, in text and JSON. Each glob starts with a literal folder: no leading wildcard, no `[...]` class, no backslash, no absolute path and no `..`. Only a committed project file may set it, and `fastgate check` warns with FG9020 for a glob that matches no tracked file.
+- Each lint and typecheck unit has its own 8 MiB report allowance, so one noisy unit no longer stops the others with FG9004. A run keeps at most 100,000 findings in 8 MiB across its units; a unit past that shows as not run with FG9019, while clean units still pass.
+
+Database tests
+
+- A case waits for room on the test server instead of getting fewer connections, so its result no longer depends on the processor count.
+- A case the server refuses for too many connections cannot run, with FG7022, even when the test's client only saw a timeout. The cause quotes the server's own log line for that case's database copy.
+- Two commands that share the test server, such as two worktrees, wait for each other, shown as `database broker wait` in the run's status and `broker_wait_ms` in the JSON, instead of stopping with FG7004. Every such wait ends at the waiting target's deadline with FG7017, which names what it waited for.
+- An error the server sends before it is ready is reported instead of lost.
+
+Speed
+
+- A run that reuses many targets looks at ignored files once, shared between targets with the same inputs, under one 128 MiB budget, judges each entry a scoped walk leaves out once, and reads each `.fastignore` once. On a large workspace, fastgate's own time in an unchanged run fell from 38 s to 12 s.
+- A shared preparation hands its result to its consumers by folder names, so an ignored file another target writes beside a tracked one, such as a log, no longer stops the consumers with FG6025. The check across the preparation's own steps stays strict: a new entry in a folder that holds a listed file runs the steps again, unless the folder's ignore rules cover every new name.
+
+Messages and config
+
+- FG9004 for a Cargo workspace a Clippy or rustfmt unit cannot read names the manifest, or the source file for rustfmt, and ends with Cargo's last error line, without colour codes and with secrets masked.
+- `fastgate check` shows the version a config was written for, the running fastgate and the oldest config it reads, in text and as `versions` in JSON.
+- `fastgate config migrate` removes the comments of the keys it moves and a `[cache]` table it empties, and keeps every other comment in place. A tracked config file deleted from disk counts as gone, so `fastgate check` no longer stops with FG2054 before the deletion is staged.
+- A lone `fastgate typecheck` or `fastgate lint` whose worker failed reports the worker's own cause, not a general drift.
+- An FG6025 stop that names no changed path says why instead of "path details unavailable", as `unnamed` in JSON: the proof has more rows than one index holds, with its largest folders and their shares, or the run had spent what its indexes may take, or the index could not be written or read, or only the key beside the files changed. FG6034 names up to three changed files whose names may be shown, or says that none was identified or that their names are protected.
+
+Fixes
+
+- A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks every question about that target's tools, such as a runner's version, from the nearest folder above that exists, and a look before the steps that cannot finish, such as one for a tool the step installs, makes the steps run once more instead of proving nothing. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
+
+- A folder a tool makes beside a target's reads, such as Cargo's `target` folder beside a manifest the target reads or beside a folder a boundary's `include` reaches, no longer stops the consumers of shared preparation steps with FG6025 when no file the target reads changed. A consumer compares the files and the empty folders its reads count, not the times of the folders that hold them. Across the steps and while a command runs, the folders' times still count, so a file made and removed there still runs the steps again. FG6034 stays strict across a borrowed build, because the build may have read such a file: a folder a neighbour changes beside the reads can still keep that target's pass from being stored, and never gives a wrong pass.
+- A program that imports an installed package, such as Python writing `__pycache__` into a package in a virtual environment, no longer stops the consumers of shared preparation steps with FG6025. At the handoff an installed package folder counts by its entries without a `__pycache__` folder, so a file added to, removed from or rewritten in its top level still stops them. Across the steps its own stamp still counts, so a cache the steps write costs at most one more run of the steps. Not caught, as before this release: a rewrite of the same size that keeps its time, a change inside a subpackage, and a change behind a link in the package.
+
+Known limits
+
+- An image that `container-images` or a `[database]` names and that is missing from the machine stops every consumer of the same preparation steps with FG6025. Pull the images first (`docker pull`). Fixed in 0.4.4.
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read stops the later consumers of the same preparation steps with FG6025, and names the file. It happens when a Python program imports code from that folder while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for the program that writes it. Installed packages are not affected. To be settled in 0.4.4.
+
+## 0.4.2
+
+**Old ignore settings must migrate.** If your project uses `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored`, update fastgate on every developer machine and CI runner first. Then run `fastgate config migrate --dry-run`, review the diff, run `fastgate config migrate` and `fastgate check`, and commit the changes together. Until you convert those settings, 0.4.2 stops with FG2057 and exit 2.
+
+One set of ignore rules
+
+- Put a `.fastignore` at the project root or in a subfolder. Git’s ignore rules apply relative to each file. For example, `/logs/` at the root skips the top-level logs folder, while `logs` matches at every depth. A `!` rule can restore a path only if its parents are open.
+- The same rules apply when fastgate selects tests, decides whether a pass still holds, watches files, audits reads and scans for lint and type checks. A boundary’s own `ignore` still applies to that boundary alone. Use a target’s `reads` for an input it needs even under an ignored folder.
+- The old cache keys are gone. Migration moves the old rule file to the root, turns project exclusions into rules and project inclusions into `!` rules, and carries target and boundary inclusions into the affected targets’ `reads`. It sets `[general] min-version` to `"0.4.2"` unless the project already requires a newer version. Run `fastgate config migrate --check` to confirm nothing remains to convert.
+- Commit each rule file. FG2059 warns when Git hides a known config file. A Git-ignored, untracked rule file cannot narrow a check. A committed rule file still applies even if a Git pattern matches its name.
+
+Which tests run and when a pass holds
+
+- The 50,000-entry budget for ignored inputs counts retained entries once, including loose files beside tracked source. Discarded logs and repeated listings of the same Cargo output no longer spend that budget. The run report and `fastgate why` name the folder where the limit was reached. Windows keeps the previous listing limit when the walk retains programs or file links.
+- A temporary input can appear, be read and disappear before a test ends. Fastgate checks folder revisions during the run for declared files, missing paths, directories, globs and links. It stores no pass if a relevant folder changes. A missing file whose parent stays unchanged can still earn a reusable pass.
+- A folder or glob in a step’s `inputs` selects its consumers when a matching file changes, appears or disappears. An unrelated edit no longer selects them all just because the input names a folder or a pattern. When Git cannot verify the inputs, fastgate still selects the consumers.
+- A run where many targets reuse their passes now checks them in one final decision, not once per worker, and shares each look at the files between targets with the same inputs. Each target still gets a fresh confirmation after any fresh work. The run report times Git, the ignored-folder walk and file stamps separately.
+
+Shared preparation
+
+- If a successful shared recipe changes a watched file or folder, fastgate runs the recipe once more with clean staging. If the second attempt leaves the inputs alone, the tests run and can store passes. A failed step gets no retry. A reused result waits for the final input check.
+- If the inputs move again, cannot be verified or change before a consumer starts, FG6025 explains why the test could not run. The report, its JSON and `fastgate why` show the changed paths when available. Replacing a file with identical bytes still counts. Leave correct outputs alone and put temporary files in `FASTGATE_RUN_DIR`.
+- A tracked file inside an excluded folder no longer makes temporary files beside it block the tests. FG6025 distinguishes changes during preparation from later changes before a test starts. It can name other targets active then and no longer lists unchanged packages as changed.
+- FG6025 identifies a changed `.d` file under a Cargo build folder as probable dependency information. It suggests a `.fastignore` rule only when fastgate knows of no reader or keep rule for the folder. Check that no test or build tool needs anything there before excluding it.
+- When a step exceeds its time limit, the blocked targets now report the limit and the step’s log. Previously a worker could report an internal error with no cause.
+- With a write cap, a run no longer ends “could not run” when a worker with several threads exits while its write counter is read. Fastgate waits for the exit to finish, for at most 100 ms, and charges the writes when the process is reaped. A worker that is still running and cannot be measured still stops the run.
+
+TypeScript and the gate
+
+- A `tsc` unit now uses `bun check` by default when a compatible Bun 1.5 or newer is available. Fastgate checks the project pin first. To keep the project’s TypeScript compiler, set `checker = "tsc"` under `[typescript.typecheck]`. To require Bun without fallback, set `runner = "bun-check"` on the unit.
+- FG9018 explains a fallback to tsc or warns when Bun’s checks may differ from the project’s TypeScript settings. A transform plugin requires a verified patched tsc. The typecheck report’s `checkers` field and `fastgate why <unit>` name the checker and where it came from.
+- A gate runs Bun without saved compiler state and reuses only a gate pass. A failed check clears both the gate and standalone passes and the saved state.
+- `fastgate check` warns with FG9017 when a native unit checks a language in a folder on only one of the lint and typecheck rungs. The warning names the missing coverage before an edit fails the gate.
+- The agent skill now covers every command and config key, with worked examples and templates that check each language on both gate rungs.
+
+Inside fastgate
+
+- This repository now uses `fastgate gate` to check changes and `fastgate merge` to land them. Its old `ctl gate`, `ctl test` and `ctl merge` commands are gone. Release checks run the underlying tools directly. Other projects need no change to their own gate scripts.
+- After the merges and before release, a full `fastgate run cli-tests` on `main` caught 49 CLI regressions. The fixes cover optional inputs, native checks through links, shared builds, ignore migration and the diagnostics and Git calls those changes affected. The regression tests also check that stable inputs still reuse a pass.
+
+## 0.4.1
+
+Nothing needs converting, but three things behave differently, under their own heading below. `fastgate gate` runs a project's own commands on its lint, typecheck and check rungs, and a command target can get a fresh database copy. A run uses the machine better from a cold start, a passing case that reports no time is judged, and the read audit says when it may have missed a read. `fastgate export` gathers logs, records and settings into one scrubbed zip. Several wrong results are fixed.
+
+- A `command` target with `rung = "lint"`, `"typecheck"` or the new `"check"` now runs in `fastgate gate` on that rung, inside the gate's lease, and the rung's row lists it under `commands`. Before, such a target loaded and then stopped the gate. Like a test target, it runs when a change selects it, a change to a Git-ignored file it declares included. It answers from its stored pass when nothing it reads changed, and it fails the rung when its command fails. A rung may hold command units alone. The check rung selects its command units from the tree as it finds it when the tests end, against the base the gate began with. `fastgate plan --rung check` plans that rung. `fastgate lint` and `fastgate typecheck` alone still refuse a command unit, and now name the gate.
+- A Clippy unit takes `args = ["--target=<triple>"]`, which checks the code for another system under the same stale-build guard as any Clippy unit. When the pinned toolchain holds no standard library for that target, the unit could not run, and the message names the `rustup` command that adds it.
+- A `command` target can name `database`, as a Rust target can. The whole command runs on one fresh copy of the database, and each file of a per-file command gets its own. The copy is dropped once the launch's processes have ended, and is never reset or handed on. The launch finds its copy in the variables of the database's `env` and in `DATABASE_URL`, and every other variable that leads to a database is taken away. The command gets what is left of the target's `timeout` once its copy is ready. A command that starts `fastgate db session` or `fastgate wrap-db` itself is refused.
+- `fastgate export`, and the live view's Settings › Export page, write one zip of the kept run logs, every row of the store, the home's and the project's config files, the queue records, drafted reports and a manifest. It goes to the Downloads folder, else to the home folder with a note, or to `--to <folder>`. Every file and name in it passes through the report's scrubber, which masks secrets by their key, their label or where they stand, such as after `Bearer`, and gives each project a plain name such as `project-1`. An environment file never goes in. The export only reads, and reads the store from a private copy, so nothing in fastgate's home changes. A failure leaves no half-written zip and exits 3 with FG1032. Review the zip before you share it; the command, its JSON and the page all say so.
+- The live view's Runs page lists the newest runs of the project it shows, 1,000 by default, set by `[retention] listed-runs` in the global config (100 to 10,000). Before, it listed the newest 100 runs of all projects and filtered afterwards, so a project with older runs than its neighbours showed none. `fastgate status --machine` still lists 100 unless `--runs N` asks for more, and `commands.listed` in its JSON says whose runs it lists.
+- 0.4.0 and older refuse `rung = "check"` (FG2013), `database` on a `command` target (FG6002) and a Clippy unit's `--target=` argument (FG9008). They ignore `[retention] listed-runs` with a warning. Update every machine and CI job that tests a project before you add one.
+
+Three things behave differently:
+
+- A pytest target with `worker-urls-env` now reuses its pass. Each run starts its own worker servers, and the pass key holds the state of the database: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite answers from its pass, and a changed migration runs it again. Before, it ran its whole suite every time.
+- A target with `container-images` runs fresh once after the update, because a pass that 0.4.0 stored for it may have been saved for an image that changed since. When such a target has to run, it now gets nothing from the tools' own caches for results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, which is kept, and CTest programs run again. A setup step runs under the same rule as the targets that need it.
+- A command or per-file target with `database` keeps the variables that lead to a database out of its pass key when no step runs before it, because its launches never see them. So a change to an ambient `DATABASE_URL` or `PGSERVICE` alone no longer reruns it.
+
+Runs use the machine better:
+
+- Shared steps run in a worker process of their own, beside the targets that need none of them, on every platform. Before, every target waited for the steps. The steps hold half the run's threads while a target with no needs is ready, and all of them otherwise. Their environment names their own share, not the whole lease. A fail-fast stop, an abort or Ctrl-C stops the steps too: no later step starts, and the one running is killed.
+- A target with a fixed width, such as pytest with xdist, Vitest or a command with `threads`, now starts on half its cap when that much is free. Before, it took the one thread that was free and kept it for its whole run. A capped Rust target that no other target funds starts on half its cap too, instead of waiting for all of it. Half the cap bounds the loss at twice the time either way.
+- A Rust target whose cases are done gives its threads back to a target that waits for them, instead of lending them as slots to another Rust target while the waiting one starves. A run lends its spare threads only while no ready target could start on them, and takes them back as soon as one can, so a waiting target is the only thing that stops lending. It never lends a thread the shared steps hold. A drained target lends the slot of a finished case while its slowest case still runs.
+- A run admitted shortly after a busy one no longer gets a smaller grant for that run's whole life. When the CPU readings are older than 10 s and the one-minute load would count the run that just ended as outside work, admission takes a second reading a quarter second later and judges the machine on that.
+- `fastgate status`, the live view, `fastgate queue` and `fastgate queue why` read the stored CPU readings once and never wait for a fresh one. Before, on a loaded machine with old readings, each look slept a quarter second, and the queue commands held up every admission meanwhile.
+- Targets that write one Cargo output folder share their build threads even when they differ only in a Cargo variable that does not choose the folder, such as a profile or terminal setting.
+- A worker waiting for memory stops waiting as soon as the run stops. Before, a fail-fast stop could leave the run waiting until the start deadline, an hour by default.
+
+The read audit (`fastgate check --reads`):
+
+- It lists the checkout before the target starts, and watches every folder that holds a regular file, up to 65,536 folders. An ordinary run on Linux watches up to 4,096. Discovery stops at 262,144 folders. Past either limit, the counts are lower bounds and the audit says it is incomplete. The JSON gives the totals by top-level folder (`folders`, `roots`), whether discovery stopped early (`discovery_truncated`), and whether an event queue overflowed (`lost_events`).
+- It reports itself incomplete when a folder's listing changed around the launch, a watch was removed, a part is missing, or a later write could hide an input. Before, such an audit could read as complete.
+- When the ignored folders hold more than 50,000 entries, too many to key, the audit keeps watching. It lists what the target opened as `unclassified`, says it is incomplete, and suggests no exclusion for those paths. Before, it stopped watching.
+- It also watches a leaf that may never reuse a pass, such as one with `cache-inputs = "never"`, one that calls Docker with no `container-images`, or one whose `launcher` ends in `{args}`. Before, the audit left such a leaf out.
+- An audit of a target with pytest worker databases is admitted as a run. Inside `fastgate queue exec`, it now stops with FG8011 before it starts the database pool, instead of starting it on a grant it does not own.
+
+Wrong results fixed:
+
+- A passing case that reports no time of its own is held to a proved bound by the rule a timed case gets: its own process's wall time for a Rust case, its suite's closing time for a doctest, and the budget its kept pass was proved under for a kept CMake program. Within the budget it passes, and over it, it ran over its budget, as a timed case does. Before, such a case over the budget was left unjudged, so the whole target read as could-not-run though every case passed. A Rust case that prints more than one libtest summary, from test binaries it starts itself, takes no time from them, so a child's short summary never stands for a case that ran over its budget.
+- A Git-ignored file that a test target counts now also selects the native typecheck unit that follows the target, which then checks its whole scope. Before, the gate could pass with a type error, even from a cold start.
+- A change to a native tool's own config, such as Ruff's, now selects the command units that follow that tool on every rung.
+- The check rung compares the tree with the commit the gate took as its base when it began. Before, a commit made while the tests ran could hide its own files. A base that is no longer an ancestor of HEAD is a fault.
+- Targets join one Cargo build only when all their selected parts wait for the same shared steps. Before, a target that started beside the steps could build a part before the steps made what it reads, and a later case read that build.
+- A worker that ran every shared step and then failed for a reason of its own now ends the run with its error. Before, the targets could read the steps' files, and the run could end green.
+- On Ctrl-C, a reused target whose inputs the run could not check again is reported unjudged, because a target still running may have changed what it read. The targets that finished keep their results, even when a worker outlives the interrupt's grace.
+- A non-UTF-8 environment variable no longer stops a command or per-file target. fastgate asks Go for its flags with only the variables Go reads. A Go command still stops when one of those is not text, and any other command carries on.
+- When a Go version-manager shim cannot report Go's flags, a command that never starts Go now runs, with a warning, instead of stopping. A direct `go` call, or a script seen starting Go, still stops.
+- On Windows, a junction or a symbolic link counts by every hop, as a link does elsewhere, and one whose destination fastgate cannot trace keeps the pass out. A cloud placeholder or a deduplicated file counts as a plain file, read through the normal handle once that handle is proved to be the same file.
+- When an earlier `PATH` entry for a tool leads into a folder fastgate must not read, the lookup refuses to key the pass instead of keying a later copy of the tool. A `PATH` folder that cannot be searched, for lack of permission or because it is not a folder, counts as a proven miss.
+
+Database suites:
+
+- A test database's hooks start from what their launch starts from: the run's variables, `FASTGATE_RUN_DIR`, the lease and the tidied `PATH`, and nothing else in strict mode. A target's own variable hides an inherited one of the same name before either is judged.
+- A copy whose drop or setup fails is cleaned up once more at once, a failed creation on a new connection. A second failure stops the target's copies, so a later launch is refused at once instead of waiting for room until the target's deadline.
+- Prepared transactions that a launch left in its copy are rolled back before the before-drop hook runs, and again before the drop, so a hook no longer waits on their locks for good.
+- A cleanup after a crash gives its hooks the environment the run's launches had, not the collector's own. A secret is kept only as a keyed hash, and a hook gets the collector's value of it only when the hash proves it is the run's. A value that is missing, different or not text is named, never shown, and then no hook runs and the copy stays.
+- A hook's log, a failed hook's notes and a command's JUnit rows hide every secret the run's logs hide.
+- Listing a Rust database target's tests reaches no database. A literal argument that only contains the words `db session` is no longer refused as opening a session.
+- A template is keyed by the migration tool its build actually starts, found on the build's own `PATH` or through a version manager, so a tool upgraded in place builds a new template.
+- Each lookup, confirmation and publication asks a database's state afresh, so a tag that moved to another image during a run is seen.
+
+The live view: every page has one empty row under its title, and Analytics' tabs line up over the days. The Settings page offers `retention.old-builds-after-days` and `old-builds-keep` only in the global file, and a project file that sets one gets FG2018, which names the global file.
+
+Inside fastgate: the skill covers command units on every rung, `database` on command targets, the export and the keys older versions refuse.
+
 ## 0.4.0
 
 Nothing needs converting, but two things behave differently, under their own heading below. `fastgate merge` lands a branch with one gate, unchanged runs reuse more of their passes, a run that started narrow grows when threads free up, the longest work starts first, and several wrong results are fixed.

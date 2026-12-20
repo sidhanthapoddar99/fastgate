@@ -1126,13 +1126,15 @@ fn in_run_queue_separates_waiting_for_threads_from_idle_cpu() {
     );
 }
 
+/// A capped command starts beside a wide build on half its cap. Once the build retires, the run
+/// gives back every thread the command does not hold, while the command still runs.
 #[test]
-fn a_narrow_tail_returns_unused_threads_before_the_last_suite_starts() {
+fn a_narrow_tail_returns_unused_threads_once_the_wide_build_retires() {
     let s = crate::queue::sample();
     std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
     let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
-    // The build has no folder peer and needs the whole grant. Only after
-    // it retires can the narrow command start.
+    // The build has no folder peer and starts on most of the grant. The tail waits until the run
+    // has narrowed to the one thread it holds, then copies the lease record.
     common::cargo::write_workspace(
         s.dir.path(),
         &[("one", "[lib]\ndoctest=false\n", "#[test] fn works() {}")],
@@ -1151,7 +1153,7 @@ threads = 8
 
 [target.tail]
 runner = "command"
-command = ["sh", "-c", 'cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
+command = ["sh", "-c", 'for i in $(seq 600); do grep -q "\"remaining_threads\":1[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > charge', "sh", {}]
 threads = 2
 "#,
         toml_string(store.root().join("leases").to_str().unwrap())
@@ -1167,6 +1169,87 @@ threads = 2
     assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
     let record: Value =
         serde_json::from_slice(&std::fs::read(s.dir.path().join("charge")).unwrap()).unwrap();
-    assert_eq!(record["remaining_threads"], 2, "{record}");
+    assert_eq!(record["remaining_threads"], 1, "{record}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+}
+
+/// Once the shared step and the target beside it have both ended, in either order, the run
+/// charges only for the two one-thread targets that need the step. On eight threads the step holds
+/// four and the target beside it the other four. Each order waits on the other's marks: the step
+/// ends once the run settled the target, which waits until the step read the charge, or the target once
+/// both consumers started. Each consumer then waits,
+/// for at most a minute, until the record says two threads, and copies it.
+#[test]
+fn the_run_stops_charging_for_the_shared_steps_once_they_end() {
+    for step_first in [false, true] {
+        let s = crate::queue::sample();
+        std::fs::create_dir_all(s.runtime().join("fastgate")).unwrap();
+        let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+        let leases = toml_string(store.root().join("leases").to_str().unwrap());
+        // The step that ends last waits until the run's charge, as the step first saw it, narrowed
+        // once the target beside it settled. The target waits until the step has read the charge,
+        // because a step that starts after the target settled would wait for a change that never
+        // comes.
+        let (step, beside) = if step_first {
+            (
+                "true",
+                "until [ -e a.started ] && [ -e b.started ]; do sleep 0.02; done",
+            )
+        } else {
+            (
+                r#"r() { grep -o "\"remaining_threads\":[0-9]*" "$1/$FASTGATE_LEASE.run"; }; first=$(r "$1"); touch step.read; until [ -e beside.done ] && [ "$(r "$1")" != "$first" ]; do sleep 0.02; done"#,
+                "until [ -e step.read ]; do sleep 0.02; done",
+            )
+        };
+        // A consumer that ends returns its thread, so each one stays until the other has read.
+        let consumer = |name: &str, other: &str| {
+            format!(
+                r#"
+[target.{name}]
+runner = "command"
+needs = ["prep"]
+threads = 1
+command = ["sh", "-c", 'touch {name}.started; until [ -e beside.done ]; do sleep 0.02; done; for i in $(seq 600); do grep -q "\"remaining_threads\":2[,}}]" "$1/$FASTGATE_LEASE.run" && break; sleep 0.1; done; cat "$1/$FASTGATE_LEASE.run" > {name}.charge; touch {name}.read; until [ -e {other}.read ]; do sleep 0.02; done', "sh", {leases}]
+"#
+            )
+        };
+        let config = format!(
+            r#"[share]
+cpu = "8"
+
+[step.prep]
+timeout = "60s"
+command = ["sh", "-c", '{step}', "sh", {leases}]
+
+[target.beside]
+runner = "command"
+threads = 4
+timeout = "60s"
+command = ["sh", "-c", '{beside}; touch beside.done']
+{}{}"#,
+            consumer("a", "b"),
+            consumer("b", "a")
+        );
+        common::write_project(s.dir.path().join("fastgate.toml"), &config).unwrap();
+        let out = s
+            .kept_command()
+            .envs([common::FIXED_QUEUE])
+            .args(["run", "--no-cache", "--json"])
+            .output()
+            .unwrap();
+        let (doc, exit) = common::document(&out);
+        assert_eq!(exit, 0, "{} {}", doc["diagnostics"], doc["failures"]);
+        for name in ["a", "b"] {
+            let record: Value = serde_json::from_slice(
+                &std::fs::read(s.dir.path().join(format!("{name}.charge"))).unwrap(),
+            )
+            .unwrap();
+            let order = if step_first {
+                "step first"
+            } else {
+                "step last"
+            };
+            assert_eq!(record["remaining_threads"], 2, "{order}, {name}: {record}");
+        }
+    }
 }

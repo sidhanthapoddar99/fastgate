@@ -101,7 +101,7 @@ untracked file, or checker configuration changed during the run, so the check ha
 the current files. Stop the edits and run the check again. When the cause says permission denied, \
 a file or folder the check reads could not be read, Git-ignored ones included, so no change could be \
 ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
-name in `[cache] exclude`, such as `exclude = [\"pgdata\"]` under `[cache]` for a database volume. \
+name in `.fastignore`, such as `/pgdata/` for a database volume. \
 The scan leaves out a listed name below the checkout, as every key does, unless Git tracks that \
 path or something below it.",
     next: Some("fastgate config show"),
@@ -124,9 +124,10 @@ write `without = [\"lint\"]` or `[\"typecheck\"]` under `[gate]`.",
 pub const REPORT_LIMIT: Code = Code {
     id: "FG9015",
     exit: ExitClass::CouldNotRun,
-    title: "lint reports exceeded their combined limit",
-    explain: "Lint uses an allowance for the bytes native tools report and the findings it collects. \
-The reports did not fit, so fastgate cannot give a complete verdict. Run smaller groups of checks.",
+    title: "a unit's lint reports passed its limit",
+    explain: "Each lint unit has its own allowance for the bytes its tool reports and the findings \
+fastgate keeps from them. The message names the unit and the limit it passed. Its reports did not \
+fit, so fastgate cannot give a complete verdict for it. Split the unit into smaller ones.",
     next: Some("fastgate lint --help"),
 };
 
@@ -135,6 +136,57 @@ pub const UNCOVERED_SOURCE: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "changed source was not covered by a native gate check",
     explain: "The gate requires verified coverage of changed source. Configure a unit that checks the file and follows the targets its changes reach.",
+    next: Some("fastgate check"),
+};
+
+pub const ONE_RUNG: Code = Code {
+    id: "FG9017",
+    exit: ExitClass::CouldNotRun,
+    title: "a language is checked on one gate rung only",
+    explain: "`fastgate gate` needs a passing native unit of a changed file's language on each lint \
+and typecheck rung it runs. A unit checks this language on one of the two, and no unit on the \
+other rung checks the same folder, so the first edit to such a file stops the gate with FG9016. \
+Add the unit the warning shows, or name the rung in `[gate] without` when the project runs no \
+check of its kind. The warning never changes the exit code.",
+    next: Some("fastgate check"),
+};
+
+pub const TYPESCRIPT_CHECKER: Code = Code {
+    id: "FG9018",
+    exit: ExitClass::CouldNotRun,
+    title: "the TypeScript checker of a tsc target",
+    explain: "A `tsc` target is checked by `bun check` when Bun 1.5 or later is found for the project: \
+its pin first (`.bun-version`, `.tool-versions`, `mise.toml` or `packageManager`), then `PATH`. It \
+stays on tsc, with a warning that says why, when no such Bun is found, the Bun found is not the pinned \
+one, the project uses Yarn Plug'n'Play, or its tsconfig has `references` or `contentMappers`. A Bun \
+check warns where its parity with tsc is weakest: a TypeScript version other than the project's, \
+and `strict` off. A tsconfig with a `transform` plugin stops the check unless the project's tsc is \
+patched, because only a patched compiler reports that plugin's errors. Write \
+`checker = \"tsc\"` under `[typescript.typecheck]` to keep tsc.",
+    next: Some("fastgate config show"),
+};
+
+pub const REPORT_FULL: Code = Code {
+    id: "FG9019",
+    exit: ExitClass::CouldNotRun,
+    title: "a lint run's report is full",
+    explain: "A lint or typecheck run keeps every unit's findings until it writes its report, and \
+one run keeps at most 100,000 findings in 8 MiB of written report. A unit whose findings did not \
+fit in what was left is shown as not run, without its findings, and the message names it with its \
+count and size. A stored pass that its check contradicts is still dropped, and clean units still \
+pass. Run fewer units at a time, such as one boundary, or fix the findings the other units \
+reported first.",
+    next: Some("fastgate lint --help"),
+};
+
+pub const WAIVER_MATCHES_NOTHING: Code = Code {
+    id: "FG9020",
+    exit: ExitClass::CouldNotRun,
+    title: "a gate.without-paths glob matches no tracked file",
+    explain: "A glob under `[gate.without-paths]` leaves a rung's proof unrequired for the changed \
+sources it matches, but no file Git tracks matches it, so it is stale or misspelled. Fix the glob, or \
+remove it. A glob that matches no file of one change is normal and quiet; this warning comes only \
+from `fastgate check`, and never changes the exit code.",
     next: Some("fastgate check"),
 };
 
@@ -151,4 +203,8 @@ pub const ALL: &[&Code] = &[
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
+    &ONE_RUNG,
+    &TYPESCRIPT_CHECKER,
+    &REPORT_FULL,
+    &WAIVER_MATCHES_NOTHING,
 ];

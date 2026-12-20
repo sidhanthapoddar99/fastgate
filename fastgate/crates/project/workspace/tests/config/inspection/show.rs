@@ -1,7 +1,7 @@
 //! `config show` names the source of every value, and what each value overrides.
 
 use crate::config::common::every_key_position;
-use fastgate_workspace::config::show::{effective, set_values};
+use fastgate_workspace::config::show::{effective, secret_values, set_values};
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Source, load};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -129,4 +129,45 @@ fn an_overridden_value_lists_what_it_overrode() {
             ("2s".into(), "fastgate.toml:2:10".into())
         ]
     );
+}
+
+#[test]
+fn the_secret_values_are_those_of_env_entries_whose_names_mark_a_secret() {
+    let dir = tempfile::tempdir().expect("temp");
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        "[boundary.lane]\npaths=['**']\nenv = { API_TOKEN = \"planted-in-config\", PLAIN = \"seen\" }\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("write");
+    let options = LoadOptions {
+        find: Find::Upward(dir.path().into()),
+        home: None,
+        env: BTreeMap::new(),
+        flags: Vec::new(),
+        running_version: None,
+    };
+    let loaded = load(&options).expect("loads");
+    assert_eq!(secret_values(&loaded), ["planted-in-config"]);
+}
+
+#[test]
+fn a_database_s_build_variables_are_secret_values_too() {
+    let dir = tempfile::tempdir().expect("temp");
+    fastgate_workspace::config::migrate::write_test_project(
+        dir.path().join("fastgate.toml"),
+        "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\n\
+         command = [\"true\"]\n[database.d]\nimage='postgres:18'\nschemas=['seed']\n\
+         inputs=['m.sql']\nbuild-template=['true']\n\
+         build-env = { API_TOKEN = \"planted-in-build\", PLAIN = \"seen\" }\n",
+    )
+    .expect("write");
+    let options = LoadOptions {
+        find: Find::Upward(dir.path().into()),
+        home: None,
+        env: BTreeMap::new(),
+        flags: Vec::new(),
+        running_version: None,
+    };
+    let loaded = load(&options).expect("loads");
+    assert_eq!(secret_values(&loaded), ["planted-in-build"]);
 }

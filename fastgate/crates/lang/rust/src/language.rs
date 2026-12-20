@@ -99,18 +99,10 @@ impl Language for Rust<'_> {
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
-        let RunKind::Rust(settings) = &run.kind else {
+        let RunKind::Rust(_) = &run.kind else {
             return None;
         };
-        Some(
-            crate::pass::inputs(root, run, env, ask).and_then(|mut inputs| {
-                if let Some(name) = &settings.database {
-                    let by = self.databases.ok_or("this run serves no test database")?;
-                    inputs.facts.push(("database".into(), by.state(name)?));
-                }
-                Ok(inputs)
-            }),
-        )
+        Some(crate::pass::inputs(root, run, env, ask))
     }
 }
 

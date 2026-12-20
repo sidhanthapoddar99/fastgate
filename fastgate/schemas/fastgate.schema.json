@@ -60,9 +60,7 @@
       "default": {
         "reuse": true,
         "git-ignore": true,
-        "include-ignored": [],
         "default-excludes": true,
-        "exclude": [],
         "strip-session-env": [],
         "env-mode": "inherit",
         "pass-env": []
@@ -203,7 +201,7 @@
       "items": {
         "$ref": "#/$defs/RuleDef"
       },
-      "description": "Explicit ownership rules, tried in order before boundary paths.",
+      "description": "Ownership rules for the paths no active boundary owns, tried in order. A boundary that owns a\npath always wins over a rule.",
       "default": []
     },
     "group": {
@@ -222,7 +220,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/StepDef"
       },
-      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step runs after it, and a step runs at most once per run.",
+      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step waits for it. Shared setup retries once if inputs move.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -472,7 +470,7 @@
       "required": [
         "command"
       ],
-      "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root, at most once per run, before the first target that needs it."
+      "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root before its consumers. A shared recipe can retry once in fresh staging."
     },
     "GroupDef": {
       "type": "object",
@@ -712,7 +710,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too. Under\n`--changed`, a changed, added or deleted file that one of them names selects every target on\nthe database. Git lists no ignored file, so a new file that Git ignores selects a target\nonly when the target names it in `include-ignored`.",
+          "description": "Globs, relative to the project root, of every file the template is built from, such as the\nmigrations and the script that applies them. A change to any of them builds a new template.\nAt least one. A word of `build-template` that names a project file is hashed too. Under\n`--changed`, a changed, added or deleted file that one of them names selects every target on\nthe database. Git lists no ignored file, so a new file that Git ignores selects a target\nwhen the project restores it with a `!` line in `.fastignore`.",
           "default": []
         },
         "build-template": {
@@ -738,6 +736,13 @@
           "maximum": 16,
           "description": "Servers to spread copies over. More than one only where one published port runs out of\nsource ports, as Docker Desktop's forwarder does under a connection per query.",
           "default": 1
+        },
+        "connections-per-case": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "The most connections one test case holds at once on its copy, such as the size of the pool\nthe code under test opens. Each case's role gets this limit, and the run admits only as many\ncases at once as the server has connections for, so every machine gives a case the same\nlimit. Defaults to 16. A case that needs more fails with FG7022.",
+          "maximum": 9995
         },
         "env": {
           "type": "object",
@@ -951,8 +956,8 @@
           "default": {}
         },
         "typecheck": {
-          "$ref": "#/$defs/CategoryThreadsSection",
-          "description": "tsc settings (`threads`).",
+          "$ref": "#/$defs/TypeScriptTypecheckSection",
+          "description": "The type check's settings (`threads`, `checker`).",
           "default": {}
         },
         "test": {
@@ -962,6 +967,38 @@
         }
       },
       "description": "`[typescript]`: TypeScript and JavaScript language settings."
+    },
+    "TypeScriptTypecheckSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on the checker's thread parallelism."
+        },
+        "checker": {
+          "description": "Which program checks a `tsc` target. Unset, `bun check` checks it when Bun 1.5 or later\ncan be found for the project, and tsc otherwise.",
+          "$ref": "#/$defs/TypeScriptChecker"
+        }
+      },
+      "description": "`[typescript.typecheck]`: the TypeScript type check."
+    },
+    "TypeScriptChecker": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "bun-check",
+          "description": "`bun check`, when Bun 1.5 or later can be found; tsc otherwise."
+        },
+        {
+          "type": "string",
+          "const": "tsc",
+          "description": "tsc, always."
+        }
+      ],
+      "description": "The program that checks a `tsc` target."
     },
     "RustSection": {
       "type": "object",
@@ -1402,33 +1439,10 @@
           "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no\neffect on a target that declares no inputs.",
           "default": true
         },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
-        },
         "default-excludes": {
           "type": "boolean",
           "description": "With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.",
           "default": true
-        },
-        "exclude": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[^/\\\\*?\\[\\]{}\\x00]+$",
-            "not": {
-              "enum": [
-                ".",
-                ".."
-              ]
-            }
-          },
-          "description": "File and folder names to leave out of every key, such as a report that a test writes, and\nout of the scan by which lint and typecheck see a file change while they check, such as a\ndatabase volume that no check reads. A path that Git tracks and an input that a target names\nin full still count.",
-          "default": []
         },
         "strip-session-env": {
           "type": "array",
@@ -1557,9 +1571,34 @@
             "$ref": "#/$defs/GateRung"
           },
           "description": "The rungs this project checks nothing in, on purpose. A gate whose config has no unit for\na rung that is not listed here cannot pass, because a rung that checked nothing would read\nas green. A listed rung must have no unit."
+        },
+        "without-paths": {
+          "$ref": "#/$defs/WithoutPathsSection",
+          "description": "The paths each rung leaves unchecked on purpose: a changed source a glob here matches needs\nno unit's pass on that rung. The units still run, a finding in such a file still fails\nthe rung, and selection does not change."
         }
       },
       "description": "`[gate]`: the gate's own settings."
+    },
+    "WithoutPathsSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lint": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed sources the lint rung need not prove, such as `scripts/**`."
+        },
+        "typecheck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed sources the typecheck rung need not prove, such as `tests/fixtures/**`."
+        }
+      },
+      "description": "`[gate.without-paths]`: globs relative to the project root, per rung."
     },
     "GateRung": {
       "oneOf": [
@@ -1607,7 +1646,7 @@
       "properties": {
         "min-version": {
           "type": "string",
-          "description": "Minimum fastgate version required to read this file (`MAJOR.MINOR.PATCH`), such as\n`\"0.2.0\"`. Checked before any other key in `fastgate.toml`.",
+          "description": "The fastgate release this file was written for (`MAJOR.MINOR.PATCH`), such as `\"0.4.2\"`.\nChecked before any other key in `fastgate.toml`: an older fastgate stops (FG2035), and so\ndoes a fastgate that no longer reads configs written for this release (FG2060), until\n`fastgate config migrate` converts the file and raises this.",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
         },
         "id": {

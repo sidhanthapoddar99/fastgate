@@ -7,7 +7,7 @@ use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_exec::process::owned;
 use fastgate_queue::Lease;
-use fastgate_run::database::{self, Copy, Session};
+use fastgate_run::database::{self, Copy, Launched, Limit, Refused, Session};
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
@@ -58,7 +58,7 @@ impl database::Databases for Databases<'_> {
     fn open(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
     ) -> fastgate_diag::Result<Arc<dyn Session>> {
         let (opened, _) = self.start(name, env, until, None)?;
@@ -74,7 +74,11 @@ impl database::Databases for Databases<'_> {
     ) -> fastgate_diag::Result<database::Workers> {
         let (lease, selection) = self.grant()?;
         let count = verified(self.loaded, selection, lease, db, width)?;
-        let (session, binding) = self.start(&db.name, env, until, Some((count, &db.urls_env)))?;
+        let env = fastgate_base::env::LaunchEnv {
+            set: env.clone(),
+            ..Default::default()
+        };
+        let (session, binding) = self.start(&db.name, &env, until, Some((count, &db.urls_env)))?;
         let binding =
             binding.ok_or_else(|| Diagnostic::error(&code::BAD_STATE, "missing worker URLs"))?;
         Ok(database::Workers {
@@ -99,7 +103,7 @@ impl Databases<'_> {
     fn start(
         &self,
         name: &str,
-        env: &BTreeMap<String, String>,
+        env: &fastgate_base::env::LaunchEnv,
         until: Instant,
         workers: Option<(u32, &str)>,
     ) -> fastgate_diag::Result<(Arc<Open>, Option<Copy>)> {
@@ -124,7 +128,7 @@ impl Databases<'_> {
                     &dir,
                     &database,
                     share,
-                    env.clone(),
+                    env.set.clone(),
                     until,
                     pool,
                     unfinished,
@@ -187,6 +191,30 @@ impl Session for Open {
 
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()> {
         self.0.target().drop(&copy.name)
+    }
+
+    fn refused(&self, failed: &[Launched]) -> Vec<Refused> {
+        use fastgate_db::refusals::{Launch, Limit as Whose};
+        let launches: Vec<_> = failed
+            .iter()
+            .map(|l| Launch {
+                copy: &l.copy,
+                from: l.from,
+                to: l.to,
+            })
+            .collect();
+        let refused = self.0.target().refused(&launches);
+        refused
+            .into_iter()
+            .map(|(index, whose, line)| Refused {
+                launch: failed[index].clone(),
+                limit: match whose {
+                    Whose::Role => Limit::Role,
+                    Whose::Server => Limit::Server,
+                },
+                line,
+            })
+            .collect()
     }
 
     fn close(&self) -> Vec<Diagnostic> {

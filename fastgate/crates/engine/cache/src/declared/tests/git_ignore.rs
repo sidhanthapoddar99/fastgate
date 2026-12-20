@@ -6,14 +6,21 @@ mod round_one;
 mod workspace;
 
 fn fixture(target: &str, cache: &str) -> Fixture {
-    let mut fixture = Fixture::in_repo(checkout_fixture(), "", "default", Some("app/**/*.json"));
+    with_reads(target, cache, &["app/target/literal.rs"])
+}
+
+fn with_reads(target: &str, cache: &str, reads: &[&str]) -> Fixture {
+    let mut fixture = Fixture::in_repo(
+        checkout_fixture(),
+        "",
+        "default",
+        Some("app/**/*.{rs,json}"),
+    );
     let file = &fixture.project.file;
     let config = &fixture.config;
     fastgate_workspace::config::migrate::write_test_project(
         file,
-        format!(
-            "{config}\nreads = [\"app/**/*.rs\", \"app/target/literal.rs\"]\n{target}\n{cache}"
-        ),
+        format!("{config}\nreads = {reads:?}\n{target}\n{cache}"),
     )
     .unwrap();
     fixture.project = load(&LoadOptions::files_only(Find::Upward(
@@ -90,10 +97,8 @@ fn git_ignored_inputs_respect_nested_rules_and_literal_reads() {
 
 #[test]
 fn git_ignored_inputs_include_project_folders_and_target_globs() {
-    let fixture = fixture(
-        "include-ignored = [\"app/target/stal?.rs\"]",
-        "[cache]\ninclude-ignored = [\"app/nested/ignored/fixture\"]",
-    );
+    let mut fixture = with_reads("", "", &["app/target/stal?.rs"]);
+    ignore(&mut fixture, "app/nested/.fastignore", "!/ignored/fixture/");
     let inputs = fixture.run_inputs().unwrap();
     assert!(has(&inputs, "app/target/stale.rs"));
     assert!(has(&inputs, "app/nested/ignored/fixture/data.rs"));
@@ -127,4 +132,59 @@ fn git_ignored_inputs_still_key_tracked_files_in_ignored_folders() {
     let inputs = fixture.run_inputs().unwrap();
     assert!(has(&inputs, source));
     assert!(!has(&inputs, "app/nested/ignored/download.json"));
+}
+
+#[test]
+fn fastignore_excludes_tracked_paths_and_explicit_reads_override_both_ignores() {
+    let mut fixture = with_reads("", "", &["app/target/literal.rs", "app/target/stal?.rs"]);
+    let source = "app/nested/source/main.rs";
+    git(&fixture.project.root, &["add", "--", source]);
+    ignore(
+        &mut fixture,
+        ".fastignore",
+        "/app/target/\n/app/nested/source/*\n!/app/nested/source/main.json",
+    );
+    let inputs = fixture.run_inputs().unwrap();
+    assert!(!has(&inputs, source));
+    assert!(has(&inputs, "app/nested/source/main.json"));
+    assert!(has(&inputs, "app/target/literal.rs"));
+    assert!(has(&inputs, "app/target/stale.rs"));
+}
+
+#[test]
+fn fastignore_can_restore_one_file_under_a_default_exclusion() {
+    for git_ignore in [true, false] {
+        let mut fixture = with_reads(&format!("git-ignore = {git_ignore}"), "", &[]);
+        ignore(&mut fixture, ".fastignore", "!/app/target/stale.rs");
+        let inputs = fixture.run_inputs().unwrap();
+        assert!(
+            has(&inputs, "app/target/stale.rs"),
+            "git-ignore = {git_ignore}"
+        );
+        assert!(
+            !has(&inputs, "app/target/literal.rs"),
+            "git-ignore = {git_ignore}"
+        );
+    }
+}
+
+#[test]
+fn fastignore_restoring_a_default_folder_keeps_its_children_except_later_exclusions() {
+    for git_ignore in [true, false] {
+        let mut fixture = with_reads(&format!("git-ignore = {git_ignore}"), "", &[]);
+        ignore(
+            &mut fixture,
+            "app/.fastignore",
+            "!/target/\n/target/stale.rs",
+        );
+        let inputs = fixture.run_inputs().unwrap();
+        assert!(
+            has(&inputs, "app/target/literal.rs"),
+            "git-ignore = {git_ignore}"
+        );
+        assert!(
+            !has(&inputs, "app/target/stale.rs"),
+            "git-ignore = {git_ignore}"
+        );
+    }
 }

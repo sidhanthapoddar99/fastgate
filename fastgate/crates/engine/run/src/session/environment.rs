@@ -73,20 +73,38 @@ pub(super) fn kept(
     own: &BTreeMap<String, String>,
     pass_env: &[String],
 ) -> Result<BTreeMap<String, String>, String> {
+    kept_for(root, (configured, own), pass_env, None)
+}
+
+/// [`kept`] for a question to a tool that reads only the variables `reads` names, or every one
+/// when `reads` is `None`. A variable that is not UTF-8 is left out when the tool cannot read it:
+/// its name is not text, so it is none of the names a tool reads, or `reads` does not name it.
+/// Only one the tool reads is an error, because the tool's answer could depend on it.
+pub(super) fn kept_for(
+    root: &Path,
+    (configured, own): (BTreeMap<String, String>, &BTreeMap<String, String>),
+    pass_env: &[String],
+    reads: Option<&dyn Fn(&str) -> bool>,
+) -> Result<BTreeMap<String, String>, String> {
     let drop_lc_all = drops_fixed_locale(own, pass_env);
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
-        let name = name
-            .into_string()
-            .map(fold_name)
-            .map_err(|_| "the name of a variable is not valid UTF-8")?;
+        let Ok(name) = name.into_string().map(fold_name) else {
+            if reads.is_some() {
+                continue;
+            }
+            return Err("the name of a variable is not valid UTF-8".into());
+        };
         if drop_lc_all && name == "LC_ALL" {
             continue;
         }
-        let value = value
-            .into_string()
-            .map_err(|_| format!("the variable `{name}` is not valid UTF-8"))?;
-        env.insert(name, value);
+        match value.into_string() {
+            Ok(value) => {
+                env.insert(name, value);
+            }
+            Err(_) if reads.is_some_and(|reads| !reads(&name)) => {}
+            Err(_) => return Err(format!("the variable `{name}` is not valid UTF-8")),
+        }
     }
     env.extend(
         configured
@@ -145,6 +163,12 @@ pub(super) fn strict(
     Ok(env)
 }
 
+/// fastgate's own variables that a workload whose own `env` is `own` does not inherit.
+pub(super) fn removed(own: &BTreeMap<String, String>, config: &Config) -> Vec<&'static str> {
+    let locale = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
+    locale.into_iter().collect()
+}
+
 /// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
 /// and `isolated` says whether its environment stands alone instead of over fastgate's.
 pub(super) fn equipped(
@@ -155,10 +179,9 @@ pub(super) fn equipped(
     own: &BTreeMap<String, String>,
     isolated: bool,
 ) -> Launcher {
-    let removed = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
     launcher
         .with_unexported_env(languages.unexported_env())
-        .with_removed_env(removed.into_iter().collect())
+        .with_removed_env(removed(own, config))
         .with_isolated_environment(isolated)
         .with_redactor(redactor)
         .with_work_check(share.work_check())

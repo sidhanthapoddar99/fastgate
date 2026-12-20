@@ -87,8 +87,14 @@ pub(super) fn run(
     // blocked step still reports the exact leaf its coordinator expects.
     if req.part.is_none()
         && !names.iter().all(|name| passes.contains_key(name))
-        && let Some((step, why)) =
-            steps::run_needed(req, parent.run, stage.done, parent.slice, parent.share)
+        && let Some((step, why)) = steps::run_needed(
+            req,
+            parent.run,
+            cache.as_deref(),
+            stage.done,
+            parent.slice,
+            parent.share,
+        )
     {
         return steps::blocked(req, parent.name, &step, why.as_deref());
     }
@@ -121,7 +127,7 @@ pub(super) fn run(
         ..*parent
     };
     let collected = collect(req, &input, names, stage, (passes, cache));
-    let mut report = report(parent, collected);
+    let mut report = report(parent.name, collected);
     for part in &report.parts {
         logger.note(&format!("part {}: {}", part.name(), part.status_name()));
     }
@@ -266,7 +272,14 @@ fn one(
     }
     // Check the parent here for a single assigned leaf or a pass we could not keep.
     for run in [parent, part.run] {
-        if let Some((step, why)) = steps::run_needed(req, run, stage.done, part.slice, part.share) {
+        if let Some((step, why)) = steps::run_needed(
+            req,
+            run,
+            cache.as_deref(),
+            stage.done,
+            part.slice,
+            part.share,
+        ) {
             let report = steps::blocked(req, part.name, &step, why.as_deref());
             return target::Leaf::blocked(report);
         }
@@ -279,8 +292,15 @@ fn one(
     leaf
 }
 
-fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
-    let target = parent.name;
+/// Render a coordinator hit through the same single-part report as a worker.
+pub fn reused_part(parent: &str, leaf: TargetReport) -> TargetReport {
+    let log = leaf.log.clone();
+    let mut result = report(parent, vec![Part::Observed(Box::new(leaf), None)]);
+    result.log = log;
+    result
+}
+
+fn report(target: &str, records: Vec<Part>) -> TargetReport {
     let filter_missed = !records
         .iter()
         .any(|record| matches!(record, Part::Observed(leaf, _) if !leaf.filter_missed));

@@ -7,7 +7,7 @@
 //! turns that target's reuse off. An input edited after the first look at a target and before its
 //! second look runs that target fresh, and so does a config file the load would now read.
 
-use super::super::rust::Compiler;
+use super::super::rust::{Compiler, run_targets};
 use super::{
     NAMES, a_worker_ran, assert_only_ran, executions, fully_reused, ran_fresh, run_all,
     run_in_shell, workspace, workspace_with,
@@ -267,9 +267,13 @@ fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
     assert!(why.contains("toolchain changed"), "{first}");
 
     // Restoring the pre-run compiler report must not reuse beta because its pass was never stored.
+    // Beta runs alone: alpha and gamma may have stored passes under `mark: one` if their case ended
+    // before beta moved the mark, and beta moving it again would then rightly refuse their reuse.
     fs::write(&compiler.mark, "mark: one\n").unwrap();
     let before = executions(&project).len();
-    let second = run_all(&project, &env);
+    let shell = [("PWD", root.to_str().expect("a UTF-8 fixture path"))];
+    let (exit, second) = run_targets(&project, &[], &["beta"], &[env.as_slice(), &shell].concat());
+    assert_eq!(exit, 0, "{second}");
     let ran = executions(&project)[before..].to_vec();
     assert!(ran.iter().any(|name| name == "beta"), "{ran:?} {second}");
     assert!(target(&second, "beta")["reused"].is_null(), "{second}");

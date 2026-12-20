@@ -7,6 +7,9 @@
 //! taken earlier than the worker's start, any edit between coordinator snapshot and worker end
 //! is caught by `Listing::after` against the handed-off `Files` look and stores no pass.
 
+mod sealed;
+pub use sealed::SealedFile;
+
 use super::decide::{Decided, Looked};
 use super::key::{Built, action, effective_environment, settings};
 use super::snapshot::{Snapshot, until};
@@ -54,7 +57,7 @@ struct TargetBundle {
     prefix: String,
     common_git_dir: PathBuf,
     checkout_id: CheckoutIdentityDto,
-    exclude: BTreeSet<String>,
+    exclude: fastgate_workspace::config::FastIgnore,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     manager_checks: Vec<ManagerCheck>,
     entries: Vec<TargetHandoff>,
@@ -195,19 +198,18 @@ impl Run<'_> {
     /// `before` snapshots for wave-0 workers. Returns `None` if nothing can be handed off safely
     /// or the bundle would exceed [`BeforeHandoff::MAX_BYTES`].
     pub fn before_handoff(&self) -> Option<BeforeHandoff> {
-        self.before_handoff_bounded(BeforeHandoff::MAX_BYTES)
+        self.before_handoff_for(|_| true)
     }
 
-    /// Like [`Self::before_handoff`] with an explicit byte budget enforced incrementally while
-    /// exporting targets, stopping as soon as the budget is exhausted.
-    pub fn before_handoff_bounded(&self, max_bytes: usize) -> Option<BeforeHandoff> {
-        self.before_handoff_with_budget(max_bytes, |_| {})
+    /// Only encode entries for workers eligible to receive this handoff.
+    pub fn before_handoff_for(&self, accepts: impl FnMut(&str) -> bool) -> Option<BeforeHandoff> {
+        self.before_handoff_with_budget(BeforeHandoff::MAX_BYTES, accepts)
     }
 
     fn before_handoff_with_budget(
         &self,
         max_bytes: usize,
-        mut visited: impl FnMut(&str),
+        mut accepts: impl FnMut(&str) -> bool,
     ) -> Option<BeforeHandoff> {
         if self.audit
             || self.shadow.is_some()
@@ -218,15 +220,14 @@ impl Run<'_> {
             return None;
         }
         let base_files = self.files.as_ref()?;
-        let files_bin = base_files.export_handoff();
         let mut budget = max_bytes.checked_sub(WIRE_MAGIC.len().checked_add(16)?)?;
+        let files_bin = base_files.export_handoff_bounded(budget)?;
         budget = budget.checked_sub(files_bin.len())?;
 
         let mut checkout_wide_bin: Option<Vec<u8>> = None;
         let mut entries = Vec::with_capacity(self.pending.len());
         for (target, pending) in &self.pending {
-            visited(target);
-            if !Arc::ptr_eq(&pending.before.files, base_files) {
+            if !accepts(target) || !Arc::ptr_eq(&pending.before.files, base_files) {
                 continue;
             }
             // Never write raw Go environment facts (which may hold private GOPROXY credentials or
@@ -240,11 +241,15 @@ impl Run<'_> {
             let Some(key_digest) = self.handoff_digest(target, &pending.environment) else {
                 continue;
             };
-            let Some(inputs) = pending.before.inputs().to_handoff(base_files, target) else {
+            let Some(inputs) = pending
+                .before
+                .inputs()
+                .to_handoff(base_files, target, budget)
+            else {
                 continue;
             };
             if inputs.uses_checkout_wide() && checkout_wide_bin.is_none() {
-                let wide = base_files.export_widened("")?;
+                let wide = base_files.export_widened_bounded("", budget)?;
                 budget = budget.checked_sub(wide.len())?;
                 checkout_wide_bin = Some(wide);
             }
@@ -350,7 +355,7 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.pending.before.computed);
-            let digest = looked.pending.before.digest().to_owned();
+            let digest = looked.pending.before.key().to_owned();
             decided.snapshots.insert(looked.target.clone(), digest);
             let sampled = looked.pending.sampled.take();
             if sampled.is_some() {
@@ -369,8 +374,9 @@ impl Run<'_> {
             && bundle.exclude == self.place.exclude
     }
 
-    /// Re-runs every recorded version-manager `which` probe fresh for the matched targets and
-    /// rejects the handoff unless every manager still selects the coordinator's exact answer.
+    /// Re-runs every recorded version-manager `which` probe for each matched target's effective
+    /// environment and working directory, rejecting the handoff unless every manager still selects
+    /// the coordinator's exact answer.
     fn verify_manager_checks(
         &self,
         matched: &[MatchedHandoff<'_>],
@@ -380,9 +386,19 @@ impl Run<'_> {
             return true;
         }
         let keys = self.answers.keys();
-        for (_, effective, launched, _) in matched {
+        for (target, effective, launched, _) in matched {
+            let Some(run) = self.loaded.config.runs.get(target) else {
+                return false;
+            };
+            // Only a target that needs no step takes a handoff, and its look asks every tool in
+            // its own `cwd`, so each check it rests on has that `cwd`. A question asked from a
+            // parent folder belongs to a target with steps, whose worker looks for itself.
+            let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
-            for check in checks.iter().filter(|c| c.env_digest == env_dig) {
+            for check in checks
+                .iter()
+                .filter(|c| c.env_digest == env_dig && c.cwd == target_cwd)
+            {
                 let query = check.query();
                 if !is_manager_which(&query)
                     || fastgate_base::path::resolve_guarded(Path::new(&query.program)).is_none()

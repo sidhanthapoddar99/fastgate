@@ -43,7 +43,7 @@ fn each_value_is_the_projects_own_and_names_its_file() {
         ("boundary.core.paths", "boundaries/core.toml:2", "src/**"),
         ("target.py.runner", "boundaries/core.toml:8", "pytest"),
         // The lines as a person wrote them, not the globs they become.
-        ("ignore", ".fastgate/.fastignore:1", "\"*.md\", \"out/\""),
+        ("ignore", ".fastignore:1", "\"*.md\", \"out/\""),
     ] {
         let set = &entry(&read, key).set[0];
         assert_eq!(set.origin, Origin::Layer(Layer::Project), "{key}");

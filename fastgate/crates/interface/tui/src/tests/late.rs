@@ -13,9 +13,15 @@ fn five_seconds_without_a_document_are_said_and_one_takes_it_back() {
     s.wait(9_100);
     let screen = s.screen(120, 40);
     let line = "! These numbers are 14s old. fastgate has not answered since 14:32:07.";
-    assert_eq!(screen.lines().nth(1).map(str::trim), Some(line));
+    // In the empty row between the title and the filter line, right of the menu.
+    let gap = |screen: &str| {
+        let row = screen.lines().nth(2).unwrap_or_default();
+        row.rsplit('│').next().unwrap_or_default().trim().to_owned()
+    };
+    assert_eq!(gap(&screen), line);
+    assert_eq!(gap(&s.screen(80, 24)), "! These numbers are 14s old.");
     s.document(story());
-    assert_eq!(s.screen(120, 40).lines().nth(1), Some(""));
+    assert_eq!(gap(&s.screen(120, 40)), "");
 }
 
 #[test]

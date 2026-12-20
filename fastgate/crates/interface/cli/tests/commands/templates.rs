@@ -8,7 +8,7 @@ mod trees;
 
 use crate::common::{Sample, code, fixture, git, write};
 use fastgate_workspace::config::keys::gate::GateRung;
-use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
 use trees::TREES;
@@ -58,26 +58,7 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
                 "{name}: the target `{target}` of a template file did not load"
             );
         }
-        // `fastgate gate` cannot pass while a rung has no unit that `[gate] without` leaves
-        // unnamed, so a project set up from a template could never pass its gate.
-        for rung in [GateRung::Lint, GateRung::Typecheck] {
-            let has_unit = loaded
-                .project
-                .target
-                .values()
-                .any(|target| rung.units().contains(&target.value.rung));
-            let left_out = loaded
-                .project
-                .gate
-                .without
-                .iter()
-                .any(|entry| entry.value == rung);
-            assert!(
-                has_unit || left_out,
-                "{name}: no {} unit, and `[gate] without` does not name the rung",
-                rung.name()
-            );
-        }
+        gate_rungs_can_pass(name, &loaded);
 
         let tools = tool_env();
         let tools: Vec<(&str, &str)> = tools.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -94,6 +75,30 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
                 "{name}: {diagnostic}"
             );
         }
+    }
+}
+
+/// A project set up from the template `name` can pass its gate: each lint and typecheck rung has a
+/// unit or is left out on purpose. `fastgate check` warns about a language checked on one rung
+/// only, and the template must check clean.
+fn gate_rungs_can_pass(name: &str, loaded: &Loaded) {
+    let left_out = |gate: GateRung| {
+        let mut without = loaded.project.gate.without.iter();
+        without.any(|entry| entry.value == gate)
+    };
+    // `fastgate gate` cannot pass while a rung has no unit that `[gate] without` leaves
+    // unnamed, so a project set up from a template could never pass its gate.
+    for rung in [GateRung::Lint, GateRung::Typecheck] {
+        let has_unit = loaded
+            .project
+            .target
+            .values()
+            .any(|target| rung.units().contains(&target.value.rung));
+        assert!(
+            has_unit || left_out(rung),
+            "{name}: no {} unit, and `[gate] without` does not name the rung",
+            rung.name()
+        );
     }
 }
 

@@ -2,6 +2,7 @@
 //! last time; `--explain <path>` shows what one path selects.
 
 use super::load_args::{CONFIG_VARS, load_args, set_arg};
+use super::native_check::pick::ChangedConfigs;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
@@ -97,9 +98,9 @@ fn command() -> Command {
             Arg::new("rung")
                 .long("rung")
                 .value_name("RUNG")
-                .value_parser(["test", "lint", "format", "typecheck"])
+                .value_parser(["test", "lint", "format", "typecheck", "check"])
                 .default_value("test")
-                .help("The gate rung to plan: the test targets, or the lint, format or typecheck units that follow what the changes select"),
+                .help("The gate rung to plan: the test targets, or the lint, format, typecheck or check units that follow what the changes select"),
         )
         .args(load_args())
         .arg(set_arg())
@@ -111,6 +112,7 @@ fn rung(m: &ArgMatches) -> Rung {
         Some("lint") => Rung::Lint,
         Some("format") => Rung::Format,
         Some("typecheck") => Rung::Typecheck,
+        Some("check") => Rung::Check,
         _ => Rung::Test,
     }
 }
@@ -281,7 +283,7 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        limit,
+        (limit, &ChangedConfigs::new()),
     )?;
     made.tracked = tracked;
     Ok(made)
@@ -294,7 +296,7 @@ pub(super) fn changed_from(
     repo: &fastgate_workspace::git::Repo,
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
-    limit: Option<&[String]>,
+    (limit, configs): (Option<&[String]>, &ChangedConfigs),
 ) -> Result<Made, Failure> {
     let compiled = &loaded.compiled;
     let _span = fastgate_base::trace::span("selection");
@@ -305,19 +307,23 @@ pub(super) fn changed_from(
         outside: changed.outside,
         untracked: changed.untracked,
     };
+    let candidates = selection::unseen::Candidates::new(repo);
     let (mut plan, can_narrow) = if let Some(reason) = unsure {
         (
             fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
             false,
         )
     } else {
-        let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
+        let inputs =
+            selection::inputs::unverified_with_tracked(loaded, tracked, &changes, &candidates);
         let mut plan = select(compiled, &changes)?;
         if rung != Rung::Test {
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
         }
         (
-            fastgate_workspace::select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
+            fastgate_workspace::select::for_rung_with_inputs_and_configs(
+                compiled, plan, rung, &inputs, configs,
+            )?,
             rung == Rung::Test && inputs.is_empty(),
         )
     };
@@ -338,7 +344,7 @@ pub(super) fn changed_from(
     };
     let (plan, seen) = with_unseen(
         loaded,
-        repo,
+        &candidates,
         &changes,
         (rung, limit),
         plan,
@@ -363,13 +369,13 @@ pub(super) fn changed_from(
 /// set does not show.
 fn with_unseen(
     loaded: &Loaded,
-    repo: &fastgate_workspace::git::Repo,
+    candidates: &selection::unseen::Candidates<'_>,
     changes: &Changes,
     (rung, limit): (Rung, Option<&[String]>),
     plan: Plan,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
-    let mut unseen = selection::unseen::unseen(loaded, repo, changes);
+    let mut unseen = selection::unseen::unseen(loaded, candidates, changes);
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
     for (name, _) in &unseen {
         rust_scopes.remove(name);

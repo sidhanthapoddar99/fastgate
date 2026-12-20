@@ -23,14 +23,45 @@ the boundary's name. Its own keys come first, then the targets that test it:
 Paths of boundaries can overlap. A target inherits settings from its boundary and overrides
 them with its own settings. General settings supply the remaining defaults.
 
-A project of fastgate 0.3.2 or older kept these in fastgate.toml, in settings files and in
-.fastgate/targets/. No command reads that layout. `fastgate config migrate` converts it.
+Put project ignore rules in .fastignore beside fastgate.toml or in a project subfolder.
+Each file uses .gitignore syntax relative to its folder. Keep them outside .fastgate/.
+These rules apply across boundaries, including to files Git tracks. In the root .fastignore:
 
-.fastgate/.fastignore names the paths every boundary leaves out, and include in fastgate.toml
-the ones every boundary takes back. A boundary can add its own globs. Include wins over ignore.
-The defaults omit dependency folders, build outputs, caches, reports, editor files and
-documentation. Name extra inputs in the target's reads. Use general.include to merge other configuration files. The project can also have a
-fastgate.extra.json for tool settings and a Git-ignored fastgate.local.toml for this checkout.
+  /logs/
+  /reports/*
+  !/reports/schema.json
+
+The first line skips the root logs folder and keeps bench-data/logs available. The next
+two skip all of reports except schema.json. A bare name matches at any depth. The last matching
+line wins, and a deeper file takes precedence. A ! line can restore a built-in skip. To
+restore a child of an explicitly excluded folder, reopen each excluded parent first.
+A file inside a skipped directory cannot reopen it. A project exclusion also hides the
+path from check --reads, so verify that no check needs it before committing the rule.
+
+A boundary's ignore and include globs apply only there. A project ! rule leaves a local
+ignore in force. Put a target's required inputs in reads, including files Git ignores.
+Use general.include to merge TOML files. The project may have fastgate.extra.json for
+tool settings and a Git-ignored fastgate.local.toml for this checkout.
+
+Commit every shared config file, including .fastignore. An untracked .fastignore hidden
+by Git is inactive. FG2059 warns about known files only. One git check-ignore call covers
+the root config, boundary files and other paths fastgate already sees. It never searches
+ignored trees for hidden config files. Remove the Git ignore rule, or use
+`git add -f -- path/to/file` and commit the file. A tracked file applies even if the
+Git pattern still matches. Keep .fastgate/local/ ignored.
+
+FG2057 means the project needs migration. Run `fastgate config migrate --dry-run`,
+review the diff, then run `fastgate config migrate` and `fastgate check`. Commit the
+changes together. Migration moves .fastgate/.fastignore to the project root and converts
+[cache] exclude and include-ignored to ignore and ! lines. Target and boundary
+include-ignored entries join reads after inheritance. It sets general.min-version and
+keeps a higher version. It also converts inline boundaries, settings and .fastgate/targets/
+from fastgate 0.3.2 and earlier.
+
+general.min-version names the release a config was written for. An older fastgate stops
+with FG2035. A fastgate that no longer reads configs written for that release stops with
+FG2060 before any other config error; `fastgate check` shows the oldest it reads. Run
+`fastgate config migrate`, which converts the config and raises min-version.
 
 Each switch under [warnings] defaults to true. Set project-dir-check to false to turn off
 both starting-folder checks, or use outside-boundaries and other-boundary separately.
@@ -42,8 +73,6 @@ Silencing a warning never grants a pass.
 The .fastgate/ folder beside fastgate.toml needs no include:
 
   .fastgate/boundaries/*.toml  one boundary each, with the targets that test it
-  .fastgate/.fastignore        paths every boundary leaves out, one per line. The rules are those of
-                               a .gitignore at the project root, and the last matching line decides
   .fastgate/skip.toml          the skip list, and nothing else
   .fastgate/reads.toml         inputs of single packages and test files
   .fastgate/local/*.toml       one person's own files. Keep them out of Git with

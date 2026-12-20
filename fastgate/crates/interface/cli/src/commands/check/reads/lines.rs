@@ -33,7 +33,8 @@ pub(super) struct Found {
     /// Relative to the project's folder, where the config's paths begin.
     pub(super) own: Option<String>,
     pub(super) git: &'static str,
-    /// Whether an ordinary run on Linux counts the file once a test opens it.
+    /// Whether the file is eligible for automatic tracking on Linux.
+    /// An ordinary run can reach its watch limit before it observes the read.
     pub(super) counted_on_linux: bool,
     pub(super) place: Option<Place>,
 }

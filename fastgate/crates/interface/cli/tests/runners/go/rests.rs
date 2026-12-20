@@ -60,9 +60,9 @@ impl Server {
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
             command.env_remove(name);
         }
-        let cache = seed::suite_cache().map(|cache| ("GOCACHE", cache));
+        let cache = seed::cache(self.sample.home.path());
         let args = ["run", "--json"].iter().chain(args);
-        command.envs(cache).args(args);
+        command.env("GOCACHE", cache).args(args);
         command
     }
 

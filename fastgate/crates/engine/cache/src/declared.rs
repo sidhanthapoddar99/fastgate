@@ -13,7 +13,56 @@ mod stamps;
 mod verdict_tools;
 mod whole;
 
+/// Does Git's collapsed inventory contain a possible input for these reads?
+pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: &[String]) -> bool {
+    may_read_paths(reads, &[], entries, |_| false)
+}
+
+/// Whether one of `globs` spells a path into what Git ignores, from `entries`, Git's listing of
+/// ignored paths relative to the project root, with a trailing `/` for a folder listed whole. A
+/// glob spells into an ignored folder when its path before the first wildcard lies at or below
+/// it: `dist/**` for an ignored `dist/`, but not `web/**` for an ignored `web/node_modules/`. A
+/// file Git ignores by name counts where a glob matches it, as `db/*.sql` matches `db/local.sql`.
+pub fn spells_ignored(globs: &[Pattern], entries: &[String]) -> bool {
+    let Ok(scope) = crate::globs::GlobScope::new(globs) else {
+        return true;
+    };
+    let starts: Vec<&Path> = globs
+        .iter()
+        .map(|glob| Path::new(crate::globs::literal(&glob.glob)))
+        .filter(|start| !start.as_os_str().is_empty())
+        .collect();
+    entries.iter().any(|entry| {
+        let ignored = Path::new(entry.trim_end_matches('/'));
+        entry == "/"
+            || !entry.ends_with('/') && scope.includes(ignored)
+            || starts.iter().any(|start| start.starts_with(ignored))
+    })
+}
+
+/// A changed file or a collapsed or linked tree may supply an input. The
+/// caller knows which untracked entries could lead to a folder.
+pub fn may_read_paths<'a>(
+    reads: &[Pattern],
+    changed: &'a [String],
+    entries: impl IntoIterator<Item = &'a String>,
+    could_be_tree: impl Fn(&Path) -> bool,
+) -> bool {
+    let Ok(scope) = crate::globs::GlobScope::new(reads) else {
+        return true;
+    };
+    // The old side of a deletion is absent from the current link index.
+    // A changed prefix can have carried every descendant of the glob.
+    changed.iter().chain(entries).any(|entry| {
+        let path = Path::new(entry.trim_end_matches('/'));
+        entry == "/"
+            || scope.includes(path)
+            || scope.can_contain(path) && (entry.ends_with('/') || could_be_tree(path))
+    })
+}
+
 pub use crate::files::Opens;
+pub use crate::files::preparation::{Preparation, Unindexed};
 pub use excludes::{default_excludes, ignored_hints};
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
@@ -118,6 +167,7 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
     whole: Option<Whole>,
+    proof: std::sync::OnceLock<Result<std::sync::Arc<Preparation>, Unkeyable>>,
 }
 
 impl RunInputs {
@@ -143,6 +193,7 @@ impl RunInputs {
 
     /// Add inputs resolved specifically for this runner.
     pub fn include(&mut self, inputs: impl IntoIterator<Item = InputStamp>) {
+        self.proof.take();
         self.stamps.extend(inputs);
         self.stamps.sort_unstable();
         self.stamps.dedup();
@@ -155,9 +206,12 @@ impl RunInputs {
         after: &Self,
         outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
-        self.verify_with_names(after, outputs, &|path| {
-            crate::files::ignored::visible_path(path, |_| false)
-        })
+        self.verify_with_names(
+            after,
+            outputs,
+            &|path| crate::files::ignored::visible_path(path, |_| false),
+            &|_| None,
+        )
     }
 
     /// The display policy affects only explanations, never comparison or admission.
@@ -166,9 +220,12 @@ impl RunInputs {
         after: &Self,
         outputs: Option<&mut Outputs>,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs, visible)?,
+            (Some(whole), Some(after)) => {
+                whole.verify_unchanged(after, outputs, visible, advice)?
+            }
             (None, None) => {}
             _ => {
                 return Err(refusal(
@@ -193,7 +250,8 @@ impl RunInputs {
     }
 
     /// Feeds every stamp with its filesystem observation into `hash`, matching everything
-    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares.
+    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares but the stamps of the
+    /// folders of declared reads, which [`Self::folder_stamps`] gives.
     pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
         hash.update((self.stamps.len() as u64).to_le_bytes());
@@ -203,6 +261,12 @@ impl RunInputs {
         if let Some(whole) = &self.whole {
             whole.feed_state(hash);
         }
+    }
+
+    /// The digest of the stamps of the folders of declared reads, which
+    /// [`Self::feed_verdict_state`] leaves out, or `None` with no such folder.
+    pub fn folder_stamps(&self) -> Option<[u8; 32]> {
+        self.whole.as_ref()?.folder_stamps()
     }
 
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
@@ -272,7 +336,11 @@ pub fn collect_shared_verdict(
         .map(|path| (path, InputKind::NativeContent));
     let inputs = content.chain(exact).chain(programs::tools(request)?);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
-    Ok(RunInputs { stamps, whole })
+    Ok(RunInputs {
+        stamps,
+        whole,
+        proof: Default::default(),
+    })
 }
 
 /// Step and reads-table globs arrive after the shared index chose its paths.

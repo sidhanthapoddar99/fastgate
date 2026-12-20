@@ -71,14 +71,6 @@
       "type": "boolean",
       "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
     },
-    "include-ignored": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-      "default": []
-    },
     "rung": {
       "$ref": "#/$defs/Rung",
       "description": "The gate rung this target belongs to.",
@@ -327,7 +319,7 @@
     },
     "database": {
       "type": "string",
-      "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+      "description": "The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then\ndropped: each native Rust test case, the whole command, or each file of a per-file command.\nEvery test the launch runs shares that one copy. The run opens one session for the target,\nand each launch finds its copy in the variables of that table's `env` and in\n`DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,\nbuild script or hook script selects the target and invalidates its pass. For pytest, the\ncontroller's database with worker-urls-env."
     },
     "worker-urls-env": {
       "type": "string",
@@ -467,14 +459,6 @@
         "git-ignore": {
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
-        },
-        "include-ignored": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
-          "default": []
         },
         "rung": {
           "$ref": "#/$defs/Rung",
@@ -724,7 +708,7 @@
         },
         "database": {
           "type": "string",
-          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`. For pytest, the controller's database with worker-urls-env."
+          "description": "The `[database.<name>]` whose fresh copy each launch of the target gets, used once and then\ndropped: each native Rust test case, the whole command, or each file of a per-file command.\nEvery test the launch runs shares that one copy. The run opens one session for the target,\nand each launch finds its copy in the variables of that table's `env` and in\n`DATABASE_URL`, with no other variable that leads to a database. A changed migration, seed,\nbuild script or hook script selects the target and invalidates its pass. For pytest, the\ncontroller's database with worker-urls-env."
         },
         "worker-urls-env": {
           "type": "string",
@@ -965,7 +949,8 @@
         "lint",
         "format",
         "typecheck",
-        "test"
+        "test",
+        "check"
       ],
       "description": "The gate rung a target belongs to."
     },
@@ -1000,6 +985,7 @@
             "mypy",
             "ty",
             "tsc",
+            "bun-check",
             "clippy",
             "rustfmt"
           ]

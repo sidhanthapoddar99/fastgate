@@ -1,6 +1,6 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
-use super::Kind;
+use super::{Kind, coverage};
 use crate::frame::spec::{self, Failure};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
@@ -13,12 +13,16 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+mod inventory;
 mod selection;
 use selection::{Selected, selected};
 
 #[cfg(test)]
 #[path = "pick_tests.rs"]
 mod tests;
+
+/// Each native unit whose own config files a change reached, with those files.
+pub(in crate::commands) type ChangedConfigs = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(PartialEq, Eq, Serialize)]
 pub(in crate::commands) struct Pick {
@@ -33,9 +37,18 @@ pub(in crate::commands) struct Pick {
     /// The command units the changes selected on this rung. The gate runs them through the test
     /// runner; a lone `fastgate lint` or `typecheck` cannot.
     pub(in crate::commands) commands: Vec<String>,
+    /// Each native unit, of any rung, whose own config files the changes reached, with those
+    /// files. A unit that follows one runs on its own rung, so the gate's command units take it.
+    #[serde(skip)]
+    pub(in crate::commands) changed_configs: ChangedConfigs,
     pub(super) gate_sources: Vec<String>,
     /// What the change set warns of, such as an index flag that can hide an edit from it.
     pub(super) warnings: Vec<Diagnostic>,
+    /// Each TypeScript type-check unit's checker, as `selection::checkers` chose it.
+    pub(crate) checkers: std::collections::BTreeMap<String, String>,
+    /// Whether the pick runs every unit, as `fastgate gate --all` does, rather than what a change
+    /// reaches.
+    whole: bool,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -69,7 +82,20 @@ pub(in crate::commands) fn pick(
     inventory: &Inventory,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
-    let [pick] = picks([kind], loaded, repo, changed, inventory, target)?;
+    let [pick] = picks([kind], loaded, repo, changed, inventory, target, false)?;
+    Ok(pick)
+}
+
+/// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
+/// a unit on another rung of the gate lends, is picked with no unit.
+pub(in crate::commands) fn gate_pick(
+    kind: Kind,
+    loaded: &Loaded,
+    repo: &Repo,
+    changed: &Changed,
+    inventory: &Inventory,
+) -> Result<Pick, Failure> {
+    let [pick] = picks([kind], loaded, repo, changed, inventory, None, true)?;
     Ok(pick)
 }
 
@@ -87,7 +113,24 @@ pub(in crate::commands) fn pair(
         changed,
         inventory,
         None,
+        true,
     )
+}
+
+/// Each native unit, of any rung, whose own config files `changed` reached, with those files: what
+/// [`Pick::changed_configs`] holds, for a selection that makes no pick.
+pub(in crate::commands) fn changed_configs_of(
+    loaded: &Loaded,
+    repo: &Repo,
+    changed: &Changed,
+    inventory: &Inventory,
+) -> Result<ChangedConfigs, Failure> {
+    if changed.paths.is_empty() && changed.outside.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let files = inventory.present(repo)?;
+    let [inputs] = changed_configs([Kind::Lint], loaded, repo, changed, &files, None)?;
+    Ok(inputs.changed)
 }
 
 fn picks<const N: usize>(
@@ -97,6 +140,7 @@ fn picks<const N: usize>(
     changed: &Changed,
     inventory: &Inventory,
     target: Option<&str>,
+    borrow: bool,
 ) -> Result<[Pick; N], Failure> {
     let has_paths = !changed.paths.is_empty() || !changed.outside.is_empty();
     let mut files = if has_paths {
@@ -110,18 +154,32 @@ fn picks<const N: usize>(
         outside: changed.outside.clone(),
         untracked: changed.untracked.clone(),
     };
+    let candidates = crate::selection::unseen::Candidates::new(repo);
     let unverified = crate::selection::inputs::unverified_with_tracked(
         loaded,
         Some(&inventory.tracked),
         &changes,
+        &candidates,
     );
+    let unseen = if target.is_none() {
+        crate::selection::unseen::unseen(loaded, &candidates, &changes)
+    } else {
+        Vec::new()
+    };
+    let unlisted = selection::Unlisted {
+        unverified: &unverified,
+        unseen: &unseen,
+    };
     let mut widen = None;
     let unsure = changed.unsure();
     let picked = kinds
         .into_iter()
         .zip(configs)
         .map(|(kind, configs)| {
-            let units = if let Some(target) = target {
+            let units = if borrow && !has_units(kind, loaded) && coverage::has_lender(kind, loaded)
+            {
+                Ok(Selected::default())
+            } else if let Some(target) = target {
                 named(
                     kind,
                     loaded,
@@ -142,7 +200,7 @@ fn picks<const N: usize>(
                     &changes,
                     repo,
                     unsure.as_ref(),
-                    &unverified,
+                    unlisted,
                     &configs,
                     &mut widen,
                 )
@@ -184,9 +242,13 @@ fn picks<const N: usize>(
             outside: changed.outside.clone(),
             units,
             commands,
+            changed_configs: configs.changed,
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
+            checkers: Default::default(),
+            whole: false,
         }
+        .project_inventory(loaded)
     }))
 }
 
@@ -211,9 +273,9 @@ pub(in crate::commands) fn full(
         .into_iter()
         .map(|name| UnitPick::new(name.clone(), true))
         .collect();
-    if units.is_empty() {
+    if units.is_empty() && commands.is_empty() && !coverage::has_lender(kind, loaded) {
         return Err(failure(format!(
-            "the config declares no native {} unit for the gate",
+            "the config declares no {} unit for the gate",
             kind.label()
         )));
     }
@@ -227,17 +289,23 @@ pub(in crate::commands) fn full(
         outside: Vec::new(),
         units,
         commands: commands.into_iter().cloned().collect(),
+        changed_configs: BTreeMap::new(),
         gate_sources: Vec::new(),
         warnings: Vec::new(),
-    })
+        checkers: Default::default(),
+        whole: true,
+    }
+    .project_inventory(loaded))
 }
 
+/// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
+/// select, and no unit on another rung of the gate that lends to it.
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
-    if loaded.config.checks.keys().any(|name| {
+    if loaded.config.model.targets.iter().any(|(name, target)| {
         on_rung(kind, loaded, name)
-            && loaded.config.model.targets[name].selection
-                != fastgate_workspace::select::SelectionKind::OptIn
-    }) {
+            && target.selection != fastgate_workspace::select::SelectionKind::OptIn
+    }) || coverage::has_lender(kind, loaded)
+    {
         Ok(())
     } else {
         Err(failure(format!(
@@ -249,9 +317,10 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
 
 /// The outcome of a rung that the config names no unit for: nothing was checked, which is said and
 /// is no pass. Units that only run by name are a mistake in the config, and stay a fault.
-/// The gate rung's answer when the config has no unit for it, or `None` when it has one. A rung
-/// that `[gate] without` names checked nothing on purpose. Any other rung that checked nothing could
-/// not run, because a gate that passes with it would read as green for code no tool looked at.
+/// The gate rung's answer when the config has no unit for it, or `None` when it has one or when a
+/// unit on another rung lends it coverage. A rung that `[gate] without` names checked nothing on
+/// purpose. Any other rung that checked nothing could not run, because a gate that passes with it
+/// would read as green for code no tool looked at.
 pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
     let mut targets = loaded.config.model.targets.values();
     if targets.any(|target| kind.rungs().contains(&target.rung)) {
@@ -264,6 +333,9 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
     if loaded.config.gate_without.contains(&rung) {
         return Some(outcome.field("left_out", true));
     }
+    if coverage::has_lender(kind, loaded) {
+        return None;
+    }
     let why = format!(
         "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
         kind.label(),
@@ -273,12 +345,12 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
 }
 
 impl Pick {
-    /// Refuses a pick that selected a command unit, because only the test runner runs one, and
-    /// neither this command nor the gate starts it for this rung yet.
+    /// Refuses a pick that selected a command unit, because only the test runner runs one, which
+    /// `fastgate gate` starts and a lone `fastgate lint` or `typecheck` does not.
     pub(in crate::commands) fn require_native(self, kind: Kind) -> Result<Self, Failure> {
         match self.commands.first() {
             Some(name) => Err(failure(format!(
-                "selected target `{name}` has no native {} runner",
+                "selected target `{name}` has no native {} runner; `fastgate gate` runs it, and `fastgate run {name}` runs it alone",
                 kind.label()
             ))),
             None => Ok(self),
@@ -302,8 +374,19 @@ impl Pick {
                     .all(|job| matches!(job.scope, Scope::Changed(_))))
     }
 
+    /// Whether a whole run picked no unit of this rung, so only a pass another rung of the gate
+    /// lent can speak for it.
+    pub(super) fn borrows_whole(&self) -> bool {
+        self.whole && self.units.is_empty() && self.commands.is_empty()
+    }
+
     pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {
         self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
+    }
+
+    /// The names of the units this pick checks.
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.units.iter().map(|unit| unit.name.clone()).collect()
     }
 
     pub(super) fn jobs<'a>(&'a self, loaded: &'a Loaded) -> Vec<Job<'a>> {
@@ -336,14 +419,20 @@ impl Pick {
         baseline: &fastgate_lint::run::CommandBaseline,
         reference: &str,
     ) -> Result<String, Failure> {
-        let content =
-            serde_json::to_vec(&(&loaded.root, &loaded.project, reference, self, baseline))
-                .map_err(|error| {
-                    failure(format!(
-                        "could not bind the {} selection: {error}",
-                        self.kind.name()
-                    ))
-                })?;
+        let content = serde_json::to_vec(&(
+            &loaded.root,
+            &loaded.project,
+            loaded.project.fastignore.digest(),
+            reference,
+            self,
+            baseline,
+        ))
+        .map_err(|error| {
+            failure(format!(
+                "could not bind the {} selection: {error}",
+                self.kind.name()
+            ))
+        })?;
         Ok(fastgate_base::hex::encode(Sha256::digest(content)))
     }
 }
@@ -394,6 +483,21 @@ fn named(
     )])
 }
 
+/// Whether the rung has a unit to pick: a native one, or a command unit that a change or a full
+/// run can select, which the gate runs and a lone command refuses by name.
+pub(super) fn has_units(kind: Kind, loaded: &Loaded) -> bool {
+    let native = loaded
+        .config
+        .checks
+        .keys()
+        .any(|name| on_rung(kind, loaded, name));
+    native
+        || kind
+            .rungs()
+            .iter()
+            .any(|&rung| crate::runview::automatic(loaded, rung).next().is_some())
+}
+
 fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {
     loaded
         .config
@@ -403,7 +507,7 @@ fn on_rung(kind: Kind, loaded: &Loaded, name: &str) -> bool {
         .is_some_and(|target| kind.rungs().contains(&target.rung))
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ConfigInputs {
     changed: BTreeMap<String, BTreeSet<String>>,
     watched: BTreeSet<String>,
@@ -432,40 +536,57 @@ fn changed_configs<const N: usize>(
     let mut watched = watched_configs(loaded);
     let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
-        if loaded.declares_include(Path::new(path))? {
+        let file = Path::new(path);
+        let rule = file.is_relative()
+            && file.ends_with(".fastignore")
+            && !changed.untracked.contains(path);
+        if rule || loaded.declares_include(file)? {
             global.insert(path.clone());
             watched.insert(path.clone());
         }
     }
-    let mut discovery = Vec::new();
-    Ok(kinds.map(|kind| {
-        let inputs = ConfigInputs {
-            watched: watched.clone(),
-            global: global.clone(),
-            ..ConfigInputs::default()
-        };
-        if paths.is_empty() {
-            return inputs;
-        }
-        let units = loaded
+    let base = ConfigInputs {
+        watched,
+        global,
+        ..ConfigInputs::default()
+    };
+    if paths.is_empty() {
+        return Ok(kinds.map(|_| base.clone()));
+    }
+    let units = |kind: Option<Kind>| {
+        loaded
             .config
             .checks
             .iter()
-            .filter(|(name, _)| on_rung(kind, loaded, name))
-            .filter(|(name, _)| match target {
+            .filter(move |(name, _)| kind.is_none_or(|kind| on_rung(kind, loaded, name)))
+            .filter(move |(name, _)| match target {
                 Some(target) => target == name.as_str(),
                 None => loaded.config.model.targets[*name].selection != SelectionKind::OptIn,
             })
-            .map(|(name, check)| (name, &check.unit));
-        config_units(
-            units,
+            .map(|(name, check)| (name, &check.unit))
+    };
+    let mut discovery = Vec::new();
+    // Every rung's units, because a unit on one rung may follow a unit on another: each rung
+    // projects from the same changed configs, and adds a config reason only to its own units.
+    let every = config_units(
+        units(None),
+        loaded,
+        (changed, files, &paths),
+        &mut discovery,
+        base.clone(),
+    );
+    Ok(kinds.map(|kind| {
+        let own = config_units(
+            units(Some(kind)),
             loaded,
-            changed,
-            files,
-            &paths,
+            (changed, files, &paths),
             &mut discovery,
-            inputs,
-        )
+            base.clone(),
+        );
+        ConfigInputs {
+            changed: every.changed.clone(),
+            ..own
+        }
     }))
 }
 
@@ -477,9 +598,7 @@ type ConfigDiscovery<'a> = Vec<(
 fn config_units<'a>(
     units: impl Iterator<Item = (&'a String, &'a fastgate_workspace::check::Unit)>,
     loaded: &'a Loaded,
-    changed: &Changed,
-    files: &[String],
-    paths: &BTreeSet<String>,
+    (changed, files, paths): (&Changed, &[String], &BTreeSet<String>),
     discovery: &mut ConfigDiscovery<'a>,
     mut inputs: ConfigInputs,
 ) -> ConfigInputs {
@@ -513,6 +632,7 @@ fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
         .into_iter()
         .chain(loaded.layers.iter().filter_map(|layer| layer.file.as_ref()))
         .map(|file| fastgate_lint::inputs::configs::shown(&loaded.root, file))
+        .chain(loaded.project.fastignore.files().map(str::to_owned))
         .collect()
 }
 

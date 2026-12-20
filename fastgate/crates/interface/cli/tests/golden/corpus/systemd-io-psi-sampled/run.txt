@@ -161,7 +161,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 6,
+    "git_processes": 8,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -171,6 +171,11 @@ exit: Some(0)
     "poll_wakeups": <live>,
     "input_snapshots": 0,
     "files_hashed": <live>,
+    "ignored_inventories": 0,
+    "ignored_walks": 0,
+    "ignored_folder_reads": 0,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 0,
     "child_processes": <live>,
     "re_execs": 1
   }
@@ -414,7 +419,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 9,
+    "git_processes": 11,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -424,6 +429,11 @@ exit: Some(1)
     "poll_wakeups": <live>,
     "input_snapshots": 1,
     "files_hashed": <live>,
+    "ignored_inventories": 1,
+    "ignored_walks": 1,
+    "ignored_folder_reads": 2,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 1,
     "child_processes": <live>,
     "re_execs": 1
   }
@@ -707,7 +717,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 11,
+    "git_processes": 13,
     "config_loads": 5,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -717,6 +727,11 @@ exit: Some(1)
     "poll_wakeups": <live>,
     "input_snapshots": 1,
     "files_hashed": <live>,
+    "ignored_inventories": 1,
+    "ignored_walks": 1,
+    "ignored_folder_reads": 2,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 1,
     "child_processes": <live>,
     "re_execs": 1
   }
@@ -879,7 +894,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 10,
+    "git_processes": 12,
     "config_loads": 2,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -889,6 +904,11 @@ exit: Some(0)
     "poll_wakeups": <live>,
     "input_snapshots": 2,
     "files_hashed": <live>,
+    "ignored_inventories": 2,
+    "ignored_walks": 2,
+    "ignored_folder_reads": 4,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 2,
     "child_processes": <live>,
     "re_execs": 1
   }
@@ -1181,7 +1201,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 6,
+    "git_processes": 8,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -1191,6 +1211,11 @@ exit: Some(0)
     "poll_wakeups": <live>,
     "input_snapshots": 0,
     "files_hashed": <live>,
+    "ignored_inventories": 0,
+    "ignored_walks": 0,
+    "ignored_folder_reads": 0,
+    "ignored_record_reads": 0,
+    "ignored_files_stamped": 0,
     "child_processes": <live>,
     "re_execs": 1
   }

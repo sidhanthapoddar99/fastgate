@@ -20,6 +20,8 @@ pub(in crate::config) mod path;
 pub(in crate::config) mod pattern;
 pub mod process;
 pub(in crate::config) mod roles;
+mod rules;
+mod versions;
 
 pub use discover::find;
 pub use folder::{
@@ -31,6 +33,7 @@ pub(in crate::config) use layers::config_text;
 pub(in crate::config) use layers::read_regular;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
+pub use versions::OLDEST_CONFIG;
 
 use crate::config::build::check;
 use crate::config::build::join::Place;
@@ -138,6 +141,11 @@ pub enum ConfigFile {
 /// A loaded project.
 #[derive(Debug, Clone)]
 pub struct Loaded {
+    rule_index: Option<(
+        crate::git::Repo,
+        Option<fastgate_base::fs::inspect::Identity>,
+    )>,
+    pub missing_rule: Option<String>,
     /// The folder that holds the project file, the root of every path in it.
     pub root: PathBuf,
     pub machine_folder: Option<MachineFolder>,
@@ -151,6 +159,8 @@ pub struct Loaded {
     folder_globs: Vec<Sourced<String>>,
     /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
     declared: OnceLock<(include::Declarations, include::Declarations)>,
+    /// Project-relative Cargo output declarations, only for diagnostics.
+    target_dirs: OnceLock<Vec<(String, PathBuf)>>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
@@ -177,6 +187,26 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// Explicit target directories, including targets outside the selection.
+    /// A declaration neither proves a writer nor excludes another suite's reads.
+    pub fn declared_target_dirs(&self) -> &[(String, PathBuf)] {
+        self.target_dirs.get_or_init(|| {
+            self.config
+                .runs
+                .iter()
+                .filter_map(|(name, run)| {
+                    let crate::config::RunKind::Rust(test) = &run.kind else {
+                        return None;
+                    };
+                    let cwd = run.cwd.as_deref().unwrap_or(&self.root);
+                    let absolute = cwd.join(test.build.target_dir.as_ref()?);
+                    let root = absolute.strip_prefix(&self.root).ok()?;
+                    (!root.as_os_str().is_empty()).then(|| (name.clone(), root.to_owned()))
+                })
+                .collect()
+        })
+    }
+
     /// Only remember an override. An inherited limit follows the machine at prune time.
     pub fn pass_limit_override(&self) -> Option<u64> {
         self.layers
@@ -246,12 +276,22 @@ impl Loaded {
         let gone = |path: &Path| {
             std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         };
-        self.boundaries.iter().all(|path| gone(path))
+        self.rule_index
+            .as_ref()
+            .is_none_or(|(repo, index)| repo.index_identity() == *index)
+            && self.boundaries.iter().all(|path| gone(path))
             && self
                 .consulted_files
                 .keys()
                 .all(|path| match self.contents.get(path) {
-                    Some(Some(text)) => layers::read_regular(path).is_ok_and(|now| now == *text),
+                    Some(Some(text)) => {
+                        (!path.ends_with(FASTIGNORE)
+                            || path.strip_prefix(&self.root).is_ok_and(|p| {
+                                fastgate_base::fs::inspect::regular(&self.root, p)
+                                    .is_ok_and(|present| present)
+                            }))
+                            && layers::read_regular(path).is_ok_and(|now| now == *text)
+                    }
                     Some(None) => gone(path),
                     None => false,
                 })
@@ -264,6 +304,9 @@ impl Loaded {
     /// Could a changed project-relative path belong to an include or to the project's folder, even
     /// if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
+        if path.ends_with(FASTIGNORE) {
+            return Ok(true);
+        }
         let (named, folder) = self.declarations();
         let path = self.root.join(path);
         Ok(include::any_names(named, &path)? || include::any_names(folder, &path)?)
@@ -272,6 +315,9 @@ impl Loaded {
     /// Could a project-relative path be a config file of the project's own folder, even if it was
     /// deleted?
     pub fn folder_declares(&self, path: &Path) -> fastgate_diag::Result<bool> {
+        if path.ends_with(FASTIGNORE) {
+            return Ok(true);
+        }
         include::any_names(&self.declarations().1, &self.root.join(path))
     }
 
@@ -314,7 +360,16 @@ impl Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
-    load_found(options, Found::default())
+    after_environment(options, |_| Ok(()))
+}
+
+/// A command may need to restart with its selected environment. Resolve those
+/// settings before asking Git, so only the final process asks about the index.
+pub fn after_environment(
+    options: &LoadOptions,
+    enter: fn(&Config) -> Result<(), Vec<Diagnostic>>,
+) -> Result<Loaded, Vec<Diagnostic>> {
+    load_found(options, Found::default(), enter)
 }
 
 /// Loads the project config with `text` read as the whole of `file`, whatever the disk holds, so
@@ -338,10 +393,14 @@ pub fn load_given(
         instead: given,
         ..Found::default()
     };
-    load_found(options, found)
+    load_found(options, found, |_| Ok(()))
 }
 
-fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Diagnostic>> {
+fn load_found(
+    options: &LoadOptions,
+    mut found: Found,
+    enter: fn(&Config) -> Result<(), Vec<Diagnostic>>,
+) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
     let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
@@ -363,14 +422,28 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
     if !found.old.is_empty() {
         return Err(with_root(found.old, &root));
     }
-    let mut warnings = found.warnings;
-    let (tree, project, config, setting_sources) = check_and_resolve(
+    let (tree, mut project, mut config, setting_sources) = check_and_resolve(
         (&layers, !folder_globs.is_empty()),
         &root,
         user_home.as_deref(),
-        found.faults,
+        std::mem::take(&mut found.faults),
     )
-    .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    .map_err(|faults| with_warnings(with_root(faults, &root), &found.warnings))?;
+    enter(&config)?;
+    let rules::LoadedRules {
+        fastignore,
+        rule_index,
+        missing_rule,
+    } = rules::load(&root, &mut found).map_err(|d| vec![*d])?;
+    if !found.faults.is_empty() {
+        return Err(with_warnings(
+            with_root(found.faults, &root),
+            &found.warnings,
+        ));
+    }
+    project.fastignore = fastignore.clone();
+    std::sync::Arc::make_mut(&mut config.model).fastignore = fastignore;
+    let mut warnings = found.warnings;
     warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,
@@ -381,6 +454,8 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
         .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     let reserve = crate::config::build::reserve::AdmissionReserve::from_layers(&layers)?;
     Ok(Loaded {
+        rule_index,
+        missing_rule,
         reserve,
         root,
         machine_folder,
@@ -389,6 +464,7 @@ fn load_found(options: &LoadOptions, mut found: Found) -> Result<Loaded, Vec<Dia
         includes,
         folder_globs,
         declared: OnceLock::new(),
+        target_dirs: OnceLock::new(),
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,

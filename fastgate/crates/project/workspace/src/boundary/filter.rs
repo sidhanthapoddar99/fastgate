@@ -22,13 +22,17 @@ struct Patterns {
     /// Each plain glob up to its first wildcard.
     prefixes: Vec<String>,
     globs: Vec<String>,
+    /// Every entry as the config wrote it, in order.
+    source: Vec<String>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
         let (mut builder, mut all) = (GlobSetBuilder::new(), GlobSetBuilder::new());
         let (mut prefixes, mut kept, mut back) = (Vec::new(), Vec::new(), Vec::new());
+        let mut source = Vec::new();
         for glob in globs {
+            source.push(glob.clone());
             let taken = glob.strip_prefix('!');
             let compiled = project_glob(taken.unwrap_or(glob))?;
             all.add(compiled.clone());
@@ -51,6 +55,7 @@ impl Patterns {
             ordered,
             prefixes,
             globs: kept,
+            source,
         })
     }
 
@@ -63,39 +68,68 @@ impl Patterns {
             })
     }
 
-    /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays
-    /// in one name, so each name of the folder must meet a name of the glob that is the same or
-    /// has a wildcard, unless the glob reaches any depth with `**` first. A brace may hold a `/`,
-    /// so a glob with one may match anywhere.
+    /// Whether a glob could match a path below the folder whose names are `folder`.
     fn holds_below(&self, folder: &[&str]) -> bool {
-        self.globs.iter().any(|glob| {
-            if glob.contains('{') {
-                return true;
-            }
-            let mut parts = glob.split('/');
-            for name in folder {
-                match parts.next() {
-                    None => return false,
-                    Some("**") => return true,
-                    Some(part) if part.contains(WILD) || part == *name => {}
-                    Some(_) => return false,
-                }
-            }
-            parts.next().is_some()
-        })
+        self.globs
+            .iter()
+            .any(|glob| matches!(reach(glob, folder), Reach::Any | Reach::Deeper))
     }
 
-    /// Reject a folder only if a literal prefix proves no descendant can match.
-    fn below(&self, folder: &str) -> bool {
-        self.prefixes
-            .iter()
-            .any(|prefix| prefix.starts_with(folder) || folder.starts_with(prefix))
+    /// Whether a plain glob could match a descendant of `folder`, which ends in `/` and has the
+    /// names `names`: its literal prefix allows it, and none of its literal names differs from the
+    /// folder's name at the same depth. A glob that ends above the folder keeps the prefix answer,
+    /// because a folder it matches may select what lies below.
+    fn below(&self, folder: &str, names: &[&str]) -> bool {
+        self.prefixes.iter().zip(&self.globs).any(|(prefix, glob)| {
+            (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
+                && reach(glob, names) != Reach::Never
+        })
+    }
+}
+
+/// How far a glob could match along a folder's names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A literal name differs from the folder's, so nothing at or below the folder matches.
+    Never,
+    /// The glob ends above the folder.
+    Above,
+    /// The glob ends at the folder itself.
+    At,
+    /// The glob has names left for what lies below.
+    Deeper,
+    /// The glob may match at any depth from here.
+    Any,
+}
+
+/// How far `glob` could match along `folder`, read name by name. Only `*` and `?` are read: they
+/// never match a `/`, so each stays in one name and meets any one name, and a `**` name meets any
+/// depth. A class, a brace or a backslash may hold a `/` in its text, so splitting the glob on `/`
+/// would misread it, and an empty name is never a folder's: a glob with any of them may match
+/// anywhere.
+fn reach(glob: &str, folder: &[&str]) -> Reach {
+    if glob.contains(['[', ']', '{', '}', '\\']) || glob.split('/').any(str::is_empty) {
+        return Reach::Any;
+    }
+    let mut parts = glob.split('/');
+    for name in folder {
+        match parts.next() {
+            None => return Reach::Above,
+            Some("**") => return Reach::Any,
+            Some(part) if part.contains(['*', '?']) || part == *name => {}
+            Some(_) => return Reach::Never,
+        }
+    }
+    match parts.next() {
+        None => Reach::At,
+        Some(_) => Reach::Deeper,
     }
 }
 
 /// Project and boundary filters combined. Explicit includes win over all ignores.
 #[derive(Clone, Debug)]
 pub struct Filter {
+    pub(crate) fastignore: crate::config::FastIgnore,
     ignore: Patterns,
     subtrees: GlobSet,
     include: Patterns,
@@ -125,7 +159,9 @@ impl Filter {
     ) -> Result<Self, String> {
         let (ignore, mut include) = Self::globs(project, boundary);
         include.extend(more.map(str::to_owned));
-        Self::from_globs(&ignore, &include, Self::docs(project, boundary))
+        let mut filter = Self::from_globs(&ignore, &include, Self::docs(project, boundary))?;
+        filter.fastignore = project.fastignore.clone();
+        Ok(filter)
     }
 
     /// The boundary's own `docs`, else `[boundaries] docs`, else `exclude`.
@@ -146,7 +182,7 @@ impl Filter {
                 .collect()
         };
         (
-            both(&project.ignore, &boundary.ignore),
+            both(&[], &boundary.ignore),
             both(&project.include, &boundary.include),
         )
     }
@@ -164,6 +200,7 @@ impl Filter {
             }
         }
         Ok(Self {
+            fastignore: Default::default(),
             subtrees: subtrees.build().map_err(|why| why.to_string())?,
             ignore: Patterns::compile(ignore.iter())?,
             include: Patterns::compile(include.iter())?,
@@ -182,13 +219,16 @@ impl Filter {
     /// Whether an include explicitly overrides ignores. This does not check ownership.
     pub fn includes(&self, path: &str) -> bool {
         self.include.matches(path)
+            || (!self.ignore.matches(path) && self.fastignore.keeps(path.as_ref(), false))
     }
 
     /// Whether to skip a path after applying the combined include and ignore patterns. The
     /// built-in list applies as `tracking` and the boundary's `docs` say; the config's own lists
     /// apply to every file.
     pub fn ignored(&self, path: &str, tracking: Tracking) -> bool {
-        (builtin_ignored(path, tracking, self.docs) || self.ignore.matches(path))
+        (builtin_ignored(path, tracking, self.docs)
+            || self.ignore.matches(path)
+            || self.fastignore.skips(path.as_ref(), false))
             && !self.includes(path)
     }
 }
@@ -196,6 +236,20 @@ impl Filter {
 /// A target's transitive project paths, before its explicit reads and build facts are added.
 #[derive(Clone, Debug)]
 pub struct Scope(Vec<(Patterns, Filter)>);
+
+/// Two scopes hash alike when every boundary in them has the same globs as written, the same
+/// documentation rule and the same `.fastignore` files, so they decide every path alike.
+impl std::hash::Hash for Scope {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for (paths, filter) in &self.0 {
+            paths.source.hash(state);
+            filter.ignore.source.hash(state);
+            filter.include.source.hash(state);
+            filter.docs.hash(state);
+            filter.fastignore.digest().hash(state);
+        }
+    }
+}
 
 impl Scope {
     /// Compile ownership and filters for the target and the boundaries it uses.
@@ -241,16 +295,35 @@ impl Scope {
             .any(|(paths, filter)| paths.matches(path) && filter.includes(path))
     }
 
+    /// Each plain `include` entry of the boundaries in scope, as the config wrote it.
+    pub fn include_globs(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .flat_map(|(_, filter)| filter.include.globs.iter().map(String::as_str))
+    }
+
     /// Whether a forced include could reach a descendant of this directory.
     pub fn may_include(&self, path: &str) -> bool {
+        self.included_below(path, true)
+    }
+
+    /// A boundary include can override even a project-wide exclusion.
+    pub fn forces_below(&self, path: &str) -> bool {
+        self.included_below(path, false)
+    }
+
+    fn included_below(&self, path: &str, project_rules: bool) -> bool {
         let folder = if path.is_empty() || path == "." {
             String::new()
         } else {
             format!("{}/", path.trim_end_matches('/'))
         };
-        self.0
-            .iter()
-            .any(|(paths, filter)| paths.below(&folder) && filter.include.below(&folder))
+        let names = names(&folder);
+        self.0.iter().any(|(paths, filter)| {
+            paths.below(&folder, &names)
+                && (filter.include.below(&folder, &names)
+                    || project_rules && filter.fastignore.may_keep_below(path.as_ref()))
+        })
     }
 
     /// Whether a walk must enter a directory. A glob that matches just the directory name may
@@ -260,8 +333,17 @@ impl Scope {
             return true;
         }
         let folder = format!("{}/", path.trim_end_matches('/'));
+        let names = names(&folder);
         self.0.iter().any(|(paths, filter)| {
-            paths.below(&folder) && (!filter.skips_tree(path) || filter.include.below(&folder))
+            paths.below(&folder, &names)
+                && (!filter.skips_tree(path)
+                    || (filter.include.below(&folder, &names)
+                        || filter.fastignore.may_keep_below(path.as_ref())))
         })
     }
+}
+
+/// The names of a folder spelled with a trailing `/`, or none for the root.
+fn names(folder: &str) -> Vec<&str> {
+    folder.split('/').filter(|name| !name.is_empty()).collect()
 }

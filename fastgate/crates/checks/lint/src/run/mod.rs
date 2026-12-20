@@ -7,11 +7,12 @@ pub mod invoke;
 pub(crate) mod launch;
 mod publication;
 mod report_budget;
+mod skip_hint;
 pub(crate) mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::tool::Argv;
-use fastgate_diag::findings::result::{Status, UnitResult};
+use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
@@ -36,8 +37,9 @@ pub struct Ctx<'a> {
 
 pub use basis::{Basis, basis};
 pub use build_dir::{BuildDirFault, build_dir};
+pub(crate) use build_dir::{located, unique, unit_folder};
 use fastgate_exec::process::capture::WorkCheck;
-pub use report_budget::ReportBudget;
+pub use report_budget::{ReportBudget, ReportLimits};
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
@@ -47,6 +49,9 @@ pub struct Control<'a> {
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
+    /// What each unit's native reports may hold. Each unit gets its own allowance under them.
+    pub report_limits: Option<ReportLimits>,
+    /// The running unit's own allowance, which [`scoped`] makes from `report_limits`.
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,
@@ -109,6 +114,14 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
             )),
         );
     }
+    let budget = ctx.control.report_limits.map(ReportBudget::new);
+    let ctx = Ctx {
+        control: Control {
+            report_budget: budget.as_ref(),
+            ..ctx.control
+        },
+        ..ctx
+    };
     let mut result =
         match normalized(unit, ctx.root) {
             Ok(unit) => run_timed(&unit, &ctx, scope),
@@ -154,10 +167,7 @@ fn checked(
     let mut result = result.clone();
     let toolchain = crate::language::toolchain(unit, ctx.root)?;
     let launch = launch::Inputs::take(unit, ctx, toolchain.as_deref())?;
-    let cache = unit
-        .incremental
-        .then(|| crate::tools::take_cache(unit, ctx, &watched, &mut argv))
-        .transpose()?;
+    let mut state = None;
     let measured = {
         let check = launch::guard(&launch, unit, ctx, &watched);
         let guarded = Ctx {
@@ -170,8 +180,13 @@ fn checked(
         match invoke::version(unit, &guarded, &launch, toolchain.as_deref()) {
             Err(d) => Err(d),
             Ok(version) => {
+                // The state is taken once the version is known, which its mark binds.
+                let taken =
+                    crate::tools::state::take(unit, &guarded, &watched, &mut argv, &version);
                 result.version = Some(version);
-                if let Some(language) = crate::language::of(unit.tool) {
+                if let Err(d) = taken.map(|taken| state = taken) {
+                    Err(d)
+                } else if let Some(language) = crate::language::of(unit.tool) {
                     let check = crate::language::Check {
                         ctx: &guarded,
                         paths: &paths,
@@ -197,10 +212,8 @@ fn checked(
         Ok(()) => checked,
         Err(d) => Some(checked.unwrap_or(result).not_run(*d)),
     };
-    if let (Some(cache), Some(result)) = (cache, &checked)
-        && result.status() != Status::NotRun
-    {
-        cache.keep(result.input_witness());
+    if let (Some(state), Some(result)) = (state, &checked) {
+        state.settle(unit, ctx, result.status(), result.input_witness());
     }
     Ok(checked)
 }

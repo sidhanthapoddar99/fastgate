@@ -2,7 +2,7 @@
 
 use super::Digests;
 use super::cover::Cover;
-use super::walk::{Folder, too_much};
+use super::walk::{Folder, runs, too_much};
 use crate::files::pool::each;
 use crate::files::scan::{Scan, Table};
 use crate::files::seen::{Look, Seen};
@@ -10,7 +10,6 @@ use crate::files::stamp::{Stamp, sealed, unreadable};
 use crate::files::store;
 use crate::files::{Opens, Stop};
 use fastgate_base::forbidden;
-use fastgate_base::fs::file::is_link;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +50,9 @@ impl Output {
         look: &Arc<Look>,
         index: &Path,
         opens: Option<&Opens>,
-    ) -> Result<Read, Stop> {
+        guard_programs: bool,
+    ) -> Result<(Read, Cover), Stop> {
+        let _timer = fastgate_base::trace::span("cache_ignored_stamps");
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();
@@ -61,20 +62,31 @@ impl Output {
             wishes.extend(folder.files.iter().map(|path| (path.clone(), small)));
         }
         wishes.sort_unstable();
-        wishes.dedup_by(|next, kept| next.0 == kept.0);
+        wishes.dedup_by(|next, kept| {
+            if next.0 != kept.0 {
+                return false;
+            }
+            // An explicit read keeps its content proof even when the
+            // same path also belongs to a large output folder.
+            kept.1 |= next.1;
+            true
+        });
+        fastgate_base::trace::record_ignored_files_stamped(wishes.len() as u64);
         let wishes = Arc::new(wishes);
         let known = store::read(index, &look.root).map_or_else(Table::default, |kept| kept.table);
         let (at, hints) = (Arc::clone(look), known.clone());
         let rows = each(
             Arc::clone(&wishes),
             look.until,
-            move |(path, read): &Wish| one(&at, path, *read, hints.at(path).as_ref()),
+            move |(path, read): &Wish| {
+                one(&at, path, *read, hints.at(path).as_ref(), guard_programs)
+            },
         );
         let mut rows = wishes.iter().zip(rows);
         if let Some(((path, _), _)) = rows.clone().find(|(_, row)| row.is_none()) {
             let within = |folder: &&Folder| Path::new(path).starts_with(&folder.path);
             return Err(match self.folders.iter().find(within) {
-                Some(folder) => too_much(&folder.path, "could not be read in time"),
+                Some(folder) => too_much(&look.exclude, &folder.path, "could not be read in time"),
                 None => Stop::Late,
             });
         }
@@ -89,7 +101,7 @@ impl Output {
         let names = names.into_iter().flatten();
         read.files.extend(names.map(|path| (path, named())));
         keep(index, look, &known, found, &self.cover);
-        Ok(read)
+        Ok((read, self.cover))
     }
 }
 
@@ -182,13 +194,19 @@ fn compare(known: &Table, found: &[(String, Seen)]) -> (bool, usize) {
 }
 
 /// What stands for the file at `path`: its content, or its size and time when `read` is false.
-fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen, Stop> {
+fn one(
+    look: &Look,
+    path: &str,
+    read: bool,
+    hint: Option<&Seen>,
+    guard_programs: bool,
+) -> Result<Seen, Stop> {
     let full = look.root.join(path);
     let Some((meta, stamp)) = Stamp::at(&full).map_err(|why| unreadable(path, &why))? else {
         return Ok(Seen::ABSENT);
     };
     // What lies behind a link to a folder counts where it lies, so the text counts alone.
-    if is_link(&meta) && fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) {
+    if meta.is_symlink() && fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) {
         let text = fs::read_link(&full).map_err(|why| unreadable(path, &why))?;
         let text = sealed(&[b"link", text.as_os_str().as_encoded_bytes()]);
         let seen = Seen {
@@ -198,8 +216,24 @@ fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen,
         };
         return Ok(seen.opened());
     }
-    if read || forbidden(Path::new(path)) {
-        return look.at(path, hint);
+    // A program may be restored with its old size and time, and changing
+    // a link's destination need not touch the link. The content index checks
+    // both revisions before reusing a digest, even above the folder limits.
+    let program = meta.is_symlink() || runs(path, &meta);
+    if guard_programs && program {
+        return Err(crate::files::stamp::refused(
+            path,
+            "needs a reliable change time to reuse a program or file link beyond the Windows listing limit",
+        ));
+    }
+    if read || program || forbidden(Path::new(path)) {
+        let seen = look.at(path, hint)?;
+        if program && seen.unopened {
+            return Err(Stop::Refused(
+                "a protected program or link target cannot be verified by content".into(),
+            ));
+        }
+        return Ok(seen);
     }
     let seen = look.private(stamp, None).opened();
     Ok(Seen {

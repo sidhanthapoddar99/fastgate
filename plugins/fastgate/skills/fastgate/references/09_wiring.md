@@ -8,7 +8,7 @@ Start the script inside the project that contains `fastgate.toml`, because queue
 
 ## An example gate script
 
-This script proves the changes since a base branch. It uses `fastgate gate` where the config has lint and typecheck units, and `fastgate run` plus the project's own linters where it has none, as for Go. It exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
+This script proves the changes since a base branch with `fastgate gate`. Give the project's own linters and checks to the gate as command units (`02_config.md` § Lint, format and typecheck units), so the gate runs and reuses them under the same grant, instead of calling them here. The script exits with the worst result: 1 when anything failed, else 3 when anything could not run, else 0.
 
 ```sh
 #!/usr/bin/env bash
@@ -32,10 +32,12 @@ step() {
 
 step fastgate check
 
+# Lint, format, typecheck, the tests and the check rung, with the project's own
+# linters as command units. A rung with no unit on purpose is in [gate] without.
 step fastgate gate --delta "$base"
 
-# For a project with no lint or typecheck units, replace the gate call
-# with the project's own queued linters and `fastgate run --changed "$base"`.
+# A heavy step that is no check, such as a release build, still waits its turn:
+# step fastgate queue exec -- make dist
 
 exit "$worst"
 ```
@@ -48,6 +50,12 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 
 ## In CI
 
+- Run `fastgate gate --delta <base>`, where `<base>` is the target branch as CI fetched it on a pull request, such as `origin/main`, and the commit the branch held before the push on a push. A CI checkout has no uncommitted changes, so a bare `fastgate gate` there checks nothing.
+- Fetch the history back to `<base>`, because `--delta` needs the merge base of `<base>` and `HEAD`, and a default shallow clone, such as `actions/checkout` with its depth of 1, does not hold it. Set `fetch-depth: 0`, or fetch the base branch.
+- Expect no secrets in a pull request's build from a fork, because the host withholds them. A target that needs one fails there, so give it `selection = "opt-in"` and run it where the secret exists.
+- Update every runner to fastgate 0.4.2 or later before merging a migration to root or nested `.fastignore` files. Commit the conversion in the project. Keep CI read-only with `fastgate config migrate --check`.
+- For TypeScript on 0.4.2 or later, pin the same Bun version locally and in CI or set `checker = "tsc"` under `[typescript.typecheck]`. Verify the selection with `fastgate why <unit>`.
+
 - A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
-- `--headless` keeps the CI log short: the exit code carries the verdict, and fastgate still writes its own log.
+- `fastgate run --headless` keeps the CI log short: the exit code carries the verdict, and fastgate still writes its own log. `fastgate gate` has no `--headless` and stops on it (FG1003); its exit code carries the verdict too.

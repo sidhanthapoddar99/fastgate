@@ -1,0 +1,280 @@
+//! Go fills an absent or empty GOFLAGS from its own settings. Resolve that
+//! value before the first guarded launch and pin it for the invocation.
+
+use crate::language::{Languages, ToolQuery};
+use crate::verdict_cache::ask_tool;
+use fastgate_base::{env::lookup, executable::which, sync::lock};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Env = BTreeMap<String, String>;
+type Answers = BTreeMap<String, Result<String, String>>;
+
+/// The variables besides Go's own `GO…` ones that find Go and its settings file.
+const SETTINGS: [&str; 5] = ["PATH", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"];
+
+/// Whether `go env GOFLAGS` can read the variable `name`: one of Go's own, or one of [`SETTINGS`].
+/// Only these must be text to ask it.
+fn go_reads(name: &str) -> bool {
+    name.starts_with("GO") || SETTINGS.contains(&name)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Command<'a> {
+    cwd: &'a Path,
+    program: &'a str,
+}
+
+impl<'a> Command<'a> {
+    pub(super) fn target(root: &'a Path, run: &'a Run) -> Option<Self> {
+        let argv = match &run.kind {
+            RunKind::Command { argv, .. } => argv,
+            RunKind::PerFile(command) => &command.argv,
+            _ => return None,
+        };
+        Some(Self {
+            cwd: run.cwd.as_deref().unwrap_or(root),
+            program: argv.first()?,
+        })
+    }
+
+    pub(super) fn step(root: &'a Path, step: &'a Step) -> Self {
+        Self {
+            cwd: root,
+            program: step.argv.first().map_or("", String::as_str),
+        }
+    }
+
+    /// A direct invocation can name a Go installation outside PATH.
+    fn go(self, env: &Env) -> Option<std::path::PathBuf> {
+        let path = Path::new(self.program);
+        let direct = is_go(self.program);
+        if direct && path.is_absolute() {
+            return Some(path.to_owned());
+        }
+        let program = if direct { self.program } else { "go" };
+        which(self.cwd, lookup(env, "PATH")?.as_ref(), program)
+    }
+}
+
+pub(crate) fn is_go(program: &str) -> bool {
+    Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name == "go"
+                || (fastgate_base::env::NAMES_FOLD_CASE
+                    && (name.eq_ignore_ascii_case("go") || name.eq_ignore_ascii_case("go.exe")))
+        })
+}
+
+/// The defaults for one invocation. Each worker takes the same answers over
+/// the private report handle, since flags must never appear in worker arguments.
+#[derive(Clone, Default)]
+pub struct GoFlags {
+    answers: Arc<Mutex<Answers>>,
+    required: Arc<Mutex<BTreeSet<String>>>,
+    skipped: Arc<AtomicBool>,
+}
+
+impl GoFlags {
+    /// A script seen starting Go must keep its tags even when the launcher is a shell.
+    pub(crate) fn require(&self, id: String) {
+        lock(&self.required).insert(id);
+    }
+
+    pub fn take_warning(&self) -> Option<Diagnostic> {
+        self.skipped.swap(false, Ordering::Relaxed).then(|| Diagnostic::warning(
+            &code::CANNOT_START,
+            "Could not read `go env GOFLAGS`. A command ran without changing GOFLAGS. If it starts Go, configure a working Go toolchain.",
+        ))
+    }
+
+    pub fn answers(&self) -> Vec<u8> {
+        let answers = lock(&self.answers);
+        if answers.is_empty() {
+            return Vec::new();
+        }
+        serde_json::to_vec(&*answers).unwrap_or_default()
+    }
+
+    pub fn receive(&self, bytes: &[u8]) {
+        if let Ok(answers) = serde_json::from_slice::<Answers>(bytes) {
+            lock(&self.answers).extend(answers);
+        }
+    }
+
+    fn effective(&self, command: Command<'_>, env: &Env) -> Result<Option<String>, String> {
+        if let Some(flags) = lookup(env, "GOFLAGS").filter(|flags| !flags.is_empty()) {
+            return Ok(Some(flags.to_owned()));
+        }
+        if lookup(env, "GOENV") == Some("off") {
+            return Ok(Some(String::new()));
+        }
+        let Some(go) = command.go(env) else {
+            // Other commands do not require Go to be installed.
+            return Ok(None);
+        };
+        let go = go.to_str().ok_or("Go's path is not valid UTF-8")?;
+        let key = context(command.cwd, go, env);
+        let mut answers = lock(&self.answers);
+        answers
+            .entry(key)
+            .or_insert_with(|| {
+                let query = ToolQuery::new(go, ["env", "GOFLAGS"], command.cwd);
+                let answer = ask_tool(&query, env, Duration::from_secs(5))?;
+                if answer.len() > 32 * 1024 || answer.contains('\0') {
+                    return Err("`go env GOFLAGS` gave an unusable environment value".into());
+                }
+                Ok(answer.trim_end_matches(['\r', '\n']).to_owned())
+            })
+            .clone()
+            .map(Some)
+    }
+
+    /// Prefix the count so a requested repetition count still wins.
+    pub(super) fn guard(
+        &self,
+        id: &str,
+        command: Command<'_>,
+        env: &mut Env,
+        isolated: bool,
+    ) -> fastgate_diag::Result<()> {
+        let failed = |why: String| Diagnostic::error(&code::CANNOT_START, why).boxed();
+        // Go is asked with the variables it can read; one it cannot read may be anything. A Go
+        // command still stops when one it reads is not text, and another command goes on as when
+        // Go cannot answer.
+        let answer = if isolated || lookup(env, "GOFLAGS").is_some_and(|flags| !flags.is_empty()) {
+            self.effective(command, env)
+        } else {
+            let configured = (env.clone(), &*env);
+            super::environment::kept_for(command.cwd, configured, &[], Some(&go_reads))
+                .and_then(|inherited| self.effective(command, &inherited))
+        };
+        let mut flags = match answer {
+            Ok(Some(flags)) => flags,
+            Ok(None) => return Ok(()),
+            Err(why) if is_go(command.program) || lock(&self.required).contains(id) => {
+                return Err(failed(why));
+            }
+            Err(_) => {
+                self.skipped.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+        };
+        if fastgate_base::env::NAMES_FOLD_CASE {
+            env.retain(|name, _| !name.eq_ignore_ascii_case("GOFLAGS"));
+        }
+        let prefix = if flags.is_empty() {
+            "-count=1"
+        } else {
+            "-count=1 "
+        };
+        flags.insert_str(0, prefix);
+        env.insert("GOFLAGS".into(), flags);
+        Ok(())
+    }
+}
+
+/// Tool selection and the location of Go's user settings can differ for each command.
+/// Ignore the run's own scratch directories and lease.
+fn context(cwd: &Path, go: &str, env: &Env) -> String {
+    let mut hash = Sha256::new();
+    hash.update(cwd.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(go.as_bytes());
+    for name in SETTINGS
+        .into_iter()
+        .chain(["GOENV", "GOROOT", "GOTOOLCHAIN", "GOWORK"])
+    {
+        hash.update([0]);
+        if let Some(value) = lookup(env, name) {
+            hash.update(value.as_bytes());
+        }
+    }
+    fastgate_base::hex::encode(hash.finalize())
+}
+
+fn original(
+    languages: &Languages<'_>,
+    root: &Path,
+    config: &Config,
+    own: &Env,
+) -> Result<Env, String> {
+    if config.strict_env {
+        super::environment::strict(config, languages, root, own, own.clone()).map_err(|d| d.cause)
+    } else {
+        let configured = (own.clone(), own);
+        super::environment::kept_for(root, configured, &config.pass_env, Some(&go_reads))
+    }
+}
+
+impl Languages<'_> {
+    /// Independent workers may use the same Go installation. Resolve it before
+    /// dispatch. A worker reports a failed lookup only if it reaches that launch.
+    pub fn prepare_command_flags(&self, root: &Path, config: &Config, id: &JobId) {
+        let run = &config.runs[id.run_name()];
+        let probe = |command: Command<'_>, own: &Env| {
+            if let Ok(env) = original(self, root, config, own) {
+                let _ = self.go_flags.effective(command, &env);
+            }
+        };
+        // A folder a step has yet to make cannot answer; the look asks from the folder it chose.
+        let target =
+            Command::target(root, run).filter(|c| !matches!(c.cwd.try_exists(), Ok(false)));
+        if let Some(command) = target {
+            probe(command, &run.env);
+        }
+        let above = match id {
+            JobId::Part { parent, .. } => config.runs[parent].needs.as_slice(),
+            JobId::Target(_) => &[],
+        };
+        for name in above.iter().chain(&run.needs) {
+            let step = &config.steps[name];
+            probe(Command::step(root, step), &step.env);
+        }
+    }
+}
+
+/// Only image-backed launches can both require fresh inner results and store
+/// a pass. Include each command's effective flags in that pass. The target's own
+/// flags are asked in `asked`, the folder its look chose; each step's at the root.
+pub(crate) fn image_inputs(
+    languages: &Languages<'_>,
+    (root, asked): (&Path, &Path),
+    config: &Config,
+    target: &str,
+    launched: &Env,
+    steps: &[(&str, &Step)],
+) -> Result<Vec<(String, String)>, String> {
+    let mut facts = Vec::new();
+    let mut count = |name, command: Command<'_>, env: &Env| -> Result<(), String> {
+        if let Some(flags) = languages.go_flags.effective(command, env)? {
+            facts.push((name, fastgate_base::hex::encode(Sha256::digest(flags))));
+        }
+        Ok(())
+    };
+    let run = &config.runs[target];
+    if let Some(command) = Command::target(root, run) {
+        let command = Command {
+            cwd: asked,
+            ..command
+        };
+        count("command GOFLAGS".into(), command, launched)?;
+    }
+    for (name, step) in steps {
+        let env = original(languages, root, config, &step.env)?;
+        count(
+            format!("step {name} GOFLAGS"),
+            Command::step(root, step),
+            &env,
+        )?;
+    }
+    Ok(facts)
+}

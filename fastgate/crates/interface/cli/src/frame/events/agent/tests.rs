@@ -222,3 +222,52 @@ fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
         "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target unknown)"
     );
 }
+
+#[test]
+fn a_wait_for_the_database_broker_shows_like_the_other_waits() {
+    let target = json!({"broker_wait_ms": 4_200});
+    assert_eq!(
+        busy_text(&target, None),
+        "width unknown · database broker wait 4.2s"
+    );
+    let run = json!({"targets": [{"broker_wait_ms": 1_000}, {"broker_wait_ms": 500}, {}]});
+    assert_eq!(
+        busy_text(&run, None),
+        "width unknown · database broker wait 1.5s"
+    );
+    let none = json!({"targets": [{"broker_wait_ms": 0}]});
+    assert_eq!(busy_text(&none, None), "width unknown");
+}
+
+#[test]
+fn a_headline_folds_a_long_value_and_the_block_keeps_it_whole() {
+    let printed = r#"assertion `left != right` failed: Output { status: ExitStatus(0), stdout: "{\n  \"ok\": true\n}\n" }"#;
+    let long: Failure = serde_json::from_value(failure(
+        "x",
+        &[printed, "  left: Some(0)", " right: Some(0)"],
+    ))
+    .unwrap();
+    assert_eq!(headline(&long), "x src/grants.rs:88 assertion: Output {…}");
+    let block = failure_block(&long);
+    assert_eq!(
+        block[1],
+        format!("  {}", single_line(printed)),
+        "the value the headline folded"
+    );
+    assert_eq!(
+        block[2..4],
+        ["  left: Some(0)", "  right: Some(0)"],
+        "both sides after it"
+    );
+    let short = [
+        "assertion `left == right` failed: create returns 201",
+        "  left: 409",
+        " right: 201",
+    ];
+    let short: Failure = serde_json::from_value(failure("y", &short)).unwrap();
+    assert_eq!(
+        headline(&short),
+        "y src/grants.rs:88 assertion: create returns 201"
+    );
+    assert_eq!(failure_block(&short)[1..3], ["  left: 409", "  right: 201"]);
+}

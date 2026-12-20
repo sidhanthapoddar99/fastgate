@@ -1,6 +1,6 @@
 //! The inputs of a target that declares none: every file of the checkout that Git tracks or would
-//! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
-//! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
+//! add, and the ignored state that its runner can see. The project's `.fastignore` rules
+//! decide which paths it leaves out.
 
 mod created;
 mod found;
@@ -8,15 +8,17 @@ mod handoff;
 mod kept;
 mod linked;
 mod made;
+mod projected;
 mod scope;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
+use crate::files::preparation::{Directories, Preparation};
 use crate::files::{HEAD_LOG, Kind};
 pub use created::Created;
-use fastgate_workspace::select::Pattern;
+use fastgate_workspace::config::FastIgnore;
 pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
@@ -36,35 +38,50 @@ type Links = Vec<(PathBuf, PathBuf)>;
 #[derive(Default)]
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
-    entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
+    directories: Arc<Directories>,
     /// Each listed link to a folder of the checkout, with that folder.
     linked: OnceLock<Arc<Links>>,
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
+    projections: projected::Projections,
 }
 
 /// Only a current, displayable entry can supply names for the refusal and its hint.
 pub enum IgnoredChange {
-    Named { path: String, exclude: String },
+    Named { path: String, hint: Option<String> },
     Protected,
     Removed,
 }
 
 impl IgnoredChange {
-    fn of(now: &Ignored, path: &Path, visible: &dyn Fn(&Path) -> Option<String>) -> Self {
+    fn of(
+        now: &Ignored,
+        path: &Path,
+        visible: &dyn Fn(&Path) -> Option<String>,
+        rules: &FastIgnore,
+        advice: &dyn Fn(&Path) -> Option<String>,
+    ) -> Self {
         if !now.held(path) {
             return Self::Removed;
         }
-        match visible(path).zip(visible(Path::new(&now.line(path)))) {
-            Some((path, exclude)) => Self::Named { path, exclude },
+        match visible(path) {
+            Some(shown) => Self::Named {
+                path: shown,
+                hint: advice(path).or_else(|| rules.hint(path)),
+            },
             None => Self::Protected,
         }
     }
 
     fn reason(&self) -> String {
         match self {
-            Self::Named { path, exclude } => format!(
-                "the ignored `{path}` changed during the command. If no test reads it, add `{exclude}` to `[cache] exclude`"
-            ),
+            Self::Named { path, hint } => {
+                let mut why = format!("the ignored `{path}` changed during the command");
+                if let Some(hint) = hint {
+                    why.push_str(". ");
+                    why.push_str(hint);
+                }
+                why
+            }
             Self::Protected => "1 protected ignored file changed during the command".into(),
             Self::Removed => "1 ignored file was removed during the command".into(),
         }
@@ -75,7 +92,7 @@ impl IgnoredChange {
 #[derive(Default)]
 pub struct Outputs {
     /// An ignored entry that was there at the start and changed during the command, with the
-    /// name that `[cache] exclude` takes to leave it out.
+    /// optional advice for its `.fastignore` entry.
     pub warning: Option<IgnoredChange>,
     /// The files that were written during the command, hold what they held, and that the config
     /// does not say the run writes, when they are why no pass is stored.
@@ -94,6 +111,8 @@ pub struct Outputs {
 /// The whole checkout as one target's key holds it.
 pub struct Whole {
     kept: Arc<Kept>,
+    preparation: Option<(Arc<Directories>, Arc<Entries>)>,
+    parent_scope: Option<Box<super::Scopes>>,
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
@@ -107,6 +126,31 @@ pub struct Whole {
     behind: Vec<PathBuf>,
     /// When the look must be done, for a file that a scoped look did not read.
     until: Instant,
+}
+
+impl super::RunInputs {
+    /// Consumers of one immutable input set use the same directory observations.
+    pub fn shared_preparation(&self) -> Result<Arc<Preparation>, Unkeyable> {
+        self.proof
+            .get_or_init(|| self.preparation().map(Arc::new))
+            .clone()
+    }
+
+    /// Capture file and directory revisions for one side of shared preparation.
+    /// A handed-off look cannot provide current directory observations.
+    pub fn preparation(&self) -> Result<Preparation, Unkeyable> {
+        let unavailable = || refusal("shared preparation requires a fresh checkout inventory");
+        let whole = self.whole.as_ref().ok_or_else(unavailable)?;
+        let (folders, entries) = whole.preparation.as_ref().ok_or_else(unavailable)?;
+        folders.capture(
+            &whole.kept.files,
+            entries,
+            &whole.ignored,
+            (|path| whole.opens(path), whole.parent_scope.as_deref()),
+            &self.stamps,
+            whole.until,
+        )
+    }
 }
 
 impl Whole {
@@ -132,6 +176,11 @@ impl Whole {
         Ok(Self {
             opens,
             reach_all: false,
+            parent_scope: None,
+            preparation: Some((
+                Arc::clone(&listing.whole.directories),
+                entries(listing, until)?,
+            )),
             kept,
             made: Made::of(request, listing)?,
             links,
@@ -221,12 +270,13 @@ impl Whole {
         after: &Self,
         outputs: Option<&mut Outputs>,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let again = self.rewritten(after);
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        let ignored = self.compare_ignored(after, out, publishing, visible);
+        let ignored = self.compare_ignored(after, out, publishing, visible, advice);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let mut changed = None;
@@ -245,7 +295,14 @@ impl Whole {
             out.put_back = FoundFiles::default();
         }
         changed?;
-        if let Some(why) = out.put_back.why_put_back(visible) {
+        let hint = |path: &Path| {
+            if self.ignored.held(path) {
+                self.kept.files.exclusions().hint(path)
+            } else {
+                None
+            }
+        };
+        if let Some(why) = out.put_back.why_put_back(visible, hint) {
             return Err(refusal(&why));
         }
         let head = Path::new(HEAD_LOG);
@@ -288,7 +345,13 @@ impl Whole {
         self.moved(after).filter(same).cloned().collect()
     }
 
-    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`.
+    /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.
+    pub(super) fn folder_stamps(&self) -> Option<[u8; 32]> {
+        self.ignored.folder_stamps()
+    }
+
+    /// Feeds what [`Whole::verify_unchanged`] compares into `hash`, but the stamps of the folders
+    /// of declared reads, which [`Whole::folder_stamps`] gives.
     pub(super) fn feed_state(&self, hash: &mut Sha256) {
         for (_, part) in self.parts() {
             hash.update(part);
@@ -312,43 +375,56 @@ impl Whole {
         out: &mut Outputs,
         publishing: bool,
         visible: &dyn Fn(&Path) -> Option<String>,
+        advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
         let mut created = Vec::new();
         for path in self.ignored.moved(now) {
             if publishing && self.ignored.appeared(now, &path) {
+                if now.declared_read(&path) {
+                    return Err(refusal("a declared read appeared during the command"));
+                }
                 created.push(path);
                 continue;
             }
             if self.ignored.same(now, &path) {
                 if !self.made.may_write(&path, publishing) {
-                    out.put_back.add_ignored(path, |path| now.line(path));
+                    out.put_back.add(path);
                 }
                 continue;
             }
             let warn = publishing && out.warning.is_none() && self.ignored.held(&path);
             if change.is_none() || warn {
-                let entry = IgnoredChange::of(now, &path, visible);
+                let entry =
+                    IgnoredChange::of(now, &path, visible, self.kept.files.exclusions(), advice);
                 change.get_or_insert_with(|| refusal(&entry.reason()));
                 if warn {
                     out.warning = Some(entry);
                 }
             }
         }
-        self.sort_created(created, out, now);
+        if !self.ignored.same_read_parents(now) {
+            return Err(refusal(
+                "a folder covered by a declared read changed during the command",
+            ));
+        }
+        self.sort_created(created, out);
         if let Some(reason) = change {
             return Err(reason);
         }
         Ok(())
     }
 
-    /// A path that Git ignores and that changed at or after the time `since`, with the name that
-    /// `[cache] exclude` takes to leave it out. The folder stands for a file that is gone.
-    pub fn ignored_since(&self, since: (i64, i64)) -> Option<(PathBuf, String)> {
-        let path = self.ignored.changed_since(self.kept.files.root(), since)?;
-        let line = self.ignored.line(&path);
-        Some((path, line))
+    /// A path Git ignores that `keep` keeps and that changed since `since`. A folder stands for a
+    /// file that is gone.
+    pub fn ignored_since(
+        &self,
+        since: (i64, i64),
+        keep: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        self.ignored
+            .changed_since(self.kept.files.root(), since, keep)
     }
 
     /// Up to `limit` files of the key that changed at or after the time `since`.
@@ -368,20 +444,6 @@ fn wanted(
     (folders, links, sees): (Vec<PathBuf>, &Links, Sees),
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
-    let target = |name: &&str| request.project.target.get(*name);
-    let own = request.targets.iter().filter_map(target);
-    let own = own.flat_map(|target| &target.value.include_ignored);
-    let also = request.project.cache.include_ignored.iter().chain(own);
-    let also = also.map(|glob| {
-        let source = glob.source.location(&glob.key);
-        Ok(Pattern {
-            glob: glob.value.trim_end_matches('/').into(),
-            source: source.ok_or_else(|| refusal("an `include-ignored` value has no place"))?,
-        })
-    });
-    // A file the run writes again counts by its content at the start, wherever Git or a default
-    // exclusion would leave it out.
-    let also = also.chain(rewrites(request).into_iter().map(Ok));
     // Cargo's programs and vendored packages are nothing that a check tool opens. A target keyed
     // by what it reads sees them as a target keyed by the whole checkout does.
     let tool = request.around.opens;
@@ -400,8 +462,9 @@ fn wanted(
             Sees::Folders => Where::Within([folders, beside].concat()),
         },
         project: PathBuf::from(&listing.place.repo.prefix),
-        also: also.collect::<Result<_, Unkeyable>>()?,
-        reads: reads(request),
+        // A file the run writes again counts at the start even where Git would leave it out.
+        also: rewrites(request),
+        reads: kept::required(request),
         whole,
         made: request.around.made.to_vec(),
         outputs: request.around.outputs.to_vec(),
@@ -419,18 +482,26 @@ fn linked(listing: &Listing<'_>) -> Arc<Links> {
     Arc::clone(links)
 }
 
-/// What Git ignores, asked once for all targets of the moment.
+/// What Git ignores, asked once for all targets and views of the moment.
 pub(super) fn entries(listing: &Listing<'_>, until: Instant) -> Result<Arc<Entries>, Unkeyable> {
-    let entries = &listing.whole.entries;
-    let entries = entries.get_or_init(|| listing.files().ignored_entries(until).map(Arc::new));
-    entries.clone()
+    listing.observed.entries(listing.files(), until)
+}
+
+fn boundary(request: &Request<'_>, name: &str) -> Result<String, Unkeyable> {
+    request
+        .project
+        .target
+        .get(name)
+        .and_then(|t| t.value.boundary.as_ref())
+        .map(|b| b.value.clone())
+        .ok_or_else(|| refusal("no boundary for the requested target"))
 }
 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
     request: &Request<'_>,
-    wanted: Wanted,
+    mut wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
@@ -438,7 +509,24 @@ fn ignored(
     let target = request.targets.first().copied().filter(|_| {
         files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
     });
-    let key = (wanted, target.map(str::to_owned));
+    // Scope::new uses the owning boundary and its transitive dependencies.
+    // A different leaf in that boundary needs the same walk if every other
+    // input (reads, outputs, folders and tool filters) also agrees.
+    let boundary = target.map(|name| boundary(request, name)).transpose()?;
+    // These patterns are already project-relative. Their source locations
+    // are for config diagnostics, not part of what the walk can see.
+    for rule in wanted
+        .reads
+        .iter_mut()
+        .chain(&mut wanted.also)
+        .chain(&mut wanted.made)
+    {
+        *rule = fastgate_workspace::select::Pattern::in_file(
+            std::mem::take(&mut rule.glob),
+            Path::new(""),
+        );
+    }
+    let key = (wanted, boundary);
     let cell = {
         let cells = listing.whole.ignored.lock();
         let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
@@ -456,7 +544,7 @@ fn ignored(
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
         let scope = scope.transpose().map_err(Unkeyable)?;
         files
-            .ignored_for(&entries, &key.0, until, scope)
+            .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
             .map(Arc::new)
     };
     cell.get_or_init(read).clone()

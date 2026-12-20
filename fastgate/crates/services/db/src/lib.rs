@@ -52,6 +52,8 @@ mod prune;
 #[cfg(target_os = "linux")]
 pub mod records;
 #[cfg(target_os = "linux")]
+pub mod refusals;
+#[cfg(target_os = "linux")]
 pub mod roles;
 #[cfg(target_os = "linux")]
 pub mod runfile;
@@ -79,6 +81,8 @@ pub mod timing;
 mod unused;
 #[cfg(target_os = "linux")]
 pub mod wire;
+#[cfg(target_os = "linux")]
+mod withheld;
 #[cfg(target_os = "linux")]
 pub mod wrap;
 

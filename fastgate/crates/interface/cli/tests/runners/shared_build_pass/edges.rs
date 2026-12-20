@@ -1,5 +1,5 @@
 //! Streaming early cases, shared `cargo metadata`, and pass-key edge inputs (files outside
-//! package folders, `include-ignored` files, and targets edited behind symlinks).
+//! package folders, declared ignored files, and targets edited behind symlinks).
 
 use super::{Checkout, DECLARED, USES_MATHLIB, check_edit_is_not_stored, targets, two_targets};
 use crate::common::cargo::write_crate;
@@ -152,11 +152,12 @@ fn included_file_outside_package_warns_stores_no_pass_and_next_run_fails() {
 
 #[test]
 fn include_ignored_file_warns_stores_no_pass_and_next_run_fails() {
-    let leaf2 = "include-ignored = ['generated/**']\nreads = ['generated/**']\n";
+    let leaf2 = "reads = ['generated/**']\n";
     check_edit_is_not_stored(
         &format!("{}{leaf2}", two_targets(DECLARED)),
         |root| {
             write(root, ".gitignore", "/target\n/generated/\n");
+            write(root, ".fastignore", "!/generated/**\n");
             write(root, "generated/val.in", "3\n");
             write(
                 root,
@@ -191,10 +192,7 @@ fn parses(path: &str) -> String {
 
 #[test]
 fn protected_ignored_shared_build_change_never_names_the_input() {
-    let config = format!(
-        "{}include-ignored = ['generated/**']\nreads = ['generated/**']\n",
-        two_targets(DECLARED)
-    );
+    let config = format!("{}reads = ['generated/**']\n", two_targets(DECLARED));
     let edit = super::leaf_test_running_once(
         r#"std::fs::write(root.join("generated/private-value-432.in"), "4\n").unwrap();"#,
     );
@@ -211,6 +209,7 @@ fn protected_ignored_shared_build_change_never_names_the_input() {
         ],
         |root| {
             write(root, ".gitignore", "/target\n/generated/\n");
+            write(root, ".fastignore", "!/generated/**\n");
             write(root, "generated/private-value-432.in", "3\n");
         },
     );

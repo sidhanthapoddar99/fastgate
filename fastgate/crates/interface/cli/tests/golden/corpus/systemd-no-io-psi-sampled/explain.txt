@@ -102,6 +102,7 @@ Every error code, its exit code and its title:
   FG1029  3  the download is not the program the release names
   FG1030  3  a fastgate run is active, so it was not updated
   FG1031  3  the installed program could not be replaced
+  FG1032  3  the export could not be written
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found
@@ -149,11 +150,13 @@ Every error code, its exit code and its title:
   FG2051  2  some ignored files could not be watched
   FG2052  2  this platform cannot watch reads outside a boundary
   FG2053  2  a boundary's file does not fit
-  FG2054  2  a line of .fastgate/.fastignore cannot be read
+  FG2054  2  a .fastignore file cannot be read
   FG2055  3  the files a target reads could not be watched
-  FG2056  3  the read audit did not watch every folder
+  FG2056  3  the read audit is incomplete
   FG2057  2  the project's config has the layout of fastgate 0.3.2 and older
   FG2058  2  a local file changes what a commit's gate runs
+  FG2059  2  Git ignores a project configuration file
+  FG2060  2  this config was written for a fastgate older than the oldest this one reads
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -268,6 +271,7 @@ Every error code, its exit code and its title:
   FG7019  3  a test's variable names a database other than its copy
   FG7020  3  the test server does not fit in Docker's memory budget
   FG7021  3  the shared test database broker is unsupported on this platform
+  FG7022  3  a test case needed more database connections than it may hold
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written
   FG8003  3  a live lease or ticket cannot be read
@@ -306,8 +310,12 @@ Every error code, its exit code and its title:
   FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
   FG9013  3  a file the check read changed while it ran
   FG9014  3  a check rung has no unit to follow the changes
-  FG9015  3  lint reports exceeded their combined limit
+  FG9015  3  a unit's lint reports passed its limit
   FG9016  3  changed source was not covered by a native gate check
+  FG9017  3  a language is checked on one gate rung only
+  FG9018  3  the TypeScript checker of a tsc target
+  FG9019  3  a lint run's report is full
+  FG9020  3  a gate.without-paths glob matches no tracked file
 next: fastgate explain FG1001
 --- stderr
 
@@ -316,8 +324,8 @@ exit: Some(2)
 --- stdout
 --- stderr
 error[FG1005]: no error code is `FG0000`
-  = note: the closest match is `FG9009`
-  hint: run fastgate explain FG9009
+  = note: the closest match is `FG9020`
+  hint: run fastgate explain FG9020
 
 $ fastgate explain FG0000 --json
 exit: Some(2)
@@ -335,11 +343,11 @@ exit: Some(2)
       "title": "no error code has this id",
       "cause": "no error code is `FG0000`",
       "location": null,
-      "next": "fastgate explain FG9009",
+      "next": "fastgate explain FG9020",
       "notes": [
-        "the closest match is `FG9009`"
+        "the closest match is `FG9020`"
       ],
-      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9009`\n  hint: run fastgate explain FG9009\n"
+      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9020`\n  hint: run fastgate explain FG9020\n"
     }
   ],
   "next": []

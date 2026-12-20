@@ -2,6 +2,7 @@
 
 mod check;
 pub(super) mod report;
+mod retained;
 mod reuse;
 pub(super) mod schedule;
 
@@ -21,7 +22,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
 
-pub(super) use check::{SharedCheck, check};
+pub(super) use check::{Borrowed, Checked, SharedCheck, check};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -57,7 +58,7 @@ pub(super) fn run(
                 &lease,
                 &home,
                 &project,
-                &[],
+                &check::Borrowed::default(),
             )?
             .outcome
             .diagnostics(loaded.warnings.iter().cloned())
@@ -147,7 +148,7 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
         let width = match unit.tool {
             // A child's grant stays held through retirement. Leave room for peers even
             // when the first typechecker reaches admission before they do.
-            Tool::Tsc | Tool::Ty => share.clamp(1, 4),
+            Tool::Tsc | Tool::BunCheck | Tool::Ty => share.clamp(1, 4),
             Tool::Mypy => 1,
             // These tools can use additional threads for file work.
             Tool::Oxlint | Tool::Oxfmt | Tool::Ruff | Tool::Clippy => return u32::MAX,

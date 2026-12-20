@@ -30,6 +30,9 @@ pub(super) struct Folder {
 #[derive(Debug, Default)]
 pub(super) struct Table {
     pub(super) folders: HashMap<i32, Folder>,
+    pub(super) wide: bool,
+    /// The first folder whose watch stopped covering the original path.
+    broken: Option<i32>,
     /// Why events were lost, the first cause only.
     lost: Option<String>,
 }
@@ -44,6 +47,17 @@ impl Table {
     pub(super) fn record(&mut self, wd: i32, mask: ReadFlags, name: Option<&CStr>) {
         if mask.contains(ReadFlags::QUEUE_OVERFLOW) {
             return self.lose("the kernel's event queue overflowed".to_owned());
+        }
+        if self.wide
+            && mask.intersects(
+                ReadFlags::MOVE_SELF
+                    | ReadFlags::DELETE_SELF
+                    | ReadFlags::IGNORED
+                    | ReadFlags::UNMOUNT,
+            )
+        {
+            self.broken.get_or_insert(wd);
+            return;
         }
         let Some(name) = name.filter(|_| !mask.contains(ReadFlags::ISDIR)) else {
             return;
@@ -68,6 +82,16 @@ impl Table {
     /// listing and `stat` give different numbers for the same file.
     pub(super) fn conclude(self, observed: &mut Observed) {
         let before = observed.before;
+        if let Some(wd) = self.broken {
+            observed.gaps.push(Gap::Folder {
+                folder: self
+                    .folders
+                    .get(&wd)
+                    .map(|folder| folder.path.clone())
+                    .unwrap_or_default(),
+                why: "a folder moved, was removed or lost its watch during the audit".into(),
+            });
+        }
         for folder in self.folders.into_values() {
             for (name, seen) in folder.files.into_iter().filter(|(_, seen)| seen.opened) {
                 let path = folder.path.join(name);

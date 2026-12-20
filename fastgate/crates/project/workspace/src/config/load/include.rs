@@ -191,7 +191,22 @@ fn matches(
     }
     let parts: Vec<_> = g.value.split('/').collect();
     let mut literal = parts.iter().take_while(|p| !path::is_glob(p)).count();
-    if optional {
+    // An optional root file is a literal lookup. Listing the entire checkout
+    // would also invalidate the config on every unrelated root-level edit.
+    if optional && g.value == super::FASTIGNORE {
+        match fastgate_base::fs::inspect::regular(root, Path::new(super::FASTIGNORE)) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Ok(Matches {
+                    anchor: real_root.to_owned(),
+                    paths: Vec::new(),
+                    links: Vec::new(),
+                    walk: None,
+                });
+            }
+            Err(e) => return Err(bad(format!("cannot read .fastignore: {e}"))),
+        }
+    } else if optional {
         literal = literal.min(parts.len() - 1);
     }
     if literal == parts.len() {

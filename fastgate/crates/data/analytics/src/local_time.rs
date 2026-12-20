@@ -17,12 +17,6 @@ pub struct Offset {
 
 /// The offset at `from_ms` and each change of it up to `to_ms`, oldest first.
 pub fn offsets(from_ms: i64, to_ms: i64) -> fastgate_diag::Result<Vec<Offset>> {
-    let failed = |e: &rusqlite::Error| {
-        Diagnostic::error(
-            &codes::home::STORE_OPEN,
-            format!("the local time could not be asked: {e}"),
-        )
-    };
     let conn = Connection::open_in_memory().map_err(|e| failed(&e))?;
     let mut ask = conn
         .prepare("SELECT (unixepoch(?1, 'unixepoch', 'localtime') - ?1) / 60")
@@ -31,6 +25,24 @@ pub fn offsets(from_ms: i64, to_ms: i64) -> fastgate_diag::Result<Vec<Offset>> {
         ask.query_row([ms.div_euclid(1000)], |row| row.get(0))
     })
     .map_err(|e| failed(&e).into())
+}
+
+/// The local date and time of `ms` as `20261219-143207`, for a file's name that sorts by time.
+pub fn stamp(ms: i64) -> fastgate_diag::Result<String> {
+    let conn = Connection::open_in_memory().map_err(|e| failed(&e))?;
+    conn.query_row(
+        "SELECT strftime('%Y%m%d-%H%M%S', ?1, 'unixepoch', 'localtime')",
+        [ms.div_euclid(1000)],
+        |row| row.get(0),
+    )
+    .map_err(|e| failed(&e).into())
+}
+
+fn failed(e: &rusqlite::Error) -> Diagnostic {
+    Diagnostic::error(
+        &codes::home::STORE_OPEN,
+        format!("the local time could not be asked: {e}"),
+    )
 }
 
 /// Looks every twelve hours and narrows each change down to its minute. No zone changes its clock
@@ -132,5 +144,13 @@ mod tests {
                 .unwrap();
             assert_eq!(days.0, days.1);
         }
+    }
+
+    #[test]
+    fn a_stamp_is_the_local_date_and_time_in_digits() {
+        let stamp = super::stamp(1_797_689_188_443).expect("asked");
+        assert_eq!(stamp.len(), 15, "{stamp}");
+        assert!(stamp.starts_with("2026"), "{stamp}");
+        assert_eq!(stamp.as_bytes()[8], b'-', "{stamp}");
     }
 }

@@ -42,7 +42,7 @@ impl Walk<'_> {
         let vendor = || has("modules.txt") || has("composer");
         Ok(if has(python::CONFIG) {
             Kind::Python
-        } else if has(".rustc_info.json") {
+        } else if has(crate::outputs::CARGO_MARKER) {
             Kind::Cargo
         } else if has(TAG) && tagged(&self.look.root.join(path)) {
             Kind::Cache
@@ -91,7 +91,7 @@ pub(super) fn known(name: &str) -> Option<Kind> {
 }
 
 /// A program or a library that a program loads.
-pub(super) fn runs(name: &str, meta: &fs::Metadata) -> bool {
+pub fn runs(name: &str, meta: &fs::Metadata) -> bool {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     #[cfg(unix)]
     let executable = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;

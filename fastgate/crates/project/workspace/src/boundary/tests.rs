@@ -370,3 +370,85 @@ fn a_tracked_file_under_a_built_in_name_still_meets_the_configs_own_lists() {
     assert!(filter.ignored("ui/tmp/run.sh", Tracked));
     assert!(!filter.ignored("ui/special.tmp", Tracked));
 }
+
+/// A `*` stays in one name, so `families/*/vendor/**` can reach below `families/a/vendor` and no
+/// other folder two names under `families`. A folder whose name differs from a literal name of the
+/// glob is never entered for it, while a real match keeps its route.
+#[test]
+fn a_literal_name_after_a_wildcard_rules_out_other_folders() {
+    let text = format!(
+        "{APP}
+[boundary.families]
+paths=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**','pins/[^/]/node_modules/pkg/**','tags/[a/b]/x/**']
+include=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**','pins/[^/]/node_modules/pkg/**','tags/[a/b]/x/**']
+[target.families-tests]
+boundary='families'
+runner='go'"
+    );
+    let file = &project(&text).unwrap().project;
+    let scope = super::Scope::new(file, "families-tests").unwrap();
+    for folder in [
+        "families",
+        "families/a",
+        "families/a/vendor",
+        "families/a/vendor/pkg",
+    ] {
+        assert!(scope.may_include(folder), "{folder}");
+        assert!(scope.may_contain(folder), "{folder}");
+    }
+    assert!(scope.matches("families/a/vendor/pkg/x.js", Untracked));
+    for folder in [
+        "families/a/web",
+        "families/a/web/node_modules",
+        "families/a/web/node_modules/pkg",
+        "families/a/vendors",
+    ] {
+        assert!(!scope.may_include(folder), "{folder}");
+        assert!(!scope.may_contain(folder), "{folder}");
+    }
+    // A `**` before the literal name, or a brace or class that may hold a `/`, proves nothing.
+    for (folder, file) in [
+        ("deep/a/web/node_modules", "deep/a/web/vendor/x.js"),
+        ("kits/x", "kits/x/y/f.js"),
+        (
+            "pins/a/node_modules/pkg",
+            "pins/a/node_modules/pkg/index.js",
+        ),
+        ("tags/a", "tags/a/x/f.js"),
+    ] {
+        assert!(scope.may_include(folder), "{folder}");
+        assert!(scope.may_contain(folder), "{folder}");
+        assert!(scope.matches(file, Untracked), "{file}");
+    }
+}
+
+/// Two targets of one boundary have scopes that hash alike, so their walks can be told to match;
+/// another boundary, or the same one with one more include, hashes apart.
+#[test]
+fn scopes_hash_alike_only_for_the_same_boundary_rules() {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let text = format!(
+        "{APP}
+[boundary.left]
+paths=['left/**']
+[boundary.right]
+paths=['right/**']
+[target.one]
+boundary='left'
+runner='go'
+[target.two]
+boundary='left'
+runner='go'
+[target.three]
+boundary='right'
+runner='go'"
+    );
+    let file = &project(&text).unwrap().project;
+    let hash =
+        |scope: &super::Scope| BuildHasherDefault::<DefaultHasher>::default().hash_one(scope);
+    let scope = |target: &str| hash(&super::Scope::new(file, target).unwrap());
+    assert_eq!(scope("one"), scope("two"));
+    assert_ne!(scope("one"), scope("three"));
+    let wider = hash(&super::Scope::reaching_all(file, "one").unwrap());
+    assert_ne!(scope("one"), wider);
+}

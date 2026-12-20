@@ -43,10 +43,12 @@ fn database(root: &Path, helper: &str, schemas: &[&str]) -> Database {
         inputs: vec!["migrations/*.sql".into()],
         build: helper_command("live_template::helper"),
         build_env,
+        build_program: None,
         env: BTreeMap::new(),
         before_rename: None,
         after_copy: None,
         before_drop: None,
+        connections_per_case: 16,
         idle_stop: Duration::from_secs(1800),
     }
 }

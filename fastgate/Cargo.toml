@@ -92,6 +92,7 @@ fastgate-tui = { path = "crates/interface/tui" }
 firehazard = "=0.0.0-2022-09-10"
 getrandom = { version = "0.4.3", features = ["std"] }
 globset = "0.4.22"
+ignore = { version = "=0.4.35", default-features = false }
 jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
 libproc = "=0.15.0"
@@ -122,6 +123,9 @@ toml = "1.2.3"
 toml_edit = "0.25.21"
 winapi-util = "=0.1.11"
 winsafe = { version = "=0.0.29", default-features = false, features = ["advapi", "kernel"] }
+# The export's zip: deflate through zlib-rs alone, which is pure Rust, so every target builds
+# without a C compiler; no other method or encryption.
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each

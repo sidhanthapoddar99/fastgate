@@ -101,23 +101,20 @@ fn observe(
     if !same(task) {
         return Ok(State::Changed);
     }
-    if !task.zombie {
-        // A task on its way out defers its charge to reap, as a zombie does.
-        return Ok(if task.leaving() {
-            State::Exited
-        } else {
-            State::Live
-        });
+    // A task on its way out defers its charge to reap, as a zombie does.
+    if !task.ending() {
+        return Ok(State::Live);
     }
-    if task.dead || !task.runs() {
+    if task.dead || task.alone() {
         return Ok(State::Exited);
     }
     confirm_group_exit(pid, || Ok(same(stat()?)))
 }
 
-/// The leader can become a zombie while the last threads are exiting.
-/// Give them one polling interval. A group still doing work must not
-/// disappear from the meter just because its leader exited.
+/// The first thread can be ending, or a zombie, while other threads still exit. Its io file is
+/// root-owned from the moment it drops the memory map, so the group's counter is closed until the
+/// group ends. Give the other threads one polling interval. A group still doing work must not
+/// disappear from the meter just because its first thread ended.
 fn confirm_group_exit(
     pid: u32,
     same: impl FnOnce() -> Result<bool, Fault>,
@@ -164,10 +161,21 @@ mod tests {
         errno: i32,
         after: impl Fn() -> Result<Task, Fault>,
     ) -> Result<Option<u64>, Fault> {
+        denied_during_exit_of(std::process::id(), stage, errno, after)
+    }
+
+    /// Process `pid` reads live, then its io file refuses with `errno` at `stage`, and every
+    /// later stat gives `after`.
+    fn denied_during_exit_of(
+        pid: u32,
+        stage: &'static str,
+        errno: i32,
+        after: impl Fn() -> Result<Task, Fault>,
+    ) -> Result<Option<u64>, Fault> {
         let opened = std::cell::Cell::new(false);
         let live = task("S", 1);
         read_pinned(
-            std::process::id(),
+            pid,
             &live,
             || if opened.get() { after() } else { Ok(live) },
             || {
@@ -203,12 +211,35 @@ mod tests {
     }
 
     #[test]
-    fn an_exiting_thread_with_live_siblings_cannot_defer_the_charge() {
-        let (stage, error) =
+    fn an_exiting_leader_whose_other_threads_still_run_cannot_defer_the_charge() {
+        // This process's own threads run on, so its group never shows as exited.
+        let (stage, why) =
             denied_during_exit("open io", libc::EACCES, || Ok(flagged("R", 2, EXITING)))
                 .unwrap_err();
-        assert_eq!(stage, "open io");
-        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        assert_eq!(stage, "verify exit");
+        assert!(why.to_string().contains("live threads"), "{why}");
+    }
+
+    #[test]
+    fn an_exiting_leader_of_a_group_that_has_ended_defers_the_charge_to_reap() {
+        // A multi-threaded program that returns from main ends every thread through exit_group.
+        // Its first thread drops the memory map, which makes the io file root-owned, while stat
+        // still counts the others. Once the whole group has ended, its charge waits for reap.
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let mut child =
+            fastgate_base::launch::spawn(std::process::Command::new("sh").args(["-c", "exit 0"]))
+                .unwrap();
+        let id = WaitId::Pid(Pid::from_child(&child));
+        waitid(id, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT)
+            .unwrap()
+            .unwrap();
+        for state in ["R", "S", "D"] {
+            let result = denied_during_exit_of(child.id(), "open io", libc::EACCES, || {
+                Ok(flagged(state, 3, EXITING))
+            });
+            assert_eq!(result.unwrap(), None, "{state}");
+        }
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]

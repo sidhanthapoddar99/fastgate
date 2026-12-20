@@ -95,12 +95,16 @@ fn only_a_glob_that_spells_a_known_folder_out_looks_into_it() {
 }
 
 #[test]
-fn an_excluded_name_leaves_a_folder_out_at_any_depth_until_a_read_spells_it_out() {
+fn an_explicit_read_glob_reaches_only_matching_paths_in_a_project_exclusion() {
     let mut fixture = ignoring("/out/\n");
     fixture.exclude = ["reports".into()].into();
     assert!(!sees(&fixture, &all(), "out/reports/x.json"));
     assert!(sees(&fixture, &all(), "out/x.json"));
-    for (glob, seen) in [("**/*.json", false), ("out/reports/*.json", true)] {
+    for (glob, seen) in [
+        ("**/*.json", true),
+        ("out/reports/*.json", true),
+        ("**/other/*.json", false),
+    ] {
         let wanted = Wanted {
             reads: globs(&[glob]),
             ..all()
@@ -151,4 +155,45 @@ fn a_large_ignored_folder_is_read_once() {
     assert_eq!(ignored(&fixture, &all()).files(), was);
     fixture.swap("data/7", "y");
     assert_ne!(ignored(&fixture, &all()).files(), was);
+}
+
+#[test]
+fn cargo_platform_and_profile_each_get_one_listing_even_with_a_named_read() {
+    let fixture = ignoring("/build/\n");
+    fixture.write("build/.rustc_info.json", "{}");
+    let platform = "build/x86_64-unknown-linux-musl";
+    let profile = format!("{platform}/debug");
+    let data = format!("{profile}/settings");
+    for folder in [platform, &profile] {
+        fixture.write(&format!("{folder}/app.wasm"), "program");
+    }
+    fixture.write(&data, "first");
+    for reads in [vec![], globs(&[&data])] {
+        let wanted = Wanted { reads, ..all() };
+        IGNORED_LISTS.take();
+        ignored(&fixture, &wanted);
+        let listed = IGNORED_LISTS.take();
+        for folder in [platform, &profile] {
+            assert_eq!(
+                listed.iter().filter(|name| *name == folder).count(),
+                1,
+                "{listed:?}"
+            );
+            let program = format!("{folder}/app.wasm");
+            assert!(sees(&fixture, &wanted, &program), "{program}");
+        }
+        assert_eq!(sees(&fixture, &wanted, &data), !wanted.reads.is_empty());
+    }
+}
+
+#[test]
+fn even_an_unmatched_read_glob_checks_the_expansion_deadline() {
+    let fixture = Fixture::new(&["src/main.rs"]);
+    let files = fixture.look();
+    let entries = files.ignored_entries(until()).unwrap();
+    let wanted = Wanted {
+        reads: globs(&["**/input.json"]),
+        ..Wanted::default()
+    };
+    assert!(files.ignored(&entries, &wanted, Instant::now()).is_err());
 }

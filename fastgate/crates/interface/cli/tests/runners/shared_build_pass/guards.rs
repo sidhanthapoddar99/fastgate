@@ -19,11 +19,14 @@ fn writes_to_checkout() {
     std::fs::write(root.join("scratch-artifact.txt"), "written by test\n").unwrap();
 }
 "#;
-    let config = format!(
-        "[cache]\nexclude = ['scratch-artifact.txt']\n{}",
-        two_targets(DECLARED)
-    );
-    let checkout = Checkout::two_leaves(&config, leaf_rs, LEAF2_ASSERT_3);
+    let crates = [
+        ("mathlib", "", PASS_3),
+        ("leaf", USES_MATHLIB, leaf_rs),
+        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
+    ];
+    let checkout = Checkout::new(&two_targets(DECLARED), &crates, |root| {
+        crate::common::write(root, ".fastignore", "/scratch-artifact.txt\n");
+    });
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     let builds = checkout.builds();

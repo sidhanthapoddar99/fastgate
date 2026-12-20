@@ -103,7 +103,7 @@ impl Retention {
         if doc["run_dir"].as_str().map(Path::new) != Some(dir.as_path()) {
             return Err("the settled report names another run directory".into());
         }
-        let targets = self
+        let mut targets: BTreeMap<_, _> = self
             .entries
             .into_iter()
             .map(|(name, selection)| {
@@ -111,6 +111,7 @@ impl Retention {
                 (name, item)
             })
             .collect();
+        retain_prepared_parts(&mut targets, doc, &self.redactor);
         let record = Record {
             version: 1,
             root: self.root,
@@ -121,6 +122,48 @@ impl Retention {
         let value = serde_json::to_value(record).map_err(|e| e.to_string())?;
         let bytes = crate::frame::emit::bounded_json(&value, LIMIT).map_err(|e| e.to_string())?;
         Folder::open_private(&dir)?.replace(NAME, bytes.as_bytes())
+    }
+}
+
+/// A part has its own input proof and cache note. Keep it for a recorded
+/// explanation only when a single parent ran it and no standalone row won.
+fn retain_prepared_parts(targets: &mut BTreeMap<String, Target>, doc: &Value, redactor: &Redactor) {
+    let mut parts = BTreeMap::new();
+    for target in super::rows(doc, "targets") {
+        for part in super::rows(target, "parts") {
+            if let Some(name) = part["name"].as_str() {
+                parts
+                    .entry(name)
+                    .and_modify(|row| *row = None)
+                    .or_insert(Some(part));
+            }
+        }
+    }
+    for (name, row) in parts {
+        let Some(row) = row.filter(|row| row["cache"]["preparation"].is_object()) else {
+            continue;
+        };
+        if targets
+            .get(name)
+            .is_some_and(|entry| entry.execution.is_some())
+        {
+            continue;
+        }
+        let mut cache = row["cache"].clone();
+        mask(&mut cache, redactor);
+        targets.insert(
+            name.to_owned(),
+            Target {
+                selection: Selection {
+                    selected: true,
+                    because: "selected as a part".into(),
+                    reasons: Vec::new(),
+                },
+                execution: Some(json!({"status": row["status"]})),
+                cache: Some(cache),
+                waits: Vec::new(),
+            },
+        );
     }
 }
 
@@ -213,4 +256,30 @@ fn directory(project: &ProjectId, run: &str) -> Option<PathBuf> {
             .join(project.folder_name())
             .join(run.as_str()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unambiguous_prepared_part_gets_a_recorded_explanation() {
+        let row = |name: &str| {
+            json!({
+                "name": name, "status":"not_run",
+                "cache": {"preparation":{"step":"stage", "paths":["seed"]}},
+            })
+        };
+        let report = json!({"targets":[
+            {"parts":[row("unique"), row("ambiguous")]},
+            {"parts":[row("ambiguous")]},
+        ]});
+        let mut targets = BTreeMap::new();
+        retain_prepared_parts(&mut targets, &report, &Redactor::default());
+        assert_eq!(targets.len(), 1);
+        assert_eq!(
+            targets["unique"].cache.as_ref().unwrap()["preparation"]["paths"][0],
+            "seed"
+        );
+    }
 }

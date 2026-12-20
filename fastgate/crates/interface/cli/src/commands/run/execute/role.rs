@@ -120,13 +120,24 @@ fn verify_job(job: &TargetJob, loaded: &Loaded, lease: &Lease) -> Result<(), Fai
         (Some(_), None) => true,
         (None, _) => false,
     };
+    // A worker that runs the shared steps takes their width, not its leaf's, and runs only steps
+    // the config has.
+    let steps_known = job.steps.as_ref().is_none_or(|steps| {
+        !steps.recipe.is_empty()
+            && steps
+                .recipe
+                .iter()
+                .all(|name| loaded.config.steps.contains_key(name))
+    });
     if !valid
-        || loaded
-            .config
-            .runs
-            .get(leaf)
-            .and_then(|run| run.kind.command_width())
-            .is_some_and(|cap| job.threads > cap)
+        || !steps_known
+        || job.steps.is_none()
+            && loaded
+                .config
+                .runs
+                .get(leaf)
+                .and_then(|run| run.kind.command_width())
+                .is_some_and(|cap| job.threads > cap)
     {
         return Err(machine::fault(
             "the worker could not verify its assigned target and width",

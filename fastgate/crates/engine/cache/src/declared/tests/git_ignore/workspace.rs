@@ -3,11 +3,12 @@ use std::os::unix::fs::symlink;
 
 const ROOT: &str = "packages/workspace";
 
-fn linked(cache: &str) -> Fixture {
-    let fixture = fixture(
+fn linked(rules: &str) -> Fixture {
+    let mut fixture = fixture(
         "[[rule]]\npaths = ['consumer/**']\nowner = 't'\n\n[[rule]]\npaths = ['packages/**']\nowner = 'unit'",
-        cache,
+        "",
     );
+    ignore(&mut fixture, ".fastignore", rules);
     let root = &fixture.project.root;
     fs::write(
         root.join(".gitignore"),
@@ -30,16 +31,24 @@ fn linked(cache: &str) -> Fixture {
 
 #[test]
 fn check_lists_ignored_output_reachable_only_through_a_workspace_link() {
-    let hints = |cache| {
+    let hints = |rules| {
         let mut hints =
-            super::super::super::ignored_hints(&linked(cache).project, |_| true).unwrap();
+            super::super::super::ignored_hints(&linked(rules).project, |_| true).unwrap();
         hints.retain(|hint| !hint.starts_with("declared input globs"));
         hints
     };
-    assert_eq!(
-        hints(""),
-        ["linked workspace inputs skip Git-ignored \"packages/workspace/generated/\""]
+    let skipped = hints("");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    let hint = &skipped[0];
+    assert!(
+        hint.starts_with(
+            "linked workspace inputs skip Git-ignored \"packages/workspace/generated/\""
+        ),
+        "{hint}"
     );
-    let included = hints("[cache]\ninclude-ignored = ['packages/workspace/generated']");
+    assert!(hint.contains("`/packages/workspace/generated`"), "{hint}");
+    assert!(hint.contains("`!/packages/workspace/generated`"), "{hint}");
+    assert!(hints("/packages/workspace/generated/").is_empty());
+    let included = hints("!/packages/workspace/generated/");
     assert!(included.is_empty(), "{included:?}");
 }

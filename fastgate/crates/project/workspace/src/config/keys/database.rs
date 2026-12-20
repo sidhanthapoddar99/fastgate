@@ -34,7 +34,7 @@ pub struct DatabaseDef {
     /// At least one. A word of `build-template` that names a project file is hashed too. Under
     /// `--changed`, a changed, added or deleted file that one of them names selects every target on
     /// the database. Git lists no ignored file, so a new file that Git ignores selects a target
-    /// only when the target names it in `include-ignored`.
+    /// when the project restores it with a `!` line in `.fastignore`.
     #[serde(default)]
     pub inputs: Sourced<Vec<String>>,
     /// The program and its arguments that migrate one schema of the template, run from the project
@@ -50,6 +50,13 @@ pub struct DatabaseDef {
     #[serde(default = "one")]
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 16)))]
     pub shards: Sourced<u16>,
+    /// The most connections one test case holds at once on its copy, such as the size of the pool
+    /// the code under test opens. Each case's role gets this limit, and the run admits only as many
+    /// cases at once as the server has connections for, so every machine gives a case the same
+    /// limit. Defaults to 16. A case that needs more fails with FG7022.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 9995)))]
+    pub connections_per_case: Option<Sourced<u32>>,
     /// Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,
     /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.
     #[serde(default)]
@@ -72,6 +79,19 @@ pub struct DatabaseDef {
 
 fn one() -> Sourced<u16> {
     Sourced::default_value(1)
+}
+
+/// The connections a case may hold when its database declares none. Every machine gives the same,
+/// so a case's verdict never depends on how many cases run beside it.
+pub const DEFAULT_CONNECTIONS_PER_CASE: u32 = 16;
+
+impl DatabaseDef {
+    /// The connections each case may hold at once: `connections-per-case`, or the default.
+    pub fn connections_per_case(&self) -> u32 {
+        self.connections_per_case
+            .as_ref()
+            .map_or(DEFAULT_CONNECTIONS_PER_CASE, |n| n.value)
+    }
 }
 
 /// How often a hook expands its arguments.

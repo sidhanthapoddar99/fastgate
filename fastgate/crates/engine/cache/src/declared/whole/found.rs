@@ -18,8 +18,6 @@ pub struct FoundFiles {
     pub files: Vec<PathBuf>,
     /// How many more there were past the bound.
     pub more: usize,
-    /// The name that `[cache] exclude` takes to leave out the first of them that Git ignores.
-    exclude: Option<String>,
 }
 
 impl FoundFiles {
@@ -28,14 +26,6 @@ impl FoundFiles {
             true => self.files.push(path),
             false => self.more += 1,
         }
-    }
-
-    /// Adds a file that Git ignores, whose `[cache] exclude` name `name` gives.
-    pub(super) fn add_ignored(&mut self, path: PathBuf, name: impl FnOnce(&Path) -> String) {
-        if self.exclude.is_none() {
-            self.exclude = Some(name(&path));
-        }
-        self.add(path);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -47,22 +37,14 @@ impl FoundFiles {
         self.files.len() + self.more
     }
 
-    /// The name that `[cache] exclude` takes to leave out the first file that Git ignores.
-    pub fn exclude(&self) -> Option<&str> {
-        self.exclude.as_deref()
-    }
-
     /// Why the comparison stores no pass, when it found files put back.
     pub(super) fn why_put_back(
         &mut self,
         visible: &dyn Fn(&Path) -> Option<String>,
+        hint: impl FnOnce(&Path) -> Option<String>,
     ) -> Option<String> {
         let path = self.files.first()?;
-        if self.files.iter().any(|path| visible(path).is_none())
-            || self
-                .exclude()
-                .is_some_and(|name| visible(Path::new(name)).is_none())
-        {
+        if self.files.iter().any(|path| visible(path).is_none()) {
             // The caller builds rewrites suggestions from this list. A partial
             // list would suggest a fix that still leaves the refusal in place.
             *self = Self::default();
@@ -85,11 +67,9 @@ impl FoundFiles {
                  held before, so no pass is stored"
             ),
         };
-        if let Some(name) = &self.exclude {
-            let them = if self.count() == 1 { "it" } else { "them" };
-            why.push_str(&format!(
-                ". If no test reads {them}, add `{name}` to `[cache] exclude`"
-            ));
+        if let Some(hint) = hint(path) {
+            why.push_str(". ");
+            why.push_str(&hint);
         }
         Some(why)
     }

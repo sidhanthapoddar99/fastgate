@@ -129,6 +129,33 @@ impl Scopes {
             || fastgate_base::path::slashes(own).is_none_or(|name| reached(&name))
     }
 
+    /// A folder may acquire a matching child even if none is present now.
+    pub(crate) fn candidate_parent(&self, path: &Path) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
+            return self.prefix.starts_with(path);
+        };
+        self.reads.includes(own)
+            || self.reads.can_contain(own)
+            || fastgate_base::path::slashes(own)
+                .is_none_or(|name| self.targets.values().any(|scope| scope.may_contain(&name)))
+    }
+
+    pub(crate) fn restores_children(&self, path: &Path) -> bool {
+        let Ok(own) = path.strip_prefix(&self.prefix) else {
+            return self.prefix.starts_with(path);
+        };
+        self.reads.includes(own)
+            || self.reads.can_contain(own)
+            || fastgate_base::path::slashes(own)
+                .is_none_or(|name| self.targets.values().any(|scope| scope.forces_below(&name)))
+    }
+
+    /// Explicit reads override output exclusions even for a file Git would add.
+    pub(crate) fn reads(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.prefix)
+            .is_ok_and(|own| self.reads.includes(own))
+    }
+
     /// Whether a target's key counts the listed file at `path`, which Git treats as `tracking`.
     pub(crate) fn needs(&self, path: &Path, tracking: Tracking) -> bool {
         // A lock or toolchain file above the project may configure every target.
@@ -215,7 +242,11 @@ impl<'a> Listing<'a> {
                 None => self.moved().to_vec(),
             };
             self.files().keep_widened(target, &files);
-            Ok(Arc::new(Self::of(Arc::clone(&self.place), files, moved)))
+            // The widened look lists what this one listed, so the same moment's observation holds.
+            Ok(Arc::new(Self {
+                observed: Arc::clone(&self.observed),
+                ..Self::of(Arc::clone(&self.place), files, moved)
+            }))
         };
         cell.get_or_init(look).clone().map(Some)
     }

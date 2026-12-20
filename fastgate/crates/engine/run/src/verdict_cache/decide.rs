@@ -173,6 +173,16 @@ impl<'a> Run<'a> {
         asked: &[(String, BTreeMap<String, String>)],
         between_looks: impl FnOnce(),
     ) -> Decided {
+        self.decide_batch(asked, &BTreeSet::new(), between_looks)
+    }
+
+    pub(super) fn decide_batch(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        multiple: &BTreeSet<String>,
+        between_looks: impl FnOnce(),
+    ) -> Decided {
+        let _timer = fastgate_base::trace::span("cache_decide_all");
         let mut decided = Decided::default();
         if !self.config_matches() {
             for (target, _) in asked {
@@ -180,7 +190,7 @@ impl<'a> Run<'a> {
             }
             return decided;
         }
-        if self.try_apply_handoff(asked, &mut decided) {
+        if multiple.is_empty() && self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
         let lookups = match self.moment(asked) {
@@ -192,7 +202,7 @@ impl<'a> Run<'a> {
                 return decided;
             }
         };
-        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
+        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots, multiple);
         // A run cannot check a pass of more than it makes, so no such pass is drawn.
         let more = matched.extract_if(.., |found| found.looked.pending.more);
         let more: Vec<_> = more.collect();
@@ -237,7 +247,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
-                digests.insert(job.target, before.digest().to_owned());
+                digests.insert(job.target, before.key().to_owned());
             }
         }
         digests
@@ -296,10 +306,30 @@ impl<'a> Run<'a> {
         listing: &Listing<'_>,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
         let reader = self.reader();
+        let preparing = self.revisions.is_some();
         let taken = run_parallel(jobs, self.snapshot_width(), |job| {
             let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
-            reader.snapshot(&job.target, &job.effective, &job.launched, listing)
+            let mut refusal = None;
+            let snapshot = reader.snapshot(
+                &job.target,
+                &job.effective,
+                &job.launched,
+                listing,
+                preparing.then_some(&mut refusal),
+            );
+            Ok((snapshot?, refusal))
         });
+        let taken: Vec<_> = jobs
+            .iter()
+            .zip(taken)
+            .map(|(job, outcome)| {
+                self.observe_preparation(&job.target, outcome.as_ref().map(|(s, _)| s));
+                // The checkout proof is independent of a refusal to reuse.
+                // Never let a refused snapshot reach the pass store.
+                let (snapshot, refusal) = outcome?;
+                refusal.map_or(Ok(snapshot), Err)
+            })
+            .collect();
         let inputs = taken.iter().flatten().map(Snapshot::inputs);
         let (known, root) = (&self.place.hints, &self.loaded.root);
         // A read audit keeps nothing a later run reads, the stamps that save a read included.
@@ -318,11 +348,17 @@ impl<'a> Run<'a> {
         asked: &[(String, BTreeMap<String, String>)],
         lookups: &Listing<'a>,
         snapshots: &mut BTreeMap<String, String>,
+        multiple: &BTreeSet<String>,
     ) -> Vec<Matched> {
         let jobs = self.prepare_jobs(asked);
         let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
+            // A shared part needed its file proof above. Never look up
+            // a pass on behalf of either of its two parents.
+            if multiple.contains(&job.target) {
+                continue;
+            }
             match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
@@ -357,8 +393,11 @@ impl<'a> Run<'a> {
                 &pending.environment,
                 &pending.launched,
                 &confirmations,
+                None,
             )?;
-            pending.before.verify_unchanged(&after, None, redactor)
+            pending
+                .before
+                .verify_unchanged(&after, None, redactor, &|_| None)
         });
         let mut confirmed = Vec::new();
         let mut changed = false;
@@ -504,7 +543,7 @@ impl<'a> Run<'a> {
         };
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
-        snapshots.insert(target.clone(), before.digest().to_owned());
+        snapshots.insert(target.clone(), before.key().to_owned());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,
@@ -563,7 +602,7 @@ impl<'a> Run<'a> {
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
-        if self.audit {
+        if self.audit || self.preparation.contains_key(&looked.target) {
             self.wait(looked, None);
             return None;
         }

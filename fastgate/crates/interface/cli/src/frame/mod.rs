@@ -18,7 +18,7 @@ pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
 pub(crate) mod spec;
-mod stopped_worker;
+pub(crate) mod stopped_worker;
 pub(crate) mod suggest;
 pub(crate) mod tree;
 pub(crate) mod usage_error;
@@ -367,6 +367,10 @@ fn dispatch(
     }
     // Configuration can re-exec to remove session variables. That must happen before the
     // foreground registers a signal callback or its writer publishes the first event.
+    if run_worker.is_some() && name == "run" {
+        // Shared Git answers are needed during configuration loading.
+        worker::receive_known(fastgate_link::report::SEAL);
+    }
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
     if name == "run" && run_worker.is_none() {
         let _setup = fastgate_base::trace::span("run_setup");

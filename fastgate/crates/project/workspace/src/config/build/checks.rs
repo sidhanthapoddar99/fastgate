@@ -29,7 +29,7 @@ pub(super) fn resolve(
     let rung = match tool {
         Tool::Ruff | Tool::Oxlint | Tool::Clippy => Rung::Lint,
         Tool::Oxfmt | Tool::Rustfmt => Rung::Format,
-        Tool::Mypy | Tool::Ty | Tool::Tsc => Rung::Typecheck,
+        Tool::Mypy | Tool::Ty | Tool::Tsc | Tool::BunCheck => Rung::Typecheck,
     };
     if target.rung != rung && !(tool == Tool::Clippy && target.rung == Rung::Typecheck) {
         faults.push(at.diagnostic(
@@ -62,7 +62,12 @@ pub(super) fn resolve(
         project_file: optional(&target.project_file),
         args: words(&target.args),
         clippy,
-        incremental: tool == Tool::Mypy && resolver.mypy_incremental(),
+        incremental: match tool {
+            Tool::Mypy => resolver.mypy_incremental(),
+            // A gate turns it off, so each gate pass has a full check behind it.
+            Tool::BunCheck => true,
+            _ => false,
+        },
     };
     for invalid in unit.validate() {
         let diagnostic = format!("unit `{name}`: {}", invalid.reason);

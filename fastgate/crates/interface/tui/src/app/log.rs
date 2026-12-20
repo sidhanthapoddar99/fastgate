@@ -2,7 +2,6 @@
 //! stands in it.
 
 use crate::LogText;
-use crate::clean;
 use fastgate_status::CommandFailure;
 
 /// At most this much of a log is read. Of a longer one, its end.
@@ -73,7 +72,7 @@ impl Log {
         let mut starts = Vec::new();
         for line in raw.lines() {
             starts.push(text.len());
-            clean::line(line, &mut text);
+            fastgate_base::plain::line(line, &mut text);
             text.push('\n');
         }
         Self {

@@ -32,6 +32,7 @@ impl Source for Stories {
     fn refresh(&mut self) {}
     fn want_cases(&mut self, _: bool) {}
     fn want_activity(&mut self, _: bool) {}
+    fn want_runs_of(&mut self, _: Option<String>) {}
 }
 
 #[derive(Default)]
@@ -84,6 +85,13 @@ impl Actions for Does {
         Ok(crate::testing::newer())
     }
     /// Longer than a save may hold up the end.
+    fn export(
+        &self,
+        _: &mut dyn FnMut(crate::export::Progress),
+    ) -> Result<crate::export::Written, String> {
+        Err("this world keeps no logs".into())
+    }
+
     fn install_update(&self) -> Result<String, String> {
         std::thread::sleep(SAVING + Duration::from_millis(200));
         self.installed.fetch_add(1, Ordering::Relaxed);

@@ -31,7 +31,7 @@ GOTOOLCHAIN = 'local'
 const TRIMMED: &str = "Go builds `go` with -trimpath";
 
 fn project(test: &str) -> Sample {
-    let home = tempfile::tempdir().expect("Go cache home on disk");
+    let home = tempfile::tempdir_in(seed::DISK).expect("Go cache home beside the seed");
     let sample = Sample::with_home(home);
     let dir = sample.dir.path();
     crate::common::write_project(dir.join("fastgate.toml"), CONFIG).expect("config");
@@ -52,7 +52,13 @@ fn project(test: &str) -> Sample {
 }
 
 fn run(sample: &Sample, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
-    run_with_cache(sample, dir, args, env, seed::suite_cache().as_deref())
+    run_with_cache(
+        sample,
+        dir,
+        args,
+        env,
+        Some(&seed::cache(sample.home.path())),
+    )
 }
 
 fn run_with_cache(

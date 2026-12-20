@@ -14,6 +14,7 @@ use super::whole::Shared;
 use super::{Request, refusal};
 use crate::Unkeyable;
 use crate::files::Files;
+use crate::files::ignored::Observation;
 use crate::input::{InputKind, InputStamp};
 use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
 use crate::outputs::Outputs;
@@ -69,8 +70,8 @@ pub struct Place<'a> {
     pub repo: Repo,
     /// The folder that holds the index of each checkout.
     pub folder: PathBuf,
-    /// The names that `[cache] exclude` takes out.
-    pub exclude: BTreeSet<String>,
+    /// The names that `.fastignore` takes out.
+    pub exclude: fastgate_workspace::config::FastIgnore,
     /// Stamps from an earlier run, for files that the index does not hold.
     pub hints: Hints,
 }
@@ -103,6 +104,9 @@ pub struct Listing<'a> {
     /// The look of the moment before, whose extended looks this moment's extend from.
     earlier: Option<Arc<Files>>,
     pub(super) stamps: Stamps,
+    /// What Git ignored and what the ignored walks read from disk, shared by this moment's views:
+    /// a look widened from this one keeps it, and a later look starts its own.
+    pub(super) observed: Arc<Observation>,
     /// What targets keyed by the whole checkout share.
     pub(super) whole: Shared,
     #[cfg(test)]
@@ -159,6 +163,7 @@ impl<'a> Listing<'a> {
             wide: Mutex::default(),
             earlier: None,
             stamps: Stamps::default(),
+            observed: Arc::default(),
             whole: Shared::default(),
             #[cfg(test)]
             mapped_paths: AtomicUsize::new(0),

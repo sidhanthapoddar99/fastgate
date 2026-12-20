@@ -6,6 +6,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod budget;
+mod interrupted;
+mod parts;
+
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
 /// lane. Git ignores `web/dist/` and `web/.cache/`, a cache by its name, and tracks `web/vendor/a.js`
 /// under a name the built-in list skips for an untracked file.
@@ -62,6 +66,61 @@ fn audit(sample: &Sample, target: &str) -> (Value, i32) {
         .output()
         .unwrap();
     document(&out)
+}
+
+fn deep_tree(command: &str) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            "[boundary.b]\npaths = ['src/**']\n[target.t]\nboundary = 'b'\nrunner = 'command'\ncommand = ['sh', '-c', '{command}']\n"
+        ),
+    );
+    sample.write("src/input", "declared");
+    sample.write(".gitignore", "/deep/\n");
+    commit(sample.dir.path(), "target above an ignored tree");
+    std::fs::create_dir_all(sample.dir.path().join("deep").join("d/".repeat(96))).unwrap();
+    sample
+}
+
+#[test]
+fn a_no_op_under_deep_empty_parents_needs_few_watches() {
+    let sample = deep_tree("true");
+    let (doc, exit) = audit(&sample, "t");
+    let reads = &doc["reads"];
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(reads["run"]["status"], "passed", "{doc}");
+    assert_eq!(reads["complete"], true, "{doc}");
+    assert_eq!(
+        reads["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 0, "watched": 0
+        }),
+        "{doc}"
+    );
+    assert!(reads["folders"]["watched"].as_u64().unwrap() < 10, "{doc}");
+    assert_eq!(reads["lost_events"], false, "{doc}");
+    assert!(named(&doc).is_empty(), "{doc}");
+}
+
+#[test]
+fn an_undeclared_read_under_deep_empty_parents_is_seen() {
+    let parent = format!("deep/{}", "d/".repeat(96));
+    let sample = deep_tree(&format!("cat {parent}* > /dev/null"));
+    let leaf = format!("{parent}input");
+    sample.write(&leaf, "data");
+    let (doc, exit) = audit(&sample, "t");
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["reads"]["run"]["status"], "passed", "{doc}");
+    assert_eq!(doc["reads"]["complete"], true, "{doc}");
+    assert!(named(&doc).contains_key(&leaf), "{doc}");
+    assert_eq!(
+        doc["reads"]["roots"]["deep"],
+        serde_json::json!({
+            "listed": 97, "eligible": 1, "watched": 1
+        }),
+        "{doc}"
+    );
 }
 
 fn run(sample: &Sample, expected: &str) -> Value {
@@ -228,6 +287,14 @@ fn the_report_names_each_file_the_pass_leaves_out_with_its_line() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("commit these lines in .fastgate/boundaries/front.toml:\n\n# at the top of the file, above its first [table]\ninclude = [\"web/README.md\", \"web/dist/out\"]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("web/dist/out  ignored by Git, eligible for automatic tracking on Linux"),
+        "{text}"
+    );
+    assert!(
+        text.contains("4,096 folders") && text.contains("65,536 folders"),
         "{text}"
     );
     assert!(text.contains("another program"), "{text}");

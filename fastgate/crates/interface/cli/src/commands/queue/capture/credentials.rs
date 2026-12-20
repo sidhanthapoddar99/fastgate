@@ -106,6 +106,8 @@ fn header_values(secrets: &mut Vec<Vec<u8>>, key: &[u8], value: &[u8]) {
     }
 }
 
+/// The secrets of a command as `queue exec` hides them in its output: those in this process's
+/// environment, and those [`of_arguments`] finds in its words after the program's name.
 pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
     let mut secrets: Vec<_> = std::env::vars_os()
         .filter(|(key, value)| {
@@ -121,8 +123,17 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
             [raw, token]
         })
         .collect();
+    let words: Vec<&[u8]> = argv.iter().skip(1).map(|a| a.as_encoded_bytes()).collect();
+    secrets.extend(of_arguments(&words));
+    tidy(secrets)
+}
+
+/// The secrets a command's words hold: the value of a flag or a label whose name marks a secret,
+/// and a request header's credentials, as `fastgate_base::secret` names them. Longest first.
+pub(in crate::commands) fn of_arguments(words: &[&[u8]]) -> Vec<Vec<u8>> {
+    let mut secrets = Vec::new();
     let mut flag_before: Option<&[u8]> = None;
-    for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
+    for &arg in words {
         let direct_header = header(arg);
         let joined = assignment(arg);
         if let Some(flag) = flag_before.take()
@@ -146,6 +157,10 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
             header_values(&mut secrets, key, value);
         }
     }
+    tidy(secrets)
+}
+
+fn tidy(mut secrets: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     secrets.retain(|value| !value.is_empty());
     secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     secrets.dedup();

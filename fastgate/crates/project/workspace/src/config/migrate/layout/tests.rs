@@ -51,10 +51,10 @@ fn a_project_in_one_file_is_split_and_every_comment_stays() {
     let new = new.unwrap();
     assert_eq!(
         text(&new, "fastgate.toml"),
-        "# Ours.\n\n[test]\nbudget = '2m' # slow\n# the end\n"
+        "# Ours.\n\n[test]\nbudget = '2m' # slow\n\n[general]\nmin-version = \"0.3.3\"\n# the end\n"
     );
     assert_eq!(
-        text(&new, ".fastgate/.fastignore"),
+        text(&new, ".fastignore"),
         "# notes\n# no test reads them\n*.md\n/docs/\n"
     );
     assert_eq!(

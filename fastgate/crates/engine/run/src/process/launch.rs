@@ -11,6 +11,8 @@ pub(super) struct ChildArgs {
     pub(super) words: Vec<String>,
     pub(super) marker: std::path::PathBuf,
     pub(super) environment: Vec<(String, String)>,
+    /// The inherited variables the child must not see.
+    pub(super) removed: Vec<String>,
 }
 
 impl Launcher {
@@ -39,6 +41,33 @@ impl Launcher {
         env
     }
 
+    /// The settings of one launch on top of fastgate's own, with those of its database `copy`, and
+    /// the inherited names it must not see: the launcher's own, and the copy's, which lead to
+    /// another database. The copy's secrets are hidden from then on, as the run's own are, because
+    /// the launch may print them.
+    pub(super) fn bound_env<'c>(
+        &'c self,
+        extra: &[(String, String)],
+        copy: Option<&'c crate::database::Copy>,
+    ) -> (Vec<(String, String)>, Vec<&'c str>) {
+        let mut extra = extra.to_vec();
+        if let Some(copy) = copy {
+            // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule the
+            // broker judged the inherited variables by, and the copy's own settings come last.
+            extra.retain(|(name, value)| !fastgate_base::env::leads_to_database(name, value));
+            self.hide(&copy.set);
+            extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        let own: &[String] = copy.map_or(&[], |copy| &copy.removed);
+        let bound = |(name, value): &(String, String)| {
+            copy.is_some_and(|copy| copy.set.get(name) == Some(value))
+        };
+        let mut env = self.child_env(&extra);
+        env.retain(|set| !own.contains(&set.0) || bound(set));
+        let own = own.iter().map(String::as_str);
+        (env, self.removed_env.iter().copied().chain(own).collect())
+    }
+
     pub(super) fn queue_controls_tmpdir(&self) -> bool {
         self.work_check.is_some() && super::metered_tmpdir()
     }
@@ -50,6 +79,7 @@ impl Launcher {
         &self,
         argv: &[String],
         mut env: Vec<(String, String)>,
+        removed: &[&str],
     ) -> fastgate_diag::Result<ChildArgs> {
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
@@ -67,7 +97,7 @@ impl Launcher {
             argv: &argv,
             env,
             unexported: &self.unexported_env,
-            removed: &self.removed_env,
+            removed,
             isolated: self.isolated_environment,
             cwd: &self.root,
             marker,
@@ -87,6 +117,7 @@ impl Launcher {
             words: composed.words,
             marker,
             environment: composed.environment,
+            removed: removed.iter().map(|&name| name.to_owned()).collect(),
         })
     }
 
@@ -101,7 +132,7 @@ impl Launcher {
         let composed = Composed {
             words: args.words.clone(),
             environment: args.environment.clone(),
-            removed: self.removed_env.clone(),
+            removed: args.removed.clone(),
             isolated: self.isolated_environment,
         };
         let mut placed = |_pid: u32| {

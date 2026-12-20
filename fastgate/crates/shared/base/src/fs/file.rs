@@ -150,7 +150,31 @@ pub fn open_windows(path: &Path, read: bool, follow: bool) -> io::Result<File> {
     } else {
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
     };
-    options.custom_flags(flags).open(path)
+    let handle = options.custom_flags(flags).open(path)?;
+    if read && !follow {
+        filtered_reader(path, handle)
+    } else {
+        Ok(handle)
+    }
+}
+
+/// A no-follow handle bypasses normal reparse processing. Cloud and
+/// deduplicated data need the filesystem filter to supply their bytes.
+/// Hold the original handle until the ordinary reader proves its identity.
+#[cfg(windows)]
+fn filtered_reader(path: &Path, handle: File) -> io::Result<File> {
+    use super::windows_rules::Input;
+    let meta = handle.metadata()?;
+    if !meta.is_file() || Input::of(&meta) != Input::Filtered {
+        return Ok(handle);
+    }
+    let reader = File::open(path)?;
+    if !reader.metadata()?.is_file() || id_from_file(&reader)? != id_from_file(&handle)? {
+        return Err(io::Error::other(
+            "input changed while opening filtered data",
+        ));
+    }
+    Ok(reader)
 }
 
 /// Device/volume identity of an entry described by a no-follow metadata observation.

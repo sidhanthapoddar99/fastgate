@@ -30,7 +30,7 @@ git ls-files '*compose*.y*ml' '*Dockerfile*' '.devcontainer/*'
 | CI | every step that tests, lints or typechecks: its command, flags, features, variables and `services:` | the targets and units, with their `features`, `args`, `env` and `run-ignored` |
 | Task runners | `Makefile`, `justfile`, `Taskfile.yml`, the `scripts` of `package.json`, `scripts/`, `cargo xtask` | the project's own test entry: the variables it sets, the services it starts, the steps before the tests |
 | Services | Compose files, Dockerfiles, `.devcontainer`, `services:` in CI, Testcontainers in the dependencies | `database`, a `[step.<name>]`, `container-images` |
-| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust and for a pytest-xdist suite, containers for the rest |
+| Databases | `migrations/`, `db/migrate/`, `alembic/`, `prisma/`, `.sqlx/`, `DATABASE_URL` in test code, database tests that carry `#[ignore]` | `[database.<name>]` for Rust cases, a pytest-xdist suite and `command` targets, containers for the rest |
 | Data and fixtures | `fixtures/`, `testdata/`, snapshots, golden files; in tests, paths that leave their own folder: `../`, `CARGO_MANIFEST_DIR`, `include_str!`, `__file__`, `__dirname` | `paths`, `uses`, `reads`, `data-readers` and the reads table |
 | Generated files | `build.rs`, `.proto` and OpenAPI generators, `*.gen.*`, `generated/`: tracked, or written by a build or a test | which boundaries need them and whether they need an explicit `include` |
 | What tests read at run time | variables, the network, the home folder, the clock, the checkout's own path | `env`, `[cache] pass-env`, `path-independent`, `cache-inputs = "never"` |
@@ -41,7 +41,7 @@ Write down every test, lint and typecheck command that CI runs. Step 4 checks th
 ## 2. Run `fastgate init`
 
 1. Run `fastgate --version`. If it is missing, read `01_install.md` and ask the user before you install it.
-2. Run `fastgate init` in the repository's top folder. In a project that already has a `fastgate.toml`, run `fastgate init --print` instead and compare, because `init` replaces no file. A project that stops with FG2057 has the older layout: run `fastgate config migrate` first. `02_config.md` § `fastgate init` says what it writes and what it leaves to you.
+2. Run `fastgate init` in the repository's top folder. In a project that already has a `fastgate.toml`, run `fastgate init --print` instead and compare, because `init` replaces no file. FG2057 means the layout or ignore settings need migration. For 0.4.2, follow `01_install.md` § After an update to 0.4.2 before continuing. `02_config.md` § `fastgate init` says what it writes and what it leaves to you.
 3. Read every `# Not covered:` line in `fastgate.toml` and in its output. Each one is a decision: add a target, or leave the project out and say why in your reply.
 4. Look at each `command` target that `init` made from a JS `test` script. When the script runs one test tool after steps that build or generate, put those steps in a `[step.<name>]` and run the tool's own runner, because a `command` target judges the whole script as one case.
 5. When `init` gave a JS workspace root one target, decide whether one target per package serves better, in place of the root's. One per package lets a change run only the packages it reaches.
@@ -83,7 +83,7 @@ Unity targets are refused for now (FG2040). Leave a Unity project out and say so
 |---|---|---|
 | Rust tests that need PostgreSQL | `database` on a Rust target and a `[database.<name>]` table, which give each case a fresh copy (Linux with Docker). Mark those cases `#[ignore]` and set `run-ignored = "only"`, so that the plain target skips them | `02_config.md` § A fresh database for each case |
 | a pytest suite that runs under pytest-xdist and needs PostgreSQL | `database` and `worker-urls-env` on the `pytest` target, with `split = false`, and a `[database.<name>]` with one shard and no copy hooks. Each xdist worker gets its own server (Linux with Docker) | `02_config.md` § A PostgreSQL server for each pytest-xdist worker |
-| a database for any other language | a fresh copy per case is for Rust, and a server per worker for pytest-xdist. Otherwise let the tests start their containers, as Testcontainers does, or start them in a step, and name the images in `container-images` | `04_reuse.md` § Containers |
+| a database for any other language | a fresh copy per case is for Rust, a fresh copy per run or per file for a command target, and a server per worker for pytest-xdist. Otherwise let the tests start their containers, as Testcontainers does, or start them in a step, and name the images in `container-images` | `04_reuse.md` § Containers |
 | services that tests need, such as Redis or a queue | a `[step.<name>]` that starts them, `needs` on each target that uses them, and `container-images` with every image | `04_reuse.md` § Containers |
 | a path in the checkout that a test needs in a variable | `env = { NAME = "{root}/path" }` | `02_config.md` § Targets |
 | a variable that the `[env]` table of `.cargo/config.toml` sets for Rust tests | nothing. From 0.3.4 the built-in Rust runner gives it to the tests, as `cargo test` does. Do not copy it into `env`, because the copy wins and drifts from the Cargo config | `02_config.md` § The variables a test sees |
@@ -101,7 +101,7 @@ Let each test set up the data it reads, because a step's containers stay up betw
 | a target that needs a specific input, even one outside its boundary | `reads` on the target | `02_config.md` § Targets |
 | a target whose work another target does too | `covered-by` | `02_config.md` § Targets |
 | generated files that Git tracks | give them to the target of the code that uses them, and to the target of their source too when it checks them | `02_config.md` § Selection: from changed paths to targets |
-| files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `[cache] exclude` | `04_reuse.md` § A target runs every time? |
+| files that a build or a test writes into the checkout | write them outside it. Else, when no test reads one, git-ignore it and name it in `.fastignore` | `04_reuse.md` § A target runs every time? |
 | untracked files that a tool leaves and that are no change | `[selection] ignore-untracked` | `02_config.md` § Other sections |
 | a Go or Rust program that reads files outside its package | target `reads` for paths that must select the target. Use `.fastgate/reads.toml` for additional program inputs | `04_reuse.md` § The reads table |
 
@@ -129,13 +129,14 @@ Let each test set up the data it reads, because a step's containers stay up betw
 | When | Write | Read |
 |---|---|---|
 | the project uses Ruff, oxlint, oxfmt, Clippy, rustfmt, mypy, ty or tsc | one unit per tool and scope, with `version`, `follows`, and `root` and `executable` where the tool lives | `02_config.md` § Lint, format and typecheck units |
+| TypeScript on fastgate 0.4.2 or later | Check the selected compiler with `fastgate why <unit>`. A `tsc` unit can use Bun 1.5 or newer. To require tsc, set `checker = "tsc"` under `[typescript.typecheck]` | `02_config.md` § TypeScript: bun check or tsc |
 | tsc over a `tsconfig.json` with `references` | a unit whose `project-file` names a config without them, because one with them is refused | `02_config.md` § Lint, format and typecheck units |
-| any other linter or formatter: ESLint, Prettier, `ruff format`, `go vet`, golangci-lint, clang-tidy, `dotnet format` | no unit runs it. Run it from the project's own gate script under `fastgate queue exec` | `09_wiring.md` |
-| no tool in the first row lints or formats the project, or none checks its types | `without = ["lint"]` or `["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit | `02_config.md` § Lint, format and typecheck units |
+| any other linter, formatter or check: ESLint, Prettier, `ruff format --check`, `go vet`, golangci-lint, clang-tidy, `dotnet format --verify-no-changes`, a licence or generated-file check | a command unit: a `runner = "command"` target with `rung = "lint"`, `"format"`, `"typecheck"` or `"check"`. `fastgate gate` runs it and reuses its pass. Set `[general] min-version = "0.4.2"`, because older versions stop the gate on it and 0.4.3 reads configs from 0.4.2 on. It does not replace a native unit for a source file FG9016 covers (`03_commands.md` § `fastgate gate`) | `02_config.md` § Lint, format and typecheck units; `12_worked-examples.md` § Command units on the gate's rungs |
+| a rung that no unit checks on purpose, such as typecheck in a Go project | `without = ["typecheck"]` under `[gate]`, because `fastgate gate` cannot pass while a rung has no unit (FG9014). A rung that holds any unit, a command unit included, cannot be listed there (FG2013) | `02_config.md` § Lint, format and typecheck units |
 
 ## 4. Verify
 
-1. Check the config, its project fragments and the lockfiles against Git's tracked files. `fastgate check` uses the index to find missing paths.
+1. Check the config, its project fragments and the lockfiles against Git's tracked files. `fastgate check` uses the index to find missing paths. Confirm Git tracks every shared config and `.fastignore` file (`02_config.md` § The project's `.fastgate/` folder).
 2. Run `fastgate check`. Fix errors before relying on selection. Inspect each warning. A tracked README may be intentional, while a tracked source file outside every boundary may reveal a missing path.
 3. Run `fastgate plan` to see the default targets. Use `fastgate plan --explain <path>` for a source file from each project, a shared input, an ignored doc and a forced include. Compare the result with the map from the survey.
 4. Compare each CI command with the target or unit that runs it. Match its features, flags and variables. Report any command that stays in CI.

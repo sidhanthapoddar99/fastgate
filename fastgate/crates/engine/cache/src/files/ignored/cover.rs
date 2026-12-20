@@ -9,12 +9,14 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Cover {
     /// The folders whose entries were listed, relative to the checkout's top, one entry each.
-    listed: Vec<String>,
+    pub(super) listed: Vec<String>,
 }
 
 impl Cover {
     /// Notes that the folder at `folder` was listed.
     pub(super) fn listed(&mut self, folder: &str) {
+        #[cfg(test)]
+        crate::files::tests::listed_ignored(folder);
         self.listed.push(folder.to_owned());
     }
 

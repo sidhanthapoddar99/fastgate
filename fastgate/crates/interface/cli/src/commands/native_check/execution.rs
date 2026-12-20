@@ -24,7 +24,8 @@ pub(super) fn execute(
     }
 
     let report = if no_work {
-        outcome(ctx.json, reference, &loaded, &pick, &[], &[])
+        outcome(ctx.json, reference, &loaded, &pick, &[], &[], &[])
+            .outcome
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
         worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &binding)?
@@ -32,13 +33,19 @@ pub(super) fn execute(
     if report.exit_code(ctx.json) == Exit::Interrupted.code() {
         return Ok((report, Default::default()));
     }
-    observed.confirm(m, reference, &loaded, &pick, !no_work)?;
+    // A drift voids a pass. A report that holds none keeps its own cause, which the drift may
+    // only follow from, such as an input the check itself saw change.
+    if let Err(drift) = observed.confirm(m, reference, &loaded, &pick, !no_work)
+        && report.exit_code(ctx.json) == 0
+    {
+        return Err(drift);
+    }
     let measured = observed.history.get_mut().take();
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }
-    verify_receipt(&mut receipt.live, &loaded, &pick)?;
+    verify_receipt(&mut receipt.live, &loaded)?;
     if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }

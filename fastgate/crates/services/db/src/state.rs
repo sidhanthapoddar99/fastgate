@@ -36,7 +36,13 @@ fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
         .map(|one| one.as_ref().map(hook).transpose())
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     let key = template::key(db, &server::identity(&db.server, image, 0))?;
-    let all = (key, &db.env, hooks, "connection-share-v2");
+    // A case's connection limit decides whether it can pass, so a pass is kept under its own.
+    let all = (
+        key,
+        &db.env,
+        hooks,
+        ("connections-per-case", db.connections_per_case),
+    );
     let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
@@ -66,6 +72,7 @@ mod tests {
             inputs: vec!["db/*.sql".into()],
             build: words("build.sh"),
             build_env: Default::default(),
+            build_program: None,
             env: Default::default(),
             before_rename: None,
             after_copy: Some(Hook {
@@ -74,6 +81,7 @@ mod tests {
                 cases: Vec::new(),
             }),
             before_drop: None,
+            connections_per_case: 16,
             idle_stop: std::time::Duration::ZERO,
         }
     }
@@ -115,6 +123,50 @@ mod tests {
         changed("a removed build script", true);
     }
 
+    /// A migration tool found on the search path, upgraded in place with every word and input the
+    /// same, builds a new template, so no case gets one the old tool built.
+    #[test]
+    fn a_build_tool_changed_in_place_changes_the_template() {
+        let root = tempfile::tempdir().expect("a project");
+        let tools = tempfile::tempdir().expect("a tool folder");
+        std::fs::create_dir(root.path().join("db")).expect("a folder");
+        for name in ["db/1.sql", "build.sh", "hook.sh"] {
+            std::fs::write(root.path().join(name), "one").expect("a file");
+        }
+        let tool = tools.path().join("migrate");
+        std::fs::write(&tool, "version one").expect("a tool");
+        let mut db = migrated(root.path());
+        db.build = vec!["migrate".into(), "up".into()];
+        db.build_program = Some(tool.clone());
+        let identity = server::identity(&db.server, "sha256:1", 0);
+        let template = || template::key(&db, &identity).expect("a template key");
+        let state = || digest(&db, "sha256:1").expect("a state");
+        let (built, before) = (template(), state());
+        std::fs::write(&tool, "version two, upgraded").expect("an upgraded tool");
+        assert_ne!(template(), built, "the template");
+        assert_ne!(state(), before, "the state a pass is keyed by");
+    }
+
+    /// What a lookup knows of the build's variables: a placeholder of the checkout is expanded as
+    /// the build expands it, and one of the build's own server is unknown.
+    #[test]
+    fn a_lookup_knows_the_build_variables_that_need_no_server() {
+        let root = tempfile::tempdir().expect("a project");
+        let mut db = migrated(root.path());
+        db.build_env = [
+            ("PATH", "{root}/bin"),
+            ("TARGET", "{url}"),
+            ("MODE", "plain"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+        let known = template::known_build_env(&db);
+        let bin = format!("{}/bin", root.path().display());
+        assert_eq!(known["PATH"], Some(bin));
+        assert_eq!(known["TARGET"], None);
+        assert_eq!(known["MODE"].as_deref(), Some("plain"));
+    }
+
     #[test]
     fn each_thing_that_a_case_gets_is_in_the_state() {
         let root = tempfile::tempdir().expect("a project");
@@ -142,6 +194,7 @@ mod tests {
             inputs: vec!["m.sql".into()],
             build: words("build.sh"),
             build_env: [("URL".to_owned(), "{url}".to_owned())].into(),
+            build_program: None,
             env: [("APP_URL".to_owned(), "{url}".to_owned())].into(),
             before_rename: None,
             after_copy: Some(Hook {
@@ -150,6 +203,7 @@ mod tests {
                 cases: Vec::new(),
             }),
             before_drop: None,
+            connections_per_case: 16,
             idle_stop: std::time::Duration::ZERO,
         };
         let of = |db: &Database, image: &str| digest(db, image).expect("a state");
@@ -157,7 +211,7 @@ mod tests {
         assert_eq!(of(&db, "sha256:1"), first, "nothing changed");
         assert_ne!(of(&db, "sha256:2"), first, "another image");
         type Change = fn(&mut Database);
-        let changes: [(&str, Change); 10] = [
+        let changes: [(&str, Change); 11] = [
             ("a setting", |db| db.server.settings.push("fsync=on".into())),
             ("the schemas", |db| db.schemas.push("t".into())),
             ("the build", |db| db.build.push("more".into())),
@@ -178,6 +232,7 @@ mod tests {
             }),
             ("schema setup", |db| db.before_rename = db.after_copy.take()),
             ("which hook", |db| db.before_drop = db.after_copy.take()),
+            ("connections per case", |db| db.connections_per_case += 1),
         ];
         for (what, change) in changes {
             let mut other = db.clone();

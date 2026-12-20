@@ -1,6 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate check --json",
+  "$defs": {
+    "folders": {
+      "type": "object",
+      "properties": {
+        "listed": { "type": "integer", "minimum": 0, "description": "Folders listed outside outputs and marked caches." },
+        "eligible": { "type": "integer", "minimum": 0, "description": "Listed folders with a regular file directly inside, including those over the cap." },
+        "watched": { "type": "integer", "minimum": 0, "description": "Folder watches installed." }
+      },
+      "required": ["listed", "eligible", "watched"],
+      "additionalProperties": false
+    }
+  },
   "description": "The config's diagnostics, and a summary when it loaded. With --reads, also what one run of the target opened that its pass does not count.",
   "allOf": [
     {
@@ -56,8 +68,19 @@
             }
           ]
         },
+        "versions": {
+          "description": "Which configs this fastgate reads: the release the config was written for, its [general] min-version or null when it sets none; this fastgate's version, or null when a development build cannot tell; and the oldest min-version it reads unchanged. A config written for an older release stops the load with FG2060.",
+          "type": "object",
+          "properties": {
+            "written_for": { "type": ["string", "null"] },
+            "running": { "type": ["string", "null"] },
+            "reads_from": { "type": "string" }
+          },
+          "required": ["written_for", "running", "reads_from"],
+          "additionalProperties": false
+        },
         "reads": {
-          "description": "With --reads: one fresh run of the target under a watch of the whole checkout. A file another program opened meanwhile shows up too.",
+          "description": "One fresh run watches regular files present when the target starts. New names created during the run are excluded. A file another program opened meanwhile shows up too.",
           "type": "object",
           "properties": {
             "target": {
@@ -88,7 +111,24 @@
             },
             "complete": {
               "type": "boolean",
-              "description": "Whether every folder was watched. A list from a partial watch may miss files."
+              "description": "Whether every part covered the eligible folders for files present at launch, lost no events and could compare reads with its input key."
+            },
+            "folders": {
+              "$ref": "#/$defs/folders",
+              "description": "Totals across the target's watches. Each part counts its own walk. Counts are lower bounds when discovery stops early."
+            },
+            "roots": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/folders" },
+              "description": "Counts by top-level folder. A dot means the checkout itself. ./protected groups withheld names and ./other groups smaller trees."
+            },
+            "discovery_truncated": {
+              "type": "boolean",
+              "description": "If true, the discovery limit was reached and listed and eligible counts are lower bounds. The watched count still gives the number of watches installed."
+            },
+            "lost_events": {
+              "type": "boolean",
+              "description": "An event queue overflowed or its reader failed."
             },
             "protected": { "type": "integer", "minimum": 0 },
             "gaps": {
@@ -96,7 +136,12 @@
               "items": {
                 "type": "string"
               },
-              "description": "What could not be watched."
+              "description": "What could not be watched or classified."
+            },
+            "unclassified": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Opened paths for which the audit could not verify an input key. These files may already count."
             },
             "files": {
               "type": "array",
@@ -123,7 +168,7 @@
                   },
                   "counted_on_linux": {
                     "type": "boolean",
-                    "description": "Whether an ordinary run on Linux already counts the file once a test opens it."
+                    "description": "Whether the file is eligible for automatic tracking on Linux. The run must observe the read. An ordinary run can watch up to 4,096 folders and an audit up to 65,536."
                   },
                   "place": {
                     "oneOf": [
@@ -214,6 +259,10 @@
             "target",
             "run",
             "complete",
+            "folders",
+            "roots",
+            "discovery_truncated",
+            "lost_events",
             "gaps",
             "files",
             "lines"
@@ -233,7 +282,8 @@
       },
       "then": {
         "required": [
-          "summary"
+          "summary",
+          "versions"
         ]
       }
     }

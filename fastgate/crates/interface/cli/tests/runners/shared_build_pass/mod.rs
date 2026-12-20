@@ -341,16 +341,21 @@ fn target_after_step_stores_no_pass_and_next_run_fails() {
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
-    // The shared step ends before both consumers start. An edit still invalidates the shared build.
-    for name in ["leaf", "leaf2"] {
-        let why = target(&doc, name)["cache"]["why"].as_str().unwrap();
-        assert!(!why.contains("was stored"), "{doc}");
-    }
+    // The shared step ends before both consumers start. `leaf` edits `mathlib` in its own test, so
+    // it never stores a pass. `leaf2` runs beside it and may build, test and store its pass before
+    // the edit, keyed on the `mathlib` it built; that pass matches no later checkout.
+    let why = target(&doc, "leaf")["cache"]["why"].as_str().unwrap();
+    assert!(!why.contains("was stored"), "{doc}");
     let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(
         second_exit, 1,
         "follow-up run of leaf2 must rebuild and fail: {second_doc}"
     );
+    for name in ["leaf", "leaf2"] {
+        let row = target(&second_doc, name);
+        assert_eq!(row["status"], "failed", "{second_doc}");
+        assert!(row["reused"].is_null(), "{second_doc}");
+    }
 }
 
 #[test]

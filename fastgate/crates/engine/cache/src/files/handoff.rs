@@ -17,9 +17,25 @@ const MAGIC: &[u8] = b"fastgate files handoff 1";
 const WIDE_MAGIC: &[u8] = b"fastgate files wide 1";
 
 impl Files {
-    /// Encodes this checkout look into compact binary bytes for coordinator-to-worker handoff.
-    pub fn export_handoff(&self) -> Vec<u8> {
-        let mut out = Out(Vec::with_capacity(self.table.paths.len() * 96));
+    /// Encodes this checkout look into compact binary bytes for coordinator-to-worker handoff,
+    /// returning `None` as soon as the output would exceed `max_bytes`.
+    pub fn export_handoff_bounded(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        self.export_handoff_with_budget(max_bytes, |_| {})
+    }
+
+    fn export_handoff_with_budget(
+        &self,
+        max_bytes: usize,
+        mut on_row: impl FnMut(&str),
+    ) -> Option<Vec<u8>> {
+        let cap = self
+            .table
+            .paths
+            .len()
+            .saturating_mul(96)
+            .min(max_bytes)
+            .min(1 << 20);
+        let mut out = Out(Vec::with_capacity(cap));
         out.bytes(MAGIC);
         out.bytes(self.root.as_os_str().as_encoded_bytes());
         out.0.extend(self.index);
@@ -36,6 +52,9 @@ impl Files {
                 write_opt_stamp(&mut out, slot);
             }
         }
+        if out.0.len() > max_bytes {
+            return None;
+        }
         write_string_iter(
             &mut out,
             self.nested.len(),
@@ -50,19 +69,32 @@ impl Files {
                 tree.untracked.len(),
                 tree.untracked.iter().map(String::as_str),
             );
+            if out.0.len() > max_bytes {
+                return None;
+            }
         }
         out.number(self.table.paths.len() as u64);
+        if out.0.len() > max_bytes {
+            return None;
+        }
         for (path, seen) in self.table.rows() {
+            on_row(path);
             out.bytes(path.as_bytes());
             out.seen_exact(seen.as_ref());
+            if out.0.len() > max_bytes {
+                return None;
+            }
         }
         out.number(self.table.refused.len() as u64);
         for (path, why) in self.table.refused.iter() {
             out.bytes(path.as_bytes());
             out.bytes(why.as_bytes());
+            if out.0.len() > max_bytes {
+                return None;
+            }
         }
         out.0.push(u8::from(self.table.has_omitted));
-        out.0
+        (out.0.len() <= max_bytes).then_some(out.0)
     }
 
     /// Reconstructs a checkout look encoded by [`Self::export_handoff`], returning `None` if the
@@ -93,6 +125,7 @@ impl Files {
             trees,
             nested,
             table,
+            links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
             kept: None,
@@ -102,13 +135,30 @@ impl Files {
     }
 
     /// Encodes only the rows widened under `key` (a target name for whole-reach or `""` for a full
-    /// checkout look) beyond this base look, when one was widened.
-    pub fn export_widened(&self, key: &str) -> Option<Vec<u8>> {
+    /// checkout look) beyond this base look, stopping as soon as output would exceed `max_bytes`.
+    pub fn export_widened_bounded(&self, key: &str, max_bytes: usize) -> Option<Vec<u8>> {
+        self.export_widened_with_budget(key, max_bytes, |_| {})
+    }
+
+    fn export_widened_with_budget(
+        &self,
+        key: &str,
+        max_bytes: usize,
+        mut on_row: impl FnMut(usize),
+    ) -> Option<Vec<u8>> {
         let wide = self.widened(key)?;
         if wide.table.paths.len() != self.table.paths.len() {
             return None;
         }
-        let mut diff = Vec::new();
+        let mut out = Out(Vec::with_capacity(256.min(max_bytes)));
+        out.bytes(WIDE_MAGIC);
+        out.0.push(u8::from(wide.table.has_omitted));
+        let count_pos = out.0.len();
+        out.number(0);
+        if out.0.len() > max_bytes {
+            return None;
+        }
+        let mut count = 0u64;
         for (idx, (base, now)) in self
             .table
             .seen
@@ -119,17 +169,16 @@ impl Files {
             if base.is_none()
                 && let Some(seen) = now
             {
-                diff.push((idx as u64, seen));
+                on_row(idx);
+                out.number(idx as u64);
+                out.seen_exact(Some(seen));
+                if out.0.len() > max_bytes {
+                    return None;
+                }
+                count += 1;
             }
         }
-        let mut out = Out(Vec::with_capacity(diff.len() * 80 + 32));
-        out.bytes(WIDE_MAGIC);
-        out.0.push(u8::from(wide.table.has_omitted));
-        out.number(diff.len() as u64);
-        for (idx, seen) in diff {
-            out.number(idx);
-            out.seen_exact(Some(seen));
-        }
+        out.0[count_pos..count_pos + 8].copy_from_slice(&count.to_le_bytes());
         Some(out.0)
     }
 
@@ -182,6 +231,7 @@ impl Files {
                 refused: Arc::clone(&self.table.refused),
                 has_omitted,
             },
+            links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
             kept: None,
@@ -327,5 +377,96 @@ fn read_opt_stamp(input: &mut In<'_>) -> Option<Option<Stamp>> {
         0 => Some(None),
         1 => Some(Some(input.stamp()?)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::load::{Find, LoadOptions, load};
+    use fastgate_workspace::git::Repo;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn u3_binary_encoders_stop_at_first_excess_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        for i in 0..30 {
+            std::fs::write(root.join(format!("a/f{i:02}.txt")), format!("a-{i}\n")).unwrap();
+            std::fs::write(root.join(format!("b/g{i:02}.txt")), format!("b-{i}\n")).unwrap();
+        }
+        fastgate_workspace::config::migrate::write_test_project(
+            root.join("fastgate.toml"),
+            "[boundary.ba]\npaths = ['a/**']\n\
+             [boundary.bb]\npaths = ['b/**']\n\
+             [target.ta]\nboundary = 'ba'\nrunner = 'command'\ncommand = ['true']\n\
+             [target.tb]\nboundary = 'bb'\nrunner = 'command'\ncommand = ['true']\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&root)
+                    .args(args)
+                    .env("GIT_AUTHOR_NAME", "test")
+                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                    .env("GIT_COMMITTER_NAME", "test")
+                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let loaded = load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml"),
+        )))
+        .unwrap();
+        let repo = Repo::open(&loaded.root).unwrap();
+        let place = Arc::new(Place {
+            repo,
+            folder: dir.path().join("idx"),
+            exclude: Default::default(),
+            hints: Default::default(),
+            compiled: &loaded.compiled,
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let listing =
+            crate::declared::Listing::look_scoped(place, deadline, &loaded.project, ["ta"])
+                .unwrap();
+        let base = listing.files();
+        let total_rows = base.table.paths.len();
+        assert!(total_rows >= 60);
+
+        let full = base.export_handoff_bounded(1 << 20).expect("full fits");
+        let mut visited_base = 0usize;
+        assert!(
+            base.export_handoff_with_budget(full.len() / 3, |_| visited_base += 1)
+                .is_none()
+        );
+        assert!(
+            visited_base < total_rows,
+            "base binary encoder must stop before traversing all {total_rows} rows (visited={visited_base})"
+        );
+
+        let _ = listing.checkout(deadline).unwrap().expect("widened");
+        let full_wide = base
+            .export_widened_bounded("", 1 << 20)
+            .expect("full widened fits");
+        let mut visited_wide = 0usize;
+        assert!(
+            base.export_widened_with_budget("", full_wide.len() / 3, |_| visited_wide += 1)
+                .is_none()
+        );
+        assert!(
+            visited_wide < 30,
+            "widened binary encoder must stop before traversing all widened rows (visited={visited_wide})"
+        );
     }
 }

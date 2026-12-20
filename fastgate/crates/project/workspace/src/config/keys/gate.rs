@@ -16,6 +16,42 @@ pub struct GateSection {
     /// as green. A listed rung must have no unit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without: Vec<Sourced<GateRung>>,
+    /// The paths each rung leaves unchecked on purpose: a changed source a glob here matches needs
+    /// no unit's pass on that rung. The units still run, a finding in such a file still fails
+    /// the rung, and selection does not change.
+    #[serde(
+        default,
+        rename = "without-paths",
+        skip_serializing_if = "WithoutPathsSection::is_empty"
+    )]
+    pub without_paths: WithoutPathsSection,
+}
+
+/// `[gate.without-paths]`: globs relative to the project root, per rung.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct WithoutPathsSection {
+    /// Changed sources the lint rung need not prove, such as `scripts/**`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lint: Vec<Sourced<String>>,
+    /// Changed sources the typecheck rung need not prove, such as `tests/fixtures/**`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub typecheck: Vec<Sourced<String>>,
+}
+
+impl WithoutPathsSection {
+    pub fn is_empty(&self) -> bool {
+        self.lint.is_empty() && self.typecheck.is_empty()
+    }
+
+    /// The globs for one rung.
+    pub fn of(&self, rung: GateRung) -> &[Sourced<String>] {
+        match rung {
+            GateRung::Lint => &self.lint,
+            GateRung::Typecheck => &self.typecheck,
+        }
+    }
 }
 
 /// A gate rung that a project's config can leave empty.
@@ -30,6 +66,9 @@ pub enum GateRung {
 }
 
 impl GateRung {
+    /// Both rungs, in gate order.
+    pub const ALL: [Self; 2] = [Self::Lint, Self::Typecheck];
+
     /// The rung's name in the gate's report.
     pub fn name(self) -> &'static str {
         match self {

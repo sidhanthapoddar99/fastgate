@@ -18,7 +18,7 @@ runtime-watch = true
 docs = "exclude"
 
 [general]
-min-version = "0.3.2"
+min-version = "0.4.2"
 id = "sample"
 include = []
 show-insights = true
@@ -41,6 +41,9 @@ threads = 4
 # The sample has a typecheck unit and no lint unit, so its gate leaves lint out on purpose.
 [gate]
 without = ["lint"]
+
+[gate.without-paths]
+typecheck = ["scripts/**"]
 
 [merge]
 into = "main"
@@ -101,6 +104,7 @@ threads = 4
 
 [typescript.typecheck]
 threads = 4
+checker = "tsc"
 
 [typescript.test]
 threads = 4
@@ -189,6 +193,7 @@ inputs = ["apps/database/postgres/migrations/*.sql", "scripts/test/migrate.ts"]
 build-template = ["bun", "scripts/test/migrate.ts"]
 build-env = { TEST_DATABASE_URL = "{url}" }
 shards = 1
+connections-per-case = 24
 env = { DOCUMENT_TEST_DATABASE_URL = "{url}" }
 before-rename = { command = ["scripts/test/db-hook.sh", "before-rename"], cases = ["canvas_http_ws::*"], expand = "schema" }
 after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["canvas_http_ws::*"], expand = "copy" }
@@ -201,9 +206,7 @@ max-pass-bytes = 1073741824
 [cache]
 reuse = "whole"
 git-ignore = true
-include-ignored = ["fixtures/local"]
 default-excludes = true
-exclude = [".scratch"]
 strip-session-env = ["MY_TERMINAL_INSTANCE"]
 env-mode = "inherit"
 pass-env = ["MY_PASSTHROUGH_VAR"]

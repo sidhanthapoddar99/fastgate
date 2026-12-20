@@ -3,8 +3,10 @@
 
 use super::{Walk, is_link, known};
 use crate::files::Stop;
+use crate::files::ignored::observed::resolved;
 use crate::files::stamp::{Stamp, refused, sealed};
 use fastgate_base::fs::{file, link};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Walk<'_> {
@@ -12,6 +14,23 @@ impl Walk<'_> {
         if !self.globs.scoped() || self.output(path) {
             return Ok(());
         }
+        self.leave_out(path)
+    }
+
+    /// Leaves out a listed entry whose output proof, worked out for its own type, found none. Asked
+    /// as a folder, as [`Self::omit`] asks, a file can differ in one way only: a `.fastignore` rule
+    /// for folders that the config does not lift.
+    pub(super) fn omit_listed(&mut self, path: &str, folder: bool) -> Result<(), Stop> {
+        let excluded =
+            || self.look.exclude.skips(path.as_ref(), true) && !self.globs.lifts(path, true);
+        if !self.globs.scoped() || !folder && excluded() {
+            return Ok(());
+        }
+        self.leave_out(path)
+    }
+
+    /// Leaves out the entry at `path`, asking the disk now whether it is a link.
+    pub(super) fn leave_out(&mut self, path: &str) -> Result<(), Stop> {
         let full = self.look.root.join(path);
         if !is_link(&full) {
             self.uncovered.push(path.into());
@@ -20,16 +39,16 @@ impl Walk<'_> {
                 .metadata()
                 .map_err(|_| refused(path, "has an unresolved link destination"))?;
             if meta.is_dir() {
-                self.folder_links.push(path.to_owned());
+                self.folder_links.insert(path.to_owned());
                 self.unwatched.push(path.into());
             } else if meta.is_file() {
-                let chain = self.chain(path, &full).ok_or_else(|| {
+                let (chain, _) = self.chain(path, &full, false).ok_or_else(|| {
                     refused(
                         path,
                         "is a link across a test boundary or its chain could not be verified",
                     )
                 })?;
-                self.file_links.insert(path.to_owned(), chain);
+                self.chains.insert(path.to_owned(), chain);
             } else {
                 return Err(refused(path, "is a link across a test boundary"));
             }
@@ -37,24 +56,43 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Read descendants under the declared spelling, even when the real
+    /// folder is excluded. Only follow a chain we can verify in this checkout.
+    pub(super) fn trace_folder(&mut self, path: &str) -> Result<(), Stop> {
+        let full = self.look.root.join(path);
+        let (chain, real) = self
+            .chain(path, &full, true)
+            .ok_or_else(|| refused(path, "has a folder link that could not be verified"))?;
+        self.resolved.insert(path.to_owned(), Some(real));
+        self.chains.insert(path.to_owned(), chain);
+        Ok(())
+    }
+
     /// Check every hop, including directory links in the middle of the
     /// destination. Only the outer alias and final file are stamped by the
     /// ordinary file reader.
-    fn chain(&self, path: &str, full: &Path) -> Option<Chain> {
+    pub(super) fn chain(
+        &mut self,
+        path: &str,
+        full: &Path,
+        declared: bool,
+    ) -> Option<(Chain, PathBuf)> {
         let root = &self.look.root;
         let mut chain = Chain::default();
-        let tree = self
+        let folder = self
             .folders
             .last()
             .filter(|folder| Path::new(path).starts_with(&folder.path));
         let local = |target: &Path| {
-            tree.is_some_and(|folder| target.starts_with(&folder.path))
+            declared
+                || folder.is_some_and(|folder| target.starts_with(&folder.path))
                 || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
         };
+        let mut route = read_route(root, &mut self.read_routes);
         let real = link::trace_within(
             root,
             full,
-            |_, _| true,
+            |at, link| !declared || route(at, link),
             |at, meta, text| {
                 if at == full {
                     return true;
@@ -72,7 +110,7 @@ impl Walk<'_> {
                 true
             },
         )?;
-        local(real.strip_prefix(root).ok()?).then_some(chain)
+        local(real.strip_prefix(root).ok()?).then_some((chain, real))
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {
@@ -82,8 +120,7 @@ impl Walk<'_> {
 
     /// The real path that the link at `link`, relative to the checkout's top, leads to, asked once.
     fn resolve(&mut self, link: &str) -> Option<PathBuf> {
-        let root = &self.look.root;
-        let ask = || fastgate_base::path::canonical(root.join(link)).ok();
+        let ask = || resolved(self.look, link).ok().flatten();
         self.resolved
             .entry(link.to_owned())
             .or_insert_with(ask)
@@ -105,6 +142,31 @@ impl Walk<'_> {
             }
         }
         linked
+    }
+}
+
+// The written path covers everything up to the first link. A hop
+// can jump over an excluded tree or lead to another link inside it.
+// Collect those parents during resolution, before any cached result
+// can hide them from a literal, folder or glob read.
+fn read_route<'a>(
+    root: &'a Path,
+    routes: &'a mut BTreeSet<PathBuf>,
+) -> impl FnMut(&Path, bool) -> bool + 'a {
+    let mut linked = false;
+    move |at, link| {
+        let Ok(own) = at.strip_prefix(root) else {
+            return false;
+        };
+        linked |= link;
+        if linked
+            && let Some(dir) = own.parent()
+            && (!dir.as_os_str().is_empty() || link)
+            && !routes.contains(dir)
+        {
+            routes.insert(dir.to_owned());
+        }
+        !fastgate_base::forbidden(own) && !own.starts_with(".git")
     }
 }
 

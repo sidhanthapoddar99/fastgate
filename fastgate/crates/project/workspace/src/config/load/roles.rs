@@ -16,6 +16,9 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "reserve",
     "retention.max-trace-bytes",
     "retention.clean-old-builds",
+    "retention.old-builds-after-days",
+    "retention.old-builds-keep",
+    "retention.listed-runs",
     "db",
 ];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["general.min-version", "general.id", "general.include"];
@@ -62,6 +65,12 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     if matches!(kind, LayerKind::Extra | LayerKind::Local) {
         refuse("ignore", FASTIGNORE);
+        // A waiver lets a change pass unchecked, so it comes only from the files the project
+        // commits, never from one person's file that a merge does not see.
+        refuse(
+            "gate.without-paths",
+            &format!("{PROJECT_FILE} or a file it includes"),
+        );
     }
     if *kind != LayerKind::Include {
         for key in PROJECT_ONLY_RUST_KEYS {

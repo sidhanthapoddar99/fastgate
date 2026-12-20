@@ -1,7 +1,7 @@
-//! Arming: one listing and one watch per folder, no `stat` per file.
+//! Arming: one listing per folder, no `stat` per file.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
@@ -17,6 +17,10 @@ use super::{
     Gap, Marker, Watched,
     table::{Folder, Seen, Table},
 };
+
+#[cfg(test)]
+mod tests;
+pub(super) mod wide;
 
 /// Opens and read signs only: a write tells nothing a later `stat` does not. `ONLYDIR` and
 /// `DONT_FOLLOW` make a folder that turned into a link since its listing a failed watch, never
@@ -52,22 +56,55 @@ pub(super) fn walk(
             });
             return;
         }
-        let Some((files, folders)) = list(&path, gaps) else {
+        let Some((folder, folders)) = visit(path, watched, gaps, None) else {
             continue;
         };
-        if marked(&path, &files, watched.cache) {
-            continue;
+        queue.extend(folders.into_iter().filter(|sub| queued.insert(sub.clone())));
+        register(&inotify, folder, table, gaps);
+    }
+}
+
+fn visit(
+    path: PathBuf,
+    watched: &Watched<'_>,
+    gaps: &mut Vec<Gap>,
+    discovery: Option<&mut wide::Discovery>,
+) -> Option<(Folder, Vec<PathBuf>)> {
+    let ordinary = discovery.is_none();
+    let (files, mut children) = list(&path, gaps, discovery)?;
+    if ordinary && marked(&path, &files, watched.cache) {
+        return None;
+    }
+    children.retain(|sub| !(watched.prune)(sub));
+    Some((Folder { path, files }, children))
+}
+
+fn register(inotify: impl AsFd, folder: Folder, table: &mut Table, gaps: &mut Vec<Gap>) -> bool {
+    let events = if table.wide {
+        EVENTS | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
+    } else {
+        EVENTS
+    };
+    match inotify::add_watch(inotify.as_fd(), &folder.path, events) {
+        Ok(wd) => {
+            let Entry::Vacant(entry) = table.folders.entry(wd) else {
+                if table.wide {
+                    gaps.push(Gap::Folder {
+                        folder: folder.path,
+                        why: "another path shares this watch, so reads are ambiguous".into(),
+                    });
+                }
+                return false;
+            };
+            entry.insert(folder);
+            true
         }
-        let entered = folders.into_iter().filter(|sub| !(watched.prune)(sub));
-        queue.extend(entered.filter(|sub| queued.insert(sub.clone())));
-        match inotify::add_watch(inotify.as_fd(), &path, EVENTS) {
-            Ok(wd) => {
-                table.folders.entry(wd).or_insert(Folder { path, files });
-            }
-            Err(error) => gaps.push(Gap::Folder {
-                folder: path,
+        Err(error) => {
+            gaps.push(Gap::Folder {
+                folder: folder.path,
                 why: watch_error(error),
-            }),
+            });
+            false
         }
     }
 }
@@ -129,15 +166,19 @@ fn marked(folder: &Path, files: &HashMap<OsString, Seen>, cache: Option<Marker<'
     cache.is_some_and(|cache| files.contains_key(OsStr::new(cache.name)) && (cache.marks)(folder))
 }
 
-/// The regular files of one folder by name, and its real subfolders. A folder that is gone or is
-/// not a folder holds nothing to watch, so it is skipped without a gap.
-fn list(path: &Path, gaps: &mut Vec<Gap>) -> Option<(HashMap<OsString, Seen>, Vec<PathBuf>)> {
+/// A wide audit needs evidence for every directory it discovered, even one that disappeared.
+fn list(
+    path: &Path,
+    gaps: &mut Vec<Gap>,
+    mut discovery: Option<&mut wide::Discovery>,
+) -> Option<(HashMap<OsString, Seen>, Vec<PathBuf>)> {
+    let wide = discovery.is_some();
     let cannot = |error: io::Error, gaps: &mut Vec<Gap>| {
         let quiet = matches!(
             error.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
         );
-        if !quiet {
+        if wide || !quiet {
             gaps.push(Gap::Folder {
                 folder: path.to_path_buf(),
                 why: error.to_string(),
@@ -152,16 +193,36 @@ fn list(path: &Path, gaps: &mut Vec<Gap>) -> Option<(HashMap<OsString, Seen>, Ve
         let entry = entry.map_err(|error| cannot(error, gaps)).ok()?;
         // The type comes from the listing itself; only a file system that leaves it out costs a
         // `stat`, and an entry that vanished meanwhile has nothing to watch.
-        let Ok(kind) = entry.file_type() else {
+        let Some(kind) = entry_type(entry.file_type(), path, wide, gaps) else {
             continue;
         };
         if kind.is_file() {
             files.insert(entry.file_name(), Seen::default());
-        } else if kind.is_dir() {
+        } else if kind.is_dir() && discovery.as_mut().is_none_or(|room| room.reserve()) {
             folders.push(entry.path());
         }
     }
     Some((files, folders))
+}
+
+fn entry_type(
+    result: io::Result<fs::FileType>,
+    path: &Path,
+    wide: bool,
+    gaps: &mut Vec<Gap>,
+) -> Option<fs::FileType> {
+    match result {
+        Ok(kind) => Some(kind),
+        Err(error) => {
+            if wide {
+                gaps.push(Gap::Folder {
+                    folder: path.to_owned(),
+                    why: format!("could not identify a directory entry ({error})"),
+                });
+            }
+            None
+        }
+    }
 }
 
 fn watch_error(error: Errno) -> String {

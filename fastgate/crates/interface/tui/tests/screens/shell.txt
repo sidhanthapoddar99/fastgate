@@ -1,18 +1,18 @@
 === the list of projects, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
  ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●3  │  Right now    p  all projects ▾
- │ 2     │ ╭ Projects ────────────────────────────────────────────────────────╮
- │ 3 ✗2  │ │    Which project?   ▏                                            │
- │ 4     │ │                                                                  │
- │ 5     │ │ ▌  fastgate      this folder    121 runs    13 minutes ago       │
- │ 6     │ │    all projects                 338 runs                         │
- │ 7     │ │    harbor                       138 runs    5 minutes ago        │
+ │▌1 ●3  │
+ │ 2     │  Right now    p  all projects ▾
+ │ 3 ✗2  │ ╭ Projects ────────────────────────────────────────────────────────╮
+ │ 4     │ │    Which project?   ▏                                            │
+ │ 5     │ │                                                                  │
+ │ 6     │ │ ▌  fastgate      this folder    121 runs    13 minutes ago       │
+ │ 7     │ │    all projects                 338 runs                         │
+ │ ·     │ │    harbor                       138 runs    5 minutes ago        │
  │ ·     │ │    notebook                      44 runs    37 minutes ago       │
- │ ·     │ │    lumen                         23 runs    44 minutes ago       │
- │ 8     │ │    docs-site                     12 runs    52 minutes ago       │
- │ 9 !1  │ │                                                                  │
+ │ 8     │ │    lumen                         23 runs    44 minutes ago       │
+ │ 9 !1  │ │    docs-site                     12 runs    52 minutes ago       │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
@@ -25,19 +25,19 @@
  ↑↓ select  type to narrow  Enter use it  Esc keep what was on
 === the help, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
  ╭───────╮  Help   How did each run go, and where did its time go?
- │ 1 ●3  │ ╭ The selected row ────────────────────────────────────────────────╮
- │ 2     │ │ Its usual time    not known yet: it needs 3 listed runs that     │
- │ 3 ✗2  │ │                   passed with the same targets.                  │
- │ 4     │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
- │ 5     │ │ The list          16 of 343 runs of the range. A list holds the  │
- │ 6     │ │                   newest 16 runs of all projects, and the key    │
- │ 7     │ │                   numbers count every one.                       │
+ │ 1 ●3  │
+ │ 2     │ ╭ The selected row ────────────────────────────────────────────────╮
+ │ 3 ✗2  │ │ Its usual time    not known yet: it needs 3 listed runs that     │
+ │ 4     │ │                   passed with the same targets.                  │
+ │ 5     │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
+ │ 6     │ │ The list          16 of 343 runs of the range. A list holds the  │
+ │ 7     │ │                   newest 16 runs of all projects, and the key    │
+ │ ·     │ │                   numbers count every one.                       │
  │ ·     │ │ Stopped runs      5 runs were stopped by someone. The key number │
- │ ·     │ │                   counts only runs that came to a result.        │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │ 8     │ │                   counts only runs that came to a result.        │
+ │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
  │ ·     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
  │ ·     │ │ Enter      go into the page, also →                              │
  │▌?     │ │ 1 to 9     go to a page                                          │
@@ -50,25 +50,25 @@
  Esc close  ↑↓ scroll                                                    q quit
 === the help, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
  ╭────────────────────╮  Help   How did each run go, and where did its time go?
- │ Now           ●3 1 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────╮
- │ Runs             2 │ │ Its usual time    not known yet: it needs 3 listed runs that passed with the same targets.  │
- │ Errors        ✗2 3 │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                                           │
- │                    │ │ The list          16 of 343 runs of the range. A list holds the newest 16 runs of all       │
- │ Speed            4 │ │                   projects, and the key numbers count every one.                            │
- │ Disk             5 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
- │ Analytics        6 │ │                   to a result.                                                              │
- │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │ Remote CI        · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │ Slop guard       · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
- │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │ Settings           │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
- │ In force         8 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
- │ Global        !1 9 │ │                                                  │ │ PgUp PgDn  one screen up or down       │
- │ Project          · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
- │ Project local    · │ │                   not run, – someone stopped it. │ │            g and G                     │
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────╮
+ │ Errors        ✗2 3 │ │ Its usual time    not known yet: it needs 3 listed runs that passed with the same targets.  │
+ │                    │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                                           │
+ │ Speed            4 │ │ The list          16 of 343 runs of the range. A list holds the newest 16 runs of all       │
+ │ Disk             5 │ │                   projects, and the key numbers count every one.                            │
+ │ Analytics        6 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
+ │ Improve          7 │ │                   to a result.                                                              │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Slop guard       · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │                    │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │ Settings           │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
+ │ In force         8 │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
+ │ Global        !1 9 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │ Project          · │ │                                                  │ │ PgUp PgDn  one screen up or down       │
+ │ Project local    · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
+ │ Export           · │ │                   not run, – someone stopped it. │ │            g and G                     │
  │                    │ │                   A second ! means that files    │ │ J K        scroll the details, also    │
  │▌Help             ? │ │                   changed while it ran, so its   │ │            the wheel over them         │
  │ Integrations     · │ │                   result is for older code.      │ │ Enter      open the selected row, if   │
@@ -91,19 +91,19 @@
  Esc close  ↑↓ scroll                                                                                            q quit
 === a find, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
  ╭───────╮  Runs   How did each run go, and where did its time go?
- │ 1 ●3  │  t  Today  [7 days]  30 days     p  all projects ▾
- │▌2     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
- │ 3 ✗2  │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
- │ 4     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ 7     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
+ │ 1 ●3  │
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
+ │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────────────────╮
+ │ ·     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ ·     │ │▌14:24      ✗   ● harbor    web                              58s  │
- │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ 8     │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
- │ 9 !1  │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
+ │ 8     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ 9 !1  │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
+ │ ·     │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
  │ ·     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
  │ ·     │ │                                                                  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -116,19 +116,19 @@
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
 === a copy, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-
  ╭───────╮  Runs   How did each run go, and where did its time go?
- │ 1 ●3  │  t  Today  [7 days]  30 days     p  all projects ▾
- │▌2     │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
- │ 3 ✗2  │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
- │ 4     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
- │ 5     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 6     │ ╭ Runs ──────────────────────── 6 of 16, the newest 16 are listed ─╮
- │ 7     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
+ │ 1 ●3  │
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
+ │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
+ │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
+ │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 7     │ ╭ Runs ──────────────────────── 6 of 16, the newest 16 are listed ─╮
+ │ ·     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
- │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ 8     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ 9 !1  │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ 8     │ │ 14:24      ✗   ● harbor    web                              58s  │
+ │ 9 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
+ │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
  │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -141,19 +141,19 @@
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
 === a late document, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
-  ! These numbers are 14s old. fastgate has not answered since 14:32:07.
  ╭───────╮  Now   What is running, and why is something waiting?
- │▌1 ●3  │  Right now    p  all projects ▾
- │ 2     │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
- │ 3 ✗2  │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
- │ 4     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
- │ 5     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 6     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
- │ 7     │ │                                   WHY IT WAITS          EARLIEST │
+ │▌1 ●3  │  ! These numbers are 14s old.
+ │ 2     │  Right now    p  all projects ▾
+ │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
+ │ 4     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
+ │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
+ │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 7     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
+ │ ·     │ │                                   WHY IT WAITS          EARLIEST │
  │ ·     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
- │ ·     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
- │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
- │ 9 !1  │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
+ │ 8     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
+ │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
@@ -166,11 +166,10 @@
  ↑↓ select  Enter its runs  / find  c copy  p project         ? explain  q quit
 === nothing read yet, 80 by 24 ===
   ◆ fastgate
-
  ╭───────╮  Now   What is running, and why is something waiting?
  │▌1     │
- │ 2     │    Still reading after 6s. The first look at the machine is slow.
- │ 3     │
+ │ 2     │
+ │ 3     │    Still reading after 6s. The first look at the machine is slow.
  │ 4     │
  │ 5     │
  │ 6     │
@@ -179,6 +178,7 @@
  │ ·     │
  │ 8     │
  │ 9     │
+ │ ·     │
  │ ·     │
  │ ·     │
  │ ?     │

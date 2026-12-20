@@ -30,6 +30,25 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// How many processes or threads wait now for the lock on `path`, as the kernel's lock table lists
+/// its blocked waiters. Tests wait for this state instead of for a time.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn blocked_waiters(path: &Path) -> io::Result<usize> {
+    let meta = std::fs::metadata(path)?;
+    let dev = rustix::fs::Dev::from(meta.dev());
+    let file = format!(
+        "{:02x}:{:02x}:{}",
+        rustix::fs::major(dev),
+        rustix::fs::minor(dev),
+        meta.ino()
+    );
+    let table = std::fs::read_to_string("/proc/locks")?;
+    Ok(table
+        .lines()
+        .filter(|line| line.contains("->") && line.split_whitespace().any(|w| w == file))
+        .count())
+}
+
 /// Per-user admission shared by every fastgate home, checkout and process on this machine.
 pub(crate) fn admission_dir() -> io::Result<PathBuf> {
     let uid = rustix::process::geteuid().as_raw();

@@ -26,14 +26,20 @@ impl Task {
     /// Whether it still runs something. A process whose first thread has ended shows as a zombie
     /// while its other threads work on.
     pub(super) fn runs(&self) -> bool {
-        !self.zombie || self.threads > 1
+        !self.zombie || !self.alone()
     }
 
-    /// Whether its only thread is ending. `do_exit` drops the memory map well before the task
-    /// shows as a zombie, and from then on its `/proc` files are root-owned, so for that window
-    /// stat still shows it running while its counters are closed.
-    pub(super) fn leaving(&self) -> bool {
-        self.exiting && self.threads == 1
+    /// Whether its first thread has begun to end, or has ended. `do_exit` drops the memory map
+    /// well before the task shows as a zombie, and from then on its `/proc` files are root-owned,
+    /// so for that window stat still shows it running while its counters are closed.
+    pub(super) fn ending(&self) -> bool {
+        self.zombie || self.exiting
+    }
+
+    /// Whether no thread but its first is left. A thread that has begun to end never runs the
+    /// program again, so an ending task that is alone has finished its work.
+    pub(super) fn alone(&self) -> bool {
+        self.threads <= 1
     }
 
     /// Nothing reads the session, but a line whose session is not a number is still refused.

@@ -127,6 +127,6 @@ impl Observation {
     }
 }
 
-pub(super) fn drift(why: impl Into<String>) -> Failure {
+pub(in crate::commands) fn drift(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::INPUT_CHANGED, why).into()
 }

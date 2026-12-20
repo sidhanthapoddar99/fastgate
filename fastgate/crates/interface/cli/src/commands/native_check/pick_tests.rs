@@ -55,7 +55,10 @@ fn outside_changes_never_widen_lint_or_select_an_automatic_unit() {
             changes,
             &repo,
             None,
-            &[],
+            super::selection::Unlisted {
+                unverified: &[],
+                unseen: &[],
+            },
             &configs,
             &mut None,
         )
@@ -121,4 +124,26 @@ reads = ["app/*.py"]
         common: None,
     };
     (dir, loaded, repo)
+}
+
+#[test]
+fn fastignore_prunes_incidental_inventory_but_keeps_readers_and_config() {
+    let (_dir, mut loaded, _) = fallback_fixture();
+    let files = [
+        "app/a.py",
+        "app/data.txt",
+        "fastgate.toml",
+        "app/.fastignore",
+    ]
+    .map(str::to_owned);
+    let project_rules = [
+        ("app/.fastignore".to_owned(), "*".to_owned()),
+        (".fastignore".to_owned(), "/fastgate.toml".to_owned()),
+    ];
+    loaded.project.fastignore =
+        fastgate_workspace::config::FastIgnore::parse(project_rules.into()).unwrap();
+    let pick = super::full(Kind::Lint, &loaded, &files, &files).unwrap();
+    assert_eq!(pick.files, ["app/a.py", "fastgate.toml", "app/.fastignore"]);
+    assert_eq!(pick.tracked, pick.files);
+    assert!(pick.configuration.contains("app/.fastignore"));
 }

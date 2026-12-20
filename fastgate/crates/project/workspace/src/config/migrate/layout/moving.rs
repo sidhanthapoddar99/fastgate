@@ -151,7 +151,7 @@ impl Moving {
         Ok(())
     }
 
-    /// The text of `.fastgate/.fastignore`, when the project left anything out.
+    /// The text of `.fastignore`, when the project left anything out.
     pub(super) fn fastignore(&self) -> Option<String> {
         if self.ignored.is_empty() && self.ignored_below.is_empty() {
             return None;

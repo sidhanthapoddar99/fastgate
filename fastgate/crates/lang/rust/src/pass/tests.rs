@@ -169,6 +169,8 @@ impl Workspace {
 fn rust(packages: &[&str]) -> Run {
     Run {
         skips: Vec::new(),
+        database: None,
+        connections_per_case: None,
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),
@@ -183,7 +185,6 @@ fn rust(packages: &[&str]) -> Run {
             },
             doc_only: false,
             case_wrap: Vec::new(),
-            database: None,
             filter: None,
             case_prefixes: Vec::new(),
             run_ignored: RunIgnored::Default,

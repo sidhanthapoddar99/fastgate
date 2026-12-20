@@ -329,4 +329,233 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 }
 
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
+mod cargo_hint;
+mod ignored_parents;
+mod made_cwd;
+mod made_languages;
 mod preparation;
+mod provisional;
+mod timeout;
+
+/// The width variables a child of the run left in `file`: its threads, then Cargo's jobs.
+fn widths(s: &Sample, file: &str) -> String {
+    std::fs::read_to_string(s.dir.path().join(file)).unwrap_or_default()
+}
+
+/// The shell words that write the child's width variables to `file` in the sample.
+fn writes_widths(s: &Sample, file: &str) -> String {
+    format!(
+        "printf \"%s %s\" \"$FASTGATE_LEASE_THREADS\" \"$CARGO_BUILD_JOBS\" > \"{}\";",
+        s.dir.path().join(file).display()
+    )
+}
+
+/// A target that needs no step starts while the shared step still runs, and the targets that need
+/// it start only after it. The step waits on a FIFO that only the independent target writes, so it
+/// ends only if that target started beside it; otherwise both run out of time. On three threads
+/// the step holds two and the target the one left, and each child's width variables say so.
+#[cfg(unix)]
+#[test]
+fn a_target_with_no_needs_runs_beside_the_shared_step() {
+    let s = Sample::new();
+    let config = needing(&s, 0);
+    let fifo = s.dir.path().join("handoff");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
+    let text = crate::common::project_text(&config).expect("config");
+    let text = text
+        .replace("[step.prep]\n", "[step.prep]\ntimeout = \"30s\"\n")
+        .replace(
+            "echo prepared;",
+            &format!(
+                "{} read line < \"{}\"; echo prepared;",
+                writes_widths(&s, "step-widths"),
+                fifo.display()
+            ),
+        );
+    let independent = format!(
+        "\n[target.independent]\nrunner = \"command\"\ntimeout = \"30s\"\ncommand = [\"sh\", \"-c\", '{} echo go > \"{}\"']\n",
+        writes_widths(&s, "independent-widths"),
+        fifo.display()
+    );
+    let share = "[share]\ncpu = \"3\"\n\n";
+    crate::common::write_project(&config, format!("{share}{text}{independent}")).expect("append");
+    let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["steps"][0]["passed"], true, "{doc}");
+    assert!(
+        ran(&s, "a") && ran(&s, "b"),
+        "both ran after the step: {doc}"
+    );
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+    assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
+    assert_eq!(widths(&s, "independent-widths"), "1 1", "{doc}");
+}
+
+/// A step two targets share that runs past its time limit is killed alone: a target beside it,
+/// which ends only once the step's process is gone, still passes. The step records its process,
+/// marks that it saw the target start beside it, and waits on a FIFO that nobody writes.
+#[cfg(unix)]
+#[test]
+fn a_shared_step_past_its_limit_leaves_the_target_beside_it_running() {
+    let s = Sample::new();
+    let dir = s.dir.path();
+    let fifo = dir.join("never");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.expect("mkfifo").success());
+    let pid = dir.join("step.pid");
+    let (started, saw) = (dir.join("peer.started"), dir.join("step.saw-peer"));
+    let done = dir.join("peer.done");
+    let config = dir.join("steps.toml");
+    let text = format!(
+        "[share]\ncpu = \"3\"\n\n[step.prep]\ntimeout = \"5s\"\n\
+         command = [\"sh\", \"-c\", 'echo $$ > \"{pid}\"; until [ -e \"{started}\" ]; do sleep 0.05; done; \
+         touch \"{saw}\"; read line < \"{fifo}\"']\n\n\
+         [target.a]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"prep\"]\n\n\
+         [target.peer]\nrunner = \"command\"\ntimeout = \"60s\"\n\
+         command = [\"sh\", \"-c\", 'touch \"{started}\"; until [ -s \"{pid}\" ]; do sleep 0.05; done; \
+         while kill -0 \"$(cat \"{pid}\")\" 2>/dev/null; do sleep 0.05; done; touch \"{done}\"']\n",
+        pid = pid.display(),
+        fifo = fifo.display(),
+        started = started.display(),
+        saw = saw.display(),
+        done = done.display(),
+    );
+    crate::common::write_project(&config, text).expect("config");
+    let config = config.to_str().expect("UTF-8");
+    let (doc, _) = s.json_env(&["run", "--config", config], &[crate::common::FIXED_QUEUE]);
+    assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
+    assert_eq!(
+        crate::common::target(&doc, "peer")["status"],
+        "passed",
+        "{doc}"
+    );
+    assert!(
+        saw.exists(),
+        "the target did not start beside the step: {doc}"
+    );
+    assert!(done.exists(), "the step's kill reached the target: {doc}");
+}
+
+/// With no target that can run beside them, the shared steps hold the whole lease, and their
+/// width variables say so. The run's two targets ask for two threads of the three.
+#[test]
+fn the_shared_steps_hold_every_thread_when_no_target_can_run_beside_them() {
+    let s = Sample::new();
+    let config = needing(&s, 0);
+    let text = crate::common::project_text(&config).expect("config");
+    let text = text.replace(
+        "echo prepared;",
+        &format!("{} echo prepared;", writes_widths(&s, "step-widths")),
+    );
+    crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
+        .expect("share");
+    let (doc, out) = s.json_env(&["run", "--config", &config], &[crate::common::FIXED_QUEUE]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(widths(&s, "step-widths"), "2 2", "{doc}");
+}
+
+/// A panic in the shared steps' supervisor ends the run as one that could not run, with no target
+/// running and with one that would otherwise wait until it is stopped.
+#[cfg(unix)]
+#[test]
+fn a_panic_in_the_steps_supervisor_ends_the_run() {
+    for peer in [false, true] {
+        let s = Sample::new();
+        let config = needing(&s, 0);
+        let mut text = crate::common::project_text(&config).expect("config");
+        if peer {
+            let fifo = s.dir.path().join("never");
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            assert!(made.expect("mkfifo").success());
+            text += &format!(
+                "\n[target.peer]\nrunner = \"command\"\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", 'read line < \"{}\"']\n",
+                fifo.display()
+            );
+        }
+        crate::common::write_project(&config, format!("[share]\ncpu = \"3\"\n\n{text}"))
+            .expect("share");
+        let child = s
+            .command()
+            .args(["run", "--config", &config, "--json"])
+            .envs([crate::common::FIXED_QUEUE, ("FG_TEST_PANIC_IN_STEPS", "1")])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("fastgate");
+        let out = crate::common::interrupt::output_within(
+            child,
+            std::time::Duration::from_secs(30),
+            "the run kept waiting after its steps' supervisor panicked",
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+        assert_eq!(code(&out), 3, "peer {peer}: {doc}");
+        assert_eq!(doc["ok"], false, "peer {peer}: {doc}");
+    }
+}
+
+/// A target fails while the first of two shared steps still runs. Under fail-fast the run stops
+/// that step at once and never starts the second, which would leave a mark; without fail-fast the
+/// first step goes on once the target failed, and the second runs. The first step waits on a FIFO
+/// that the failing target writes only without fail-fast, so under fail-fast only a stop ends it
+/// before its limit.
+#[cfg(unix)]
+#[test]
+fn fail_fast_stops_the_shared_steps_and_starts_no_later_one() {
+    for fail_fast in [true, false] {
+        let s = Sample::new();
+        let dir = s.dir.path();
+        let fifo = dir.join("never");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.expect("mkfifo").success());
+        let first = format!("read line < \"{}\"", fifo.display());
+        let peer = if fail_fast {
+            "exit 1".to_owned()
+        } else {
+            format!("echo failed > \"{}\"; exit 1", fifo.display())
+        };
+        let config = dir.join("steps.toml");
+        let target = |t: &str| {
+            format!(
+                "[target.{t}]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"one\", \"two\"]\n"
+            )
+        };
+        let text = format!(
+            "[share]\ncpu = \"3\"\n\n[step.one]\ntimeout = \"60s\"\ncommand = [\"sh\", \"-c\", '{first}']\n\n\
+             [step.two]\ncommand = [\"touch\", \"{}\"]\n\n{}\n{}\n\
+             [target.peer]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", '{peer}']\n",
+            dir.join("second-ran").display(),
+            target("a"),
+            target("b"),
+        );
+        crate::common::write_project(&config, text).expect("config");
+        let mut args = vec!["run", "--config", config.to_str().unwrap(), "--json"];
+        if !fail_fast {
+            args.push("--no-fail-fast");
+        }
+        let child = s
+            .command()
+            .args(&args)
+            .envs([crate::common::FIXED_QUEUE])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("fastgate");
+        let out = crate::common::interrupt::output_within(
+            child,
+            std::time::Duration::from_secs(40),
+            "the run waited for a shared step after a failure stopped it",
+        );
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
+        assert_eq!(code(&out), 1, "fail-fast {fail_fast}: {doc}");
+        assert_eq!(
+            dir.join("second-ran").exists(),
+            !fail_fast,
+            "fail-fast {fail_fast}: {doc}"
+        );
+    }
+}

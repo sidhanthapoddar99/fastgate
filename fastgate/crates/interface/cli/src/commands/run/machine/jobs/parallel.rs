@@ -1,9 +1,11 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
 mod charge;
+mod launch;
 mod order;
 mod prepare;
 mod report;
+mod retry;
 mod reused;
 
 use super::super::builds;
@@ -94,7 +96,15 @@ struct Batch {
     capacity_changed: bool,
     graph: Graph<RunId>,
     steps: Vec<Value>,
+    /// What the shared steps' worker said.
+    steps_said: reports::Said,
     prepared: Option<fastgate_run::session::Prepared>,
+    /// The threads the shared steps hold while they run. Only the leaves that need no step start
+    /// until they end.
+    preparing: Option<u32>,
+    /// The shared steps ended and no leaf that needs them has started yet, so those that start
+    /// next waited for the run's setup.
+    after_steps: bool,
     /// The leaves whose workers run.
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
@@ -107,21 +117,28 @@ struct Batch {
     folders: super::folders::Folders,
     /// The threads no target holds, for its Rust targets.
     spare: super::spare::Spare,
+    /// The lock that lets finished Rust targets stay to lend their slots, held while no leaf that
+    /// could start waits for threads.
+    lending: Option<fastgate_lang_rust::runner::Lending>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
     trace_stages: usize,
     spans: BTreeMap<JobId, JobSpan>,
     interrupted: bool,
+    /// Workers proved to have executed when asked to stop. A submission
+    /// alone cannot prove whether a worker reached exec before the interrupt.
+    stopping: BTreeSet<JobId>,
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
     sampled: BTreeSet<String>,
     /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
     /// workers.
-    shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
+    shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
-    before_handoff: Option<crate::frame::worker::SharedMetadataRef>,
+    before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
+    baseline: fastgate_run::verdict_cache::preparation::Revisions,
     snapshots: BTreeMap<String, String>,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
@@ -140,15 +157,17 @@ fn borrows_slots(kind: &RunKind) -> bool {
 enum WorkerEvent {
     Capacity,
     Command(JobId, locks::Probe),
+    Stopping(JobId),
     CaseFailed(JobId, RunId),
     /// A leaf's result, and why its processes could not be shown retired when they could not.
     Finished(JobId, RunId, Settled, Option<String>),
+    /// The shared steps ended.
+    Prepared(Box<retry::Done>),
 }
 
 impl Driver<'_, '_> {
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
-        let logs = LogDirectory::Invocation(dir.identity());
         let started_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
@@ -159,22 +178,28 @@ impl Driver<'_, '_> {
             capacity_changed: true,
             graph,
             steps: Vec::new(),
+            steps_said: reports::Said::default(),
             prepared: None,
+            preparing: None,
+            after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             build_pools: BTreeMap::new(),
             pools: Default::default(),
             folders: super::folders::Folders::new(dir.clone()),
             spare: super::spare::Spare::new(dir.clone()),
+            lending: None,
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
             trace_stages: 0,
             spans: BTreeMap::new(),
             interrupted: false,
+            stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
             shared_metadata: None,
             before_handoff: None,
+            baseline: Default::default(),
             snapshots: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             warnings: Vec::new(),
@@ -182,16 +207,25 @@ impl Driver<'_, '_> {
             times: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
-        self.prepare(&mut batch, &dir)?;
+        let steps = self.shared_steps(&batch)?;
+        self.command_flags(&batch);
         batch.times = self.times(&batch.graph);
         if !batch.times.is_empty() {
             batch
                 .graph
                 .longest_first(|id| batch.times.get(id.names().0).map(|hint| hint.wall));
         }
+        let config = &self.work.loaded.config;
+        if batch
+            .graph
+            .nodes()
+            .any(|id| borrows_slots(&config.runs[id.run_name()].kind))
+        {
+            batch.lending = fastgate_lang_rust::runner::Lending::make(&dir);
+        }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let driven = self.drive(&mut batch, logs);
+        let driven = self.drive(&mut batch, &dir, steps);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -208,37 +242,86 @@ impl Driver<'_, '_> {
         {
             batch.warnings.extend(builds::settle(cache, passed));
         }
-        report::render_selection(self, &dir, batch)
+        report::render_selection(self, &dir, &mut batch)
     }
 
-    /// Place the builds left after reuse. Group membership depends on the full selection,
-    /// but only leaves still ready need a pool, and it stays the same while they wait.
+    /// Place the builds left after reuse.
     fn place_builds(&self, batch: &mut Batch) -> builds::Placed {
+        let left = self.pool_ready(batch);
+        let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
+        let checkout = (self.work.loaded, self.work.checkout);
+        builds::place(self.lease, plan, home, checkout, &left)
+    }
+
+    /// Gives every ready leaf its build pool and returns their targets. Group membership depends
+    /// on the full selection, but only leaves still ready need a pool, and it stays the same while
+    /// they wait, until the shared steps end.
+    fn pool_ready(&self, batch: &mut Batch) -> Vec<String> {
         let config = &self.work.loaded.config;
         let groups = together(config, self.work.selection);
+        let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
         let mut left = Vec::new();
         for id in batch.graph.nodes() {
             if batch.graph.state(id) == Some(State::Ready) {
                 let (target, part) = id.names();
-                let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
                 let pool =
                     crate::frame::worker::build_pool(config, &groups, target, part, prepared);
                 batch.build_pools.insert(id.clone(), pool);
                 left.push(target.to_owned());
             }
         }
-        let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
-        let checkout = (self.work.loaded, self.work.checkout);
-        builds::place(self.lease, plan, home, checkout, &left)
+        left
     }
 
-    fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+    fn drive(
+        &self,
+        batch: &mut Batch,
+        dir: &fastgate_base::fs::claimed::Claimed,
+        steps: Option<prepare::Steps<'_>>,
+    ) -> Result<(), Failure> {
+        let logs = LogDirectory::Invocation(dir.identity());
+        let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(dir);
+        let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
             let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
+                if let Some(steps) = steps {
+                    let width = self.steps_width(batch);
+                    let job = self.steps_job(&steps, width, (logs, &batch.builds))?;
+                    let check = self.check_steps(batch);
+                    let (send, abort) = (send.clone(), &abort);
+                    thread::Builder::new()
+                        .spawn_scoped(scope, move || {
+                            let unretired = std::cell::Cell::new(None);
+                            let watch = launch::Watch {
+                                send: &send,
+                                abort,
+                                unretired: &unretired,
+                            };
+                            // A panic still ends the steps with a fault, which stops the run and its
+                            // workers: whether the steps' processes retired is not known.
+                            let done =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    self.checked_steps(job, &watch, dir, check)
+                                }))
+                                .unwrap_or_else(|_| {
+                                    Err(fault("the shared steps' supervisor panicked"))
+                                });
+                            // Leaves that need them read their files, so their tree must be gone.
+                            let done = match unretired.take() {
+                                Some(why) => Err(fault(format!(
+                                    "the shared steps' process tree did not retire: {why}"
+                                ))),
+                                None => done,
+                            };
+                            let _ = send.send(WorkerEvent::Prepared(Box::new(done)));
+                        })
+                        .map_err(output_fault)?;
+                    batch.preparing = Some(width);
+                }
                 loop {
                     for event in receive.try_iter() {
                         self.observe(batch, event)?;
@@ -253,15 +336,21 @@ impl Driver<'_, '_> {
                             .is_none()
                     {
                         charge.update(self, batch)?;
-                        self.start_ready(batch, logs, |id, job| {
+                        self.recall_spare(batch);
+                        self.start_ready(batch, logs, &mut evidence, |id, job| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
+                                    let watch = launch::Watch {
+                                        send: &send,
+                                        abort,
+                                        unretired: &unretired,
+                                    };
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
-                                            self.run_leaf(&id, &job, &send, abort, &unretired)
+                                            self.run_leaf(&id, &job, &watch)
                                         }),
                                     )
                                     .unwrap_or_else(|_| {
@@ -281,6 +370,12 @@ impl Driver<'_, '_> {
                         })?;
                     }
                     self.lend_spare(batch);
+                    // A leaf that could start but did not fit takes the width of the finished
+                    // targets that stay only to lend their slots.
+                    let waiting = self.waiting(batch);
+                    if let Some(lending) = &mut batch.lending {
+                        lending.set(waiting);
+                    }
                     if Instant::now() >= next_sample {
                         let probes = batch.active.keys().filter_map(|id| {
                             Some((id.names().0, batch.spans.get(id)?.probe.as_ref()?))
@@ -288,9 +383,20 @@ impl Driver<'_, '_> {
                         locks::sample(&self.capture, probes);
                         next_sample = Instant::now() + locks::INTERVAL;
                     }
-                    if batch.active.is_empty() {
+                    if batch.active.is_empty() && batch.preparing.is_none() {
                         batch.interrupted = interrupted;
                         return Ok(());
+                    }
+                    // Finished events already carry checked receipts. Only on
+                    // interrupt, expose them to the signal writer before waiting
+                    // for the remaining workers, which may outlive our grace.
+                    let progress = (batch.results.len(), batch.stopping.len());
+                    if interrupted && saved != Some(progress) {
+                        batch.interrupted = true;
+                        if let Ok(partial) = report::render_selection(self, dir, batch) {
+                            crate::frame::stopped_worker::preserve(partial);
+                        }
+                        saved = Some(progress);
                     }
                     match receive.recv_timeout(Duration::from_millis(50)) {
                         Ok(event) => self.observe(batch, event)?,
@@ -312,6 +418,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         logs: LogDirectory,
+        evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let ready = self.widths(batch);
@@ -331,12 +438,22 @@ impl Driver<'_, '_> {
                 batch.folders.join(id, key, runs[id].as_str(), *threads);
             }
         }
-        // All pending leaves compete in the first plan. Later waves waited for width
-        // or for the single supervisor on a host without parallel retirement.
-        let reason = match (batch.spans.is_empty(), self.parallel_for(batch)) {
-            (true, _) => "setup",
-            (false, true) => "threads",
-            (false, false) => "serial",
+        // All pending leaves compete in the first plan, and those that need the shared steps in
+        // the first plan after them. Later waves waited for width or for the single supervisor on
+        // a host without parallel retirement.
+        let config = &self.work.loaded.config;
+        let first = batch.spans.is_empty();
+        let after_steps = std::mem::take(&mut batch.after_steps);
+        batch.after_steps = after_steps && !ready.keys().any(|id| prepare::needs_steps(config, id));
+        let parallel = self.parallel_for(batch);
+        let reason = |id: &JobId| {
+            if first || after_steps && prepare::needs_steps(config, id) {
+                "setup"
+            } else if parallel {
+                "threads"
+            } else {
+                "serial"
+            }
         };
         let initial_wave = batch.spans.is_empty() && batch.steps.is_empty();
         let result = batch.graph.submit_ready_where(
@@ -355,15 +472,22 @@ impl Driver<'_, '_> {
                 // Every worker learns that some target may store a pass, so a builder that stores
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
+                let handoff = reused::accepts_handoff(config, id);
                 let job = TargetJob {
                     prepared: batch
                         .prepared
                         .as_ref()
-                        .filter(|_| {
-                            let runs = &self.work.loaded.config.runs;
-                            !runs[target].needs.is_empty() || !runs[id.run_name()].needs.is_empty()
-                        })
-                        .cloned(),
+                        .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
+                        .cloned()
+                        .map(|mut prepared| {
+                            if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
+                                evidence.attach(&mut prepared.seal, &row.paths);
+                                for peer in batch.active.keys().take(3) {
+                                    prepared.seal.remember_peer(peer.run_name());
+                                }
+                            }
+                            prepared
+                        }),
                     selection: self.work.selection.to_vec(),
                     databases: self
                         .ctx
@@ -383,18 +507,14 @@ impl Driver<'_, '_> {
                         .or_else(|| batch.folders.build_threads(id)),
                     builds: batch.builds.clone(),
                     logs,
-                    sample: part.is_none() && batch.sampled.contains(target),
-                    shared_metadata: (part.is_none()
-                        && self.work.loaded.config.runs[target].needs.is_empty())
-                    .then(|| batch.shared_metadata.clone())
-                    .flatten(),
-                    before_handoff: (initial_wave
-                        && part.is_none()
-                        && self.work.loaded.config.runs[target].needs.is_empty())
-                    .then(|| batch.before_handoff.clone())
-                    .flatten(),
+                    sample: batch.sampled.contains(id.run_name()),
+                    shared_metadata: handoff.then(|| batch.shared_metadata.clone()).flatten(),
+                    before_handoff: (initial_wave && handoff)
+                        .then(|| batch.before_handoff.clone())
+                        .flatten(),
                     coordinator_snapshot,
                     started_at,
+                    steps: None,
                 };
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
@@ -418,7 +538,7 @@ impl Driver<'_, '_> {
                         probe: Default::default(),
                         start: Instant::now(),
                         end: None,
-                        reason,
+                        reason: reason(id),
                     },
                 );
                 Ok::<_, Failure>(run)
@@ -436,18 +556,43 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Lends the spare threads to the Rust targets that run, once no target waits to start. A gate
-    /// lends no more slots than the cases its memory funds.
+    /// Lends the spare threads to the Rust targets that run while no ready target could start on
+    /// the run's free width, as one that needs more threads than are free cannot. A gate lends no
+    /// more slots than the cases its memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
-        let waits = |id| batch.graph.state(id) == Some(State::Ready);
         let can_borrow =
             |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
-        if batch.graph.nodes().any(waits) || !batch.active.keys().any(can_borrow) {
+        if !batch.active.keys().any(can_borrow) || self.startable(batch) {
             return;
         }
         let memory = super::super::gate_memory(self.lease, &batch.builds);
         let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
-        batch.spare.lend(cases, batch.shares.values());
+        batch.lend_unclaimed(cases);
+    }
+
+    /// Takes the lent spare threads back once a ready target could start on the run's free width.
+    /// A case still running on a slot taken back holds its thread until it ends, so the target
+    /// starts only on threads nothing runs on.
+    fn recall_spare(&self, batch: &mut Batch) {
+        if batch.spare.lends() && self.startable(batch) {
+            batch.spare.recall();
+        }
+    }
+
+    /// Whether a ready target could start on the threads the run's targets leave free, counting
+    /// what the spare lent, and the cases still on slots it took back, as free.
+    fn startable(&self, batch: &Batch) -> bool {
+        !self.widths_over(batch, &batch.claimed()).is_empty()
+    }
+
+    /// Whether a ready leaf that may start now waits for threads: one that needs no step, or any
+    /// once the shared steps ended.
+    fn waiting(&self, batch: &Batch) -> bool {
+        let config = &self.work.loaded.config;
+        batch.graph.nodes().any(|id| {
+            batch.graph.state(id) == Some(State::Ready)
+                && !prepare::waits_for_steps(config, batch, id)
+        })
     }
 
     fn parallel_for(&self, batch: &Batch) -> bool {
@@ -455,15 +600,23 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> BTreeMap<JobId, u32> {
+        self.widths_over(batch, &batch.held())
+    }
+
+    /// The ready leaves that start now, and each one's width, when `active` holds the widths that
+    /// are not free.
+    fn widths_over(&self, batch: &Batch, active: &[u32]) -> BTreeMap<JobId, u32> {
+        let config = &self.work.loaded.config;
+        // While the shared steps run, only the leaves that need none may start.
         let mut ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
+            .filter(|id| !prepare::waits_for_steps(config, batch, id))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();
         }
-        let active = batch.held();
         let window = std::cell::OnceCell::new();
         let backfill = |id: &JobId, first: Option<&JobId>| {
             !matches!(
@@ -492,12 +645,45 @@ impl Driver<'_, '_> {
             })
         };
         let parallel = self.parallel_for(batch);
-        fastgate_run::width::split(batch.width, &active, parallel, ready, pooled, backfill)
+        fastgate_run::width::split(batch.width, active, parallel, ready, pooled, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
         match event {
             WorkerEvent::Capacity => batch.capacity_changed = true,
+            WorkerEvent::Prepared(done) => {
+                batch.preparing = None;
+                let ((mut prepared, reports, said), revisions) = (*done)?;
+                if let Some(note) = &mut prepared.seal.change
+                    && !batch.spans.is_empty()
+                {
+                    let mask = fastgate_run::session::run_redactor(
+                        &self.work.loaded.config,
+                        self.work.filter,
+                    );
+                    fastgate_run::verdict_cache::preparation_note::overlap(
+                        note,
+                        batch.spans.keys().map(JobId::run_name),
+                        &mask,
+                        "during preparation",
+                    );
+                }
+                for (name, row) in &revisions {
+                    if let Ok(row) = row {
+                        batch.snapshots.insert(name.clone(), row.snapshot.clone());
+                    }
+                }
+                batch.baseline = revisions;
+                batch.steps.extend(reports);
+                batch.steps_said = said;
+                batch.prepared = Some(prepared);
+                batch.after_steps = true;
+                // A leaf after the steps pools its builds by its output folder.
+                self.pool_ready(batch);
+            }
+            WorkerEvent::Stopping(id) => {
+                batch.stopping.insert(id);
+            }
             WorkerEvent::Command(id, probe) => {
                 if let Some(span) = batch.spans.get_mut(&id) {
                     span.probe = Some(probe);
@@ -518,6 +704,11 @@ impl Driver<'_, '_> {
                 }
                 batch.settle_share(&id, unretired)?;
                 let completion = result.completion();
+                if let Some(prepared) = &mut batch.prepared
+                    && completion != Completion::Blocked
+                {
+                    prepared.seal.remember_peer(id.run_name());
+                }
                 let stopped = batch
                     .graph
                     .observe(&id, run.clone(), Observation::Finished(completion))
@@ -545,127 +736,6 @@ impl Driver<'_, '_> {
         }
         Ok(())
     }
-
-    fn run_leaf(
-        &self,
-        id: &JobId,
-        job: &TargetJob,
-        send: &mpsc::Sender<WorkerEvent>,
-        abort: &AtomicBool,
-        unretired: &std::cell::Cell<Option<String>>,
-    ) -> Result<Settled, Failure> {
-        let recipe = *self.recipe.get_or_init(|| {
-            Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
-        });
-        let report = recipe
-            .bind(job)
-            .and_then(|recipe| recipe.report(c"fastgate-job-report"))
-            .map_err(output_fault)?
-            .into_file();
-        let publish = |seen| self.publish(&job.run, seen);
-        let fail = || {
-            if self.work.fail_fast && self.trigger(&job.run) {
-                let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));
-            }
-        };
-        let mut channel = Channel::local(
-            fastgate_link::Link::host(),
-            job.run.as_str(),
-            vec![job.target.clone()],
-            job.part.clone(),
-            publish,
-            fail,
-        )
-        .map_err(output_fault)?;
-        let words = self
-            .work
-            .worker_args(
-                &WorkerPlan::Target(Box::new(job.clone())),
-                Some(channel.address()),
-            )
-            .map_err(output_fault)?;
-        let mut command = Command::new(&words[0]);
-        command.args(&words[1..]);
-        let check = self.lease.work_check();
-        let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-            check(phase, deadline, &mut || {
-                let stop = self
-                    .stop
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if self.interrupt.requested()
-                    || abort.load(Ordering::Acquire)
-                    || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
-                {
-                    return Err(Diagnostic::error(
-                        &code::CANCELLED,
-                        "the worker was stopped before starting",
-                    )
-                    .into());
-                }
-                authorize()
-            })
-        };
-        let mut birth = None;
-        let mut verified_exec = false;
-        fastgate_base::trace::record_worker_process();
-        let mut observe = |pid| {
-            if let Some(pid) = pid {
-                verified_exec = true;
-                if birth.is_none() {
-                    birth = fastgate_link::birth_of(pid);
-                    if let Some(tick) = birth
-                        && matches!(
-                            self.work.loaded.config.runs[id.run_name()].kind,
-                            RunKind::Command { .. }
-                        )
-                        && let Some(probe) = locks::Probe::new(&self.capture, pid, tick)
-                    {
-                        let _ = send.send(WorkerEvent::Command(id.clone(), probe));
-                    }
-                }
-                if let Some(tick) = birth {
-                    channel.read(pid, tick);
-                }
-            }
-            // An interrupt stops the running workers too, so the run settles them as stopped.
-            abort.load(Ordering::Acquire) || self.stop_for(&job.run) || self.interrupt.requested()
-        };
-        let out = report.try_clone().map_err(output_fault)?;
-        let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let run =
-            self.capture
-                .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);
-        unretired.set(strand_reason(&run));
-        match run.exit {
-            Ok(ObservedExit::Exited(Some(exit))) => self
-                .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
-                .map(|packet| Settled::Judged(Box::new(packet))),
-            Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
-                Ok(Settled::Stopped(self.stopped_by()))
-            }
-            Ok(ObservedExit::Stopped) if verified_exec => Ok(Settled::Stopped(self.stopped_by())),
-            Ok(ObservedExit::Stopped) => Ok(Settled::NotRun(self.stopped_by())),
-            Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
-                Ok(Settled::NotRun(diag.cause))
-            }
-            Err(Failed::Timeout(_)) => {
-                Ok(Settled::Expired("the worker start deadline expired".into()))
-            }
-            Err(error) => Err(capture_fault(error)),
-            Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
-        }
-    }
-}
-
-/// Why a leaf's capture left its tree not shown retired, when it did: only an incomplete capture
-/// that returned before its retirement proof. One that failed after the proof, on an unread
-/// stream or bytes that are not text, returns its width as usual.
-fn strand_reason(run: &ObservedRun) -> Option<String> {
-    match (&run.exit, run.retired) {
-        (Err(Failed::Incomplete(why)), Retired::Unproved) => Some(why.clone()),
-        _ => None,
-    }
 }
 
 /// The share after `step`, or a fault when the share does not allow it.
@@ -679,8 +749,21 @@ impl Batch {
     /// runs though the worker that held them was killed.
     fn held(&self) -> Vec<u32> {
         let orphaned = Some(self.spare.orphaned()).filter(|threads| *threads > 0);
+        let mut held = self.claimed();
+        held.extend(orphaned);
+        held
+    }
+
+    /// Lends the threads that neither a target nor the shared steps hold, so the run has at most
+    /// `cases` slots in all.
+    fn lend_unclaimed(&mut self, cases: u32) {
+        self.spare.lend(cases, self.claimed());
+    }
+
+    /// The widths the run's targets and its shared steps hold, without the spare's slots.
+    fn claimed(&self) -> Vec<u32> {
         let held = self.shares.values().filter_map(TargetShare::held);
-        held.chain(orphaned).collect()
+        held.chain(self.preparing).collect()
     }
 
     /// Moves a finished leaf's share to exited, then returns its width when its processes are
@@ -800,7 +883,24 @@ impl Batch {
         }
     }
 
+    fn checkpoint(&self) -> bool {
+        self.interrupted && !self.active.is_empty()
+    }
+
     fn take(&mut self, id: &JobId) -> Result<Option<Settled>, Failure> {
+        if self.checkpoint() {
+            if let Some(result) = self.results.get(id) {
+                return Ok(Some(result.for_stop()));
+            }
+            if self.stopping.contains(id) {
+                return Ok(Some(Settled::Stopped("the run was interrupted".into())));
+            }
+            if self.active.contains_key(id) {
+                return Ok(Some(Settled::Unjudged(fault(
+                    "interrupted before execution could be verified",
+                ))));
+            }
+        }
         if let Some(result) = self.results.remove(id) {
             return Ok(Some(result));
         }

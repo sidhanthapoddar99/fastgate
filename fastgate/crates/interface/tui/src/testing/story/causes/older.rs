@@ -72,6 +72,28 @@ pub(super) fn older() -> Vec<Met> {
             9,
         )
     };
+    // The shapes real runs keep: a comparison of two lists, a value printed with `{:?}` that holds
+    // an escaped JSON document, a message that ends in a JSON document, and an error value.
+    let spelled = Met {
+        location: Some("crates/workspace/tests/unseen/spelled.rs:144:5"),
+        tests: &["unseen::spelled::a_prefix_matches_its_word"],
+        ..passed(FASTGATE, "fastgate", SPELLED, [1, 1], "10:30", 2)
+    };
+    let output = Met {
+        location: Some("crates/interface/cli/tests/verdict_cache/interrupted.rs:28:5"),
+        tests: &["verdict_cache::interrupted::an_interrupted_audit_leaves_no_result"],
+        ..passed(FASTGATE, "cli-tests", OUTPUT, [9, 9], "10:30", 1)
+    };
+    let contract = Met {
+        location: Some("crates/vector/tests/contract.rs:99:9"),
+        tests: &["contract::names_no_change"],
+        ..passed(HARBOR, "vector", CONTRACT, [4, 4], "10:30", 1)
+    };
+    let unwrapped = Met {
+        location: Some("src/config/own_boundaries.rs:77:41"),
+        tests: &["config::own_boundaries::this_repository_loads"],
+        ..passed(AGENT_KS, "rust", UNWRAPPED, [11, 11], "10:30", 1)
+    };
     let one = |project, target, cause: &'static [&'static str], days, commands| {
         passed(project, target, cause, days, "10:30", commands)
     };
@@ -79,7 +101,7 @@ pub(super) fn older() -> Vec<Met> {
         lock,
         port,
         refused,
-        one(FASTGATE, "fastgate", &["left 3, right 4"], [1, 1], 2),
+        spelled,
         one(HARBOR, "types", &["expected `u64`, found `u32`"], [2, 2], 2),
         one(DOCS, "build", &["no space left on device"], [2, 2], 1),
         one(
@@ -96,7 +118,7 @@ pub(super) fn older() -> Vec<Met> {
             [4, 4],
             1,
         ),
-        one(HARBOR, "vector", &["row count 12, expected 11"], [4, 4], 1),
+        contract,
         one(
             AGENT_KS,
             "rust",
@@ -111,13 +133,25 @@ pub(super) fn older() -> Vec<Met> {
             [8, 8],
             2,
         ),
-        one(
-            FASTGATE,
-            "fastgate",
-            &["too many open files (os error 24)"],
-            [9, 9],
-            1,
-        ),
-        one(AGENT_KS, "rust", &["expected 3 rows, got 2"], [11, 11], 1),
+        output,
+        unwrapped,
     ]
 }
+
+const SPELLED: &[&str] = &[
+    "assertion `left == right` failed",
+    "  left: [\"s\"]",
+    " right: [\"s\", \"t\"]",
+];
+/// The first line as fastgate keeps it: cut at 240 characters, inside the printed value.
+const OUTPUT: &[&str] = &[
+    r#"assertion `left != right` failed: Output { status: ExitStatus(unix_wait_status(0)), stdout: "{\n  \"schema_version\": 1,\n  \"command\": \"check\",\n  \"ok\": true,\n  \"exit_code\": 0,\n  \"summary\": {\n    \"file\": \"/tmp/.fastgate-1000…"#,
+    "  left: Some(0)",
+    " right: Some(0)",
+];
+const CONTRACT: &[&str] = &[
+    r#"the committed contract names no change: {"schema_version":1,"command":"run","ok":true,"exit_code":0,"run_id":"1797757765804"}"#,
+];
+const UNWRAPPED: &[&str] = &[
+    r#"called `Result::unwrap()` on an `Err` value: [Diagnostic { code: Code { id: "FG2060", exit: Usage }, cause: "this config is older than 0.4.0" }]"#,
+];

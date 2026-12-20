@@ -21,6 +21,9 @@ pub(super) fn inspect(
         ));
     }
     if git_ok {
+        if let Some(saved) = last_hints(loaded) {
+            hints.extend(saved)
+        }
         let redactor = std::cell::OnceCell::new();
         let visible = |path: &std::path::Path| {
             redactor
@@ -38,6 +41,29 @@ pub(super) fn inspect(
     }
     clippy_reuse_hints(loaded, hints);
     trimpath_hints(loaded, hints);
+}
+
+/// The last walk already established which folder crossed the limit. Never repeat it here.
+fn last_hints(loaded: &Loaded) -> Option<std::collections::BTreeSet<String>> {
+    let location = fastgate_store::locate().ok()?;
+    if !location.path.is_dir() {
+        return None;
+    }
+    let home = fastgate_store::Home::open(&location).ok()?;
+    let id = crate::runview::project_id(loaded).ok()?;
+    let results = fastgate_cache::ordinary::Results::open_read_only(&home, &id).ok()?;
+    Some(
+        loaded
+            .config
+            .model
+            .targets
+            .keys()
+            .filter_map(|name| {
+                let note = results.verdict_note(&loaded.root, name)?;
+                loaded.project.fastignore.current_hint(&note.why)
+            })
+            .collect(),
+    )
 }
 
 /// Names the Go targets that build with trimmed paths, because a test that finds its own files
@@ -88,9 +114,11 @@ fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {
         for &(lint_name, lint_unit) in &lint_units {
             if lint_unit.same_target(tc_unit) && lint_unit.clippy != tc_unit.clippy {
                 hints.push(format!(
-                    "typecheck unit `{tc_name}` cannot reuse lint unit `{lint_name}`'s Clippy \
-                     result because `[rust.lint]` and `[rust.typecheck]` set different \
-                     `all-targets` or `no-deps` values"
+                    "typecheck unit `{tc_name}` runs its own Clippy beside lint unit \
+                     `{lint_name}`, because `[rust.lint]` and `[rust.typecheck]` set different \
+                     `all-targets` or `no-deps` values; a passing `{lint_name}` already gives the \
+                     gate's typecheck rung every module it checked, so keep `{tc_name}` only for \
+                     the check it asks for on its own"
                 ));
             }
         }

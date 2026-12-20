@@ -12,6 +12,7 @@ use fastgate_diag::{
     },
 };
 use fastgate_reuse::observe::Gap;
+use fastgate_workspace::config::FastIgnore;
 use std::path::Path;
 
 impl Run<'_> {
@@ -27,11 +28,8 @@ impl Run<'_> {
     }
 
     /// A test read `path`, an ignored file that changed during the run, so the run stores no pass.
-    pub(super) fn warn_changed(&mut self, target: &str, path: &Path, name: &str) {
-        let Some((shown, name)) = self
-            .visible_ignored(path)
-            .zip(self.visible_ignored(Path::new(name)))
-        else {
+    pub(super) fn warn_changed(&mut self, target: &str, path: &Path, why: &mut String) {
+        let Some(shown) = self.visible_ignored(path) else {
             self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a test read it while `{target}` ran. The pass was not stored."));
             return;
         };
@@ -39,6 +37,20 @@ impl Run<'_> {
             "`{shown}` changed while `{target}` ran, after a test read it, and Git ignores it, so \
              the pass is not stored and the next run starts `{target}` again."
         );
+        if let Some(advice) = super::super::cargo_advice::program(
+            self.loaded,
+            &self.place.repo,
+            self.redactor(),
+            path,
+            true,
+        ) {
+            why.push_str(". ");
+            why.push_str(&advice);
+            text.push(' ');
+            text.push_str(&advice);
+            self.warn(&RUN_WRITES_INPUT, &text);
+            return;
+        }
         if let Some(offer) = self.rewrites_line([path], 0) {
             text.push_str(&format!(
                 " If `{target}` is the only program that writes it during its run, commit these \
@@ -50,10 +62,10 @@ impl Run<'_> {
                 text.push_str(&format!("{note}."));
             }
         }
-        text.push_str(&format!(
-            " If it is a cache and no test reads what an earlier run left there, add `{name}` to \
-             `[cache] exclude`"
-        ));
+        if let Some(hint) = self.place.exclude.hint(path) {
+            text.push(' ');
+            text.push_str(&hint);
+        }
         self.warn(&RUN_WRITES_INPUT, &text);
     }
 
@@ -62,12 +74,7 @@ impl Run<'_> {
         if !self.loaded.project.warnings.ignored_read {
             return;
         }
-        let mut text = stamped_text(
-            target,
-            stamped,
-            Path::new(&self.place.repo.prefix),
-            self.redactor(),
-        );
+        let mut text = stamped_text(target, stamped, &self.place.exclude, self.redactor());
         if stamped.left_out > 0 {
             text.push_str(&format!(
                 " {} opened files past the first {} or {} MiB are not checked, so a change to \
@@ -86,23 +93,27 @@ impl Run<'_> {
     }
 }
 
-fn stamped_text(target: &str, stamped: &Stamped, prefix: &Path, redactor: &Redactor) -> String {
+fn stamped_text(
+    target: &str,
+    stamped: &Stamped,
+    rules: &FastIgnore,
+    redactor: &Redactor,
+) -> String {
     let total = stamped.count + stamped.private.len() + stamped.left_out;
-    let own = stamped.first.strip_prefix(prefix).unwrap_or(&stamped.first);
-    let visible = redactor
-        .visible_ignored(&stamped.first)
-        .zip(redactor.visible_ignored(own))
-        .zip(redactor.visible_ignored(Path::new(&stamped.name)));
     let more = if total > 1 {
         format!(" and {} more", total - 1)
     } else {
         String::new()
     };
-    let mut text = if let Some(((first, own), name)) = visible {
-        format!(
-            "The pass for `{target}` now checks ignored file `{first}`{more}, which a test opened. \
-            If tests read it, add `include = [\"{own}\"]` to its boundary; if it is a cache, add `{name}` to `[cache] exclude`."
-        )
+    let mut text = if let Some(first) = redactor.visible_ignored(&stamped.first) {
+        let mut text = format!(
+            "The pass for `{target}` now checks ignored file `{first}`{more}, which a test opened."
+        );
+        if let Some(hint) = rules.hint(&stamped.first) {
+            text.push(' ');
+            text.push_str(&hint);
+        }
+        text
     } else {
         format!("A test in `{target}` opened 1 protected ignored file{more}.")
     };
@@ -144,15 +155,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_winning_keep_rule_silences_only_the_hint_for_the_opened_file() {
+        let stamped = Stamped {
+            first: "dist/build/output.json".into(),
+            count: 1,
+            ..Default::default()
+        };
+        let files = [(
+            ".fastignore".to_owned(),
+            "!/dist/build/output.json\n".to_owned(),
+        )];
+        let rules = FastIgnore::parse(files.into()).unwrap();
+        let text = stamped_text("t", &stamped, &rules, &Redactor::default());
+        assert!(text.contains("`dist/build/output.json`"), "{text}");
+        assert!(!text.contains(".fastignore"), "{text}");
+    }
+
+    #[test]
     fn a_private_file_seen_after_a_public_one_is_only_counted() {
         let stamped = Stamped {
             first: "dist/public".into(),
-            name: "dist".into(),
             count: 1,
             private: vec!["dist/.env.private-later".into()],
             ..Default::default()
         };
-        let text = stamped_text("t", &stamped, Path::new(""), &Redactor::default());
+        let rules = FastIgnore::parse(Default::default()).unwrap();
+        let text = stamped_text("t", &stamped, &rules, &Redactor::default());
         assert!(text.contains("dist/public") && text.contains("protected"));
         assert!(!text.contains("private-later"));
     }

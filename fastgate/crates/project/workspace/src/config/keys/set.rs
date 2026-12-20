@@ -46,6 +46,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "typescript.lint.threads",
     "typescript.format.threads",
     "typescript.typecheck.threads",
+    "typescript.typecheck.checker",
     "python.threads",
     "python.lint.threads",
     "python.typecheck.threads",

@@ -17,4 +17,4 @@ pub mod tool;
 pub mod tools;
 
 pub use engine::{Job, run_jobs};
-pub use run::{Control, Ctx, ReportBudget, Scope};
+pub use run::{Control, Ctx, ReportBudget, ReportLimits, Scope};

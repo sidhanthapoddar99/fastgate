@@ -77,18 +77,26 @@ fn a_should_panic_case_that_fails_with_a_reason_is_a_failure() {
     }
 }
 
+/// A nested harness prints its own summary on the case's stdout, and a wrapper may cut the case's
+/// own one off, so more than one summary gives no time, and the case is held to its wall time.
 #[test]
 fn nested_harness_output_cannot_replace_the_outer_outcome_or_supply_its_time() {
     let outer = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s";
-    let noise = format!(
-        "running 1 test\ntest outer ... \nrunning 1 test\ntest nested ... ok\n{outer}\nok\n{outer}\n"
-    );
+    let nested = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+    for noise in [
+        format!(
+            "running 1 test\ntest outer ... \nrunning 1 test\ntest nested ... ok\n{nested}\nok\n{outer}\n"
+        ),
+        // Two short summaries of children, and the case's own cut off by a wrapper.
+        format!("running 1 test\ntest outer ... \n{nested}\n{nested}\n"),
+    ] {
+        assert!(case_summary(&noise, Reported::Passed).is_none(), "{noise}");
+    }
     assert_eq!(
         witness("outer", b"ok outer\n", Some(0)),
         Ok(Reported::Passed)
     );
     assert!(witness("outer", b"", Some(0)).is_err());
-    assert!(case_summary(&noise, Reported::Passed).is_none());
     assert_eq!(
         case_summary(outer, Reported::Passed).unwrap().elapsed,
         Duration::from_millis(30)

@@ -8,6 +8,7 @@ use crate::app::log::Log;
 use crate::app::{Effect, Msg};
 use crate::testing::{Stage, committed, fits, story};
 use fastgate_status::{CommandFailure, CommandRun, Commands, Part, Status, TargetCost};
+use ratatui::crossterm::event::MouseEventKind;
 
 const SMALL: (u16, u16) = (80, 24);
 const FULL: (u16, u16) = (120, 40);
@@ -125,6 +126,15 @@ fn the_screens_are_the_committed_ones() {
     add("a gate that reused everything", SMALL, 8, "");
     add("its log alone", FULL, 11, "enter");
     let mut stage = Stage::new(story());
+    stage.styled(160, 48);
+    stage.press(&format!("2 {} enter", "down ".repeat(11)));
+    let at = row_of(&stage.screen(160, 48), "web ");
+    stage.mouse(MouseEventKind::Moved, at);
+    screens.push((
+        "the mouse over the row of web at 160 by 48".into(),
+        stage.screen(160, 48),
+    ));
+    let mut stage = Stage::new(story());
     stage.styled(120, 40);
     stage.press("3 end enter");
     screens.push((
@@ -132,6 +142,51 @@ fn the_screens_are_the_committed_ones() {
         stage.screen(120, 40),
     ));
     committed("opened", &screens);
+}
+
+/// The place of the first cell of a row of the time line that starts with this name.
+fn row_of(screen: &str, name: &str) -> (u16, u16) {
+    let found = screen.lines().enumerate().find_map(|(row, line)| {
+        let inner = inside(line)?;
+        let start = inner.trim_start_matches([' ', '▌']);
+        let at = line.find(start).filter(|_| start.starts_with(name))?;
+        Some((crate::fmt::cells(&line[..at]) as u16, row as u16))
+    });
+    found.unwrap_or_else(|| panic!("no row of {name:?} in\n{screen}"))
+}
+
+#[test]
+fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
+    let mut stage = opened(friday(|_| ()), WIDE, None);
+    let before = stage.screen(160, 48);
+    says(&before, &["▌ api", "── api ─"]);
+    stage.did.clear();
+    let web = row_of(&before, "web ");
+    stage.mouse(MouseEventKind::Moved, web);
+    let over = stage.screen(160, 48);
+    says(&over, &["▌ web", "── web ─"]);
+    assert!(!over.contains("▌ api"), "{over}");
+    assert!(
+        stage.did.is_empty(),
+        "a hover reads no log: {:?}",
+        stage.did
+    );
+    // Its bar is part of its row too.
+    stage.mouse(MouseEventKind::Moved, (web.0 + 30, web.1));
+    says(&stage.screen(160, 48), &["── web ─"]);
+    stage.mouse(MouseEventKind::Moved, (0, 0));
+    says(&stage.screen(160, 48), &["▌ api", "── api ─"]);
+    // Tab moves on from the chosen target, as before, and the mark follows the keys.
+    stage.mouse(MouseEventKind::Moved, web);
+    stage.press("tab");
+    let after = stage.screen(160, 48);
+    assert!(!after.contains("── api ─"), "{after}");
+    let rule = after
+        .split("── ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next());
+    let rule = rule.expect("a rule with a name");
+    says(&after, &[&format!("▌ {rule} ")]);
 }
 
 #[test]

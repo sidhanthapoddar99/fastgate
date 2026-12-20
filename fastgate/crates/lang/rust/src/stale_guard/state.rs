@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const RECORD_HEADER: &str = "fg-guard-v3";
@@ -23,8 +22,6 @@ const RETRY_LOCK_FILE: &str = "retry.lock";
 /// A unit may watch a folder of some hundred thousand files.
 const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EXTRA_INPUTS: usize = 4096;
-
-static MARKER_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Whether fastgate itself had Cargo build in `output_dir`.
 pub(crate) fn has_records(output_dir: &Path) -> bool {
@@ -206,18 +203,24 @@ pub(super) fn forget_checkout(
     }
 }
 
-/// Writes and immediately removes a unique tiny file in `output_dir` to sample the filesystem's
-/// own current modification timestamp without racing concurrent builds.
+/// Sample the build filesystem's clock without adding a name to the
+/// watched output root. On filesystems without unnamed files, keep the
+/// temporary name in the existing guard store if it uses the same clock.
+/// Creating that store here would claim an unverified build as our own.
 pub(super) fn touch_marker(output_dir: &Path) -> Option<Timestamp> {
     fs::create_dir_all(output_dir).ok()?;
-    let seq = MARKER_SEQ.fetch_add(1, Ordering::Relaxed);
-    let path = output_dir.join(format!(".fastgate-guard-mark-{}-{seq}", std::process::id()));
-    fs::write(&path, b"").ok()?;
-    let mtime = fs::symlink_metadata(&path)
-        .ok()
-        .map(|meta| file::modified(&meta));
-    let _ = fs::remove_file(&path);
-    mtime
+    let store = store_dir(output_dir);
+    let private = fs::symlink_metadata(&store).ok().is_some_and(|meta| {
+        meta.is_dir()
+            && !file::is_link(&meta)
+            && matches!(
+                (file::id_with_metadata(&store, &meta), file::id_following(output_dir)),
+                (Ok(a), Ok(b)) if a.device == b.device
+            )
+    });
+    let folder = if private { &store } else { output_dir };
+    let probe = tempfile::tempfile_in(folder).ok()?;
+    Some(file::modified(&probe.metadata().ok()?))
 }
 
 pub(super) fn read_mtime(path: &Path) -> Option<Timestamp> {

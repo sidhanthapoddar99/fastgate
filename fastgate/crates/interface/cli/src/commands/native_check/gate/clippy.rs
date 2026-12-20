@@ -1,22 +1,37 @@
-//! Carry the verdict of an exact Clippy invocation between two rows of one gate run.
+//! Carry the lint rung's Clippy passes to the typecheck rung of one gate run: the verdict of an
+//! exact twin invocation, and the modules a passing lint Clippy type-checked.
 
-use super::super::{pick::Pick, probe::Observation, worker::SharedCheck};
+use super::super::{
+    Kind,
+    coverage::lends,
+    pick::Pick,
+    probe::Observation,
+    worker::{Borrowed, SharedCheck},
+};
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::{Scope, inputs::receipt::FileReceipt};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::commands) struct SharedClippy<'a> {
     lint: &'a Pick,
     aliases: BTreeMap<&'a str, &'a str>,
+    /// The lint units whose pass also answers for the typecheck rung.
+    providers: BTreeSet<&'a str>,
     evidence: Option<Evidence>,
+    /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
+    /// twin run, so the gate confirms the evidence again after the rung's later work.
+    pub(in crate::commands::native_check) lent: bool,
 }
 
+/// What the lint rung proved, bound to the inputs it saw.
 struct Evidence {
     binding: String,
-    live: FileReceipt,
+    /// The receipt of the files the fresh units read. `None` when only stored passes, which the
+    /// lint rung confirmed again after its own work, answered.
+    live: Option<FileReceipt>,
     units: Vec<UnitResult>,
 }
 
@@ -26,62 +41,119 @@ impl<'a> SharedClippy<'a> {
         [lint, types]: &'a [Pick; 2],
     ) -> Option<Self> {
         let aliases = aliases(loaded, lint, types);
-        (!aliases.is_empty()).then_some(Self {
+        let providers: BTreeSet<_> = lint
+            .jobs(loaded)
+            .into_iter()
+            .map(|job| job.unit.name.as_str())
+            .filter(|name| lends(loaded, name, Kind::Typecheck))
+            .collect();
+        (!aliases.is_empty() || !providers.is_empty()).then_some(Self {
             lint,
             aliases,
+            providers,
             evidence: None,
+            lent: false,
         })
     }
 
+    /// Keeps the lint rung's passes that a later rung may take: fresh ones only with a live
+    /// receipt, and stored ones that the rung confirmed after its work.
     pub(super) fn remember(
         &mut self,
         binding: String,
         live: FileReceipt,
-        mut units: Vec<UnitResult>,
+        fresh: Vec<UnitResult>,
+        answered: Vec<UnitResult>,
     ) {
-        units.retain(|unit| {
-            unit.status() == Status::Passed
-                && unit
-                    .stale_build_guard
-                    .as_ref()
-                    .is_none_or(|guard| !guard.retried)
-                && self.aliases.values().any(|name| *name == unit.name())
-        });
+        let windowed = live.has_window();
+        let fresh = fresh.into_iter().filter(|_| windowed);
+        let units: Vec<_> = fresh
+            .chain(answered)
+            .filter(|unit| {
+                unit.status() == Status::Passed
+                    && unit
+                        .stale_build_guard
+                        .as_ref()
+                        .is_none_or(|guard| !guard.retried)
+                    && (self.providers.contains(unit.name())
+                        || self.aliases.values().any(|name| *name == unit.name()))
+            })
+            .collect();
         if !units.is_empty() {
             self.evidence = Some(Evidence {
                 binding,
-                live,
+                live: windowed.then_some(live),
                 units,
             });
         }
     }
 
-    pub(super) fn confirm(&self, reference: &str, loaded: &Loaded, repo: &Repo) -> bool {
+    /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
+    pub(in crate::commands) fn lent(&self) -> bool {
+        self.lent
+    }
+
+    /// Whether the evidence still stands: the lint selection and every input it bound are as they
+    /// were, and the fresh units' receipt still verifies. Each call observes the files again.
+    pub(in crate::commands) fn confirm(
+        &self,
+        reference: &str,
+        loaded: &Loaded,
+        repo: &Repo,
+    ) -> bool {
         let Some(evidence) = &self.evidence else {
             return false;
         };
         let current = Observation::take(loaded, repo, self.lint, true)
             .and_then(|observed| observed.binding(loaded, self.lint, reference));
         current.is_ok_and(|binding| binding == evidence.binding)
-            && evidence.live.verify().is_ok()
-            && evidence.live.window_has_fifo().is_ok_and(|fifo| !fifo)
+            && evidence.live.as_ref().is_none_or(|live| {
+                live.verify().is_ok() && live.window_has_fifo().is_ok_and(|fifo| !fifo)
+            })
     }
 
+    /// What the typecheck rung takes from the lint rung: each exact twin's result, once its
+    /// evidence is confirmed, and each lint pass that checked a changed source of the rung or, for a
+    /// whole run with no typecheck unit, every lint pass. The caller confirms the credit again
+    /// after the rung's own work, before it keeps a pass that used it.
     pub(super) fn typecheck(
         &self,
         reference: &str,
         loaded: &Loaded,
         repo: &Repo,
         pick: &Pick,
-    ) -> Vec<SharedCheck> {
-        let mut shared = Vec::new();
-        let Some(evidence) = self
-            .evidence
-            .as_ref()
-            .filter(|_| self.confirm(reference, loaded, repo))
-        else {
-            return shared;
+    ) -> Borrowed<'_> {
+        let Some(evidence) = &self.evidence else {
+            return Borrowed::default();
         };
+        let credit = evidence
+            .units
+            .iter()
+            .filter(|unit| self.providers.contains(unit.name()))
+            .filter(|unit| {
+                pick.borrows_whole()
+                    || pick
+                        .gate_sources
+                        .iter()
+                        .any(|path| unit.covered_paths().contains(path))
+            })
+            .collect();
+        let aliases = self.aliased(loaded, pick, evidence);
+        let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo) {
+            aliases
+        } else {
+            Vec::new()
+        };
+        Borrowed { aliases, credit }
+    }
+
+    fn aliased<'e>(
+        &self,
+        loaded: &Loaded,
+        pick: &Pick,
+        evidence: &'e Evidence,
+    ) -> Vec<SharedCheck<'e>> {
+        let mut shared = Vec::new();
         for job in pick.jobs(loaded) {
             let name = &job.unit.name;
             let Some(original) = self
@@ -99,8 +171,8 @@ impl<'a> SharedClippy<'a> {
                 continue;
             }
             shared.push(SharedCheck {
-                result: original.clone().reported_as(name),
-                source: original.name().to_owned(),
+                original,
+                name: name.clone(),
             });
         }
         shared

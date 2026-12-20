@@ -15,8 +15,8 @@ use fastgate_workspace::config::Config;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// A target or a part that reused its pass, and the steps that run before it.
-pub(in crate::commands::run) type Leaf = (String, Vec<String>);
+/// A reused leaf, its parent steps and the worker's actual grant, if any.
+pub(in crate::commands::run) type Leaf = (String, Vec<String>, Option<u64>);
 
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
@@ -26,39 +26,48 @@ pub(in crate::commands::run) fn moved(
     (verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
 ) -> BTreeMap<String, Moved> {
     let _span = fastgate_base::trace::span("coordinator_reuse");
-    let names: Vec<String> = leaves.iter().map(|(name, _)| name.clone()).collect();
-    let asked = leaves
-        .into_iter()
-        .map(|leaf| keyed(leaf, lease, (root, config, languages)));
-    match (verdicts, asked.collect()) {
-        (Some(verdicts), Some(asked)) => verdicts.moved(asked, since),
-        // What cannot be looked at again proves nothing.
-        _ => names
-            .into_iter()
-            .map(|name| (name, Moved::default()))
-            .collect(),
+    let mut missing = BTreeMap::new();
+    let mut asked = Vec::new();
+    for leaf in leaves {
+        let name = leaf.0.clone();
+        if verdicts.is_some()
+            && let Some(job) = keyed(leaf, lease, (root, config, languages))
+        {
+            asked.push(job);
+        } else {
+            missing.insert(name, Moved::default());
+        }
     }
+    if let Some(verdicts) = verdicts
+        && !asked.is_empty()
+    {
+        missing.extend(verdicts.moved(asked, since));
+    }
+    missing
 }
 
 /// `leaf` with the environment that its pass is keyed by, or `None` when nothing can key it.
 fn keyed(
-    (name, above): Leaf,
+    (name, above, grant): Leaf,
     lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),
 ) -> Option<verdict_cache::Asked> {
     let run = config.runs.get(&name)?;
     let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
-    if let Some(width) = run.kind.command_width() {
+    let grant = grant.filter(|w| *w != 0);
+    let limit = run.kind.command_width().map(u64::from);
+    if grant.is_some() || limit.is_some() {
         for key in std::iter::once(fastgate_base::env::THREADS_ENV)
             .chain(fastgate_base::env::TOOL_WIDTH_ENV_NAMES)
         {
             if let Some(value) = environment.get_mut(key) {
-                *value = width.min(value.parse().ok()?).to_string();
+                let width = grant.or_else(|| value.parse().ok())?;
+                *value = width.min(limit.unwrap_or(width)).to_string();
             }
         }
     }
     environment.extend(run.env.clone());
-    let env = session::keyed_environment(config, languages, root, run, environment)?;
+    let env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
     Some((name, env, above))
 }
 
@@ -76,7 +85,7 @@ pub(in crate::commands::run) fn failed<'v>(
         let run = place.1.runs.get(&target.name);
         target.red_leaves(run.map_or(&[][..], |run| &run.needs))
     });
-    let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec()));
+    let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec(), None));
     let failed: Vec<_> = leaves
         .filter_map(|leaf| keyed(leaf, lease, place))
         .collect();
@@ -120,12 +129,14 @@ impl Work<'_> {
     /// Those of the run's targets, each answered whole, whose pass no longer matches.
     pub(in crate::commands::run) fn answers_moved(&self, home: &Home) -> BTreeMap<String, Moved> {
         let leaves = self.picked.targets.iter();
-        let leaves: Vec<Leaf> = leaves.map(|name| (name.clone(), Vec::new())).collect();
+        let leaves: Vec<Leaf> = leaves
+            .map(|name| (name.clone(), Vec::new(), None))
+            .collect();
         match self.looking_from(home) {
             Some(dir) => self.moved(home, &dir, leaves, &[]),
             None => leaves
                 .into_iter()
-                .map(|(name, _)| (name, Moved::default()))
+                .map(|(name, ..)| (name, Moved::default()))
                 .collect(),
         }
     }
@@ -153,7 +164,7 @@ pub(in crate::commands::run) fn check(
         let needs = needs.get(&target.name).map_or(&[][..], Vec::as_slice);
         let found = target.reused_leaves(needs);
         found
-            .map(|(name, above)| (name.to_owned(), above.to_vec()))
+            .map(|(name, above)| (name.to_owned(), above.to_vec(), None))
             .collect()
     };
     let reused: Vec<Leaf> = report.targets.iter().flat_map(leaves).collect();
@@ -162,7 +173,7 @@ pub(in crate::commands::run) fn check(
     }
     let moved = look(reused);
     for target in &mut report.targets {
-        for (leaf, _) in leaves(target) {
+        for (leaf, ..) in leaves(target) {
             if let Some(moved) = moved.get(&leaf) {
                 target.take_back(&leaf, refusal(&leaf, moved));
                 if let Some(note) = notes.get_mut(&leaf) {
@@ -185,16 +196,16 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
         true => format!("Run again: the pass is deleted, so the next run runs `{target}` fresh"),
         false => "Run again with `--no-cache`, because the pass could not be deleted".to_owned(),
     };
-    let exclude = match &moved.exclude {
-        Some(name) => format!(". If a run writes this file each time, add `{name}` to `[cache] exclude`"),
-        None if moved.protected => String::new(),
-        None => ". If a run writes this file each time, name it in `[cache] exclude`, unless Git tracks it".to_owned(),
-    };
+    let hint = moved
+        .hint
+        .as_ref()
+        .map(|text| format!(". {text}"))
+        .unwrap_or_default();
     Diagnostic::error(
         &code::REUSED_PASS_MOVED,
         format!(
             "`{target}` was answered from its last pass, and then {what} while the rest of the run \
-             went on. {next}{exclude}"
+             went on. {next}{hint}"
         ),
     )
 }

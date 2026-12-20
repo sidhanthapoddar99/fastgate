@@ -35,12 +35,14 @@ pub(super) fn run(
     mode: &Mode<'_>,
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
+    if ctx.run_worker.is_some() {
+        crate::frame::worker::receive_known(0);
+    }
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its worker, so this check is under it.
         super::exact::check(args, &repo, &loaded)?;
-        crate::frame::worker::receive_known(ctx, 0);
         let selection = Selection::make(loaded, repo, mode)?;
         return work(ctx, args, mode, worker, selection, report);
     }
@@ -344,10 +346,10 @@ fn launch_worker(
     interrupt: &Interrupt,
     report: &mut Report,
 ) -> Result<(), Failure> {
-    // Only the inherited stdout handle reaches the worker. It first holds what Cargo said to this
+    // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
     // gate so far, and the worker's report goes on after it.
     let mut capture = tempfile::tempfile().map_err(io_fault)?;
-    let known = fastgate_lang_rust::cargo::answers();
+    let known = crate::languages::answers();
     capture.write_all(&known).map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
     let mut argv = crate::frame::worker_args(plan).map_err(io_fault)?;

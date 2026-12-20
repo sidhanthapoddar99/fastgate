@@ -32,7 +32,10 @@ impl RustRunner<'_> {
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
-        (member, database): (&pool::slots::Member, Option<&super::database::Database<'_>>),
+        (member, database): (
+            &pool::slots::Member,
+            Option<&fastgate_run::database::TargetDatabase<'_>>,
+        ),
         mut planned: Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
         let (metadata, deadline) = (planned.metadata, planned.deadline);

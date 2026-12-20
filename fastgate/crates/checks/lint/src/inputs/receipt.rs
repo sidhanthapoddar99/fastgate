@@ -280,7 +280,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
         digest.update(id.device.to_le_bytes());
         digest.update(id.inode.to_le_bytes());
         digest.update(file::attributes(&metadata).to_le_bytes());
-        if file::is_link(&metadata) {
+        if metadata.is_symlink() {
             links += 1;
             if links > MAX_LINKS {
                 return Err(invalid("too many links in a native input path"));

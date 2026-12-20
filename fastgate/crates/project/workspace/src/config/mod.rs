@@ -23,6 +23,7 @@ pub mod view;
 
 pub use build::ROOT_WORD;
 pub use build::checks::Check;
+pub use build::gate::WithoutPaths;
 pub use build::graph::{JobId, RunGraph};
 pub use build::join::Place;
 pub use build::resolve::{Config, Log, RustBuilds};
@@ -49,10 +50,13 @@ pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
     ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
-    LoadOptions, Loaded, LoadedGlobal, MachineFolder, PROJECT_FILE, PROJECT_FOLDER, check_updates,
-    find, folder_is_home, in_project_folder, load, load_global,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, OLDEST_CONFIG, PROJECT_FILE, PROJECT_FOLDER,
+    check_updates, find, folder_is_home, in_project_folder, load, load_global,
 };
 pub use tree::source::Source;
 pub use view::show;
 #[cfg(feature = "schema")]
 pub use view::{explain, schema};
+
+mod fast_ignore;
+pub use fast_ignore::{FastIgnore, IgnoreDecision};

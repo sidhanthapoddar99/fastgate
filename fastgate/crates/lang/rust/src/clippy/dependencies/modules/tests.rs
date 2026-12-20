@@ -1,4 +1,5 @@
 use super::*;
+use crate::clippy::dependencies::platform::{Cfg, Target};
 use std::fs;
 
 const LIB: &str = r#"#![allow(dead_code)]
@@ -141,11 +142,22 @@ fn crate_tree(lib: &str, files: &[(&str, &str, bool)]) -> (tempfile::TempDir, BT
 }
 
 fn walk(dir: &tempfile::TempDir, loaded: &BTreeSet<PathBuf>, test: bool) -> Vec<String> {
+    walk_for(dir, loaded, test, None)
+}
+
+fn walk_for(
+    dir: &tempfile::TempDir,
+    loaded: &BTreeSet<PathBuf>,
+    test: bool,
+    target: Option<&Target>,
+) -> Vec<String> {
     let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let features = BTreeSet::from(["on".to_owned()]);
     let facts = Facts {
         features: &features,
         test,
+        target,
+        absent_is_unset: true,
     };
     let crate_root = root.join("src/lib.rs");
     let mut credited: Vec<_> = checked(&root, &crate_root, loaded, &facts, &mut Sources::default())
@@ -194,6 +206,8 @@ fn artifacts_of_one_read_parse_each_module_file_once() {
     let facts = |test| Facts {
         features: &features,
         test,
+        target: None,
+        absent_is_unset: true,
     };
     let crate_root = root.join("src/lib.rs");
     let before = parses();
@@ -214,4 +228,40 @@ fn artifacts_of_one_read_parse_each_module_file_once() {
     };
     assert_eq!(library, alone(false));
     assert_eq!(tested, alone(true));
+}
+
+fn cfg(set: &[(&str, Option<&str>)]) -> Cfg {
+    let set = set
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned)));
+    set.collect()
+}
+
+/// rustc loads a module behind `cfg(target_os = ...)` only for that target, so the build's own
+/// target proves it loads; a name flags may set, such as `target_feature`, proves nothing.
+#[test]
+fn a_module_the_target_gates_earns_credit_on_that_target_alone() {
+    let lib = "#[cfg(target_os = \"linux\")]\nmod linux;\n#[cfg(not(unix))]\nmod elsewhere;\n\
+               #[cfg(target_feature = \"sse2\")]\nmod featured;\n";
+    let files = [
+        ("src/linux.rs", "", true),
+        ("src/elsewhere.rs", "", true),
+        ("src/featured.rs", "", true),
+    ];
+    let (dir, loaded) = crate_tree(lib, &files);
+    let linux = Target::known(cfg(&[
+        ("target_os", Some("linux")),
+        ("unix", None),
+        ("target_feature", Some("sse2")),
+    ]));
+    let linux = walk_for(&dir, &loaded, false, Some(&linux));
+    assert_eq!(linux, ["src/lib.rs", "src/linux.rs"]);
+    let windows = Target::known(cfg(&[("target_os", Some("windows")), ("windows", None)]));
+    let windows = walk_for(&dir, &loaded, false, Some(&windows));
+    assert_eq!(windows, ["src/elsewhere.rs", "src/lib.rs"]);
+    assert_eq!(
+        walk(&dir, &loaded, false),
+        ["src/lib.rs"],
+        "no known target proves nothing"
+    );
 }

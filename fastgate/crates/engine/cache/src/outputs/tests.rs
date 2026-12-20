@@ -19,7 +19,10 @@ impl Checkout {
     fn outputs(&self, roots: &[&str], exclude: &[&str], made: &[&str]) -> Outputs {
         let top = self.top();
         let roots: Vec<_> = roots.iter().map(|root| top.join(root)).collect();
-        let exclude = exclude.iter().map(|name| (*name).to_owned()).collect();
+        let exclude = fastgate_workspace::config::FastIgnore::parse(
+            [(".fastignore".into(), exclude.join("\n"))].into(),
+        )
+        .unwrap();
         Outputs::new(&top, Path::new("app"), &roots, &exclude, &globs(made)).expect("an answer")
     }
 
@@ -62,7 +65,7 @@ fn a_root_through_a_link_or_elsewhere_is_placed_where_it_leads() {
     let home = fastgate_base::path::canonical(home.path()).expect("resolved");
     let top = checkout.top();
     let roots = [home.join("cache/go-build"), top.join("app/./out/x")];
-    let outputs = Outputs::new(&top, at("app"), &roots, &BTreeSet::new(), &[]).expect("answer");
+    let outputs = Outputs::new(&top, at("app"), &roots, &Default::default(), &[]).expect("answer");
     assert!(outputs.prune(&home.join("cache/go-build/00")));
     assert!(!outputs.prune(&home.join("cache")));
     assert_eq!(outputs.ignored(at("app/out/x/y")), Some(Proof::Tool));
@@ -162,7 +165,7 @@ fn every_runners_cache_folders_are_outputs_by_a_fact_of_their_tool_or_the_list()
     let shares = ["go", "go-tmp", "cmake", "jest"].map(|share| home.join(share));
     let mut roots = vec![top.join("app/target")];
     roots.extend(shares.iter().cloned());
-    let exclude = BTreeSet::new();
+    let exclude = Default::default();
     let dotnet = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts", "**/TestResults"];
     let outputs =
         Outputs::new(&top, at("app"), &roots, &exclude, &globs(&dotnet)).expect("an answer");

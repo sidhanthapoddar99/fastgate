@@ -89,17 +89,9 @@ fn an_ignored_lane_file_swapped_and_put_back_during_the_run_stores_no_pass() {
         assert!(!why(&report).contains("was stored"), "{file}: {report}");
         let warned = said(&report, "FG6038");
         assert_eq!(warned.len(), 1, "{file}: {report}");
-        let folder = if file.contains("dist") {
-            "dist"
-        } else {
-            "fixture.log"
-        };
-        for line in [
-            format!("[target.t]\nrewrites = [\"{file}\"]"),
-            format!("add `{folder}` to `[cache] exclude`"),
-        ] {
-            assert!(warned[0].contains(&line), "{line}: {}", warned[0]);
-        }
+        let rewrites = format!("[target.t]\nrewrites = [\"{file}\"]");
+        assert!(warned[0].contains(&rewrites), "{rewrites}: {}", warned[0]);
+        super::whole::assert_hint(warned[0], file);
         project.write("data/input.txt", "one");
         project.reused("the pass of before stays");
         project.write("data/input.txt", "two");
@@ -146,7 +138,7 @@ fn an_ignored_file_read_through_a_mapping_gets_a_stamp() {
     assert!(why(&report).contains("was stored"), "{report}");
     let noted = said(&report, "FG2048");
     assert_eq!(noted.len(), 1, "{report}");
-    assert!(noted[0].contains("data/dist/fixture.json"), "{}", noted[0]);
+    super::whole::assert_hint(noted[0], "data/dist/fixture.json");
     project.write("data/dist/fixture.json", "A2");
     project.fresh_once("the mapped file changed");
 }
@@ -306,7 +298,7 @@ fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
         assert_eq!(messages.len(), 1, "{report}");
         assert!(!report.to_string().contains(token));
         assert!(messages[0].contains("protected"), "{messages:?}");
-        for hint in ["exclude", "include =", "rewrites ="] {
+        for hint in [".fastignore", "include =", "rewrites ="] {
             assert!(!messages[0].contains(hint), "{messages:?}");
         }
     }
@@ -355,4 +347,41 @@ fn protected_ignored_name_from_an_earlier_read_cannot_reappear_after_removal() {
     assert_eq!(said(&report, "FG6038").len(), 1, "{report}");
     assert!(!report.to_string().contains("old-name.bin"), "{report}");
     assert!(!why(&report).contains("was stored"));
+}
+
+#[test]
+fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
+    let config = format!(
+        "{LANE}\n[target.builder]\nboundary='other'\nrunner='rust'\nselection='opt-in'\ntarget-dir='data/dist'\n"
+    );
+    for learned in [false, true] {
+        let p = Project::command(&config);
+        p.write(".gitignore", "/target\n/data/dist/\n");
+        p.write("data/dist/tool.wasm", "a");
+        p.write("note", &format!("{HOLD}cat data/dist/tool.wasm\nif test -e 'GIT/edit'; then echo new >> data/dist/tool.wasm; fi\n"));
+        commit(p.root(), "another target's program");
+        if learned {
+            let first = p.fresh_once("learned the ignored program");
+            assert_eq!(said(&first, "FG2048").len(), 1, "{first}");
+            p.write("data/input.txt", "edited");
+        }
+        p.write(".git/edit", "");
+        let report = p.fresh("program changed after a read");
+        let messages = said(&report, "FG6038");
+        assert_eq!(messages.len(), 1, "{report}");
+        for text in [messages[0], why(&report)] {
+            assert!(
+                text.contains("declared as target-dir by `builder`"),
+                "{text}"
+            );
+            assert!(
+                text.contains("data/dist/tool.wasm") && text.contains("needs"),
+                "{text}"
+            );
+            assert!(
+                !text.contains(".fastignore") && !text.contains("rewrites ="),
+                "{text}"
+            );
+        }
+    }
 }

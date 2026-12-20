@@ -1,5 +1,5 @@
 //! The project's own `.fastgate/` folder, which people write and Git keeps: `boundaries/*.toml`,
-//! `.fastignore` and `skip.toml` belong to the project, and `local/*.toml` to one person. The reads
+//! `skip.toml` and the project root’s `.fastignore` belong to the project, and `local/*.toml` to one person. The reads
 //! table is read by the runs that use it.
 
 use super::layers::Found;
@@ -24,7 +24,8 @@ pub fn in_project_folder(path: &str) -> bool {
 pub const LOCAL_FOLDER: &str = ".fastgate/local";
 
 /// The paths every boundary leaves out, one per line as in a `.gitignore`.
-pub const FASTIGNORE: &str = ".fastgate/.fastignore";
+pub const FASTIGNORE: &str = ".fastignore";
+pub(in crate::config) const OLD_FASTIGNORE: &str = ".fastgate/.fastignore";
 
 const BOUNDARIES: &str = ".fastgate/boundaries/*.toml";
 const SKIPS: &str = ".fastgate/skip.toml";

@@ -20,6 +20,7 @@ const SHOWN: &[&str] = &[
     "threads",
     "reserve",
     "ram-budget",
+    "theme",
 ];
 
 /// The set values, or the config's errors when it did not load.
@@ -44,16 +45,36 @@ pub(super) fn text(loaded: &Result<Loaded, Failure>) -> String {
     text
 }
 
+/// How each kind a view leaves out ends, such as `(text, left out)`.
+const LEFT_OUT: &str = ", left out)";
+
+/// Whether `text` opens with one of the asides [`shown`] writes in place of a value: `(text, left
+/// out)`, `(<n> values, left out)` or `(a table, left out)`, so the scrubber never cuts one as a
+/// value and takes nothing else for one.
+pub(crate) fn opens_with_aside(text: &str) -> bool {
+    let Some(inside) = text.strip_prefix('(') else {
+        return false;
+    };
+    let Some(at) = inside.find(LEFT_OUT) else {
+        return false;
+    };
+    let kind = &inside[..at];
+    let values = kind
+        .strip_suffix(" values")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    kind == "text" || kind == "a table" || values
+}
+
 /// A number or a yes or no as it is; a plain word under one of [`SHOWN`]'s keys as it is; any
 /// other value as its kind only.
-fn shown(key: &str, value: &Value) -> String {
+pub(crate) fn shown(key: &str, value: &Value) -> String {
     let leaf = key.rsplit('.').next().unwrap_or(key);
     match value {
         Value::Bool(_) | Value::Number(_) | Value::Null => value.to_string(),
         Value::String(text) if SHOWN.contains(&leaf) && plain(text) => value.to_string(),
-        Value::String(_) => "(text, left out)".into(),
-        Value::Array(items) => format!("({} values, left out)", items.len()),
-        Value::Object(_) => "(a table, left out)".into(),
+        Value::String(_) => format!("(text{LEFT_OUT}"),
+        Value::Array(items) => format!("({} values{LEFT_OUT}", items.len()),
+        Value::Object(_) => format!("(a table{LEFT_OUT}"),
     }
 }
 

@@ -1,6 +1,8 @@
 //! Typechecks that their last pass answers, with tools that log each check and say what they read
 //! the way the pinned versions do.
 
+mod bun;
+mod checker;
 mod keys;
 mod links;
 mod outside;
@@ -130,6 +132,22 @@ impl Project {
 
     fn write(&self, file: &str, text: &str) {
         crate::common::write(self.root(), file, text);
+    }
+
+    /// Commit just the ignore contract, leaving the edited check inputs dirty.
+    fn exclude_generated(&self) {
+        self.write(".fastignore", "gen\n");
+        crate::common::git(self.root(), &["add", ".fastignore"]);
+        crate::common::git(
+            self.root(),
+            &[
+                "commit",
+                "-qm",
+                "exclude generated files",
+                "--",
+                ".fastignore",
+            ],
+        );
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {

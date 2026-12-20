@@ -62,6 +62,13 @@ pub struct Run {
     /// The entries of the project's skip list for this target. Those that leave a case out today
     /// enter the pass key.
     pub skips: Vec<super::skips::Skip>,
+    /// The `[database.<name>]` whose fresh copy each launch of the target gets: each native Rust
+    /// case, the command, or each file of a per-file command. For pytest, the controller's
+    /// database, which its worker-database path serves on its own.
+    pub database: Option<String>,
+    /// The connections each case may hold on `database`: its `connections-per-case`, or the
+    /// default. `None` without a database.
+    pub connections_per_case: Option<u32>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -130,9 +137,17 @@ impl RunKind {
         }
     }
 
-    /// Whether a declared thread cap is also the leaf's least width when no other leaf funds its
-    /// builds: a Rust target builds on its own width, so a capped one alone starts only with all
-    /// of its cap.
+    /// Whether a declared thread cap keeps a leaf's width for its whole run: every capped leaf but
+    /// a Rust target, whose tests borrow the run's spare threads once it runs. Such a leaf starts on
+    /// no less than half its cap.
+    pub fn fixed_by_cap(&self) -> bool {
+        !matches!(self, Self::Rust(_) | Self::Parts(_))
+            && (self.thread_cap().is_some() || self.command_width().is_some())
+    }
+
+    /// Whether a declared thread cap sets the leaf's least width when no other leaf funds its
+    /// builds: a Rust target builds on its own width, which its build cannot grow past, so a capped
+    /// one alone starts on no less than half its cap.
     pub fn starts_at_cap(&self) -> bool {
         matches!(
             self,
@@ -232,8 +247,6 @@ pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
     pub case_wrap: Vec<String>,
-    /// The `[database.<name>]` that gives each native case a copy.
-    pub database: Option<String>,
     pub filter: Option<String>,
     /// Sorted, disjoint module paths with their trailing `::`. Empty selects all modules.
     pub case_prefixes: Vec<String>,
@@ -357,6 +370,8 @@ pub(super) fn run_of(
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
         skips: Vec::new(),
+        database: def.database.as_ref().map(|name| name.value.clone()),
+        connections_per_case: None,
     };
     (faults.len() == before).then_some(run)
 }
@@ -531,25 +546,66 @@ fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'s
     fastgate_base::env::worker_database_env_error(&db.env, &def.worker_urls_env.as_ref()?.value)
 }
 
+/// Whether these words start fastgate's own database session: the program `fastgate`, by its
+/// name or a path, right before `wrap-db` or `db session`. The body of a shell's `-c` is read word
+/// by word, because the shell splits it; any other argument is one word, so a suite's filter or a
+/// literal argument that holds the same words starts nothing.
+fn opens_session(words: &[String]) -> bool {
+    let direct: Vec<&str> = words.iter().map(String::as_str).collect();
+    starts_session(&direct)
+        || shell_body(words).is_some_and(|body| {
+            let words: Vec<&str> = body.split_whitespace().collect();
+            starts_session(&words)
+        })
+}
+
+/// The program `fastgate` right before `wrap-db` or `db session` in `words`.
+fn starts_session(words: &[&str]) -> bool {
+    let program = |word: &str| {
+        let word = word.trim_matches(|c| c == '\'' || c == '"');
+        std::path::Path::new(word).file_name() == Some("fastgate".as_ref())
+    };
+    words.windows(2).any(|w| program(w[0]) && w[1] == "wrap-db")
+        || words
+            .windows(3)
+            .any(|w| program(w[0]) && w[1] == "db" && w[2] == "session")
+}
+
+/// The line a POSIX shell runs: the word after `-c` when the program is one.
+fn shell_body(words: &[String]) -> Option<&str> {
+    let (program, rest) = words.split_first()?;
+    let name = std::path::Path::new(program).file_name()?.to_str()?;
+    if !matches!(name, "sh" | "bash" | "dash" | "zsh" | "ksh") {
+        return None;
+    }
+    let at = rest.iter().position(|word| word == "-c")?;
+    rest.get(at + 1).map(String::as_str)
+}
+
 /// Every `database` names a table of the project, and nothing else in its target opens a session or
 /// hands out copies, because a case would then have two databases.
 pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
     let targets = file.target.values().map(|target| &target.value);
-    for def in targets.filter(|def| matches!(def.runner, Runner::Rust | Runner::Pytest)) {
+    let served =
+        |def: &&TargetDef| matches!(def.runner, Runner::Rust | Runner::Pytest | Runner::Command);
+    for def in targets.filter(served) {
         let Some(name) = &def.database else {
             continue;
         };
-        let opens = |wrap: &Sourced<Vec<String>>| {
-            let words = || wrap.value.iter().flat_map(|word| word.split_whitespace());
-            let names = |word: &str| words().any(|have| have == word);
-            names("wrap-db") || names("db") && names("session")
-        };
+        let opens = |words: &Sourced<Vec<String>>| opens_session(&words.value);
         let why = if let Some(reason) = database_error(file, def, &name.value) {
             reason
         } else if def.case_wrap.is_some() {
             "already gives each case its copy; remove `case-wrap`"
         } else if def.wrap.as_ref().is_some_and(opens) {
             "already opens the target's session; remove it from `wrap`"
+        } else if def.command.as_ref().is_some_and(opens)
+            || def
+                .per_file
+                .as_ref()
+                .is_some_and(|each| opens(&each.value.command))
+        {
+            "already opens the target's session; remove it from `command`"
         } else if def.doc.as_ref().is_some_and(|doc| doc.value) {
             "serves native test cases, and `doc` runs none"
         } else {
@@ -649,7 +705,6 @@ fn rust_kind(
         build,
         doc_only,
         case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
-        database: def.database.as_ref().map(|name| name.value.clone()),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         case_prefixes,
         run_ignored: def.run_ignored.unwrap_or_default(),
@@ -772,7 +827,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("test", !def.test.is_empty(), rust),
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
-        ("database", def.database.is_some(), rust),
+        ("database", def.database.is_some(), rust || command),
         ("worker-urls-env", def.worker_urls_env.is_some(), false),
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),

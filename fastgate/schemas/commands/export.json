@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate export --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The zip, in the Downloads folder, the home folder or the folder --to named."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The zip's size in bytes."
+        },
+        "parts": {
+          "type": "array",
+          "description": "Each folder of the zip in the order it was written, with its files and their bytes after scrubbing, before compression. The store's rows count one file per table.",
+          "items": {
+            "type": "object",
+            "required": [
+              "part",
+              "files",
+              "bytes"
+            ],
+            "properties": {
+              "part": {
+                "enum": [
+                  "settings",
+                  "analytics",
+                  "fastgate",
+                  "run-logs"
+                ]
+              },
+              "files": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "redactions": {
+          "type": "array",
+          "description": "Each rule that took something out of the zip's files, with how many times; a rule that matched nothing is not listed.",
+          "items": {
+            "type": "object",
+            "required": [
+              "rule",
+              "count"
+            ],
+            "properties": {
+              "rule": {
+                "enum": [
+                  "secret",
+                  "checkout",
+                  "home",
+                  "path",
+                  "project",
+                  "host",
+                  "user"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "description": "Each file that stayed out, by its scrubbed path, and why: an environment file, a file that is not a plain file, or one that went away while it was read.",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "why"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the zip is in the home folder and not in Downloads; null when it is where it was asked to be."
+        },
+        "read_before_sending": {
+          "type": "string",
+          "description": "What to tell the person before the zip is shared: what it holds, that it was scrubbed, and that test logs can still hold a secret no rule knows. The same words as in the zip's manifest.json and the live view."
+        }
+      }
+    }
+  ]
+}

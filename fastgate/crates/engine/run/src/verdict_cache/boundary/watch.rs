@@ -80,6 +80,49 @@ impl Reach {
     }
 }
 
+/// Whether an ignored open in a wide audit would be reached by the ordinary
+/// watch. A file can be a watch entry in its own right. Otherwise a directory
+/// entry covers it only through folders that the ordinary walk enters.
+pub(super) fn ordinary_routes<'a>(
+    reach: Reach,
+    uncovered: &'a [PathBuf],
+    outputs: &'a Outputs,
+    marked: std::collections::BTreeSet<PathBuf>,
+) -> impl FnMut(&Path) -> bool + 'a {
+    let entry = move |path: &Path| {
+        uncovered
+            .binary_search_by(|known| known.as_path().cmp(path))
+            .is_ok()
+            && reach.holds(path)
+    };
+    let mut known = std::collections::BTreeMap::<PathBuf, bool>::new();
+    move |file| {
+        if entry(file) && outputs.ignored(file).is_none() {
+            return true;
+        }
+        let mut visited = Vec::new();
+        let mut watched = false;
+        for folder in file.ancestors().skip(1) {
+            if let Some(&covered) = known.get(folder) {
+                watched = covered;
+                break;
+            }
+            visited.push(folder);
+            if marked.contains(folder) || outputs.ignored(folder).is_some() {
+                break;
+            }
+            if entry(folder) {
+                watched = true;
+                break;
+            }
+        }
+        for folder in visited {
+            known.insert(folder.to_owned(), watched);
+        }
+        watched
+    }
+}
+
 impl Watch {
     /// The watch of `uncovered`, ignored entries relative to `root` that the key leaves out, in
     /// the target's reach and not among its `outputs`. Nothing left to watch, or a host with no
@@ -110,7 +153,7 @@ impl Watch {
     }
 
     /// The wide watch of a read audit: every folder of the checkout `files` looked at, listed or
-    /// ignored, except the target's `outputs`. A host with no observer plans nothing.
+    /// ignored, including mixed build trees. A host with no observer plans nothing.
     pub(in crate::verdict_cache) fn plan_wide(files: &Arc<Files>, outputs: &Arc<Outputs>) -> Self {
         if !observe::AVAILABLE {
             return Self::Idle;
@@ -162,10 +205,6 @@ impl Plan {
             }
         }
         let (outputs, listed) = (self.outputs, self.listed);
-        let bound = match listed {
-            Some(_) => observe::WIDE,
-            None => observe::FOLDERS,
-        };
         let prune = |folder: &Path| match &listed {
             Some(listed) => wide_prune(listed, &outputs, folder),
             None => outputs.prune_ignored(folder),
@@ -179,20 +218,18 @@ impl Plan {
                 marks: &tagged,
             }),
         };
-        Observer::arm_bounded(watched, bound)
+        match listed {
+            Some(_) => Observer::arm_wide(watched),
+            None => Observer::arm(watched),
+        }
     }
 }
 
-/// Whether a wide watch leaves the absolute `folder` out: a folder that holds a listed file is
-/// source, which only a tool's root or an excluded name takes out; any other folder is ignored or
-/// empty, where a cache's name and a step's outputs take it out too. Git's own folder holds no
-/// listed file and is on the list of caches.
+/// A tool root or a cache tag may shelter source or generated inputs next
+/// to the build. Only the ordinary pass watch may prune by those proofs.
 fn wide_prune(listed: &Files, outputs: &Outputs, folder: &Path) -> bool {
     let own = folder.strip_prefix(listed.root()).unwrap_or(folder);
-    match listed.holds_folder(own) {
-        true => outputs.prune(folder),
-        false => outputs.prune_ignored(folder),
-    }
+    outputs.prune_for_audit(own, listed.holds_folder(own))
 }
 
 #[cfg(test)]

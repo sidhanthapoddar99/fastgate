@@ -211,6 +211,9 @@ exit: Some(0)
     }
   ],
   "skipped_units": [],
+  "checkers": {
+    "app-types": "tsc 7.0.2 (sh app/tsc, as configured); the project keeps tsc"
+  },
   "lease": "<gate-run>",
   "threads": 2,
   "memory_bytes": 268435456,

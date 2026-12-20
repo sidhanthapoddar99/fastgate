@@ -88,10 +88,19 @@ pub struct RunCtx<'a> {
     pub programs: Option<&'a Programs>,
     /// Exact list selected from the initial snapshot, when one was taken.
     pub test_files: Option<&'a [String]>,
-    /// Whether the target's own tool may answer from results it saved itself. It may not while a
-    /// file that the target's pass counts and Git never lists is other than the pass recorded it,
-    /// because such a tool keys a file by its size and time, which an edit can keep.
-    pub replay: bool,
+    /// How to handle test results saved by the runner itself.
+    pub replay: ToolReplay,
+}
+
+/// A runner's test results are independent of its build cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToolReplay {
+    /// The runner may consult its own result cache.
+    Allow,
+    /// Forget earlier results after a file edit that a tool's size and time checks can miss.
+    Forget,
+    /// The runner cannot account for this target's state. Execute every selected test.
+    Off,
 }
 
 /// What a run lets a runner do with a test program's own pass.

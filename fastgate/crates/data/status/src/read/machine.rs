@@ -78,7 +78,7 @@ fn read_pressure(notes: &mut Vec<String>) -> Pressure {
 
 /// The operating system by its own name where it says one, then the processor kind:
 /// `Ubuntu 24.04.1 LTS · x86_64`, or `macos · aarch64`.
-pub(crate) fn system() -> Option<String> {
+pub fn system() -> Option<String> {
     let arch = std::env::consts::ARCH;
     let name = release_name().unwrap_or_else(|| std::env::consts::OS.to_owned());
     Some(format!("{name} · {arch}"))
