@@ -195,6 +195,7 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
         .map(|timed| format!("{} {} ms", timed.stage.name(), timed.ms))
         .collect();
     text.push_str(&format!("Stages: {}\n", stages.join(", ")));
+    text.push_str(&after_printed(report.after_output.as_deref()));
     let local = local_changes(driver.gate.as_ref());
     let mut outcome = Outcome::new()
         .text(text)
@@ -224,6 +225,15 @@ fn outcome(ended: fastgate_merge::Ended, request: &Request, driver: Terminal) ->
         Some(Stop::Interrupted { .. }) => outcome.exit(Exit::Interrupted),
         None => outcome,
     }
+}
+
+/// What a successful `[merge] after` command printed, last, so a next step it names is what a
+/// person reads at the end. Nothing when it printed nothing.
+fn after_printed(printed: Option<&str>) -> String {
+    let Some(printed) = printed.map(str::trim_end).filter(|p| !p.trim().is_empty()) else {
+        return String::new();
+    };
+    format!("The after-merge command printed:\n{printed}\n")
 }
 
 /// The gate's warnings that a local file changed what it ran, repeated in the merge's own report
@@ -289,5 +299,21 @@ impl Driver for Terminal {
 
     fn interrupted(&self) -> bool {
         self.interrupt.requested()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_printed;
+
+    #[test]
+    fn the_text_ends_with_what_the_after_command_printed() {
+        assert_eq!(
+            after_printed(Some("next: open the release PR\n\n")),
+            "The after-merge command printed:\nnext: open the release PR\n"
+        );
+        for nothing in [None, Some(""), Some(" \n")] {
+            assert_eq!(after_printed(nothing), "", "{nothing:?}");
+        }
     }
 }

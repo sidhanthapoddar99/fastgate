@@ -473,3 +473,27 @@ fn the_after_command_runs_where_the_landed_commit_is_checked_out() {
         Some(moved_to.as_path())
     );
 }
+
+/// A successful after command's standard output comes back with the report, so the merge can show
+/// a next step it prints; a landing with no after command has none.
+#[test]
+fn the_after_command_output_comes_back_with_the_report() {
+    let repo = Repo::new();
+    diverged(&repo);
+    let mut request = repo.request("feature");
+    request.after = ["sh", "-c", "echo next: open the release PR; echo noise >&2"]
+        .map(str::to_owned)
+        .to_vec();
+    let ended = Fake::passing().merge(&request);
+    assert!(ended.stop.is_none(), "{}", stop(&ended));
+    assert!(ended.report.after.is_none());
+    assert_eq!(
+        ended.report.after_output.as_deref(),
+        Some("next: open the release PR\n")
+    );
+    let repo = Repo::new();
+    diverged(&repo);
+    let ended = Fake::passing().merge(&repo.request("feature"));
+    assert!(ended.stop.is_none(), "{}", stop(&ended));
+    assert_eq!(ended.report.after_output, None);
+}

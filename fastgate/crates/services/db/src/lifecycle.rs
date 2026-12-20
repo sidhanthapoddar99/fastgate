@@ -232,6 +232,7 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
         database: lease.name.clone(),
         schemas: lease.schemas.clone(),
         root: rf.project_root.clone(),
+        container: rf.containers.get(lease.shard).cloned(),
     }
 }
 

@@ -1,7 +1,9 @@
-//! Who signs in where. The broker alone signs in as the server's superuser. A template's objects
-//! belong to `fastgate_owner`, a role that cannot sign in. Each copy gets a login role of its own,
-//! named as the copy, with a random password. That role acts as `fastgate_owner` and may connect
-//! only to its own copy.
+//! Who signs in where. The broker signs in as the server's superuser. A template's build signs in
+//! as `fastgate_builder`, a superuser of its own, so a migration may do what it does on the
+//! project's own image, such as create an extension that needs a superuser. After the build, what
+//! the builder made is handed to `fastgate_owner`, a role that cannot sign in. Each copy gets a
+//! login role of its own, named as the copy, with a random password. That role acts as
+//! `fastgate_owner` and may connect only to its own copy.
 //!
 //! A case therefore cannot open the management database, another case's copy or a template, even
 //! with a wrong database name. A non-superuser also cannot use the server's reserved superuser
@@ -13,13 +15,18 @@ use crate::wire::{Conn, PgError, ident as q, literal};
 /// The role that owns every template object, and so every copied one.
 pub const OWNER: &str = "fastgate_owner";
 
+/// The superuser a template's build signs in as, with the server's password. It owns nothing
+/// outside a build: what it made is handed over before the build is sealed.
+pub const BUILDER: &str = "fastgate_builder";
+
 /// Session-local settings used by fixtures that load rows, exercise deadlocks or count calls.
 /// Include the list in the server identity so every reused server has the same privileges.
 pub const CASE_PARAMETERS: &str = "session_replication_role, deadlock_timeout, track_functions";
 
-/// Run once on each new server, in its management database. Parameter grants need PostgreSQL 15
-/// or later. They leave the cases' login roles unprivileged for server-wide changes.
-pub fn server_setup_sql() -> String {
+/// Run once on each new server, in its management database, with the server's `password`.
+/// Parameter grants need PostgreSQL 15 or later. They leave the cases' login roles unprivileged for
+/// server-wide changes.
+pub fn server_setup_sql(password: &str) -> String {
     let o = q(OWNER);
     format!(
         "DO $fastgate$ BEGIN
@@ -27,24 +34,43 @@ pub fn server_setup_sql() -> String {
              CREATE ROLE {o} NOLOGIN;
            END IF;
          END $fastgate$;
+         CREATE ROLE {b} LOGIN SUPERUSER PASSWORD {pw};
          GRANT SET ON PARAMETER {CASE_PARAMETERS} TO {o};
          REVOKE CONNECT, TEMPORARY ON DATABASE {m}, postgres, template1 FROM PUBLIC;",
         owner = literal(OWNER),
+        b = q(BUILDER),
+        pw = literal(password),
         m = q(ident::MANAGEMENT_DB),
     )
 }
 
-/// Run on a template's build database before its build: only the superuser may connect to it.
-/// Every session in it acts as the owner, so what the build makes belongs to the owner.
+/// Run on a template's build database before its build: only a superuser may connect to it.
 pub fn build_sql(build: &str) -> String {
     let b = q(build);
-    let o = q(OWNER);
     format!(
         "REVOKE ALL ON DATABASE {b} FROM PUBLIC;
-         GRANT CREATE, TEMPORARY ON DATABASE {b} TO {o};
-         ALTER DATABASE {b} SET role = {owner};
-         ALTER DATABASE {b} ALLOW_CONNECTIONS true;",
-        owner = literal(OWNER),
+         ALTER DATABASE {b} ALLOW_CONNECTIONS true;"
+    )
+}
+
+/// Run in a template's build database once its build ended: everything the builder made there
+/// passes to the owner, by PostgreSQL's own account of what a role owns, so each copy's role owns
+/// its copy of it. An event trigger or a foreign-data wrapper, which only a superuser may own,
+/// passes to the server's superuser instead. What the database started with keeps its owner.
+pub fn hand_over_sql() -> String {
+    let b = q(BUILDER);
+    format!(
+        "DO $fastgate$ DECLARE r record; BEGIN
+           FOR r IN SELECT evtname FROM pg_event_trigger WHERE evtowner = {builder}::regrole LOOP
+             EXECUTE format('ALTER EVENT TRIGGER %I OWNER TO CURRENT_USER', r.evtname);
+           END LOOP;
+           FOR r IN SELECT fdwname FROM pg_foreign_data_wrapper WHERE fdwowner = {builder}::regrole LOOP
+             EXECUTE format('ALTER FOREIGN DATA WRAPPER %I OWNER TO CURRENT_USER', r.fdwname);
+           END LOOP;
+         END $fastgate$;
+         REASSIGN OWNED BY {b} TO {o};",
+        builder = literal(BUILDER),
+        o = q(OWNER),
     )
 }
 

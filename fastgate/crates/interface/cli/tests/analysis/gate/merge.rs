@@ -6,8 +6,9 @@ use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, git_command
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// What `[merge]` says in the samples: land on main, and write the version command's words.
-const MERGE: &str = "\n[merge]\ninto = \"main\"\nversion = [\"sh\", \"-c\", \"echo \\\"$*\\\" > VERSION\", \"version\", \"{base}\"]\n";
+/// What `[merge]` says in the samples: land on main, write the version command's words, and print
+/// a next step once landed.
+const MERGE: &str = "\n[merge]\ninto = \"main\"\nversion = [\"sh\", \"-c\", \"echo \\\"$*\\\" > VERSION\", \"version\", \"{base}\"]\nafter = [\"sh\", \"-c\", \"echo next: open the release PR\"]\n";
 
 /// The gate fixture with `[merge]` set, the branch `feature` checked out in `.worktrees/slot-1`,
 /// which git ignores, and a `release` branch at the start. Each catalog example of `merge` runs
@@ -97,6 +98,10 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
         "the slot holds what landed"
     );
     assert!(doc["stopped_at"].is_null(), "{doc:#}");
+    assert_eq!(
+        merged["after_output"], "next: open the release PR\n",
+        "{doc:#}"
+    );
     // The version command ran in the slot with the base, and its edit landed in its own commit.
     let version = merged["version_commit"].as_str().expect("a version commit");
     assert_eq!(version, landed);
