@@ -17,6 +17,7 @@ use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInput
 use fastgate_workspace::select::Pattern;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
@@ -260,6 +261,7 @@ impl Reader<'_> {
         let steps = around::steps(&loaded.config, above, run);
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
+        let from = (cwd, asked);
         let check = self.checked.get(target);
         let definition = loaded.project.target.get(target);
         // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
@@ -286,7 +288,7 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, (environment, launched), listing)?
+                .derived(target, from, (environment, launched), listing)?
                 .unwrap_or_default(),
         };
         // The key of a target that may read any listed file in its reach needs the bytes of each.
@@ -392,7 +394,8 @@ impl Reader<'_> {
                 env: launched,
                 which: &*which,
             };
-            let ask = |query: &ToolQuery| self.answers.ask(query, environment, launched);
+            let ask =
+                |query: &ToolQuery| self.answers.ask(&moved(query, from), environment, launched);
             facts.extend(
                 python
                     .map(|home| place.packages(&home, until()))
@@ -403,7 +406,8 @@ impl Reader<'_> {
                 facts.extend(self.reached(run, &reach, reached, listing)?);
             }
         }
-        facts.extend(self.image_facts(target, &steps, &images, &reach, (environment, launched))?);
+        let images = (&images[..], asked);
+        facts.extend(self.image_facts(target, &steps, images, &reach, (environment, launched))?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -422,7 +426,7 @@ impl Reader<'_> {
         &self,
         target: &str,
         steps: &[(&str, &Step)],
-        images: &[&str],
+        (images, asked): (&[&str], &Path),
         reach: &Reach,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
@@ -431,16 +435,14 @@ impl Reader<'_> {
         }
         let config = &self.loaded.config;
         let root = &self.loaded.root;
-        let cwd = config.runs[target].cwd.as_deref().unwrap_or(root);
-        let cwd = super::tools::asked_from(cwd, !steps.is_empty());
-        let mut facts = containers::images(images, &reach.engines, cwd, &|query| {
+        let mut facts = containers::images(images, &reach.engines, asked, &|query| {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?;
         facts.extend(
             crate::session::go_flags::image_inputs(
                 self.languages,
-                root,
+                (root, asked),
                 config,
                 target,
                 launched,
@@ -545,6 +547,7 @@ impl Reader<'_> {
     fn derived(
         &self,
         target: &str,
+        from: (&Path, &Path),
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
         listing: &Listing<'_>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
@@ -553,6 +556,7 @@ impl Reader<'_> {
             return Ok(None);
         }
         let ask = |query: &ToolQuery| {
+            let query = &*moved(query, from);
             let settled_by = self.languages.settled_by(run, query);
             let place = (listing, &settled_by[..]);
             self.answers.ask_settled_at(
@@ -561,6 +565,7 @@ impl Reader<'_> {
                 place,
                 |answer, settlers| {
                     let sub_ask = |sub: &ToolQuery| {
+                        let sub = &*moved(sub, from);
                         let sub_by = self.languages.settled_by(run, sub);
                         self.answers.ask_settled_at(
                             sub,
@@ -656,6 +661,19 @@ fn scope(
         return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
     Ok(inputs)
+}
+
+/// `query` as the look asks it: a question in the target's `cwd`, or below it, is asked from the
+/// folder chosen for the look, `from.1`, while a step has yet to make `cwd`. Every process a look
+/// starts for a target, a language's version question included, goes through here.
+fn moved<'q>(query: &'q ToolQuery, (cwd, asked): (&Path, &Path)) -> Cow<'q, ToolQuery> {
+    if asked == cwd || !query.cwd.starts_with(cwd) {
+        return Cow::Borrowed(query);
+    }
+    Cow::Owned(ToolQuery {
+        cwd: asked.to_owned(),
+        ..query.clone()
+    })
 }
 
 /// The folder that the tools of a target starting in `cwd` are asked from. No step makes the

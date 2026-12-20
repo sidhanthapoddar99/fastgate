@@ -125,10 +125,10 @@ impl Driver<'_, '_> {
         use PreparationOutcome::*;
         let step = job.steps.as_ref()?.recipe.first()?;
         let lacking = preparation::lacking(before, after);
-        let missing = !lacking.is_empty();
-        if !missing && before == after {
+        if lacking.is_empty() && before == after {
             return None;
         }
+        let missing = !preparation::ready_after(before, after);
         let pairs = before.iter().filter_map(|(name, old)| {
             Some((
                 old.as_ref().ok()?.paths.as_ref(),
@@ -156,7 +156,9 @@ impl Driver<'_, '_> {
                 .ok()
                 .map(|repo| (self.work.loaded, repo)),
         );
-        preparation_note::unverified(&mut note, lacking, &mask);
+        if missing {
+            preparation_note::unverified(&mut note, lacking, &mask);
+        }
         Some(note)
     }
 }

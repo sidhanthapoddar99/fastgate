@@ -572,7 +572,10 @@ pub(super) fn asked_from(cwd: &Path, prepared: bool) -> &Path {
     if !prepared || !absent(cwd) {
         return cwd;
     }
-    cwd.ancestors().find(|dir| !absent(dir)).unwrap_or(cwd)
+    cwd.ancestors()
+        .skip(1)
+        .find(|dir| !absent(dir))
+        .unwrap_or(cwd)
 }
 
 #[cfg(test)]
