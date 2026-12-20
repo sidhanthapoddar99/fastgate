@@ -7,8 +7,8 @@ use crate::LogText;
 use crate::app::log::Log;
 use crate::app::{Effect, Msg};
 use crate::testing::{Stage, committed, fits, story};
-use ratatui::crossterm::event::MouseEventKind;
 use fastgate_status::{CommandFailure, CommandRun, Commands, Part, Status, TargetCost};
+use ratatui::crossterm::event::MouseEventKind;
 
 const SMALL: (u16, u16) = (80, 24);
 const FULL: (u16, u16) = (120, 40);
@@ -166,7 +166,11 @@ fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
     let over = stage.screen(160, 48);
     says(&over, &["▌ web", "── web ─"]);
     assert!(!over.contains("▌ api"), "{over}");
-    assert!(stage.did.is_empty(), "a hover reads no log: {:?}", stage.did);
+    assert!(
+        stage.did.is_empty(),
+        "a hover reads no log: {:?}",
+        stage.did
+    );
     // Its bar is part of its row too.
     stage.mouse(MouseEventKind::Moved, (web.0 + 30, web.1));
     says(&stage.screen(160, 48), &["── web ─"]);
@@ -177,7 +181,10 @@ fn the_mouse_over_a_row_of_the_time_line_marks_its_target_as_tab_does() {
     stage.press("tab");
     let after = stage.screen(160, 48);
     assert!(!after.contains("── api ─"), "{after}");
-    let rule = after.split("── ").nth(1).and_then(|rest| rest.split(' ').next());
+    let rule = after
+        .split("── ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next());
     let rule = rule.expect("a rule with a name");
     says(&after, &[&format!("▌ {rule} ")]);
 }

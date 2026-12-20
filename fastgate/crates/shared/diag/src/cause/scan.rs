@@ -87,7 +87,12 @@ fn group(text: &str, open: char) -> Option<(Piece<'_>, usize)> {
                 if depth.is_empty() {
                     let raw = &text[..at + 1];
                     let items = items(&raw[1..at]);
-                    let piece = Piece::Group { raw, open, close, items };
+                    let piece = Piece::Group {
+                        raw,
+                        open,
+                        close,
+                        items,
+                    };
                     return Some((piece, at + 1));
                 }
             }
@@ -139,7 +144,9 @@ pub(crate) fn fold(text: &str, most: usize) -> String {
         .map(|piece| match piece {
             Piece::Text(text) => (*text).to_owned(),
             Piece::Quoted(raw) if long(raw) => "\"…\"".to_owned(),
-            Piece::Group { raw, open, close, .. } if long(raw) => format!("{open}…{close}"),
+            Piece::Group {
+                raw, open, close, ..
+            } if long(raw) => format!("{open}…{close}"),
             Piece::Quoted(raw) | Piece::Group { raw, .. } => (*raw).to_owned(),
         })
         .collect()

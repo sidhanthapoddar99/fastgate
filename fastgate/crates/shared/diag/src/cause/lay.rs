@@ -57,7 +57,12 @@ impl Out {
             match piece {
                 Piece::Text(text) => self.push(text),
                 Piece::Quoted(raw) => self.quoted(raw, indent),
-                Piece::Group { raw, open, close, items } => {
+                Piece::Group {
+                    raw,
+                    open,
+                    close,
+                    items,
+                } => {
                     self.group((raw, *open, *close), items, indent);
                 }
             }
@@ -78,7 +83,12 @@ impl Out {
         self.break_at(indent);
     }
 
-    fn group(&mut self, (raw, open, close): (&str, char, char), items: &[Vec<Piece<'_>>], indent: usize) {
+    fn group(
+        &mut self,
+        (raw, open, close): (&str, char, char),
+        items: &[Vec<Piece<'_>>],
+        indent: usize,
+    ) {
         if raw.chars().count() <= WIDE {
             return self.push(raw);
         }
@@ -150,7 +160,9 @@ fn code_point(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
         true => chars.by_ref().skip(1).take_while(|c| *c != '}').collect(),
         false => chars.by_ref().take(4).collect(),
     };
-    let found = u32::from_str_radix(&digits, 16).ok().and_then(char::from_u32);
+    let found = u32::from_str_radix(&digits, 16)
+        .ok()
+        .and_then(char::from_u32);
     match (found, braced) {
         (Some(c), _) => c.to_string(),
         (None, true) => format!("\\u{{{digits}}}"),

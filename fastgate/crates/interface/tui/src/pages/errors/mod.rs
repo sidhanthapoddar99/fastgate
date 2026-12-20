@@ -47,7 +47,9 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         about: explain::ABOUT,
     };
     let first = rows.first().map(|row| &row.cause.newest().project);
-    let several = rows.iter().any(|row| Some(&row.cause.newest().project) != first);
+    let several = rows
+        .iter()
+        .any(|row| Some(&row.cause.newest().project) != first);
     let errors = Errors {
         several,
         rows,

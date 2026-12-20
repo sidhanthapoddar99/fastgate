@@ -242,12 +242,24 @@ fn a_wait_for_the_database_broker_shows_like_the_other_waits() {
 #[test]
 fn a_headline_folds_a_long_value_and_the_block_keeps_it_whole() {
     let printed = r#"assertion `left != right` failed: Output { status: ExitStatus(0), stdout: "{\n  \"ok\": true\n}\n" }"#;
-    let long: Failure = serde_json::from_value(failure("x", &[printed, "  left: Some(0)"])).unwrap();
+    let long: Failure =
+        serde_json::from_value(failure("x", &[printed, "  left: Some(0)"])).unwrap();
     assert_eq!(headline(&long), "x src/grants.rs:88 assertion: Output {…}");
     let block = failure_block(&long);
-    assert_eq!(block[1], format!("  {}", single_line(printed)), "the value the headline folded");
-    let short = ["assertion `left == right` failed: create returns 201", "  left: 409", " right: 201"];
+    assert_eq!(
+        block[1],
+        format!("  {}", single_line(printed)),
+        "the value the headline folded"
+    );
+    let short = [
+        "assertion `left == right` failed: create returns 201",
+        "  left: 409",
+        " right: 201",
+    ];
     let short: Failure = serde_json::from_value(failure("y", &short)).unwrap();
-    assert_eq!(headline(&short), "y src/grants.rs:88 assertion: create returns 201");
+    assert_eq!(
+        headline(&short),
+        "y src/grants.rs:88 assertion: create returns 201"
+    );
     assert_eq!(failure_block(&short)[1..3], ["  left: 409", "  right: 201"]);
 }

@@ -103,7 +103,11 @@ fn a_failed_row_says_what_broke_at_every_size() {
         // A failed row keeps its bar and marks at its end how much failed; the detail says what.
         match row.contains("failed") {
             true => {
-                let mark = if size.0 < 100 { " ✗" } else { "▒ ✗ 3 of 1,395" };
+                let mark = if size.0 < 100 {
+                    " ✗"
+                } else {
+                    "▒ ✗ 3 of 1,395"
+                };
                 assert!(row.contains(mark), "{row}");
                 assert!(row.contains(['▓', '█']), "{row}");
             }

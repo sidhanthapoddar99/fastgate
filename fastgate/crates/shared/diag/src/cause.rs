@@ -71,7 +71,12 @@ const LEADS: [(&str, Kind); 8] = [
 ];
 
 /// The words before an exit code.
-const EXITS: [&str; 4] = ["exit status: ", "exit code: ", "exit code ", "exited with code "];
+const EXITS: [&str; 4] = [
+    "exit status: ",
+    "exit code: ",
+    "exit code ",
+    "exited with code ",
+];
 
 /// The names of the two sides of a comparison, as test tools print them, one per line.
 const SIDES: [(&str, &str); 3] = [
@@ -170,7 +175,9 @@ fn exit(text: &str) -> Option<i64> {
     EXITS.iter().find_map(|words| {
         let (_, rest) = text.split_once(words)?;
         let digits = rest.trim_start_matches('-');
-        let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+        let end = digits
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(digits.len());
         let sign = rest.len() - digits.len();
         rest[..sign + end].parse().ok()
     })
@@ -216,14 +223,21 @@ fn without_log(text: &str) -> &str {
 fn sides<'a>(said: &[&'a str]) -> Option<(Sides, [&'a str; 2])> {
     let value = |name: &str, line: &'a str| -> Option<&'a str> {
         let (label, value) = line.trim().split_once(':')?;
-        label.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        label
+            .trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| value.trim())
     };
     SIDES.iter().find_map(|(a, b)| {
-        let (at, x) = said.iter().enumerate().find_map(|(at, l)| Some((at, value(a, l)?)))?;
+        let (at, x) = said
+            .iter()
+            .enumerate()
+            .find_map(|(at, l)| Some((at, value(a, l)?)))?;
         let mut after = said.iter().skip(at + 1);
         let (line, y) = after.find_map(|l| Some((*l, value(b, l)?)))?;
         let differs = x.chars().zip(y.chars()).position(|(p, q)| p != q);
-        let differs = differs.or_else(|| (x.len() != y.len()).then(|| x.chars().count().min(y.chars().count())));
+        let differs = differs
+            .or_else(|| (x.len() != y.len()).then(|| x.chars().count().min(y.chars().count())));
         let sides = Sides {
             names: [(*a).to_owned(), (*b).to_owned()],
             values: [x.to_owned(), y.to_owned()],

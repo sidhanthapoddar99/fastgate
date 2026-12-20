@@ -18,7 +18,11 @@ const DIFFERS: &str = "› ";
 pub(crate) fn block(t: &Theme, lines: &[String], width: u16) -> Vec<Line<'static>> {
     let room = width.saturating_sub(2);
     let gutter = |piece: String| Line::from(vec![t.span(Role::Dim, GUTTER), Span::raw(piece)]);
-    lines.iter().flat_map(|line| indented(t, line, room)).map(gutter).collect()
+    lines
+        .iter()
+        .flat_map(|line| indented(t, line, room))
+        .map(gutter)
+        .collect()
 }
 
 /// One line in pieces of `width` cells, each after the line's own indent.
@@ -27,7 +31,9 @@ fn indented(t: &Theme, line: &str, width: u16) -> Vec<String> {
     let indent = &line[..line.len() - text.len()];
     let room = width.saturating_sub(u16::try_from(fmt::cells(indent)).unwrap_or(width));
     let pieces = wrapped(t, Role::Text, text, room.max(8));
-    let pieces = pieces.into_iter().map(|piece| format!("{indent}{}", plain(&piece.spans)));
+    let pieces = pieces
+        .into_iter()
+        .map(|piece| format!("{indent}{}", plain(&piece.spans)));
     let pieces: Vec<String> = pieces.collect();
     match pieces.is_empty() {
         true => vec![String::new()],
@@ -38,7 +44,12 @@ fn indented(t: &Theme, line: &str, width: u16) -> Vec<String> {
 /// The two values, one above the other under their names.
 pub(crate) fn compared(t: &Theme, sides: &Sides, width: u16) -> Vec<Line<'static>> {
     let names = sides.names.iter().map(|n| fmt::cells(n)).max().unwrap_or(0) + 2;
-    let longest = sides.values.iter().map(|v| fmt::cells(v)).max().unwrap_or(0);
+    let longest = sides
+        .values
+        .iter()
+        .map(|v| fmt::cells(v))
+        .max()
+        .unwrap_or(0);
     match names + longest <= usize::from(width) {
         true => aligned(t, sides, (names, width)),
         false => laid(t, sides, width),
@@ -69,7 +80,10 @@ fn aligned(t: &Theme, sides: &Sides, (names, width): (usize, u16)) -> Vec<Line<'
                 t.span(Role::Dim, words.unwrap_or_default()),
             ]
         }
-        None => vec![Span::raw(" ".repeat(names)), t.span(Role::Dim, "the two are equal")],
+        None => vec![
+            Span::raw(" ".repeat(names)),
+            t.span(Role::Dim, "the two are equal"),
+        ],
     };
     lines.push(Line::from(under));
     lines
@@ -98,5 +112,7 @@ fn laid(t: &Theme, sides: &Sides, width: u16) -> Vec<Line<'static>> {
 
 /// The byte where the character at `at` starts, or the end.
 fn byte_at(text: &str, at: usize) -> usize {
-    text.char_indices().nth(at).map_or(text.len(), |(byte, _)| byte)
+    text.char_indices()
+        .nth(at)
+        .map_or(text.len(), |(byte, _)| byte)
 }

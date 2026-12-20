@@ -11,6 +11,7 @@ use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
 use crate::widgets::{cut, label, told_in};
+use fastgate_diag::cause::Read;
 use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
 
@@ -29,16 +30,31 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     // A title too long for the top edge is cut there, so the message then stands whole below.
     let whole = fmt::cells(&right) <= free && read.whole();
     let width = room.width.saturating_sub(NAME);
+    let foot = foot(cx, newest, room);
+    let mut lines = head(cx, row, room, foot.len());
+    // The message, the values it compared and the other tests share what the rest leaves.
+    let left = rows.saturating_sub(lines.len() + foot.len());
+    let (tests, all) = tests(t, row);
+    let kept = tests.len().min((left / 3).max(1));
+    lines.extend(body(t, &read, whole, (width, left.saturating_sub(kept))));
+    let left = rows.saturating_sub(lines.len() + foot.len());
+    let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, left));
+    lines.extend(named(t, "Also in", tests));
+    lines.extend(foot);
+    Detail::new(cx, title, right, lines)
+}
 
+/// How it stands now, its test, where it lies and how it stands in each worktree, in the rows
+/// that `foot` lines leave. Where it lies gives way first, then its test, because how it stands
+/// is what the row is about.
+fn head(cx: &Cx<'_>, row: &Row, room: Room, foot: usize) -> Vec<Line<'static>> {
+    let (newest, rows) = (row.cause.newest(), usize::from(room.rows));
     let mut lines = now(cx, row);
-    let test = newest.cases.first().map(|test| said(cx, ("Test", test), room, 2));
-    let mut test = test.unwrap_or_default();
+    let test = newest.cases.first();
+    let mut test = test.map_or_else(Vec::new, |test| said(cx, ("Test", test), room, 2));
     let mut at = said(cx, ("Where", &place(row)), room, 2);
     let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
-    let foot = foot(cx, newest, room);
-    // Where the cause lies gives way first, then its test, because how it stands is what the row
-    // is about.
-    let needs = |extra: usize| lines.len() + stands.len() + foot.len() + extra;
+    let needs = |extra: usize| lines.len() + stands.len() + foot + extra;
     if needs(test.len() + at.len()) > rows {
         at.clear();
     }
@@ -48,29 +64,29 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     lines.extend(test);
     lines.extend(at);
     lines.extend(stands);
-    lines.truncate(rows.saturating_sub(foot.len()));
-    // The message, the values it compared and the other tests share what the rest leaves.
-    let left = rows.saturating_sub(lines.len() + foot.len());
-    let (tests, all) = tests(t, row);
-    let kept = tests.len().min((left / 3).max(1));
+    lines.truncate(rows.saturating_sub(foot));
+    lines
+}
+
+/// The message as a block of code unless the title holds it whole, then the values it compared,
+/// in at most `rows` lines.
+fn body(t: &Theme, read: &Read, whole: bool, (width, rows): (u16, usize)) -> Vec<Line<'static>> {
     let shown = ("more line", "more lines");
-    let mut room_left = left.saturating_sub(kept);
+    let mut lines = Vec::new();
     if !whole {
         let message = say::failure::block(t, &read.message, width);
-        let message = some(t, message, (shown, width, room_left));
-        room_left = room_left.saturating_sub(message.len());
-        lines.extend(named(t, "Message", message));
+        lines.extend(named(t, "Message", some(t, message, (shown, width, rows))));
     }
     if let Some(sides) = &read.sides {
         let compared = say::failure::compared(t, sides, width);
-        let compared = some(t, compared, (shown, width, room_left));
-        lines.extend(named(t, "Compared", compared));
+        let left = rows.saturating_sub(lines.len());
+        lines.extend(named(
+            t,
+            "Compared",
+            some(t, compared, (shown, width, left)),
+        ));
     }
-    let left = rows.saturating_sub(lines.len() + foot.len());
-    let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, left));
-    lines.extend(named(t, "Also in", tests));
-    lines.extend(foot);
-    Detail::new(cx, title, right, lines)
+    lines
 }
 
 /// A named line, over at most `most` lines where the detail has rows to spare or stands beside a

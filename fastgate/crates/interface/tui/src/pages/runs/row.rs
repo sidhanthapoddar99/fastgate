@@ -17,7 +17,6 @@ use fastgate_status::{CommandFailure, CommandRun, Commands};
 use ratatui::text::{Line, Span};
 use std::path::Path;
 
-
 /// What is worked out once for each document.
 pub(super) struct Row {
     /// Its place among the runs of the document.

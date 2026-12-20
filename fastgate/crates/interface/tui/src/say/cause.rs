@@ -2,7 +2,7 @@
 
 use crate::model::time::Time;
 use fastgate_diag::cause::{Kind, Read, read};
-use fastgate_status::{CauseState, CausePlace, CommandFailure, FailureCause};
+use fastgate_status::{CausePlace, CauseState, CommandFailure, FailureCause};
 
 /// A failure's kept lines, read. The page has no verdict of its own for it.
 pub(crate) fn lines(cause: &[String]) -> Read {
@@ -11,7 +11,11 @@ pub(crate) fn lines(cause: &[String]) -> Read {
 
 /// One failure of a run, read with fastgate's verdict on it.
 pub(crate) fn failure(failure: &CommandFailure) -> Read {
-    read(&failure.cause, Some(&failure.status), failure.why.as_deref())
+    read(
+        &failure.cause,
+        Some(&failure.status),
+        failure.why.as_deref(),
+    )
 }
 
 /// A cause, read with its state now.
@@ -110,7 +114,11 @@ mod tests {
         let one = |lines: &[&str]| line(&lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>());
         let equal = "assertion `left == right` failed";
         assert_eq!(
-            one(&[&format!("{equal}: create returns 201"), "  left: 409", " right: 201"]),
+            one(&[
+                &format!("{equal}: create returns 201"),
+                "  left: 409",
+                " right: 201"
+            ]),
             Some("assertion: create returns 201".into())
         );
         assert_eq!(one(&["no space left"]), Some("no space left".into()));
@@ -121,7 +129,10 @@ mod tests {
     fn a_test_is_named_by_its_own_name() {
         let long = "fastgate::integration execution::verdict_cache::interrupted::leaves_no_result";
         assert_eq!(short_test(long), "leaves_no_result");
-        assert_eq!(short_test("sidebar: keeps its width"), "sidebar: keeps its width");
+        assert_eq!(
+            short_test("sidebar: keeps its width"),
+            "sidebar: keeps its width"
+        );
         assert_eq!(short_test("case"), "case");
     }
 

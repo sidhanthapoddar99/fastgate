@@ -8,8 +8,8 @@ use crate::pages::{Column, Section};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::{dash, dotted};
-use ratatui::style::Style;
 use fastgate_status::FailureCause;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// They are counted since the cause was first met, whatever the time range.
