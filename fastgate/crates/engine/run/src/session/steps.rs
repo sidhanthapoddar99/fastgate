@@ -285,14 +285,17 @@ fn one(
     };
     let redactor = super::run_redactor(req.config, req.filter);
     let isolated = req.config.strict_env;
-    let launcher = super::environment::equipped(
+    let launcher = match super::environment::equipped(
         launcher,
         (req.config, req.languages),
         share,
         redactor,
         &step.env,
         isolated,
-    );
+    ) {
+        Ok(launcher) => launcher,
+        Err(d) => return failed(log, d.cause.clone()),
+    };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let (mut evidence, wall) = match &ended {

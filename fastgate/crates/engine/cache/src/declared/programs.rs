@@ -2,7 +2,7 @@
 //! read whole.
 
 use super::managers::{self, Program};
-use super::{Request, refusal};
+use super::{Request, blocked, refusal};
 use crate::Unkeyable;
 use crate::input::InputKind;
 use fastgate_base::executable::{candidates, is_executable};
@@ -134,9 +134,7 @@ fn locate(
             GuardedPath::Safe(resolved) => resolved,
             GuardedPath::Unsearchable => continue,
             GuardedPath::Blocked => {
-                return Err(refusal(
-                    "an executable lookup crosses a private or unreadable path",
-                ));
+                return Err(blocked("an executable lookup", &path));
             }
         };
         seen(&path);
@@ -211,9 +209,16 @@ mod tests {
         let err = locate(dir.path(), &search, "mytool", None, |p| {
             observed.push(p.to_path_buf());
         });
+        let why = err.expect_err(
+            "ambiguous forbidden earlier PATH entry must return Unkeyable instead of keying later copy",
+        );
         assert!(
-            err.is_err(),
-            "ambiguous forbidden earlier PATH entry must return Unkeyable instead of keying later copy: {err:?}"
+            why.0
+                .contains("through a link fastgate cannot follow safely")
+                && why
+                    .0
+                    .contains(&benign_link.join("mytool").display().to_string()),
+            "the refusal names the link rule and the candidate: {why:?}"
         );
         assert!(
             observed.is_empty(),
@@ -232,6 +237,22 @@ mod tests {
         assert_eq!(
             clean_observed,
             vec![empty_dir.join("mytool"), real_bin.join("mytool")]
+        );
+    }
+
+    #[test]
+    fn a_refused_lookup_names_the_folder_whose_name_fastgate_never_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join(".cswap/session/bin");
+        std::fs::create_dir_all(&private).unwrap();
+        let search = std::env::join_paths([private]).unwrap();
+        let why = locate(dir.path(), &search, "mytool", None, |_| {}).unwrap_err();
+        let folder = dir.path().join(".cswap").display().to_string();
+        assert!(
+            why.0
+                .contains(&format!("an executable lookup crosses `{folder}`"))
+                && why.0.contains("never opens"),
+            "{why:?}"
         );
     }
 

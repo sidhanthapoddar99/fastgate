@@ -33,6 +33,7 @@
             "version_commit": {"type": ["null", "string"], "description": "The commit of the version command's edits; null when it changed nothing or there is none."},
             "landed": {"type": ["null", "string"], "description": "The commit the receiving branch now points at; null when nothing landed."},
             "waited_ms": {"type": ["null", "integer"], "description": "How long the merge waited for another merge of the repository."},
+            "after_output": {"type": ["null", "string"], "description": "What a successful `[merge] after` command printed on standard output, such as a next step; null when none ran or it failed. The text output shows it last."},
             "stages": {
               "type": "array",
               "items": {

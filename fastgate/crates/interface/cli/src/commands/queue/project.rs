@@ -172,9 +172,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let checkout = Checkout::new(dir.path());
         assert!(checkout.repo().is_err());
-        let init = std::process::Command::new("git")
+        let init = fastgate_base::test_git::command(dir.path())
             .args(["init", "-q"])
-            .current_dir(dir.path())
             .status()
             .expect("git");
         assert!(init.success());

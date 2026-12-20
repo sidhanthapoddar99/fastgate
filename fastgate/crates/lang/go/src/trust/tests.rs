@@ -1,5 +1,4 @@
 use super::*;
-use std::process::Command;
 
 struct Fixture {
     cache: tempfile::TempDir,
@@ -12,14 +11,7 @@ impl Fixture {
             cache: tempfile::tempdir().expect("cache"),
             root: tempfile::tempdir().expect("module"),
         };
-        // No variable of the caller's may name another checkout.
-        let made = Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(fixture.root.path())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .status();
-        assert!(made.expect("git").success());
+        fastgate_base::test_git::git(fixture.root.path(), &["init", "-q"]);
         fixture.write("go.mod", "module m\n");
         fixture.write("data.txt", "good");
         fixture

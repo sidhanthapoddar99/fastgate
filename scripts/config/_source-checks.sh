@@ -147,3 +147,47 @@ check_platform_forks() {
   done
   pass "no run, queue or CLI code forks on the platform beyond its recorded allowance"
 }
+
+# The one file allowed to start git by name: the fixture git every test uses. Product code asks git
+# through the workspace crate, which names the program another way.
+GIT_FIXTURE_HELPER=fastgate/crates/shared/base/src/test_git.rs
+
+# Fails Rust that starts git by name, `Command::new("git")` or a path ending in `/git`, anywhere but
+# the fixture helper. A test's git that inherits a hook's or `git bisect run`'s `GIT_DIR` writes into
+# the caller's repository, so every test reaches git through the helper, which clears that.
+check_git_launches() {
+  local output=$1 file line rest
+  local pattern='Command::new\([[:space:]]*(if [^"]*)?"([^"]*/)?git(\.exe)?"'
+  local -a rust=()
+  for file in "${source_candidates[@]}"; do
+    [[ $file == fastgate/*.rs && $file != "$GIT_FIXTURE_HELPER" ]] && rust+=("$file")
+  done
+  if (( ${#rust[@]} )); then
+    if ! printf '%s\0' "${rust[@]}" | xargs -0 -r bash -c \
+      'grep -nIHEZ -- "$@" || [[ $? == 1 ]]' git-launches "$pattern" > "$output"; then
+      could_not_run "could not scan Rust for git launches"; return
+    fi
+    while IFS= read -r -d '' file; do
+      if ! IFS=: read -r line rest || [[ ! $line =~ ^[0-9]+$ ]]; then
+        could_not_run "could not interpret the git launch match for $file"; return
+      fi
+      fail "$file:$line starts git by name — a test starts it through fastgate_base::test_git, which keeps a caller's GIT_DIR away"
+    done < "$output"
+  fi
+  # The helper's command clears the environment and then sets its own isolation; an env_clear()
+  # later in the same statement wipes that isolation out again.
+  if (( ${#rust[@]} )); then
+    if ! awk '
+      FNR == 1 { open = 0 }
+      /test_git::command\(/ { open = 1; $0 = substr($0, index($0, "test_git::command(")) }
+      open && /env_clear\(\)/ { printf "%s:%d\n", FILENAME, FNR }
+      /;/ { open = 0 }
+    ' "${rust[@]}" > "$output"; then
+      could_not_run "could not scan Rust for a cleared fixture git"; return
+    fi
+    while IFS=: read -r file line; do
+      fail "$file:$line clears the fixture git's environment — drop env_clear(), test_git::command already starts from an empty one"
+    done < "$output"
+  fi
+  pass "every test starts git through the fixture helper"
+}

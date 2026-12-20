@@ -91,13 +91,14 @@ fn bindings(file: &RunFile, worker_env: &str) -> Result<Bound> {
     let base = open("controller")?;
     let mut bound = base.bound;
     // Different clients combine libpq defaults with explicit URLs differently. A controller
-    // database name or search path can override even a fully qualified worker URL.
+    // database name or search path can override even a fully qualified worker URL, so each URL
+    // carries its own copy's search path instead.
     bound.set.retain(|key, _| !key.starts_with("PG"));
-    bound.set.insert("DATABASE_URL".into(), base.urls.base());
+    bound.set.insert("DATABASE_URL".into(), base.urls.url());
     let urls = file
         .createdb_cases
         .iter()
-        .map(|case| open(case).map(|worker| worker.urls.base()))
+        .map(|case| open(case).map(|worker| worker.urls.url()))
         .collect::<Result<Vec<_>>>()?;
     bound.set.insert(worker_env.into(), urls.join(" "));
     Ok(bound)

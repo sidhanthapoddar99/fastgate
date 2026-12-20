@@ -1136,4 +1136,6 @@ mod settled_tests;
 #[cfg(test)]
 mod shared_build_tests;
 #[cfg(test)]
+mod test_path;
+#[cfg(test)]
 mod tests;

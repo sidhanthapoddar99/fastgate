@@ -79,7 +79,10 @@ impl Landing<'_> {
             Stage::Gate => self.gate(),
             Stage::Land => self.land(stage),
             Stage::After => {
-                self.report.after = self.after().err();
+                match self.after() {
+                    Ok(printed) => self.report.after_output = printed,
+                    Err(failed) => self.report.after = Some(failed),
+                }
                 Ok(())
             }
             Stage::Done => Ok(()),
@@ -369,12 +372,13 @@ impl Landing<'_> {
         }
     }
 
-    /// Runs the after-merge command in the checkout that holds the landed commit with its files.
+    /// Runs the after-merge command in the checkout that holds the landed commit with its files,
+    /// and gives back what it printed on standard output, or `None` when the project has none.
     /// With no such checkout it does not run, and says so, because it may read the checkout.
-    fn after(&mut self) -> fastgate_diag::Result<()> {
+    fn after(&mut self) -> fastgate_diag::Result<Option<String>> {
         let landed = self.report.landed.clone().unwrap_or_default();
         let Some(words) = run::words(&self.request.after, "{commit}", &landed) else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(place) = self.report.into_checkout.clone() else {
             return Err(refuse(
@@ -398,7 +402,7 @@ impl Landing<'_> {
         })?;
         let mut variables = self.variables();
         variables.push(("FASTGATE_MERGE_COMMIT", landed));
-        run::project_command("after", &words, &place, &variables, &[]).map(drop)
+        run::project_command("after", &words, &place, &variables, &[]).map(Some)
     }
 
     fn variables(&self) -> Vec<(&'static str, String)> {

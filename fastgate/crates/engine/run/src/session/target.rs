@@ -504,7 +504,7 @@ fn launcher(
         redactor,
         &t.run.env,
         req.config.strict_env,
-    )
+    )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
     Ok((folder, launcher))

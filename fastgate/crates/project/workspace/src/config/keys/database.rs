@@ -42,7 +42,8 @@ pub struct DatabaseDef {
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub build_template: Sourced<Vec<String>>,
     /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,
-    /// `{database}` and `{root}`, the checkout's own path.
+    /// `{database}`, `{root}`, the checkout's own path, and `{container}`, the Docker id of the
+    /// server's container, which a migration container joins with `--network container:<id>`.
     #[serde(default)]
     pub build_env: BTreeMap<String, String>,
     /// Servers to spread copies over. More than one only where one published port runs out of
@@ -58,7 +59,8 @@ pub struct DatabaseDef {
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 9995)))]
     pub connections_per_case: Option<Sourced<u32>>,
     /// Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,
-    /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.
+    /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}`, `{root}` and
+    /// `{container}`.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// Runs once on a fresh copy before its template schemas receive their new names.

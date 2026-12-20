@@ -385,7 +385,6 @@ mod tests {
     use super::*;
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use fastgate_workspace::git::Repo;
-    use std::process::Command;
     use std::time::{Duration, Instant};
 
     #[test]
@@ -408,13 +407,8 @@ mod tests {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()

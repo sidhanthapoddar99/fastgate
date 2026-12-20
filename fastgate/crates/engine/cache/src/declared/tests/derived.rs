@@ -81,9 +81,8 @@ impl Checkout {
     }
 
     fn common_git_dir(&self) -> PathBuf {
-        let out = std::process::Command::new("git")
+        let out = fastgate_base::test_git::command(&self.root)
             .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .current_dir(&self.root)
             .output()
             .unwrap();
         PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())

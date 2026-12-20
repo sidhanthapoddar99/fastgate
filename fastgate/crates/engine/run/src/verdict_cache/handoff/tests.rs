@@ -36,13 +36,8 @@ impl Fixture {
         )
         .unwrap();
         let git = |args: &[&str]| {
-            let status = Command::new("git")
-                .current_dir(&root)
+            let status = fastgate_base::test_git::command(&root)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
                 .status()
                 .unwrap();
             assert!(status.success(), "git {args:?}");
@@ -56,7 +51,7 @@ impl Fixture {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         for &(k, v) in extra_env {
             env.insert(k.to_owned(), v.to_owned());
         }
@@ -464,13 +459,8 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
         .unwrap();
     let git = |args: &[&str]| {
         assert!(
-            Command::new("git")
-                .current_dir(&root)
+            fastgate_base::test_git::command(&root)
                 .args(args)
-                .env("GIT_AUTHOR_NAME", "test")
-                .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                .env("GIT_COMMITTER_NAME", "test")
-                .env("GIT_COMMITTER_EMAIL", "test@example.com")
                 .status()
                 .unwrap()
                 .success()
@@ -486,7 +476,7 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
     )))
     .unwrap();
     let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-    let env: BTreeMap<String, String> = std::env::vars().collect();
+    let env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
     let langs = Languages::new();
     let options = loaded.options.clone();
     let make_run = |name: &str| {
@@ -621,13 +611,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()
@@ -643,7 +628,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),
@@ -776,13 +761,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()
@@ -798,7 +778,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),
@@ -1021,13 +1001,8 @@ mod manager_handoff {
         .unwrap();
         let git = |args: &[&str]| {
             assert!(
-                Command::new("git")
-                    .current_dir(&root)
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .env("GIT_AUTHOR_NAME", "test")
-                    .env("GIT_AUTHOR_EMAIL", "test@example.com")
-                    .env("GIT_COMMITTER_NAME", "test")
-                    .env("GIT_COMMITTER_EMAIL", "test@example.com")
                     .status()
                     .unwrap()
                     .success()
@@ -1043,7 +1018,7 @@ mod manager_handoff {
         )))
         .unwrap();
         let project = ProjectId::from_git_common_dir(&loaded.root.join(".git"));
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env: BTreeMap<String, String> = crate::verdict_cache::test_path::host_env();
         let base_path = env.get("PATH").cloned().unwrap_or_default();
         env.insert(
             "PATH".into(),

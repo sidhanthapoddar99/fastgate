@@ -150,9 +150,7 @@ impl Checkout {
             .path()
             .join(format!("go{}", std::env::consts::EXE_SUFFIX));
         fs::copy(std::env::current_exe().unwrap(), go).unwrap();
-        let system = std::env::var_os("PATH").unwrap_or_default();
-        let dirs = std::iter::once(dir.path().to_owned()).chain(std::env::split_paths(&system));
-        let path = std::env::join_paths(dirs).unwrap().into_string().unwrap();
+        let path = crate::verdict_cache::test_path::with(&[dir.path().to_owned()]);
         super::tests::committed_checkout(&root);
         let beside = dir.path().join("beside");
         fs::create_dir(&beside).unwrap();
@@ -390,9 +388,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
             .unwrap()
             .success()
     );
-    let system = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&system));
-    let path = std::env::join_paths(dirs).unwrap().into_string().unwrap();
+    let path = crate::verdict_cache::test_path::with(std::slice::from_ref(&bin));
 
     super::tests::committed_checkout(&root);
     let beside = dir.path().join("beside");

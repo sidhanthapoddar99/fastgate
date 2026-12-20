@@ -415,7 +415,7 @@ env = { NODE_ENV = "production" }   # `{root}` is filled as in a target's `env`;
 - Every step and every process of a target gets `FASTGATE_RUN_DIR`, the path of a folder that no other run sees. Write what a step makes there, and have the tests read it from there, because files in it need no `outputs` and so keep the run parallel.
 - Two or more parallel targets that need the same ordered steps share one recipe. Each gets a private copy of its regular staged files. A hit waits for a peer's shared preparation to finish and is checked again before it can count.
 - From 0.4.2, a shared recipe runs at most twice. If a file or folder revision changes during a successful first attempt, fastgate repeats the entire recipe with fresh staging. Replacing a file with identical bytes counts, as does creating and deleting a child. So does any new entry in a folder that holds a listed file, an ignored log included, unless the folder's `.fastignore` excludes cover every possible new name there: keep a target's logs and scratch out of such folders while steps run, or exclude the folder whole. A second change or missing proof blocks the consumers with `FG6025`. A failed command is never retried. Check `cache.preparation` in the run JSON or `fastgate why` for changed paths. Leave unchanged outputs untouched. Use `FASTGATE_RUN_DIR` for temporary work.
-- A worker also checks the inputs just before the consumer starts. From 0.4.3 it holds each folder by name only, because the steps have ended by then: a file added or removed there counts, and an ignored log written beside a tracked file does not. FG6025 distinguishes changes during preparation from changes since preparation. It can name up to three other active targets. Check their writes too, because overlap alone does not identify the writer.
+- A worker also checks the inputs just before the consumer starts. From 0.4.3 it holds each folder by name only, because the steps have ended by then: a file added or removed there counts, and an ignored log written beside a tracked file does not. FG6025 distinguishes changes during preparation from changes since preparation. It can name up to three other active targets. Check their writes too, because overlap alone does not identify the writer. From 0.4.4, when the change is a new folder Git ignores, it gives the `.fastignore` line instead: a target's build or cache folder that no test reads belongs there, and every consumer then starts on a fresh checkout.
 - A tracked marker such as `scratch/.gitkeep` does not make every temporary sibling an input. Exclude unused scratch with `/scratch/` in the root `.fastignore`. Git ignoring a file alone does not say that checks can ignore it. Declared reads, possible exceptions and visible inputs remain protected.
 - If `FG6038` or `FG6025` says that `scratch/rust/debug/helper` is under the folder declared as target-dir by `builder`, that target declares the build location. Any process could have changed the file. Other suites still count reachable programs, even when the builder was skipped. If a suite needs the helper, publish it outside the build tree before lookup or through a step in `needs`. Run the published file and declare that same path, for example `command = ["published/helper"]` and `reads = ["published/helper"]`. Use the suggested anchored rule in the nearest `.fastignore` only after verifying that no step, test or external tool reads anything under the build folder.
 - For example, `FG6025` can identify `scratch/rust/debug/app.d` as probable Cargo dep-info. Other build tools can read this dependency list. When only `scratch/rust/debug` moved, the folder stamp cannot tell which child changed. Replacing a file with identical bytes can still change the stamp.
@@ -687,7 +687,7 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 | Key | What to write |
 |---|---|
 | `image` | the PostgreSQL image, such as `postgres:18`. Pin the version production runs. The image's ID counts, so a tag that moves starts a new server |
-| `schemas` | the schemas the template holds: lowercase letters, digits and `_`, at most 40 long, not starting with a digit, no repeats (FG2013). Never `public`: fastgate creates each schema before the build, and every new database already has `public`, so the build stops with SQLSTATE 42P06 and exit 3 |
+| `schemas` | the schemas the template holds: lowercase letters, digits and `_`, at most 40 long, not starting with a digit, no repeats, and none PostgreSQL already has or reserves: `public` and `information_schema`, which every new database has, and any name that starts with `pg_` (all FG2013, at load). fastgate creates each schema before the build, so such a name could never build. Name a schema of the project's own, such as `app` |
 | `inputs` | at least one glob, such as `["migrations/*.sql"]`: the files the template is built from. An empty list stops the load (FG2013) |
 | `build-template` | the command that builds the template, such as a migration script. It runs from the project root once for each schema, with `{url}` and `{schema}` naming that schema, and again when an input changes |
 | `build-env` | variables for `build-template`, such as `{ DATABASE_URL = "{url}" }`. The build starts with a cleared environment: only `PATH`, `HOME`, `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_ALL`, `LC_COLLATE`, `LC_CTYPE` and `TZ` pass, and fastgate adds `FASTGATE_DB_URL`, `FASTGATE_DB_URLS` and `FASTGATE_DB_BASE_URL`. A script that reads `DATABASE_URL` sees nothing unless `build-env` sets it |
@@ -698,13 +698,37 @@ The keys of `[database.<name>]`, which goes in `fastgate.toml` or a file it incl
 | `shards` | the servers that copies spread over, 1 to 16, default 1. Raise it only when one published port runs out of source ports, as Docker Desktop's forwarder does. A pytest `worker-urls-env` database needs 1 |
 | `description` | what the database holds |
 
-`env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; and `{root}`, the checkout's path. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
+`env` and `build-env` values take these placeholders: `{url}`, the same as `{url:0}`; `{url:N}` and `{schema:N}`, counted from 0 over `schemas`; `{urls}`, every schema's URL; `{schema}`; `{base-url}`; `{database}`; `{root}`, the checkout's path; and, from 0.4.4, `{container}`, the Docker id of the server container that holds the database. Any other word in braces stops the load, so write `{{` for a literal brace. A target's own `env` fills only `{root}` and leaves other braces as written.
+
+A build that migrates in a container of its own joins the server's network with `{container}`, rather than finding the server from the published port in `{url}`:
+
+```toml
+# fastgate.toml
+[database.app]
+image = "postgres:18"
+schemas = ["app"]
+inputs = ["migrations/*.sql", "scripts/migrate-test.sh"]
+build-template = ["sh", "scripts/migrate-test.sh"]
+build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
+```
+
+```sh
+# scripts/migrate-test.sh: the same URL, with the port the server listens on inside its container
+inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
+exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
+```
+
+- Inside the server's network the server listens on its own port, 5432, not the published port in `{url}`. Keep the rest of the URL as it is: its user, password, database and search path are the build's.
+- The build's environment is cleared, so a project whose Docker needs `DOCKER_HOST` or `DOCKER_CONTEXT` sets it in `build-env`.
+- `{container}` changes when the server restarts, so it never counts toward the template's key. Write nothing derived from it into the template.
+- Where no container is recorded, `{container}` stops the build or the case with an error, never an empty word.
 
 - Put a variable that only these cases need in the `env` of `[database.<name>]`, not of the target. Name no `lib` or `test` either, unless you select modules with `case-prefixes` (§ Rust targets). The package's plain target then shares the same build.
 - Each case may hold `connections-per-case` connections at once, 16 unless the table sets it, whatever the machine or the run's width, so a case passes or fails alike everywhere. When the server has no room for one more case of that size, the next case waits for one to end, outside its time budget. A server too small for a single case stops the target before any case starts (FG7022): lower the key or ask the user to raise `[db] max-connections` (below). A server that refuses a sign-in because every connection it allows is taken stops the case instead (FG7017), because other runs hold them: wait and run again, and ask the user to raise `[db] max-connections` if it keeps happening.
 - A case that opens more connections than its limit, such as a pool larger than `connections-per-case`, is refused by PostgreSQL with `too many connections for role`, SQLSTATE 53300. When the case fails, fastgate reads the test server's own log for a refusal of that case's copy while the case ran, shows the server's line as the cause, with the limit and the key, and the target cannot run (FG7022, exit 3), because the case tested nothing. Set the key to the most connections one case opens at once.
 - The server's log is the only evidence, so a client that retries a refused connection and then fails with its own plain error still gets FG7022, and a case whose output only reads like a refusal, such as a test named `rejects_too_many_connections`, stays a plain failure. A refusal in a hook, or one worded in another language because the table's `settings` set `lc_messages`, claims nothing. A log Docker cannot give, or one too large to read quickly, claims nothing either.
-- The template's build holds one case's room on the server while it runs, because a migration tool opens a pool as a case does. It signs in as the server's superuser, so the server sets it no limit: a build whose pool opens more connections than `connections-per-case` can leave a case beside it refused (FG7022). Raise the key to the most connections the build or one case opens at once.
+- The build starts from `template1`, so the template holds what the image gives every new database, and from 0.4.4 it signs in as `fastgate_builder`, a superuser, as the project's own image lets its migrations do. So a migration may create an extension that needs a superuser, such as `CREATE EXTENSION IF NOT EXISTS vector` on a pgvector image, or an event trigger. Up to 0.4.3 it acted as a role with no superuser, and such a migration stopped with `permission denied to create extension`. Once the build ended, everything it made passes to `fastgate_owner`, the role each copy's own role acts as, by PostgreSQL's `REASSIGN OWNED`; an event trigger or a foreign-data wrapper, which only a superuser may own, passes to the server's superuser. A copy's own role is never a superuser. Do not put `SET ROLE` in a migration for fastgate.
+- The template's build holds one case's room on the server while it runs, because a migration tool opens a pool as a case does. It signs in as a superuser, so the server sets it no limit: a build whose pool opens more connections than `connections-per-case` can leave a case beside it refused (FG7022). Raise the key to the most connections the build or one case opens at once.
 - A wait for another run's build of the same template, or for the server's own connections, ends at the target's `timeout` as FG7017. A build command still running then, or one that left a process holding its output, is stopped and fails the build as FG7007, with that cause in its notes.
 - A `pytest` target with `worker-urls-env` (§ A PostgreSQL server for each pytest-xdist worker) works apart from all this: its grant is per worker, each worker holding a server of its own for the whole run, so `connections-per-case` sets no limit there, and fastgate reads no server log for its failed tests. A refused connection in that suite is a plain failure.
 - The target takes no `case-wrap` and no `doc = true`. Doctests and the build see no database.
@@ -770,7 +794,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 - fastgate sets the controller's `DATABASE_URL`, and puts one URL per worker in the named variable, separated by spaces in worker order. The tests pick theirs by the worker's index.
 - fastgate sets the worker count from the run's grant, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
-- A worker's URL sets no search path, unlike a copy's `{url}`, so a plain query misses the copy's renamed schema (`relation … does not exist`). Run `SET search_path` to the copy's one `test_<hex>` schema in the fixture that opens each connection.
+- From 0.4.4, each of these URLs, the controller's `DATABASE_URL` included, sets the search path to its copy's renamed schema with `?options=-c%20search_path%3Dtest_<hex>`, as a copy's `{url}` does, so a plain query finds the tables. Up to 0.4.3 they set none, and a plain query stopped with `relation … does not exist`. A fixture that derives a worker's own database name from the URL, such as `<name>_gw0`, takes the name from the URL's path, before the `?`.
 - The tests must close the databases they create before the controller exits.
 - `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3, because the suite runs whole or not at all.
 - The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again.
@@ -868,7 +892,7 @@ reads = ["api/input"]
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |
 | `[beta]` | `intelligence.enabled` is reserved and changes nothing yet |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs the live view's Runs page lists (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key; write `old-builds-after-days` |
-| `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
+| `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last (from 0.4.4). Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
 | `[db]` (global config only) | the size of the machine's test database servers (§ A fresh database for each case) |
@@ -878,7 +902,7 @@ reads = ["api/input"]
 [merge]
 into = "main"
 version = ["scripts/set-version.sh", "{base}"]   # the project's own script; it leaves its edits unstaged
-after = ["scripts/tag-landed.sh", "{commit}"]    # runs in the receiving branch's checkout once the branch landed
+after = ["scripts/tag-landed.sh", "{commit}"]    # runs in the receiving branch's checkout once the branch landed; what it prints ends the merge's output
 ```
 
 ## Room for stored passes
@@ -906,6 +930,7 @@ fastgate removes variables that belong to one terminal or login session, because
 | desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SEAT`, `XDG_VTNR`, `XDG_SESSION_*` |
 | systemd | what it sets for one start of a service, its service protocol and its pressure watch: `INVOCATION_ID`, `MANAGERPID`, `MANAGERPIDFDID`, `SYSTEMD_EXEC_PID`, `JOURNAL_STREAM`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_PIDFDID`, `LISTEN_FDNAMES`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`, `CPU_PRESSURE_WATCH`, `CPU_PRESSURE_WRITE`, `IO_PRESSURE_WATCH` and `IO_PRESSURE_WRITE`. Its folder and hook variables, such as `STATE_DIRECTORY` or `EXIT_STATUS`, stay, because a test may read them |
 | locale | on Linux and macOS, `LANG`, `LANGUAGE` and `LC_*`, replaced by one `LC_ALL`: `C.UTF-8`, else `en_US.UTF-8`, else `C` |
+| git | every name `git rev-parse --local-env-vars` lists: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_PREFIX`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` and the rest. A git hook, `git bisect run` or `git rebase --exec` sets them for the caller's repository, and a test's `git init` under an inherited `GIT_DIR` rewrites that repository's config. Steps lose them too, in either mode. `pass-env` does not keep them; a target or step that needs one sets it in its own `env`. fastgate's own git calls still read a hook's index |
 
 | To | Write |
 |---|---|

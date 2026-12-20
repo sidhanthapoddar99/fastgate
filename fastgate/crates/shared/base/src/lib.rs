@@ -40,6 +40,8 @@ pub mod secret;
 pub mod starter;
 pub mod sync;
 pub mod terminal;
+#[cfg(any(test, feature = "test-git"))]
+pub mod test_git;
 pub mod time;
 pub mod trace;
 pub mod version;

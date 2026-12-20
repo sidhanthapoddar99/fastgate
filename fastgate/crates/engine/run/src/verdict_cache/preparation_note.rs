@@ -89,6 +89,33 @@ pub fn overlap<'a>(
     }
 }
 
+/// A new folder Git ignores made the handoff stop: name it and the targets active since the
+/// preparation that could have made it, without saying any did, and give the `.fastignore` advice
+/// for it, in place of the advice to look for concurrent writes.
+pub fn new_ignored_folder<'a>(
+    note: &mut PreparationChange,
+    (folder, hint): (&str, &str),
+    peers: impl Iterator<Item = &'a str>,
+    redactor: &Redactor,
+) {
+    let peers = peers
+        .take(3)
+        .map(|name| format!("`{}`", redactor.apply(name).escape_debug()))
+        .collect::<Vec<_>>();
+    let made = match peers.as_slice() {
+        [] => String::new(),
+        [one] => format!(", which {one}, active since preparation, may have made"),
+        many => format!(
+            ", which a target active since preparation, such as {}, may have made",
+            many.join(" or ")
+        ),
+    };
+    note.remedy.push_str(&format!(
+        " `{}` is a new folder Git ignores{made}. {hint}",
+        folder.escape_debug()
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
