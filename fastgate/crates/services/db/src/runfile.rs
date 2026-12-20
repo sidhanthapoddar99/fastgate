@@ -146,8 +146,12 @@ impl RunFile {
     }
 
     /// A connection to the management database of `shard`, as the broker.
+    /// A connection to the management database of `shard`, as the broker. A target's wait for
+    /// the broker's place ends at the target's deadline.
     pub fn management(&self, shard: usize) -> Result<crate::wire::Conn, crate::wire::PgError> {
-        crate::server::management(self.ports[shard], &self.password)
+        let mut target = self.target(shard, crate::ident::MANAGEMENT_DB);
+        target.until = self.within.as_ref().map(|within| within.until);
+        crate::wire::Conn::connect(&target)
     }
 
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {

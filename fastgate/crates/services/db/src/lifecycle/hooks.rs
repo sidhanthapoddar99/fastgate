@@ -101,6 +101,7 @@ fn run_hook_command(
             None => crate::hook::Base::Bound(bound),
         },
         secrets: &[&rf.password, &copy.password],
+        until: None,
     };
     crate::hook::run(&run).map_err(|notes| hook_error(which, urls, notes))
 }

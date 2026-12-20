@@ -222,3 +222,19 @@ fn observed_file_lock_names_verified_processes_and_never_guesses_a_duration() {
         "width unknown · file lock 08:03:144 (waiter PID 93, holder PID 99, target unknown)"
     );
 }
+
+#[test]
+fn a_wait_for_the_database_broker_shows_like_the_other_waits() {
+    let target = json!({"broker_wait_ms": 4_200});
+    assert_eq!(
+        busy_text(&target, None),
+        "width unknown · database broker wait 4.2s"
+    );
+    let run = json!({"targets": [{"broker_wait_ms": 1_000}, {"broker_wait_ms": 500}, {}]});
+    assert_eq!(
+        busy_text(&run, None),
+        "width unknown · database broker wait 1.5s"
+    );
+    let none = json!({"targets": [{"broker_wait_ms": 0}]});
+    assert_eq!(busy_text(&none, None), "width unknown");
+}

@@ -119,6 +119,9 @@ pub struct TargetReport {
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
     /// From this run's grant to dispatch, including setup. Outside the target's wall time.
     pub in_run_queue_ms: Option<u64>,
+    /// How long the target's process waited, while the target ran, for a place among the test
+    /// database broker's own connections, which other runs held. `None` without a database.
+    pub broker_wait_ms: Option<u64>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     /// The memory its processes held on average, when a cgroup measured it.
@@ -166,6 +169,7 @@ impl TargetReport {
             stale_guard: None,
             compiled_inputs: None,
             in_run_queue_ms: None,
+            broker_wait_ms: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             average: None,

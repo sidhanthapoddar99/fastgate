@@ -7,7 +7,7 @@ use crate::frame::worker::DatabaseWork;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_exec::process::owned;
 use fastgate_queue::Lease;
-use fastgate_run::database::{self, Copy, Session};
+use fastgate_run::database::{self, Copy, Launched, Limit, Refused, Session};
 use fastgate_store::{Area, Home};
 use fastgate_workspace::config::Loaded;
 use std::collections::BTreeMap;
@@ -191,6 +191,30 @@ impl Session for Open {
 
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()> {
         self.0.target().drop(&copy.name)
+    }
+
+    fn refused(&self, failed: &[Launched]) -> Vec<Refused> {
+        use fastgate_db::refusals::{Launch, Limit as Whose};
+        let launches: Vec<_> = failed
+            .iter()
+            .map(|l| Launch {
+                copy: &l.copy,
+                from: l.from,
+                to: l.to,
+            })
+            .collect();
+        let refused = self.0.target().refused(&launches);
+        refused
+            .into_iter()
+            .map(|(index, whose, line)| Refused {
+                launch: failed[index].clone(),
+                limit: match whose {
+                    Whose::Role => Limit::Role,
+                    Whose::Server => Limit::Server,
+                },
+                line,
+            })
+            .collect()
     }
 
     fn close(&self) -> Vec<Diagnostic> {

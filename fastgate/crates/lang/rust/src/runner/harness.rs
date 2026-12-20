@@ -15,7 +15,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
-use fastgate_run::database::{Copy, Session};
+use fastgate_run::database::{Copy, Launched, Session, TargetDatabase};
 use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
 use libtest::{case_summary, witness};
@@ -328,17 +328,29 @@ impl Case {
 
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
-    /// case could not be seen to end is left to the session's end.
+    /// case could not be seen to end is left to the session's end. A failed case is noted on the
+    /// target's database with its copy and its time.
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
         deadline: Instant,
-        (case_wrap, session): (&[String], Option<&dyn Session>),
+        (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
     ) -> Completed {
+        let session = database.map(|(session, _)| session);
         let run = || {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
+            let from = std::time::SystemTime::now();
             let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()))?;
+            let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut);
+            if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
+                target.failed(Launched {
+                    copy: copy.name.clone(),
+                    case: self.id.0.clone(),
+                    from,
+                    to: std::time::SystemTime::now(),
+                });
+            }
             if row.reported != Reported::Passed {
                 ctx.launcher.note(&row.log_block());
             }

@@ -50,6 +50,7 @@ impl Copy {
             password: Some(self.password.clone()),
             database: database.into(),
             timeout: std::time::Duration::from_secs(30),
+            until: None,
         }
     }
 }

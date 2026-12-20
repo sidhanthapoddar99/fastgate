@@ -71,8 +71,7 @@ impl<'a, 'r> Group<'a, 'r> {
                 .map(str::to_owned)
                 .collect(),
         };
-        let named = t.run.database.as_deref().map(|name| (t.name, name, launch));
-        let database = named.and_then(|named| TargetDatabase::named(named, by, deadline));
+        let database = TargetDatabase::named((t.name, t.run, launch), by, deadline);
         Ok(Self {
             req,
             t,

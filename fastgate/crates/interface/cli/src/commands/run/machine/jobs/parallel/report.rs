@@ -413,6 +413,14 @@ fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     {
         target["file_lock"] = lock.clone();
     }
+    let broker = merged
+        .packets
+        .iter()
+        .filter_map(|p| p.worker.document["targets"][0]["broker_wait_ms"].as_u64())
+        .reduce(|a, b| a + b);
+    if let Some(ms) = broker {
+        target["broker_wait_ms"] = json!(ms);
+    }
     // A split target starts when its first fresh part starts.
     if !merged.incomplete
         && let Some((delay, part)) = merged

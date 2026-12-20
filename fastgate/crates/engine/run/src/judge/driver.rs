@@ -115,7 +115,8 @@ pub fn drive<R: Runner + ?Sized>(
     };
     let mut executed = runner.execute(ctx, filter, phase, &mut sink);
     let rows = executed.end.as_ref().and_then(|end| end.report.rows());
-    let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows.unwrap_or(&sink.results));
+    let rows = rows.unwrap_or(&sink.results);
+    let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows);
     executed.faults.extend(ran);
     let selection = selected(
         ctx.target,

@@ -29,6 +29,9 @@ pub struct Database {
     pub build_program: Option<PathBuf>,
     /// Variables for each test, with placeholders.
     pub env: BTreeMap<String, String>,
+    /// The connections each case of a run's target may hold at once: its role's limit. Admission
+    /// runs fewer cases at once when the server has too few, never gives a case less.
+    pub connections_per_case: u32,
     pub before_rename: Option<Hook>,
     pub after_copy: Option<Hook>,
     pub before_drop: Option<Hook>,
