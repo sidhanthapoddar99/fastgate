@@ -25,6 +25,7 @@ Shared preparation
 - A tracked file inside an excluded folder no longer makes temporary files beside it block the tests. FG6025 distinguishes changes during preparation from later changes before a test starts. It can name other targets active then and no longer lists unchanged packages as changed.
 - FG6025 identifies a changed `.d` file under a Cargo build folder as probable dependency information. It suggests a `.fastignore` rule only when fastgate knows of no reader or keep rule for the folder. Check that no test or build tool needs anything there before excluding it.
 - When a step exceeds its time limit, the blocked targets now report the limit and the step’s log. Previously a worker could report an internal error with no cause.
+- With a write cap, a run no longer ends “could not run” when a worker with several threads exits while its write counter is read. Fastgate waits for the exit to finish, for at most 100 ms, and charges the writes when the process is reaped. A worker that is still running and cannot be measured still stops the run.
 
 TypeScript and the gate
 
