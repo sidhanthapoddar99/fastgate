@@ -45,7 +45,8 @@ fn one_part_that_is_unknown_leaves_the_others() {
         line(&screen, "▌?").contains("the store is locked"),
         "{screen}"
     );
-    assert!(screen.contains("Ask it       fastgate queue"), "{screen}");
+    assert!(screen.contains("── Ask it"), "{screen}");
+    assert!(screen.contains("│ fastgate queue"), "{screen}");
     assert!(screen.contains("╭ Last finished "), "{screen}");
     assert!(screen.contains("18.8/23.1/32"), "{screen}");
 }

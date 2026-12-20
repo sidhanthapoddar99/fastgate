@@ -163,55 +163,11 @@ fn times(t: &Theme, cost: &TargetCost) -> Vec<Vec<Span<'static>>> {
 }
 
 /// The command that `c` copies now: the failure in view again, else the whole run.
-pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16) -> Vec<Line<'static>> {
-    let copied = opened.rerun();
-    let crate::pages::Copied::Text { text, folder, .. } = &copied else {
-        return vec![copied.line(cx, ("Run it again", AGAIN), width)];
-    };
-    let t = cx.theme;
-    let gone = if folder.is_none() {
-        "worktree gone, "
-    } else {
-        ""
-    };
-    let hint = format!("{gone}{}", crate::widgets::COPIES);
-    // The whole key where the line has room for it, a shorter one where only that fits.
-    for hint in [hint.clone(), format!("{gone}c copies")] {
-        if usize::from(AGAIN) + fmt::cells(text) + 2 + fmt::cells(&hint) <= usize::from(width) {
-            let left = crate::widgets::label(
-                t,
-                "Run it again",
-                AGAIN,
-                vec![Span::styled(text.clone(), t.bold())],
-            );
-            return vec![ends(left, Line::from(t.span(Role::Dim, hint)), width)];
-        }
-    }
-    // Too long for its line: the command wraps at its words under its name, because a cut
-    // command is one that nobody can read, and the key stands after its end.
-    let mut lines = crate::widgets::told(t, "Run it again", text, width, AGAIN);
-    for line in &mut lines {
-        for span in line.spans.iter_mut().skip(2) {
-            span.style = t.bold().patch(span.style);
-        }
-    }
-    match lines.last_mut() {
-        Some(last) if last.width() + 2 + fmt::cells(&hint) <= usize::from(width) => {
-            last.push_span(Span::raw("  "));
-            last.push_span(t.span(Role::Dim, hint));
-        }
-        _ => lines.push(crate::widgets::label(
-            t,
-            "",
-            AGAIN,
-            vec![t.span(Role::Dim, hint)],
-        )),
-    }
-    lines
+pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16, short: bool) -> Vec<Line<'static>> {
+    let rows = if short { 1 } else { crate::pages::Room::ALL };
+    let room = crate::pages::Room { width, rows };
+    opened.rerun().block_in(cx, "Run it again", room)
 }
-
-/// The cells of the name of the line that does it again.
-const AGAIN: u16 = 14;
 
 /// The failures of the selected target when there is more to say than the first one, which stands
 /// at the top: how many there are, for the box's edge, and at most `most` of them, with the one

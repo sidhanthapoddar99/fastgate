@@ -12,10 +12,9 @@ use crate::fmt;
 use crate::model::runs::silent;
 use crate::pages::said::Said;
 use crate::theme::Role;
-use crate::widgets::ends;
 use fastgate_status::CommandRun;
 pub(crate) use live::doing;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 pub(crate) use went::whole;
 
 /// What a value says that this fastgate, or this machine, did not keep. It is never a 0.
@@ -35,12 +34,17 @@ pub(crate) fn did(cx: &Cx<'_>, run: &CommandRun, (width, names): (u16, u16)) -> 
     said
 }
 
-/// An empty line and the head of a part, with a short note at the right.
+/// An empty line and the heading of a part, with a short note at the end of its rule.
 fn head(cx: &Cx<'_>, title: String, note: String, width: u16) -> [Line<'static>; 2] {
     let t = cx.theme;
-    let title = Line::from(Span::styled(title, t.bold()));
-    let note = Line::from(t.span(Role::Dim, note));
-    [Line::default(), ends(title, note, width)]
+    let note = match note.is_empty() {
+        true => Vec::new(),
+        false => vec![t.span(Role::Dim, note)],
+    };
+    [
+        Line::default(),
+        crate::widgets::details::ruled(t, &title, note, width),
+    ]
 }
 
 /// The cells of a column of names: the longest one, with room for a bar beside it.

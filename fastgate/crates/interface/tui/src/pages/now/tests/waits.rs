@@ -169,6 +169,6 @@ fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
     }
     let screen = Stage::new(doc).screen(120, 40);
     let said = super::told(&screen, "It took");
-    assert!(said.contains("1m 30s. It waited 1m 00s of that"), "{said}");
-    assert!(said.contains("The rest is as long as usual"), "{said}");
+    assert!(said.contains("1m 30s  waited 1m 00s of that"), "{said}");
+    assert!(said.contains("the rest is as long as usual"), "{said}");
 }

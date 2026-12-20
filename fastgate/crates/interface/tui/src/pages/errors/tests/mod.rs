@@ -106,7 +106,9 @@ fn said(screen: &str) -> String {
         }
     }
     let joined = columns.iter().map(|parts| {
+        // The scroll bar stands where a box's edge would.
         let words = parts.iter().flat_map(|part| part.split_whitespace());
+        let words = words.filter(|word| *word != "▐");
         words.collect::<Vec<_>>().join(" ")
     });
     joined.collect::<Vec<_>>().join("\n")
@@ -206,7 +208,7 @@ fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
     );
     assert!(line(&screen, "▌✗ failing").contains(" 5+ "), "a floor");
-    line(&screen, "met in at least 5 runs");
+    line(&screen, "in at least 5 runs");
     line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
     line(&page(broken(), ROOMY, "/ worker"), "● api +3 ");
     // Beside the detail the list names the target, its dot the project, and the detail the file
@@ -218,7 +220,7 @@ fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
         &screen,
         &["crates/core/src/lib.rs:12:5", "api, web, worker and cli"],
     );
-    line(&screen, "met in at least 5 runs");
+    line(&screen, "in at least 5 runs");
     // The command of the target that met it last.
     line(
         &page(broken(), FULL, "c"),
@@ -239,7 +241,7 @@ fn a_cause_without_words_says_so_and_why() {
     let doc = changed(|c| c.causes[0].cause.clear());
     let screen = page(doc.clone(), FULL, "");
     line(&page(doc.clone(), ROOMY, ""), "no reason was kept");
-    line(&screen, " No reason was kept ");
+    line(&screen, "No reason was kept.");
     line(&page(doc, FULL, "?"), "The run kept no words for it.");
 }
 
@@ -251,7 +253,7 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let screen = page(doc, (FULL.0, FULL.1 + 1), "");
     let row = line(&screen, "▌✗ new 14:24");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
-    let says = &screen[screen.find("│ Message").expect("what it says")..];
+    let says = &screen[screen.find("── Why").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
     }
@@ -267,12 +269,8 @@ fn it_says_in_which_worktree_it_still_fails() {
         other.passed_ms = Some(cause.last_ms + 60_000);
         cause.places.insert(0, other);
     });
-    // What still fails stands first.
+    // A short box keeps what failed, why and the command; the worktrees wait for room.
     let small = page(doc.clone(), SMALL, "down");
-    line(
-        &small,
-        "slot-2    passed 12:40 at commit 4be19c2, failed 14:02",
-    );
     assert!(!small.contains("slot-5"), "{small}");
     let screen = page(doc, FULL, "down");
     told(

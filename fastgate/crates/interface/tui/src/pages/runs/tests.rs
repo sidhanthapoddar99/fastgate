@@ -260,7 +260,7 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     // A failed run still says how long it took, before it is held against the usual time.
     let time = screen.lines().find(|l| l.contains("│ Time    "));
     let time = time.unwrap_or_else(|| panic!("no time\n{screen}"));
-    assert!(time.contains("2m 41s,"), "{time}");
+    assert!(time.contains("2m 41s  "), "{time}");
 }
 
 /// 41 runs of a quiet project, all older than 1,000 runs of another one.

@@ -41,7 +41,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
         _ => 3,
     };
     let starts = told_in(t, ("Starts", &starts), (room.width, NAME), most);
-    let copied = ended::copied(cx, "Full reason", command(w), room.width);
+    let copied = ended::copied(cx, "Full reason", command(w), room);
     let free = rows
         .saturating_sub(lines.len() + starts.len() + copied.len())
         .max(1);
@@ -52,9 +52,26 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     let of = super::history::target(&w.project, &w.target);
     lines.extend(super::history::lines(cx, &w.target, &of, room.width, left).lines);
     lines.truncate(rows);
-    let title = format!("{} {}", say::waiting(cx, w), standing(w));
     let by = starter::by(&w.started_by).map(|by| format!("started {by}"));
-    Detail::new(cx, title, by.unwrap_or_default(), lines)
+    if let Some(by) = by.filter(|_| lines.len() < rows) {
+        lines.insert(0, Line::from(t.span(Role::Dim, by)));
+    }
+    let what = format!("{} {}", say::waiting(cx, w), standing(w));
+    lines.splice(0..0, crate::widgets::details::lead(t, &what, room.width));
+    lines.truncate(rows);
+    let right = Line::from(t.span(Role::Dim, format!("○ {}", place_word(w))));
+    Detail::details(right, lines)
+}
+
+/// Its place in a word or two, for the box's edge.
+fn place_word(w: &Waiting) -> String {
+    match (w.place, w.kind.as_deref()) {
+        (_, None) => "next".into(),
+        (0, Some("stalled")) => "stalled".into(),
+        (0, _) => "held back".into(),
+        (1, _) => "first in line".into(),
+        (n, _) => format!("number {n} in line"),
+    }
 }
 
 fn standing(w: &Waiting) -> String {

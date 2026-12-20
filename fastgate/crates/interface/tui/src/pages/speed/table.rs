@@ -205,7 +205,7 @@ pub(super) fn told_beside(cx: &Cx<'_>, row: &Row, (width, name): (u16, u16)) -> 
     lines
 }
 
-fn against(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
+pub(super) fn against(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
     let t = cx.theme;
     let s = &row.speed;
     let moved = |sign: &str, by: u64, word: &str, pct: u32| {

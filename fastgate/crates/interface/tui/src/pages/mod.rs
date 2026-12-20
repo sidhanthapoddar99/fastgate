@@ -480,7 +480,45 @@ pub(crate) struct Detail {
 }
 
 impl Detail {
-    pub(crate) fn new(
+    /// The box of the selected row: titled `Details` on every page, with the row's state in
+    /// `right`. What a page used to put in a title stands in its first lines.
+    pub(crate) fn details(right: Line<'static>, lines: Vec<Line<'static>>) -> Self {
+        Self {
+            title: Line::raw(crate::widgets::details::TITLE),
+            right,
+            lines,
+            hints: Vec::new(),
+        }
+    }
+
+    /// As [`Self::details`] for a row that the box names first, in bold, with `lines` under it in
+    /// the rows there are.
+    pub(crate) fn named(
+        cx: &Cx<'_>,
+        name: &str,
+        right: impl Into<String>,
+        lines: Vec<Line<'static>>,
+        room: Room,
+    ) -> Self {
+        let mut all = crate::widgets::details::lead(cx.theme, name, room.width);
+        all.extend(lines);
+        all.truncate(usize::from(room.rows));
+        Self::details(Line::from(cx.theme.span(Role::Dim, right)), all)
+    }
+
+    /// As [`Self::details`], with what the mouse reads in the lines.
+    pub(crate) fn said(right: Line<'static>, said: said::Said) -> Self {
+        Self {
+            hints: said.hints,
+            ..Self::details(right, said.lines)
+        }
+    }
+
+    /// A box with its own title: a pop-up over a setup page's row, or a box that sums up rather
+    /// than tells of a row, such as Analytics' "What stands out". The Details box beside or under
+    /// a list draws only its fixed title, so a page's detail for that box is made with
+    /// [`Self::details`], [`Self::named`] or [`Self::said`]; a test build stops on any other.
+    pub(crate) fn titled(
         cx: &Cx<'_>,
         title: impl Into<String>,
         right: impl Into<String>,

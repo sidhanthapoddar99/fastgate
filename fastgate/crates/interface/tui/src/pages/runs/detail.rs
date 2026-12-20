@@ -13,6 +13,7 @@ use crate::pages::which::{self, Which};
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::Role;
+use crate::widgets::details::timed;
 use crate::widgets::{ends, label, under, wrapped};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
@@ -37,7 +38,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
     let mut judged = took(cx, row, run, room.width);
     judged.extend(why(cx, run, room.width));
     let lines = which::first(facts, judged, room.rows);
-    let again = Copied::run(run, None).lines(cx, ("Run it again", NAME), room.width);
+    let again = Copied::run(run, None).block_in(cx, "Run it again", room);
     if room.scrolls() {
         // The bar, its signs and what the run wrote stand below in full. One that was stopped
         // kept none of its parts, so it has only the short form.
@@ -48,12 +49,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         let mut said = Said::default();
         said.add(lines.into_iter().chain(reused).chain(again));
         said.join(ran::did(cx, run, (room.width, NAME)));
-        return Detail {
-            title: Line::raw("Details"),
-            right: result(cx, run),
-            lines: said.lines,
-            hints: said.hints,
-        };
+        return Detail::said(result(cx, run), said);
     }
     // The list's bars have their signs here, last, so they give way first.
     let signs = match super::row::set(cx, false) {
@@ -69,28 +65,24 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         }
     };
     let lines = lines.into_iter().chain(beside).chain(again).chain(signs);
-    Detail {
-        title: Line::raw("Details"),
-        right: result(cx, run),
-        lines: lines.take(usize::from(room.rows)).collect(),
-        hints: Vec::new(),
-    }
+    Detail::details(
+        result(cx, run),
+        lines.take(usize::from(room.rows)).collect(),
+    )
 }
 
-/// How long it took, failed or not, held against its usual time.
+/// How long it took, failed or not, held against its usual time in the colour of its pace.
 fn took(cx: &Cx<'_>, row: &Row, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let took = fmt::took(run.whole_ms);
     // A stopped run with no usual time has nothing to be held against, and says nothing of it.
-    let time = match run.result == fastgate_status::outcome::INTERRUPTED && row.usual_ms.is_none() {
-        true => took,
-        false => format!("{took}, {}", say::usual::against(run, row.usual_ms)),
-    };
-    let (time, role) = match say::usual::marked(run, row.usual_ms) {
-        true => (format!("▲ {time}"), Role::Warn),
-        false => (time, Role::Text),
-    };
-    under(t, ("Time", NAME), wrapped(t, role, &time, width - NAME))
+    let against =
+        match run.result == fastgate_status::outcome::INTERRUPTED && row.usual_ms.is_none() {
+            true => None,
+            false => Some(say::usual::paced(run, row.usual_ms)),
+        };
+    let lines = timed(t, &took, against, width - NAME);
+    under(t, ("Time", NAME), lines)
 }
 
 /// What broke, or after how long it was stopped. Nothing for a run that passed.

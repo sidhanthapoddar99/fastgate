@@ -284,7 +284,7 @@ pub(in crate::pages::analytics) fn detail(
     let a = &s.all;
     if !s.held {
         let line = Line::from(t.span(Role::Dim, "The store has no numbers this far back."));
-        return Detail::new(cx, title, "", vec![line]);
+        return Detail::named(cx, &title, "", vec![line], room);
     }
     let of = |n: Option<u32>| n.map_or_else(String::new, |n| format!(" of {n}"));
     let mut lines = vec![
@@ -348,5 +348,6 @@ pub(in crate::pages::analytics) fn detail(
         )));
     }
     lines.truncate(usize::from(room.rows));
-    Detail::new(cx, title, format!("{} runs", fmt::number(a.runs)), lines)
+    let runs = format!("{} runs", fmt::number(a.runs));
+    Detail::named(cx, &title, runs, lines, room)
 }

@@ -11,7 +11,6 @@ use fastgate_workspace::config::{Loaded, Run as TargetConfig};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
@@ -563,6 +562,7 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
 #[cfg(all(test, unix))]
 mod manager_handoff {
     use super::*;
+    use std::process::Command;
 
     use crate::verdict_cache::{Scope, check::Checks, decide::Decided};
 

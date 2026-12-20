@@ -99,7 +99,9 @@ impl Language for Python<'_> {
         // reading those would find a Python the tests never run.
         let var = |name: &str| env.get(name).cloned();
         let ask = |query: &ToolQuery| ask(query);
-        let search = Search::of(suite, run, root, &var, &ask);
+        let cwd = run.cwd.as_deref().unwrap_or(root);
+        let hidden = |name: &str| fastgate_run::language::hidden_program(root, cwd, &run.env, name);
+        let search = Search::of(suite, run, root, (&var, &ask, &hidden));
         let python = search.find();
         Some(
             python.and_then(|python| {

@@ -75,6 +75,9 @@ impl In<'_> {
         req: &Request<'_>,
         replay: ToolReplay,
     ) -> fastgate_diag::Result<BTreeMap<String, String>> {
+        let cwd = self.run.cwd.as_deref().unwrap_or(req.root);
+        let started = crate::verdict_cache::started(self.run);
+        super::environment::refuse_hidden((req.root, cwd), &self.run.env, started)?;
         let mut env = self.environment(req);
         if req.config.strict_env {
             let root = match self.run.kind {
