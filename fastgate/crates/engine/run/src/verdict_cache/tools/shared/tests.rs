@@ -465,9 +465,8 @@ mod recording {
         );
         let git = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                fastgate_base::test_git::command(root)
                     .args(args)
-                    .current_dir(root)
                     .env_clear()
                     .env("PATH", &path_env)
                     .status()
@@ -556,9 +555,8 @@ mod recording {
         let path_env = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .current_dir(&root)
                     .env_clear()
                     .env("PATH", &path_env)
                     .status()
@@ -709,9 +707,8 @@ mod recording {
         let path_env = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                fastgate_base::test_git::command(&root)
                     .args(args)
-                    .current_dir(&root)
                     .env_clear()
                     .env("PATH", &path_env)
                     .status()
@@ -886,9 +883,8 @@ mod recording {
         );
         let git = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                fastgate_base::test_git::command(root)
                     .args(args)
-                    .current_dir(root)
                     .env_clear()
                     .env("PATH", &path_env)
                     .status()

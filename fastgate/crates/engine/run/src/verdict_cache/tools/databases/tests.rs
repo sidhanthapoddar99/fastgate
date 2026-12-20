@@ -7,7 +7,6 @@ use fastgate_base::env::LaunchEnv;
 use fastgate_cache::files::Files;
 use fastgate_store::Home;
 use fastgate_workspace::git::Repo;
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,11 +42,8 @@ fn look(dir: &std::path::Path) -> Arc<Files> {
     std::fs::write(root.join("m.sql"), "-- one\n").unwrap();
     let path = crate::verdict_cache::test_path::host();
     for args in [&["init", "-q"][..], &["add", "--", "."]] {
-        let mut git = Command::new("git");
-        git.args(args)
-            .current_dir(&root)
-            .env_clear()
-            .env("PATH", &path);
+        let mut git = fastgate_base::test_git::command(&root);
+        git.args(args).env("PATH", &path);
         assert!(git.status().unwrap().success());
     }
     let repo = Repo::open(&root).unwrap();

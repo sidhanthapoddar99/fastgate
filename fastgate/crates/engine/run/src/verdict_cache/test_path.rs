@@ -37,21 +37,25 @@ fn from(first: &[PathBuf], search: &OsStr) -> String {
         .expect("the test PATH is UTF-8")
 }
 
-#[cfg(unix)]
-#[test]
-fn a_host_path_that_starts_in_a_folder_fastgate_never_opens_still_finds_a_program() {
-    let dir = tempfile::tempdir().unwrap();
-    let private = dir.path().join(".cswap/session/bin");
-    let fixture = dir.path().join("fixture-bin");
-    std::fs::create_dir_all(&private).unwrap();
-    std::fs::create_dir_all(&fixture).unwrap();
-    std::fs::write(private.join("sh"), "#!/bin/sh\n").unwrap();
-    let host = std::env::join_paths([private, "/usr/bin".into(), "/bin".into()]).unwrap();
-    let search = from(&[fixture], &host);
-    let which: &fastgate_cache::declared::Which<'_> = &|_, _| Ok(None);
-    let found = fastgate_cache::declared::program(dir.path(), search.as_ref(), "sh", which);
-    assert!(
-        matches!(found, Ok(Some(_))),
-        "a test PATH must not cross a folder the run drops: {found:?}"
-    );
+#[cfg(all(test, unix))]
+mod tests {
+    use super::from;
+
+    #[test]
+    fn a_host_path_that_starts_in_a_folder_fastgate_never_opens_still_finds_a_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join(".cswap/session/bin");
+        let fixture = dir.path().join("fixture-bin");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::create_dir_all(&fixture).unwrap();
+        std::fs::write(private.join("sh"), "#!/bin/sh\n").unwrap();
+        let host = std::env::join_paths([private, "/usr/bin".into(), "/bin".into()]).unwrap();
+        let search = from(&[fixture], &host);
+        let which: &fastgate_cache::declared::Which<'_> = &|_, _| Ok(None);
+        let found = fastgate_cache::declared::program(dir.path(), search.as_ref(), "sh", which);
+        assert!(
+            matches!(found, Ok(Some(_))),
+            "a test PATH must not cross a folder the run drops: {found:?}"
+        );
+    }
 }
