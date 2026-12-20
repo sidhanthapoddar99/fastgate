@@ -4,7 +4,7 @@ This page owns which static checks a project runs, the rules a project's own che
 
 ## The floor and the rest
 
-Every project runs the gate's four rungs from its first commit: lint, typecheck, test and check. Each costs seconds and catches the cheapest kind of bug when it is typed. Every other check joins when its trigger below fires, on the user's word, because a young project pays for each one on every change. Recommend one with its reason. Do not add it unasked. A check leaves the same way, on the user's word, when it costs more than it catches.
+Every project runs the gate's four rungs from its first commit: lint, typecheck, test and check. Each costs seconds and catches the cheapest kind of bug when it is typed. Every other check joins when its trigger below fires, on the user's word, because a young project pays for each one on every change. Recommend one with its reason. Do not add it unasked. A check leaves the same way, on the user's word, when it costs more than it catches. A check, hook or suite the project never added is no finding in a review, because its absence is the user's choice.
 
 | Check | Industry name | Where it runs | When it joins |
 |---|---|---|---|
@@ -21,7 +21,7 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Copy-pasted code | Clone detection | an opt-in command unit on the check rung | a refactor round |
 | Images and bundles build | Build verification | a command unit on the check rung | the first image or bundle |
 
-Filled units to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks as opt-in units (knip, deptry with `ruff check --select F401,F841`, bandit, pip-audit, `bun audit`, `cargo audit`, gitleaks and jscpd), and `templates/bun-web/` holds a build check (`app-build`). Copy the ones the project needs. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs on the lint rung.
+Filled units to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks as opt-in units (knip, deptry with `ruff check --select F401,F841`, bandit, pip-audit, `bun audit`, `cargo audit`, gitleaks and jscpd), and `templates/bun-web/` holds a build check (`app-build`). Copy the ones the project needs, and pin each one's tool in the project's tool file when its check joins, not before, because an unused pin is one more version to keep current. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs on the lint rung.
 
 An opt-in unit runs only when named, as `fastgate run knip gitleaks`, so the gate stays fast on every change. Run the opt-in checks by name when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the default gate.
 

@@ -16,7 +16,7 @@ A unit test beside non-trivial logic is ordinary work at any stage and needs no 
 | Random and malformed input, invariants | Property-based testing, fuzzing | an opt-in target | a parser or a codec exists |
 | Load, stress, leaks, benchmarks | Performance testing | an opt-in target with `cache-inputs = "never"` | a latency or throughput target exists |
 
-Runners: pytest, Vitest, Jest, `bun test`, `cargo test`, `go test`, CTest and `dotnet test` run as native targets. Playwright runs as a `command` target. Hypothesis and fast-check run inside pytest and Vitest. cargo-fuzz, pytest-benchmark, criterion and k6 run as `command` targets. `templates/apps-stack/` has filled opt-in targets for property tests (Hypothesis, fast-check, cargo-fuzz) and benchmarks (pytest-benchmark, criterion), and `templates/fullstack/` has the browser suite.
+Runners: pytest, Vitest, Jest, `bun test`, `cargo test`, `go test`, CTest and `dotnet test` run as native targets. An integration test uses the same runner against real engines, calling the app through a client such as httpx or supertest. Playwright runs as a `command` target. Hypothesis and fast-check run inside pytest and Vitest. cargo-fuzz, pytest-benchmark, criterion and k6 run as `command` targets. `templates/apps-stack/` has filled opt-in targets for property tests (Hypothesis, fast-check, cargo-fuzz) and benchmarks (pytest-benchmark, criterion), and `templates/fullstack/` has the browser suite.
 
 A Go fuzz target is a test function, so the `go` runner already judges it with its seed corpus on every run. Run it with `-fuzz` only by name, because fuzzing has no natural end.
 

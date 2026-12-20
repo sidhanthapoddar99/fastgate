@@ -16,6 +16,9 @@ These hold for every check a project adds, and above all for a command unit or a
 
 - Inside one command, run the checks that compile nothing before any check that compiles, because a formatting slip found after a ten-minute build wastes the build. fastgate already orders its rungs this way.
 - Check prerequisites, such as a tool, a running engine or a free port, before a build starts, for the same reason.
+- Inside one command, build independent pieces at the same time, because one after another the command waits on the sum of their times, and side by side on the slowest.
+- Divide the threads fastgate grants a command, `FASTGATE_LEASE_THREADS` (`06_queue-and-status.md` § Limits for one project or target), between the lanes it starts, because four lanes that each take the whole grant start four times the compilers the queue allowed.
+- When a project's own command keeps a built artifact between runs, reuse it only when every input matches: the source, the toolchain, the profile, the features and every variable that enters the build. A mismatch rebuilds, because an artifact built from other inputs proves nothing about this change. Leave out what does not change the output, such as the job count, so it causes no needless rebuild.
 - Build the release profile only for a test that must run the shipped bytes, and give it a target of its own whose pass is reused. Every other check builds the dev profile with incremental compilation on, because fat LTO and one codegen unit run on one core.
 - Keep the default suite of each app under about a minute warm. Put a test that needs more, such as a large corpus or a long fuzz, in an opt-in target, because the default suite runs on every change that reaches the app.
 - Keep each failure whole and each green small. A command unit prints its counts when it passes and its whole finding when it fails, because a cut failure cannot be diagnosed and passing lines spend a reader's attention on nothing.
