@@ -211,6 +211,8 @@ impl Files {
             ..look(&self.root, &self.exclude, until)
         };
         let look = Arc::new(look);
+        let filter = filter(self, entries, wanted, scope.as_ref());
+        let filter = format!("{}:{filter:016x}", observed.id());
         let globs = Globs::of(wanted, scope)?;
         let made = &wanted.made;
         let outputs = Outputs::new(
@@ -226,7 +228,7 @@ impl Files {
             wanted,
             (globs, &outputs),
             (&look, self, &index),
-            change_time,
+            (change_time, filter),
         )?)
     }
 
@@ -340,14 +342,30 @@ fn named(walk: &mut Walk<'_>, entries: &Entries) -> Result<Vec<String>, Stop> {
     Ok(loose)
 }
 
+/// What decides a walk's answer besides the disk: the checkout and its `.fastignore`, Git's list
+/// of ignored entries, what the runner wants and the boundary's scope. Walks of one observation
+/// with the same value walk alike.
+fn filter(files: &Files, entries: &Entries, wanted: &Wanted, scope: Option<&Scope>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut state = std::hash::DefaultHasher::new();
+    files.root.hash(&mut state);
+    files.exclude.digest().hash(&mut state);
+    std::ptr::from_ref(entries).hash(&mut state);
+    format!("{wanted:?}").hash(&mut state);
+    scope.hash(&mut state);
+    state.finish()
+}
+
 fn collect(
     entries: &Entries,
     wanted: &Wanted,
     (globs, outputs): (Globs, &Outputs),
     (look, files, index): (&Arc<Look>, &Files, &Path),
-    change_time: bool,
+    (change_time, filter): (bool, String),
 ) -> Result<Ignored, Stop> {
     let _timer = fastgate_base::trace::span("cache_ignored_walk");
+    // One row per filter of an observation: its calls count the walks that filter served.
+    let _filter = fastgate_base::trace::agg_target_span("cache_ignored_walk_filter", filter);
     let started = fastgate_base::trace::now_us();
     fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);

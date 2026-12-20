@@ -22,13 +22,17 @@ struct Patterns {
     /// Each plain glob up to its first wildcard.
     prefixes: Vec<String>,
     globs: Vec<String>,
+    /// Every entry as the config wrote it, in order.
+    source: Vec<String>,
 }
 
 impl Patterns {
     fn compile<'a>(globs: impl Iterator<Item = &'a String>) -> Result<Self, String> {
         let (mut builder, mut all) = (GlobSetBuilder::new(), GlobSetBuilder::new());
         let (mut prefixes, mut kept, mut back) = (Vec::new(), Vec::new(), Vec::new());
+        let mut source = Vec::new();
         for glob in globs {
+            source.push(glob.clone());
             let taken = glob.strip_prefix('!');
             let compiled = project_glob(taken.unwrap_or(glob))?;
             all.add(compiled.clone());
@@ -51,6 +55,7 @@ impl Patterns {
             ordered,
             prefixes,
             globs: kept,
+            source,
         })
     }
 
@@ -231,6 +236,20 @@ impl Filter {
 /// A target's transitive project paths, before its explicit reads and build facts are added.
 #[derive(Clone, Debug)]
 pub struct Scope(Vec<(Patterns, Filter)>);
+
+/// Two scopes hash alike when every boundary in them has the same globs as written, the same
+/// documentation rule and the same `.fastignore` files, so they decide every path alike.
+impl std::hash::Hash for Scope {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for (paths, filter) in &self.0 {
+            paths.source.hash(state);
+            filter.ignore.source.hash(state);
+            filter.include.source.hash(state);
+            filter.docs.hash(state);
+            filter.fastignore.digest().hash(state);
+        }
+    }
+}
 
 impl Scope {
     /// Compile ownership and filters for the target and the boundaries it uses.

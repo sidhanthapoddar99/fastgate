@@ -37,6 +37,8 @@ const MOST_KEPT: usize = 128 << 20;
 
 /// What a moment's ignored walks share.
 pub struct Observation {
+    /// Which observation of this process it is, for the trace of the walks that share it.
+    id: u64,
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     budget: Budget,
     folders: Cells<Folder>,
@@ -126,13 +128,20 @@ impl Found {
 impl Observation {
     /// An observation that keeps at most `most` bytes.
     fn within(most: usize) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             entries: OnceLock::new(),
             budget: Budget::new(most),
             folders: Cells::default(),
             records: Cells::default(),
             reals: Cells::default(),
         }
+    }
+
+    /// Which observation of this process it is.
+    pub(super) fn id(&self) -> u64 {
+        self.id
     }
 
     /// What Git ignores at this moment, asked once for every view of it.

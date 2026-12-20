@@ -276,6 +276,22 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
         assert_eq!(rows[0]["calls"], 12, "{phase}");
         assert!(rows[0]["total_ms"].as_f64().is_some(), "{phase}");
     }
+    // One row per filter within each look's observation: its calls count the walks it served.
+    let filters: Vec<_> = stages
+        .iter()
+        .filter(|row| row["name"] == "cache_ignored_walk_filter" && row["process"] == "coordinator")
+        .collect();
+    let served: u64 = filters
+        .iter()
+        .map(|row| row["calls"].as_u64().unwrap())
+        .sum();
+    assert_eq!(served, 12, "{filters:?}");
+    let looks: std::collections::BTreeSet<_> = filters
+        .iter()
+        .map(|row| row["target"].as_str().unwrap().split_once(':').unwrap().0)
+        .collect();
+    assert_eq!(looks.len(), 4, "{filters:?}");
+    assert_eq!(filters.len(), 12, "three filters a look: {filters:?}");
 }
 
 const WALK_PHASES: [&str; 11] = [
