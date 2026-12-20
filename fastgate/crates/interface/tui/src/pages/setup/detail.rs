@@ -35,7 +35,7 @@ pub(super) fn ability(cx: &Cx<'_>, a: &Ability, room: Room) -> Detail {
         false => ability_lines(cx, a, room, 0),
     };
     let title = format!("{}: {}", a.title, word(a.state));
-    Detail::new(cx, title, String::new(), lines)
+    Detail::titled(cx, title, String::new(), lines)
 }
 
 /// Why or how, without it, the command that turns it on and what that does. `most`: the lines
@@ -91,7 +91,7 @@ pub(super) fn note(cx: &Cx<'_>, title: &str, text: &str, room: Room) -> Detail {
     let most = usize::from(room.rows).saturating_sub(foot.len()).max(1);
     let mut lines = told_in(cx.theme, ("Why", text), (room.width, NAME), most);
     lines.extend(foot);
-    Detail::new(cx, title.to_owned(), String::new(), lines)
+    Detail::titled(cx, title.to_owned(), String::new(), lines)
 }
 
 /// Where a setup page's settings would be set, when it has none.

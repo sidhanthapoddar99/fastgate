@@ -108,7 +108,7 @@
  │ ·     │ │                                                                  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
- │       │ │ Time         58s, no usual time yet                              │
+ │       │ │ Time         58s  no usual time yet                              │
  │       │ │ Why          timed out after 30s waiting for .sidebar            │
  │       │ │              tests/sidebar.spec.ts:31                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -133,7 +133,7 @@
  │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │       │ │ Time         2m 41s, no usual time yet                           │
+ │       │ │ Time         2m 41s  no usual time yet                           │
  │       │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
@@ -157,8 +157,8 @@
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
- │       │ │ started by Claude Code                                           │
+ │ ·     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
+ │       │ │ harbor · web in slot-2 is first in line                          │
  │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
  │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

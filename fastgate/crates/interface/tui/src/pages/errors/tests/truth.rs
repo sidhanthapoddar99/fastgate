@@ -39,13 +39,10 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
 
 #[test]
 fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
-    for size in [SMALL, FULL, WIDE] {
+    // A short box keeps what failed, why and the command; the worktrees wait for room.
+    for size in [FULL, WIDE] {
         let screen = page(run_again(|_| ()), size, "down");
-        // Under a short list the sign alone says how it stands, so the detail keeps its rows.
-        match size == SMALL {
-            true => drop(line(&screen, "▌✗")),
-            false => selected(&screen, "✗", "failing"),
-        }
+        selected(&screen, "✗", "failing");
         let note = "Some tests passed since (14:07), but no full run has.";
         assert!(said(&screen).contains(note), "{screen}");
     }
@@ -94,7 +91,7 @@ fn a_commit_finds_its_causes_in_the_form_that_git_prints() {
     for typed in [&whole[..7], &whole[..9], whole] {
         let screen = page(doc.clone(), FULL, &format!("/ {typed} enter"));
         selected(&screen, "✗", "failing");
-        line(&screen, "assertion: create returns 201");
+        assert!(said(&screen).contains("create returns 201"), "{screen}");
     }
 }
 

@@ -20,12 +20,16 @@ use ratatui::text::{Line, Span};
 const NAMES: u16 = 13;
 
 pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
-    let mut lines = match row.what {
+    let t = cx.theme;
+    // What it wrote in a sentence, first and in bold, where other pages name their row.
+    let mut lines = crate::widgets::details::lead(t, &title(cx, row), room.width);
+    lines.extend(match row.what {
         What::Project(_) | What::Nobody => facts(cx, row, room.width),
         _ => about_disk(cx, row, room.width),
-    };
+    });
     if super::columns::few(cx) {
-        lines.splice(0..0, ranges(cx, row, room.width));
+        let at = lines.len().min(said_rows(cx, row, room.width));
+        lines.splice(at..at, ranges(cx, row, room.width));
     }
     let days = each_day(cx, row, room.width.min(120));
     if lines.len() + 1 + days.len() <= room.rows.into() {
@@ -33,7 +37,12 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         lines.extend(days);
     }
     lines.truncate(room.rows.into());
-    Detail::new(cx, title(cx, row), "", lines)
+    Detail::details(Line::default(), lines)
+}
+
+/// The rows of the sentence that opens the box.
+fn said_rows(cx: &Cx<'_>, row: &Row, width: u16) -> usize {
+    wrapped(cx.theme, Role::Text, &title(cx, row), width).len()
 }
 
 /// What a table with few columns leaves out: the ranges that have none.

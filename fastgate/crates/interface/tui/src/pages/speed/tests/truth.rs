@@ -226,7 +226,8 @@ fn hundreds_of_targets_with_their_own_tests_are_drawn() {
         cases.slowest = all.collect();
     }
     let mut stage = Stage::new(doc);
-    for (width, height) in [SMALL, FULL, (200, 60)] {
+    // A short box under the list keeps the target's facts; the slowest tests wait for room.
+    for (width, height) in [FULL, (200, 60)] {
         stage.screen(width, height);
         stage.press("4 home");
         assert!(stage.screen(width, height).contains("case_0"));
