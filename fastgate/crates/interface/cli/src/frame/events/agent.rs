@@ -1,6 +1,6 @@
 //! The run as an agent reads it: one start line, a heartbeat only after a minute with no line,
 //! and at the end one verdict line, what stopped a target before its cases, each failure in at most
-//! six lines, `next`, and the log's
+//! six lines, or seven where its headline folded a value, `next`, and the log's
 //! path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
 //! log takes the same lines, and the headless mode prints none of them.
 
@@ -156,7 +156,8 @@ fn status(snap: &Snapshot) -> String {
 }
 
 /// One failure in at most six lines: its place and first cause, two more cause lines, the cases
-/// that failed the same way, and the command that reruns it.
+/// that failed the same way, and the command that reruns it. A first cause the headline folded
+/// stands whole as a seventh.
 pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     let mark = if f.status == fastgate_run::CaseStatus::Failed {
         "✗"
@@ -164,11 +165,7 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
         "?"
     };
     let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
-    lines.extend(
-        more_cause(f)
-            .take(MORE_CAUSE)
-            .map(|l| format!("  {}", single_line(l.trim()))),
-    );
+    lines.extend(more_cause(f).map(|l| format!("  {}", single_line(l.trim()))));
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more",
@@ -220,11 +217,14 @@ fn read(f: &Failure) -> fastgate_diag::cause::Read {
     fastgate_diag::cause::read(&f.cause, Some(f.status.name()), why)
 }
 
-/// The cause lines after the headline: from the second, or from the first when the headline
-/// folded a value of it, so an agent loses no value the headline left out.
+/// The `MORE_CAUSE` cause lines after the headline's own: from the second, or from the first,
+/// and then one more, when the headline folded a value of it, so an agent loses no value the
+/// headline left out and still reads the lines after it, such as a comparison's two sides.
 fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
+    let folded = read(f).folded;
     let said = f.cause.iter().filter(|l| !l.trim().is_empty());
-    said.skip(usize::from(!read(f).folded))
+    said.skip(usize::from(!folded))
+        .take(MORE_CAUSE + usize::from(folded))
 }
 
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
