@@ -1,6 +1,12 @@
 //! A shared recipe can read an input and then put it back. Compare revisions,
 //! including those of directories where a temporary name could have vanished.
 //! All evidence here lives only for this invocation.
+//!
+//! Across the steps every stamp counts, because only a folder's stamp shows a counted entry made
+//! and removed meanwhile. At the handoff, after the steps ended, a folder counts by its name
+//! alone: the file rows already hold every entry the pass counts, and a temporary entry can no
+//! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
+//! must not stop a consumer.
 
 use super::ignored::{Entries, Ignored};
 use super::stamp::Stamp;
@@ -33,14 +39,17 @@ fn path_id(path: &Path) -> [u8; 16] {
 }
 
 impl Preparation {
-    /// The worker can compare this proof without receiving any file names.
+    /// The worker can compare this proof without receiving any file names. It holds each
+    /// folder by its name alone: the handoff comes after the steps ended.
     pub fn digest(&self) -> [u8; 32] {
-        let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v1\0");
-        for rows in [&self.files, &self.directories] {
-            hash.update((rows.len() as u64).to_le_bytes());
-            for (name, revision) in rows {
-                feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
-            }
+        let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v2\0");
+        hash.update((self.files.len() as u64).to_le_bytes());
+        for (name, revision) in &self.files {
+            feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
+        }
+        hash.update((self.directories.len() as u64).to_le_bytes());
+        for name in self.directories.keys() {
+            feed(&mut hash, name.as_os_str().as_encoded_bytes(), &[]);
         }
         hash.finalize().into()
     }
@@ -50,11 +59,17 @@ impl Preparation {
     pub const MAX_DETAILS: usize = 8 << 20;
     const ROW: usize = 48;
 
+    /// As in [`Self::digest`], a folder's row holds no stamp.
     fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
-        self.files
+        let files = self
+            .files
             .iter()
-            .chain(&self.directories)
-            .map(|(path, revision)| (path.as_ref(), path_id(path), &revision[..16]))
+            .map(|(path, revision)| (path.as_ref(), path_id(path), &revision[..16]));
+        let folders = self
+            .directories
+            .keys()
+            .map(|path| (path.as_ref(), path_id(path), &[0; 16][..]));
+        files.chain(folders)
     }
 
     pub fn worker_details(&self, remaining: &mut usize) -> Option<Vec<u8>> {

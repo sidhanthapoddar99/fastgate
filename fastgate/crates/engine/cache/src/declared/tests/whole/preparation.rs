@@ -3,11 +3,11 @@
 use super::*;
 
 fn proof(checkout: &Checkout) -> Preparation {
-    checkout
-        .inputs(Sees::Everything, &[])
-        .unwrap()
-        .preparation()
-        .unwrap()
+    seeing(checkout, Sees::Everything)
+}
+
+fn seeing(checkout: &Checkout, sees: Sees) -> Preparation {
+    checkout.inputs(sees, &[]).unwrap().preparation().unwrap()
 }
 
 fn details_of(proof: &Preparation) -> Vec<u8> {
@@ -20,6 +20,12 @@ fn changed(before: &Preparation, after: &Preparation, name: &str) {
     let details = details_of(before);
     assert_eq!(before.worker_changes(&details), (Vec::new(), 0));
     assert_eq!(after.worker_changes(&details), before.changed(after));
+    across_the_steps(before, after, name);
+}
+
+/// The steps' own check sees `name` move, though the handoff, which holds folders by name, may not.
+fn across_the_steps(before: &Preparation, after: &Preparation, name: &str) {
+    assert_ne!(before, after, "{name}");
     let (paths, removed) = before.changed(after);
     assert_eq!(removed, 0);
     assert!(paths.contains(&PathBuf::from(name)), "{name}: {paths:?}");
@@ -83,8 +89,23 @@ fn transient_child_moves_its_parent_even_when_git_collapses_it() {
         fs::write(&child, "good").unwrap();
         assert_eq!(fs::read(&child).unwrap(), b"good");
         fs::remove_file(&child).unwrap();
-        changed(&before, &proof(&c), folder);
+        let after = proof(&c);
+        across_the_steps(&before, &after, folder);
+        // After the steps ended, a temporary entry can no longer reach their outputs.
+        assert_eq!(before.digest(), after.digest(), "{folder}");
     }
+}
+
+#[test]
+fn a_new_entry_the_pass_does_not_count_moves_its_folder_only_across_the_steps() {
+    let c = Checkout::new("");
+    let before = seeing(&c, Sees::Folders);
+    c.write("app/dist/log", "another target's log");
+    let after = seeing(&c, Sees::Folders);
+    across_the_steps(&before, &after, "app");
+    assert_eq!(before.digest(), after.digest());
+    let details = details_of(&before);
+    assert_eq!(after.worker_changes(&details), (Vec::new(), 0));
 }
 
 #[cfg(unix)]
