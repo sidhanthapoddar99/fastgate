@@ -49,9 +49,8 @@ pub fn bind(
     port: u16,
 ) -> Result<Bound, String> {
     let remove = inherited_names(caller).collect();
-    let first = urls.schema_url(0).unwrap_or_else(|| urls.base());
     let mut set = BTreeMap::from([
-        ("DATABASE_URL".to_owned(), first),
+        ("DATABASE_URL".to_owned(), urls.url()),
         ("PGHOST".to_owned(), "127.0.0.1".to_owned()),
         ("PGPORT".to_owned(), port.to_string()),
         ("PGDATABASE".to_owned(), copy.name.clone()),

@@ -180,7 +180,7 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
         "controller defaults must not redirect worker connections"
     );
     let base = &bound.set["DATABASE_URL"];
-    assert!(!base.contains('?'));
+    reaches_its_own_schema(base);
     assert!(
         connect(base)
             .execute("CREATE DATABASE worker_extra")
@@ -188,11 +188,14 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
     );
     let urls = bound.set[URLS].split_ascii_whitespace().collect::<Vec<_>>();
     assert_eq!(urls.len(), 2);
-    assert!(urls.iter().all(|url| !url.contains('?')));
+    urls.iter().for_each(|url| reaches_its_own_schema(url));
     let mut first = connect(urls[0]);
     let mut second = connect(urls[1]);
     // pytest-xdist names a worker's own database after the one it was given, plus `_gw<n>`.
-    let extra = |url: &str| format!("{}_gw0", url.rsplit('/').next().unwrap());
+    let extra = |url: &str| {
+        let path = url.split_once('?').map_or(url, |(path, _)| path);
+        format!("{}_gw0", path.rsplit('/').next().unwrap())
+    };
     let first_extra = extra(urls[0]);
     for (worker, name) in [
         (&mut first, first_extra.clone()),
@@ -220,6 +223,21 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
         second.query("SELECT 1").is_err(),
         "the copy and what its login created are dropped, connections and all"
     );
+}
+
+/// A URL sets the search path to its copy's renamed schema, as a copy's `{url}` does, so a plain
+/// query finds the template's tables.
+fn reaches_its_own_schema(url: &str) {
+    let (_, schema) = url
+        .split_once("?options=-c%20search_path%3D")
+        .unwrap_or_else(|| panic!("no search path in {}", url.split('@').last().unwrap()));
+    assert!(schema.starts_with("test_"), "{schema}");
+    let found = connect(url)
+        .query(&format!(
+            "SELECT count(*) FROM pg_namespace WHERE nspname = '{schema}'"
+        ))
+        .expect("asked");
+    assert_eq!(found[0][0].as_deref(), Some("1"), "{schema}");
 }
 
 #[test]

@@ -185,10 +185,7 @@ fn command(r: &Run<'_>, program: &str, args: &[String]) -> Result<Command, Vec<S
         );
     }
     let urls = r.urls;
-    cmd.env(
-        env::DB_URL_ENV,
-        urls.schema_url(0).unwrap_or_else(|| urls.base()),
-    );
+    cmd.env(env::DB_URL_ENV, urls.url());
     let every: Vec<String> = (0..urls.schemas.len())
         .filter_map(|i| urls.schema_url(i))
         .collect();

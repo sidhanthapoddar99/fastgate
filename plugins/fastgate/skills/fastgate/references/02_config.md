@@ -770,7 +770,7 @@ worker-urls-env = "TEST_WORKER_DATABASE_URLS"
 - fastgate sets the controller's `DATABASE_URL`, and puts one URL per worker in the named variable, separated by spaces in worker order. The tests pick theirs by the worker's index.
 - fastgate sets the worker count from the run's grant, so `args` may not set it: no `-n`, `--numprocesses`, `--maxprocesses`, `--tx` or `--px`.
 - The workers inherit none of the controller's libpq variables, such as `PGHOST`.
-- A worker's URL sets no search path, unlike a copy's `{url}`, so a plain query misses the copy's renamed schema (`relation … does not exist`). Run `SET search_path` to the copy's one `test_<hex>` schema in the fixture that opens each connection.
+- From 0.4.4, each of these URLs, the controller's `DATABASE_URL` included, sets the search path to its copy's renamed schema with `?options=-c%20search_path%3Dtest_<hex>`, as a copy's `{url}` does, so a plain query finds the tables. Up to 0.4.3 they set none, and a plain query stopped with `relation … does not exist`. A fixture that derives a worker's own database name from the URL, such as `<name>_gw0`, takes the name from the URL's path, before the `?`.
 - The tests must close the databases they create before the controller exits.
 - `--filter`, `--case` or a current `[[skip]]` entry for it stops the target with FG6024 and exit 3, because the suite runs whole or not at all.
 - The pass key holds the database's state: its image, server settings, `inputs`, build commands and hooks. So an unchanged suite reuses its pass, and a changed migration runs it again.

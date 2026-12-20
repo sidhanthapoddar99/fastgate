@@ -131,6 +131,13 @@ impl Urls {
         format!("{}/{}", self.server, self.database)
     }
 
+    /// The URL a case connects with when it names no schema: the first schema's, or the database's
+    /// when the template holds none. A copy's `DATABASE_URL` and every worker URL take this one, so
+    /// a plain query finds the copy's renamed tables on each.
+    pub fn url(&self) -> String {
+        self.schema_url(0).unwrap_or_else(|| self.base())
+    }
+
     /// The URL whose connections use schema `i`: one simple `search_path` in `options`. The space
     /// is `%20`, because libpq decodes percent escapes only, and reads a `+` as itself.
     pub fn schema_url(&self, i: usize) -> Option<String> {
