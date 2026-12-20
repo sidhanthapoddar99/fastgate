@@ -41,6 +41,9 @@ struct Rules {
 struct Exception {
     fixed: PathBuf,
     exact: bool,
+    file: String,
+    line: u32,
+    text: String,
 }
 
 // The execution recipe uses Debug across processes. A compiled matcher contains
@@ -267,7 +270,13 @@ fn compile(
                     fixed.push(p);
                 }
             }
-            exceptions.push(Exception { fixed, exact });
+            exceptions.push(Exception {
+                fixed,
+                exact,
+                file: file.to_owned(),
+                line: i as u32 + 1,
+                text: line.to_owned(),
+            });
         } else if line.starts_with('#') {
             continue;
         } else if let Some(dir) = line.strip_suffix("/*").or_else(|| line.strip_suffix("/**")) {
@@ -282,27 +291,32 @@ fn compile(
                 children.insert(base.join(dir));
             }
         }
-        // Git treats braces literally, even where globset would expand alternatives.
-        let mut escaped = false;
-        let mut pattern = String::new();
-        for c in line.chars() {
-            if !escaped && matches!(c, '{' | '}') {
-                pattern.push('\\')
-            }
-            pattern.push(c);
-            escaped = !escaped && c == '\\';
-        }
-        if escaped {
+        let Some(pattern) = git_line(line) else {
             return Err(error(
                 i,
                 "a trailing backslash has nothing to escape".into(),
             ));
-        }
+        };
         builder
             .add_line(None, &pattern)
             .map_err(|e| error(i, e.to_string()))?;
     }
     builder.build().map_err(|e| error(0, e.to_string()))
+}
+
+/// A line as the matcher takes it, or none when it ends in a backslash that escapes nothing. Git
+/// treats braces literally, even where globset would expand alternatives.
+fn git_line(line: &str) -> Option<String> {
+    let mut escaped = false;
+    let mut pattern = String::new();
+    for c in line.chars() {
+        if !escaped && matches!(c, '{' | '}') {
+            pattern.push('\\')
+        }
+        pattern.push(c);
+        escaped = !escaped && c == '\\';
+    }
+    (!escaped).then_some(pattern)
 }
 
 #[cfg(any(test, feature = "test-project"))]
@@ -313,5 +327,7 @@ impl<const N: usize> From<[String; N]> for FastIgnore {
 }
 
 mod hints;
+mod reopens;
+pub use reopens::Reopens;
 #[cfg(test)]
 mod tests;

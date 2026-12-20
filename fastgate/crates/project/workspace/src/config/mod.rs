@@ -59,4 +59,4 @@ pub use view::show;
 pub use view::{explain, schema};
 
 mod fast_ignore;
-pub use fast_ignore::{FastIgnore, IgnoreDecision};
+pub use fast_ignore::{FastIgnore, IgnoreDecision, Reopens};
