@@ -86,6 +86,28 @@ fn templates_live() {
     a_taken_copy_name_is_left_alone_and_another_is_drawn(&server);
     a_case_signs_in_as_its_own_role_and_reaches_only_its_copy(&server);
     the_trial_rejects_a_role_from_another_run(&server);
+    postgres_refuses_each_schema_the_loader_refuses(&server);
+}
+
+/// The loader refuses `public`, `information_schema` and every `pg_` name in `schemas`, because the
+/// build's `CREATE SCHEMA` fails for each on a real server: the first two exist in every new
+/// database, and the prefix is reserved.
+fn postgres_refuses_each_schema_the_loader_refuses(server: &server::Server) {
+    let mut mgmt = Conn::connect(&server.target(0, ident::MANAGEMENT_DB)).expect("management");
+    for (schema, sqlstate) in [
+        ("public", "42P06"),
+        ("information_schema", "42P06"),
+        ("pg_app", "42939"),
+    ] {
+        match mgmt.execute(&format!("CREATE SCHEMA {schema}")) {
+            Err(fastgate_db::wire::PgError::Server { code, .. }) => {
+                assert_eq!(code, sqlstate, "{schema}")
+            }
+            other => panic!("{schema}: {other:?}"),
+        }
+    }
+    mgmt.execute("CREATE SCHEMA app_probe; DROP SCHEMA app_probe")
+        .expect("a schema of the project's own");
 }
 
 #[test]

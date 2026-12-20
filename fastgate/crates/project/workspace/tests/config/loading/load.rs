@@ -931,3 +931,31 @@ fn reject_worker_overrides(template: &str) {
         );
     }
 }
+
+/// Every new PostgreSQL database already has `public` and `information_schema`, and PostgreSQL
+/// reserves each name that starts with `pg_`, so a template that lists one could never be built.
+#[test]
+fn a_schema_postgresql_already_has_or_reserves_is_refused_at_load() {
+    let faults = |schemas: &str| {
+        let text = format!(
+            "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = 'command'\ncommand = ['true']\ndatabase = 'd'\n\
+             [database.d]\nimage = 'postgres:18'\nschemas = {schemas}\ninputs = ['m.sql']\nbuild-template = ['true']\n"
+        );
+        let loaded = Setup::new(&[("fastgate.toml", &text)], &[]).load(&[], &[]);
+        loaded.err().unwrap_or_default()
+    };
+    let plain = faults("['app', 'public_api', 'apg_x']");
+    assert!(plain.is_empty(), "{plain:#?}");
+    for name in ["public", "information_schema", "pg_app"] {
+        let faults = faults(&format!("['app', '{name}']"));
+        let [fault] = &faults[..] else {
+            panic!("{name}: {faults:#?}")
+        };
+        assert_eq!(fault.code.id, "FG2013", "{name}");
+        let key = fault.location.as_ref().and_then(|l| l.key.as_deref());
+        assert_eq!(key, Some("database.d.schemas"), "{name}");
+        for says in [name, "already has or reserves", "such as `app`"] {
+            assert!(fault.cause.contains(says), "{name}: {}", fault.cause);
+        }
+    }
+}

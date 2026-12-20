@@ -37,8 +37,9 @@ docs = "exclude"            # Markdown, docs/ and README are no test input.
 # `build-template` to the project's own: the image production runs (here pgvector, for its `vector`
 # type), the schemas its migrations fill, and its own migration command. A project that migrates
 # in a container instead runs that container here.
-# Name a schema of the project's own, never `public`: fastgate creates each listed schema before the
-# build, and every new database already has `public`, so the build stops (SQLSTATE 42P06).
+# Name a schema of the project's own: fastgate creates each listed schema before the build, so it
+# refuses at load (FG2013) a name PostgreSQL already has or reserves: `public`,
+# `information_schema` and any name that starts with `pg_`.
 # The build runs as a role that owns the schemas but is no superuser, so up to 0.4.3 a migration
 # that creates an extension needing one, such as `vector`, is refused ("permission denied").
 # Each copy renames its schemas to `test_<hex>`, so the app reaches its tables through the search
