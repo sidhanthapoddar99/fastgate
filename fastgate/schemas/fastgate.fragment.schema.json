@@ -2287,6 +2287,13 @@
           "description": "Servers to spread copies over. More than one only where one published port runs out of\nsource ports, as Docker Desktop's forwarder does under a connection per query.",
           "default": 1
         },
+        "connections-per-case": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "The most connections one test case holds at once on its copy, such as the size of the pool\nthe code under test opens. Each case's role gets this limit, and the run admits only as many\ncases at once as the server has connections for, so every machine gives a case the same\nlimit. Defaults to 16. A case that needs more fails with FG7022.",
+          "maximum": 9995
+        },
         "env": {
           "type": "object",
           "additionalProperties": {

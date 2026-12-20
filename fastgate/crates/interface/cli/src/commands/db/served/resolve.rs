@@ -49,6 +49,7 @@ pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure>
         build_env: def.build_env.clone(),
         build_program: None,
         env: def.env.clone(),
+        connections_per_case: def.connections_per_case(),
         before_rename: def.before_rename.as_ref().map(hook),
         after_copy: def.after_copy.as_ref().map(hook),
         before_drop: def.before_drop.as_ref().map(hook),

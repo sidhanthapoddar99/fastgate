@@ -100,10 +100,16 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
 }
 
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
-pub(super) fn record(server: &Server, row: &RunRow, connections: u32) -> fastgate_diag::Result<()> {
+/// `room` is what the run reserves on each shard, and what one of its cases may hold when its
+/// cases reserve their own.
+pub(super) fn record(
+    server: &Server,
+    row: &RunRow,
+    room: (u32, Option<u32>),
+) -> fastgate_diag::Result<()> {
     let _held = crate::capacity::lock_admissions(&server.dir)?;
     for shard in 0..server.record.shards.len() {
-        if let Err(e) = record_shard(server, shard, row, connections) {
+        if let Err(e) = record_shard(server, shard, row, room) {
             return Err(undo_record(server, &row.run, shard, e));
         }
     }
@@ -114,14 +120,14 @@ fn record_shard(
     server: &Server,
     shard: usize,
     row: &RunRow,
-    connections: u32,
+    (connections, first_case): (u32, Option<u32>),
 ) -> fastgate_diag::Result<()> {
     let mut mgmt = server
         .management(shard)
         .map_err(|e| sql_error("reach the management database", &e))?;
     records::check_format(&mut mgmt)
         .map_err(|e| sql_error("read the broker's record format", &e))?;
-    crate::capacity::check(&mut mgmt, connections)?;
+    crate::capacity::check(&mut mgmt, connections, first_case)?;
     records::reserve_run(&mut mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
 }
 

@@ -130,7 +130,7 @@ impl Session {
         createdb_cases: Vec<String>,
     ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let grant = if createdb_cases.is_empty() {
-            Grant::per_case(server, lease.threads())?
+            Grant::per_case(server, db.connections_per_case)?
         } else {
             Grant::workers(server)?
         };
@@ -262,7 +262,8 @@ impl Session {
         if within.is_none() {
             lease.retain_tree()?;
         }
-        crate::capacity::when_free(within.as_ref(), || record(server, &row, grant.reserved))?;
+        let room = (grant.reserved, grant.case);
+        crate::capacity::when_free(within.as_ref(), || record(server, &row, room))?;
         let (mut file, run_file) = match write_run_file(
             server,
             db,

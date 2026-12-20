@@ -268,6 +268,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
         rust_manifests: Vec::new(),
         skips: Vec::new(),
         database: None,
+        connections_per_case: None,
     };
     let check = Check {
         inputs: PassInputs {

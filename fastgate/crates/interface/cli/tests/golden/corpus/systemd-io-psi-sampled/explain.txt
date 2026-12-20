@@ -270,6 +270,7 @@ Every error code, its exit code and its title:
   FG7019  3  a test's variable names a database other than its copy
   FG7020  3  the test server does not fit in Docker's memory budget
   FG7021  3  the shared test database broker is unsupported on this platform
+  FG7022  3  a test case needed more database connections than it may hold
   FG8001  3  the machine's free memory or CPU could not be read
   FG8002  3  the queue's files could not be read or written
   FG8003  3  a live lease or ticket cannot be read

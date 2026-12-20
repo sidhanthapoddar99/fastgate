@@ -66,6 +66,9 @@ pub struct Run {
     /// case, the command, or each file of a per-file command. For pytest, the controller's
     /// database, which its worker-database path serves on its own.
     pub database: Option<String>,
+    /// The connections each case may hold on `database`: its `connections-per-case`, or the
+    /// default. `None` without a database.
+    pub connections_per_case: Option<u32>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -368,6 +371,7 @@ pub(super) fn run_of(
         rust_manifests: Vec::new(),
         skips: Vec::new(),
         database: def.database.as_ref().map(|name| name.value.clone()),
+        connections_per_case: None,
     };
     (faults.len() == before).then_some(run)
 }

@@ -207,7 +207,12 @@ impl Conn {
     fn until_ready(&mut self, rows: &mut Vec<Row>) -> Result<(), PgError> {
         let mut failure = None;
         loop {
-            let (tag, body) = self.read()?;
+            // A fatal error ends the session with no `ReadyForQuery`: the server's own words say
+            // why, not the closed stream after them.
+            let (tag, body) = match self.read() {
+                Ok(message) => message,
+                Err(closed) => return Err(failure.unwrap_or(closed)),
+            };
             match tag {
                 b'Z' => return failure.map_or(Ok(()), Err),
                 b'E' => failure = failure.or(Some(server_error(&body))),
@@ -382,6 +387,33 @@ mod tests {
         let mut skipped = auth(10, b"SCRAM-SHA-256\0\0");
         skipped.extend(auth(12, b"v=AAAA"));
         assert!(sign_in_against(skipped).is_err());
+    }
+
+    /// A role at its connection limit is refused after sign-in, and the server closes the stream
+    /// with no `ReadyForQuery`: the refusal is the error, not the closed stream.
+    #[test]
+    fn a_fatal_error_before_ready_is_the_servers_refusal() {
+        let mut body = Vec::new();
+        for (k, v) in [
+            (b'S', "FATAL"),
+            (b'C', "53300"),
+            (b'M', "too many connections for role \"fgc_a\""),
+        ] {
+            body.push(k);
+            body.extend_from_slice(&cstr(v));
+        }
+        body.push(0);
+        let mut conn = Conn {
+            stream: Box::new(Scripted {
+                input: io::Cursor::new(message(b'E', &body)),
+            }),
+            _admission: None,
+        };
+        let refused = conn.until_ready(&mut Vec::new());
+        assert!(
+            matches!(&refused, Err(PgError::Server { code, .. }) if code == "53300"),
+            "{refused:?}"
+        );
     }
 
     #[test]

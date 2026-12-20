@@ -169,9 +169,16 @@ pub(crate) fn queue(db_dir: &Path) -> Queue {
 }
 
 pub(crate) fn admit(db_dir: &Path, root: &Path) -> Lease {
+    admit_width(db_dir, root, 1)
+}
+
+/// A lease of `threads` test threads, as a run on a machine of that many gets.
+pub(crate) fn admit_width(db_dir: &Path, root: &Path, threads: u32) -> Lease {
+    let mut request = request(root);
+    (request.ask.threads_min, request.ask.threads_max) = (threads, threads);
     queue(db_dir)
         .admit(
-            request(root),
+            request,
             Wait::Until(Instant::now() + Duration::from_secs(600)),
             &mut |_| {},
         )
@@ -200,6 +207,11 @@ pub(crate) fn open_with(
 /// A connection from a `postgresql://user:password@host:port/database` URL, as the broker writes
 /// them; a query string is not read.
 pub(crate) fn connect(url: &str) -> Conn {
+    try_connect(url).expect("connects")
+}
+
+/// [`connect`], with the server's refusal as an error.
+pub(crate) fn try_connect(url: &str) -> Result<Conn, fastgate_db::wire::PgError> {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
     let (auth, rest) = rest.split_once('@').expect("auth");
@@ -214,7 +226,6 @@ pub(crate) fn connect(url: &str) -> Conn {
         database: database.into(),
         timeout: Duration::from_secs(10),
     })
-    .expect("connects")
 }
 
 /// Wait for a process on the other side of a fixture barrier to publish its marker.

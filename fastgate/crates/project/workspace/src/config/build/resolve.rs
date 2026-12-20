@@ -236,6 +236,8 @@ pub fn resolve(
             faults.extend(super::runs::not_built(target));
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
+                let database = run.database.as_ref().and_then(|n| file.database.get(n));
+                run.connections_per_case = database.map(|db| db.value.connections_per_case());
                 apply_joined_run(
                     name,
                     &resolver,

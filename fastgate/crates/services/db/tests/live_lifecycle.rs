@@ -64,6 +64,7 @@ fn database(root: &Path, marks: &Path) -> Database {
              echo \"$FASTGATE_DB_CASE\" > \"$M/$FASTGATE_DB_NAME.dropped\""
                 .into(),
         )),
+        connections_per_case: 16,
         idle_stop: Duration::from_secs(1800),
     }
 }
@@ -87,7 +88,8 @@ fn lifecycle_live() {
     setup::registered_targets_share_small_servers(root);
     setup::failed_setup_returns_every_copy(root);
     setup::a_copy_registers_each_name_before_it_exists(root);
-    setup::an_independent_case_can_use_its_share_of_connections(root);
+    setup::a_case_gets_its_declared_connections_at_every_width(root);
+    setup::a_short_server_runs_fewer_cases_at_once(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

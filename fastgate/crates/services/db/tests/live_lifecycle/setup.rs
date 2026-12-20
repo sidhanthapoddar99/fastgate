@@ -44,22 +44,20 @@ pub(super) fn failed_setup_returns_every_copy(root: &Path) {
 pub(super) fn registered_targets_share_small_servers(root: &Path) {
     let (_, mut db) = scenario(root);
     db.server.max_connections = 10;
+    let lease = common::admit(&db_dir(), root);
+    let too_large = open_target(&db, &lease, Instant::now()).expect_err("16 do not fit in 6");
+    assert_eq!(
+        too_large.code.id,
+        fastgate_diag::codes::db::CASE_CONNECTIONS.id
+    );
+    assert!(too_large.cause.contains("room for 4"), "{too_large:?}");
+    db.connections_per_case = 3;
     db.before_rename = Some(Hook {
         expand: Expansion::Copy,
         command: vec!["false".into()],
         cases: vec!["refused".into()],
     });
-    let lease = common::admit(&db_dir(), root);
-    let open = || {
-        Target::open(
-            &db_dir(),
-            &db,
-            (&lease, common::maintain_borrower),
-            Default::default(),
-            Instant::now(),
-            drop,
-        )
-    };
+    let open = || open_target(&db, &lease, Instant::now());
     let first = open().unwrap();
     let second = open().unwrap();
     // A failed hook must return the only available case reservation.
@@ -98,24 +96,73 @@ pub(super) fn a_copy_registers_each_name_before_it_exists(root: &Path) {
     assert!(session.close().failures.is_empty());
 }
 
-pub(super) fn an_independent_case_can_use_its_share_of_connections(root: &Path) {
-    let (_, db) = scenario(root);
+fn open_target(
+    db: &Database,
+    lease: &fastgate_queue::Lease,
+    until: Instant,
+) -> fastgate_diag::Result<Target> {
+    let share = (
+        lease,
+        common::maintain_borrower as fastgate_db::BorrowerMaintenance,
+    );
+    Target::open(&db_dir(), db, share, Default::default(), until, drop)
+}
+
+/// Whether `error` is the server's refusal of a role at its connection limit.
+fn refused_for_its_role(error: &fastgate_db::wire::PgError) -> bool {
+    matches!(error, fastgate_db::wire::PgError::Server { code, message }
+        if code == "53300" && message.contains("too many connections for role"))
+}
+
+/// A case gets the connections its database declares, and no more, whatever the width of its run:
+/// the same case passes or fails alike on a machine of one thread and one of many.
+pub(super) fn a_case_gets_its_declared_connections_at_every_width(root: &Path) {
+    let (_, mut db) = scenario(root);
+    db.connections_per_case = 20;
+    for threads in [1, 8] {
+        let lease = common::admit_width(&db_dir(), root, threads);
+        assert_eq!(lease.threads(), threads);
+        let until = Instant::now() + Duration::from_secs(60);
+        let target = open_target(&db, &lease, until).unwrap();
+        let (name, bound) = target.copy(HELPER).unwrap();
+        let url = &bound.set["DATABASE_URL"];
+        let held: Vec<_> = (0..20).map(|_| connect(url)).collect();
+        let refused = common::try_connect(url).err();
+        assert!(
+            refused.as_ref().is_some_and(refused_for_its_role),
+            "{threads} threads: the 21st connection gave {refused:?}"
+        );
+        drop(held);
+        target.drop(&name).unwrap();
+        assert!(target.close().is_empty());
+    }
+}
+
+/// A server with room for one case of the declared size runs one at a time: the second case waits
+/// for the first to end, then gets every connection the database declares, never fewer.
+pub(super) fn a_short_server_runs_fewer_cases_at_once(root: &Path) {
+    let (_, mut db) = scenario(root);
+    db.connections_per_case = 30;
     let lease = common::admit(&db_dir(), root);
-    let until = std::time::Instant::now() + Duration::from_secs(60);
-    let target = fastgate_db::Target::open(
-        &db_dir(),
-        &db,
-        (&lease, common::maintain_borrower),
-        Default::default(),
-        until,
-        drop,
-    )
-    .unwrap();
-    let (name, bound) = target.copy(HELPER).unwrap();
-    let clients: Vec<_> = (0..17)
-        .map(|_| connect(&bound.set["DATABASE_URL"]))
-        .collect();
-    drop(clients);
-    target.drop(&name).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    let target = open_target(&db, &lease, until).unwrap();
+    let (first, _) = target.copy(HELPER).unwrap();
+    let target = &target;
+    std::thread::scope(|scope| {
+        let (sent, second) = std::sync::mpsc::channel();
+        scope.spawn(move || sent.send(target.copy(HELPER)).unwrap());
+        let early = second.recv_timeout(Duration::from_millis(500));
+        assert!(early.is_err(), "the second case started beside the first");
+        target.drop(&first).unwrap();
+        let (name, bound) = second
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the second case starts once the first ended")
+            .unwrap();
+        let held: Vec<_> = (0..30)
+            .map(|_| connect(&bound.set["DATABASE_URL"]))
+            .collect();
+        drop(held);
+        target.drop(&name).unwrap();
+    });
     assert!(target.close().is_empty());
 }
