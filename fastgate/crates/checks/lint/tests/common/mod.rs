@@ -152,7 +152,7 @@ pub(crate) fn codes(r: &UnitResult) -> Vec<&str> {
 
 /// A home and a project for the runs that keep state between them.
 pub(crate) struct Kept {
-    _dir: tempfile::TempDir,
+    pub dir: tempfile::TempDir,
     pub home: fastgate_store::Home,
     pub project: fastgate_store::ProjectId,
 }
@@ -162,7 +162,7 @@ impl Kept {
         let dir = tempfile::tempdir().expect("temp");
         let home = fastgate_store::Home::fixture(dir.path().join("home"));
         Self {
-            _dir: dir,
+            dir,
             home,
             project: fastgate_store::ProjectId::explicit("fixture").expect("a project"),
         }
