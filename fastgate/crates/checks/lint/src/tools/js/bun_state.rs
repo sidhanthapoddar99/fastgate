@@ -6,7 +6,7 @@
 //! keep state without being asked, beside the tsconfig. A call that keeps no state gets an empty
 //! folder of its own that is deleted after it.
 
-use crate::run::{Ctx, Watch, invoke, unique, unit_dir};
+use crate::run::{Ctx, Watch, build_dir, invoke, unique, unit_folder};
 use crate::tool::Argv;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_diag::findings::result::Status;
@@ -124,7 +124,8 @@ pub(crate) fn named(words: &[String]) -> bool {
 
 /// The unit's state folder in the home. `None` when the run has none, which then keeps no state.
 fn folder(unit: &Unit, ctx: &Ctx<'_>) -> Option<PathBuf> {
-    unit_dir(unit, ctx, "bun-check")
+    ctx.control.project?;
+    build_dir(ctx, &unit_folder(unit, "bun-check", &unit.cwd(ctx.root))).ok()
 }
 
 /// The digest a mark holds: the stamp and the bytes of the file it trusts.

@@ -37,7 +37,7 @@ pub struct Ctx<'a> {
 
 pub use basis::{Basis, basis};
 pub use build_dir::{BuildDirFault, build_dir};
-pub(crate) use build_dir::{unique, unit_dir};
+pub(crate) use build_dir::{located, unique, unit_folder};
 use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::{ReportBudget, ReportLimits};
 

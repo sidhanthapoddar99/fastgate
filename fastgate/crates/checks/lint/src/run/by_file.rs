@@ -58,7 +58,7 @@ pub fn run(
         .filter(|path| !checked.contains(path))
         .cloned()
         .collect();
-    hint.keep(&hinted, &files, &excluded);
+    hint.keep(&hinted, &paths.tree, &files, &excluded);
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {

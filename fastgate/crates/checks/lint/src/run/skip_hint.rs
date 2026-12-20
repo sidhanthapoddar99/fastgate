@@ -3,33 +3,38 @@
 //! It is only a hint for which questions to ask: the next run asks the tool about the files it
 //! checked before in one call and about those it skipped in another, and the tool's own counts
 //! still decide every file. A stale, torn or foreign hint costs starts, never a wrong pass, so it
-//! needs no lock and no stamp.
+//! needs no lock and no stamp. Every checkout of the project shares a unit's hint, and its folder
+//! exists only while it holds a file.
 
-use super::{Ctx, unique, unit_dir};
-use fastgate_base::fs::regular;
+use super::{Ctx, build_dir, located, unit_folder};
+use fastgate_base::fs::{atomic, regular};
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::Path;
 
 /// A hint larger than this is left unread and unwritten.
 const MAX: usize = 8 << 20;
 const FILE: &str = "skipped";
 
-/// One unit's hint in the home, or none for a run without a home or project.
-pub(super) struct Hint(Option<PathBuf>);
+/// One unit's hint in the home, or none for a run without a project.
+pub(super) struct Hint<'a> {
+    ctx: &'a Ctx<'a>,
+    folder: Option<String>,
+}
 
-impl Hint {
-    pub(super) fn of(unit: &Unit, ctx: &Ctx<'_>) -> Self {
-        Self(unit_dir(
-            unit,
-            ctx,
-            &format!("{}-skipped", unit.tool.name()),
-        ))
+impl<'a> Hint<'a> {
+    pub(super) fn of(unit: &Unit, ctx: &'a Ctx<'a>) -> Self {
+        let what = format!("{}-skipped", unit.tool.name());
+        let folder = ctx
+            .control
+            .project
+            .map(|_| unit_folder(unit, &what, Path::new(&unit.root)));
+        Self { ctx, folder }
     }
 
     /// The files the tool skipped last time; empty when there is no readable hint.
     pub(super) fn read(&self) -> BTreeSet<String> {
-        let Some(dir) = &self.0 else {
+        let Some(dir) = self.folder.as_ref().and_then(|f| located(self.ctx, f).ok()) else {
             return BTreeSet::new();
         };
         let bytes = regular::read(&dir.join(FILE), MAX).ok().flatten();
@@ -38,23 +43,39 @@ impl Hint {
             .unwrap_or_default()
     }
 
-    /// Keeps `skipped` as the files skipped among `supplied`, and the old hint for files this run
-    /// did not supply. Nothing is written when nothing changed, and a failed write is no fault.
-    pub(super) fn keep(&self, old: &BTreeSet<String>, supplied: &[String], skipped: &[String]) {
-        let Some(dir) = &self.0 else { return };
+    /// Keeps `skipped` as the files skipped among `supplied`, and the old hint's files that this run
+    /// did not supply but the project still has. An empty hint leaves the home; nothing is written
+    /// when nothing changed, and a failed write is no fault.
+    pub(super) fn keep(
+        &self,
+        old: &BTreeSet<String>,
+        project: &[String],
+        supplied: &[String],
+        skipped: &[String],
+    ) {
+        let Some(folder) = &self.folder else { return };
+        let project: BTreeSet<_> = project.iter().collect();
         let supplied: BTreeSet<_> = supplied.iter().collect();
-        let mut new: BTreeSet<_> = old.iter().filter(|f| !supplied.contains(f)).collect();
+        let kept = old
+            .iter()
+            .filter(|f| project.contains(f) && !supplied.contains(f));
+        let mut new: BTreeSet<_> = kept.collect();
         new.extend(skipped);
         if new.len() == old.len() && new.iter().all(|f| old.contains(*f)) {
             return;
         }
-        let text: String = new.iter().map(|f| format!("{f}\n")).collect();
-        if text.len() > MAX {
+        if new.is_empty() {
+            if let Ok(dir) = located(self.ctx, folder) {
+                let _ = std::fs::remove_file(dir.join(FILE));
+                let _ = std::fs::remove_dir(dir);
+            }
             return;
         }
-        let temp = dir.join(format!("{FILE}.{}", unique()));
-        if std::fs::write(&temp, text).is_err() || std::fs::rename(&temp, dir.join(FILE)).is_err() {
-            let _ = std::fs::remove_file(&temp);
+        let text: String = new.iter().map(|f| format!("{f}\n")).collect();
+        if text.len() <= MAX
+            && let Ok(dir) = build_dir(self.ctx, folder)
+        {
+            let _ = atomic::write_unflushed(&dir.join(FILE), text.as_bytes());
         }
     }
 }
