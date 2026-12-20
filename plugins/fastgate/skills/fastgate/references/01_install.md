@@ -63,7 +63,7 @@ Two limits of 0.4.3 stop the consumers of shared preparation steps with FG6025, 
 - An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`).
 - A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected.
 
-The database build cannot yet create an extension that needs a superuser, such as `vector`, and the per-worker URLs set no search path (`02_config.md` § A fresh database for each case).
+The database build cannot yet create an extension that needs a superuser, such as `vector` (`02_config.md` § A fresh database for each case). Two more database gaps of 0.4.3 are gone in 0.4.4, so update rather than work around them: the per-worker URLs of a pytest `worker-urls-env` target set no search path, and a failed template build shows only its headline, with its cause in `report.json` and the build's log. From 0.4.4 the run's end, `--agent`, `run.log` and `fastgate last` show the build's last lines and its log's path under the error.
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

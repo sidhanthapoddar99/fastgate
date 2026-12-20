@@ -231,6 +231,10 @@ pub(crate) fn report_text(doc: &Value) -> String {
             d["code"].as_str().unwrap_or_default(),
             d["cause"].as_str().unwrap_or_default()
         ));
+        for note in crate::runview::faults::notes(d) {
+            out.push_str(&note);
+            out.push('\n');
+        }
     }
     if doc["next_action"].is_object() {
         out.push_str(&super::agent::next_line(doc));
@@ -370,5 +374,32 @@ pub(super) fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: St
     }
     if !json {
         printed.stderr.push_str(&render::text(&warning));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::report_text;
+    use serde_json::json;
+
+    /// The log and `fastgate last` keep each diagnostic's notes, such as the cause a failed
+    /// template build wrote, not only its headline.
+    #[test]
+    fn the_report_keeps_each_diagnostics_notes() {
+        let doc = json!({
+            "verdict": {"state": "could_not_run", "reason": "`sh m.sh` failed for schema app"},
+            "diagnostics": [{
+                "severity": "error", "code": "FG7007",
+                "cause": "`sh m.sh` failed for schema app",
+                "notes": ["its log is /h/fgt_a.log", "ERROR:  permission denied"],
+            }],
+        });
+        let text = report_text(&doc);
+        assert!(
+            text.contains(
+                "error FG7007: `sh m.sh` failed for schema app\n  = note: its log is /h/fgt_a.log\n  = note: ERROR:  permission denied\n"
+            ),
+            "{text}"
+        );
     }
 }

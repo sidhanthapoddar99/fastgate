@@ -238,12 +238,18 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
 
 /// What `end` prints. `gate` shows the same for its test step.
 pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
+    // With a log kept, stderr is cleared, so an error's notes, which often hold its cause, are
+    // printed here; without one, stderr prints every diagnostic whole.
+    let noted = kept.is_some();
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc));
+    if noted {
+        lines.extend(crate::runview::faults::verdict_notes(doc));
+    }
     lines.extend(crate::runview::skip_list::lines(doc));
     lines.extend(warning_lines(doc));
     lines.extend(cache_information(doc));
-    lines.extend(crate::runview::faults::lines(doc));
+    lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(not_run_line(doc));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
