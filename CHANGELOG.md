@@ -21,6 +21,7 @@ Shared preparation
 
 - If a successful shared recipe changes a watched file or folder, fastgate runs the recipe once more with clean staging. If the second attempt leaves the inputs alone, the tests run and can store passes. A failed step gets no retry. A reused result waits for the final input check.
 - If the inputs move again, cannot be verified or change before a consumer starts, FG6025 explains why the test could not run. The report, its JSON and `fastgate why` show the changed paths when available. Replacing a file with identical bytes still counts. Leave correct outputs alone and put temporary files in `FASTGATE_RUN_DIR`.
+- A tracked file inside an excluded folder no longer makes temporary files beside it block the tests. FG6025 distinguishes changes during preparation from later changes before a test starts. It can name other targets active then and no longer lists unchanged packages as changed.
 - FG6025 identifies a changed `.d` file under a Cargo build folder as probable dependency information. It suggests a `.fastignore` rule only when fastgate knows of no reader or keep rule for the folder. Check that no test or build tool needs anything there before excluding it.
 - When a step exceeds its time limit, the blocked targets now report the limit and the step’s log. Previously a worker could report an internal error with no cause.
 

@@ -21,6 +21,9 @@ pub struct Seal {
     pub change: Option<PreparationChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<SealedFile>,
+    /// Bounded scheduling context, never part of the proof.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    peers: Vec<String>,
 }
 
 /// Share one temporary diagnostic index across workers with identical
@@ -68,6 +71,15 @@ impl Drop for Evidence<'_> {
 }
 
 impl Seal {
+    /// Keep only a few recent peers, including ones that finished while
+    /// the consumer awaited admission. An overlap cannot identify a writer.
+    pub fn remember_peer(&mut self, target: &str) {
+        if self.peers.len() == 3 {
+            self.peers.remove(0);
+        }
+        self.peers.push(target.to_owned());
+    }
+
     pub fn blocked(&self) -> bool {
         self.change
             .as_ref()
@@ -163,7 +175,7 @@ impl Run<'_> {
                 Some(row.paths.worker_changes(&bytes))
             })
             .unwrap_or_default();
-        let note = super::preparation_note::change(
+        let mut note = super::preparation_note::change(
             step,
             outcome,
             paths,
@@ -171,7 +183,13 @@ impl Run<'_> {
             self.redactor(),
             Some((self.loaded, &self.place.repo)),
         );
-        let message = note.message();
+        super::preparation_note::overlap(
+            &mut note,
+            seal.peers.iter().map(String::as_str),
+            self.redactor(),
+            "since preparation",
+        );
+        let message = note.at_handoff();
         self.preparation.insert(target.into(), note);
         message
     }

@@ -68,6 +68,8 @@ pub(super) struct Walk<'a> {
     pub(super) chains: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
+    /// Physical parents along declared routes, including between links.
+    read_routes: BTreeSet<PathBuf>,
     /// Pending Cargo listings. A platform can also hold profile folders.
     programs: BTreeMap<String, CargoFolder>,
     /// Generated package folders count in full, even inside a narrower read.
@@ -101,6 +103,7 @@ impl<'a> Walk<'a> {
             folder_links: BTreeSet::new(),
             chains: BTreeMap::new(),
             resolved: BTreeMap::new(),
+            read_routes: BTreeSet::new(),
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
             cover: Cover::default(),

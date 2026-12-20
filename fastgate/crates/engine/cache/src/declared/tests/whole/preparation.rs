@@ -101,3 +101,58 @@ fn an_intermediate_hop_is_checked_even_when_the_content_matches() {
     symlink("actual", root.join("middle")).unwrap();
     changed(&before, &proof(&c), "app/dist/alias/seed");
 }
+
+fn installed_packages() -> Checkout {
+    let c = Checkout::new("");
+    c.write(".gitignore", "/app/node_modules/\n/app/dist/\n");
+    for name in ["pkg", "@scope/lib"] {
+        c.write(
+            &format!("app/node_modules/{name}/package.json"),
+            r#"{"version":"1.0.0"}"#,
+        );
+    }
+    c
+}
+
+#[test]
+fn unchanged_package_directories_are_not_changes_for_either_consumer() {
+    let c = installed_packages();
+    let narrow = || c.inputs(Sees::Folders, &[]).unwrap().preparation().unwrap();
+    let (full_before, narrow_before) = (proof(&c), narrow());
+    let (narrow_after, full_after) = (narrow(), proof(&c));
+    assert_ne!(full_before.digest(), narrow_before.digest());
+    let pairs = [(&full_before, &full_after), (&narrow_before, &narrow_after)];
+    assert_eq!(Preparation::changes(pairs), (Vec::new(), 0));
+    for (before, after) in pairs {
+        assert_eq!(before.digest(), after.digest());
+        assert_eq!(after.worker_changes(&details_of(before)), (Vec::new(), 0));
+    }
+}
+
+#[test]
+fn a_worker_reports_only_the_real_change_beside_installed_packages() {
+    let c = installed_packages();
+    let before = proof(&c);
+    c.write("app/src.txt", "changed");
+    let after = proof(&c);
+    assert_ne!(before.digest(), after.digest());
+    let expected = (vec![PathBuf::from("app/src.txt")], 0);
+    assert_eq!(before.changed(&after), expected);
+    assert_eq!(after.worker_changes(&details_of(&before)), expected);
+}
+
+#[test]
+fn guard_records_are_private_but_an_adjacent_cargo_program_is_observed() {
+    let c = Checkout::new("");
+    c.write("app/dist/build/.rustc_info.json", "{}");
+    let guard = "app/dist/build/.fastgate-build-guard";
+    c.write(&format!("{guard}/u-test.rec"), "old");
+    c.write("app/dist/build/debug/tool.wasm", "one");
+    let before = proof(&c);
+    c.write(&format!("{guard}/u-test.rec"), "new");
+    c.write(&format!("{guard}/max-invoked-test.rec"), "new");
+    let after = proof(&c);
+    assert_eq!(before, after);
+    c.write("app/dist/build/debug/tool.wasm", "two");
+    changed(&after, &proof(&c), "app/dist/build/debug/tool.wasm");
+}

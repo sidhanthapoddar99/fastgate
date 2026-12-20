@@ -5,6 +5,7 @@ use super::{Walk, is_link, known};
 use crate::files::Stop;
 use crate::files::stamp::{Stamp, refused, sealed};
 use fastgate_base::fs::{file, link};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Walk<'_> {
@@ -53,23 +54,27 @@ impl Walk<'_> {
     /// destination. Only the outer alias and final file are stamped by the
     /// ordinary file reader.
     pub(super) fn chain(
-        &self,
+        &mut self,
         path: &str,
         full: &Path,
         declared: bool,
     ) -> Option<(Chain, PathBuf)> {
         let root = &self.look.root;
         let mut chain = Chain::default();
-        let local = |target: &Path| declared || self.local(path, target);
+        let folder = self
+            .folders
+            .last()
+            .filter(|folder| Path::new(path).starts_with(&folder.path));
+        let local = |target: &Path| {
+            declared
+                || folder.is_some_and(|folder| target.starts_with(&folder.path))
+                || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
+        };
+        let mut route = read_route(root, &mut self.read_routes);
         let real = link::trace_within(
             root,
             full,
-            |at, _| {
-                !declared
-                    || at
-                        .strip_prefix(root)
-                        .is_ok_and(|own| !fastgate_base::forbidden(own) && !own.starts_with(".git"))
-            },
+            |at, link| !declared || route(at, link),
             |at, meta, text| {
                 if at == full {
                     return true;
@@ -88,13 +93,6 @@ impl Walk<'_> {
             },
         )?;
         local(real.strip_prefix(root).ok()?).then_some((chain, real))
-    }
-
-    /// An omitted file may only lead into its own tree or the target's scope.
-    fn local(&self, path: &str, target: &Path) -> bool {
-        self.folders.last().is_some_and(|folder| {
-            Path::new(path).starts_with(&folder.path) && target.starts_with(&folder.path)
-        }) || fastgate_base::path::slashes(target).is_some_and(|name| self.globs.file(&name))
     }
 
     pub(super) fn leads_away(&mut self, link: &str, name: &str) -> bool {
@@ -127,6 +125,31 @@ impl Walk<'_> {
             }
         }
         linked
+    }
+}
+
+// The written path covers everything up to the first link. A hop
+// can jump over an excluded tree or lead to another link inside it.
+// Collect those parents during resolution, before any cached result
+// can hide them from a literal, folder or glob read.
+fn read_route<'a>(
+    root: &'a Path,
+    routes: &'a mut BTreeSet<PathBuf>,
+) -> impl FnMut(&Path, bool) -> bool + 'a {
+    let mut linked = false;
+    move |at, link| {
+        let Ok(own) = at.strip_prefix(root) else {
+            return false;
+        };
+        linked |= link;
+        if linked
+            && let Some(dir) = own.parent()
+            && (!dir.as_os_str().is_empty() || link)
+            && !routes.contains(dir)
+        {
+            routes.insert(dir.to_owned());
+        }
+        !fastgate_base::forbidden(own) && !own.starts_with(".git")
     }
 }
 

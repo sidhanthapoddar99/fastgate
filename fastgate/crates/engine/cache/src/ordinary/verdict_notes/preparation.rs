@@ -26,6 +26,14 @@ impl PreparationChange {
     /// The first step identifies the recipe. A concurrent writer could
     /// have made the change, so do not attribute it to that step.
     pub fn message(&self) -> String {
+        self.describe("during")
+    }
+
+    pub fn at_handoff(&self) -> String {
+        self.describe("since")
+    }
+
+    fn describe(&self, when: &str) -> String {
         let action = match self.outcome {
             PreparationOutcome::Blocked => "The consumer could not start.",
             PreparationOutcome::Retried => "The steps ran again.",
@@ -55,7 +63,7 @@ impl PreparationChange {
         };
         let paths = details.join(", ");
         format!(
-            "{what} during shared preparation starting at `{step}` ({paths}). {action} {}",
+            "{what} {when} shared preparation starting at `{step}` ({paths}). {action} {}",
             self.remedy
         )
     }

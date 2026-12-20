@@ -49,6 +49,26 @@ pub fn change(
     note
 }
 
+/// Name other scheduled targets as places to investigate, without
+/// attributing the change to the recipe or to any particular target.
+pub fn overlap<'a>(
+    note: &mut PreparationChange,
+    names: impl Iterator<Item = &'a str>,
+    redactor: &Redactor,
+    when: &str,
+) {
+    let peers = names
+        .take(3)
+        .map(|name| format!("`{}`", redactor.apply(name).escape_debug()))
+        .collect::<Vec<_>>();
+    if !peers.is_empty() {
+        note.remedy.push_str(&format!(
+            " Other targets active {when} include {}. Check for concurrent writes.",
+            peers.join(", ")
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

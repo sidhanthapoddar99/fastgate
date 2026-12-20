@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 /// A file has one containing folder. A directory or pattern also admits
 /// new names below it, including when neither inventory has a match.
 enum Read {
-    File(PathBuf),
-    Missing(String),
+    File,
+    Missing(PathBuf),
     Tree,
     Protected,
 }
@@ -43,13 +43,11 @@ impl Walk<'_> {
                     roots.insert(own);
                 }
                 Read::Missing(parent) => self.record_parent(&mut read_parents, &parent)?,
-                Read::File(real) => {
-                    let parent = real
+                Read::File => {
+                    let parent = own
                         .parent()
-                        .and_then(|p| p.strip_prefix(&self.look.root).ok())
-                        .and_then(slashes)
                         .ok_or_else(|| refused(".", "has an invalid read folder"))?;
-                    self.record_parent(&mut read_parents, &parent)?;
+                    self.record_parent(&mut read_parents, parent)?;
                 }
                 Read::Protected => {}
             }
@@ -61,6 +59,11 @@ impl Walk<'_> {
             self.expand_reads(files)?;
             self.listed_reads(files, loose)?;
             self.tree_parents(files, entries, &roots, &mut read_parents)?;
+        }
+        // The walk can trace a directory alias before expanding a glob.
+        // Keep every physical route even if that glob has no file matches.
+        for dir in &self.read_routes {
+            self.record_parent(&mut read_parents, dir)?;
         }
         Ok(read_parents)
     }
@@ -121,7 +124,7 @@ impl Walk<'_> {
             return Ok(if self.folder_links.contains(path) {
                 Read::Tree
             } else {
-                Read::File(full)
+                Read::File
             });
         }
         let lost = || {
@@ -156,7 +159,7 @@ impl Walk<'_> {
         if real != full || files.file(own).is_none_or(|file| file.kind != Kind::File) {
             self.chains.insert(path.to_owned(), chain);
         }
-        Ok(Read::File(real))
+        Ok(Read::File)
     }
 }
 
@@ -164,7 +167,7 @@ impl Walk<'_> {
 /// stats each component twice. Every later look resolves the name again.
 /// The nearest existing parent changes even when a command creates,
 /// reads and removes the missing entry between the two looks.
-fn missing_parent(root: &Path, name: &Path) -> Option<String> {
+fn missing_parent(root: &Path, name: &Path) -> Option<PathBuf> {
     use fastgate_base::fs::windows_rules::Input;
     if fastgate_base::forbidden(name) || name.starts_with(".git") {
         return None;
@@ -178,7 +181,7 @@ fn missing_parent(root: &Path, name: &Path) -> Option<String> {
         match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() && Input::of(&meta) != Input::Redirect => {}
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
-                return slashes(path.parent()?.strip_prefix(root).ok()?);
+                return Some(path.parent()?.strip_prefix(root).ok()?.to_owned());
             }
             _ => return None,
         }

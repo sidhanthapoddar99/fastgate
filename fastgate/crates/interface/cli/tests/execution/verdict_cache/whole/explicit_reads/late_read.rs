@@ -5,6 +5,8 @@ use super::{COMMAND, Project, commit, document, fs};
 use crate::execution::verdict_cache::whole::why;
 use std::os::unix::fs::symlink;
 
+mod swaps;
+
 enum Before {
     Missing,
     Existing,
@@ -14,6 +16,7 @@ enum Before {
     LinkedFolder,
     LinkedFile,
     ReplacedFolder,
+    SwappedAncestor,
 }
 
 use Before::*;
@@ -32,6 +35,10 @@ fn prepare(p: &Project, before: &Before) {
         }
     }
     match before {
+        SwappedAncestor => {
+            p.write("out/live/sub/optional.in", "old\n");
+            p.write("out/next/sub/optional.in", "present\n");
+        }
         Matched => p.write("out/sub/another.in", "stable"),
         LinkedFolder => symlink("sub", p.root().join("out/current")).unwrap(),
         Existing | LinkedFile | ReplacedFolder => {
@@ -46,22 +53,30 @@ fn prepare(p: &Project, before: &Before) {
 
 fn script(before: &Before, remove: bool) -> String {
     let read = match before {
+        SwappedAncestor => "out/live/sub/optional.in",
         LinkedFolder => "out/current/optional.in",
         LinkedFile => "out/current.in",
         _ => "out/sub/optional.in",
     };
     // Moving the parent away and back preserves the original file revision.
-    let setup = if matches!(before, ReplacedFolder) {
-        "mv out/sub out/saved && mkdir out/sub"
-    } else {
-        ":"
+    let setup = match before {
+        SwappedAncestor => "mv out/live out/old && mv out/next out/live",
+        ReplacedFolder => {
+            "mv out/sub out/saved && mkdir out/sub && echo present > out/sub/optional.in"
+        }
+        _ => "echo present > out/sub/optional.in",
     };
     let cleanup = match before {
+        SwappedAncestor => "mv out/live out/next && mv out/old out/live",
         ReplacedFolder => "mv out/sub 'GIT/temporary' && mv out/saved out/sub",
         Existing | LinkedFile => "echo old > out/sub/optional.in",
         _ if remove => "rm out/sub/optional.in",
         _ => ":",
     };
+    fifo(read, setup, cleanup)
+}
+
+fn fifo(read: &str, setup: &str, cleanup: &str) -> String {
     format!(
         r#"set -e
 echo run >> 'GIT/ran'
@@ -73,7 +88,6 @@ if test ! -e 'GIT/once'; then
     mkfifo 'GIT/ready' 'GIT/read'
     (
         {setup}
-        echo present > out/sub/optional.in
         echo ready > 'GIT/ready'
         read ack < 'GIT/read'
         {cleanup}
@@ -94,6 +108,15 @@ fn late_read(pattern: &str, before: Before, remove: bool) {
     let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
     prepare(&p, &before);
     p.write("note", &script(&before, remove));
+    let stable = if matches!(before, SwappedAncestor) {
+        "out/live/sub/optional.in"
+    } else {
+        "out/sub/optional.in"
+    };
+    verify(&p, pattern, stable, remove);
+}
+
+fn verify(p: &Project, pattern: &str, stable: &str, remove: bool) {
     commit(p.root(), "a declared input changes after lookup");
     let first = p.fresh("the test saw the temporary input");
     if !remove {
@@ -112,7 +135,7 @@ fn late_read(pattern: &str, before: Before, remove: bool) {
         !why(&first).contains("a verified pass was stored"),
         "{first}"
     );
-    p.write("out/sub/optional.in", "present\n");
+    p.write(stable, "present\n");
     p.fresh_once("the stable input can store and reuse");
 }
 
@@ -133,6 +156,7 @@ cases! {
     missing_literal: "out/sub/optional.in", Missing, true;
     existing_literal: "out/sub/optional.in", Existing, true;
     replaced_parent: "out/sub/optional.in", ReplacedFolder, true;
+    swapped_ancestor: "out/live/sub/optional.in", SwappedAncestor, true;
     direct_folder: "out/sub", Missing, true;
     ancestor_folder: "out", Missing, true;
     new_match: "out/sub/*.in", Missing, false;
