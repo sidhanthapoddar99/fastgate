@@ -31,9 +31,50 @@ fn a_library_and_its_test_build_parse_their_shared_modules_once() {
         &root,
         &build,
         &[artifact(&library, false), artifact(&tests, true)],
+        Path::new("rustc"),
     )
     .unwrap();
     assert_eq!(modules::parses() - before, 2);
     assert_eq!(inputs.checked, ["src/child.rs", "src/lib.rs"]);
     assert_eq!(inputs.read, ["src/child.rs", "src/lib.rs"]);
+}
+
+/// A module behind `cfg(target_os = ...)` is credited by the build whose target sets it, which
+/// Cargo's locked profile folder names, and by no other.
+#[test]
+fn a_module_gated_by_its_target_is_credited_by_that_target_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
+    let build = root.join("target");
+    fs::create_dir_all(root.join("src")).unwrap();
+    let gate = if cfg!(windows) { "windows" } else { "unix" };
+    fs::write(
+        root.join("src/lib.rs"),
+        format!("#[cfg({gate})]\nmod child;\n"),
+    )
+    .unwrap();
+    fs::write(root.join("src/child.rs"), "").unwrap();
+    let credited = |profile: &str| {
+        let deps = build.join(profile).join("deps");
+        fs::create_dir_all(&deps).unwrap();
+        fs::write(build.join(profile).join(".cargo-lock"), "").unwrap();
+        let output = deps.join("libfixture-0123.rmeta");
+        fs::write(&output, "").unwrap();
+        fs::write(
+            deps.join("fixture-0123.d"),
+            "out: src/lib.rs src/child.rs\n",
+        )
+        .unwrap();
+        let artifacts = [artifact(&output, false)];
+        read(&root, &root, &build, &artifacts, Path::new("rustc"))
+            .unwrap()
+            .checked
+    };
+    assert_eq!(credited("debug"), ["src/child.rs", "src/lib.rs"]);
+    let other = if cfg!(windows) {
+        "x86_64-unknown-linux-gnu"
+    } else {
+        "x86_64-pc-windows-msvc"
+    };
+    assert_eq!(credited(&format!("{other}/debug")), ["src/lib.rs"]);
 }
