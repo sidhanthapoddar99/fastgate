@@ -379,8 +379,8 @@ fn a_literal_name_after_a_wildcard_rules_out_other_folders() {
     let text = format!(
         "{APP}
 [boundary.families]
-paths=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**']
-include=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**']
+paths=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**','pins/[^/]/node_modules/pkg/**','tags/[a/b]/x/**']
+include=['families/*/vendor/**','deep/**/vendor/**','kits/{{x/y,z}}/**','pins/[^/]/node_modules/pkg/**','tags/[a/b]/x/**']
 [target.families-tests]
 boundary='families'
 runner='go'"
@@ -406,9 +406,18 @@ runner='go'"
         assert!(!scope.may_include(folder), "{folder}");
         assert!(!scope.may_contain(folder), "{folder}");
     }
-    // A `**` before the literal name, or a brace that may hold a `/`, proves nothing.
-    assert!(scope.may_include("deep/a/web/node_modules"));
-    assert!(scope.matches("deep/a/web/vendor/x.js", Untracked));
-    assert!(scope.may_include("kits/x"));
-    assert!(scope.matches("kits/x/y/f.js", Untracked));
+    // A `**` before the literal name, or a brace or class that may hold a `/`, proves nothing.
+    for (folder, file) in [
+        ("deep/a/web/node_modules", "deep/a/web/vendor/x.js"),
+        ("kits/x", "kits/x/y/f.js"),
+        (
+            "pins/a/node_modules/pkg",
+            "pins/a/node_modules/pkg/index.js",
+        ),
+        ("tags/a", "tags/a/x/f.js"),
+    ] {
+        assert!(scope.may_include(folder), "{folder}");
+        assert!(scope.may_contain(folder), "{folder}");
+        assert!(scope.matches(file, Untracked), "{file}");
+    }
 }

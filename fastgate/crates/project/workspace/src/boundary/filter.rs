@@ -97,11 +97,13 @@ enum Reach {
     Any,
 }
 
-/// How far `glob` could match along `folder`. A `*`, `?` or class stays in one name, so it meets
-/// any one name, and `**` meets any depth. A brace may hold a `/` and a backslash escapes, so a glob
-/// with either may match anywhere.
+/// How far `glob` could match along `folder`, read name by name. Only `*` and `?` are read: they
+/// never match a `/`, so each stays in one name and meets any one name, and a `**` name meets any
+/// depth. A class, a brace or a backslash may hold a `/` in its text, so splitting the glob on `/`
+/// would misread it, and an empty name is never a folder's: a glob with any of them may match
+/// anywhere.
 fn reach(glob: &str, folder: &[&str]) -> Reach {
-    if glob.contains(['{', '\\']) {
+    if glob.contains(['[', ']', '{', '}', '\\']) || glob.split('/').any(str::is_empty) {
         return Reach::Any;
     }
     let mut parts = glob.split('/');
@@ -109,7 +111,7 @@ fn reach(glob: &str, folder: &[&str]) -> Reach {
         match parts.next() {
             None => return Reach::Above,
             Some("**") => return Reach::Any,
-            Some(part) if part.contains(WILD) || part == *name => {}
+            Some(part) if part.contains(['*', '?']) || part == *name => {}
             Some(_) => return Reach::Never,
         }
     }

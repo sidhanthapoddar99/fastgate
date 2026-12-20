@@ -37,3 +37,24 @@ fn a_walk_never_lists_an_installed_tree_that_an_include_cannot_reach() {
     fs::write(root.join("front/a/vendor/lib.js"), "second").unwrap();
     assert_ne!(scoped(root).unwrap().whole().unwrap().parts(), parts);
 }
+
+/// A character class may hold a `/` in its text, so a route through one is never ruled out by
+/// splitting the glob on `/`: an edit to the installed file the include names changes the key, even
+/// with the package record unchanged.
+#[test]
+fn an_include_with_a_character_class_still_counts_an_installed_file() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
+    let include = "include=['front/[^/]/node_modules/pkg/index.js']";
+    let config = CONFIG.replace("[boundary.ui]", &format!("[boundary.ui]\n{include}"));
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
+    let package = root.join("front/a/node_modules/pkg");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    fs::write(package.join("index.js"), "first").unwrap();
+    let parts = scoped(root).unwrap().whole().unwrap().parts();
+    fs::write(package.join("index.js"), "second").unwrap();
+    assert_ne!(scoped(root).unwrap().whole().unwrap().parts(), parts);
+}

@@ -133,7 +133,7 @@ impl FastIgnore {
         self.decide(path, dir) == IgnoreDecision::Skipped
     }
     pub fn keeps(&self, path: &Path, dir: bool) -> bool {
-        self.decide(path, dir) == IgnoreDecision::Kept
+        self.has_exceptions() && self.decide(path, dir) == IgnoreDecision::Kept
     }
 
     /// What the rules say of `path`, asked once for a caller that needs both [`Self::skips`] and
