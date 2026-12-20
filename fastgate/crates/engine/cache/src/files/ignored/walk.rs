@@ -19,6 +19,7 @@ use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
+use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::git::Repo;
 use kind::{Child, Kind, known};
 use list::CargoFolder;
@@ -174,8 +175,9 @@ impl<'a> Walk<'a> {
     pub(super) fn loose(&mut self, path: &str) -> Result<bool, Stop> {
         let folder = path.rsplit_once('/').map_or(".", |(parent, _)| parent);
         self.check_time(folder)?;
-        if self.globs.file(path) || self.look.exclude.keeps(path.as_ref(), false) {
-            let named = self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), false);
+        let kept = self.look.exclude.keeps(path.as_ref(), false);
+        if self.globs.file(path) || kept {
+            let named = kept || self.globs.named(path);
             if named || !noise(path, is_link(&self.look.root.join(path))) {
                 if named || self.wanted.seen.takes(path) {
                     self.count(folder)?;
@@ -239,11 +241,10 @@ impl<'a> Walk<'a> {
 
     /// How much counts at `path`, below a folder of which `above` counts. `None` for nothing.
     fn take(&self, path: &str, above: Take, dir: bool) -> Option<Take> {
-        let out = self.look.exclude.skips(path.as_ref(), dir);
+        let decision = self.look.exclude.decide(path.as_ref(), dir);
+        let out = decision == IgnoreDecision::Skipped;
         Some(match above {
-            _ if self.globs.named(path) || self.look.exclude.keeps(path.as_ref(), dir) => {
-                Take::Whole
-            }
+            _ if decision == IgnoreDecision::Kept || self.globs.named(path) => Take::Whole,
             Take::Whole | Take::Seen if !out => above,
             _ if self.wanted.seen.takes(path) && !out => Take::Seen,
             _ if self.wanted.seen.below(path)

@@ -9,6 +9,17 @@ use std::{
     sync::Arc,
 };
 
+/// What `.fastignore` files say of one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IgnoreDecision {
+    /// A rule leaves it out.
+    Skipped,
+    /// An exception keeps it, even where a built-in rule would leave it out.
+    Kept,
+    /// No rule speaks of it.
+    Unmatched,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct FastIgnore {
     prefix: PathBuf,
@@ -119,10 +130,20 @@ impl FastIgnore {
     }
 
     pub fn skips(&self, path: &Path, dir: bool) -> bool {
-        self.decision(path, dir) == Some(false)
+        self.decide(path, dir) == IgnoreDecision::Skipped
     }
     pub fn keeps(&self, path: &Path, dir: bool) -> bool {
-        self.has_exceptions() && self.decision(path, dir) == Some(true)
+        self.decide(path, dir) == IgnoreDecision::Kept
+    }
+
+    /// What the rules say of `path`, asked once for a caller that needs both [`Self::skips`] and
+    /// [`Self::keeps`].
+    pub fn decide(&self, path: &Path, dir: bool) -> IgnoreDecision {
+        match self.decision(path, dir) {
+            Some(false) => IgnoreDecision::Skipped,
+            Some(true) if self.has_exceptions() => IgnoreDecision::Kept,
+            Some(true) | None => IgnoreDecision::Unmatched,
+        }
     }
 
     /// Enter a built-in skip only along routes where an exception could apply.
