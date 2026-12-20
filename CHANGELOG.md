@@ -38,6 +38,7 @@ Messages and config
 - `fastgate check` shows the version a config was written for, the running fastgate and the oldest config it reads, in text and as `versions` in JSON.
 - `fastgate config migrate` removes the comments of the keys it moves and a `[cache]` table it empties, and keeps every other comment in place. A tracked config file deleted from disk counts as gone, so `fastgate check` no longer stops with FG2054 before the deletion is staged.
 - A lone `fastgate typecheck` or `fastgate lint` whose worker failed reports the worker's own cause, not a general drift.
+- An FG6025 stop that names no changed path says why instead of "path details unavailable", as `unnamed` in JSON: the proof has more rows than one index holds, with the folders that hold most of them, or the run had spent what its indexes may take, or the index could not be written or read. FG6034 names the changed files or says why it cannot, such as a removed file or a change in installed packages.
 
 Fixes
 
