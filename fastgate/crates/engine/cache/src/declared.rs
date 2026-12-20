@@ -18,6 +18,28 @@ pub fn may_read_ignored(reads: &[fastgate_workspace::select::Pattern], entries: 
     may_read_paths(reads, &[], entries, |_| false)
 }
 
+/// Whether one of `globs` spells a path into what Git ignores, from `entries`, Git's listing of
+/// ignored paths relative to the project root, with a trailing `/` for a folder listed whole. A
+/// glob spells into an ignored folder when its path before the first wildcard lies at or below
+/// it: `dist/**` for an ignored `dist/`, but not `web/**` for an ignored `web/node_modules/`. A
+/// file Git ignores by name counts where a glob matches it, as `db/*.sql` matches `db/local.sql`.
+pub fn spells_ignored(globs: &[Pattern], entries: &[String]) -> bool {
+    let Ok(scope) = crate::globs::GlobScope::new(globs) else {
+        return true;
+    };
+    let starts: Vec<&Path> = globs
+        .iter()
+        .map(|glob| Path::new(crate::globs::literal(&glob.glob)))
+        .filter(|start| !start.as_os_str().is_empty())
+        .collect();
+    entries.iter().any(|entry| {
+        let ignored = Path::new(entry.trim_end_matches('/'));
+        entry == "/"
+            || !entry.ends_with('/') && scope.includes(ignored)
+            || starts.iter().any(|start| start.starts_with(ignored))
+    })
+}
+
 /// A changed file or a collapsed or linked tree may supply an input. The
 /// caller knows which untracked entries could lead to a folder.
 pub fn may_read_paths<'a>(
