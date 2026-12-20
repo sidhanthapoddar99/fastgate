@@ -113,18 +113,21 @@ impl<'a> Search<'a> {
             return Err(format!("`{lock}` {why}. Run `{install}`"));
         }
         let path = (self.var)("PATH").unwrap_or_default();
-        let names = ["python3", "python"];
-        if let Some(why) = names.into_iter().find_map(self.hidden) {
-            return Err(why);
+        // Each name in turn, as the shell would: a kept `python3` ends the search before a
+        // left-out `python` is asked about.
+        for name in ["python3", "python"] {
+            if let Some(why) = (self.hidden)(name) {
+                return Err(why);
+            }
+            if let Some(found) = which(self.cwd, path.as_ref(), name) {
+                return Ok(Python::found(found));
+            }
         }
-        let found = names
-            .into_iter()
-            .find_map(|name| which(self.cwd, path.as_ref(), name));
-        found.map(Python::found).ok_or_else(|| {
+        Err(
             "the project has no Python environment and PATH has no Python. Make one with \
              `python3 -m venv .venv`, or name it with `executable`"
-                .to_owned()
-        })
+                .to_owned(),
+        )
     }
 
     /// The command that adds pytest to the environment of `python`. One that other projects share
@@ -165,24 +168,21 @@ impl<'a> Search<'a> {
     }
 
     /// The environment the shell has active, unless it is another checkout's. Its packages would
-    /// test that checkout's code. One whose path holds a name fastgate never opens, such as
-    /// `.env`, is refused, as its `PATH` folder is, rather than passed over.
+    /// test that checkout's code. One of this project's whose path holds a name fastgate never
+    /// opens, such as `.env`, is refused, as its `PATH` folder is, rather than passed over.
     fn active(&self) -> Result<Option<Python>, String> {
         let own = |env: &PathBuf| {
             let checkout = env.parent().and_then(fastgate_workspace::git::checkout_top);
             checkout.is_none_or(|checkout| self.root.starts_with(checkout))
         };
         for name in ["VIRTUAL_ENV", "CONDA_PREFIX"] {
-            let Some(env) = (self.var)(name).map(PathBuf::from) else {
+            let Some(env) = (self.var)(name).map(PathBuf::from).filter(own) else {
                 continue;
             };
             if let Some(why) = fastgate_run::language::hidden_folder(&format!("`{name}`"), &env) {
                 return Err(why);
             }
-            if let Some(python) = Some(&env)
-                .filter(|env| own(env))
-                .and_then(|env| Python::of(env))
-            {
+            if let Some(python) = Python::of(&env) {
                 return Ok(Some(python));
             }
         }

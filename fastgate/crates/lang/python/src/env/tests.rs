@@ -236,3 +236,28 @@ fn an_active_environment_under_a_name_fastgate_never_opens_is_refused() {
         assert!(why.contains(&part), "{part}: {why}");
     }
 }
+
+/// A kept `python3` ahead of a left-out `python` is the one the search takes, as the shell would,
+/// so the left-out `python` refuses nothing.
+#[test]
+#[cfg(unix)]
+fn a_kept_python3_ahead_of_a_left_out_python_runs() {
+    let mut world = World::new(&[]);
+    world.program("bin/python3");
+    let path = world.at("bin").display().to_string();
+    world.vars.push(("PATH", path));
+    world.hides = Some("python");
+    assert_eq!(world.find(), Ok(None));
+}
+
+/// Another checkout's active environment is passed over before its name is judged, so one under
+/// `.env` refuses nothing here.
+#[test]
+fn another_checkouts_environment_under_a_name_fastgate_never_opens_is_passed_over() {
+    let mut world = World::new(&[]);
+    world.file("other/.git");
+    world.env("other/.env");
+    world.vars = vec![("VIRTUAL_ENV", world.at("other/.env").display().to_string())];
+    let why = world.find().expect_err("no Python here");
+    assert!(why.contains("no Python environment"), "{why}");
+}
