@@ -16,6 +16,7 @@ use super::glob::Globs;
 use super::packages::Packages;
 use super::{Wanted, name, node, noise, python};
 use crate::files::Stop;
+use crate::files::ignored::observed::unchanged_since;
 use crate::files::seen::Look;
 use crate::files::stamp::refused;
 use crate::outputs::{Outputs, Proof};
@@ -26,9 +27,11 @@ use list::CargoFolder;
 pub(super) use list::MOST_BUFFERED;
 pub(super) use phases::Phase;
 use phases::Phases;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Which files of a folder count.
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +80,10 @@ pub(super) struct Walk<'a> {
     pub(super) chains: BTreeMap<String, Chain>,
     /// Where each link the walk asked about leads, resolved once: `None` when it leads nowhere.
     resolved: BTreeMap<String, Option<PathBuf>>,
+    /// Each listed folder's settled time, from just before its listing.
+    settled: BTreeMap<String, Option<SystemTime>>,
+    /// Whether each listed folder this walk asked about still had its settled time.
+    unchanged: RefCell<BTreeMap<String, bool>>,
     /// Physical parents along declared routes, including between links.
     read_routes: BTreeSet<PathBuf>,
     /// Pending Cargo listings. A platform can also hold profile folders.
@@ -114,6 +121,8 @@ impl<'a> Walk<'a> {
             folder_links: BTreeSet::new(),
             chains: BTreeMap::new(),
             resolved: BTreeMap::new(),
+            settled: BTreeMap::new(),
+            unchanged: RefCell::default(),
             read_routes: BTreeSet::new(),
             programs: BTreeMap::new(),
             generated: BTreeSet::new(),
@@ -355,9 +364,24 @@ impl<'a> Walk<'a> {
         self.proof_by(path, dir, || is_link(&self.look.root.join(path)))
     }
 
-    /// [`Self::proof`] for an entry whose listing said whether it is a link.
-    fn proof_of(&self, path: &str, dir: bool, link: bool) -> Option<Proof> {
-        self.proof_by(path, dir, || link)
+    /// Whether the listed entry at `path` is a link: as its listing said, while its folder still
+    /// has the time it had before that listing, else as the disk says now. A walk asks the disk
+    /// about each folder once.
+    pub(super) fn link_now(&self, path: &str, listed: bool) -> bool {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let unchanged = *self
+            .unchanged
+            .borrow_mut()
+            .entry(folder.to_owned())
+            .or_insert_with(|| {
+                let settled = self.settled.get(folder).copied().flatten();
+                unchanged_since(&self.look.root.join(folder), settled)
+            });
+        if unchanged {
+            listed
+        } else {
+            is_link(&self.look.root.join(path))
+        }
     }
 
     fn proof_by(&self, path: &str, dir: bool, link: impl FnOnce() -> bool) -> Option<Proof> {
@@ -451,7 +475,7 @@ impl<'a> Walk<'a> {
     ) -> Result<(), Stop> {
         // A link counts by its text where a tool's root or a cache's name leaves it out, because
         // it may lead elsewhere while neither folder changes. Nobody reads an excluded one.
-        let proof = self.proof_of(&at, child.folder, child.link);
+        let proof = self.proof_by(&at, child.folder, || self.link_now(&at, child.link));
         let named = !matches!(proof, None | Some(Proof::Excluded | Proof::Made));
         if child.folder_link && (named || self.take(&at, take, child.folder).is_some()) {
             self.folder_links.insert(at.clone());
@@ -464,7 +488,8 @@ impl<'a> Walk<'a> {
         };
         if child.folder {
             self.check_buffer(&at, next.len() + 1)?;
-            next.push((at, take, Some(child.link)));
+            let link = self.link_now(&at, child.link);
+            next.push((at, take, Some(link)));
         } else if take == Take::Whole
             || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
         {

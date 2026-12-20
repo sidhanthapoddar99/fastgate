@@ -23,7 +23,7 @@ pub(super) use entries::Entry;
 use fastgate_base::fs::file::is_absent;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
 /// No folder with more entries than this is kept: the walk refuses one as large anyway, and a
@@ -59,7 +59,8 @@ pub(super) type Record = Option<(Arc<[u8]>, Stamp)>;
 #[derive(Clone)]
 pub(super) enum Folder {
     Absent,
-    Listed(Arc<[Found]>),
+    /// Its entries, and its [`settled`] time from just before they were enumerated.
+    Listed(Arc<[Found]>, Option<SystemTime>),
     /// Too many entries to keep. Each caller streams it on its own.
     TooLarge,
 }
@@ -146,7 +147,7 @@ impl Observation {
     /// could not finish by `until` or failed, so the caller reads it on its own.
     pub(super) fn folder(&self, full: &Path, until: Instant) -> Option<Folder> {
         let cost = |folder: &Folder| match folder {
-            Folder::Listed(entries) => entries.iter().map(|entry| entry.name.len() + 64).sum(),
+            Folder::Listed(entries, _) => entries.iter().map(|entry| entry.name.len() + 64).sum(),
             Folder::Absent | Folder::TooLarge => 0,
         };
         let budget = &self.budget;
@@ -188,6 +189,29 @@ pub(super) fn resolved(look: &Look, path: &str) -> io::Result<Option<PathBuf>> {
     }
 }
 
+/// How long before a listing a folder's last change must lie for the listing to vouch for it. A
+/// file system that keeps coarse times, or a clock that ticks coarsely, may give a change during
+/// the listing the same time as one just before it.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// When the folder at `full` last changed, read just before it is enumerated, if that lies at
+/// least [`SETTLE`] before now. Adding, removing or replacing an entry moves the time, so the same
+/// time later proves the listing's entries and their types still hold. `None` when that cannot be
+/// proved.
+pub(super) fn settled(full: &Path) -> Option<SystemTime> {
+    let changed = fs::metadata(full).ok()?.modified().ok()?;
+    (changed + SETTLE <= SystemTime::now()).then_some(changed)
+}
+
+/// Whether the folder at `full` still has the time `settled` gave it.
+pub(super) fn unchanged_since(full: &Path, settled: Option<SystemTime>) -> bool {
+    settled.is_some_and(|was| {
+        fs::metadata(full)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|now| now == was)
+    })
+}
+
 /// Enumerates the folder at `full` on disk, counted for the run's report.
 pub(super) fn read_dir(full: &Path) -> io::Result<fs::ReadDir> {
     fastgate_base::trace::record_ignored_folder_read();
@@ -211,6 +235,7 @@ fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
     if Instant::now() >= until {
         return Err(());
     }
+    let settled = settled(full);
     let listed = match read_dir(full) {
         Ok(listed) => listed,
         Err(why) if is_absent(&why) => return Ok(Folder::Absent),
@@ -231,7 +256,9 @@ fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
             meta: OnceLock::new(),
         });
     }
-    Ok(Folder::Listed(entries.into()))
+    #[cfg(test)]
+    crate::files::tests::listed_folder(full);
+    Ok(Folder::Listed(entries.into(), settled))
 }
 
 #[cfg(test)]

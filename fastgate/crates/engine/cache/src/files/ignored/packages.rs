@@ -64,7 +64,7 @@ pub(super) fn names(look: &Look, path: &str) -> Result<Vec<Name>, Stop> {
     let shared = look.observed.as_ref();
     let mut names = match shared.and_then(|seen| seen.folder(&full, look.until)) {
         Some(Folder::Absent) => return Ok(Vec::new()),
-        Some(Folder::Listed(entries)) => entries.iter().map(Name::of).collect(),
+        Some(Folder::Listed(entries, _)) => entries.iter().map(Name::of).collect(),
         Some(Folder::TooLarge) | None => on_disk(&full, path, look.until)?,
     };
     names.sort_unstable_by(|left, right| left.name.cmp(&right.name));

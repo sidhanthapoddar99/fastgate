@@ -3,7 +3,7 @@
 
 use super::kind::Child;
 use super::{Phase, Stop, Walk, too_much};
-use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir};
+use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir, settled};
 use crate::files::stamp::{refused, unreadable};
 use std::time::Instant;
 use std::{fs, io};
@@ -81,7 +81,8 @@ impl Walk<'_> {
             + usize::from(programs.is_some() && children.is_some());
         let seen = self.look.observed.as_ref();
         match seen.and_then(|seen| seen.folder(&full, self.look.until)) {
-            Some(Folder::Listed(entries)) => {
+            Some(Folder::Listed(entries, settled)) => {
+                self.settled.insert(path.to_owned(), settled);
                 for entry in entries.iter() {
                     self.inspect(path, visits)?;
                     let found = (entry.name.clone(), entry.kind);
@@ -111,7 +112,9 @@ impl Walk<'_> {
     ) -> Result<(), Stop> {
         self.check_time(path)?;
         let failed = |why| unreadable(path, &why);
-        for entry in read_dir(&self.look.root.join(path)).map_err(failed)? {
+        let full = self.look.root.join(path);
+        self.settled.insert(path.to_owned(), settled(&full));
+        for entry in read_dir(&full).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             self.inspect(path, visits)?;
             let name = entry
@@ -123,6 +126,8 @@ impl Walk<'_> {
             let child = self.entry(path, (name.clone(), kind), meta, programs.is_some())?;
             self.listed(path, child, programs, children.as_deref_mut())?;
         }
+        #[cfg(test)]
+        crate::files::tests::listed_folder(&self.look.root.join(path));
         Ok(())
     }
 

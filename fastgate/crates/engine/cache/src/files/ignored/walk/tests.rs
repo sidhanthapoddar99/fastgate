@@ -122,7 +122,7 @@ fn a_cargo_file_that_cannot_be_looked_at_is_refused() {
         let program = walk.look.root.join("profile/app");
         fs::write(&program, "").unwrap();
         let listed = seen.folder(&walk.look.root.join("profile"), soon());
-        assert!(matches!(listed, Some(Seen::Listed(_))));
+        assert!(matches!(listed, Some(Seen::Listed(..))));
         fs::remove_file(&program).unwrap();
         assert!(
             walk.list("profile", Some(CargoFolder::Profile), None)

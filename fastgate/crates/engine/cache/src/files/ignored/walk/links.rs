@@ -19,13 +19,19 @@ impl Walk<'_> {
 
     /// Leaves out a listed entry whose output proof, worked out for its own type, found none. Asked
     /// as a folder, as [`Self::omit`] asks, a file can differ in one way only: a `.fastignore` rule
-    /// for folders that the config does not lift. Whether it is a link comes from the listing.
-    pub(super) fn omit_listed(&mut self, path: &str, folder: bool, link: bool) -> Result<(), Stop> {
+    /// for folders that the config does not lift. Whether it is a link comes from the listing while its folder is unchanged since.
+    pub(super) fn omit_listed(
+        &mut self,
+        path: &str,
+        folder: bool,
+        listed: bool,
+    ) -> Result<(), Stop> {
         let excluded =
             || self.look.exclude.skips(path.as_ref(), true) && !self.globs.lifts(path, true);
         if !self.globs.scoped() || !folder && excluded() {
             return Ok(());
         }
+        let link = self.link_now(path, listed);
         self.leave_out(path, link)
     }
 

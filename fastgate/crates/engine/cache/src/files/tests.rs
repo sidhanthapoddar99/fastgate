@@ -31,6 +31,8 @@ thread_local! {
     static PROVED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    /// What to do once a folder whose path ends so is enumerated.
+    static AFTER_LISTING: RefCell<Option<(PathBuf, Hook)>> = const { RefCell::new(None) };
     /// How many times this thread's looks asked Git for the list, and read the index on disk.
     static ASKED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
@@ -63,6 +65,7 @@ pub(super) fn proved(path: &str) {
 }
 
 /// Takes the paths whose output proof this thread's walks worked out since the last call.
+#[cfg(unix)]
 pub(crate) fn taken_proofs() -> Vec<String> {
     PROVED.take()
 }
@@ -81,6 +84,20 @@ pub(super) fn after_index_read() {
 /// How many times this thread's looks asked Git for the list, and read the index on disk.
 pub(crate) fn asked() -> (usize, usize) {
     ASKED.get()
+}
+
+/// Runs `hook` once, right after the next folder whose path ends with `folder` is enumerated.
+#[cfg(unix)]
+pub(crate) fn after_listing(folder: impl Into<PathBuf>, hook: Hook) {
+    AFTER_LISTING.set(Some((folder.into(), hook)));
+}
+
+pub(super) fn listed_folder(full: &Path) {
+    let due =
+        AFTER_LISTING.with_borrow(|due| due.as_ref().is_some_and(|(end, _)| full.ends_with(end)));
+    if let Some((_, hook)) = due.then(|| AFTER_LISTING.take()).flatten() {
+        hook();
+    }
 }
 
 pub(super) fn after_read() {
