@@ -147,6 +147,12 @@ fn prune_includes(main: &mut DocumentMut, gone: &[&Path]) {
     }
 }
 
+/// Whether `held`, a `min-version`, names a release older than the oldest config this one reads.
+pub(in crate::config::migrate) fn older_than_read(held: &Item) -> bool {
+    let oldest = parse_semver(crate::config::load::OLDEST_CONFIG);
+    held.as_str().and_then(parse_semver).is_some_and(|written| Some(written) < oldest)
+}
+
 /// Readers predating the new layout would miss some of the project's inputs.
 pub(in crate::config::migrate) fn raise_min_version(
     main: &mut DocumentMut,

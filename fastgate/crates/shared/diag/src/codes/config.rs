@@ -287,6 +287,7 @@ pub const ALL: &[&Code] = &[
     &READS_PARTIAL,
     &OLD_LAYOUT,
     &LOCAL_CHANGES_GATE,
+    &OLD_CONFIG,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -317,8 +318,20 @@ pub const MIN_VERSION: Code = Code {
     id: "FG2035",
     exit: ExitClass::Usage,
     title: "this project requires a newer version of fastgate",
-    explain: "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository.",
+    explain: "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository. The other direction, a config older than this fastgate reads, is FG2060.",
     next: Some("fastgate --version"),
+};
+
+pub const OLD_CONFIG: Code = Code {
+    id: "FG2060",
+    exit: ExitClass::Usage,
+    title: "this config was written for a fastgate older than the oldest this one reads",
+    explain: "[general] min-version names the release a config was written for. Each release reads the \
+configs written for itself and for releases back to the oldest it still reads unchanged, which `fastgate \
+check` shows, because an older config can hold a layout or keys it no longer reads. `fastgate config \
+migrate` converts the config in place, keeps its comments and raises min-version; `--dry-run` shows the \
+change first. Commit what it writes. A config with no min-version is read key by key, as before.",
+    next: Some("fastgate config migrate --dry-run"),
 };
 
 pub const FORBIDDEN_SETTING: Code = Code {

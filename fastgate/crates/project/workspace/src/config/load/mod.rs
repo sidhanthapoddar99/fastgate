@@ -19,10 +19,12 @@ pub(in crate::config) mod old_layout;
 pub(in crate::config) mod path;
 pub(in crate::config) mod pattern;
 pub mod process;
+mod versions;
 pub(in crate::config) mod roles;
 mod rules;
 
 pub use discover::find;
+pub use versions::OLDEST_CONFIG;
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
 };
