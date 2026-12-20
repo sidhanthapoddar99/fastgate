@@ -41,7 +41,7 @@ Messages and config
 
 Fixes
 
-- A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks every question about that target's tools, such as a runner's version, from the nearest folder above that exists. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
+- A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks every question about that target's tools, such as a runner's version, from the nearest folder above that exists, and a look before the steps that cannot finish, such as one for a tool the step installs, makes the steps run once more instead of proving nothing. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
 
 ## 0.4.2
 

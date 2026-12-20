@@ -127,3 +127,66 @@ case $PWD in */made/view) echo -p=2 ;; *) echo -p=3 ;; esac\n";
     let path = format!("{}:/usr/bin:/bin", dir.path().display());
     starts_cold_and_reuses_with(&s, &[("PATH", &path)]);
 }
+
+/// A vitest target under bun whose step makes its folder and installs vitest there: before the
+/// steps the folder is missing, or `empty` and without vitest, so that look cannot finish.
+/// The stand-in bun answers its version and reports one passing case.
+fn vitest(installs: bool) -> (Sample, tempfile::TempDir) {
+    let bin = tempfile::tempdir().unwrap();
+    let events = [
+        r#"{"t":"start","v":1,"tool":"vitest","version":"5.1.2","root":"/r"}"#,
+        r#"{"t":"case","file":"a.test.ts","name":"adds","outcome":"passed","ms":1.5,"attempts":1}"#,
+        r#"{"t":"end","lines":2,"left":0}"#,
+    ];
+    let bun = format!(
+        "#!/bin/sh\ntest \"$*\" != --version || {{ echo 1.4.5; exit; }}\nprintf '%s\\n' '{}' > \"$FASTGATE_EVENTS\"\n",
+        events.join("' '")
+    );
+    common::write_script(&bin.path().join("bun"), &bun);
+    let keys = format!(
+        "runtime='bun'\nenv = {{ PATH = '{}:/usr/bin:/bin' }}",
+        bin.path().display()
+    );
+    let package = r#"{"version":"5.1.2","bin":"./vitest.mjs"}"#;
+    let mut files = vec![
+        ("src/a.test.ts", ""),
+        ("src/package.json", "{\"private\":true}"),
+    ];
+    if installs {
+        files.push(("src/node_modules/vitest/package.json", package));
+        files.push(("src/node_modules/vitest/vitest.mjs", ""));
+    }
+    (project("vitest", &keys, &files), bin)
+}
+
+/// The tool a step installs is not there before the steps, whether the folder is missing or there
+/// and empty. That look is not ready, the steps run once more, and the looks after them decide.
+#[test]
+fn a_vitest_target_whose_step_installs_vitest_starts_on_a_fresh_checkout() {
+    for empty in [false, true] {
+        let (s, _bin) = vitest(true);
+        if empty {
+            std::fs::create_dir_all(s.dir.path().join("made/view")).unwrap();
+        }
+        starts_cold_and_reuses(&s);
+    }
+}
+
+/// A look after the steps that cannot finish still proves nothing: no consumer starts, and the
+/// note names the one that lacked evidence.
+#[test]
+fn a_look_that_fails_after_the_steps_still_stops_the_consumers() {
+    let (s, _bin) = vitest(false);
+    let mut command = s.kept_command();
+    let (name, value) = common::FIXED_QUEUE;
+    let out = command.args(["run", "--cache", "--json"]).env(name, value);
+    let out = out.output().expect("fastgate runs");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
+    assert_eq!(code(&out), 3, "{doc}");
+    for target in ["plain", "inview"] {
+        assert_ne!(common::target(&doc, target)["status"], "passed", "{doc}");
+    }
+    let text = doc.to_string();
+    assert!(text.contains("No evidence for `inview`"), "{doc}");
+    assert!(text.contains("after the steps: "), "{doc}");
+}

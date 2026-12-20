@@ -39,6 +39,17 @@ pub fn lacking<'a>(before: &'a Revisions, after: &'a Revisions) -> Vec<(&'a str,
     joined.collect()
 }
 
+/// Whether every consumer on either side has a revision after the steps. A look before the steps
+/// that could not finish, because its `cwd` was not there yet or a tool the steps install was
+/// missing, says only that the consumer was not ready before the steps: that never equals a
+/// revision, so the steps count as changing its inputs, and the looks after them decide.
+pub fn ready_after(before: &Revisions, after: &Revisions) -> bool {
+    let named = before.keys().chain(after.keys());
+    named
+        .into_iter()
+        .all(|name| after.get(name).is_some_and(Result::is_ok))
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Seal {
     pub folders: Option<[u8; 32]>,
