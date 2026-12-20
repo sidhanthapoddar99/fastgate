@@ -6,8 +6,9 @@ use super::layout::{Body, inner_room};
 use crate::app::App;
 use crate::cx::Cx;
 use crate::pages::said::{self, Hint, Tip};
-use crate::pages::{Detail, PageModel, Room, RowKey};
+use crate::pages::{PageModel, Room, RowKey};
 use crate::theme::{Role, Theme};
+use crate::widgets::details::TITLE;
 use crate::widgets::panel::{self, Head};
 use crate::widgets::{plain, wrapped};
 use ratatui::buffer::Buffer;
@@ -71,6 +72,12 @@ impl Laid {
         self.lines.len().saturating_sub(self.rows())
     }
 
+    /// Whether `at` is on a copy button of the lines in view.
+    pub(crate) fn copies_at(&self, at: Position) -> bool {
+        let inner = panel::inner(self.area);
+        crate::widgets::details::on_button(inner, &self.lines, self.top, at)
+    }
+
     /// What the line under the mouse says, and the place it says it of.
     pub(crate) fn tip(&self, at: Position) -> Option<&Tip> {
         tip_in(self.area, (&self.hints, self.top), at)
@@ -114,9 +121,9 @@ pub(crate) fn tip_in(area: Rect, (hints, top): (&[Hint], usize), at: Position) -
     Some(&found.tip)
 }
 
-/// A detail whose head may be longer than the top edge of its box. Then the head stands inside,
+/// The detail under its fixed title. A note longer than the top edge has room for stands inside,
 /// as the box's first lines, and the page is asked again for the rows that are left, so that no
-/// word of it is cut. The edge keeps a word that says what the box is.
+/// word of it is cut.
 fn spilled(
     t: &Theme,
     model: &dyn PageModel,
@@ -124,40 +131,36 @@ fn spilled(
     (room, width): (Room, u16),
 ) -> (Head, Vec<Line<'static>>, Vec<Hint>) {
     let detail = model.detail(cx, at, room);
+    // A title of its own would be lost here, under the fixed one.
+    debug_assert!(
+        detail.title.spans.is_empty() || detail.title == Line::raw(TITLE),
+        "the Details box would drop the title {:?}",
+        detail.title
+    );
     let head = Head {
-        title: detail.title.clone(),
+        title: Line::raw(TITLE),
         note: detail.right.clone(),
         focused: false,
     };
-    let (title_fits, note_fits) = panel::on_edge(&head, width);
+    let (_, note_fits) = panel::on_edge(&head, width);
     if note_fits {
         return (head, detail.lines, detail.hints);
     }
-    let mut inside = headed(t, &detail, title_fits, room.width);
+    let mut inside = noted(t, &detail.right, room.width);
     let taken = u16::try_from(inside.len()).unwrap_or(u16::MAX);
     let rows = room.rows.saturating_sub(taken);
     let detail = model.detail(cx, at, Room { rows, ..room });
-    let title = match title_fits {
-        true => detail.title,
-        false => Line::raw("Selected"),
-    };
     let hints = said::moved(detail.hints, inside.len()).collect();
     inside.extend(detail.lines);
-    (Head::new(title), inside, hints)
+    (Head::new(Line::raw(TITLE)), inside, hints)
 }
 
-/// The head's words that the edge has no room for, as lines.
-fn headed(t: &Theme, detail: &Detail, title_fits: bool, width: u16) -> Vec<Line<'static>> {
-    let mut inside = Vec::new();
-    if !title_fits {
-        let lines = wrapped(t, Role::Text, &plain(&detail.title.spans), width);
-        inside.extend(lines.into_iter().map(|line| line.patch_style(t.bold())));
+/// The note that the edge has no room for, as lines. One that fits its line keeps its own
+/// colours, such as a project's dot.
+fn noted(t: &Theme, note: &Line<'static>, width: u16) -> Vec<Line<'static>> {
+    match note.width() {
+        0 => Vec::new(),
+        cells if cells <= usize::from(width) => vec![note.clone()],
+        _ => wrapped(t, Role::Dim, &plain(&note.spans), width),
     }
-    // A note that fits its line keeps its own colours, such as a project's dot.
-    match detail.right.width() {
-        0 => {}
-        cells if cells <= usize::from(width) => inside.push(detail.right.clone()),
-        _ => inside.extend(wrapped(t, Role::Dim, &plain(&detail.right.spans), width)),
-    }
-    inside
 }

@@ -97,7 +97,7 @@ pub(in crate::pages::analytics) fn graph(
         say::name_of(measure),
         timeline::each(data)
     );
-    Some(Detail::new(cx, title, "", lines))
+    Some(Detail::titled(cx, title, "", lines))
 }
 
 pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
@@ -209,11 +209,12 @@ pub(in crate::pages::analytics) fn detail(
         room.width,
     ));
     lines.truncate(usize::from(room.rows));
-    Detail::new(
+    Detail::named(
         cx,
-        say::name(&s.name),
+        &say::name(&s.name),
         cx.scope.look.days.name().to_lowercase(),
         lines,
+        room,
     )
 }
 

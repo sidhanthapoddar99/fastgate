@@ -164,12 +164,12 @@ impl PageModel for Integrations {
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         let Some(step) = self.steps.get(at) else {
-            return Detail::new(cx, "Integrations", "", Vec::new());
+            return Detail::titled(cx, "Integrations", "", Vec::new());
         };
         let width = room.width.max(20);
         let mut lines = wrapped(cx.theme, Role::Text, &step.does, width);
         lines.extend(wrapped(cx.theme, Role::Accent, &step.command, width));
-        Detail::new(cx, step.agent.clone(), "", lines)
+        Detail::titled(cx, step.agent.clone(), "", lines)
     }
 
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {

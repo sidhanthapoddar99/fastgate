@@ -21,7 +21,7 @@ fn the_mark_of_a_row_and_the_words_under_it_agree() {
         (120_000, 121_000, false, "about the usual 2m 00s"),
         (120_000, 149_000, false, "29s more than the usual 2m 00s"),
         (120_000, 150_000, true, "▲ 30s more than the usual 2m 00s"),
-        (120_000, 100_000, false, "20s less than the usual 2m 00s"),
+        (120_000, 100_000, false, "▼ 20s less than the usual 2m 00s"),
         (2_000, 2_900, false, "900ms more than the usual 2s"),
         (2_000, 3_000, true, "▲ 1s more than the usual 2s"),
         (2_000, 1_500, false, "500ms less than the usual 2s"),
@@ -32,11 +32,8 @@ fn the_mark_of_a_row_and_the_words_under_it_agree() {
             run.whole_ms = usual;
         }
         commands(&mut doc).runs[0].whole_ms = now;
-        // The detail says how long it took first, after the mark.
-        let words = match words.strip_prefix("▲ ") {
-            Some(rest) => format!("▲ {}, {rest}", crate::fmt::took(now)),
-            None => format!("{}, {words}", crate::fmt::took(now)),
-        };
+        // The detail says how long it took first, then how it compares, with its sign.
+        let words = format!("{}  {words}", crate::fmt::took(now));
         for size in [FULL, WIDE] {
             let list = screen(doc.clone(), size, "");
             says(&list, &[words.as_str()]);

@@ -60,12 +60,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
     };
     said.join(last);
     said.lines.truncate(usize::from(room.rows));
-    Detail {
-        title: Line::raw("Details"),
-        right: progress(cx, r),
-        lines: said.lines,
-        hints: said.hints,
-    }
+    Detail::said(progress(cx, r), said)
 }
 
 /// The targets of a run of more than one that says what each of them does.
