@@ -10,7 +10,7 @@
 # move `repo-contract` to the check rung.
 
 [general]
-min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit
+min-version = "0.4.2"        # the release this config was written for, and the oldest that 0.4.3 reads
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.
