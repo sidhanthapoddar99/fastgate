@@ -23,6 +23,8 @@ use crate::outputs::Outputs;
 use fastgate_workspace::boundary::Scope;
 use fastgate_workspace::select::Pattern;
 use glob::Globs;
+use observed::Entry;
+pub use observed::{Entries, Observation};
 use output::Output;
 use packages::Packages;
 use sha2::{Digest, Sha256};
@@ -31,7 +33,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use walk::Walk;
-pub use observed::Observation;
 pub use walk::runs as is_program;
 
 /// Files that tools and editors leave, and that no test reads.
@@ -174,72 +175,7 @@ impl Ignored {
 
 type Digests = BTreeMap<String, [u8; 32]>;
 
-/// What Git ignored in a checkout at one moment, so that several questions about that moment ask
-/// Git once.
-pub struct Entries {
-    ignored: Vec<Entry>,
-    /// Folders without any file that Git does not ignore. No list of files shows that one is there.
-    empty: Vec<String>,
-}
-
-#[derive(Clone)]
-struct Entry {
-    /// Relative to the checkout's top.
-    path: String,
-    folder: bool,
-}
-
-impl Entries {
-    /// Builds an ignored inventory from `(path, is_folder)` pairs without touching the filesystem.
-    pub fn from_paths(entries: impl IntoIterator<Item = (String, bool)>) -> Self {
-        Self {
-            ignored: entries
-                .into_iter()
-                .map(|(path, folder)| Entry { path, folder })
-                .collect(),
-            empty: Vec::new(),
-        }
-    }
-
-    /// Every Git-ignored path relative to the checkout's top, with whether it is a folder.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.ignored
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry.folder))
-    }
-}
-
 impl Files {
-    /// Asks Git what it ignores now.
-    pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
-        let _timer = fastgate_base::trace::span("cache_ignored_list");
-        fastgate_base::trace::record_ignored_inventory();
-        #[cfg(test)]
-        super::tests::read_on_disk(super::tests::OnDisk::Inventory, &self.root);
-        let (mut entries, mut empty) = (Vec::new(), Vec::new());
-        for tree in &self.trees {
-            let ignored = tree.ignored(until)?;
-            let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
-            empty.extend(folders.filter(|path| {
-                let path = path.trim_end_matches('/');
-                !self.nested.contains(path) && !self.holds_folder(Path::new(path))
-            }));
-            for path in ignored {
-                let path = tree.prefix.clone() + &path;
-                let (path, folder) = match path.strip_suffix('/') {
-                    Some(folder) => (folder.to_owned(), true),
-                    // A worktree often links its packages to those of another one.
-                    None => (path.clone(), self.root.join(&path).is_dir()),
-                };
-                entries.push(Entry { path, folder });
-            }
-        }
-        Ok(Entries {
-            ignored: entries,
-            empty,
-        })
-    }
-
     /// The ignored state of this look's checkout, as `wanted` asks for it.
     pub fn ignored(
         &self,
@@ -372,14 +308,6 @@ impl Ignored {
     }
 }
 
-impl Entries {
-    /// Whether Git ignores the folder at `path`, or one above it.
-    pub fn hide(&self, path: &Path) -> bool {
-        let mut folders = self.ignored.iter().filter(|entry| entry.folder);
-        folders.any(|entry| path.starts_with(&entry.path))
-    }
-}
-
 fn digest(digests: &Digests) -> [u8; 32] {
     let mut hash = Sha256::new();
     for (path, digest) in digests {
@@ -413,8 +341,7 @@ fn collect(
     }
     for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
         // Git names a folder here too that holds only ignored ones, which were walked above.
-        let mut ignored = entries.ignored.iter();
-        if !walk.output(path) && !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
+        if !walk.output(path) && !entries.holds(path) {
             walk.empty_folder(path)?;
         }
     }

@@ -72,7 +72,9 @@ impl Walk<'_> {
             + usize::from(programs == Some(CargoFolder::Platform))
             + usize::from(programs.is_some() && children.is_some());
         let seen = self.look.observed.as_ref();
-        if let Some(Folder::Listed(entries)) = seen.and_then(|seen| seen.folder(&full, self.look.until)) {
+        if let Some(Folder::Listed(entries)) =
+            seen.and_then(|seen| seen.folder(&full, self.look.until))
+        {
             for entry in entries.iter() {
                 let found = (entry.name.clone(), entry.kind);
                 let child = self.entry(path, found, || entry.meta(&full), programs.is_some())?;

@@ -148,15 +148,24 @@ fn the_views_of_one_moment_share_one_ignored_inventory() {
         asks.into_iter().map(|ask| ask.join().unwrap()).collect()
     });
     for other in &inventories[1..] {
-        assert!(Arc::ptr_eq(&inventories[0], other), "one inventory a moment");
+        assert!(
+            Arc::ptr_eq(&inventories[0], other),
+            "one inventory a moment"
+        );
     }
     let names = |entries: &crate::files::ignored::Entries| {
-        entries.iter().map(|(path, _)| path.to_owned()).collect::<Vec<_>>()
+        entries
+            .iter()
+            .map(|(path, _)| path.to_owned())
+            .collect::<Vec<_>>()
     };
     assert_eq!(names(&inventories[0]), ["front/old.log"]);
     fs::write(root.join("front/new.log"), "new").unwrap();
     let next = at.next(deadline()).unwrap();
     let later = next.ignored_entries(deadline()).unwrap();
-    assert!(!Arc::ptr_eq(&inventories[0], &later), "a new moment asks again");
+    assert!(
+        !Arc::ptr_eq(&inventories[0], &later),
+        "a new moment asks again"
+    );
     assert_eq!(names(&later), ["front/new.log", "front/old.log"]);
 }

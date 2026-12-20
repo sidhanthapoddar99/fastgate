@@ -1,7 +1,7 @@
 //! What installed packages put in a key, and how the files that say it are read.
 
 use super::Digests;
-use super::observed::{Entry, EntryKind, Folder, Record};
+use super::observed::{EntryKind, Folder, Found, Record};
 use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::{Stamp, refused, sealed, unreadable};
@@ -72,7 +72,7 @@ pub(super) fn names(look: &Look, path: &str) -> Result<Vec<Name>, Stop> {
 }
 
 impl Name {
-    fn of(entry: &Entry) -> Self {
+    fn of(entry: &Found) -> Self {
         Self {
             name: entry.name.clone(),
             link: entry.kind == EntryKind::Link,

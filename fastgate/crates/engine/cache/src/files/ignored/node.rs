@@ -2,12 +2,13 @@
 //! person edits inside its installed folder keeps the key: reading every installed file on every
 //! run would cost more than it finds.
 
+use super::observed;
 use super::packages::{Packages, names};
 use super::walk::Walk;
 use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::{refused, refused_outside};
-use fastgate_base::fs::file::{is_absent, without_mark};
+use fastgate_base::fs::file::without_mark;
 use std::collections::BTreeSet;
 
 /// Files that npm, pnpm and Yarn leave in `node_modules`. pnpm's `.modules.yaml` is not one of
@@ -129,9 +130,14 @@ fn packages(look: &Look, path: &str) -> Result<Vec<(String, bool)>, Stop> {
 /// A link to a package of the checkout leads to files that count, and one into a package store to
 /// files that nobody edits. Any other one leads to code that changes unseen.
 fn stays(look: &Look, path: &str) -> Result<(), Stop> {
-    let real = match fastgate_base::path::canonical(look.root.join(path)) {
-        Ok(real) => real,
-        Err(why) if is_absent(&why) => return Ok(()),
+    let full = look.root.join(path);
+    let real = match &look.observed {
+        Some(seen) => seen.real(&full),
+        None => observed::real(&full),
+    };
+    let real = match real {
+        Ok(Some(real)) => real,
+        Ok(None) => return Ok(()),
         Err(_) => return Err(refused(path, "is a link that cannot be followed")),
     };
     let store = real.iter().any(|name| name == "node_modules");

@@ -9,19 +9,21 @@
 //! and deadline stays the caller's own.
 
 mod cells;
+mod entries;
 
-use super::Entries;
-use super::walk::runs;
 use super::packages::read_dir;
+use super::walk::runs;
 use crate::Unkeyable;
 use crate::files::Files;
 use crate::files::stamp::Stamp;
 use cells::Cells;
+pub use entries::Entries;
+pub(super) use entries::Entry;
 use fastgate_base::fs::file::is_absent;
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
+use std::{fs, io};
 
 /// No folder with more entries than this is kept: the walk refuses one as large anyway, and a
 /// Cargo profile scan that streams one keeps no entry of it.
@@ -35,6 +37,8 @@ pub struct Observation {
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
     folders: Cells<Folder>,
     records: Cells<Record>,
+    /// Where each link leads, or nothing there.
+    reals: Cells<Option<PathBuf>>,
 }
 
 /// A package record as one read found it: its bytes and the stamp of the file it leads to, or
@@ -45,13 +49,13 @@ pub(super) type Record = Option<(Arc<[u8]>, Stamp)>;
 #[derive(Clone)]
 pub(super) enum Folder {
     Absent,
-    Listed(Arc<[Entry]>),
+    Listed(Arc<[Found]>),
     /// Too many entries to keep. Each caller streams it on its own.
     TooLarge,
 }
 
 /// One entry of a folder, with its metadata read the first time a walk asks for it.
-pub(super) struct Entry {
+pub(super) struct Found {
     pub(super) name: String,
     pub(super) kind: EntryKind,
     meta: OnceLock<Option<Meta>>,
@@ -96,7 +100,7 @@ impl Meta {
     }
 }
 
-impl Entry {
+impl Found {
     /// The entry's metadata, read once for the observation. `None` when it cannot be read.
     pub(super) fn meta(&self, folder: &Path) -> Option<Meta> {
         *self.meta.get_or_init(|| {
@@ -141,6 +145,25 @@ impl Observation {
     }
 }
 
+impl Observation {
+    /// Where the path `full` leads with every link followed, once for the observation, or `None`
+    /// when nothing is there.
+    pub(super) fn real(&self, full: &Path) -> io::Result<Option<PathBuf>> {
+        let cost =
+            |real: &Option<PathBuf>| real.as_ref().map_or(64, |real| real.as_os_str().len() + 64);
+        self.reals.get(full, || real(full), cost)
+    }
+}
+
+/// Where the path `full` leads now with every link followed, or `None` when nothing is there.
+pub(super) fn real(full: &Path) -> io::Result<Option<PathBuf>> {
+    match fastgate_base::path::canonical(full) {
+        Ok(real) => Ok(Some(real)),
+        Err(why) if is_absent(&why) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// The entries of the folder at `full` in the order the system gives them. A name that is not
 /// UTF-8, or an entry that cannot be read, leaves the caller to refuse the folder itself.
 fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
@@ -158,7 +181,7 @@ fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
             return Ok(Folder::TooLarge);
         }
         let entry = entry.map_err(drop)?;
-        entries.push(Entry {
+        entries.push(Found {
             name: entry.file_name().into_string().map_err(drop)?,
             kind: EntryKind::of(entry.file_type().map_err(drop)?),
             meta: OnceLock::new(),

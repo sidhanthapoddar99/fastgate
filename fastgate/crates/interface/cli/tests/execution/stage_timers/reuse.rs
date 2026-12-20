@@ -199,6 +199,75 @@ fn a_distinct_declared_read_gets_its_own_snapshot_and_recheck() {
     );
 }
 
+/// Two hits read one ignored folder, and a third reads it and another: two sets of filters, each
+/// walked at every look, over the same folder.
+fn asymmetric_hits() -> Value {
+    let s = Sample::new();
+    let mut project = String::from(
+        r#"
+[step.setup]
+command = ["true"]
+[target.plain]
+reads = ["a/input"]
+runner = "command"
+command = ["true"]
+needs = ["setup"]
+[target.triplet]
+runner = "parts"
+parts = ["left", "middle", "right"]
+needs = ["setup"]
+[target.fresh]
+runner = "command"
+command = ["true"]
+cache-inputs = "never"
+"#,
+    );
+    s.write(".gitignore", "/a/\n/b/\n");
+    s.write("a/input", "a");
+    s.write("a/more/deeper", "a");
+    s.write("b/input", "b");
+    for part in ["left", "middle", "right"] {
+        let reads = match part {
+            "right" => "['a/input', 'a/more/deeper', 'b/input']",
+            _ => "['a/input', 'a/more/deeper']",
+        };
+        project.push_str(&format!(
+            "\n[target.{part}]\nreads={reads}\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+        ));
+    }
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
+    commit(s.dir.path(), "parts whose reads share one ignored folder");
+    let fixture = Fixture { sample: s };
+    let run =
+        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    run();
+    let doc = run();
+    assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
+    assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    doc
+}
+
+#[test]
+fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
+    let doc = asymmetric_hits();
+    let counts = &doc["counts"];
+    let stages = doc["stages"].as_array().unwrap();
+    let count = |name: &str| {
+        let rows = stages.iter();
+        let rows = rows.filter(|row| row["name"] == name && row["process"] == "coordinator");
+        rows.count()
+    };
+    // One decision before the fresh command and one recheck at the end, each with an initial and
+    // an independent confirmation look. Git lists what it ignores once a look.
+    assert_eq!(count("cache_checkout_list"), 4, "{counts}");
+    assert_eq!(count("cache_decide_all"), 2, "{counts}");
+    assert_eq!(counts["ignored_inventories"], 4, "{counts}");
+    // Three sets of filters, each walked at every look.
+    assert_eq!(counts["ignored_walks"], 12, "{counts}");
+    // The walks of one look share each folder they list: five a look, not fifteen.
+    assert_eq!(counts["ignored_folder_reads"], 20, "{counts}");
+}
+
 #[test]
 fn cold_parts_have_no_recipient_for_either_worker_handoff() {
     let fixture = Fixture::new();
