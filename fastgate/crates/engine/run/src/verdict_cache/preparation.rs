@@ -266,48 +266,43 @@ impl Run<'_> {
         seal: &Seal,
         dir: &Claimed,
     ) -> (Vec<std::path::PathBuf>, usize, Option<String>) {
+        let none = |why: String| (Vec::new(), 0, Some(why));
+        if seal.folders == Some(current.digest()) {
+            return none(
+                "every file and folder of its proof matches the coordinator's, so what changed is \
+                 in its key beside them, such as installed packages, tools or its environment"
+                    .into(),
+            );
+        }
         let bytes = match (&seal.details, &seal.unindexed) {
             (Some(file), _) => file.read_checked(dir, Preparation::MAX_DETAILS),
-            (None, Some(why)) => return (Vec::new(), 0, Some(self.unindexed(why))),
+            (None, Some(why)) => return none(self.unindexed(why, current)),
             (None, None) => Err("the coordinator sent none"),
         };
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(why) => {
-                let why = format!("the coordinator's index of the proof cannot be used: {why}");
-                return (Vec::new(), 0, Some(why));
+                return none(format!(
+                    "the coordinator's index of the proof cannot be used: {why}"
+                ));
             }
         };
         let (paths, removed) = current.worker_changes(&bytes);
-        let unnamed = (paths.is_empty() && removed == 0).then(|| {
-            "every row matches the coordinator's index, though the two proofs differ".to_owned()
-        });
-        (paths, removed, unnamed)
+        if paths.is_empty() && removed == 0 {
+            return none(
+                "every row matches the coordinator's index, though the two proofs differ".into(),
+            );
+        }
+        (paths, removed, None)
     }
 
-    fn unindexed(&self, why: &Unindexed) -> String {
+    fn unindexed(&self, why: &Unindexed, current: &Preparation) -> String {
         const ROWS: usize = Preparation::MAX_DETAILS / Preparation::ROW;
         match why {
-            Unindexed::Large { rows, largest } => {
-                let mut said = format!(
-                    "its proof has {rows} rows, more than the {ROWS} one index holds, so no index was written"
-                );
-                let folders: Vec<_> = largest
-                    .iter()
-                    .map(|(folder, n)| {
-                        let shown = self
-                            .redactor()
-                            .visible_ignored(std::path::Path::new(folder));
-                        let shown =
-                            shown.map_or_else(|| "a protected folder".into(), |f| format!("`{f}`"));
-                        format!("{shown} ({n})")
-                    })
-                    .collect();
-                if !folders.is_empty() {
-                    said.push_str(&format!("; most rows are in {}", folders.join(", ")));
-                }
-                said
-            }
+            Unindexed::Large { rows } => format!(
+                "its proof has {rows} rows, more than the {ROWS} one index holds, so no index was written{}",
+                self.largest(current)
+            ),
             Unindexed::Spent { rows, left } => format!(
                 "its proof has {rows} rows, and earlier proofs of this run left {left} of the {BUDGET} bytes all indexes share"
             ),
@@ -315,6 +310,41 @@ impl Run<'_> {
                 "the coordinator could not write its index: {}",
                 self.redactor().apply(error)
             ),
+        }
+    }
+
+    /// The folders that hold the largest shares of the consumer's own rows, which are what the
+    /// coordinator could not index, give or take what changed. "Most" only for over half.
+    fn largest(&self, current: &Preparation) -> String {
+        let total = current.rows().max(1);
+        let shown: Vec<_> = current
+            .largest_folders(3)
+            .into_iter()
+            .map(|(folder, n)| {
+                let name = self.redactor().visible_ignored(&folder);
+                let name = name.map_or_else(|| "a protected folder".into(), |f| format!("`{f}`"));
+                (name, n * 100 / total, n * 2 > total)
+            })
+            .collect();
+        let Some((first, share, most)) = shown.first() else {
+            return String::new();
+        };
+        let rest = shown[1..]
+            .iter()
+            .map(|(name, share, _)| format!("{name} ({share}%)"));
+        let rest: Vec<_> = rest.collect();
+        match (most, rest.is_empty()) {
+            (true, true) => format!("; most rows are in {first} ({share}%)"),
+            (true, false) => format!(
+                "; most rows are in {first} ({share}%), then {}",
+                rest.join(", ")
+            ),
+            (false, _) => {
+                let all: Vec<_> = std::iter::once(format!("{first} ({share}%)"))
+                    .chain(rest)
+                    .collect();
+                format!("; the largest folders are {}", all.join(", "))
+            }
         }
     }
 

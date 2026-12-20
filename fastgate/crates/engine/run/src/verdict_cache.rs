@@ -882,32 +882,45 @@ impl<'a> Run<'a> {
     }
 
     /// Up to three of the target's files that changed after the run began.
-    /// Up to three files the key holds that were written after the run started, or why none
-    /// can be named.
+    /// Up to three paths of the key written after the run started, the ignored ones included,
+    /// or why none is named.
     fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
         let Some(boundary) = self.run_started else {
             let why = "the worker was not told when the run started";
             return (Vec::new(), Some(why.into()));
         };
-        let changed = before.inputs().changed_since(boundary, 3);
-        let found = changed.len();
-        let files: Vec<_> = changed
-            .into_iter()
-            .filter_map(|path| {
-                self.visible_ignored(path.strip_prefix(&self.loaded.root).unwrap_or(&path))
-            })
-            .collect();
-        let unnamed = match (files.is_empty(), found) {
-            (false, _) => None,
-            (true, 0) => Some(
-                "no file its key holds was written after the run started, so a file was removed, \
-                 or what changed is the installed packages, ignored files or tools its key holds"
-                    .into(),
-            ),
-            (true, _) => Some("the changed files' names are protected".into()),
-        };
-        (files, unnamed)
+        let inputs = before.inputs();
+        let mut candidates = inputs.changed_since(boundary, usize::MAX);
+        candidates.extend(
+            inputs
+                .whole()
+                .and_then(|whole| whole.ignored_since(boundary)),
+        );
+        let root = &self.loaded.root;
+        shown_changes(candidates, |path| {
+            self.visible_ignored(path.strip_prefix(root).unwrap_or(path))
+        })
     }
+}
+
+/// Up to three of the changed `candidates` that `shown` may show, picked after the protected ones
+/// are left out, or why none is named.
+fn shown_changes(
+    candidates: Vec<PathBuf>,
+    shown: impl Fn(&Path) -> Option<String>,
+) -> (Vec<String>, Option<String>) {
+    let found = candidates.len();
+    let files: Vec<_> = candidates
+        .iter()
+        .filter_map(|path| shown(path))
+        .take(3)
+        .collect();
+    let unnamed = match (files.is_empty(), found) {
+        (false, _) => None,
+        (true, 0) => Some("no path of its key written after the run started was identified"),
+        (true, _) => Some("the names of the changed paths are protected"),
+    };
+    (files, unnamed.map(str::to_owned))
 }
 
 /// Why a target the run never looked up reuses nothing.

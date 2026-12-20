@@ -8,6 +8,7 @@
 //! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
 //! must not stop a consumer.
 
+mod installed;
 mod unindexed;
 
 pub use unindexed::Unindexed;
@@ -58,6 +59,11 @@ impl Preparation {
         hash.finalize().into()
     }
 
+    /// How many files and folders the proof holds.
+    pub fn rows(&self) -> usize {
+        self.files.len() + self.directories.len()
+    }
+
     // Only used to explain an already rejected handoff. Never put
     // names on disk or use these short fingerprints to accept a job.
     pub const MAX_DETAILS: usize = 8 << 20;
@@ -79,15 +85,10 @@ impl Preparation {
     /// The index a worker names changed paths from, or why there is none. `remaining` is what
     /// is left of the run's budget for all indexes.
     pub fn worker_details(&self, remaining: &mut usize) -> Result<Vec<u8>, Unindexed> {
-        let rows = self.files.len() + self.directories.len();
+        let rows = self.rows();
         let size = rows.saturating_mul(Self::ROW);
         if size > Self::MAX_DETAILS {
-            let largest = self.largest_folders(3);
-            let largest = largest
-                .into_iter()
-                .map(|(path, rows)| (path.to_string_lossy().into_owned(), rows));
-            let largest = largest.collect();
-            return Err(Unindexed::Large { rows, largest });
+            return Err(Unindexed::Large { rows });
         }
         *remaining = remaining.checked_sub(size).ok_or(Unindexed::Spent {
             rows,
@@ -220,6 +221,8 @@ fn children<'a>(paths: BTreeSet<&'a Path>, parents: BTreeSet<&'a Path>) -> Vec<P
 pub(crate) struct Directories {
     collapsed: OnceLock<Result<BTreeSet<PathBuf>, Unkeyable>>,
     seen: Mutex<Rows>,
+    /// Installed package folders, each listed once for every consumer of the moment.
+    packages: Mutex<Rows>,
 }
 
 impl Directories {
@@ -250,8 +253,10 @@ impl Directories {
         for name in ignored.installed.keys() {
             remaining(until)?;
             if !name.starts_with("../") {
-                let stamp = Stamp::revision(&files.root.join(name)).ok_or_else(unavailable)?;
-                rows.insert(Path::new(name).into(), stamp);
+                let revision = self
+                    .installed(&files.root.join(name))
+                    .ok_or_else(unavailable)?;
+                rows.insert(Path::new(name).into(), revision);
             }
         }
         for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {

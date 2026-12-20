@@ -57,12 +57,16 @@ fn a_proof_too_large_to_index_names_the_folders_that_hold_its_rows() {
     names.extend((0..50).map(|n| format!("src/f{n}.rs")));
     let proof = Preparation::of_files(names.iter().map(String::as_str));
     let mut budget = usize::MAX;
-    let Err(Unindexed::Large { rows, largest }) = proof.worker_details(&mut budget) else {
+    let Err(Unindexed::Large { rows }) = proof.worker_details(&mut budget) else {
         panic!("indexed a proof over the size one index holds");
     };
     assert_eq!(rows, 220_050);
     assert_eq!(budget, usize::MAX, "a refused index spends no budget");
-    let largest: Vec<_> = largest.iter().map(|(f, n)| (f.as_str(), *n)).collect();
+    let largest = proof.largest_folders(3);
+    let largest: Vec<_> = largest
+        .iter()
+        .map(|(f, n)| (f.to_str().unwrap(), *n))
+        .collect();
     assert_eq!(
         largest,
         [
@@ -70,6 +74,22 @@ fn a_proof_too_large_to_index_names_the_folders_that_hold_its_rows() {
             ("web/node_modules", 40_000)
         ]
     );
+}
+
+#[test]
+fn the_largest_folders_are_the_deepest_that_hold_an_eighth_of_the_rows() {
+    let mut names: Vec<String> = (0..60).map(|n| format!("a/b/c/d/e/f{n}")).collect();
+    names.extend((0..30).map(|n| format!("a/x{n}")));
+    names.extend((0..10).map(|n| format!("z{n}/f")));
+    let proof = Preparation::of_files(names.iter().map(String::as_str));
+    let largest = proof.largest_folders(3);
+    let largest: Vec<_> = largest
+        .iter()
+        .map(|(f, n)| (f.to_str().unwrap(), *n))
+        .collect();
+    // The count goes four names deep, so `a/b/c/d` is named and `a`, which holds it, is not. No
+    // `z<n>` holds an eighth of the rows.
+    assert_eq!(largest, [("a/b/c/d", 60)]);
 }
 
 #[test]

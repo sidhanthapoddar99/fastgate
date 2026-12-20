@@ -397,13 +397,40 @@ fn merge_stale_shared(
             break;
         }
     }
-    let unnamed = entries.iter().find_map(|(_, stale)| stale.unnamed.clone());
-    let unnamed = unnamed.filter(|_| files.is_empty());
+    let unnamed = files
+        .is_empty()
+        .then(|| unnamed_by_target(entries))
+        .flatten();
     Some(StaleSharedBuild {
         change,
         files,
         unnamed,
     })
+}
+
+/// Why the targets name no file: the one reason when they all give it, else each target's own,
+/// for the first three.
+fn unnamed_by_target(
+    entries: &[(String, fastgate_run::verdict_cache::StaleSharedBuild)],
+) -> Option<String> {
+    let reasons: Vec<_> = entries
+        .iter()
+        .filter_map(|(name, stale)| Some((name, stale.unnamed.as_deref()?)))
+        .collect();
+    let (_, first) = reasons.first()?;
+    if reasons.iter().all(|(_, why)| why == first) {
+        return Some((*first).to_owned());
+    }
+    let each: Vec<_> = reasons
+        .iter()
+        .take(3)
+        .map(|(name, why)| format!("for {name}, {why}"))
+        .collect();
+    let more = match reasons.len().saturating_sub(3) {
+        0 => String::new(),
+        n => format!("; {n} more"),
+    };
+    Some(format!("{}{more}", each.join("; ")))
 }
 
 pub(super) fn stale_shared_warning(
@@ -957,27 +984,55 @@ fn load_before_handoff(
 mod tests {
     use fastgate_run::verdict_cache::{SharedChange, StaleSharedBuild};
 
-    fn warning(files: &[&str], unnamed: Option<&str>) -> String {
-        let stale = StaleSharedBuild {
+    fn stale(files: &[&str], unnamed: Option<&str>) -> StaleSharedBuild {
+        StaleSharedBuild {
             change: SharedChange::Files,
             files: files.iter().map(|f| (*f).to_owned()).collect(),
             unnamed: unnamed.map(str::to_owned),
-        };
-        super::stale_shared_warning(&[("api".to_owned(), stale)]).cause
+        }
+    }
+
+    fn warning(targets: &[(&str, StaleSharedBuild)]) -> String {
+        let targets: Vec<_> = targets
+            .iter()
+            .map(|(n, s)| ((*n).to_owned(), s.clone()))
+            .collect();
+        super::stale_shared_warning(&targets).cause
     }
 
     #[test]
-    fn fg6034_names_the_changed_files_or_says_why_it_cannot() {
-        let named = warning(&["a.rs"], None);
-        assert!(named.contains("for api (a.rs);"), "{named}");
-        let why = "no file its key holds was written after the run started";
-        let unnamed = warning(&[], Some(why));
+    fn fg6034_names_a_changed_file_any_target_names() {
+        let said = warning(&[
+            ("api", stale(&[], Some("protected"))),
+            ("web", stale(&["a.rs"], None)),
+        ]);
+        assert!(said.contains("for api, web (a.rs);"), "{said}");
+    }
+
+    #[test]
+    fn fg6034_gives_the_shared_reason_once() {
+        let why = "no path of its key written after the run started was identified";
+        let said = warning(&[
+            ("api", stale(&[], Some(why))),
+            ("web", stale(&[], Some(why))),
+        ]);
         assert!(
-            unnamed.contains(&format!("for api (no file named: {why});")),
-            "{unnamed}"
+            said.contains(&format!("for api, web (no file named: {why});")),
+            "{said}"
         );
-        let silent = warning(&[], None);
-        assert!(silent.contains("(no file named: "), "{silent}");
+    }
+
+    #[test]
+    fn fg6034_keeps_each_targets_own_reason_when_they_differ() {
+        let (a, b) = (
+            "the names of the changed paths are protected",
+            "no path was identified",
+        );
+        let said = warning(&[("api", stale(&[], Some(a))), ("web", stale(&[], Some(b)))]);
+        assert!(
+            said.contains(&format!("(no file named: for api, {a}; for web, {b});")),
+            "{said}"
+        );
     }
 
     #[test]
