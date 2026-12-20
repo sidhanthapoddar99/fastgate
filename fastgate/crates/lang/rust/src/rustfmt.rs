@@ -175,7 +175,12 @@ fn edition_source(
     }
     configs::manifest(root, source)?
         .map(RustfmtEdition::Manifest)
-        .ok_or_else(|| "a Rust source has no Cargo manifest; configure its edition".into())
+        .ok_or_else(|| {
+            format!(
+                "{} has no Cargo manifest; configure its edition",
+                inputs::configs::shown(root, source)
+            )
+        })
 }
 
 impl RustfmtEdition {
@@ -190,7 +195,7 @@ impl RustfmtEdition {
             Self::Config => Ok(None),
             Self::Explicit(edition) => Ok(Some(edition)),
             Self::Manifest(manifest) => {
-                let package = package(unit, ctx, &manifest, workspaces)?;
+                let package = package(unit, ctx, source, &manifest, workspaces)?;
                 Ok(Some(
                     package
                         .targets
@@ -206,6 +211,7 @@ impl RustfmtEdition {
 fn package<'a>(
     unit: &Unit,
     ctx: &Ctx<'_>,
+    source: &Path,
     manifest: &Path,
     workspaces: &'a mut Vec<Workspace>,
 ) -> invoke::Result<&'a Package> {
@@ -227,5 +233,15 @@ fn package<'a>(
         .packages
         .iter()
         .find(|package| package.manifest_path == manifest)
-        .ok_or_else(|| invoke::unreadable(unit, "Cargo did not report the source's package"))
+        .ok_or_else(|| {
+            invoke::unreadable(
+                unit,
+                &format!(
+                    "Cargo reported no package at {} for {}; set the file's edition in a \
+                     rustfmt config or with `--edition=`",
+                    inputs::configs::shown(ctx.root, manifest),
+                    inputs::configs::shown(ctx.root, source),
+                ),
+            )
+        })
 }

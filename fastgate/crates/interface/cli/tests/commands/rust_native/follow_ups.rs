@@ -123,3 +123,36 @@ fn every_command_module_is_declared_where_cargo_fmt_finds_it() {
         );
     }
 }
+
+/// The cause FG9004 gives for `doc`'s first diagnostic.
+fn cause(doc: &serde_json::Value) -> String {
+    let said = &doc["diagnostics"][0];
+    assert_eq!(said["code"], "FG9004", "{doc:#}");
+    said["cause"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_workspace_cargo_cannot_read_names_its_manifest_and_cargos_last_error() {
+    let sample = project();
+    sample.write("src/lib.rs", &format!("{LIB}// unreadable-workspace\n"));
+    for args in [["lint", "clippy"], ["lint", "format"]] {
+        let doc = report(&sample, &args, 3);
+        let cause = cause(&doc);
+        assert!(cause.contains("Cargo.toml"), "{cause}");
+        assert!(
+            cause.ends_with("error: failed to load manifest for workspace member `vendor/odd`"),
+            "{cause}"
+        );
+    }
+}
+
+#[test]
+fn a_source_whose_manifest_cargo_does_not_report_is_named_with_it() {
+    let sample = project();
+    sample.write("src/shared/Cargo.toml", "[workspace]\n");
+    sample.write("src/shared/extra.rs", "pub fn extra() {}\n");
+    let doc = report(&sample, &["lint", "format"], 3);
+    let cause = cause(&doc);
+    assert!(cause.contains("src/shared/extra.rs"), "{cause}");
+    assert!(cause.contains("src/shared/Cargo.toml"), "{cause}");
+}

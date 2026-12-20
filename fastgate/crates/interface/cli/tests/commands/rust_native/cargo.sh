@@ -66,6 +66,11 @@ compile_model() {
 
 case "$1" in
   metadata)
+    if grep -q 'unreadable-workspace' src/lib.rs; then
+      printf '%s\n' 'warning: an earlier note' \
+        'error: failed to load manifest for workspace member `vendor/odd`' '' >&2
+      exit 101
+    fi
     package=$(package_name)
     printf '{"workspace_root":"%s","workspace_members":["%s"' "$PWD" "$package"
     if [ "$package" = app ]; then

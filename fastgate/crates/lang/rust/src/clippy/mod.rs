@@ -93,9 +93,10 @@ pub fn run(
             .iter()
             .any(|finding| finding.level == Level::Error)
     {
-        return Err(invoke::unreadable(
+        return Err(invoke::unreadable_said(
             unit,
             "did not prove a build for every selected Cargo package",
+            &out.stderr,
         ));
     }
     deny_warnings(&mut report.findings);
