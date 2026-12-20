@@ -52,6 +52,7 @@ impl Output {
         opens: Option<&Opens>,
         guard_programs: bool,
     ) -> Result<(Read, Cover), Stop> {
+        let _timer = fastgate_base::trace::span("cache_ignored_stamps");
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();

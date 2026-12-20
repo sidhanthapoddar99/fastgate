@@ -173,6 +173,7 @@ impl<'a> Run<'a> {
         asked: &[(String, BTreeMap<String, String>)],
         between_looks: impl FnOnce(),
     ) -> Decided {
+        let _timer = fastgate_base::trace::span("cache_decide_all");
         let mut decided = Decided::default();
         if !self.config_matches() {
             for (target, _) in asked {
