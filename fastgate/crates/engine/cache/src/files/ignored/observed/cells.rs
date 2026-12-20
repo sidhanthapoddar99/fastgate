@@ -3,12 +3,28 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What a kept value costs beside its own bytes: its key's map slot, its cell and its lock.
 const SLOT: usize = 128;
 
-type Cell<V> = Arc<Mutex<Option<V>>>;
+type Cell<V> = Arc<Mutex<Slot<V>>>;
+
+/// One key's value, once made and kept. A cell whose filler kept nothing is gone from the map, and
+/// a caller that waited on it makes its own value without keeping it.
+struct Slot<V> {
+    value: Option<V>,
+    gone: bool,
+}
+
+impl<V> Default for Slot<V> {
+    fn default() -> Self {
+        Self {
+            value: None,
+            gone: false,
+        }
+    }
+}
 
 /// How many bytes every map of one observation keeps in all.
 pub(super) struct Budget {
@@ -83,34 +99,32 @@ impl<V: Clone> Cells<V> {
             }
         };
         let mut slot = cell.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(value) = &*slot {
+        if let Some(value) = &slot.value {
             return Ok(value.clone());
+        }
+        if slot.gone {
+            drop(slot);
+            return fill();
         }
         let made = fill();
         let kept = made.as_ref().is_ok_and(|value| {
             let cost = cost(value).saturating_add(key.as_os_str().len() + SLOT);
-            budget.charge(cost) && slot.replace(value.clone()).is_none()
+            budget.charge(cost) && slot.value.replace(value.clone()).is_none()
         });
-        drop(slot);
         if !kept {
+            // Marked while its lock is held, so no caller waiting on it fills it after this.
+            slot.gone = true;
             self.forget(key, &cell);
         }
         made
     }
 
-    /// Takes the empty cell at `key` out of the map. One that another caller is filling stays, and
-    /// that caller takes it out if it keeps nothing either.
+    /// Takes the cell at `key` out of the map, unless another cell took its place. The caller
+    /// holds the cell's lock; `get` never holds the map's lock while it waits for a cell's, so the
+    /// two locks are never taken in the other order.
     fn forget(&self, key: &Path, cell: &Cell<V>) {
         let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(known) = cells.get(key).filter(|known| Arc::ptr_eq(known, cell)) else {
-            return;
-        };
-        let empty = match known.try_lock() {
-            Ok(slot) => slot.is_none(),
-            Err(TryLockError::Poisoned(slot)) => slot.into_inner().is_none(),
-            Err(TryLockError::WouldBlock) => false,
-        };
-        if empty {
+        if cells.get(key).is_some_and(|known| Arc::ptr_eq(known, cell)) {
             cells.remove(key);
         }
     }

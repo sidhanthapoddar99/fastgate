@@ -70,3 +70,38 @@ fn an_empty_value_still_pays_for_its_key() {
     assert_eq!(fill(&cells, &budget, KEY, 0), Ok(7));
     assert_eq!(budget.kept(), taken(0));
 }
+
+/// A caller that waited on a cell whose filler kept nothing finds it out of the map, so it makes
+/// its value for itself and spends none of the budget on a cell nobody can reach.
+#[test]
+fn a_waiter_on_a_cell_that_kept_nothing_spends_no_budget() {
+    let budget = Budget::new(1 << 20);
+    let cells = Cells::<u32>::default();
+    let waiters = || {
+        let map = cells.cells.lock().unwrap();
+        map.get(Path::new(KEY)).map_or(0, Arc::strong_count)
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            cells.get(
+                &budget,
+                Path::new(KEY),
+                || {
+                    // The map, this caller and the waiter each hold the cell before this fill fails.
+                    while waiters() < 3 {
+                        std::thread::yield_now();
+                    }
+                    Err::<u32, _>("unreadable")
+                },
+                |_| 1,
+            )
+        });
+        while waiters() < 2 {
+            std::thread::yield_now();
+        }
+        let second = fill(&cells, &budget, KEY, 1);
+        assert_eq!(first.join().unwrap(), Err("unreadable"));
+        assert_eq!(second, Ok(7));
+    });
+    assert_eq!((cells.len(), budget.kept()), (0, 0));
+}

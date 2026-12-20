@@ -25,7 +25,7 @@ fn the_folders_records_and_links_of_one_observation_share_one_budget() {
     assert_eq!(seen.budget.kept(), room);
     assert_eq!(
         seen.real(&full("listed")).unwrap(),
-        Some(fs::canonicalize(full("listed")).unwrap())
+        Some(fastgate_base::path::canonical(full("listed")).unwrap())
     );
     assert_eq!(
         seen.budget.kept(),
@@ -46,7 +46,10 @@ fn a_link_is_followed_once_for_every_walk_of_the_observation() {
     fs::remove_file(root.join("link")).unwrap();
     // The same moment gives the same answer, without asking the system again.
     assert_eq!(seen.real(&root.join("link")).unwrap(), first);
-    assert_eq!(first, Some(fs::canonicalize(root.join("real")).unwrap()));
+    assert_eq!(
+        first,
+        Some(fastgate_base::path::canonical(root.join("real")).unwrap())
+    );
 }
 
 #[test]
