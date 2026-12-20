@@ -749,6 +749,11 @@
             "holder_target": { "type": ["string", "null"] }
           }
         },
+        "broker_wait_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long the target waited, while it ran, for a place among the test database broker's own connections to its server, which other fastgate commands held. Absent for a target without a database."
+        },
         "in_run_queue_ms": {
           "type": "integer",
           "minimum": 0,

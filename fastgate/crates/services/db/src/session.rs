@@ -130,7 +130,7 @@ impl Session {
         createdb_cases: Vec<String>,
     ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let grant = if createdb_cases.is_empty() {
-            Grant::per_case(server, lease.threads())?
+            Grant::per_case(server, db.connections_per_case)?
         } else {
             Grant::workers(server)?
         };
@@ -156,7 +156,7 @@ impl Session {
         db: &Database,
         on_error: impl FnOnce(Self),
     ) -> fastgate_diag::Result<Session> {
-        match prepare_templates(&self.server, db, &self.file.template) {
+        match prepare_templates(&self.server, db, &self.file) {
             Ok(built) => self.opened.built_ms = built,
             Err(e) => {
                 on_error(self);
@@ -262,7 +262,9 @@ impl Session {
         if within.is_none() {
             lease.retain_tree()?;
         }
-        crate::capacity::when_free(within.as_ref(), || record(server, &row, grant.reserved))?;
+        let room = (grant.reserved, grant.case);
+        let until = within.as_ref().map(|within| within.until);
+        crate::capacity::when_free(within.as_ref(), || record(server, &row, room, until))?;
         let (mut file, run_file) = match write_run_file(
             server,
             db,
@@ -300,7 +302,7 @@ impl Session {
             "joining the server and preparing the database template",
         );
         let server = server::join(file)?;
-        let built_ms = prepare_templates(&server, db, &file.template)?;
+        let built_ms = prepare_templates(&server, db, file)?;
         let pool = crate::lifecycle::pool::Worker::start(file)?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("launching the fixture command");
@@ -405,10 +407,13 @@ fn rollback_workers(
 fn prepare_templates(
     server: &Server,
     db: &Database,
-    name: &str,
+    file: &RunFile,
 ) -> fastgate_diag::Result<Vec<Option<u64>>> {
+    let name = &file.template;
     let built = (0..server.record.shards.len())
-        .map(|shard| template::ensure(server, shard, db, name).map(|ready| ready.built_ms))
+        .map(|shard| {
+            template::ensure_in(server, shard, db, name, Some(file)).map(|ready| ready.built_ms)
+        })
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     crate::unused::touch(&server.dir, name)?;
     Ok(built)

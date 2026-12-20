@@ -75,6 +75,7 @@ fn database(name: &str, helper: &str, root: &Path, marks: &Path) -> Database {
             ],
             cases: vec!["live::helper".into()],
         }),
+        connections_per_case: 16,
         idle_stop: Duration::from_secs(1800),
     }
 }

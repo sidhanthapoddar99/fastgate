@@ -220,6 +220,23 @@ provides these capabilities.",
     next: Some("fastgate explain FG7021"),
 };
 
+pub const CASE_CONNECTIONS: Code = Code {
+    id: "FG7022",
+    exit: ExitClass::CouldNotRun,
+    title: "a test case needed more database connections than it may hold",
+    explain: "Each case of a target with a `database` signs in to its copy as a role of its own, \
+whose connection limit is the database's `connections-per-case`, 16 unless the project sets it. \
+The limit is the same on every machine: when the server has too few connections for every case \
+that could run at once, fewer cases run at once. A case that opens more connections at once than \
+its limit is refused by PostgreSQL (SQLSTATE 53300, `too many connections for role`), and a \
+server with no free connection says `remaining connection slots are reserved` or `too many \
+clients`. The case then tested nothing, so the target could not run. Set `connections-per-case` \
+on the `[database.<name>]` to the most connections one case opens at once, such as its pool's \
+size, or make the case open fewer. A server too small for one such case fails before any case \
+starts; raise `[db] max-connections` in the global config then.",
+    next: Some("fastgate explain FG7022"),
+};
+
 pub const ALL: &[&Code] = &[
     &NO_DOCKER,
     &DOCKER_FAILED,
@@ -241,4 +258,5 @@ pub const ALL: &[&Code] = &[
     &NOT_THE_COPY,
     &DOCKER_MEMORY,
     &UNSUPPORTED_PLATFORM,
+    &CASE_CONNECTIONS,
 ];

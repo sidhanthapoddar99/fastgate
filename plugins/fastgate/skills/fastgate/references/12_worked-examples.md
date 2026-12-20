@@ -300,6 +300,7 @@ build-template = ["sh", "scripts/migrate.sh"]
 build-env = { DATABASE_URL = "{url}" }       # migrate.sh reads DATABASE_URL, and the build sees no other
 settings = ["max_prepared_transactions=4"]
 env = { APP_DATABASE_URL = "{url}" }         # where the tests look for their copy
+connections-per-case = 24                    # the store's pool opens up to 24 at once in one case
 
 # Hooks run for every Rust case and every command launch, so keep them fast.
 [database.app.after-copy]
@@ -365,6 +366,7 @@ Traps:
 - Set `database` on `store-db`, not at the top of `storage.toml`. A key at a boundary file's top passes to every target in the file, so `rust` would get the database too: every migration change would then run the whole workspace, each case on its own copy.
 - Keep Docker out of `seed-files.sh` and `drop-files.sh`. A hook script that starts `docker`, even in a branch that never runs, makes every target on the database run every time.
 - `--filter`, `--case` or a skip entry on `api` stops it (FG6024), because its worker servers serve the whole suite only. Run it whole.
+- Set `connections-per-case` to the most connections one case opens at once, such as its pool's size, not to the number that made a red run green. Each case of every target on the table reserves that many, so a number far above the need runs fewer cases at once on the same server. A case that opens more is refused by PostgreSQL and the target cannot run (FG7022), on every machine alike.
 - A server with no free connection stops a case (FG7017). Wait and run again. Ask the user to raise `[db] max-connections` in the home's file if it keeps happening (`10_fg-codes.md` FG7017).
 
 Prove it:

@@ -13,8 +13,8 @@ pub(super) fn migrate(
     server: &Server,
     shard: usize,
     db: &Database,
-    build: &str,
-    name: &str,
+    (build, name): (&str, &str),
+    until: Option<Instant>,
 ) -> fastgate_diag::Result<()> {
     create_schemas(server, shard, db, build)?;
     let log = server.dir.join("templates").join(format!("{name}.log"));
@@ -28,12 +28,11 @@ pub(super) fn migrate(
         .copied()
         .collect();
     let port = server.record.shards[shard].port;
-    let _builder = crate::server::admin::take(
-        port,
-        crate::server::admin::Traffic::Builder,
-        Duration::from_secs(30),
-    )
-    .map_err(|e| sql_error("reserve the template builder's connection", &e.into()))?;
+    let builder = crate::server::admin::take(port, crate::server::admin::Traffic::Builder, until);
+    let _builder = builder.map_err(|e| {
+        let e = crate::wire::PgError::of_wait(e);
+        sql_error("reserve the template builder's connection", &e)
+    })?;
     for schema in &db.schemas {
         let urls = Urls {
             server: server_url(server, shard),
@@ -41,7 +40,7 @@ pub(super) fn migrate(
             schemas: vec![schema.clone()],
             root: db.project_root.clone(),
         };
-        build_schema(server, db, &urls, &log, &passes)?;
+        build_schema(server, db, (&urls, &log), &passes, until)?;
     }
     Ok(())
 }
@@ -50,9 +49,9 @@ pub(super) fn migrate(
 fn build_schema(
     server: &Server,
     db: &Database,
-    urls: &Urls,
-    log: &std::path::Path,
+    (urls, log): (&Urls, &std::path::Path),
     passes: &[&str],
+    until: Option<Instant>,
 ) -> fastgate_diag::Result<()> {
     let run = crate::hook::Run {
         argv: &db.build,
@@ -63,6 +62,7 @@ fn build_schema(
         log,
         base: crate::hook::Base::Only(passes),
         secrets: &[&server.password],
+        until,
     };
     crate::hook::run(&run).map_err(|notes| {
         notes.into_iter().fold(

@@ -3,7 +3,7 @@
 //! database, and the pass rests on what the database gives.
 
 use super::Starter;
-use super::target::{Project, assert_no_password, connect, dir_of, saw};
+use super::target::{Project, assert_no_password, connect, dir_of, saw, try_connect};
 use crate::common::{assert_json_exit, assert_reused, commit};
 
 /// Writes what the launch named `$1` sees, and waits until the test lets it go on.
@@ -337,16 +337,15 @@ fn a_drop_that_fails_once_strands_no_room() {
     for file in ["cases/one.txt", "cases/two.txt"] {
         project.write(file, "");
     }
-    let hook = "before-drop = { command = [\"sh\", \"drop.sh\"] }\nenv = { APP_URL";
-    project.configure("env = { APP_URL", hook);
+    room_for_one(
+        &project,
+        "before-drop = { command = [\"sh\", \"drop.sh\"] }",
+    );
     let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
         threads = 1\ntimeout = \"30s\"\n\
         per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{file}\"] }\n\n\
         [cache]";
     project.configure("[cache]", target);
-    let file = project.home().join("fastgate.toml");
-    let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
-    std::fs::write(file, limits).unwrap();
     commit(
         dir_of(&project),
         "a drop that fails once on a server with room for one copy",
@@ -379,9 +378,103 @@ fn a_drop_that_fails_once_strands_no_room() {
     );
 }
 
-/// A server with room for one copy, and `hooks` added to the database `d`.
+/// A case whose output only reads like a refused connection, such as a test named for one or a
+/// line it prints, is a plain failure: only the server's own refusal of the case's copy is one.
+#[test]
+fn a_case_that_only_prints_a_refusal_is_a_plain_failure() {
+    let project = Project::new();
+    let printed = "echo 'test rejects_too_many_connections ... FAILED'\n\
+        echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n";
+    project.write("refused.sh", printed);
+    project.write("cases/one.txt", "");
+    let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
+        per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"refused.sh\", \"{file}\"] }\n\n\
+        [cache]";
+    project.configure("[cache]", target);
+    commit(dir_of(&project), "a per-file case prints a refusal");
+    let out = project
+        .command(&["run", "files", "--json"])
+        .output()
+        .unwrap();
+    let report = assert_json_exit(&out, 1);
+    assert!(!report.to_string().contains("FG7022"), "{report}");
+}
+
+/// A case whose client retries a refused connection and then fails with a plain timeout of its own
+/// could not run: the server logged the refusal for the case's role, so FG7022 names the limit.
+#[test]
+fn a_case_whose_client_swallowed_a_refusal_could_not_run() {
+    let project = Project::new();
+    commands(&project);
+    let swallowed = format!("{CASE}echo 'the client timed out after 10s' >&2\nexit 1\n");
+    project.write("case.sh", &swallowed);
+    project.configure(
+        "env = { APP_URL",
+        "connections-per-case = 1\nenv = { APP_URL",
+    );
+    commit(dir_of(&project), "a client that swallows a refusal");
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "--json"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    starter.wait_for(&project.seen.join("whole"), "the launch to run");
+    let url = &saw(&project, "whole")[0];
+    let held = connect(url);
+    let refused = try_connect(url)
+        .err()
+        .expect("the role holds one connection");
+    assert!(refused.to_string().contains("53300"), "{refused}");
+    drop(held);
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    let out = starter.finish();
+    assert_eq!(out.status.code(), Some(3), "a refused case could not run");
+    let last = project.command(&["last", "--json"]).output().unwrap();
+    let text = String::from_utf8_lossy(&last.stdout);
+    assert!(text.contains("FG7022"), "{text}");
+    assert!(text.contains("connections-per-case"), "{text}");
+    assert!(text.contains("case `whole`"), "{text}");
+}
+
+/// A refusal of the copy's role outside its launch, such as in an `after-copy` hook that retried
+/// and passed, is not the case's: a case that then fails on its own stays a plain failure.
+#[test]
+fn a_refusal_outside_the_launch_leaves_a_plain_failure() {
+    let project = Project::new();
+    commands(&project);
+    let failing = format!("{CASE}echo 'an assertion failed' >&2\nexit 1\n");
+    project.write("case.sh", &failing);
+    let hook = "printf '%s' \"$APP_URL\" > \"$SEEN/hook.part\"\nmv \"$SEEN/hook.part\" \"$SEEN/hook\"\n\
+        while [ -e \"$SEEN/hook-hold\" ]; do sleep 0.01; done\n";
+    project.write("hook.sh", hook);
+    let declared = "connections-per-case = 1\n\
+        after-copy = { command = [\"sh\", \"hook.sh\"] }\nenv = { APP_URL";
+    project.configure("env = { APP_URL", declared);
+    commit(dir_of(&project), "a hook refused a connection");
+    std::fs::write(project.seen.join("hook-hold"), "").unwrap();
+    let mut command = project.command(&["run", "whole", "--json"]);
+    let mut starter = Starter::spawn(&mut command, dir_of(&project));
+    let hook_saw = project.seen.join("hook");
+    starter.wait_for(&hook_saw, "the after-copy hook to run");
+    let url = std::fs::read_to_string(&hook_saw).unwrap();
+    let held = connect(&url);
+    let refused = try_connect(&url)
+        .err()
+        .expect("the role holds one connection");
+    assert!(refused.to_string().contains("53300"), "{refused}");
+    drop(held);
+    std::fs::remove_file(project.seen.join("hook-hold")).unwrap();
+    let out = starter.finish();
+    assert_eq!(out.status.code(), Some(1), "the case failed on its own");
+    let last = project.command(&["last", "--json"]).output().unwrap();
+    let text = String::from_utf8_lossy(&last.stdout);
+    assert!(!text.contains("FG7022"), "{text}");
+}
+
+/// A server with room for one copy, and `hooks` added to the database `d`: ten connections leave
+/// six beside the reserved ones, and the target's registration and one case of three with its
+/// broker's connection take five.
 fn room_for_one(project: &Project, hooks: &str) {
-    project.configure("env = { APP_URL", &format!("{hooks}\nenv = {{ APP_URL"));
+    let declared = format!("{hooks}\nconnections-per-case = 3\nenv = {{ APP_URL");
+    project.configure("env = { APP_URL", &declared);
     let file = project.home().join("fastgate.toml");
     let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
     std::fs::write(file, limits).unwrap();

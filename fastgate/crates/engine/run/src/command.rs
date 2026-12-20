@@ -102,7 +102,8 @@ impl Runner for CommandRunner<'_> {
             let launch = |copy: Option<&crate::database::Copy>| {
                 self.run(ctx, sink, (ctx.launcher.on(copy), deadline))
             };
-            on_copy(database.as_ref(), ctx.target, launch, || {
+            let failed = |end: &RunEnd| end.exit != Some(0) || end.killed;
+            on_copy(database.as_ref(), ctx.target, (launch, failed), || {
                 ctx.launcher.freeze().is_ok()
             })
         };

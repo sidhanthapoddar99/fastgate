@@ -89,5 +89,11 @@ pub fn state_error(path: &Path, what: &str, e: &std::io::Error) -> Box<Diagnosti
 }
 
 pub fn sql_error(job: &str, e: &wire::PgError) -> Box<Diagnostic> {
-    Diagnostic::error(&code::SQL_FAILED, format!("could not {job}: {e}")).boxed()
+    // A wait for the broker's own places that met its target's deadline is contention, not a
+    // refused statement: other runs held the server, as when it has no free connection.
+    let code = match e {
+        wire::PgError::Busy(_) => &code::SERVER_FULL,
+        _ => &code::SQL_FAILED,
+    };
+    Diagnostic::error(code, format!("could not {job}: {e}")).boxed()
 }

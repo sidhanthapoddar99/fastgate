@@ -243,6 +243,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
+    let broker = BrokerWait::start(t.run);
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -307,6 +308,7 @@ pub(super) fn run(
         binaries: pass.binaries,
         stale_guard: pass.stale_guard,
         in_run_queue_ms: None,
+        broker_wait_ms: broker.since(),
         compiled_inputs: pass.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -322,6 +324,23 @@ pub(super) fn run(
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
     Leaf { report, outcome }
+}
+
+/// The broker's waits from a target's start: one process runs one target at a time, so the waits
+/// the process counts meanwhile are the target's. Only a target with a database meets the broker.
+pub(super) struct BrokerWait(Option<u64>);
+
+impl BrokerWait {
+    pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
+        let counted = &fastgate_base::waited::DATABASE_BROKER;
+        Self(run.database.as_ref().map(|_| counted.ms()))
+    }
+
+    /// The milliseconds waited since the start.
+    pub(super) fn since(&self) -> Option<u64> {
+        let now = fastgate_base::waited::DATABASE_BROKER.ms();
+        self.0.map(|then| now.saturating_sub(then))
+    }
 }
 
 /// Whether the run looked for every case of the target, so one it did not find is in none of it.

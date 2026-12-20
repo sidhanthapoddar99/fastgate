@@ -20,6 +20,11 @@ const SHARDS: std::ops::RangeInclusive<u16> = 1..=16;
 /// The connection limits a server may have.
 const CONNECTIONS: std::ops::RangeInclusive<u32> = 10..=10_000;
 
+/// The connections one case may hold: at least one, and no more than the largest server leaves
+/// beside the three connections PostgreSQL keeps for superusers, the target's registration and
+/// the broker's own.
+const PER_CASE: std::ops::RangeInclusive<u32> = 1..=*CONNECTIONS.end() - 5;
+
 /// Each schema is a plain lowercase name, so a copy's rename and the text check read it as
 /// PostgreSQL stores it; no two are the same.
 pub(super) fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic> {
@@ -45,14 +50,25 @@ pub(super) fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic
 }
 
 pub(super) fn shards_fault(shards: &Sourced<u16>) -> Option<Diagnostic> {
-    (!SHARDS.contains(&shards.value)).then(|| {
-        shards.diagnostic(
+    range_fault(shards, &SHARDS)
+}
+
+pub(super) fn per_case_fault(per_case: &Sourced<u32>) -> Option<Diagnostic> {
+    range_fault(per_case, &PER_CASE)
+}
+
+fn range_fault<T: PartialOrd + std::fmt::Display>(
+    value: &Sourced<T>,
+    range: &std::ops::RangeInclusive<T>,
+) -> Option<Diagnostic> {
+    (!range.contains(&value.value)).then(|| {
+        value.diagnostic(
             &BAD_VALUE,
             format!(
                 "{} is out of range; use {} to {}",
-                shards.value,
-                SHARDS.start(),
-                SHARDS.end()
+                value.value,
+                range.start(),
+                range.end()
             ),
         )
     })
@@ -98,6 +114,9 @@ pub(super) fn layer_faults(node: &Node, key: &str) -> Vec<Diagnostic> {
         if let Some((n, k)) = field("shards") {
             faults.extend(read::<Sourced<u16>>(n, &k, &quiet).and_then(|s| shards_fault(&s)));
         }
+        if let Some((n, k)) = field("connections-per-case") {
+            faults.extend(read::<Sourced<u32>>(n, &k, &quiet).and_then(|s| per_case_fault(&s)));
+        }
         if let Some((n, k)) = field("inputs") {
             faults
                 .extend(read::<Sourced<Vec<String>>>(n, &k, &quiet).and_then(|s| globs_fault(&s)));
@@ -126,6 +145,7 @@ pub(super) fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
     let mut faults: Vec<Diagnostic> = schemas_fault(&d.schemas)
         .into_iter()
         .chain(shards_fault(&d.shards))
+        .chain(d.connections_per_case.as_ref().and_then(per_case_fault))
         .chain(globs_fault(&d.inputs))
         .chain(command_fault(&d.build_template))
         .collect();
@@ -210,19 +230,9 @@ pub(super) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
     let quiet = Sink::default();
     let mut faults = Vec::new();
     let at = |f: &str| node.at(&[f]).map(|n| (n, join_key("db", f)));
-    if let Some((n, k)) = at("max-connections")
-        && let Some(v) = read::<Sourced<u32>>(n, &k, &quiet)
-        && !CONNECTIONS.contains(&v.value)
-    {
-        faults.push(v.diagnostic(
-            &BAD_VALUE,
-            format!(
-                "{} is out of range; use {} to {}",
-                v.value,
-                CONNECTIONS.start(),
-                CONNECTIONS.end()
-            ),
-        ));
+    if let Some((n, k)) = at("max-connections") {
+        let read = read::<Sourced<u32>>(n, &k, &quiet);
+        faults.extend(read.and_then(|v| range_fault(&v, &CONNECTIONS)));
     }
     for size in ["memory", "tmpfs"] {
         if let Some((n, k)) = at(size)
@@ -308,6 +318,18 @@ mod tests {
         assert!(docker_size("3g") && docker_size("512m"));
         for bad in ["3", "g", "3gb", "0g", "-1g", "3G"] {
             assert!(!docker_size(bad), "{bad}");
+        }
+    }
+
+    /// A case may hold from one connection to all a server of the most connections leaves it.
+    #[test]
+    fn connections_per_case_is_checked() {
+        for (per_case, ok) in [(1, true), (9_995, true), (0, false), (9_996, false)] {
+            assert_eq!(
+                per_case_fault(&sourced(per_case)).is_none(),
+                ok,
+                "{per_case}"
+            );
         }
     }
 }

@@ -36,7 +36,13 @@ fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
         .map(|one| one.as_ref().map(hook).transpose())
         .collect::<fastgate_diag::Result<Vec<_>>>()?;
     let key = template::key(db, &server::identity(&db.server, image, 0))?;
-    let all = (key, &db.env, hooks, "connection-share-v2");
+    // A case's connection limit decides whether it can pass, so a pass is kept under its own.
+    let all = (
+        key,
+        &db.env,
+        hooks,
+        ("connections-per-case", db.connections_per_case),
+    );
     let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
     Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
@@ -75,6 +81,7 @@ mod tests {
                 cases: Vec::new(),
             }),
             before_drop: None,
+            connections_per_case: 16,
             idle_stop: std::time::Duration::ZERO,
         }
     }
@@ -196,6 +203,7 @@ mod tests {
                 cases: Vec::new(),
             }),
             before_drop: None,
+            connections_per_case: 16,
             idle_stop: std::time::Duration::ZERO,
         };
         let of = |db: &Database, image: &str| digest(db, image).expect("a state");
@@ -203,7 +211,7 @@ mod tests {
         assert_eq!(of(&db, "sha256:1"), first, "nothing changed");
         assert_ne!(of(&db, "sha256:2"), first, "another image");
         type Change = fn(&mut Database);
-        let changes: [(&str, Change); 10] = [
+        let changes: [(&str, Change); 11] = [
             ("a setting", |db| db.server.settings.push("fsync=on".into())),
             ("the schemas", |db| db.schemas.push("t".into())),
             ("the build", |db| db.build.push("more".into())),
@@ -224,6 +232,7 @@ mod tests {
             }),
             ("schema setup", |db| db.before_rename = db.after_copy.take()),
             ("which hook", |db| db.before_drop = db.after_copy.take()),
+            ("connections per case", |db| db.connections_per_case += 1),
         ];
         for (what, change) in changes {
             let mut other = db.clone();

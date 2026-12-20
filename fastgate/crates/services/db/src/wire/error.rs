@@ -13,6 +13,8 @@ pub enum PgError {
     Auth(String),
     /// The server refused a statement: its SQLSTATE and message.
     Server { code: String, message: String },
+    /// The broker's own places on the server stayed taken until the waiting target's deadline.
+    Busy(String),
 }
 
 impl std::fmt::Display for PgError {
@@ -22,6 +24,17 @@ impl std::fmt::Display for PgError {
             Self::Protocol(m) => write!(f, "protocol: {m}"),
             Self::Auth(m) => write!(f, "sign-in: {m}"),
             Self::Server { code, message } => write!(f, "{message} (SQLSTATE {code})"),
+            Self::Busy(m) => f.write_str(m),
+        }
+    }
+}
+
+impl PgError {
+    /// Why a wait for one of the broker's places failed: `Busy` when it met its deadline.
+    pub(crate) fn of_wait(e: io::Error) -> Self {
+        match e.kind() {
+            io::ErrorKind::TimedOut => Self::Busy(e.to_string()),
+            _ => e.into(),
         }
     }
 }

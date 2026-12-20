@@ -9,7 +9,7 @@ use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Who serves the databases that the project's config declares.
 pub trait Databases: Sync {
@@ -55,9 +55,43 @@ pub trait Session: Send + Sync {
     /// cannot be dropped either time is stranded: its reservation may hold the server's room.
     fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()>;
 
+    /// The cases among `failed`, by the label their copy was made for, whose connection the server
+    /// refused for the limit of their copy, each with the server's own line. Empty when the server
+    /// cannot tell.
+    fn refused(&self, _failed: &[Launched]) -> Vec<Refused> {
+        Vec::new()
+    }
+
     /// Ends the session with every copy that is left, and says what it could not end. A later call
     /// does nothing.
     fn close(&self) -> Vec<Diagnostic>;
+}
+
+/// A launch whose case failed: its copy, the case it ran, and when it started and ended. Only a
+/// refusal of that copy between the two is the case's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launched {
+    pub copy: String,
+    pub case: String,
+    pub from: SystemTime,
+    pub to: SystemTime,
+}
+
+/// Whose limit a refused connection met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    /// The copy's own role, so `connections-per-case`.
+    Role,
+    /// The database's or the whole server's, so `[db] max-connections`.
+    Server,
+}
+
+/// The server's refusal of one failed launch's connection, with the server's own line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub launch: Launched,
+    pub limit: Limit,
+    pub line: String,
 }
 
 /// A case's own copy.

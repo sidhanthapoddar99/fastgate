@@ -36,6 +36,7 @@ fn database(root: &Path, search: String) -> Database {
         before_rename: None,
         after_copy: None,
         before_drop: None,
+        connections_per_case: 16,
         idle_stop: std::time::Duration::ZERO,
     }
 }
