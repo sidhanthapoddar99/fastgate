@@ -200,3 +200,40 @@ fn a_deep_path_looks_for_rule_files_once_per_name() {
     assert!(ignores.keeps(Path::new("logs/keep"), false));
     assert!(!ignores.skips(Path::new("app/logs/x"), false));
 }
+
+/// Each `!` line that keeps one of Git's ignored paths, with its file, line and literal base.
+fn reopened(files: &[(&str, &str)], ignored: &[&str]) -> Vec<(String, u32, PathBuf)> {
+    let files = files.iter().map(|(f, t)| (f.to_string(), t.to_string()));
+    let rules = FastIgnore::parse(files.collect()).unwrap();
+    let ignored: Vec<String> = ignored.iter().map(|p| p.to_string()).collect();
+    let lines = rules.reopens(&ignored);
+    let found = lines
+        .iter()
+        .map(|l| (l.file.to_owned(), l.line, l.base.to_owned()));
+    found.collect()
+}
+
+#[test]
+fn a_line_that_keeps_only_tracked_files_reopens_nothing() {
+    let rules = [(".fastignore", "!/logs/\n/logs/*\n!/logs/.gitignore\n")];
+    assert_eq!(reopened(&rules, &["logs/run.log", "target/"]), []);
+    assert_eq!(reopened(&rules, &[]), []);
+}
+
+#[test]
+fn a_line_that_keeps_an_ignored_path_reopens_it_below_its_literal_base() {
+    let root = [(".fastignore", "# kept\n!/app/node_modules/\n!*.gen\n")];
+    let files = ["app/node_modules/pkg/index.js", "lib/x.log"];
+    let kept = reopened(&root, &files);
+    assert_eq!(kept, [(".fastignore".into(), 2, "app/node_modules".into())]);
+    // A line with a leading wildcard can keep a path anywhere below its file's folder.
+    let kept = reopened(&root, &["x/a.gen"]);
+    assert_eq!(kept, [(".fastignore".into(), 3, PathBuf::new())]);
+    // A folder Git lists whole may hold a file the wildcard keeps.
+    let kept = reopened(&root, &["lib/node_modules/"]);
+    assert_eq!(kept, [(".fastignore".into(), 3, PathBuf::new())]);
+    let nested = [("front/.fastignore", "!/dist/\n")];
+    let kept = reopened(&nested, &["front/dist/", "back/dist/"]);
+    assert_eq!(kept, [("front/.fastignore".into(), 1, "front/dist".into())]);
+    assert_eq!(reopened(&nested, &["back/dist/"]), []);
+}
