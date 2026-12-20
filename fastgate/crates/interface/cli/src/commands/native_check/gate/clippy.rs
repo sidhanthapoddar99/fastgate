@@ -21,8 +21,8 @@ pub(in crate::commands) struct SharedClippy<'a> {
     /// The lint units whose pass also answers for the typecheck rung.
     providers: BTreeSet<&'a str>,
     evidence: Option<Evidence>,
-    /// Whether a rung kept a pass that this evidence proved part of, so the gate confirms the
-    /// evidence again after the rung's later work.
+    /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
+    /// twin run, so the gate confirms the evidence again after the rung's later work.
     pub(in crate::commands::native_check) lent: bool,
 }
 
@@ -88,7 +88,7 @@ impl<'a> SharedClippy<'a> {
         }
     }
 
-    /// Whether a kept rung used this evidence for coverage.
+    /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
     pub(in crate::commands) fn lent(&self) -> bool {
         self.lent
     }

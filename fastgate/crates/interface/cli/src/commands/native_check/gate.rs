@@ -73,7 +73,9 @@ pub(in crate::commands) fn borrowed_rung(
         if let Some(binding) = binding {
             clippy.remember(binding, evidence.live, fresh, answered);
         }
-        clippy.lent |= credited;
+        // An exact twin's alias borrows the same lint evidence as a credit does, so either one
+        // makes the gate confirm that evidence again after the rung's command units.
+        clippy.lent |= credited || !borrowed.aliases.is_empty();
     }
     if !borrowed.aliases.is_empty() {
         let aliases = borrowed
