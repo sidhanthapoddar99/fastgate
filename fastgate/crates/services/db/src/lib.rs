@@ -46,6 +46,8 @@ pub mod lifecycle;
 #[cfg(target_os = "linux")]
 mod lock;
 #[cfg(target_os = "linux")]
+mod owners;
+#[cfg(target_os = "linux")]
 pub mod procs;
 #[cfg(target_os = "linux")]
 mod prune;

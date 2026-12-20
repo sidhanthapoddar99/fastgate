@@ -775,7 +775,11 @@ The machine's database servers take their size from `[db]` in the global config,
 | `memory` | `3g` | the memory cap of each server container, in Docker's form: digits and one lowercase `b`, `k`, `m` or `g`. `3G`, `3GiB` and `0g` stop the load (FG2013), unlike every other size key, which takes `GiB` |
 | `tmpfs` | `2g` | the size of each server's in-memory data folder, in the same form |
 | `max-connections` | `400` | 10 to 10,000 |
-| `idle-stop-minutes` | `30` | at least 1. `fastgate db gc` stops a server unused this long |
+| `idle-stop-minutes` | `30` | at least 1. A shared server that no run has held this long stops itself |
+
+- From 0.4.4, a shared server stops itself once no run has held it for `idle-stop-minutes`, even when the fastgate home that started it was deleted, as a CI job or a test does with a temporary home. Each run holds the server from its registration until it ends, and a run whose process died lets go with it, so a long quiet test keeps its server, and a run within the idle time joins the warm one. Docker then removes the container and frees its memory. Up to 0.4.3 such a server ran until a later `fastgate db gc` in the same home, so a deleted home left it running for good.
+- The server needs `sh` and `psql` in its image to stop itself, as the official `postgres` images and the images built on them have. Without them fastgate warns once at the server's start, and `fastgate db gc --stop` in that home stops it.
+- A server made for one run alone, as for pytest-xdist workers, ends with its run as before.
 
 ### A PostgreSQL server for each pytest-xdist worker
 

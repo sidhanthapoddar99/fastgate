@@ -234,6 +234,34 @@ fn docker_with_password(args: &[String], password: &str) -> fastgate_diag::Resul
     )
 }
 
+/// Runs `script` with `sh` in the container `id`, detached, with the server's password as
+/// `PGPASSWORD`, which reaches Docker through the environment of the `docker` command. `false` when
+/// the container has no `sh` or `psql`, so the script could not do its work.
+pub(crate) fn exec_detached(id: &str, password: &str, script: &str) -> fastgate_diag::Result<bool> {
+    let has = docker(&["exec", id, "sh", "-c", "command -v psql >/dev/null"])?;
+    if !has.status.success() {
+        return Ok(false);
+    }
+    let args = ["exec", "-d", "-e", "PGPASSWORD", id, "sh", "-c", script].map(str::to_owned);
+    let out = docker_output(
+        Command::new("docker")
+            .args(&args)
+            .env("PGPASSWORD", password),
+    )?;
+    if !out.status.success() {
+        return Err(failed(&format!("start the idle watcher in {id}"), &out));
+    }
+    Ok(true)
+}
+
+/// Waits until the container `id` has stopped, as Docker reports it, for at most `time`. A
+/// container that is already gone has stopped.
+pub(crate) fn wait_stopped(id: &str, time: std::time::Duration) {
+    let mut command = Command::new("docker");
+    command.args(["wait", id]);
+    let _ = bounded(command, 4096, time);
+}
+
 /// Remove the container `id`, only when its labels name this home and `identity`, and prove it is
 /// gone. A container that is already gone is not an error.
 pub(crate) fn remove(id: &str, home_label: &str, identity: &str) -> fastgate_diag::Result<()> {

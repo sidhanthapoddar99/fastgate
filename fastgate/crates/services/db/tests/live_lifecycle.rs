@@ -115,7 +115,7 @@ fn a_running_test_holds_no_broker_connection(root: &Path) {
     let wrapper = start_held_wrapper(&marks, &session.opened.run_file);
     let mut mgmt = Conn::connect(&session.file.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     let rows = mgmt
-        .query("SELECT count(*) FROM pg_stat_activity WHERE datname = 'fastgate' AND pid <> pg_backend_pid()")
+        .query("SELECT count(*) FROM pg_stat_activity WHERE datname = 'fastgate' AND usename = 'fastgate' AND pid <> pg_backend_pid()")
         .expect("counted");
     std::fs::write(marks.join("release"), "").expect("release");
     let ended = wrapper.finish();

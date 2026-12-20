@@ -102,7 +102,13 @@ impl Session {
         let mut borrowers = Borrowers::new(lease.store(), maintenance);
         let isolated = createdb_cases.len();
         borrowers.funding = (isolated != 0).then_some(lease);
-        let server = server::ensure_with_isolation(db_dir, &db.server, isolated, Some(borrowers))?;
+        let server = server::ensure_with_isolation(
+            db_dir,
+            &db.server,
+            db.idle_stop,
+            isolated,
+            Some(borrowers),
+        )?;
         crate::gc::ended_runs(&server, borrowers);
         let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
         let (file, opened) = match start {
@@ -212,8 +218,13 @@ impl Session {
             return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
-        let server =
-            server::ensure_with_isolation(db_dir, &db.server, isolated.len(), Some(borrowers))?;
+        let server = server::ensure_with_isolation(
+            db_dir,
+            &db.server,
+            db.idle_stop,
+            isolated.len(),
+            Some(borrowers),
+        )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
         crate::gc::ended_runs(&server, borrowers);
@@ -265,6 +276,11 @@ impl Session {
         let room = (grant.reserved, grant.case);
         let until = within.as_ref().map(|within| within.until);
         crate::capacity::when_free(within.as_ref(), || record(server, &row, room, until))?;
+        // The registration's own connection is the run's hold on the server, which keeps it from
+        // stopping itself until the run ends, or its process does.
+        if let Err(e) = server.hold() {
+            return Err(undo_record(server, &run, server.record.shards.len(), e));
+        }
         let (mut file, run_file) = match write_run_file(
             server,
             db,

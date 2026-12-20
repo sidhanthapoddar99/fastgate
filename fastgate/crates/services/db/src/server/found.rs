@@ -29,8 +29,38 @@ pub enum Found {
 /// recorded container, so a port another server took since is never signed in to. A running server
 /// that is full or slow is an error, never `Gone`, so a run never replaces a server others use.
 pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result<Found> {
+    match look(db_dir, dir, identity, None)? {
+        Joined::Found(found) => Ok(found),
+        Joined::Retiring(_) => unreachable!("only a join reads the retiring mark"),
+    }
+}
+
+/// What a run that is to use the server finds.
+pub(crate) enum Joined {
+    Found(Found),
+    /// The server stopped itself, or is stopping: its containers are about to go.
+    Retiring(Record),
+}
+
+/// As [`found`], for a run that is to use the server: each shard that answers is marked used now,
+/// with the run's `idle` time, on the connection that checks it, unless it is retiring.
+pub(crate) fn found_to_join(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    idle: Duration,
+) -> fastgate_diag::Result<Joined> {
+    look(db_dir, dir, identity, Some(idle))
+}
+
+fn look(
+    db_dir: &Path,
+    dir: &Path,
+    identity: &str,
+    join: Option<Duration>,
+) -> fastgate_diag::Result<Joined> {
     let Some(record) = read_record(dir)? else {
-        return Ok(Found::Gone);
+        return Ok(Joined::Found(Found::Gone));
     };
     if record.identity != identity {
         return Err(Diagnostic::error(
@@ -57,40 +87,62 @@ pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result
         }
     }
     let password = read_password(dir)?;
+    let mut retiring = false;
     for &index in &available {
-        answers(&record.shards[index], &password)?;
+        retiring |= !answers(&record.shards[index], &password, join)?;
+    }
+    if retiring {
+        return Ok(Joined::Retiring(record));
     }
     if available.len() == record.shards.len() {
-        Ok(Found::Ready(record, password))
+        Ok(Joined::Found(Found::Ready(record, password)))
     } else {
-        Ok(Found::Degraded {
+        Ok(Joined::Found(Found::Degraded {
             record,
             password,
             available,
-        })
+        }))
     }
 }
 
+/// The broker's record format on `shard`, which this fastgate must read.
+fn check(shard: &Shard, conn: &mut crate::wire::Conn) -> fastgate_diag::Result<()> {
+    crate::records::check_format(conn).map_err(|e| {
+        Diagnostic::error(
+            &code::BAD_STATE,
+            format!(
+                "{}: {e}, so this fastgate leaves the server alone",
+                shard.container
+            ),
+        )
+        .boxed()
+    })
+}
+
 /// Sign in to a recorded, running shard and check the broker's record format, waiting a little for
-/// a busy server. A full server is [`code::SERVER_FULL`].
-fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
+/// a busy server. A full server is [`code::SERVER_FULL`]. With `join`, the shard is marked used for
+/// a run with that idle time; `false` when it is retiring and was not.
+fn answers(shard: &Shard, password: &str, join: Option<Duration>) -> fastgate_diag::Result<bool> {
     let deadline = Instant::now() + ANSWER_WAIT;
     loop {
         let e = match management(shard.port, password) {
             Ok(mut c) => {
-                return crate::records::check_format(&mut c).map_err(|e| {
-                    Diagnostic::error(
-                        &code::BAD_STATE,
-                        format!(
-                            "{}: {e}, so this fastgate leaves the server alone",
-                            shard.container
-                        ),
-                    )
-                    .boxed()
+                check(shard, &mut c)?;
+                return join.map_or(Ok(true), |idle| {
+                    crate::owners::join(&mut c, idle)
+                        .map_err(|e| super::sql_error("mark the test server used", &e))
                 });
             }
             Err(e) => e,
         };
+        // A server that stopped itself refuses new connections while it shuts down, in English,
+        // because the broker starts it with `lc_messages=C`: a run that is to join it waits for it
+        // to go instead. The same code while it starts up is not that.
+        let shutting_down = matches!(&e, wire::PgError::Server { code, message }
+            if code == "57P03" && message.contains("shutting down"));
+        if shutting_down && join.is_some() {
+            return Ok(false);
+        }
         // A wait for the broker's place already ended at the target's deadline: the connections
         // are held, and another try would only wait past it.
         let full = matches!(&e, wire::PgError::Busy(_))
@@ -141,7 +193,7 @@ mod tests {
         };
         let started = Instant::now();
         let soon = Some(started + Duration::from_millis(200));
-        let error = within(soon, || answers(&shard, "p")).unwrap_err();
+        let error = within(soon, || answers(&shard, "p", None)).unwrap_err();
         assert_eq!(error.code.id, code::SERVER_FULL.id, "{error:?}");
         assert!(started.elapsed() < Duration::from_secs(5), "{error:?}");
         drop(held);

@@ -42,7 +42,9 @@ fn database(root: &Path, marks: &Path) -> Database {
         name: "many".into(),
         project_root: root.to_owned(),
         server: Spec {
-            max_connections: 60,
+            // A pool of 56: five slots stay the superuser's, four for the broker, one for the
+            // server's idle watcher.
+            max_connections: 61,
             ..common::spec()
         },
         schemas: vec!["test_many".into()],

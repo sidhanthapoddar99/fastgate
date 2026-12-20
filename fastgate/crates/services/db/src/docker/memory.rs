@@ -25,6 +25,7 @@ pub(crate) fn reserve_memory(
     let path = directory.join(format!("docker-{engine}.lock"));
     let held = lock::acquire(&path, Mode::Exclusive)
         .map_err(|e| crate::server::state_error(&path, "locked", &e))?;
+    prune_unstarted(&[], UNSTARTED);
     check(total, charged_memory()?, requested)?;
     Ok((held, engine))
 }
@@ -47,6 +48,34 @@ pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {
         return Err(state("the Docker engine's identity is unknown"));
     }
     Ok((fastgate_base::hex::encode(Sha256::digest(id)), total))
+}
+
+/// How old a container that never started must be before it counts as a start that was cut off.
+/// A start goes from create to start in seconds.
+const UNSTARTED: &str = "10m";
+
+/// Removes the broker's containers that are not running and were made more than `older` ago, of
+/// any home, with every label of `labels` as well: a start cut off between create and start leaves
+/// a container that reserves memory but can never run, and whose home may be gone. Docker removes
+/// a container that ran when it stops, so a running server is never touched. Housekeeping only: a
+/// prune that fails, as when Docker is running another, leaves them for the next start.
+fn prune_unstarted(labels: &[&str], older: &str) -> bool {
+    let mut args = vec![
+        "container".to_owned(),
+        "prune".into(),
+        "--force".into(),
+        "--filter".into(),
+        format!("label={HOME_LABEL}"),
+        "--filter".into(),
+        format!("label={IDENTITY_LABEL}"),
+        "--filter".into(),
+        format!("until={older}"),
+    ];
+    for label in labels {
+        args.extend(["--filter".into(), format!("label={label}")]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    docker(&args).is_ok_and(|out| out.status.success())
 }
 
 fn charged_memory() -> fastgate_diag::Result<u64> {
@@ -136,6 +165,38 @@ fn state(cause: impl Into<String>) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A container of the broker's, with the fixture's label, made from the pinned image; started
+    /// when `run`.
+    fn container(fixture: &str, run: bool) -> String {
+        let mut args = vec!["create", "--rm", "--memory", "64m"];
+        let labels = [
+            format!("{HOME_LABEL}=cut-off"),
+            format!("{IDENTITY_LABEL}=cut-off"),
+            fixture.to_owned(),
+        ];
+        for label in &labels {
+            args.extend(["--label", label]);
+        }
+        args.extend(["postgres:19.0-alpine", "sleep", "300"]);
+        let id = stdout(&docker(&args).unwrap());
+        if run {
+            assert!(docker(&["start", &id]).unwrap().status.success());
+        }
+        id
+    }
+
+    #[test]
+    fn a_start_cut_off_before_its_container_ran_is_removed_and_a_running_server_stays() {
+        let fixture = crate::test_fixture::Fixture::new().expect("fixture");
+        let label = fixture.label();
+        let cut_off = container(&label, false);
+        let running = container(&label, true);
+        assert!(prune_unstarted(&[&label], "0s"));
+        assert!(super::super::inspect(&cut_off).unwrap().is_none());
+        assert!(super::super::inspect(&running).unwrap().is_some());
+        assert!(docker(&["rm", "-f", &running]).unwrap().status.success());
+    }
 
     #[test]
     fn a_second_server_cannot_overbook_a_running_servers_memory() {
