@@ -2,6 +2,7 @@ use super::*;
 
 #[cfg(unix)]
 mod links;
+mod omitted;
 mod outputs;
 mod routes;
 mod whole_reach;
