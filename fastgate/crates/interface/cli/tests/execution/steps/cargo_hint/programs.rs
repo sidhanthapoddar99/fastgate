@@ -196,15 +196,17 @@ fn a_protected_program_cannot_supply_a_declaration_or_hint() {
 
 #[test]
 fn an_unselected_native_check_resolves_its_tool_from_the_unit_root() {
-    for (root, tool, offer) in [
-        (".", "scratch/rust/debug/oxlint", false),
-        ("scratch", "rust/debug/oxlint", false),
-        ("tools", "rust/debug/oxlint", true),
+    for (root, tool, operand, offer) in [
+        (".", "scratch/rust/debug/oxlint", "src", false),
+        ("scratch", "rust/debug/oxlint", "src", false),
+        ("tools", "rust/debug/oxlint", "src", true),
+        (".", "tools/oxlint", "./src", true),
+        ("scratch", "oxlint", "./rust/debug", false),
     ] {
         let s = fixture(
             true,
             &format!(
-                "[target.javascript]\nboundary='fixture'\nrunner='oxlint'\nrung='lint'\nversion='1.95.0'\nroot='{root}'\npaths=['src']\nexecutable='{tool}'\n"
+                "[target.javascript]\nboundary='fixture'\nrunner='oxlint'\nrung='lint'\nversion='1.95.0'\nroot='{root}'\npaths=['{operand}']\nexecutable='{tool}'\n"
             ),
         );
         s.write(&format!("{root}/{tool}"), "tool");
@@ -215,7 +217,7 @@ fn an_unselected_native_check_resolves_its_tool_from_the_unit_root() {
         assert_eq!(
             remedy.contains("scratch/.fastignore"),
             offer,
-            "{root}: {remedy}"
+            "{root}/{operand}: {remedy}"
         );
     }
 }

@@ -144,6 +144,14 @@ fn check_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
     loaded.config.checks.values().any(|check| {
         let unit = &check.unit;
         let cwd = unit.cwd(&loaded.root);
+        let Ok(paths) = unit
+            .paths
+            .iter()
+            .map(|path| fastgate_workspace::check::paths::normalize(path))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return true;
+        };
         cwd.starts_with(absolute)
             || unit
                 .executable
@@ -152,7 +160,7 @@ fn check_reads(loaded: &Loaded, root: &str, absolute: &Path) -> bool {
                 .chain(&unit.args)
                 .chain(&unit.project_file)
                 .any(|word| mentions_tree(&cwd, word, absolute, root))
-            || reads_paths(&unit.paths, &cwd, absolute)
+            || reads_paths(&paths, &cwd, absolute)
     })
 }
 
