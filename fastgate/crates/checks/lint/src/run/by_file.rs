@@ -29,10 +29,17 @@ pub fn run(
     if files.is_empty() && scope.partial() {
         return Ok(None);
     }
+    // The files the tool skipped last time are asked about apart, so a kind or a rule it skips
+    // costs one call while it still skips them, and halving only finds what changed.
+    let hint = super::skip_hint::Hint::of(unit, ctx);
+    let hinted = hint.read();
+    let (before, rest): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|f| hinted.contains(f));
     let mut observed = Observation::default();
-    for chunk in chunks(&files) {
+    for chunk in chunks(&rest).into_iter().chain(chunks(&before)) {
         observed.append(observe(unit, ctx, argv, chunk)?);
     }
+    observed.files.sort();
+    observed.findings.sort();
     if scope.partial() && observed.files.is_empty() {
         return Ok(None);
     }
@@ -51,6 +58,7 @@ pub fn run(
         .filter(|path| !checked.contains(path))
         .cloned()
         .collect();
+    hint.keep(&hinted, &files, &excluded);
     let mut evidence = Evidence::files(result.clone(), &files);
     evidence
         .record_invocation(Invocation {

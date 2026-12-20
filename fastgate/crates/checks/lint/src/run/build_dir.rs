@@ -4,7 +4,11 @@
 use super::Ctx;
 use fastgate_diag::Diagnostic;
 use fastgate_store::{CacheShare, Home};
+use fastgate_workspace::check::Unit;
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Why a unit has no build folder.
 #[derive(Debug)]
@@ -44,6 +48,28 @@ pub fn build_dir(ctx: &Ctx<'_>, name: &str) -> Result<PathBuf, BuildDirFault> {
         return Err(BuildDirFault::InsideCheckout);
     }
     Ok(dir)
+}
+
+/// The folder `<what>-<key>` that one unit keeps in the home, keyed by its folder and its name.
+/// `None` when the run has no home or project, which then keeps nothing.
+pub(crate) fn unit_dir(unit: &Unit, ctx: &Ctx<'_>, what: &str) -> Option<PathBuf> {
+    ctx.control.project?;
+    let mut key = Sha256::new();
+    key.update(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
+    key.update([0]);
+    key.update(&unit.name);
+    let key = fastgate_base::hex::encode(&key.finalize()[..16]);
+    build_dir(ctx, &format!("{what}-{key}")).ok()
+}
+
+/// A name no other call of this process or another has.
+pub(crate) fn unique() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{nanos}-{next}", std::process::id())
 }
 
 #[test]

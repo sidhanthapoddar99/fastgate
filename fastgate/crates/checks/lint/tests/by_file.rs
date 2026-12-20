@@ -1,7 +1,7 @@
 //! A formatter given files it skips: what each start costs, and that only the files it counted
 //! are credited.
 
-use crate::common::Project;
+use crate::common::{Kept, Project};
 use fastgate_diag::findings::Status;
 use fastgate_workspace::check::Tool;
 use std::collections::BTreeSet;
@@ -52,4 +52,75 @@ fn a_kind_the_formatter_takes_in_part_is_halved_until_each_file_is_known() {
     assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
     let ignored = |f: &str| f.ends_with("f03a.ts") || f.ends_with("f11c.ts");
     assert_eq!(r.covered_paths(), &formatted(&p, ignored));
+}
+
+/// The files the home keeps as the formatter's last skipped set, in every place it keeps one.
+fn hints(kept: &Kept) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut dirs = vec![kept.dir.path().to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("a folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path
+                .parent()
+                .and_then(|p| p.file_name())
+                .is_some_and(|n| n.to_string_lossy().starts_with("oxfmt-skipped-"))
+            {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_second_run_asks_about_the_files_skipped_before_in_one_call() {
+    let p = scattered();
+    let kept = Kept::new();
+    let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
+    let first = p.run_kept(&unit, &kept);
+    assert_eq!(first.covered_paths(), &formatted(&p, |_| false));
+    p.clear_calls();
+    let second = p.run_kept(&unit, &kept);
+    assert_eq!(second.status(), Status::Passed, "{:?}", second.problems());
+    assert_eq!(second.covered_paths(), first.covered_paths());
+    // One call on the files it formatted before, one on those it skipped, which it skips again.
+    assert_eq!(starts(&p), 2, "{}", p.calls());
+}
+
+#[test]
+fn a_stale_hint_costs_starts_and_credits_only_what_the_tool_counted() {
+    let p = scattered();
+    let kept = Kept::new();
+    let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
+    p.run_kept(&unit, &kept);
+    // Now the stand-in formats the images it skipped, and skips a file it formatted.
+    p.set("skips", r"\.py$|\.sh$|f03a\.ts$");
+    let r = p.run_kept(&unit, &kept);
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
+    let mut expected = formatted(&p, |f| f.ends_with("f03a.ts"));
+    expected.extend(p.files.iter().filter(|f| f.ends_with(".png")).cloned());
+    assert_eq!(r.covered_paths(), &expected);
+    p.clear_calls();
+    let again = p.run_kept(&unit, &kept);
+    assert_eq!(again.covered_paths(), &expected);
+    assert_eq!(starts(&p), 2, "the hint follows the tool: {}", p.calls());
+}
+
+#[test]
+fn a_corrupt_hint_is_only_a_slower_run() {
+    let p = scattered();
+    let kept = Kept::new();
+    let unit = p.unit(Tool::Oxfmt, &["src"], &[]);
+    let first = p.run_kept(&unit, &kept);
+    let hints = hints(&kept);
+    assert_eq!(hints.len(), 1, "one hint for the unit");
+    let mut garbage = b"\xff\xfe not a path\n../../etc/passwd\napp/src/f00a.ts\n".to_vec();
+    garbage.extend(std::iter::repeat_n(b'x', 64));
+    std::fs::write(&hints[0], garbage).expect("write");
+    let r = p.run_kept(&unit, &kept);
+    assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
+    assert_eq!(r.covered_paths(), first.covered_paths());
 }

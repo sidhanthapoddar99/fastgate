@@ -6,7 +6,7 @@
 //! keep state without being asked, beside the tsconfig. A call that keeps no state gets an empty
 //! folder of its own that is deleted after it.
 
-use crate::run::{Ctx, Watch, build_dir, invoke};
+use crate::run::{Ctx, Watch, invoke, unique, unit_dir};
 use crate::tool::Argv;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_diag::findings::result::Status;
@@ -16,8 +16,6 @@ use std::collections::BTreeSet;
 use std::fs::{self, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The word the command table holds where the run puts the state file's path. A call that still
 /// holds it is refused.
@@ -126,22 +124,7 @@ pub(crate) fn named(words: &[String]) -> bool {
 
 /// The unit's state folder in the home. `None` when the run has none, which then keeps no state.
 fn folder(unit: &Unit, ctx: &Ctx<'_>) -> Option<PathBuf> {
-    let mut key = Sha256::new();
-    key.update(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
-    key.update([0]);
-    key.update(&unit.name);
-    let key = fastgate_base::hex::encode(&key.finalize()[..16]);
-    build_dir(ctx, &format!("bun-check-{key}")).ok()
-}
-
-/// A name no other call of this process or another has.
-fn unique() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let next = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("{}-{nanos}-{next}", std::process::id())
+    unit_dir(unit, ctx, "bun-check")
 }
 
 /// The digest a mark holds: the stamp and the bytes of the file it trusts.
