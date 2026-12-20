@@ -56,7 +56,7 @@ func TestSmoke(t *testing.T) {{
 
     /// [`Service::check`] with the run's own variables `env` added.
     fn check_with(&self, targets: &[&str], env: &[(&str, &OsStr)]) -> (Value, i32) {
-        let cache = super::super::super::seed::suite_cache().map(|dir| ("GOCACHE", dir));
+        let cache = super::super::super::seed::cache(self.sample.home.path());
         let out = self
             .sample
             .kept_command()
@@ -65,7 +65,7 @@ func TestSmoke(t *testing.T) {{
             .env_remove("GOFLAGS")
             .env_remove("GOCACHE")
             .env_remove("GOCACHEPROG")
-            .envs(cache)
+            .env("GOCACHE", cache)
             .env("GOTOOLCHAIN", "local")
             .env("PATH", &self.path)
             .env("GOENV", self.dir.path().join("settings"))
