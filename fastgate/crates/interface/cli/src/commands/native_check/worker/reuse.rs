@@ -96,7 +96,12 @@ impl<'a> Ground<'a> {
         (!ground.checks.is_empty()).then_some(ground)
     }
 
-    /// Deletes the pass of each check in `ran` that failed although nobody looked for its pass. The
+    /// Whether a fresh `unit` proves no pass, so a stored pass of its check is wrong.
+    pub(super) fn contradicts(unit: &UnitResult) -> bool {
+        checked(unit).status == TargetStatus::Failed
+    }
+
+    /// Deletes the pass of each check in `failed` that failed although nobody looked for its pass. The
     /// next command would be answered from it. A clean run opens nothing.
     pub(super) fn failed(
         loaded: &Loaded,
@@ -104,10 +109,8 @@ impl<'a> Ground<'a> {
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        ran: &[UnitResult],
+        failed: &BTreeSet<&str>,
     ) {
-        let found = |unit: &&UnitResult| checked(unit).status == TargetStatus::Failed;
-        let failed: BTreeSet<_> = ran.iter().filter(found).map(UnitResult::name).collect();
         let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
         units.retain(|unit| failed.contains(unit.name.as_str()));
         // A unit that keeps state has a pass checked with it and one checked without, and the

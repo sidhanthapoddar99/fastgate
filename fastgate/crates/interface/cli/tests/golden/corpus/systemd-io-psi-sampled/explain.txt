@@ -312,6 +312,7 @@ Every error code, its exit code and its title:
   FG9016  3  changed source was not covered by a native gate check
   FG9017  3  a language is checked on one gate rung only
   FG9018  3  the TypeScript checker of a tsc target
+  FG9019  3  a lint run's report is full
 next: fastgate explain FG1001
 --- stderr
 

@@ -1,10 +1,11 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
+use super::retained::Retained;
 use super::reuse::{Ground, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_diag::findings::UnitResult;
+use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
@@ -40,7 +41,12 @@ pub(in crate::commands::native_check) fn check(
     project: &fastgate_store::ProjectId,
     shared: &[SharedCheck],
 ) -> Result<Checked, Failure> {
-    let shared: Vec<_> = shared.iter().map(|unit| unit.result.clone()).collect();
+    // Every result the run keeps is charged before it is kept, copies included.
+    let mut retained = Retained::new();
+    let shared: Vec<_> = shared
+        .iter()
+        .map(|unit| retained.copy(&unit.result, unit.result.name()))
+        .collect();
     let given =
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
@@ -51,7 +57,10 @@ pub(in crate::commands::native_check) fn check(
     let mut answered = answers
         .as_mut()
         .map(|answers| std::mem::take(&mut answers.units))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .map(|unit| retained.keep(unit))
+        .collect::<Vec<_>>();
     jobs.retain(|job| !given(&answered, job));
     let twins = twins(&jobs);
     let selected = jobs.clone();
@@ -124,7 +133,7 @@ pub(in crate::commands::native_check) fn check(
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone()).and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
-    let scheduled = schedule::run(&jobs, (home, project), |job| {
+    let scheduled = schedule::run(&jobs, (home, project), &mut retained, |job| {
         let capped = loaded
             .config
             .checks
@@ -143,12 +152,10 @@ pub(in crate::commands::native_check) fn check(
         if let Some(unit) = fresh.iter().find(|unit| unit.name() == *source) {
             // The twin's own state never ran, and a failure on these inputs contradicts it too.
             let own = selected.iter().find(|job| job.unit.name == **twin);
-            if let Some(job) =
-                own.filter(|_| unit.status() == fastgate_diag::findings::result::Status::Failed)
-            {
+            if let Some(job) = own.filter(|_| retained.status(unit) == Status::Failed) {
                 fastgate_lint::tools::state::forget(job.unit, &ctx);
             }
-            fresh.push(unit.clone().reported_as(twin));
+            fresh.push(retained.copy(unit, twin));
         } else if skipped.iter().any(|name| name == source) {
             skipped.push((*twin).to_owned());
         }
@@ -158,7 +165,11 @@ pub(in crate::commands::native_check) fn check(
     // check without state because another run holds it.
     let stateful = |job: &Job<'_>| job.unit.tool.keeps_state();
     if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(stateful) {
-        Ground::failed(loaded, &selected, observed, scope, repo, &fresh);
+        let failed = fresh
+            .iter()
+            .filter(|unit| retained.dropped_findings(unit) || Ground::contradicts(unit));
+        let failed: BTreeSet<_> = failed.map(UnitResult::name).collect();
+        Ground::failed(loaded, &selected, observed, scope, repo, &failed);
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
@@ -169,12 +180,20 @@ pub(in crate::commands::native_check) fn check(
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
-    let units = [fresh.clone(), shared, answered].concat();
+    // Only a pass can answer for another rung, so only passes are copied for it.
+    let passed = fresh.iter().filter(|unit| unit.status() == Status::Passed);
+    let kept: Vec<_> = passed
+        .map(|unit| retained.copy(unit, unit.name()))
+        .collect();
+    let units = [fresh, shared, answered].concat();
     let mut outcome = report(units, &skipped, settled).diagnostics(scheduled.warnings);
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }
-    Ok(Checked { outcome, fresh })
+    Ok(Checked {
+        outcome,
+        fresh: kept,
+    })
 }
 
 /// Each unit that asks for the same check as an earlier one, over the same files and with the same

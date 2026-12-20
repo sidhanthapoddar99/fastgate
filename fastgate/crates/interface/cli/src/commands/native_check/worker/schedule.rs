@@ -1,5 +1,6 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
+use super::retained::Retained;
 use fastgate_analytics::Store;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::UnitResult;
@@ -15,9 +16,11 @@ pub(in super::super) struct Scheduled {
     pub fresh_work: bool,
 }
 
-pub(in super::super) fn run(
+/// Each result is charged to `retained` before the run keeps it.
+pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project): (&Home, &ProjectId),
+    retained: &mut Retained,
     mut check: impl FnMut(&Job<'_>) -> Option<UnitResult>,
 ) -> Scheduled {
     let mut warnings = Vec::new();
@@ -32,7 +35,7 @@ pub(in super::super) fn run(
     let mut timings = Vec::new();
     for index in order(&history) {
         let job = &jobs[index];
-        let result = check(job);
+        let result = check(job).map(|unit| retained.keep(unit));
         if let Some(unit) = &result
             && unit.status() != fastgate_diag::findings::Status::NotRun
         {
@@ -106,6 +109,83 @@ fn order(history: &[Option<Duration>]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_diag::findings::{Finding, Level};
+    use fastgate_workspace::check::{Tool, Unit};
+
+    fn unit(index: usize) -> Unit {
+        Unit {
+            name: format!("package-{index:02}"),
+            tool: Tool::Ruff,
+            root: format!("packages/{index:02}"),
+            paths: vec!["src".into()],
+            launcher: Vec::new(),
+            executable: None,
+            version: "0.17.6".into(),
+            project_file: None,
+            args: Vec::new(),
+            clippy: Default::default(),
+            incremental: false,
+        }
+    }
+
+    /// A failed result for `job` with `count` findings, each within the unit's own limits.
+    fn failed(job: &Job<'_>, count: usize) -> UnitResult {
+        let findings = (0..count).map(|line| {
+            let mut finding = Finding::new(Level::Error, "an unused import after a rule change");
+            finding.file = Some(format!("{}/src/module.py", job.unit.root));
+            finding.line = Some(line as u32 + 1);
+            finding.rule = Some("F401".into());
+            finding
+        });
+        let unit = UnitResult::new(&job.unit.name, job.unit.tool.name());
+        fastgate_diag::findings::result::Evidence::native_failure(unit, findings.collect())
+            .expect("error findings")
+            .finish()
+    }
+
+    #[test]
+    fn many_units_with_findings_never_keep_more_than_the_run_can_report() {
+        // 50 packages with 10,000 findings each: every unit fits its own limit of 20,000, but the
+        // run would keep 500,000 findings and copies of them.
+        let dir = tempfile::tempdir().expect("home");
+        let located = fastgate_store::Located {
+            path: dir.path().join("home"),
+            source: fastgate_store::Source::Variable,
+        };
+        let home = Home::open(&located).expect("home");
+        let project = ProjectId::explicit("p").expect("project");
+        let units: Vec<_> = (0..50).map(unit).collect();
+        let jobs: Vec<_> = units
+            .iter()
+            .map(|unit| Job {
+                unit,
+                scope: fastgate_lint::Scope::Full,
+                limit: Duration::from_secs(60),
+            })
+            .collect();
+        let mut retained = Retained::new();
+        let scheduled = run(&jobs, (&home, &project), &mut retained, |job| {
+            Some(failed(job, 10_000))
+        });
+        let kept: usize = scheduled
+            .results
+            .iter()
+            .map(|unit| unit.findings().len())
+            .sum();
+        assert!(kept <= 100_000, "the run kept {kept} findings");
+        let full: Vec<_> = scheduled
+            .results
+            .iter()
+            .filter(|unit| unit.problems().iter().any(|d| d.code.id == "FG9019"))
+            .collect();
+        assert!(!full.is_empty(), "no unit says the run's report is full");
+        for unit in full {
+            assert!(unit.findings().is_empty(), "{}", unit.name());
+            assert_eq!(unit.status(), fastgate_diag::findings::Status::NotRun);
+            let cause = &unit.problems()[0].cause;
+            assert!(cause.starts_with(&format!("{}: ", unit.name())), "{cause}");
+        }
+    }
 
     #[test]
     fn orders_measured_units_longest_first_and_keeps_unknown_slots_and_ties() {

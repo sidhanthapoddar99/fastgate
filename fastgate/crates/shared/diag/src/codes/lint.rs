@@ -166,6 +166,18 @@ patched, because only a patched compiler reports that plugin's errors. Write \
     next: Some("fastgate config show"),
 };
 
+pub const REPORT_FULL: Code = Code {
+    id: "FG9019",
+    exit: ExitClass::CouldNotRun,
+    title: "a lint run's report is full",
+    explain: "A lint or typecheck run keeps every unit's findings until it writes its report, and \
+one report holds at most 100,000 findings in 16 MiB. A unit whose findings did not fit in what was \
+left is reported as not run, without its findings, and the message names it with its count and \
+size. Clean units still pass. Run fewer units at a time, such as one boundary, or fix the findings \
+the other units reported first.",
+    next: Some("fastgate lint --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &FINDINGS,
     &TOOL_MISSING,
@@ -181,4 +193,5 @@ pub const ALL: &[&Code] = &[
     &UNCOVERED_SOURCE,
     &ONE_RUNG,
     &TYPESCRIPT_CHECKER,
+    &REPORT_FULL,
 ];

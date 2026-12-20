@@ -356,13 +356,12 @@ printf 'test result: ok. ${passed} passed; 0 failed; 0 ignored; 0 measured; 3 fi
 `;
 
 // A stand-in for `systemd-run --user --scope … -- <command>`: it runs the command after `--`. One
-// that `fails` starts the preflight's `true` and refuses every other scope, as a user manager that
-// refuses a unit after the preflight passed would. checks.sh hands its tools a bare environment, so
-// the choice is written into the stand-in.
+// that `fails` refuses the scope, as a user manager without a bus or one that refuses the unit
+// would. checks.sh hands its tools a bare environment, so the choice is written into the stand-in.
 const fake_systemd_run = (fails: boolean) => `#!/usr/bin/env bash
 while (( $# )) && [[ $1 != -- ]]; do shift; done
 shift
-if ${fails} && [[ $1 != true ]]; then
+if ${fails}; then
   echo "Failed to start transient scope unit: Unit run-fixture.scope was already loaded" >&2
   exit 1
 fi
@@ -423,7 +422,7 @@ test("a filtered run with no passing test fails, and so do a filter that looks l
   expect(changed.code).not.toBe(0);
 });
 
-test("a test scope that systemd refuses after the preflight passed could not run, and never reads as a failed test", async () => {
+test("a test scope that systemd refuses could not run, and never reads as a failed test", async () => {
   const done = await fake_test(["--only", "a::"], 1, true);
   expect(done.out).toContain("Failed to start transient scope unit");
   expect(done.out).toContain("systemd-run --user could not start one");
