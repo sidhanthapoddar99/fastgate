@@ -308,10 +308,11 @@ Every error code, its exit code and its title:
   FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
   FG9013  3  a file the check read changed while it ran
   FG9014  3  a check rung has no unit to follow the changes
-  FG9015  3  lint reports exceeded their combined limit
+  FG9015  3  a unit's lint reports passed its limit
   FG9016  3  changed source was not covered by a native gate check
   FG9017  3  a language is checked on one gate rung only
   FG9018  3  the TypeScript checker of a tsc target
+  FG9019  3  a lint run's report is full
 next: fastgate explain FG1001
 --- stderr
 

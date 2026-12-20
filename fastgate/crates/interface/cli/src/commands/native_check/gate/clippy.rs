@@ -73,7 +73,7 @@ impl<'a> SharedClippy<'a> {
         loaded: &Loaded,
         repo: &Repo,
         pick: &Pick,
-    ) -> Vec<SharedCheck> {
+    ) -> Vec<SharedCheck<'_>> {
         let mut shared = Vec::new();
         let Some(evidence) = self
             .evidence
@@ -99,8 +99,8 @@ impl<'a> SharedClippy<'a> {
                 continue;
             }
             shared.push(SharedCheck {
-                result: original.clone().reported_as(name),
-                source: original.name().to_owned(),
+                original,
+                name: name.clone(),
             });
         }
         shared

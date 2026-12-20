@@ -2,6 +2,7 @@
 
 mod check;
 pub(super) mod report;
+mod retained;
 mod reuse;
 pub(super) mod schedule;
 

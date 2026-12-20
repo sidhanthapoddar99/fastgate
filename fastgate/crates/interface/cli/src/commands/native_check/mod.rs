@@ -280,16 +280,17 @@ fn outcome(
 
 use worker::report::text as results_text;
 
-fn report_budget() -> fastgate_lint::ReportBudget {
-    fastgate_lint::ReportBudget::new(8 << 20, 20_000)
-}
+/// What each native unit's report may hold. Every unit gets its own allowance under these.
+const REPORT_LIMITS: fastgate_lint::ReportLimits = fastgate_lint::ReportLimits {
+    bytes: 8 << 20,
+    findings: 20_000,
+};
 
 fn check_context<'a>(
     loaded: &'a fastgate_workspace::config::Loaded,
     pick: &'a pick::Pick,
     observed: &'a probe::Observation,
     threads: usize,
-    report_budget: &'a fastgate_lint::ReportBudget,
     control: fastgate_lint::Control<'a>,
 ) -> fastgate_lint::Ctx<'a> {
     fastgate_lint::Ctx {
@@ -298,7 +299,7 @@ fn check_context<'a>(
         threads,
         limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
         control: fastgate_lint::Control {
-            report_budget: Some(report_budget),
+            report_limits: Some(REPORT_LIMITS),
             publication_baseline: Some(observed.baseline()),
             receipts: Some(&observed.receipts),
             ..control

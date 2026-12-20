@@ -1,4 +1,9 @@
-//! One allowance shared by the native reports of a lint invocation.
+//! The allowance each unit's native reports get.
+//!
+//! Every unit gets its own, made when the unit starts, so a run with many units never lets one
+//! unit's clean output use up another's room. Memory stays bounded: a lane runs one unit at a time,
+//! so captured bytes peak at one allowance per lane, and the findings a run keeps grow with its
+//! configured units, each held to its own count.
 
 use super::invoke;
 use fastgate_diag::codes::lint as code;
@@ -6,17 +11,27 @@ use fastgate_exec::process::capture::ByteBudget;
 use fastgate_workspace::check::Unit;
 use std::sync::Mutex;
 
-/// Bounds native output before parsing and findings before collecting them across jobs.
+/// What one unit's native reports may hold: the bytes its tool prints over every invocation, and
+/// the findings fastgate keeps from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReportLimits {
+    pub bytes: usize,
+    pub findings: usize,
+}
+
+/// One unit's running allowance under its [`ReportLimits`].
 pub struct ReportBudget {
     bytes: ByteBudget,
+    findings: usize,
     remaining: Mutex<usize>,
 }
 
 impl ReportBudget {
-    pub fn new(bytes: usize, findings: usize) -> Self {
+    pub(crate) fn new(limits: ReportLimits) -> Self {
         Self {
-            bytes: ByteBudget::new(bytes),
-            remaining: Mutex::new(findings),
+            bytes: ByteBudget::new(limits.bytes),
+            findings: limits.findings,
+            remaining: Mutex::new(limits.findings),
         }
     }
 
@@ -24,14 +39,14 @@ impl ReportBudget {
         self.bytes.clone()
     }
 
-    /// Counts the unit's findings against the run's report limit; `Err` once it is spent.
+    /// Counts the unit's findings against its limit; `Err` once it is spent.
     pub fn charge(&self, unit: &Unit, findings: usize) -> invoke::Result<()> {
         let exhausted = || {
             invoke::error(
                 &code::REPORT_LIMIT,
                 format!(
-                    "{}: native reports exceeded the combined finding limit",
-                    unit.name
+                    "{}: native reports passed the unit's limit of {} findings",
+                    unit.name, self.findings
                 ),
             )
         };
