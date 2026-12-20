@@ -317,3 +317,22 @@ fn a_waiver_names_paths_and_comes_only_from_a_committed_file() {
     assert_ne!(exit, 0, "{out}");
     assert!(out.contains("`gate.without-paths` is set in"), "{out}");
 }
+
+/// The working tree is the truth: a tracked file deleted from disk, its deletion not yet staged,
+/// counts as gone for every check of the config against the files.
+#[test]
+fn a_waiver_whose_only_file_was_deleted_from_disk_is_stale() {
+    let sample = Sample::new();
+    let waiver = "[gate.without-paths]\nlint = [\"api/old.py\"]\n";
+    sample.write("fastgate.toml", &format!("{waiver}{CONFIG}"));
+    sample.write("api/app.py", "\n");
+    sample.write("api/old.py", "\n");
+    commit(sample.dir.path(), "a waiver for one file");
+    std::fs::remove_file(sample.dir.path().join("api/old.py")).unwrap();
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let stale = doc["diagnostics"].as_array().expect("diagnostics");
+    let stale: Vec<_> = stale.iter().filter(|d| d["code"] == "FG9020").collect();
+    assert_eq!(stale.len(), 1, "{doc}");
+    assert!(stale[0].to_string().contains("`api/old.py`"), "{doc}");
+}

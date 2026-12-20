@@ -123,9 +123,9 @@ A key in the wrong file stops the load and names the file it belongs in, because
 In 0.4.2, projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must migrate. FG2057 stops the load until they do. Projects from 0.3.2 and earlier can also have boundaries and targets in `fastgate.toml`, in `.fastgate/boundaries/<name>/settings` or in `.fastgate/targets/`.
 
 1. Run `fastgate config migrate --dry-run` and inspect the diff. Check bare names against tracked fixtures at every depth.
-2. Run `fastgate config migrate`. It moves `.fastgate/.fastignore` to the project root, keeping comments and order. The former `[cache] exclude` names become literal lines. Project `[cache] include-ignored` entries become `!` lines. Where needed, the conversion reopens parent folders while keeping siblings excluded.
+2. Run `fastgate config migrate`. It moves `.fastgate/.fastignore` to the project root, keeping comments and order. The former `[cache] exclude` names become literal lines. Project `[cache] include-ignored` entries become `!` lines. Where needed, the conversion reopens parent folders while keeping siblings excluded. From 0.4.3, the comments on the two `[cache]` keys leave `fastgate.toml` with them, and a `[cache]` table they leave empty goes too, with the comment above it: write a note worth keeping into `.fastignore` as a `#` line.
 3. Check the targets’ `reads`. They now include each target’s effective `include-ignored` list, including boundary defaults and explicit empty overrides. Boundary `ignore` stays local. The old keys cannot be used alongside the new files.
-4. Run `fastgate check` and `fastgate config migrate --check`. Commit the TOML files, the rule files and removal of the old files together.
+4. Run `fastgate check` and `fastgate config migrate --check`. From 0.4.3, `fastgate check` reads the working tree, so a moved file counts as gone before you stage its removal. Commit the TOML files, the rule files and removal of the old files together.
 
 - A target of the old `.fastgate/targets/` was opt-in without saying so. It gets `selection = "opt-in"`.
 - Migration sets `[general] min-version` to the version that converted the project. A 0.4.2 conversion writes `min-version = "0.4.2"` and preserves any higher minimum.
