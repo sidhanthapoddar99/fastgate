@@ -506,7 +506,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 
 - `fastgate cache status` lists what each project stores, with its build folders.
 - A run that leaves the project's passes over `[retention] max-pass-bytes` automatically removes the oldest after reporting the result, down to 90% of the limit. The default is 512 MiB per project. See `02_config.md` § Room for stored passes.
-- `fastgate cache prune` shows what manual cleanup would remove. `fastgate cache prune --apply` uses the project's last recorded override or the current global default.
+- `fastgate cache prune` shows what manual cleanup would remove. `fastgate cache prune --apply` uses the project's last recorded override or the current global default. `--project <id>` limits either one, and `fastgate cache status --project <id>`, to one project.
 - A manual prune also removes every shared Rust build folder that no run holds, so the next run fills a new one.
 - fastgate removes a shared Rust build folder, a CMake build folder or a project's shared C and C++ objects by itself after 30 days without a run.
 - Cargo never removes the old builds in a `target/incremental` folder, and they can reach tens of GB. After a run of a Rust target has given its answer, at most once a day, fastgate removes there what no build wrote for two days, or the days `[retention] old-builds-after-days` sets. It keeps the newest eight builds of each crate, or `old-builds-keep`, waits for no running build and takes about two seconds at most. It does so in the checkout's own `target/` and in the shared build folders, on Linux only.
