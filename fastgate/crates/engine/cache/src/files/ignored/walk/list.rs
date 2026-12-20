@@ -123,6 +123,8 @@ impl Walk<'_> {
             let child = self.entry(path, (name.clone(), kind), meta, programs.is_some())?;
             self.listed(path, child, programs, children.as_deref_mut())?;
         }
+        #[cfg(test)]
+        crate::files::tests::listed_folder(&self.look.root.join(path));
         Ok(())
     }
 

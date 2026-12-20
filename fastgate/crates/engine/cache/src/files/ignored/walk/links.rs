@@ -14,6 +14,23 @@ impl Walk<'_> {
         if !self.globs.scoped() || self.output(path) {
             return Ok(());
         }
+        self.leave_out(path)
+    }
+
+    /// Leaves out a listed entry whose output proof, worked out for its own type, found none. Asked
+    /// as a folder, as [`Self::omit`] asks, a file can differ in one way only: a `.fastignore` rule
+    /// for folders that the config does not lift.
+    pub(super) fn omit_listed(&mut self, path: &str, folder: bool) -> Result<(), Stop> {
+        let excluded =
+            || self.look.exclude.skips(path.as_ref(), true) && !self.globs.lifts(path, true);
+        if !self.globs.scoped() || !folder && excluded() {
+            return Ok(());
+        }
+        self.leave_out(path)
+    }
+
+    /// Leaves out the entry at `path`, asking the disk now whether it is a link.
+    pub(super) fn leave_out(&mut self, path: &str) -> Result<(), Stop> {
         let full = self.look.root.join(path);
         if !is_link(&full) {
             self.uncovered.push(path.into());

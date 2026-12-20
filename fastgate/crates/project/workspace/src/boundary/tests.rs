@@ -421,3 +421,34 @@ runner='go'"
         assert!(scope.matches(file, Untracked), "{file}");
     }
 }
+
+/// Two targets of one boundary have scopes that hash alike, so their walks can be told to match;
+/// another boundary, or the same one with one more include, hashes apart.
+#[test]
+fn scopes_hash_alike_only_for_the_same_boundary_rules() {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let text = format!(
+        "{APP}
+[boundary.left]
+paths=['left/**']
+[boundary.right]
+paths=['right/**']
+[target.one]
+boundary='left'
+runner='go'
+[target.two]
+boundary='left'
+runner='go'
+[target.three]
+boundary='right'
+runner='go'"
+    );
+    let file = &project(&text).unwrap().project;
+    let hash =
+        |scope: &super::Scope| BuildHasherDefault::<DefaultHasher>::default().hash_one(scope);
+    let scope = |target: &str| hash(&super::Scope::new(file, target).unwrap());
+    assert_eq!(scope("one"), scope("two"));
+    assert_ne!(scope("one"), scope("three"));
+    let wider = hash(&super::Scope::reaching_all(file, "one").unwrap());
+    assert_ne!(scope("one"), wider);
+}
