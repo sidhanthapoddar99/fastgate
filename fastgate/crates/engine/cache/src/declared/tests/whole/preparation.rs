@@ -25,7 +25,7 @@ fn changed(before: &Preparation, after: &Preparation, name: &str) {
 
 /// The steps' own check sees `name` move, though the handoff, which holds folders by name, may not.
 fn across_the_steps(before: &Preparation, after: &Preparation, name: &str) {
-    assert!(!before.settled(after), "{name}");
+    assert_ne!(before, after, "{name}");
     let (paths, removed) = before.changed(after);
     assert_eq!(removed, 0);
     assert!(paths.contains(&PathBuf::from(name)), "{name}: {paths:?}");
@@ -97,26 +97,15 @@ fn transient_child_moves_its_parent_even_when_git_collapses_it() {
 }
 
 #[test]
-fn a_new_entry_the_pass_does_not_count_leaves_its_folder_settled() {
+fn a_new_entry_the_pass_does_not_count_moves_its_folder_only_across_the_steps() {
     let c = Checkout::new("");
     let before = seeing(&c, Sees::Folders);
     c.write("app/dist/log", "another target's log");
     let after = seeing(&c, Sees::Folders);
-    assert_ne!(before, after, "the folder's stamp moved");
-    assert!(before.settled(&after));
-    assert_eq!(before.changed(&after), (Vec::new(), 0));
+    across_the_steps(&before, &after, "app");
     assert_eq!(before.digest(), after.digest());
-}
-
-#[test]
-fn an_uncounted_entry_from_before_the_look_explains_no_move() {
-    let c = Checkout::new("");
-    c.write("app/dist/log", "an old log");
-    let at = c.dir.path().join("app");
-    let before = seeing(&c, Sees::Folders);
-    fs::write(at.join("seed"), "good").unwrap();
-    fs::remove_file(at.join("seed")).unwrap();
-    across_the_steps(&before, &seeing(&c, Sees::Folders), "app");
+    let details = details_of(&before);
+    assert_eq!(after.worker_changes(&details), (Vec::new(), 0));
 }
 
 #[cfg(unix)]

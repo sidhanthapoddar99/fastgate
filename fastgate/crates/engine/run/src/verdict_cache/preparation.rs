@@ -13,14 +13,6 @@ pub struct Revision {
     pub paths: std::sync::Arc<Preparation>,
 }
 
-impl Revision {
-    /// Whether `after` holds the same inputs across the steps, where a folder whose stamp moved
-    /// only through an entry the pass does not count still holds them.
-    pub fn settled(&self, after: &Self) -> bool {
-        self.snapshot == after.snapshot && self.paths.settled(&after.paths)
-    }
-}
-
 pub type Revisions = BTreeMap<String, Option<Revision>>;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

@@ -125,15 +125,7 @@ impl Driver<'_, '_> {
         let step = job.steps.as_ref()?.recipe.first()?;
         let missing = before.keys().ne(after.keys())
             || before.values().chain(after.values()).any(Option::is_none);
-        let settled = || {
-            before.iter().all(|(name, old)| {
-                let new = after.get(name).and_then(Option::as_ref);
-                old.as_ref()
-                    .zip(new)
-                    .is_some_and(|(old, new)| old.settled(new))
-            })
-        };
-        if !missing && settled() {
+        if !missing && before == after {
             return None;
         }
         let pairs = before.iter().filter_map(|(name, old)| {

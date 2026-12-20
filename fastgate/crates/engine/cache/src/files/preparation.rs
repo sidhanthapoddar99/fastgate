@@ -2,13 +2,11 @@
 //! including those of directories where a temporary name could have vanished.
 //! All evidence here lives only for this invocation.
 //!
-//! A folder's stamp also moves when an entry the pass does not count comes or goes, such as a
-//! log file another target writes. Across the steps, a folder whose stamp alone moved still
-//! counts as unchanged when such an entry changed after the earlier look. At the handoff, after
-//! the steps ended, a folder counts by its name alone, because the file rows already hold every
-//! entry the pass counts and a temporary entry can no longer reach the steps' outputs.
-
-mod settled;
+//! Across the steps every stamp counts, because only a folder's stamp shows a counted entry made
+//! and removed meanwhile. At the handoff, after the steps ended, a folder counts by its name
+//! alone: the file rows already hold every entry the pass counts, and a temporary entry can no
+//! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
+//! must not stop a consumer.
 
 use super::ignored::{Entries, Ignored};
 use super::stamp::Stamp;
@@ -27,23 +25,11 @@ use std::time::Instant;
 // one machine word per key when moving the sorted rows out of a look.
 type Rows = BTreeMap<Box<Path>, [u8; 32]>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Preparation {
     files: Rows,
     directories: Rows,
-    /// The checkout the rows are relative to.
-    root: PathBuf,
-    /// A moment on the change-time clock before any folder stamp was read.
-    looked: (i64, i64),
 }
-
-impl PartialEq for Preparation {
-    fn eq(&self, other: &Self) -> bool {
-        self.files == other.files && self.directories == other.directories
-    }
-}
-
-impl Eq for Preparation {}
 
 fn path_id(path: &Path) -> [u8; 16] {
     let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
@@ -161,18 +147,12 @@ impl Preparation {
         let mut parents = BTreeSet::new();
         let mut removed = BTreeSet::new();
         for (before, after) in pairs {
-            for (old, new, folders) in [
-                (&before.files, &after.files, false),
-                (&before.directories, &after.directories, true),
+            for (old, new) in [
+                (&before.files, &after.files),
+                (&before.directories, &after.directories),
             ] {
                 for (name, revision) in new {
-                    let moved = match old.get(name) {
-                        Some(prior) if folders && prior != revision => {
-                            !before.moved_uncounted(after, name)
-                        }
-                        prior => prior != Some(revision),
-                    };
-                    if moved {
+                    if old.get(name) != Some(revision) {
                         paths.insert(name.as_ref());
                         parents.extend(name.ancestors().skip(1));
                     }
@@ -215,8 +195,6 @@ fn children<'a>(paths: BTreeSet<&'a Path>, parents: BTreeSet<&'a Path>) -> Vec<P
 pub(crate) struct Directories {
     collapsed: OnceLock<Result<BTreeSet<PathBuf>, Unkeyable>>,
     seen: Mutex<Rows>,
-    /// Taken before the first folder stamp of this moment, which every leaf shares.
-    looked: OnceLock<(i64, i64)>,
 }
 
 impl Directories {
@@ -278,13 +256,10 @@ impl Directories {
         // Explicit reads reach through project exclusions, even when the
         // declared file is absent or a glob has no matches at either look.
         directories.extend(ignored.read_parents.keys().map(PathBuf::from));
-        let looked = *self.looked.get_or_init(file::stamped_now);
         let directories = self.observe(files.root(), directories, until)?;
         Ok(Preparation {
             files: rows,
             directories,
-            root: files.root().to_owned(),
-            looked,
         })
     }
 

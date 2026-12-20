@@ -463,7 +463,7 @@ fn preparation_catches_a_transient_child_beside_an_ignored_sibling_in_scope() {
     assert_eq!(fs::read(&temporary).unwrap(), b"good");
     fs::remove_file(temporary).unwrap();
     let after = proof();
-    assert!(!before.settled(&after));
+    assert_ne!(before, after);
     assert_eq!(
         before.changed(&after),
         (vec!["front/cache/nested".into()], 0)

@@ -482,15 +482,13 @@ test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
     s
 }
 
-/// Both consumers ran on one preparation, and neither was told its inputs moved.
-fn prepared_once(s: &Sample, doc: &Value) {
+/// The step ran `attempts` times and both consumers ran after it.
+fn both_ran(s: &Sample, doc: &Value, attempts: usize) {
     let root = s.dir.path();
-    let attempts = std::fs::read_to_string(root.join(".git/attempts")).unwrap();
-    assert_eq!(attempts.lines().count(), 1, "{doc}");
+    let made = std::fs::read_to_string(root.join(".git/attempts")).unwrap();
+    assert_eq!(made.lines().count(), attempts, "{doc}");
     for name in ["a", "b"] {
         assert!(root.join(format!(".git/ran-{name}")).exists(), "{doc}");
-        let note = &common::target(doc, name)["cache"]["preparation"];
-        assert!(note.is_null(), "{note}");
     }
 }
 
@@ -502,11 +500,18 @@ fn a_new_ignored_file_beside_a_tracked_one_lets_the_next_consumer_start() {
         &[common::FIXED_QUEUE],
     );
     assert_eq!(code(&out), 0, "{doc}");
-    prepared_once(&s, &doc);
+    both_ran(&s, &doc, 1);
+    for name in ["a", "b"] {
+        let note = &common::target(&doc, name)["cache"]["preparation"];
+        assert!(note.is_null(), "{note}");
+    }
 }
 
+/// Across the steps a folder's stamp still counts, because only it shows a counted file made and
+/// removed meanwhile, and it cannot tell that from an ignored log. The steps run again, and the
+/// consumers then start.
 #[test]
-fn a_new_ignored_file_written_while_the_steps_run_does_not_run_them_again() {
+fn a_new_ignored_file_written_while_the_steps_run_runs_them_again_and_the_consumers_start() {
     let s = logging_stage();
     let root = s.dir.path();
     let barrier = root.join(".git/barrier");
@@ -536,5 +541,8 @@ fn a_new_ignored_file_written_while_the_steps_run_does_not_run_them_again() {
     std::io::Write::write_all(&mut release, b"go\n").unwrap();
     let out = child.wait_with_output().unwrap();
     let doc = common::assert_json_exit(&out, 0);
-    prepared_once(&s, &doc);
+    both_ran(&s, &doc, 2);
+    let note = &common::target(&doc, "a")["cache"]["preparation"];
+    assert_eq!(note["outcome"], "retried", "{note}");
+    assert_eq!(note["paths"], serde_json::json!(["logs"]), "{note}");
 }
