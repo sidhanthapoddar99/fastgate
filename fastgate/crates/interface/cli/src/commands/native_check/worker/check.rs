@@ -27,9 +27,24 @@ pub(in crate::commands::native_check) struct SharedCheck<'a> {
     pub name: String,
 }
 
+/// What a gate rung takes from an earlier rung of the same gate.
+#[derive(Default)]
+pub(in crate::commands::native_check) struct Borrowed<'a> {
+    /// Each unit an exact twin on the earlier rung answered, so it does not run.
+    pub aliases: Vec<SharedCheck<'a>>,
+    /// Verified passes whose tools also answer for this rung. They prove coverage of the paths
+    /// they checked and nothing else: every unit of this rung still runs. The rung reads them
+    /// where the earlier rung keeps them, and copies none.
+    pub credit: Vec<&'a UnitResult>,
+}
+
 pub(in crate::commands::native_check) struct Checked {
     pub outcome: Outcome,
+    /// Whether a carried pass in [`Borrowed::credit`] proved a path of this rung.
+    pub credited: bool,
     pub fresh: Vec<UnitResult>,
+    /// The passes that stored results answered, confirmed again after the fresh work ended.
+    pub answered: Vec<UnitResult>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -43,11 +58,12 @@ pub(in crate::commands::native_check) fn check(
     lease: &Lease,
     home: &fastgate_store::Home,
     project: &fastgate_store::ProjectId,
-    shared: &[SharedCheck<'_>],
+    borrowed: &Borrowed<'_>,
 ) -> Result<Checked, Failure> {
     // Every result the run keeps is charged before it is kept, copies included.
     let mut retained = Retained::new();
-    let shared: Vec<_> = shared
+    let shared: Vec<_> = borrowed
+        .aliases
         .iter()
         .map(|unit| retained.copy(unit.original, &unit.name))
         .collect();
@@ -79,8 +95,17 @@ pub(in crate::commands::native_check) fn check(
             let note = notes.get(unit.name());
             unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
         }
-        let report = outcome(json, reference, loaded, pick, &units, skipped);
-        lease_report(report, lease).diagnostics(warnings)
+        let judged = outcome(
+            json,
+            reference,
+            loaded,
+            pick,
+            &units,
+            skipped,
+            &borrowed.credit,
+        );
+        let report = lease_report(judged.outcome, lease).diagnostics(warnings);
+        (report, judged.credited)
     };
     let settle = |answers, ran: Vec<(String, Proved)>| {
         let ground = ground.as_ref();
@@ -88,9 +113,13 @@ pub(in crate::commands::native_check) fn check(
     };
     if jobs.is_empty() {
         let settled = settle(answers, Vec::new());
+        let carried = passes(&mut retained, &answered);
+        let (outcome, credited) = report(joined([shared, answered]), &[], settled);
         return Ok(Checked {
-            outcome: report(joined([shared, answered]), &[], settled),
+            outcome,
+            credited,
             fresh: Vec::new(),
+            answered: carried,
         });
     }
     let serial = pick.short_capture_batch(&jobs);
@@ -187,19 +216,28 @@ pub(in crate::commands::native_check) fn check(
         ground.look_again(&mut answered);
     }
     // Only a pass can answer for another rung, so only passes are copied for it.
-    let passed = fresh.iter().filter(|unit| unit.status() == Status::Passed);
-    let kept: Vec<_> = passed
-        .map(|unit| retained.copy(unit, unit.name()))
-        .collect();
+    let kept = passes(&mut retained, &fresh);
+    let carried = passes(&mut retained, &answered);
     let units = joined([fresh, shared, answered]);
-    let mut outcome = report(units, &skipped, settled).diagnostics(scheduled.warnings);
+    let (outcome, credited) = report(units, &skipped, settled);
+    let mut outcome = outcome.diagnostics(scheduled.warnings);
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }
     Ok(Checked {
         outcome,
+        credited,
         fresh: kept,
+        answered: carried,
     })
+}
+
+/// A charged copy of each pass in `units`, which another rung of the gate may take.
+fn passes(retained: &mut Retained, units: &[UnitResult]) -> Vec<UnitResult> {
+    let passed = units.iter().filter(|unit| unit.status() == Status::Passed);
+    passed
+        .map(|unit| retained.copy(unit, unit.name()))
+        .collect()
 }
 
 /// The results of `parts` in one list, moved, not copied.

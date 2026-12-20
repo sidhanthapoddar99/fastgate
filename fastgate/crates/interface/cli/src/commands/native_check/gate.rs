@@ -26,25 +26,27 @@ pub(in crate::commands) fn borrowed_rung(
     } else {
         None
     };
-    let shared = if pick.kind == Kind::Typecheck {
-        clippy
-            .as_deref()
-            .map(|clippy| clippy.typecheck(reference, loaded, repo, pick))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let borrowed = match clippy.as_deref() {
+        Some(clippy) if pick.kind == Kind::Typecheck => {
+            clippy.typecheck(reference, loaded, repo, pick)
+        }
+        _ => worker::Borrowed::default(),
     };
-    let (mut report, fresh) = if no_work {
-        (
-            outcome(false, reference, loaded, pick, &[], &[]),
-            Vec::new(),
-        )
+    let (mut report, credited, fresh, answered) = if no_work {
+        let judged = outcome(false, reference, loaded, pick, &[], &[], &borrowed.credit);
+        (judged.outcome, judged.credited, Vec::new(), Vec::new())
     } else {
         let (lease, home, project) = scope;
         let checked = worker::check(
-            false, reference, loaded, repo, pick, &observed, lease, home, project, &shared,
+            false, reference, loaded, repo, pick, &observed, lease, home, project, &borrowed,
         )?;
-        (checked.outcome, checked.fresh)
+        let worker::Checked {
+            outcome,
+            credited,
+            fresh,
+            answered,
+        } = checked;
+        (outcome, credited, fresh, answered)
     };
     let (current, current_repo, current_pick) = refresh()?;
     observed.confirm_pick(
@@ -55,18 +57,20 @@ pub(in crate::commands) fn borrowed_rung(
         &current_pick,
         !no_work,
     )?;
-    if !shared.is_empty()
+    if (!borrowed.aliases.is_empty() || credited)
         && !clippy
             .as_deref()
             .is_some_and(|clippy| clippy.confirm(reference, &current, &current_repo))
     {
         return Err(probe::drift(
-            "the shared Clippy inputs changed while typecheck was running",
+            "the lint Clippy inputs that typecheck used changed while typecheck was running",
         ));
     }
     // The shared units borrow the lint rung's evidence, so they are named before it can change.
-    if !shared.is_empty() {
-        let aliases = shared
+    let aliased = !borrowed.aliases.is_empty();
+    if aliased {
+        let aliases = borrowed
+            .aliases
             .iter()
             .map(|unit| (unit.name.as_str(), unit.original.name()))
             .collect::<std::collections::BTreeMap<_, _>>();
@@ -75,10 +79,13 @@ pub(in crate::commands) fn borrowed_rung(
 
     let mut evidence = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
-    if evidence.live.has_window()
-        && let Some((binding, clippy)) = binding.zip(clippy)
-    {
-        clippy.remember(binding, evidence.live, fresh);
+    if let Some(clippy) = clippy {
+        if let Some(binding) = binding {
+            clippy.remember(binding, evidence.live, fresh, answered);
+        }
+        // An exact twin's alias borrows the same lint evidence as a credit does, so either one
+        // makes the gate confirm that evidence again after the rung's command units.
+        clippy.lent |= credited || aliased;
     }
     Ok(report)
 }

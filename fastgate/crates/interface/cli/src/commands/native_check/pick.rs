@@ -1,6 +1,6 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
-use super::Kind;
+use super::{Kind, coverage};
 use crate::frame::spec::{self, Failure};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
@@ -46,6 +46,9 @@ pub(in crate::commands) struct Pick {
     pub(super) warnings: Vec<Diagnostic>,
     /// Each TypeScript type-check unit's checker, as `selection::checkers` chose it.
     pub(crate) checkers: std::collections::BTreeMap<String, String>,
+    /// Whether the pick runs every unit, as `fastgate gate --all` does, rather than what a change
+    /// reaches.
+    whole: bool,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -79,7 +82,20 @@ pub(in crate::commands) fn pick(
     inventory: &Inventory,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
-    let [pick] = picks([kind], loaded, repo, changed, inventory, target)?;
+    let [pick] = picks([kind], loaded, repo, changed, inventory, target, false)?;
+    Ok(pick)
+}
+
+/// The gate's pick of one rung, which may borrow: a rung with no unit of its own, whose coverage
+/// a unit on another rung of the gate lends, is picked with no unit.
+pub(in crate::commands) fn gate_pick(
+    kind: Kind,
+    loaded: &Loaded,
+    repo: &Repo,
+    changed: &Changed,
+    inventory: &Inventory,
+) -> Result<Pick, Failure> {
+    let [pick] = picks([kind], loaded, repo, changed, inventory, None, true)?;
     Ok(pick)
 }
 
@@ -97,6 +113,7 @@ pub(in crate::commands) fn pair(
         changed,
         inventory,
         None,
+        true,
     )
 }
 
@@ -123,6 +140,7 @@ fn picks<const N: usize>(
     changed: &Changed,
     inventory: &Inventory,
     target: Option<&str>,
+    borrow: bool,
 ) -> Result<[Pick; N], Failure> {
     let has_paths = !changed.paths.is_empty() || !changed.outside.is_empty();
     let mut files = if has_paths {
@@ -158,7 +176,10 @@ fn picks<const N: usize>(
         .into_iter()
         .zip(configs)
         .map(|(kind, configs)| {
-            let units = if let Some(target) = target {
+            let units = if borrow && !has_units(kind, loaded) && coverage::has_lender(kind, loaded)
+            {
+                Ok(Selected::default())
+            } else if let Some(target) = target {
                 named(
                     kind,
                     loaded,
@@ -225,6 +246,7 @@ fn picks<const N: usize>(
             gate_sources: Vec::new(),
             warnings: changed.hidden.iter().map(Hidden::warning).collect(),
             checkers: Default::default(),
+            whole: false,
         }
         .project_inventory(loaded)
     }))
@@ -251,7 +273,7 @@ pub(in crate::commands) fn full(
         .into_iter()
         .map(|name| UnitPick::new(name.clone(), true))
         .collect();
-    if units.is_empty() && commands.is_empty() {
+    if units.is_empty() && commands.is_empty() && !coverage::has_lender(kind, loaded) {
         return Err(failure(format!(
             "the config declares no {} unit for the gate",
             kind.label()
@@ -271,17 +293,19 @@ pub(in crate::commands) fn full(
         gate_sources: Vec::new(),
         warnings: Vec::new(),
         checkers: Default::default(),
+        whole: true,
     }
     .project_inventory(loaded))
 }
 
 /// Refuses a config with no unit of `kind`, native or command, that a change or a full run can
-/// select.
+/// select, and no unit on another rung of the gate that lends to it.
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
     if loaded.config.model.targets.iter().any(|(name, target)| {
         on_rung(kind, loaded, name)
             && target.selection != fastgate_workspace::select::SelectionKind::OptIn
-    }) {
+    }) || coverage::has_lender(kind, loaded)
+    {
         Ok(())
     } else {
         Err(failure(format!(
@@ -293,9 +317,10 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
 
 /// The outcome of a rung that the config names no unit for: nothing was checked, which is said and
 /// is no pass. Units that only run by name are a mistake in the config, and stay a fault.
-/// The gate rung's answer when the config has no unit for it, or `None` when it has one. A rung
-/// that `[gate] without` names checked nothing on purpose. Any other rung that checked nothing could
-/// not run, because a gate that passes with it would read as green for code no tool looked at.
+/// The gate rung's answer when the config has no unit for it, or `None` when it has one or when a
+/// unit on another rung lends it coverage. A rung that `[gate] without` names checked nothing on
+/// purpose. Any other rung that checked nothing could not run, because a gate that passes with it
+/// would read as green for code no tool looked at.
 pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
     let mut targets = loaded.config.model.targets.values();
     if targets.any(|target| kind.rungs().contains(&target.rung)) {
@@ -307,6 +332,9 @@ pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::
     let rung = kind.gate_rung();
     if loaded.config.gate_without.contains(&rung) {
         return Some(outcome.field("left_out", true));
+    }
+    if coverage::has_lender(kind, loaded) {
+        return None;
     }
     let why = format!(
         "the config has no {} unit, so nothing was checked; add one, or write `without = [\"{}\"]` under `[gate]` when the project has none on purpose",
@@ -344,6 +372,12 @@ impl Pick {
                     .jobs(loaded)
                     .iter()
                     .all(|job| matches!(job.scope, Scope::Changed(_))))
+    }
+
+    /// Whether a whole run picked no unit of this rung, so only a pass another rung of the gate
+    /// lent can speak for it.
+    pub(super) fn borrows_whole(&self) -> bool {
+        self.whole && self.units.is_empty() && self.commands.is_empty()
     }
 
     pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {

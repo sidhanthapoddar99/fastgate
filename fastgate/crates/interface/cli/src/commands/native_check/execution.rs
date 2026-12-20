@@ -24,7 +24,8 @@ pub(super) fn execute(
     }
 
     let report = if no_work {
-        outcome(ctx.json, reference, &loaded, &pick, &[], &[])
+        outcome(ctx.json, reference, &loaded, &pick, &[], &[], &[])
+            .outcome
             .diagnostics(loaded.warnings.iter().cloned())
     } else {
         worker::run(ctx, reference, &loaded, &repo, &pick, &observed, &binding)?
