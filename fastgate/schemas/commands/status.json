@@ -478,13 +478,14 @@
     },
     "activity_bucket": {
       "type": "object",
-      "required": ["age", "day", "hour", "starter", "project", "runs", "passed", "failed", "not_run", "interrupted", "whole_ms", "waited_ms", "built_ms", "tested_ms", "parts_unknown", "tests", "tests_unknown", "reused", "saved_ms", "saved_unknown", "cpu_ms", "cpu_unknown", "reserved_most", "reserved_unknown", "peak_most", "peak_unknown", "waited_memory"],
+      "required": ["age", "day", "hour", "starter", "project", "narrowed", "runs", "passed", "failed", "not_run", "interrupted", "whole_ms", "waited_ms", "built_ms", "tested_ms", "parts_unknown", "tests", "tests_unknown", "reused", "saved_ms", "saved_unknown", "cpu_ms", "cpu_unknown", "reserved_most", "reserved_unknown", "peak_most", "peak_unknown", "waited_memory"],
       "properties": {
         "age": {"type": "integer", "minimum": 0},
         "day": {"type": "string"},
         "hour": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 23}, {"type": "null"}]},
         "starter": {"type": "string"},
         "project": {"type": "string"},
+        "narrowed": {"type": "boolean"},
         "runs": {"type": "integer", "minimum": 0},
         "passed": {"type": "integer", "minimum": 0},
         "failed": {"type": "integer", "minimum": 0},
@@ -508,14 +509,15 @@
         "peak_unknown": {"type": "integer", "minimum": 0},
         "waited_memory": {"type": "integer", "minimum": 0}
       },
-      "description": "One local hour (hour set) or day (hour null) of one starter in one project. A sum leaves out what its _unknown counts; reserved_most and peak_most are the largest single values, null when none was recorded."
+      "description": "One local hour (hour set) or day (hour null) of one starter in one project, of its narrowed runs (given --filter or --case) or of its full ones. A sum leaves out what its _unknown counts; reserved_most and peak_most are the largest single values, null when none was recorded."
     },
     "starter_sums": {
       "type": "object",
-      "required": ["days", "starter", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
+      "required": ["days", "starter", "narrowed", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
       "properties": {
         "days": {"enum": [1, 7, 30, 92]},
         "starter": {"type": "string"},
+        "narrowed": {"type": "boolean"},
         "runs": {"type": "integer", "minimum": 0},
         "failed": {"type": "integer", "minimum": 0},
         "sessions": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
@@ -527,7 +529,7 @@
         "args_unknown": {"type": "integer", "minimum": 0},
         "same_again": {"type": "integer", "minimum": 0}
       },
-      "description": "One starter over the last days, today included. gap_ms is about the median, within a tenth of it, read from buckets. sessions, gap_ms and to_green are null when no run gave them."
+      "description": "One starter over the last days, today included: its full runs only (narrowed false) or every run, narrowed ones included (narrowed true). gap_ms is about the median, within a tenth of it, read from buckets. sessions, gap_ms and to_green are null when no run gave them."
     },
     "part_activity": {
       "oneOf": [

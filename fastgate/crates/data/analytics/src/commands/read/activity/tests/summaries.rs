@@ -109,25 +109,30 @@ fn summaries_kept_one_command_at_a_time_match_those_filled_from_the_kept_rows() 
     assert!(want.starters.iter().any(|s| s.same_again > 0));
 }
 
+/// The view only reads, and an older build in another checkout keeps adding commands, so a read
+/// adds the waiting ones itself and is never left blank.
 #[test]
-fn an_older_builds_commands_wait_and_are_added_with_this_builds_next_one() {
+fn a_read_counts_an_older_builds_commands_before_they_are_added() {
     let commands = varied();
     let one_by_one = tempfile::tempdir().expect("temp");
     let mut ours = store(one_by_one.path());
-    for c in &commands {
-        keep(&mut ours, c);
-    }
     let mixed = tempfile::tempdir().expect("temp");
+    // This build has opened the store once, so it has summaries for the older build's commands to
+    // wait for.
+    drop(store(mixed.path()));
     for (n, c) in commands.iter().enumerate() {
+        keep(&mut ours, c);
         match n % 3 {
             // A build that knows the summaries is open beside the older one the whole time.
             0 => keep(&mut older(mixed.path()), c),
             _ => keep(&mut store(mixed.path()), c),
         }
-        let caught_up = activity(&reader(mixed.path()), NOW).expect("read");
-        assert_eq!(caught_up.is_some(), n % 3 != 0, "after command {n}");
+        assert_eq!(
+            read(mixed.path()),
+            read(one_by_one.path()),
+            "after command {n}"
+        );
     }
-    assert_eq!(read(mixed.path()), read(one_by_one.path()));
 }
 
 #[test]
@@ -178,4 +183,38 @@ fn a_dropped_day_takes_its_summaries_whichever_build_drops_it() {
             "no summary outlives its day"
         );
     }
+}
+
+/// A run given `--filter` or `--case` is narrowed: its buckets stand apart, so a page that hides
+/// narrowed runs leaves them out, and each starter is told without them and with them.
+#[test]
+fn a_narrowed_run_is_summed_apart_and_each_starter_is_told_without_and_with_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut ours = store(dir.path());
+    let at = midnight() + 10 * HOUR;
+    let full = command("full", at);
+    let mut narrowed = command("narrowed", at + MINUTE);
+    narrowed.filter = Some("--filter api".into());
+    keep(&mut ours, &full);
+    keep(&mut ours, &narrowed);
+    let read = read(dir.path());
+    let runs = |list: &[crate::commands::Bucket]| -> Vec<(bool, u64)> {
+        list.iter().map(|b| (b.narrowed, b.sums.runs)).collect()
+    };
+    assert_eq!(runs(&read.hours), [(false, 1), (true, 1)]);
+    assert_eq!(runs(&read.days), [(false, 1), (true, 1)]);
+    let today = |narrowed: bool| {
+        let found = read
+            .starters
+            .iter()
+            .find(|s| s.days == 1 && s.narrowed == narrowed);
+        found.expect("the agent today").clone()
+    };
+    let (without, with) = (today(false), today(true));
+    assert_eq!(
+        (without.runs, without.sessions, without.gap),
+        (1, Some(1), None)
+    );
+    assert_eq!((with.runs, with.sessions), (2, Some(1)));
+    assert!(with.gap.is_some(), "a minute between the two");
 }

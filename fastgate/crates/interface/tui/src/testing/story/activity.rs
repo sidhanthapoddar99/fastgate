@@ -101,6 +101,7 @@ fn bucket((age, hour): (u32, u8), starter: &str, project: &str, runs: u64, roll:
         hour: Some(hour),
         starter: starter.into(),
         project: project.into(),
+        narrowed: false,
         runs,
         passed: runs - red,
         failed: red,
@@ -171,6 +172,7 @@ fn sums(days: &[Bucket]) -> Vec<StarterSums> {
             all.push(StarterSums {
                 days: range,
                 starter: starter.into(),
+                narrowed: true,
                 runs,
                 failed,
                 sessions: agent.then(|| runs.div_ceil(each)),

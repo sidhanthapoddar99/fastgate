@@ -898,6 +898,7 @@
     "hour": 11,
     "starter": "Claude Code",
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "runs": 3,
     "passed": 1,
     "failed": 1,
@@ -929,6 +930,7 @@
     "hour": null,
     "starter": "Claude Code",
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "runs": 3,
     "passed": 1,
     "failed": 1,
@@ -957,6 +959,7 @@
    {
     "days": 1,
     "starter": "Claude Code",
+    "narrowed": true,
     "runs": 3,
     "failed": 1,
     "sessions": 1,

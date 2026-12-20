@@ -3,7 +3,7 @@
 //! state is kept per session in the store, so a run added later goes on from where its session
 //! stood.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 /// One run as the session sees it.
 pub(super) struct Run<'a> {
@@ -47,15 +47,15 @@ struct Project {
 
 impl Session {
     /// The session as the store keeps it, or a new one.
-    pub(super) fn load(tx: &Transaction<'_>, key: &str) -> rusqlite::Result<Self> {
-        let found = tx
+    pub(super) fn load(conn: &Connection, key: &str) -> rusqlite::Result<Self> {
+        let found = conn
             .prepare_cached("SELECT day, last_ms FROM session_state WHERE session = ?1")?
             .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?;
         let Some((day, last_ms)) = found else {
             return Ok(Self::default());
         };
-        let mut statement = tx.prepare_cached(
+        let mut statement = conn.prepare_cached(
             "SELECT project, passed_commit, passed_args, streak FROM session_project
              WHERE session = ?1 ORDER BY project",
         )?;

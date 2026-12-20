@@ -5,30 +5,33 @@ use crate::timings::nanos;
 use rusqlite::{Transaction, params};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct HourKey {
+pub(crate) struct HourKey {
     /// The local day, as `YYYY-MM-DD`, and the hour in it, 0 to 23.
-    pub(super) day: String,
-    pub(super) hour: u8,
-    pub(super) starter: String,
-    pub(super) project: String,
+    pub(crate) day: String,
+    pub(crate) hour: u8,
+    pub(crate) starter: String,
+    pub(crate) project: String,
+    /// Its commands were given `--filter` or `--case`.
+    pub(crate) narrowed: bool,
 }
 
 /// The counts the starters' ranges add up beside the sums.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Extra {
+pub(crate) struct Extra {
     /// Commands whose arguments ask for everything, for no reuse, or were not recorded.
-    pub(super) everything: u64,
-    pub(super) no_cache: u64,
-    pub(super) args_unknown: u64,
+    pub(crate) everything: u64,
+    pub(crate) no_cache: u64,
+    pub(crate) args_unknown: u64,
     /// Commands an agent session ran, and those that repeated its pass before.
-    pub(super) in_session: u64,
-    pub(super) same_again: u64,
+    pub(crate) in_session: u64,
+    pub(crate) same_again: u64,
 }
 
-pub(super) struct Hour {
-    sums: Sums,
-    extra: Extra,
-    oldest_ms: i64,
+pub(crate) struct Hour {
+    pub(crate) sums: Sums,
+    pub(crate) extra: Extra,
+    /// When its oldest command started.
+    pub(crate) oldest_ms: i64,
 }
 
 impl Hour {
@@ -62,10 +65,10 @@ pub(super) fn upsert(tx: &Transaction<'_>, key: &HourKey, hour: &Hour) -> rusqli
            interrupted, whole_ns, waited_ns, built_ns, tested_ns, parts_unknown, tests,
            tests_unknown, reused, saved_ns, saved_unknown, cpu_ns, cpu_unknown, reserved_most,
            reserved_unknown, peak_most, peak_unknown, waited_memory, everything, no_cache,
-           args_unknown, in_session, same_again, oldest_ms)
+           args_unknown, in_session, same_again, oldest_ms, narrowed)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
-         ON CONFLICT (day, hour, starter, project) DO UPDATE SET
+           ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)
+         ON CONFLICT (day, hour, starter, project, narrowed) DO UPDATE SET
            runs = runs + excluded.runs, passed = passed + excluded.passed,
            failed = failed + excluded.failed, not_run = not_run + excluded.not_run,
            interrupted = interrupted + excluded.interrupted,
@@ -122,6 +125,7 @@ pub(super) fn upsert(tx: &Transaction<'_>, key: &HourKey, hour: &Hour) -> rusqli
         int(e.in_session),
         int(e.same_again),
         hour.oldest_ms,
+        key.narrowed,
     ])?;
     Ok(())
 }

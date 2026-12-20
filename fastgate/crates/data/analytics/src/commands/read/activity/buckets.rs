@@ -1,10 +1,13 @@
 //! The sums of each local hour of the last 7 days and of each kept day, per starter and project,
-//! read from the hours' summaries; the hours of a day are added into it here.
+//! narrowed runs apart, read from the hours' summaries with the queued commands added; the hours
+//! of a day are added into it here.
 
-use super::HOUR_DAYS;
+use super::{Ages, HOUR_DAYS};
 use crate::commands::read::{duration, unsigned};
+use crate::commands::sums::Added;
 use rusqlite::{Connection, Row, params};
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 /// One hour or day of one starter in one project.
@@ -18,6 +21,8 @@ pub struct Bucket {
     /// The agent's name, or `person`, `ci`, `script`, `unknown`.
     pub starter: String,
     pub project: String,
+    /// Its commands were given `--filter` or `--case`.
+    pub narrowed: bool,
     pub sums: Sums,
 }
 
@@ -93,6 +98,7 @@ impl Sums {
 /// The hours of the last [`HOUR_DAYS`] days, and every older day, up to today. A day after today
 /// was written while the clock was ahead, and is not read until it comes.
 const SQL: &str = "SELECT age, day, CASE WHEN age < ?2 THEN hour END AS h, starter, project,
+     narrowed,
      sum(runs), sum(passed), sum(failed), sum(not_run), sum(interrupted), sum(whole_ns),
      sum(waited_ns), sum(built_ns), sum(tested_ns), sum(parts_unknown), sum(tests),
      sum(tests_unknown), sum(reused), sum(saved_ns), sum(saved_unknown), sum(cpu_ns),
@@ -100,8 +106,7 @@ const SQL: &str = "SELECT age, day, CASE WHEN age < ?2 THEN hour END AS h, start
      sum(peak_unknown), sum(waited_memory), min(oldest_ms)
    FROM (SELECT CAST(julianday(?1) - julianday(day) AS INTEGER) AS age, * FROM hour_sum
      WHERE day <= ?1)
-   GROUP BY age, h, starter, project
-   ORDER BY age, h DESC, starter, project";
+   GROUP BY age, h, starter, project, narrowed";
 
 /// The sums from column `at` on.
 fn sums(row: &Row<'_>, at: usize) -> rusqlite::Result<Sums> {
@@ -144,14 +149,25 @@ pub(super) struct Lists {
     pub(super) left_out: u64,
     pub(super) oldest_ms: Option<i64>,
     /// Where each day of the hour buckets is in `days`, and the days that found no room.
-    day_at: HashMap<(u32, String, String), usize>,
-    dropped: HashSet<(u32, String, String)>,
+    day_at: HashMap<DayKey, usize>,
+    dropped: HashSet<DayKey>,
 }
 
-pub(super) fn read(conn: &Connection, today: &str, most: usize) -> rusqlite::Result<Lists> {
+/// A day of one starter in one project, narrowed or not.
+type DayKey = (u32, String, String, bool);
+
+/// The order the buckets are taken in: newest first, the hours of a day before the day.
+type Order = (u32, Reverse<Option<u8>>, String, String, bool);
+
+pub(super) fn read(
+    conn: &Connection,
+    (today, ages): (&str, &mut Ages),
+    queued: &Added,
+    most: usize,
+) -> rusqlite::Result<Lists> {
+    let mut found: BTreeMap<Order, (Bucket, i64)> = BTreeMap::new();
     let mut statement = conn.prepare_cached(SQL)?;
     let mut rows = statement.query(params![today, HOUR_DAYS])?;
-    let mut lists = Lists::default();
     while let Some(row) = rows.next()? {
         let bucket = Bucket {
             age: row.get(0)?,
@@ -159,16 +175,51 @@ pub(super) fn read(conn: &Connection, today: &str, most: usize) -> rusqlite::Res
             hour: row.get(2)?,
             starter: row.get(3)?,
             project: row.get(4)?,
-            sums: sums(row, 5)?,
+            narrowed: row.get(5)?,
+            sums: sums(row, 6)?,
         };
-        let started: i64 = row.get(27)?;
-        lists.oldest_ms = Some(lists.oldest_ms.map_or(started, |o| o.min(started)));
+        found.insert(order(&bucket), (bucket, row.get(28)?));
+    }
+    for (key, hour) in &queued.hours {
+        let Some(age) = ages.of(conn, &key.day)? else {
+            continue;
+        };
+        let bucket = Bucket {
+            age,
+            day: key.day.clone(),
+            hour: (age < HOUR_DAYS).then_some(key.hour),
+            starter: key.starter.clone(),
+            project: key.project.clone(),
+            narrowed: key.narrowed,
+            sums: hour.sums.clone(),
+        };
+        match found.entry(order(&bucket)) {
+            std::collections::btree_map::Entry::Occupied(mut at) => {
+                let (kept, oldest) = at.get_mut();
+                kept.sums.add(&bucket.sums);
+                *oldest = (*oldest).min(hour.oldest_ms);
+            }
+            std::collections::btree_map::Entry::Vacant(at) => {
+                at.insert((bucket, hour.oldest_ms));
+            }
+        }
+    }
+    let mut lists = Lists::default();
+    for (bucket, oldest) in found.into_values() {
+        lists.oldest_ms = Some(lists.oldest_ms.map_or(oldest, |o| o.min(oldest)));
         lists.take(bucket, most);
     }
-    lists
-        .days
-        .sort_by(|a, b| (a.age, &a.starter, &a.project).cmp(&(b.age, &b.starter, &b.project)));
+    lists.days.sort_by_key(day_key);
     Ok(lists)
+}
+
+fn order(b: &Bucket) -> Order {
+    let (starter, project) = (b.starter.clone(), b.project.clone());
+    (b.age, Reverse(b.hour), starter, project, b.narrowed)
+}
+
+fn day_key(b: &Bucket) -> DayKey {
+    (b.age, b.starter.clone(), b.project.clone(), b.narrowed)
 }
 
 impl Lists {
@@ -177,7 +228,7 @@ impl Lists {
         if bucket.hour.is_none() {
             return self.keep_day(bucket, most);
         }
-        let key = (bucket.age, bucket.starter.clone(), bucket.project.clone());
+        let key = day_key(&bucket);
         if let Some(&at) = self.day_at.get(&key) {
             self.days[at].sums.add(&bucket.sums);
         } else if self.days.len() < most {

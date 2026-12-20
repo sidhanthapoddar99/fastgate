@@ -7,6 +7,10 @@
 //! empty knows the summaries are behind. The step queues every kept command, so the first command
 //! after it fills the summaries from what is kept.
 //!
+//! A run given `--filter` or `--case`, which keeps that text in `command_run.filter`, is narrowed,
+//! and is summed apart from the full runs, so a view can leave narrowed runs out. A gap or a streak
+//! counts as narrowed when the run that ends it is.
+//!
 //! A day's summaries go with the day: every build that drops a day from `command_day` drops them,
 //! through the trigger on it.
 
@@ -24,6 +28,7 @@ CREATE TABLE hour_sum (
   hour INTEGER NOT NULL CHECK (hour BETWEEN 0 AND 23),
   starter TEXT NOT NULL,
   project TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
   runs INTEGER NOT NULL,
   passed INTEGER NOT NULL,
   failed INTEGER NOT NULL,
@@ -52,21 +57,23 @@ CREATE TABLE hour_sum (
   in_session INTEGER NOT NULL,
   same_again INTEGER NOT NULL,
   oldest_ms INTEGER NOT NULL,
-  PRIMARY KEY (day, hour, starter, project)
+  PRIMARY KEY (day, hour, starter, project, narrowed)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE session_day (
   day TEXT NOT NULL,
   starter TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
   session TEXT NOT NULL,
-  PRIMARY KEY (day, starter, session)
+  PRIMARY KEY (day, starter, narrowed, session)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE starter_spread (
   day TEXT NOT NULL,
   starter TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
   kind TEXT NOT NULL CHECK (kind IN ('gap', 'green')),
   bucket INTEGER NOT NULL,
   n INTEGER NOT NULL,
-  PRIMARY KEY (day, starter, kind, bucket)
+  PRIMARY KEY (day, starter, narrowed, kind, bucket)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE session_state (
   session TEXT PRIMARY KEY NOT NULL,

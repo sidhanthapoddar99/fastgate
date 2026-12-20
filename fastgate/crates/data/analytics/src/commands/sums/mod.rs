@@ -3,15 +3,16 @@
 //!
 //! Every command any build keeps is queued by a trigger, so this adds what is queued, oldest first,
 //! and empties the queue. Older builds' commands wait there until a build that knows the summaries
-//! keeps one; a reader that finds the queue not empty says the summaries are behind.
+//! keeps one; a reader folds the waiting ones the same way, in memory, and adds them to what it
+//! reads.
 
 mod hour;
 mod session;
 pub(crate) mod spread;
 
 use crate::commands::read::{Sums, duration, unsigned};
-use hour::{Extra, Hour, HourKey};
-use rusqlite::{Row, Transaction, params};
+pub(crate) use hour::{Extra, Hour, HourKey};
+use rusqlite::{Connection, Row, Transaction, params};
 use session::{Run, Session};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -53,7 +54,8 @@ fn queued_sql() -> String {
            coalesce({MISSING}, 0),
            (SELECT count(*) FROM command_reused r WHERE r.command_id = c.id),
            (SELECT sum(saved_ns) FROM command_reused r WHERE r.command_id = c.id),
-           (SELECT count(*) - count(saved_ns) FROM command_reused r WHERE r.command_id = c.id)
+           (SELECT count(*) - count(saved_ns) FROM command_reused r WHERE r.command_id = c.id),
+           c.filter IS NOT NULL
          FROM command_unsummed u JOIN command_run c ON c.id = u.id
            LEFT JOIN command_target t ON t.command_id = c.id AND t.wall_ns > 0
          GROUP BY c.id ORDER BY c.started_ms, c.id"
@@ -120,6 +122,7 @@ impl Queued {
                 hour: row.get(15)?,
                 starter: row.get(1)?,
                 project: row.get(0)?,
+                narrowed: row.get(23)?,
             },
             session: row.get(2)?,
             exit,
@@ -142,37 +145,46 @@ impl Queued {
     }
 }
 
+/// One session's day: the day, starter, narrowed or not, and session.
+pub(crate) type SessionDay = (String, String, bool, String);
+
+/// One spread's bucket: the day, starter, narrowed or not, `gap` or `green`, and the bucket.
+pub(crate) type SpreadKey = (String, String, bool, &'static str, i64);
+
 /// What the queued commands add, gathered before it is written so each row is written once.
 #[derive(Default)]
-struct Added {
-    hours: BTreeMap<HourKey, Hour>,
-    session_days: BTreeSet<(String, String, String)>,
-    /// By day, starter, kind and bucket.
-    spreads: BTreeMap<(String, String, &'static str, i64), i64>,
+pub(crate) struct Added {
+    pub(crate) hours: BTreeMap<HourKey, Hour>,
+    pub(crate) session_days: BTreeSet<SessionDay>,
+    pub(crate) spreads: BTreeMap<SpreadKey, i64>,
     sessions: HashMap<String, Session>,
+}
+
+/// Every queued command folded into what it adds, oldest first, without writing it.
+pub(crate) fn queued(conn: &Connection) -> rusqlite::Result<Added> {
+    let mut added = Added::default();
+    let mut statement = conn.prepare_cached(&queued_sql())?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        added.take(conn, Queued::of(row)?)?;
+    }
+    Ok(added)
 }
 
 /// Adds every queued command to the summaries and empties the queue, in `tx`.
 pub(crate) fn add_queued(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    let mut added = Added::default();
-    let mut statement = tx.prepare_cached(&queued_sql())?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        added.take(tx, Queued::of(row)?)?;
-    }
-    drop(rows);
-    added.write(tx)?;
+    queued(tx)?.write(tx)?;
     tx.execute("DELETE FROM command_unsummed", [])?;
     Ok(())
 }
 
 impl Added {
-    fn take(&mut self, tx: &Transaction<'_>, q: Queued) -> rusqlite::Result<()> {
+    fn take(&mut self, conn: &Connection, q: Queued) -> rusqlite::Result<()> {
         let mut extra = q.extra();
         if let Some(key) = &q.session {
             let session = match self.sessions.entry(key.clone()) {
                 Entry::Occupied(found) => found.into_mut(),
-                Entry::Vacant(new) => new.insert(Session::load(tx, key)?),
+                Entry::Vacant(new) => new.insert(Session::load(conn, key)?),
             };
             let after = session.follow(&Run {
                 project: &q.key.project,
@@ -183,13 +195,13 @@ impl Added {
                 args: q.args.as_deref(),
             });
             extra.same_again = u64::from(after.same_again);
-            let (day, starter) = (&q.key.day, &q.key.starter);
+            let (day, starter, narrowed) = (&q.key.day, &q.key.starter, q.key.narrowed);
             self.session_days
-                .insert((day.clone(), starter.clone(), key.clone()));
+                .insert((day.clone(), starter.clone(), narrowed, key.clone()));
             let mut spread = |kind, bucket| {
                 *self
                     .spreads
-                    .entry((day.clone(), starter.clone(), kind, bucket))
+                    .entry((day.clone(), starter.clone(), narrowed, kind, bucket))
                     .or_default() += 1;
             };
             if let Some(ms) = after.gap_ms {
@@ -211,18 +223,20 @@ impl Added {
         for (key, hour) in &self.hours {
             hour::upsert(tx, key, hour)?;
         }
-        for (day, starter, session) in &self.session_days {
+        for (day, starter, narrowed, session) in &self.session_days {
             tx.prepare_cached(
-                "INSERT OR IGNORE INTO session_day (day, starter, session) VALUES (?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO session_day (day, starter, narrowed, session)
+                 VALUES (?1, ?2, ?3, ?4)",
             )?
-            .execute([day, starter, session])?;
+            .execute(params![day, starter, narrowed, session])?;
         }
-        for ((day, starter, kind, bucket), n) in &self.spreads {
+        for ((day, starter, narrowed, kind, bucket), n) in &self.spreads {
             tx.prepare_cached(
-                "INSERT INTO starter_spread (day, starter, kind, bucket, n) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (day, starter, kind, bucket) DO UPDATE SET n = n + excluded.n",
+                "INSERT INTO starter_spread (day, starter, narrowed, kind, bucket, n)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT (day, starter, narrowed, kind, bucket) DO UPDATE SET n = n + excluded.n",
             )?
-            .execute(params![day, starter, kind, bucket, n])?;
+            .execute(params![day, starter, narrowed, kind, bucket, n])?;
         }
         for (key, session) in &self.sessions {
             session.save(tx, key)?;
