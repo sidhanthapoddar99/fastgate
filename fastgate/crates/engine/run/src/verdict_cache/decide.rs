@@ -323,7 +323,7 @@ impl<'a> Run<'a> {
             .iter()
             .zip(taken)
             .map(|(job, outcome)| {
-                self.observe_preparation(&job.target, outcome.as_ref().ok().map(|(s, _)| s));
+                self.observe_preparation(&job.target, outcome.as_ref().map(|(s, _)| s));
                 // The checkout proof is independent of a refusal to reuse.
                 // Never let a refused snapshot reach the pass store.
                 let (snapshot, refusal) = outcome?;

@@ -39,6 +39,10 @@ Messages and config
 - `fastgate config migrate` removes the comments of the keys it moves and a `[cache]` table it empties, and keeps every other comment in place. A tracked config file deleted from disk counts as gone, so `fastgate check` no longer stops with FG2054 before the deletion is staged.
 - A lone `fastgate typecheck` or `fastgate lint` whose worker failed reports the worker's own cause, not a general drift.
 
+Fixes
+
+- A target whose `cwd` a step it needs creates no longer stops every consumer of that step with FG6025 on a fresh checkout, which was broken since 0.4.2: until the step makes the folder, fastgate asks that target's tools from the nearest folder above that exists. FG6025 "incomplete evidence" now names each consumer that had no evidence, on which side of the steps, and why. A target whose `cwd` is missing when it starts fails with FG6024, which names the target and the folder, and a target that needs no step reuses no pass while its `cwd` is gone.
+
 ## 0.4.2
 
 **Old ignore settings must migrate.** If your project uses `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored`, update fastgate on every developer machine and CI runner first. Then run `fastgate config migrate --dry-run`, review the diff, run `fastgate config migrate` and `fastgate check`, and commit the changes together. Until you convert those settings, 0.4.2 stops with FG2057 and exit 2.

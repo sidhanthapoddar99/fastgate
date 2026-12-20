@@ -330,7 +330,22 @@
             "paths": { "type": "array", "maxItems": 3, "items": { "type": "string" } },
             "protected": { "type": "integer", "minimum": 0 },
             "removed": { "type": "integer", "minimum": 0 },
-            "remedy": { "type": "string" }
+            "remedy": { "type": "string" },
+            "unverified": {
+              "type": "array",
+              "maxItems": 3,
+              "description": "The first consumers whose look gave no revision, when the outcome is unproven, one entry per consumer. `why` names each side of the steps that lacks a revision, with its reason, joined by `; `.",
+              "items": {
+                "type": "object",
+                "required": ["target", "why"],
+                "additionalProperties": false,
+                "properties": {
+                  "target": { "type": "string" },
+                  "why": { "type": "string" }
+                }
+              }
+            },
+            "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
         },
         "changed_ignored": {

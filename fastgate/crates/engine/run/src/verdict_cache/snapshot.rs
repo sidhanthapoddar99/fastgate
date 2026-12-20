@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -258,6 +258,8 @@ impl Reader<'_> {
         let run = &loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
+        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
         let check = self.checked.get(target);
         let definition = loaded.project.target.get(target);
         // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
@@ -349,9 +351,8 @@ impl Reader<'_> {
                 files.extend(extra);
             }
         }
-        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
-        let which = around::which(self.answers, cwd, (environment, launched));
+        let which = around::which(self.answers, asked, (environment, launched));
         let request = declared::Request {
             root: &loaded.root,
             cwd,
@@ -386,6 +387,7 @@ impl Reader<'_> {
                 inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
+                asked,
                 search: request.search,
                 env: launched,
                 which: &*which,
@@ -430,6 +432,7 @@ impl Reader<'_> {
         let config = &self.loaded.config;
         let root = &self.loaded.root;
         let cwd = config.runs[target].cwd.as_deref().unwrap_or(root);
+        let cwd = super::tools::asked_from(cwd, !steps.is_empty());
         let mut facts = containers::images(images, &reach.engines, cwd, &|query| {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
@@ -653,4 +656,15 @@ fn scope(
         return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
     Ok(inputs)
+}
+
+/// The folder that the tools of a target starting in `cwd` are asked from. No step makes the
+/// `cwd` of a target that needs none, so its pass holds only while the folder is there: the
+/// target cannot start without it.
+fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path, Unkeyable> {
+    if !prepared && matches!(cwd.try_exists(), Ok(false)) {
+        let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
+        return Err(Unkeyable(format!("its `cwd`, `{shown}`, does not exist")));
+    }
+    Ok(super::tools::asked_from(cwd, prepared))
 }
