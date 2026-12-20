@@ -64,7 +64,7 @@ fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
 #[test]
 fn the_row_names_the_file_with_as_many_folders_as_fit() {
     let full = page(story(), ROOMY, "");
-    let row = line(&full, "create returns 20");
+    let row = line(&full, "assertion: creat");
     assert!(row.contains("  projects.rs:118  "), "{row}");
     // Its line gives way before its name.
     let row = line(&full, "● harbor · web");
@@ -81,7 +81,7 @@ fn a_commit_finds_its_causes_in_the_form_that_git_prints() {
     for typed in [&whole[..7], &whole[..9], whole] {
         let screen = page(doc.clone(), FULL, &format!("/ {typed} enter"));
         selected(&screen, "✗", "failing");
-        line(&screen, "│ create returns 201");
+        line(&screen, "assertion: create returns 201");
     }
 }
 

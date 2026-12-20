@@ -9,6 +9,7 @@ use crate::say;
 use crate::theme::Role;
 use crate::widgets::{dash, dotted};
 use ratatui::style::Style;
+use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
 
 /// They are counted since the cause was first met, whatever the time range.
@@ -58,14 +59,11 @@ fn columns(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
     columns
 }
 
-pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>> {
+pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Vec<Line<'static>> {
     let t = cx.theme;
     let newest = row.cause.newest();
     let (sign, word, role) = state(row.cause.now());
-    let cause = match say::cause::line(&newest.cause) {
-        Some(text) => Span::raw(text),
-        None => t.span(Role::Dim, "no reason was kept"),
-    };
+    let cause = cause(cx, newest);
     let project = row.project(cx);
     let dot = Some(t.project(&newest.project));
     let last = Line::raw(cx.facts.time.short(newest.last_ms));
@@ -73,7 +71,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>
         return vec![
             Line::from(t.span(role, sign)),
             since(cx, row),
-            Line::from(cause),
+            cause,
             dotted(dot, project),
             last,
         ];
@@ -81,31 +79,54 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>
     let mut cells = vec![
         Line::from(t.span(role, format!("{sign} {word}"))),
         since(cx, row),
-        Line::from(cause),
+        cause,
     ];
     if cx.width == Width::Compact {
         cells.push(dotted(dot, project));
     } else {
-        cells.extend(placed(cx, row, (project, dot), widths));
+        let project = several.then_some((project, dot));
+        cells.extend(placed(cx, row, project, widths));
     }
     cells.push(last);
     cells
 }
 
-/// Where it lies, its file and how often it was met, for a list with room for them.
+/// `assertion: create returns 201 · create_returns_201`: what went wrong in one short line with
+/// every long value folded, then the test it went wrong in. The detail has the whole message.
+fn cause(cx: &Cx<'_>, cause: &FailureCause) -> Line<'static> {
+    let t = cx.theme;
+    let Some(said) = say::cause::said(&say::cause::cause(cause)) else {
+        return Line::from(t.span(Role::Dim, "no reason was kept"));
+    };
+    let mut line = Line::raw(said);
+    if let Some(test) = cause.cases.first() {
+        let test = say::cause::short_test(test);
+        line.push_span(t.span(Role::Dim, format!(" · {test}")));
+    }
+    line
+}
+
+/// Where it lies, its file and how often it was met, for a list with room for them. The project
+/// stands before the target only where the list shows more than one.
 fn placed(
     cx: &Cx<'_>,
     row: &Row,
-    (project, dot): (String, Option<Style>),
+    project: Option<(String, Option<Style>)>,
     widths: &[u16],
 ) -> [Line<'static>; 3] {
     let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
     let targets = row.cause.parts.len();
-    let places = [
-        format!("{project} · {}", row.target()),
-        format!("{project} · {targets} targets"),
-    ];
-    let place = say::fitting(&places, room(3).saturating_sub(2));
+    let named = |text: String| match &project {
+        Some((project, _)) => format!("{project} · {text}"),
+        None => text,
+    };
+    let places = [named(row.target()), named(format!("{targets} targets"))];
+    let dots = if project.is_some() { 2 } else { 0 };
+    let place = say::fitting(&places, room(3).saturating_sub(dots));
+    let place = match project {
+        Some((_, dot)) => dotted(dot, place),
+        None => Line::raw(place),
+    };
     let file = match short(row, room(4)) {
         Some(file) => Line::raw(file),
         None => Line::from(dash(cx.theme)),
@@ -113,7 +134,7 @@ fn placed(
     let (runs, exact) = row.cause.runs();
     let more = if exact { "" } else { "+" };
     let runs = fmt::number(u64::from(runs));
-    [dotted(dot, place), file, Line::raw(format!("{runs}{more}"))]
+    [place, file, Line::raw(format!("{runs}{more}"))]
 }
 
 /// When it was first met: the time of today, else the day.

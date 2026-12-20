@@ -2,6 +2,7 @@
 //! a run began, why it waited and what broke in it.
 
 pub(crate) mod cause;
+pub(crate) mod failure;
 pub(crate) mod starter;
 pub(crate) mod usual;
 

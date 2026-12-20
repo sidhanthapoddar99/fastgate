@@ -227,7 +227,7 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let screen = page(doc, (FULL.0, FULL.1 + 1), "");
     let row = line(&screen, "▌✗ new 14:24");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
-    let says = &screen[screen.find("│ Says").expect("what it says")..];
+    let says = &screen[screen.find("│ Message").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
     }

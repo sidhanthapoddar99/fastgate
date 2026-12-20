@@ -34,6 +34,8 @@ struct Errors {
     sums: Result<Sums, Gap>,
     /// Older causes can be missing from the document.
     capped: bool,
+    /// The rows name more than one project, so each row names its own.
+    several: bool,
 }
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
@@ -44,7 +46,10 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         words: explain::WORDS,
         about: explain::ABOUT,
     };
+    let first = rows.first().map(|row| &row.cause.newest().project);
+    let several = rows.iter().any(|row| Some(&row.cause.newest().project) != first);
     let errors = Errors {
+        several,
         rows,
         sums: cx.commands().map(|c| tiles::sums(cx, c)),
         capped: cx.commands().is_ok_and(|c| c.causes.len() >= CAUSES),
@@ -79,7 +84,7 @@ impl PageModel for Errors {
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
-        table::cells(cx, &self.rows[at], widths)
+        table::cells(cx, &self.rows[at], widths, self.several)
     }
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
@@ -110,6 +115,10 @@ impl PageModel for Errors {
             text.push_str(&format!(", the newest {CAUSES} causes are listed"));
         }
         text
+    }
+
+    fn tells_all(&self) -> bool {
+        true
     }
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
