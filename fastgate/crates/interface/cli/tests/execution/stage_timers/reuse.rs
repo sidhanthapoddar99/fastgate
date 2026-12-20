@@ -266,7 +266,31 @@ fn each_look_reads_a_shared_ignored_folder_once_for_every_filter() {
     assert_eq!(counts["ignored_walks"], 12, "{counts}");
     // The walks of one look share each folder they list: five a look, not fifteen.
     assert_eq!(counts["ignored_folder_reads"], 20, "{counts}");
+    // Each phase of a walk folds into one row whose calls count the walks, with no row per file.
+    for phase in WALK_PHASES {
+        let rows: Vec<_> = stages
+            .iter()
+            .filter(|row| row["name"] == phase && row["process"] == "coordinator")
+            .collect();
+        assert_eq!(rows.len(), 1, "{phase}");
+        assert_eq!(rows[0]["calls"], 12, "{phase}");
+        assert!(rows[0]["total_ms"].as_f64().is_some(), "{phase}");
+    }
 }
+
+const WALK_PHASES: [&str; 11] = [
+    "cache_ignored_walk_proofs",
+    "cache_ignored_walk_loose",
+    "cache_ignored_walk_list",
+    "cache_ignored_walk_keep_entry",
+    "cache_ignored_walk_children",
+    "cache_ignored_walk_node_packages",
+    "cache_ignored_walk_python",
+    "cache_ignored_walk_empty_folders",
+    "cache_ignored_walk_explicit_reads",
+    "cache_ignored_walk_node_above",
+    "cache_ignored_walk_linked_folders",
+];
 
 #[test]
 fn cold_parts_have_no_recipient_for_either_worker_handoff() {

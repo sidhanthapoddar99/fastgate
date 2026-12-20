@@ -9,6 +9,17 @@ use std::{
     sync::Arc,
 };
 
+/// What `.fastignore` files say of one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IgnoreDecision {
+    /// A rule leaves it out.
+    Skipped,
+    /// An exception keeps it, even where a built-in rule would leave it out.
+    Kept,
+    /// No rule speaks of it.
+    Unmatched,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct FastIgnore {
     prefix: PathBuf,
@@ -119,10 +130,20 @@ impl FastIgnore {
     }
 
     pub fn skips(&self, path: &Path, dir: bool) -> bool {
-        self.decision(path, dir) == Some(false)
+        self.decide(path, dir) == IgnoreDecision::Skipped
     }
     pub fn keeps(&self, path: &Path, dir: bool) -> bool {
-        self.has_exceptions() && self.decision(path, dir) == Some(true)
+        self.has_exceptions() && self.decide(path, dir) == IgnoreDecision::Kept
+    }
+
+    /// What the rules say of `path`, asked once for a caller that needs both [`Self::skips`] and
+    /// [`Self::keeps`].
+    pub fn decide(&self, path: &Path, dir: bool) -> IgnoreDecision {
+        match self.decision(path, dir) {
+            Some(false) => IgnoreDecision::Skipped,
+            Some(true) if self.has_exceptions() => IgnoreDecision::Kept,
+            Some(true) | None => IgnoreDecision::Unmatched,
+        }
     }
 
     /// Enter a built-in skip only along routes where an exception could apply.
@@ -179,9 +200,20 @@ impl FastIgnore {
                 .is_ignore()
                 .then_some(false);
         }
+        // The rule files above the path, deepest first, found once: each folder of the path is
+        // decided by the nearest of them that lies above it.
+        let files: Vec<(&Path, &Gitignore)> = local
+            .ancestors()
+            .skip(1)
+            .filter_map(|parent| {
+                #[cfg(test)]
+                tests::PROBES.set(tests::PROBES.get() + 1);
+                self.rules.folders.get(parent).map(|set| (parent, set))
+            })
+            .collect();
         let mut keep = None;
         for part in local.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
-            match self.direct(part, dir || part != local) {
+            match direct(&files, part, dir || part != local) {
                 Some(false) => return Some(false),
                 Some(true) => keep = Some(true),
                 None => {}
@@ -189,18 +221,22 @@ impl FastIgnore {
         }
         keep
     }
+}
 
-    fn direct(&self, path: &Path, dir: bool) -> Option<bool> {
-        for parent in path.ancestors().skip(1) {
-            if let Some(set) = self.rules.folders.get(parent) {
-                let found = set.matched(path.strip_prefix(parent).ok()?, dir);
-                if !found.is_none() {
-                    return Some(found.is_whitelist());
-                }
-            }
+/// What the nearest rule file of `files` above `path` says of it. Every one of `files` lies above
+/// the path being decided, as `path` does, so one lies above `path` when its name is shorter.
+fn direct(files: &[(&Path, &Gitignore)], path: &Path, dir: bool) -> Option<bool> {
+    let length = path.as_os_str().len();
+    for (parent, set) in files
+        .iter()
+        .filter(|(parent, _)| parent.as_os_str().len() < length)
+    {
+        let found = set.matched(path.strip_prefix(parent).ok()?, dir);
+        if !found.is_none() {
+            return Some(found.is_whitelist());
         }
-        None
     }
+    None
 }
 
 fn compile(

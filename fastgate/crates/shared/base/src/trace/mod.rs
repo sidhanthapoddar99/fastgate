@@ -149,6 +149,14 @@ pub fn agg_span(name: &'static str) -> AggSpanGuard {
     }
 }
 
+/// Adds `total_us` spent on `name` within one piece of work that ran from `start_us` to `end_us`.
+/// Rows fold as [`agg_span`]'s do: the total sums every piece's time and the calls count pieces.
+pub fn agg_total(name: &'static str, (start_us, end_us): (u64, u64), total_us: u64) {
+    if let Some(rec) = RECORDER.get() {
+        rec.push_total(name, None, (start_us, end_us), total_us);
+    }
+}
+
 /// Starts an aggregated stage span explicitly tagged with `target`.
 pub fn agg_target_span(name: &'static str, target: impl Into<String>) -> AggSpanGuard {
     AggSpanGuard {

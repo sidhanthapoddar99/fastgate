@@ -32,8 +32,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use walk::Walk;
 pub use walk::runs as is_program;
+use walk::{Phase, Walk};
 
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];
@@ -316,6 +316,30 @@ fn digest(digests: &Digests) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// Takes what counts of every path Git named as ignored, and returns the loose files that count.
+fn named(walk: &mut Walk<'_>, entries: &Entries) -> Result<Vec<String>, Stop> {
+    let mut loose = Vec::new();
+    for Entry { path, folder } in &entries.ignored {
+        if walk.timed(Phase::Proofs, |walk| walk.proof(path, *folder).is_some()) {
+            continue;
+        }
+        if *folder {
+            walk.ignored_folder(path)?;
+            continue;
+        }
+        if walk.timed(Phase::Loose, |walk| walk.loose(path))? {
+            loose.push(path.clone());
+        }
+    }
+    for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
+        // Git names a folder here too that holds only ignored ones, which were walked above.
+        if !walk.output(path) && !entries.holds(path) {
+            walk.timed(Phase::EmptyFolders, |walk| walk.empty_folder(path))?;
+        }
+    }
+    Ok(loose)
+}
+
 fn collect(
     entries: &Entries,
     wanted: &Wanted,
@@ -324,37 +348,23 @@ fn collect(
     change_time: bool,
 ) -> Result<Ignored, Stop> {
     let _timer = fastgate_base::trace::span("cache_ignored_walk");
+    let started = fastgate_base::trace::now_us();
     fastgate_base::trace::record_ignored_walk();
     let mut walk = Walk::new(look, (wanted, &globs, outputs), &files.repo);
-    let mut loose = Vec::new();
-    for Entry { path, folder } in &entries.ignored {
-        if walk.proof(path, *folder).is_some() {
-            continue;
-        }
-        if *folder {
-            walk.ignored_folder(path)?;
-            continue;
-        }
-        if walk.loose(path)? {
-            loose.push(path.clone());
-        }
-    }
-    for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
-        // Git names a folder here too that holds only ignored ones, which were walked above.
-        if !walk.output(path) && !entries.holds(path) {
-            walk.empty_folder(path)?;
-        }
-    }
+    let loose = named(&mut walk, entries)?;
     if wanted.node
         && !look
             .exclude
             .skips(&wanted.project.join("node_modules"), true)
     {
-        node::above(look, &mut walk)?;
+        walk.timed(Phase::NodeAbove, |walk| node::above(look, walk))?;
     }
-    let read_parents = walk.explicit_reads(files, entries, &loose)?;
+    let reads = |walk: &mut Walk<'_>| walk.explicit_reads(files, entries, &loose);
+    let read_parents = walk.timed(Phase::ExplicitReads, reads)?;
     let guard_programs = !change_time && walk.over_listing_limit();
-    let links = walk.linked_folders();
+    let links = walk.timed(Phase::LinkedFolders, Walk::linked_folders);
+    walk.phases
+        .record((started, fastgate_base::trace::now_us()));
     let Walk {
         folders,
         packages,

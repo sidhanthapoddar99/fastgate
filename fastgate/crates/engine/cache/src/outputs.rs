@@ -21,6 +21,7 @@
 use crate::Unkeyable;
 use crate::globs::GlobScope;
 use fastgate_base::ignored::CACHES;
+use fastgate_workspace::config::IgnoreDecision;
 use fastgate_workspace::select::Pattern;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -223,13 +224,14 @@ impl Outputs {
     }
 
     fn named(&self, path: &Path) -> Option<Proof> {
-        if self.exclude.keeps(path, false) {
+        let decision = self.exclude.decide(path, false);
+        if decision == IgnoreDecision::Kept {
             return None;
         }
         if self.roots.iter().any(|root| path.starts_with(root)) {
             return Some(Proof::Tool);
         }
-        excluded(&self.exclude, path).then_some(Proof::Excluded)
+        (decision == IgnoreDecision::Skipped).then_some(Proof::Excluded)
     }
 
     /// The proof for the ignored `path`, where `names` are the names of it that may be a cache's.
