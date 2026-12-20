@@ -95,6 +95,27 @@ impl Beside {
         Ok(beside)
     }
 
+    // A computed program uses a checkout listing without a boundary
+    // filter. Keep the positive include routes through excluded trees
+    // as reads, including those of boundaries the target depends on.
+    pub(super) fn include_routes(&mut self, loaded: &Loaded, target: &str, computed: bool) {
+        let project = &loaded.project;
+        if !computed || project.fastignore.is_empty() {
+            return;
+        }
+        let lanes = fastgate_workspace::boundary::lanes(project, target);
+        let local = lanes
+            .iter()
+            .flat_map(|name| &project.boundary[name].value.include);
+        let routes = project
+            .include
+            .iter()
+            .chain(local)
+            .filter(|route| !route.value.starts_with('!'))
+            .map(|route| unplaced(route.value.clone()));
+        self.reads.extend(routes);
+    }
+
     /// What the runner of `kind` starts and reads by itself.
     fn runner(kind: &RunKind) -> Self {
         match kind {

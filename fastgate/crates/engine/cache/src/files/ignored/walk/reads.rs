@@ -50,6 +50,14 @@ impl Walk<'_> {
                         .and_then(slashes)
                         .ok_or_else(|| refused(".", "has an invalid read folder"))?;
                     self.record_parent(&mut read_parents, &parent)?;
+                    // A directory link can itself sit in a swapped subtree.
+                    if real != self.look.root.join(&own)
+                        && let Some(dir) = own.parent()
+                    {
+                        let name = slashes(dir)
+                            .ok_or_else(|| refused(".", "has an invalid read folder"))?;
+                        self.record_parent(&mut read_parents, &name)?;
+                    }
                 }
                 Read::Protected => {}
             }

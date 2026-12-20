@@ -12,7 +12,15 @@ impl Walk<'_> {
         if fastgate_base::forbidden(Path::new(name)) || Path::new(name).starts_with(".git") {
             return Err(refused(name, "cannot verify a protected read folder"));
         }
-        if !parents.contains_key(name) {
+        // Swapping a subtree and restoring it can leave the immediate
+        // parent untouched. Each previously seen route is complete.
+        for dir in Path::new(name).ancestors() {
+            let name = dir
+                .to_str()
+                .ok_or_else(|| refused(name, "has an invalid read folder"))?;
+            if parents.contains_key(name) {
+                break;
+            }
             let revision = Stamp::revision(&self.look.root.join(name))
                 .ok_or_else(|| refused(name, "has no verifiable folder revision"))?;
             parents.insert(name.to_owned(), revision);

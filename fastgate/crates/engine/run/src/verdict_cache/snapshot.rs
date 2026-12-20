@@ -317,6 +317,7 @@ impl Reader<'_> {
         );
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
+        beside.include_routes(loaded, target, computed);
         let wide = if computed || reach.needs_checkout {
             listing.checkout(until())?
         } else if whole_reach {

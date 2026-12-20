@@ -114,3 +114,37 @@ fn git_ignore_alone_is_not_a_promise_that_tests_ignore_the_data() {
     assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
     assert!(doc["diagnostics"].to_string().contains("FG6025"));
 }
+
+fn swap_ancestor(include: bool) {
+    let script = r#"
+mv data/live data/saved
+mv data/next data/live
+grep -q good data/live/sub/input
+mv data/live data/next
+mv data/saved data/live
+"#;
+    let reads = if include { "" } else { "'data/live/sub/input'" };
+    let s = project(RULES, script, reads);
+    s.write("data/live/sub/input", "bad");
+    s.write("data/next/sub/input", "good");
+    if include {
+        let path = ".fastgate/boundaries/fixture.toml";
+        let file = std::fs::read_to_string(s.dir.path().join(path)).unwrap();
+        s.write(path, &format!("include=['data/live/sub/input']\n{file}"));
+        common::commit(s.dir.path(), "an included input beneath an excluded folder");
+    }
+    let doc = run(&s, 3);
+    assert_eq!(names(&doc, "steps"), ["stage", "stage"]);
+    assert!(doc["diagnostics"].to_string().contains("FG6025"));
+    assert!(!s.dir.path().join(".git/runs").exists());
+}
+
+#[test]
+fn a_computed_step_cannot_swap_an_ancestor_of_a_declared_read() {
+    swap_ancestor(false);
+}
+
+#[test]
+fn a_computed_step_cannot_swap_an_ancestor_of_a_boundary_include() {
+    swap_ancestor(true);
+}
