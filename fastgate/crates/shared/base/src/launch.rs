@@ -44,8 +44,9 @@ pub enum Unanswered {
 
 /// Runs a helper that answers on stdout, with at most `max` bytes of it read and at most `limit`
 /// of its time: its exit status and its output. The caller sets stdin and stderr. A helper still
-/// running at the deadline is stopped, and its output is left to end with the pipe, so a
-/// descendant that holds the pipe open cannot hold the caller.
+/// running at the deadline is stopped. Its output must also end by the deadline: a descendant that
+/// still holds the pipe then makes the answer late, and the reader is left to end with the pipe,
+/// so it cannot hold the caller.
 pub fn bounded(
     command: &mut Command,
     max: u64,
@@ -54,11 +55,13 @@ pub fn bounded(
     command.stdout(Stdio::piped());
     let mut child = spawn(command).map_err(|_| Unanswered::NotStarted)?;
     let stdout = child.stdout.take().ok_or(Unanswered::NoOutput)?;
-    let reader = std::thread::spawn(move || {
+    let (sent, read) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        stdout.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
+        let _ = sent.send(stdout.take(max + 1).read_to_end(&mut bytes).map(|_| bytes));
     });
-    let status = match wait_until(&mut child, Instant::now() + limit) {
+    let deadline = Instant::now() + limit;
+    let status = match wait_until(&mut child, deadline) {
         Ok(Some(status)) => status,
         late => {
             let _ = child.kill();
@@ -69,9 +72,12 @@ pub fn bounded(
             });
         }
     };
-    let bytes = (reader.join().ok())
-        .and_then(Result::ok)
-        .ok_or(Unanswered::Unreadable)?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    let bytes = match read.recv_timeout(left) {
+        Ok(read) => read.map_err(|_| Unanswered::Unreadable)?,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err(Unanswered::Late),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(Unanswered::Unreadable),
+    };
     // A helper that failed answers with its status, whatever it printed.
     if status.success() && bytes.len() as u64 > max {
         return Err(Unanswered::TooLong);
@@ -223,5 +229,28 @@ mod bounded_tests {
         let stuck = bounded(&mut sh("exec sleep 30"), 64, Duration::from_millis(100));
         assert_eq!(stuck.unwrap_err(), Unanswered::Late);
         assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A helper that exits at once but leaves a child holding its output open is not waited for
+    /// past the deadline either.
+    #[test]
+    fn a_child_left_holding_the_output_does_not_hold_the_caller() {
+        let dir = std::env::temp_dir().join(format!("fg-bounded-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid = dir.join("pid");
+        let script = format!("sleep 30 & echo $! > '{}'; exit 0", pid.display());
+        let (sent, answer) = std::sync::mpsc::channel();
+        let mut command = sh(&script);
+        std::thread::spawn(move || {
+            let _ = sent.send(bounded(&mut command, 64, Duration::from_millis(200)));
+        });
+        let answer = answer.recv_timeout(Duration::from_secs(10));
+        // The child is stopped by its recorded ID, so the test leaves nothing running.
+        let child = std::fs::read_to_string(&pid).unwrap();
+        let killed = Command::new("kill").arg(child.trim()).status().unwrap();
+        assert!(killed.success());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let answer = answer.expect("the capture returned by its deadline");
+        assert_eq!(answer.unwrap_err(), Unanswered::Late);
     }
 }
