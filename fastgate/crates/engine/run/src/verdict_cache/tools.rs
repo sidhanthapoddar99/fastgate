@@ -20,7 +20,6 @@ use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::Read;
 use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
