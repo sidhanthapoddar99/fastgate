@@ -154,3 +154,68 @@ fn escapes_are_undone() {
         "a\n\"b\"\t\\ éé \\q"
     );
 }
+
+/// A line cut as fastgate keeps it: its first 240 characters and the cut's mark.
+fn cut(line: &str) -> String {
+    let at = line
+        .char_indices()
+        .nth(240)
+        .map_or(line.len(), |(at, _)| at);
+    format!("{}…", &line[..at])
+}
+
+const LONG_OUTPUT: &str = r#"assertion `left != right` failed: Output { status: ExitStatus(unix_wait_status(0)), stdout: "{\n  \"schema_version\": 1,\n  \"command\": \"check\",\n  \"ok\": true,\n  \"exit_code\": 0,\n  \"summary\": {\n    \"file\": \"/tmp/.fastgate-1000/check/a1b2c3d4e5f6/summary.json\",\n    \"targets\": 14\n  }\n}\n", stderr: "" }"#;
+
+#[test]
+fn a_value_cut_where_its_line_was_kept_is_folded_and_laid_out_to_the_cut() {
+    let kept = cut(LONG_OUTPUT);
+    let read = of(&[&kept, "  left: Some(0)", " right: Some(0)"]);
+    assert_eq!(read.kind, Kind::Assertion);
+    assert_eq!(read.gist.as_deref(), Some("Output {…}"));
+    assert!(read.folded, "the headline left most of the line out");
+    let message = read.message.join("\n");
+    assert!(!message.contains("\\n"), "escapes undone:\n{message}");
+    assert!(message.contains("\"command\": \"check\","), "{message}");
+    assert!(message.ends_with('…'), "the cut stays visible:\n{message}");
+    assert!(read.message.len() > 4, "laid out:\n{message}");
+}
+
+#[test]
+fn a_cut_line_with_no_value_open_at_the_cut_stays_as_it_was() {
+    let read = of(&["the build stopped while it was loading…"]);
+    assert_eq!(
+        read.gist.as_deref(),
+        Some("the build stopped while it was loading…")
+    );
+    assert!(!read.folded);
+}
+
+#[test]
+fn two_values_cut_alike_are_never_called_equal() {
+    let alike = of(&["assertion failed", "  left: \"abcdef…", " right: \"abcdef…"]);
+    let sides = alike.sides.expect("two sides");
+    assert_eq!(sides.differs, None);
+    assert!(sides.cut, "what was cut may still differ");
+    let longer = of(&["assertion failed", "  left: abcdefgh", " right: abc…"]);
+    let sides = longer.sides.expect("two sides");
+    assert_eq!(
+        sides.differs, None,
+        "the cut one may go on as the other does"
+    );
+    let shorter = of(&["assertion failed", "  left: ab", " right: abc…"]);
+    assert_eq!(shorter.sides.and_then(|s| s.differs), Some(2));
+    let whole = of(&["assertion failed", "  left: 1", " right: 1"]);
+    assert!(!whole.sides.expect("two sides").cut);
+}
+
+#[test]
+fn deeply_nested_values_are_read_in_one_pass() {
+    for depth in [25, 5_000] {
+        let deep = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
+        let read = of(&[&format!("expected {deep}")]);
+        assert_eq!(read.gist.as_deref(), Some("expected […]"), "depth {depth}");
+        assert!(!read.message.is_empty());
+        let open = format!("expected {}1, 2…", "[".repeat(depth));
+        assert_eq!(of(&[&open]).gist.as_deref(), Some("expected […]"));
+    }
+}

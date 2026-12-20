@@ -13,7 +13,7 @@ mod scan;
 mod tests;
 
 pub use lay::lay;
-use scan::fold;
+use scan::{CUT, fold};
 
 /// A value or a quoted text longer than this many characters stands as `{…}` in a gist.
 pub const FOLD: usize = 24;
@@ -92,9 +92,12 @@ const LOG: &str = "; see ";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sides {
     pub names: [String; 2],
+    /// The values as kept; a value cut where its line was kept ends in `…`.
     pub values: [String; 2],
-    /// The character where they first differ, `None` when they are equal.
+    /// The character where they first differ. `None` when what was kept of them agrees.
     pub differs: Option<usize>,
+    /// A value was cut, so two that agree as far as they were kept may still differ.
+    pub cut: bool,
 }
 
 /// A failure read for a person.
@@ -235,14 +238,32 @@ fn sides<'a>(said: &[&'a str]) -> Option<(Sides, [&'a str; 2])> {
             .find_map(|(at, l)| Some((at, value(a, l)?)))?;
         let mut after = said.iter().skip(at + 1);
         let (line, y) = after.find_map(|l| Some((*l, value(b, l)?)))?;
-        let differs = x.chars().zip(y.chars()).position(|(p, q)| p != q);
-        let differs = differs
-            .or_else(|| (x.len() != y.len()).then(|| x.chars().count().min(y.chars().count())));
+        let (differs, cut) = differs(x, y);
         let sides = Sides {
             names: [(*a).to_owned(), (*b).to_owned()],
             values: [x.to_owned(), y.to_owned()],
             differs,
+            cut,
         };
         Some((sides, [said[at], line]))
     })
+}
+
+/// Where two values first differ, and whether either was cut. Past the end of the shorter one
+/// they differ only when it was kept whole, because a cut one may go on as the other does.
+fn differs(x: &str, y: &str) -> (Option<usize>, bool) {
+    let ((x, x_cut), (y, y_cut)) = (kept(x), kept(y));
+    let at = x.chars().zip(y.chars()).position(|(p, q)| p != q);
+    let (n, m) = (x.chars().count(), y.chars().count());
+    let shorter_whole = (n < m && !x_cut) || (m < n && !y_cut);
+    let at = at.or_else(|| shorter_whole.then(|| n.min(m)));
+    (at, x_cut || y_cut)
+}
+
+/// A value without the cut's mark, and whether it had one.
+fn kept(value: &str) -> (&str, bool) {
+    (
+        value.strip_suffix(CUT).unwrap_or(value),
+        value.ends_with(CUT),
+    )
 }

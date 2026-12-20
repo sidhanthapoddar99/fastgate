@@ -56,25 +56,33 @@ impl Out {
         for piece in pieces {
             match piece {
                 Piece::Text(text) => self.push(text),
-                Piece::Quoted(raw) => self.quoted(raw, indent),
+                Piece::Quoted { raw, cut } => self.quoted(raw, *cut, indent),
                 Piece::Group {
                     raw,
                     open,
                     close,
                     items,
+                    cut,
                 } => {
-                    self.group((raw, *open, *close), items, indent);
+                    let close = (!cut).then_some(*close);
+                    self.group((raw, *open, close), items, indent);
                 }
             }
         }
     }
 
-    /// A quoted text with line breaks stands as its lines under the words before it.
-    fn quoted(&mut self, raw: &str, indent: usize) {
+    /// A quoted text with line breaks stands as its lines under the words before it. A text cut
+    /// where the line was kept has no closing quote and keeps the cut's mark at its end.
+    fn quoted(&mut self, raw: &str, cut: bool, indent: usize) {
         if !raw.contains("\\n") {
             return self.push(raw);
         }
-        let text = unescape(&raw[1..raw.len() - 1]);
+        let inside = if cut {
+            &raw[1..]
+        } else {
+            &raw[1..raw.len() - 1]
+        };
+        let text = unescape(inside);
         let lines = pretty(&text).unwrap_or_else(|| text.lines().map(str::to_owned).collect());
         for line in lines {
             self.break_at(indent + STEP);
@@ -83,9 +91,11 @@ impl Out {
         self.break_at(indent);
     }
 
+    /// A bracketed value, one item to a line when it is too wide for one. A value cut where the
+    /// line was kept, with no `close`, ends at its last item, which holds the cut's mark.
     fn group(
         &mut self,
-        (raw, open, close): (&str, char, char),
+        (raw, open, close): (&str, char, Option<char>),
         items: &[Vec<Piece<'_>>],
         indent: usize,
     ) {
@@ -111,8 +121,10 @@ impl Out {
                 self.after(",");
             }
         }
-        self.break_at(indent);
-        self.now.push(close);
+        if let Some(close) = close {
+            self.break_at(indent);
+            self.now.push(close);
+        }
     }
 }
 
