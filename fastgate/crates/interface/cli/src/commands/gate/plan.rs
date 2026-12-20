@@ -134,11 +134,11 @@ impl Inputs {
         Ok(current)
     }
 
-    /// The check rung's own checks of the tree.
+    /// The check rung's own checks of the tree, against the tracked files still on disk.
     pub(super) fn check(&self) -> Result<crate::frame::spec::Outcome, Failure> {
         Ok(crate::commands::check::gate(
             &self.loaded,
-            &self.repo.tracked()?,
+            &self.repo.tracked_on_disk()?,
         ))
     }
 
