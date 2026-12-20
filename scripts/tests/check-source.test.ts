@@ -197,3 +197,30 @@ test("every spelling of a platform fork counts, and the Linux and Unix test form
   expect(lines.filter((line) => accepted.some((name) => line.includes(name)))).toEqual([]);
   expect(lines).toHaveLength(9);
 });
+
+test("Rust that starts git by name fails with its line, except the fixture helper", async () => {
+  const result = await fixtureRun({
+    "fastgate/crates/a/src/tests.rs": 'fn a() {\n    let c = Command::new("git");\n}\n',
+    "fastgate/crates/b/src/lib.rs": 'let c = std::process::Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" });\n',
+    "fastgate/crates/c/src/run.rs": 'let c = Command::new(fastgate_base::executable::program("git"));\n',
+    "fastgate/crates/shared/base/src/test_git.rs": 'let c = Command::new("git");\n',
+  }, "", 'check_git_launches matches; exit "$rc"', {});
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining("fastgate/crates/a/src/tests.rs:2 starts git by name"),
+    expect.stringContaining("fastgate/crates/b/src/lib.rs:1 starts git by name"),
+  ]);
+});
+
+test("clearing the environment after the fixture helper fails with its line", async () => {
+  const result = await fixtureRun({
+    "fastgate/crates/a/src/tests.rs":
+      "fn a() {\n    let c = fastgate_base::test_git::command(root)\n        .args([\"init\"])\n        .env_clear()\n        .status();\n    other.env_clear();\n}\n",
+    "fastgate/crates/b/src/tests.rs": "let c = fastgate_base::test_git::command(root).env_clear();\n",
+  }, "", 'check_git_launches matches; exit "$rc"', {});
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining("fastgate/crates/a/src/tests.rs:4 clears the fixture git's environment"),
+    expect.stringContaining("fastgate/crates/b/src/tests.rs:1 clears the fixture git's environment"),
+  ]);
+});

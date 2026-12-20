@@ -1,6 +1,6 @@
 //! Every move between the states of an update, and the moves each state refuses.
 
-use super::{Updates, Upgrade, UpgradeMove, found};
+use super::{InPlace, Updates, Upgrade, UpgradeMove, found, in_place};
 
 fn updates(newer: Option<&str>, cannot: Option<&str>) -> Updates {
     Updates {
@@ -125,7 +125,7 @@ fn each_refusal_says_why() {
     };
     says(Upgrade::Asked, "already looking");
     says(installing(), "0.3.2 is already being installed");
-    says(installed(), "open the view again");
+    says(installed(), &in_place("0.3.2"));
     says(Upgrade::Known(updates(None, None)), "You have 0.3.1");
     let cannot = updates(None, Some("this is a development build"));
     says(Upgrade::Known(cannot), "this is a development build.");
@@ -139,4 +139,56 @@ fn a_look_says_what_it_found_and_what_to_do() {
     );
     let out = found(&updates(Some("0.3.2"), None));
     assert!(out.starts_with("fastgate 0.3.2 is out."), "{out}");
+}
+
+fn replaced(version: &str) -> UpgradeMove {
+    UpgradeMove::Replaced(InPlace {
+        have: "0.3.1".into(),
+        version: version.into(),
+    })
+}
+
+#[test]
+fn a_newer_program_in_the_view_s_place_is_installed_from_every_state_but_an_install() {
+    let states = [
+        Upgrade::NotAsked,
+        Upgrade::Asked,
+        Upgrade::Known(updates(Some("0.3.2"), None)),
+        Upgrade::Looking(updates(None, None)),
+    ];
+    for state in states {
+        assert_eq!(after(state, replaced("0.3.2")), installed());
+    }
+    let mut state = installing();
+    assert!(
+        !state.advance(replaced("0.3.2")),
+        "the install's answer says"
+    );
+    assert_eq!(state, installing());
+}
+
+#[test]
+fn a_program_in_place_is_installed_once_and_a_newer_one_after_it_too() {
+    let mut state = installed();
+    assert!(!state.advance(replaced("0.3.2")), "nothing new");
+    let newer = after(state, replaced("0.3.3"));
+    assert_eq!(newer.waiting(), Some(in_place("0.3.3")));
+}
+
+#[test]
+fn only_a_view_with_a_newer_program_in_place_restarts() {
+    assert_eq!(installed().restart(), Ok(()));
+    assert_eq!(
+        installed().waiting().as_deref(),
+        Some("fastgate 0.3.2 is installed; press R to restart.")
+    );
+    for state in [
+        Upgrade::NotAsked,
+        installing(),
+        Upgrade::Known(updates(Some("0.3.2"), None)),
+    ] {
+        let why = state.restart().expect_err("nothing to restart into");
+        assert!(why.contains("does not restart"), "{why}");
+        assert_eq!(state.waiting(), None);
+    }
 }

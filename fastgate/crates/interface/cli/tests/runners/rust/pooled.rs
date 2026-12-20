@@ -101,10 +101,9 @@ fn a_case_over_its_output_bound_fails_with_the_supervisors_status_and_reason() {
     let report = run_with(&sample, 3, &[]);
     let reason = reason(&report);
     assert!(
-        reason.starts_with("the case supervisor did not prove retirement (exit status: 125): ")
-            && reason.ends_with(
-                "fastgate: case supervision failed: the case supervisor was cancelled\n"
-            ),
+        reason
+            == "the case supervisor did not prove retirement (exit status: 125): \
+                   fastgate: case supervision failed: the case supervisor was cancelled",
         "{reason}"
     );
 }

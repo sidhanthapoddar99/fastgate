@@ -3,16 +3,16 @@
 
 pub(crate) mod daily;
 mod view;
-pub(crate) use view::{check_now, install_newest, known};
+pub(crate) use view::{Watch, check_now, install_newest, known, restart};
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use crate::version::{EMBEDDED, shown};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use fastgate_update::{Checked, Download, Release, SELF_INSTALLS, Source, newer};
+use fastgate_update::{Checked, Download, Placed, Release, SELF_INSTALLS, Source, newer};
 use serde::Serialize;
 use std::io::IsTerminal;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const RELEASES_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::RELEASES_ENV,
@@ -110,13 +110,16 @@ enum Done {
 #[derive(Debug, Serialize)]
 struct Report<'a> {
     result: Done,
-    /// The version that ran this command.
+    /// The version in the program's place: this one's, or that of the fastgate that took its
+    /// place since it started.
     have: &'a str,
     /// The newest release with a file for this system; `None` when a version was named.
     newest: Option<&'a str>,
     /// The version put in place.
     installed: Option<&'a str>,
     program: &'a Path,
+    /// Another file than this program's own is at its place, the fastgate `have` names.
+    replaced: bool,
     /// A newer release that has no file for this system.
     passed_over: Option<&'a str>,
     /// Where to get the release, when fastgate does not replace itself on this system.
@@ -125,14 +128,14 @@ struct Report<'a> {
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let source = source()?;
-    let program = program()?;
+    let placed = placed()?;
     let home = fastgate_store::locate()?.path;
     let named = m.get_one::<String>("release");
     let release = match named {
         Some(version) => source.named(version)?,
         None => look(&source, &home)?,
     };
-    let have = shown();
+    let have = placed.have.as_str();
     let wanted = match named {
         Some(version) => version != have,
         None => newer(&release.version, have),
@@ -148,7 +151,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         (true, false) => {
             let progress = !ctx.json && std::io::stderr().is_terminal();
             let ready = || ready(&home);
-            fastgate_update::install(&source, &release, &program, progress, &ready)?;
+            fastgate_update::install(&source, &release, &placed.program, progress, &ready)?;
             Done::Installed
         }
     };
@@ -158,7 +161,8 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         have,
         newest: named.is_none().then_some(version),
         installed: (done == Done::Installed).then_some(version),
-        program: &program,
+        program: &placed.program,
+        replaced: placed.replaced,
         passed_over: release.passed_over.as_deref(),
         download: download.as_ref(),
     };
@@ -179,6 +183,10 @@ fn text(report: &Report<'_>, version: &str) -> String {
                 program.display()
             )
         }
+        (Done::Current, _) if report.replaced => format!(
+            "fastgate at {} is already {have}; restart it.\n",
+            program.display()
+        ),
         (Done::Current, Some(_)) if newer(have, version) => {
             format!(
                 "fastgate {have} is newer than the newest release, {version}. Nothing changed.\n"
@@ -223,14 +231,17 @@ fn source() -> fastgate_diag::Result<Source> {
 const DEVELOPMENT: &str = "this is a development build, which no release replaces; install a \
                            release with fastgate's install.sh";
 
-fn program() -> fastgate_diag::Result<PathBuf> {
-    std::env::current_exe().map_err(|e| {
+/// The program an update replaces, and its version: this one, or the fastgate that took its place
+/// since it started. Both `fastgate update` and the live view's Install ask this.
+fn placed() -> fastgate_diag::Result<Placed> {
+    let own = fastgate_base::own_program::own().map_err(|e| {
         Diagnostic::error(
             &code::UPDATE_NOT_PLACED,
             format!("the running program could not be found: {e}"),
         )
         .boxed()
-    })
+    })?;
+    fastgate_update::placed(own, shown())
 }
 
 /// No run may change its program halfway, so none may be active.
@@ -276,6 +287,7 @@ mod tests {
             newest,
             installed: None,
             program: Path::new("/bin/fastgate"),
+            replaced: false,
             passed_over: None,
             download: None,
         };
@@ -294,6 +306,7 @@ mod tests {
             newest: Some("0.3.2"),
             installed: None,
             program: Path::new("C:/bin/fastgate.exe"),
+            replaced: false,
             passed_over: None,
             download: Some(&download),
         };
@@ -309,6 +322,26 @@ mod tests {
             text(&report, "0.3.2"),
             format!("fastgate 0.3.2 is there; {rest}")
         );
+    }
+
+    #[test]
+    fn a_replaced_program_whose_place_holds_the_newest_says_restart() {
+        for newest in [Some("0.3.2"), None] {
+            let report = Report {
+                result: Done::Current,
+                have: "0.3.2",
+                newest,
+                installed: None,
+                program: Path::new("/bin/fastgate"),
+                replaced: true,
+                passed_over: None,
+                download: None,
+            };
+            assert_eq!(
+                text(&report, "0.3.2"),
+                "fastgate at /bin/fastgate is already 0.3.2; restart it.\n"
+            );
+        }
     }
 
     #[test]

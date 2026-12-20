@@ -30,6 +30,9 @@ pub struct RunFile {
     pub(crate) password: String,
     /// One loopback port per shard.
     pub ports: Vec<u16>,
+    /// The Docker id of each shard's container, in shard order.
+    #[serde(default)]
+    pub containers: Vec<String>,
     pub template: String,
     /// The template's schema names, which each copy renames.
     pub schemas: Vec<String>,
@@ -235,6 +238,7 @@ impl RunFile {
             user: "broker".into(),
             password: "never-written".into(),
             ports: vec![5432],
+            containers: vec!["fixture-container".into()],
             template: "template".into(),
             schemas: vec!["public".into()],
             env: BTreeMap::new(),
@@ -339,6 +343,7 @@ mod checks {
             database: copy.name.clone(),
             schemas: copy.schemas.clone(),
             root: run.project_root.clone(),
+            container: None,
         };
         let target = copy.target(42000, &copy.name);
         for (name, text) in [

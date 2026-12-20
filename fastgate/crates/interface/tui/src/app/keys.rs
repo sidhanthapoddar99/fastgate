@@ -303,6 +303,18 @@ pub(crate) const TABLE: &[Key] = &[
             Where::Setting,
             Where::Help,
         ],
+        "R",
+        "restart into the newer fastgate installed in this one's place",
+        &[(Char('R'), Act::Restart)],
+    ),
+    key(
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Setting,
+            Where::Help,
+        ],
         "?",
         "this help",
         &[(Char('?'), Act::Explain)],

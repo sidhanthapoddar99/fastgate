@@ -8,18 +8,47 @@ use std::collections::BTreeSet;
 /// The faults a plain-text view prints. The log holds the others.
 const MOST: usize = 3;
 
-/// One line per fault that neither the verdict line nor a failed case shows, and one line that
-/// counts the faults left out.
-pub(crate) fn lines(doc: &Value) -> Vec<String> {
-    let mut faults: Vec<String> = untold(doc)
-        .map(|fault| format!("✗ {}", text(fault)))
-        .collect();
-    let more = faults.len().saturating_sub(MOST);
-    faults.truncate(MOST);
-    if more > 0 {
-        faults.push(format!("… {more} more error(s) in the log"));
+/// One line per fault that neither the verdict line nor a failed case shows, each followed by its
+/// notes when `noted`, and one line that counts the faults left out.
+pub(crate) fn lines(doc: &Value, noted: bool) -> Vec<String> {
+    let faults: Vec<&Value> = untold(doc).collect();
+    let mut lines = Vec::new();
+    for fault in faults.iter().take(MOST) {
+        lines.push(format!("✗ {}", text(fault)));
+        lines.extend(notes(fault).filter(|_| noted));
     }
-    faults
+    let more = faults.len().saturating_sub(MOST);
+    if more > 0 {
+        lines.push(format!("… {more} more error(s) in the log"));
+    }
+    lines
+}
+
+/// The notes of the error the verdict line names, which often hold the cause itself, such as the
+/// last lines a failed template build wrote and its log's path.
+pub(crate) fn verdict_notes(doc: &Value) -> Vec<String> {
+    let Some(said) = said(doc) else {
+        return Vec::new();
+    };
+    rows(doc, "diagnostics")
+        .find(|d| d["severity"] == "error" && d["cause"].as_str() == Some(said))
+        .map(|d| notes(d).collect())
+        .unwrap_or_default()
+}
+
+/// A diagnostic's notes, one line each, as `fastgate` prints them under an error.
+pub(crate) fn notes(diagnostic: &Value) -> impl Iterator<Item = String> + '_ {
+    rows(diagnostic, "notes")
+        .filter_map(Value::as_str)
+        .map(|note| format!("  = note: {}", single_line(note)))
+}
+
+/// The cause the verdict line shows, when the run was not red.
+fn said(doc: &Value) -> Option<&str> {
+    let verdict = &doc["verdict"];
+    (verdict["state"] != "red")
+        .then(|| verdict["reason"].as_str())
+        .flatten()
 }
 
 /// The first fault of the target `name`.
@@ -37,15 +66,14 @@ pub(crate) fn of_target(doc: &Value, name: &str) -> Option<String> {
 /// The errors no other line shows. One compile error can stop several builds of a target, so it
 /// is named once. A fault without a tool's own error only sums up failed cases when there are any.
 fn untold(doc: &Value) -> impl Iterator<Item = &Value> {
-    let verdict = &doc["verdict"];
-    let said = (verdict["state"] != "red").then(|| verdict["reason"].as_str());
+    let said = said(doc);
     let no_case_failed = rows(doc, "failures").next().is_none();
     let mut seen = BTreeSet::new();
     rows(doc, "diagnostics").filter(move |fault| {
         let (cause, tool) = (fault["cause"].as_str(), fault["tool_error"].as_str());
         fault["severity"] == "error"
             && (no_case_failed || tool.is_some())
-            && said != Some(cause)
+            && (said.is_none() || said != cause)
             && seen.insert(tool.or(cause))
     })
 }
@@ -68,7 +96,7 @@ pub(super) fn place(at: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{lines, of_target};
+    use super::{lines, of_target, verdict_notes};
     use serde_json::{Value, json};
 
     fn fault(target: &str, tool: &str) -> Value {
@@ -96,7 +124,7 @@ mod tests {
         let doc = doc("red", "", &twice, &[]);
         let want =
             "target `x`: Cargo failed to build the tests: error[E0308]: no at src/lib.rs:1:21";
-        assert_eq!(lines(&doc), [format!("✗ {want}")]);
+        assert_eq!(lines(&doc, true), [format!("✗ {want}")]);
         assert_eq!(of_target(&doc, "x").as_deref(), Some(want));
         assert_eq!(of_target(&doc, "y"), None);
     }
@@ -105,24 +133,67 @@ mod tests {
     fn what_another_line_says_is_not_repeated() {
         let plain = json!({"severity": "error", "cause": "target `x` failed"});
         let warning = json!({"severity": "warning", "cause": "slow"});
-        assert!(lines(&doc("red", "", &[plain.clone(), warning], &[json!({})])).is_empty());
+        assert!(
+            lines(
+                &doc("red", "", &[plain.clone(), warning], &[json!({})]),
+                true
+            )
+            .is_empty()
+        );
         let said = doc(
             "could_not_run",
             "target `x` failed",
             std::slice::from_ref(&plain),
             &[],
         );
-        assert!(lines(&said).is_empty());
+        assert!(lines(&said, true).is_empty());
         assert_eq!(
-            lines(&doc("red", "", &[plain], &[])),
+            lines(&doc("red", "", &[plain], &[]), true),
             ["✗ target `x` failed"]
+        );
+    }
+
+    /// A template build that failed says why only in its notes: the build's log and the last lines
+    /// it wrote. The verdict line names the error, so its notes follow; a fault line's notes follow
+    /// that line.
+    #[test]
+    fn the_notes_of_a_shown_error_follow_it() {
+        let build = json!({
+            "severity": "error", "code": "FG7007",
+            "cause": "`sh migrate.sh` failed for schema app",
+            "notes": [
+                "`sh migrate.sh` exited with exit status: 3; its log is /h/db/x/templates/fgt_a.log",
+                "ERROR:  permission denied to create extension \"vector\"",
+            ],
+        });
+        let said = doc(
+            "could_not_run",
+            "`sh migrate.sh` failed for schema app",
+            std::slice::from_ref(&build),
+            &[],
+        );
+        let notes = [
+            "  = note: `sh migrate.sh` exited with exit status: 3; its log is /h/db/x/templates/fgt_a.log",
+            "  = note: ERROR:  permission denied to create extension \"vector\"",
+        ];
+        assert_eq!(verdict_notes(&said), notes);
+        assert!(lines(&said, true).is_empty(), "the verdict line names it");
+        let untold = doc("red", "", &[build], &[]);
+        assert!(verdict_notes(&untold).is_empty());
+        let mut shown = vec!["✗ `sh migrate.sh` failed for schema app".to_owned()];
+        shown.extend(notes.map(str::to_owned));
+        assert_eq!(lines(&untold, true), shown);
+        assert_eq!(
+            lines(&untold, false),
+            shown[..1],
+            "stderr prints them whole"
         );
     }
 
     #[test]
     fn many_faults_end_in_a_count() {
         let many: Vec<Value> = (0..5).map(|n| fault("x", &format!("error {n}"))).collect();
-        let lines = lines(&doc("red", "", &many, &[]));
+        let lines = lines(&doc("red", "", &many, &[]), true);
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[3], "… 2 more error(s) in the log");
     }

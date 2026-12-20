@@ -25,9 +25,9 @@ fastgate update             # installs the newest release in the place of this o
 fastgate update 0.3.2       # installs that release, also an older one
 ```
 
-On Windows it installs nothing yet: it exits 0 and names the release's page and the file to download (`update.download` with `--json`). Elsewhere it makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. A version older than 0.3.2 has no `fastgate update`: run the install script again.
+On Windows it installs nothing yet: it exits 0 and names the release's page and the file to download (`update.download` with `--json`). Elsewhere it makes the same checks as the install script, and a failed update leaves the program as it was. When the installed version is the newest, or newer, it exits 0 and changes nothing. It refuses while a run holds or waits for a share of the machine (exit 3). `FASTGATE_RELEASES` names a folder or an address laid out as GitHub's releases, such as a mirror. The update writes only over a file that answers `--version` as a fastgate, and compares the release with the version that file names. When another update replaced the program while this one ran, it says `fastgate at <path> is already <version>; restart it.` when that one is the newest, and refuses with `fastgate at <path> was replaced since this one started; restart it` when the file there is not a fastgate; `update.replaced` is then `true` with `--json`, and `update.have` names the version there. A version older than 0.3.2 has no `fastgate update`: run the install script again.
 
-fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. An agent's run never looks and never prints the line. `check-updates = false` under `[general]` in the home's `fastgate.toml` turns it off. A project's file cannot set it.
+fastgate looks for a newer release by itself at most once a day, only beside a run that a person started on a terminal and in the live view. A live view notices a newer fastgate put in its program's place, by its own Install or by `fastgate update` in another shell, and says `fastgate <version> is installed; press R to restart.` under the page's title. `R` starts the new program in place of the view, with the same arguments, folder and terminal, so a view kept open in a tmux or herdr pane gets the new version without a new pane. On Windows it says to quit and open the view again. An agent's run never looks and never prints the line. `check-updates = false` under `[general]` in the home's `fastgate.toml` turns it off. A project's file cannot set it.
 
 ## After an update from 0.2 to 0.3
 
@@ -63,7 +63,11 @@ Two limits of 0.4.3 stop the consumers of shared preparation steps with FG6025, 
 - An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`).
 - A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected.
 
-The database build cannot yet create an extension that needs a superuser, such as `vector`, and the per-worker URLs set no search path (`02_config.md` § A fresh database for each case).
+Three database gaps of 0.4.3 are gone in 0.4.4, so update rather than work around them (`02_config.md` § A fresh database for each case):
+
+- The template's build cannot create an extension that needs a superuser, such as `vector`: it stops with `permission denied to create extension`. From 0.4.4 the build signs in as a superuser, as the project's own image allows, and hands what it made to the copies' owner role. Remove a `SET ROLE NONE` workaround from the migrations then.
+- The per-worker URLs of a pytest `worker-urls-env` target set no search path, so a plain query misses the copy's renamed schema. From 0.4.4 each URL sets it. Remove a fixture that runs `SET search_path` to the `test_<hex>` schema then.
+- A failed template build shows only its headline, with its cause in `report.json` and the build's log. From 0.4.4 the run's end, `--agent`, `run.log` and `fastgate last` show the build's last lines and its log's path under the error.
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

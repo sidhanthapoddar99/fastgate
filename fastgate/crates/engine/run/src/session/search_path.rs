@@ -12,7 +12,7 @@ const SESSION_FOLDERS: [(&str, &str); 1] = [(".codex", "tmp")];
 /// `search` without its repeated, empty and missing entries, the folders of one agent session and
 /// the private folders fastgate never opens, because no key could name a program found there. A
 /// missing folder inside the project at `root` stays, because the run itself may make it.
-pub(super) fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
+pub(crate) fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
     let mut kept: Vec<PathBuf> = Vec::new();
     for entry in std::env::split_paths(search) {
         if !entry.as_os_str().is_empty()

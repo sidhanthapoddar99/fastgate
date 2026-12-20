@@ -3,7 +3,7 @@
 use super::Times;
 use super::json::tier;
 use fastgate_workspace::select::{
-    Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Unseen, Why,
+    Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Unseen, Why,
 };
 use std::fmt::Write;
 
@@ -56,7 +56,7 @@ pub(crate) fn reason(r: &Reason) -> String {
         Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::ToolConfig => format!("{path}: tool config changed"),
         Why::UnverifiedInput => format!("{path}: no earlier input state is available"),
-        Why::Unseen { by } => unseen(path, *by),
+        Why::Unseen { by, kept_by } => unseen(path, *by, kept_by.as_ref()),
         Why::TrackedLinkChanged => {
             format!(
                 "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
@@ -88,19 +88,27 @@ pub(crate) fn reason(r: &Reason) -> String {
 }
 
 /// Why a file that Git never lists led to a target.
-fn unseen(path: &str, by: Unseen) -> String {
-    match by {
-        Unseen::Declared => {
+fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
+    match (by, kept_by) {
+        (Unseen::Declared, Some(line)) => format!(
+            "{}:{}: `{}` keeps ignored files the target may read, which Git never shows",
+            line.source.file.display(),
+            line.source.line.unwrap_or(1),
+            line.glob
+        ),
+        (Unseen::Declared, None) => {
             "the target counts ignored files its config names, which Git never shows".into()
         }
-        Unseen::Moved if path.is_empty() => "an ignored file the pass counts changed".into(),
-        Unseen::Moved => format!("{path}: an ignored file the pass counts changed"),
-        Unseen::Linked if path.is_empty() => {
+        (Unseen::Moved, _) if path.is_empty() => "an ignored file the pass counts changed".into(),
+        (Unseen::Moved, _) => format!("{path}: an ignored file the pass counts changed"),
+        (Unseen::Linked, _) if path.is_empty() => {
             "a file changed in a folder the pass counts through a link".into()
         }
-        Unseen::Reach if path.is_empty() => "a file changed in the reach of the pass".into(),
-        Unseen::Linked => format!("{path}: in a folder the pass counts through a link"),
-        Unseen::Reach => format!("{path}: in the reach of a pass that counts every listed file"),
+        (Unseen::Reach, _) if path.is_empty() => "a file changed in the reach of the pass".into(),
+        (Unseen::Linked, _) => format!("{path}: in a folder the pass counts through a link"),
+        (Unseen::Reach, _) => {
+            format!("{path}: in the reach of a pass that counts every listed file")
+        }
     }
 }
 

@@ -134,7 +134,7 @@ fn found(created: bool) -> &'static str {
 
 /// Where this program is, as the person would type it, or its name when that cannot be read.
 fn program() -> String {
-    std::env::current_exe()
-        .map(|p| p.display().to_string())
+    fastgate_base::own_program::own()
+        .map(|own| own.path.display().to_string())
         .unwrap_or_else(|_| "fastgate".into())
 }

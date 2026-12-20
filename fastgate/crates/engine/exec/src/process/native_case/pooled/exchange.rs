@@ -2,7 +2,7 @@
 //! fill, and the supervisor's answer, all in one poll loop.
 
 use super::super::report::Outcome;
-use super::super::{CLEANUP, wire};
+use super::super::{CLEANUP, SUPERVISION_FAILED, supervisor_failed, wire};
 use super::Supervisor;
 use crate::process::capture::ByteBudget;
 use crate::process::owned;
@@ -129,18 +129,14 @@ impl Exchange {
                 return io::Error::other(why);
             }
         };
-        if let Some(Reply::Refused(why)) = &self.reply {
-            let line = format!("fastgate: case supervision failed: {why}\n");
-            if self.lost[1] || !self.budget.charge(line.len()) {
-                self.captured[1].clear();
-            } else {
-                self.captured[1].extend_from_slice(line.as_bytes());
-            }
+        if self.lost[1] {
+            self.captured[1].clear();
         }
-        io::Error::other(format!(
-            "the case supervisor did not prove retirement ({status}): {}",
-            String::from_utf8_lossy(&self.captured[1])
-        ))
+        if let Some(Reply::Refused(why)) = &self.reply {
+            let line = format!("{SUPERVISION_FAILED}{why}\n");
+            self.captured[1].extend_from_slice(line.as_bytes());
+        }
+        supervisor_failed(status, &self.captured[1])
     }
 
     /// Waits up to `wait` and reads whatever became ready. False when a pipe's output broke its

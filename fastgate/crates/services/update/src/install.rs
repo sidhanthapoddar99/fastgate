@@ -185,23 +185,24 @@ fn settle(new: &Path) -> io::Result<()> {
 
 /// Starts the new program once, so one that does not run here is never put in place.
 fn check_version(new: &Path, release: &Release) -> fastgate_diag::Result<()> {
-    let done = fastgate_base::launch::output(Command::new(new).arg("--version"))
-        .map_err(|e| mismatch(format!("the new program does not start here: {e}")))?;
-    let said = String::from_utf8_lossy(&done.stdout);
-    let said = said.trim_end();
-    if !done.status.success() {
-        let why = String::from_utf8_lossy(&done.stderr);
-        return Err(mismatch(format!(
-            "the new program does not start here: {} {}",
-            done.status,
-            why.trim()
-        )));
-    }
+    let said = answer(new)
+        .map_err(|why| mismatch(format!("the new program does not start here: {why}")))?;
     if said != format!("fastgate {}", release.version) {
         let cause = format!("the release holds `{said}`, not {}", release.version);
         return Err(mismatch(cause));
     }
     Ok(())
+}
+
+/// What `program --version` prints, or why it did not answer.
+pub(crate) fn answer(program: &Path) -> Result<String, String> {
+    let done = fastgate_base::launch::output(Command::new(program).arg("--version"))
+        .map_err(|e| e.to_string())?;
+    if !done.status.success() {
+        let why = String::from_utf8_lossy(&done.stderr);
+        return Err(format!("{} {}", done.status, why.trim()));
+    }
+    Ok(String::from_utf8_lossy(&done.stdout).trim_end().to_owned())
 }
 
 /// Puts `new` in the place of `program`. `aside` is where the old program goes first on a system
@@ -228,7 +229,7 @@ fn mismatch(cause: String) -> Box<Diagnostic> {
     Diagnostic::error(&code::UPDATE_MISMATCH, cause).boxed()
 }
 
-fn not_placed(cause: String) -> Box<Diagnostic> {
+pub(crate) fn not_placed(cause: String) -> Box<Diagnostic> {
     Diagnostic::error(&code::UPDATE_NOT_PLACED, cause).boxed()
 }
 

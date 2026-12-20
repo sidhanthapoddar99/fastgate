@@ -87,10 +87,8 @@ fn a_socket_fits_below_the_temporary_folder_and_nothing_is_left_in_the_checkout(
                 socket.socket(socket.AF_UNIX).bind(str(tmp_path / 'a-rather-long-name.sock'))\n";
     let suite = Suite::new(&[("test_a.py", code)]);
     suite.run(&[]).is(0, 1);
-    let mut git = std::process::Command::new("git");
-    let status = git
+    let status = fastgate_base::test_git::command(suite.0.dir.path())
         .args(["status", "--short"])
-        .current_dir(suite.0.dir.path())
         .output();
     assert_eq!(
         String::from_utf8(status.expect("git").stdout).expect("text"),

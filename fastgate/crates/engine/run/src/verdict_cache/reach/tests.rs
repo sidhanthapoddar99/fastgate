@@ -18,9 +18,8 @@ fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
     };
     write(".gitignore", "/data/\n");
     files.iter().for_each(|(path, text)| write(path, text));
-    let git = std::process::Command::new("git")
+    let git = fastgate_base::test_git::command(dir.path())
         .args(["init", "-q"])
-        .current_dir(dir.path())
         .status();
     assert!(git.expect("git starts").success());
     dir

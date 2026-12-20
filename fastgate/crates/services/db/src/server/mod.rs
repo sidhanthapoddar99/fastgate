@@ -81,6 +81,7 @@ impl Spec {
             format!("records={}", crate::records::FORMAT),
             "database-acl=3".into(),
             format!("case-parameters={}", crate::roles::CASE_PARAMETERS),
+            format!("builder={}", crate::roles::BUILDER),
             format!("shards={}", self.shards),
             format!("memory={}", self.memory),
             format!("tmpfs={}", self.tmpfs),

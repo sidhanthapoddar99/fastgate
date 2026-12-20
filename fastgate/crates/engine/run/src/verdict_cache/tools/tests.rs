@@ -12,7 +12,7 @@ fn many_threads_asking_the_same_question_run_the_tool_once() {
         args: vec!["--version".into()],
         cwd: dir.path().to_owned(),
     };
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::verdict_cache::test_path::host();
     let mut env = BTreeMap::new();
     env.insert("PATH".into(), path.clone());
     let effective = vec![(OsString::from("PATH"), OsString::from(path))];
@@ -64,7 +64,7 @@ fn a_prepared_target_asks_from_the_nearest_folder_until_its_own_is_made() {
     let later = parent.join("made/by/a/step");
     std::fs::create_dir_all(&parent).unwrap();
     std::fs::write(parent.join("pinned"), "parent\n").unwrap();
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::verdict_cache::test_path::host();
     let env = BTreeMap::from([("PATH".to_owned(), path.clone())]);
     let effective = vec![(OsString::from("PATH"), OsString::from(path))];
     let answers = Answers::new(keys);

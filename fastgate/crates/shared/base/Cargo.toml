@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # Test hooks over the queue readers for the queue's own tests. Only test builds turn it on.
 test-pool = []
+# The one git a test may start, for a fixture repository. Only test builds turn it on.
+test-git = []
 
 [dependencies]
 fastgate-diag.workspace = true

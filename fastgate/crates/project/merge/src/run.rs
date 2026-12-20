@@ -17,9 +17,9 @@ pub(crate) fn words(template: &[String], placeholder: &str, value: &str) -> Opti
 }
 
 /// Runs one of the project's commands in `folder` with `variables` set. What it prints on standard
-/// output comes back, for the commit message. A command that fails, or cannot start, is FG3027,
-/// which names it and ends with the last lines it wrote to standard error. Nothing reaches the
-/// terminal, so a `--json` document stays the only output. The command holds `locks` until it ends,
+/// output comes back, for the version commit's message or the after command's report. A command
+/// that fails, or cannot start, is FG3027, which names it and ends with the last lines it wrote to
+/// standard error. Nothing reaches the terminal here, so a `--json` document stays the only output. The command holds `locks` until it ends,
 /// also when fastgate dies first, so no other landing writes beside it.
 pub(crate) fn project_command(
     label: &str,

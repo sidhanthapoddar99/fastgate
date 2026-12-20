@@ -7,6 +7,7 @@ mod fetch;
 mod find;
 mod install;
 mod look;
+mod placed;
 mod source;
 #[cfg(all(test, unix))]
 mod testing;
@@ -15,4 +16,5 @@ pub use checked::Checked;
 pub use find::{Release, newer};
 pub use install::install;
 pub use look::Look;
+pub use placed::{Placed, placed, version_of};
 pub use source::{Download, SELF_INSTALLS, Source};

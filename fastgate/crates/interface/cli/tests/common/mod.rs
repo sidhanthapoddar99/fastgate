@@ -448,26 +448,8 @@ pub(crate) fn commit(root: &Path, message: &str) {
 }
 
 pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
-    let home = dir.join(".git-fixture-home");
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        // Keep fixture writes synchronous so the next check can inspect a settled checkout.
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "maintenance.auto")
-        .env("GIT_CONFIG_VALUE_0", "false")
-        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    let mut command = fastgate_base::test_git::command(dir);
+    command.args(args);
     command
 }
 

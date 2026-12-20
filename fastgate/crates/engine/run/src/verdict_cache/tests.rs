@@ -31,11 +31,9 @@ pub(super) fn committed_checkout(root: &Path) {
             "fixture",
         ],
     ] {
-        let out = std::process::Command::new("git")
+        let out = fastgate_base::test_git::command(root)
             .args(args)
-            .current_dir(root)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", crate::verdict_cache::test_path::host())
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

@@ -98,7 +98,8 @@ mod tests {
     #[test]
     fn classifies_git_cargo_metadata_and_rustc_version() {
         let rec = Recorder::new(100, super::super::ProcessRole::Starter, None);
-        let mut git = Command::new("/usr/bin/git");
+        // Built, never started: the classifier reads only its words.
+        let mut git = crate::test_git::command(std::path::Path::new("."));
         git.args(["status", "--porcelain"]);
         observe_command(&rec, &git);
 

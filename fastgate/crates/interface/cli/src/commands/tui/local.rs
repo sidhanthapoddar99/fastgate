@@ -13,6 +13,8 @@ use std::time::Duration;
 pub(super) struct Local {
     located: Result<fastgate_store::Located, String>,
     stop: Arc<Interrupt>,
+    /// This program's place, for a newer fastgate put there while the view runs.
+    watch: crate::commands::update::Watch,
 }
 
 impl Local {
@@ -24,7 +26,11 @@ impl Local {
         std::thread::Builder::new()
             .name("fastgate-tui-stop".into())
             .spawn(move || end_anyway(&asked))?;
-        Ok(Self { located, stop })
+        Ok(Self {
+            located,
+            stop,
+            watch: crate::commands::update::Watch::new(),
+        })
     }
 }
 
@@ -144,6 +150,16 @@ impl fastgate_tui::Actions for Local {
     fn install_update(&self) -> Result<String, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
         crate::commands::update::install_newest(&located.path)
+    }
+
+    fn replaced(&self) -> Option<fastgate_tui::updates::InPlace> {
+        let version = self.watch.newer()?;
+        let have = crate::version::shown().to_owned();
+        Some(fastgate_tui::updates::InPlace { have, version })
+    }
+
+    fn restart(&self) -> String {
+        crate::commands::update::restart()
     }
 
     fn export(
@@ -267,6 +283,7 @@ mod tests {
         let local = Local {
             located: Err("no home".into()),
             stop: Arc::new(Interrupt::manual()),
+            watch: crate::commands::update::Watch::new(),
         };
         assert!(!local.about("test.budget").expect("a key").is_empty());
         assert!(!local.about("target.api.runner").expect("a key").is_empty());

@@ -94,9 +94,8 @@ fn a_changed_ignored_input_selects_its_command() {
     );
 
     fs::write(root.join("app/gen/schema.txt"), "bad\n").unwrap();
-    let status = std::process::Command::new("git")
+    let status = fastgate_base::test_git::command(root)
         .args(["status", "--porcelain"])
-        .current_dir(root)
         .output()
         .unwrap();
     assert!(status.stdout.is_empty(), "Git shows no change");
