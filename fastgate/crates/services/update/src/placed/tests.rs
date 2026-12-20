@@ -62,14 +62,37 @@ fn a_replaced_program_s_place_without_a_fastgate_says_restart_and_changes_nothin
     }
 }
 
-#[test]
-fn a_program_still_in_its_place_is_this_one_and_starts_nothing() {
-    let own = Own {
-        path: PathBuf::from("/nowhere/fastgate"),
+/// The place as a system that never marks a gone file names it, as macOS does.
+fn unmarked(here: &Replaced) -> Own {
+    Own {
+        path: here.place.clone(),
         replaced: false,
-    };
-    let placed = placed(own, "0.3.0").expect("this one");
-    assert_eq!(placed.program, PathBuf::from("/nowhere/fastgate"));
+    }
+}
+
+#[test]
+fn a_place_the_system_does_not_mark_is_proved_a_fastgate_before_any_write() {
+    for words in [None, Some("not fastgate")] {
+        let here = Replaced::new(words);
+        let before = here.bytes();
+        let error = placed(unmarked(&here), "0.3.0").expect_err("nothing proved there");
+        let said = format!(
+            "the program at {} does not answer as a fastgate, so nothing was written",
+            here.place.display()
+        );
+        assert_eq!(error.cause, said, "{words:?}");
+        assert_eq!(here.bytes(), before);
+    }
+}
+
+#[test]
+fn a_place_the_system_does_not_mark_gives_the_version_there() {
+    let here = Replaced::new(Some("fastgate 0.3.1"));
+    let placed = placed(unmarked(&here), "0.3.0").expect("a fastgate is there");
+    assert_eq!(placed.have, "0.3.1");
+    assert!(placed.replaced, "another version than this one is there");
+    let same = Replaced::new(Some("fastgate 0.3.0"));
+    let placed = super::placed(unmarked(&same), "0.3.0").expect("this one");
     assert_eq!((placed.have.as_str(), placed.replaced), ("0.3.0", false));
 }
 

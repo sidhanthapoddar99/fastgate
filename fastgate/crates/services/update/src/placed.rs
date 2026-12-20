@@ -12,29 +12,34 @@ pub struct Placed {
     pub program: PathBuf,
     /// The version of the program at `program`.
     pub have: String,
-    /// The file of this process was replaced since it started, and `have` is the version of the
-    /// file at its place now.
+    /// Another file than this process's own is at its place now: the system said so, or the file
+    /// there says another version.
     pub replaced: bool,
 }
 
-/// The program at this one's place. `have` is this process's version. When its file was replaced
-/// since it started, the file at its place must answer `--version` as a fastgate, and its version
-/// is the one there; else no update may write there, and the answer is to restart.
+/// The program at this one's place. `have` is this process's version. The file there is always
+/// started once with `--version` and must answer as a fastgate, because not every system marks a
+/// running program whose file was replaced: macOS names the same path after another file took its
+/// place. Its version is the one there; with none, no update may write there.
 pub fn placed(own: Own, have: &str) -> fastgate_diag::Result<Placed> {
     let Own { path, replaced } = own;
-    let have = match replaced {
-        false => have.to_owned(),
-        true => version_of(&path).ok_or_else(|| {
-            not_placed(format!(
+    let Some(there) = version_of(&path) else {
+        let cause = match replaced {
+            true => format!(
                 "fastgate at {} was replaced since this one started; restart it",
                 path.display()
-            ))
-        })?,
+            ),
+            false => format!(
+                "the program at {} does not answer as a fastgate, so nothing was written",
+                path.display()
+            ),
+        };
+        return Err(not_placed(cause));
     };
     Ok(Placed {
         program: path,
-        have,
-        replaced,
+        replaced: replaced || there != have,
+        have: there,
     })
 }
 

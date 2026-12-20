@@ -118,7 +118,7 @@ struct Report<'a> {
     /// The version put in place.
     installed: Option<&'a str>,
     program: &'a Path,
-    /// This program's file was replaced since it started, by the fastgate `have` names.
+    /// Another file than this program's own is at its place, the fastgate `have` names.
     replaced: bool,
     /// A newer release that has no file for this system.
     passed_over: Option<&'a str>,

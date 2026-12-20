@@ -53,7 +53,7 @@
             },
             "replaced": {
               "type": "boolean",
-              "description": "The file of the program that ran this command was replaced since it started; have names the fastgate there now, and an update installs only over a program proved to be one."
+              "description": "Another file than the one that ran this command is at its place now: the system said so, or the file there names another version, which have holds. An update writes only over a file that answers as a fastgate."
             },
             "passed_over": {
               "type": [
