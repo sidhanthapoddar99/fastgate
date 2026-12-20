@@ -284,7 +284,7 @@ exit: Some(0)
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "<version>"
+          "reads_from": "0.4.2"
         },
         "diagnostics": [
           {
@@ -631,7 +631,7 @@ exit: Some(0)
         "versions": {
           "written_for": null,
           "running": "<version>",
-          "reads_from": "<version>"
+          "reads_from": "0.4.2"
         },
         "diagnostics": [
           {

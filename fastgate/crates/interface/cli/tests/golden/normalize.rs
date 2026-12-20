@@ -245,10 +245,13 @@ impl Masks {
     }
 
     pub(super) fn apply(&self, text: &str) -> String {
-        let mut out = text.to_owned();
-        for (literal, name) in &self.literals {
-            out = out.replace(literal.as_str(), name);
-        }
+        let mut out = with_oldest_kept(text, |text| {
+            let mut out = text.to_owned();
+            for (literal, name) in &self.literals {
+                out = out.replace(literal.as_str(), name);
+            }
+            out
+        });
         out = self.mask_keys(&out);
         out = hex()
             .replace_all(&out, |c: &Captures<'_>| {
@@ -265,6 +268,43 @@ impl Masks {
         }
         out
     }
+}
+
+/// The oldest config a build reads is a constant of its code, not its version, so it stays as
+/// printed even when it equals the running version, which `mask` hides.
+fn with_oldest_kept(text: &str, mask: impl FnOnce(&str) -> String) -> String {
+    let oldest = fastgate_workspace::config::OLDEST_CONFIG;
+    let kept = [
+        format!("\"reads_from\": \"{oldest}\""),
+        format!("reads configs from {oldest} on"),
+    ];
+    let held = |at: usize| format!("\u{0}kept-{at}\u{0}");
+    let mut out = text.to_owned();
+    for (at, printed) in kept.iter().enumerate() {
+        out = out.replace(printed.as_str(), &held(at));
+    }
+    let mut out = mask(&out);
+    for (at, printed) in kept.iter().enumerate() {
+        out = out.replace(&held(at), printed);
+    }
+    out
+}
+
+#[test]
+fn the_oldest_config_read_stays_when_it_equals_the_running_version() {
+    let oldest = fastgate_workspace::config::OLDEST_CONFIG;
+    let printed = format!(
+        "\"running\": \"{oldest}\",\n\"reads_from\": \"{oldest}\"\nthis is fastgate {oldest}, \
+         which reads configs from {oldest} on"
+    );
+    let masked = with_oldest_kept(&printed, |text| text.replace(oldest, "<version>"));
+    assert_eq!(
+        masked,
+        format!(
+            "\"running\": \"<version>\",\n\"reads_from\": \"{oldest}\"\nthis is fastgate \
+             <version>, which reads configs from {oldest} on"
+        )
+    );
 }
 
 #[cfg(test)]
