@@ -81,7 +81,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 ## End a run
 
-`fastgate queue cancel <run>` ends a waiting or running run.
+`fastgate queue cancel <run>` ends a waiting or running run. `fastgate queue cancel --project <id>` ends every run of one project. Cancel only runs you started.
 
 When the fastgate command that started a run dies, such as when a tool's time limit kills it, the run's tests and builds are killed at once. You need not cancel it before you start again.
 

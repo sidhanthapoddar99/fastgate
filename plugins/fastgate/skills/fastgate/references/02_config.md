@@ -49,7 +49,7 @@ Values come in layers. A later one wins:
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
-7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. Of the machine's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, which change the reserve for that one command and no pass key (`06_queue-and-status.md` § Limits for one project or target). It refuses any other key with FG2038.
+7. flags, such as `--budget 5s`, `--tier heavy` (the same as `--set general.tier=heavy`) and `--set <key>=<value>`. `--set` takes warning switches, the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. Of the machine's settings it takes only `reserve.cpu`, `reserve.memory` and `reserve.memory-floor`, which change the reserve for that one command and no pass key (`06_queue-and-status.md` § Limits for one project or target). It refuses any other key with FG2038.
 
 When several tables set the same option, such as `threads` or `budget`:
 
@@ -61,7 +61,7 @@ When several tables set the same option, such as `threads` or `budget`:
 |---|---|
 | every value set, with its file and line | `fastgate config show` |
 | which file won a setting for one target, and what lost | `fastgate config explain <target> <key>` |
-| the JSON Schema of `fastgate.toml`, of a boundary's file | `fastgate config schema`, `fastgate config schema --boundary` |
+| the JSON Schema of `fastgate.toml`, of a boundary's file, of an included file or `fastgate.extra.json`, of the global file | `fastgate config schema`, `fastgate config schema --boundary`, `--fragment`, `--global` |
 
 The live view's Settings section shows the same layers on screen, and a person can change a setting there: In force (every value with its source), Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project, Project local, Export (one scrubbed zip of the logs, records and settings, as `fastgate export` writes; `references/11_report.md`) and Integrations. The Project pages list the boundaries, targets and rules, and open each config file read-only. Use the commands above when you work as an agent, because their output can be read and checked; the live view is for the user.
 
