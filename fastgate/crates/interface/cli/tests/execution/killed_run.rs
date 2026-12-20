@@ -7,7 +7,7 @@ use fastgate_queue::store::Store;
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use std::fs;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -72,7 +72,19 @@ fn sleeper_sample() -> Sample {
     sample
 }
 
-fn wait_for_pid(path: &Path, owner: &mut Child) -> Identity {
+/// Where a starter's answer goes, so a starter that ends before its child starts says why.
+fn answer_file(sample: &Sample) -> Stdio {
+    fs::File::create(answer_path(sample))
+        .expect("the starter's answer file")
+        .into()
+}
+
+fn answer_path(sample: &Sample) -> PathBuf {
+    sample.home.path().join("starter-answer")
+}
+
+fn wait_for_pid(sample: &Sample, owner: &mut Child) -> Identity {
+    let path = &sample.dir.path().join("child.pid");
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Ok(text) = fs::read_to_string(path)
@@ -83,7 +95,9 @@ fn wait_for_pid(path: &Path, owner: &mut Child) -> Identity {
                 .expect("sleeper is live when pid file appears");
         }
         if let Some(status) = owner.try_wait().expect("poll starter") {
-            panic!("starter exited before child wrote pid file: {status}");
+            let answer = fs::read_to_string(answer_path(sample))
+                .unwrap_or_else(|why| format!("no answer: {why}"));
+            panic!("starter exited before child wrote pid file: {status}\n{answer}");
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -110,10 +124,10 @@ fn sigkilling_starter_stops_sleeping_test_child_within_a_second() {
     let mut cmd = sample.command();
     cmd.args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(answer_file(&sample))
         .stderr(Stdio::null());
     let mut starter = cmd.spawn().expect("spawn fastgate run");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
     starter.kill().expect("SIGKILL starter");
@@ -156,11 +170,11 @@ fn sigkilling_starter_process_group_stops_sleeping_test_child_within_a_second() 
     let mut cmd = sample.command();
     cmd.args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(answer_file(&sample))
         .stderr(Stdio::null())
         .process_group(0);
     let mut starter = cmd.spawn().expect("spawn fastgate run in own pgid");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
     let pgid = Pid::from_child(&starter);
@@ -184,11 +198,11 @@ fn dropping_sample_stops_leftover_private_queue_run_and_scopes() {
     let mut cmd = sample.command();
     cmd.args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(answer_file(&sample))
         .stderr(Stdio::null())
         .process_group(0);
     let mut starter = cmd.spawn().expect("spawn fastgate run");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
     guard.child = Some(starter);
 
@@ -252,7 +266,7 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
     let starter_id = Identity::of(starter.id())
         .expect("read starter identity")
         .expect("starter is live");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
     test_owner.kill().expect("SIGKILL stand-in test owner");
@@ -300,10 +314,10 @@ fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second(
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/no-bus")
         .args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(answer_file(&sample))
         .stderr(Stdio::null());
     let mut starter = cmd.spawn().expect("spawn fastgate run without systemd");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
     let store = Store::at(&sample.runtime().join("fastgate/queue")).expect("private queue store");
@@ -351,10 +365,10 @@ timeout = "60s"
     let mut cmd = sample.command();
     cmd.args(["run", "sleeper", "--json"])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(answer_file(&sample))
         .stderr(Stdio::null());
     let mut starter = cmd.spawn().expect("spawn fastgate run");
-    let sleeper = wait_for_pid(&sample.dir.path().join("child.pid"), &mut starter);
+    let sleeper = wait_for_pid(&sample, &mut starter);
     guard.sleeper_pid = Some(sleeper.pid);
 
     let store = Store::at(&queue_root).expect("private queue store");
