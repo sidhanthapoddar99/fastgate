@@ -1,8 +1,9 @@
 //! Process creation for callers that already own the command's lifecycle.
 
 use std::io;
-use std::process::{Child, Command, ExitStatus, Output};
-use std::time::Instant;
+use std::io::Read;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::trace::observe_command(command);
@@ -26,6 +27,56 @@ pub fn output(command: &mut Command) -> io::Result<Output> {
             .stderr(Stdio::piped());
         locked(|| command.spawn())?.wait_with_output()
     }
+}
+
+/// Why [`bounded`] has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unanswered {
+    NotStarted,
+    NoOutput,
+    /// It still ran at the deadline, so it was stopped.
+    Late,
+    NotWaited,
+    Unreadable,
+    /// It succeeded but printed more than `max` bytes.
+    TooLong,
+}
+
+/// Runs a helper that answers on stdout, with at most `max` bytes of it read and at most `limit`
+/// of its time: its exit status and its output. The caller sets stdin and stderr. A helper still
+/// running at the deadline is stopped, and its output is left to end with the pipe, so a
+/// descendant that holds the pipe open cannot hold the caller.
+pub fn bounded(
+    command: &mut Command,
+    max: u64,
+    limit: Duration,
+) -> Result<(ExitStatus, Vec<u8>), Unanswered> {
+    command.stdout(Stdio::piped());
+    let mut child = spawn(command).map_err(|_| Unanswered::NotStarted)?;
+    let stdout = child.stdout.take().ok_or(Unanswered::NoOutput)?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
+    });
+    let status = match wait_until(&mut child, Instant::now() + limit) {
+        Ok(Some(status)) => status,
+        late => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(match late {
+                Ok(_) => Unanswered::Late,
+                Err(_) => Unanswered::NotWaited,
+            });
+        }
+    };
+    let bytes = (reader.join().ok())
+        .and_then(Result::ok)
+        .ok_or(Unanswered::Unreadable)?;
+    // A helper that failed answers with its status, whatever it printed.
+    if status.success() && bytes.len() as u64 > max {
+        return Err(Unanswered::TooLong);
+    }
+    Ok((status, bytes))
 }
 
 /// Runs `start`, which makes a child's pipes and spawns it, under the process-wide spawn lock on
@@ -141,5 +192,36 @@ mod wait_tests {
                 .unwrap()
                 .is_some()
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod bounded_tests {
+    use super::{Unanswered, bounded};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    #[test]
+    fn a_bounded_helper_answers_within_its_bytes_and_its_time() {
+        let (status, bytes) =
+            bounded(&mut sh("printf 'unix\\n'"), 64, Duration::from_secs(30)).expect("an answer");
+        assert!(status.success());
+        assert_eq!(bytes, b"unix\n");
+        let long = bounded(&mut sh("printf '%080d'"), 64, Duration::from_secs(30));
+        assert_eq!(long.unwrap_err(), Unanswered::TooLong);
+        // A helper still running at the deadline is stopped.
+        let began = Instant::now();
+        let stuck = bounded(&mut sh("exec sleep 30"), 64, Duration::from_millis(100));
+        assert_eq!(stuck.unwrap_err(), Unanswered::Late);
+        assert!(began.elapsed() < Duration::from_secs(10));
     }
 }
