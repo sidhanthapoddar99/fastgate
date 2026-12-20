@@ -133,7 +133,13 @@ mod tests {
     fn what_another_line_says_is_not_repeated() {
         let plain = json!({"severity": "error", "cause": "target `x` failed"});
         let warning = json!({"severity": "warning", "cause": "slow"});
-        assert!(lines(&doc("red", "", &[plain.clone(), warning], &[json!({})]), true).is_empty());
+        assert!(
+            lines(
+                &doc("red", "", &[plain.clone(), warning], &[json!({})]),
+                true
+            )
+            .is_empty()
+        );
         let said = doc(
             "could_not_run",
             "target `x` failed",
@@ -177,7 +183,11 @@ mod tests {
         let mut shown = vec!["✗ `sh migrate.sh` failed for schema app".to_owned()];
         shown.extend(notes.map(str::to_owned));
         assert_eq!(lines(&untold, true), shown);
-        assert_eq!(lines(&untold, false), shown[..1], "stderr prints them whole");
+        assert_eq!(
+            lines(&untold, false),
+            shown[..1],
+            "stderr prints them whole"
+        );
     }
 
     #[test]

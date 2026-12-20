@@ -35,7 +35,7 @@ pub(super) fn migrate(
     })?;
     for schema in &db.schemas {
         let urls = Urls {
-            server: server_url(server, shard),
+            server: builder_url(server, shard),
             database: build.to_owned(),
             schemas: vec![schema.clone()],
             root: db.project_root.clone(),
@@ -43,7 +43,14 @@ pub(super) fn migrate(
         };
         build_schema(server, db, (&urls, &log), &passes, until)?;
     }
-    Ok(())
+    hand_over(server, shard, build)
+}
+
+/// Hand what the build made to the owner role, before the trial copy and the seal read it.
+fn hand_over(server: &Server, shard: usize, build: &str) -> fastgate_diag::Result<()> {
+    Conn::connect(&server.target(shard, build))
+        .and_then(|mut conn| conn.execute(&crate::roles::hand_over_sql()))
+        .map_err(|e| sql_error("hand what the build made to the owner role", &e))
 }
 
 /// Run the build command for the one schema of `urls`, with only the variables in `passes`.
@@ -101,14 +108,21 @@ fn create_schemas(
         .map_err(|e| sql_error("create the template's schemas", &e))
 }
 
-/// `postgresql://user:password@127.0.0.1:port` of a shard.
+/// `postgresql://user:password@127.0.0.1:port` of a shard, signing in as the broker.
 pub fn server_url(server: &Server, shard: usize) -> String {
+    url_as(crate::server::USER, server, shard)
+}
+
+/// The same, signing in as the template's builder.
+fn builder_url(server: &Server, shard: usize) -> String {
+    url_as(crate::roles::BUILDER, server, shard)
+}
+
+fn url_as(user: &str, server: &Server, shard: usize) -> String {
     let s = &server.record.shards[shard];
     format!(
-        "postgresql://{}:{}@127.0.0.1:{}",
-        crate::server::USER,
-        server.password,
-        s.port
+        "postgresql://{user}:{}@127.0.0.1:{}",
+        server.password, s.port
     )
 }
 

@@ -230,14 +230,21 @@ fn check_workers(target: &Target, bound: &fastgate_db::bind::Bound) {
 fn reaches_its_own_schema(url: &str) {
     let (_, schema) = url
         .split_once("?options=-c%20search_path%3D")
-        .unwrap_or_else(|| panic!("no search path in {}", url.split('@').last().unwrap()));
+        .unwrap_or_else(|| panic!("no search path in {}", url.rsplit('@').next().unwrap()));
     assert!(schema.starts_with("test_"), "{schema}");
     let found = connect(url)
         .query(&format!(
-            "SELECT count(*) FROM pg_namespace WHERE nspname = '{schema}'"
+            "SELECT count(*) FROM pg_namespace WHERE nspname = '{schema}';
+             SELECT pg_has_role(current_user, extowner, 'USAGE') FROM pg_extension
+               WHERE extname = 'pageinspect'"
         ))
         .expect("asked");
     assert_eq!(found[0][0].as_deref(), Some("1"), "{schema}");
+    assert_eq!(
+        found[1][0].as_deref(),
+        Some("t"),
+        "the copy's role has the rights of the extension's owner"
+    );
 }
 
 #[test]

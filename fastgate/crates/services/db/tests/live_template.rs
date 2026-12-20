@@ -87,6 +87,59 @@ fn templates_live() {
     a_case_signs_in_as_its_own_role_and_reaches_only_its_copy(&server);
     the_trial_rejects_a_role_from_another_run(&server);
     postgres_refuses_each_schema_the_loader_refuses(&server);
+    a_build_makes_what_only_a_superuser_may_and_a_copy_owns_the_rest(&server);
+}
+
+/// A migration creates what only a superuser may, as on the project's own image: extensions that
+/// need one, and an event trigger. What it makes belongs to the owner role in each copy, whose own
+/// role stays no superuser; an event trigger and a foreign-data wrapper, which only a superuser
+/// may own, stay with the server's.
+fn a_build_makes_what_only_a_superuser_may_and_a_copy_owns_the_rest(s: &server::Server) {
+    let root = project();
+    let db = database(root.path(), "superuser", &["test_one"]);
+    let (template, ready) = build(s, &db);
+    ready.expect("the build may create what needs a superuser");
+    let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
+    let copy = copies::make(
+        &mut mgmt,
+        &|d| s.target(0, d),
+        &template,
+        "0123456789abcdef",
+        &db.schemas,
+    )
+    .expect("a copy");
+    let port = s.record.shards[0].port;
+    let mut c = Conn::connect(&copy.target(port, &copy.name)).expect("its own copy");
+    let one = &copy.schemas[0];
+    let rows = c
+        .query(&format!(
+            "SELECT rolsuper FROM pg_roles WHERE rolname = current_user;
+             SELECT string_agg(extname || '=' || extowner::regrole, ',' ORDER BY extname)
+               FROM pg_extension WHERE extname <> 'plpgsql';
+             SELECT string_agg(DISTINCT relowner::regrole::text, ',') FROM pg_class
+               WHERE relnamespace IN ('{one}'::regnamespace, 'public'::regnamespace);
+             SELECT evtowner::regrole FROM pg_event_trigger;
+             SELECT fdwowner::regrole FROM pg_foreign_data_wrapper;"
+        ))
+        .expect("asked");
+    let said: Vec<Option<&str>> = rows.iter().map(|r| r[0].as_deref()).collect();
+    assert_eq!(
+        said,
+        [
+            Some("f"),
+            Some("pageinspect=fastgate_owner,postgres_fdw=fastgate_owner"),
+            Some("fastgate_owner"),
+            Some(server::USER),
+            Some(server::USER),
+        ]
+    );
+    c.execute(&format!(
+        "INSERT INTO {one}.t VALUES (1); ALTER TABLE {one}.t ADD COLUMN x int;
+         INSERT INTO public.shared VALUES (1); ALTER TABLE public.shared ADD COLUMN x int;"
+    ))
+    .expect("a copy's role owns what the build made, in its schemas and outside them");
+    drop(c);
+    copy::drop_copy(&mut mgmt, &copy).expect("dropped");
 }
 
 /// The loader refuses `public`, `information_schema` and every `pg_` name in `schemas`, because the
@@ -466,6 +519,14 @@ fn helper() {
             std::fs::write(&input, original).unwrap();
             format!("CREATE TABLE {s}.t (id int);")
         }
+        Ok("superuser") => format!(
+            "CREATE EXTENSION IF NOT EXISTS pageinspect SCHEMA public;
+             CREATE EXTENSION IF NOT EXISTS postgres_fdw SCHEMA public;
+             CREATE TABLE {s}.t (id int);
+             CREATE TABLE public.shared (id int);
+             CREATE FUNCTION public.ddl_seen() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+             CREATE EVENT TRIGGER ddl_seen ON ddl_command_end EXECUTE FUNCTION public.ddl_seen();"
+        ),
         Ok("trial-fence") => String::from(
             "SET ROLE NONE;
              CREATE FUNCTION public.check_trial_acl() RETURNS event_trigger LANGUAGE plpgsql AS $$

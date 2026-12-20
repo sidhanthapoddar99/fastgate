@@ -98,7 +98,10 @@ fn a_branch_lands_once_its_merged_tree_passes_the_gate() {
         "the slot holds what landed"
     );
     assert!(doc["stopped_at"].is_null(), "{doc:#}");
-    assert_eq!(merged["after_output"], "next: open the release PR\n", "{doc:#}");
+    assert_eq!(
+        merged["after_output"], "next: open the release PR\n",
+        "{doc:#}"
+    );
     // The version command ran in the slot with the base, and its edit landed in its own commit.
     let version = merged["version_commit"].as_str().expect("a version commit");
     assert_eq!(version, landed);

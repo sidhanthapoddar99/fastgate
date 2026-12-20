@@ -171,7 +171,7 @@ fn set_up(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
     crate::template::mark_bootstrap(&mut conn, password)?;
     conn.execute(crate::records::SCHEMA)
         .map_err(|e| sql_error("set up the broker's records", &e))?;
-    conn.execute(&crate::roles::server_setup_sql())
+    conn.execute(&crate::roles::server_setup_sql(password))
         .map_err(|e| {
             sql_error(
                 "set up the roles cases sign in as (PostgreSQL 15 or later)",

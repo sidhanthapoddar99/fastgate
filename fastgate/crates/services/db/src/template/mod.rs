@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-const KEY_FORMAT: &str = "fast-gate-db template 5";
+const KEY_FORMAT: &str = "fast-gate-db template 6";
 const KEY_LEN: usize = 24;
 const SEALED: &str = "fast-gate sealed template";
 
@@ -241,10 +241,11 @@ fn locked_build(
     Ok(mgmt)
 }
 
-/// Builds and seals the template `name`. The build signs in as the broker's superuser, so a
-/// migration may create what only a superuser can, such as an event trigger; the server holds no
-/// superuser to a connection limit, so the room it was given counts what it declares, not what it
-/// can open.
+/// Builds and seals the template `name`, from `template1`, so it starts with what the server's
+/// image gives every new database. The build signs in as the builder, a superuser, so a migration
+/// may create what only a superuser can, such as an extension or an event trigger, as it does on
+/// the project's own image; the server holds no superuser to a connection limit, so the room it was
+/// given counts what it declares, not what it can open.
 fn build_new(
     server: &Server,
     (shard, mgmt): (usize, &mut Conn),
@@ -258,7 +259,7 @@ fn build_new(
     drop_stale_builds(mgmt, name, &server.password)?;
     let build = build_name(name, "")?;
     mgmt.execute(&format!(
-        "CREATE DATABASE {} TEMPLATE template0 ALLOW_CONNECTIONS false",
+        "CREATE DATABASE {} TEMPLATE template1 ALLOW_CONNECTIONS false",
         q(&build)
     ))
     .map_err(|e| sql_error("create the template's build database", &e))?;

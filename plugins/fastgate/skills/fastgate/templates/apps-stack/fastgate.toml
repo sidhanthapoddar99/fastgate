@@ -42,8 +42,8 @@ docs = "exclude"            # Markdown, docs/ and README are no test input.
 # Name a schema of the project's own: fastgate creates each listed schema before the build, so it
 # refuses at load (FG2013) a name PostgreSQL already has or reserves: `public`,
 # `information_schema` and any name that starts with `pg_`.
-# The build runs as a role that owns the schemas but is no superuser, so up to 0.4.3 a migration
-# that creates an extension needing one, such as `vector`, is refused ("permission denied").
+# The build signs in as a superuser, as the image lets the project's own migrations do, so its
+# first migration may run `CREATE EXTENSION IF NOT EXISTS vector` (fastgate 0.4.4 and newer).
 # Each copy renames its schemas to `test_<hex>`, so the app reaches its tables through the search
 # path, never by a schema prefix. A copy's `{url}` and each worker URL set that path (see `api` in
 # .fastgate/boundaries/service.toml).
