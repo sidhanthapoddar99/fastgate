@@ -7,14 +7,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl Walk<'_> {
-    pub(super) fn record_parent(&self, parents: &mut Digests, name: &str) -> Result<(), Stop> {
-        self.check_time(name)?;
-        if fastgate_base::forbidden(Path::new(name)) || Path::new(name).starts_with(".git") {
-            return Err(refused(name, "cannot verify a protected read folder"));
+    pub(super) fn record_parent(&self, parents: &mut Digests, dir: &Path) -> Result<(), Stop> {
+        let name = slashes(dir).ok_or_else(|| refused(".", "has an invalid read folder"))?;
+        self.check_time(&name)?;
+        if fastgate_base::forbidden(dir) || dir.starts_with(".git") {
+            return Err(refused(&name, "cannot verify a protected read folder"));
         }
         // Swapping a subtree and restoring it can leave the immediate
         // parent untouched. Each previously seen route is complete.
-        for dir in Path::new(name).ancestors() {
+        for dir in Path::new(&name).ancestors() {
             // The checkout itself is the fixed anchor. A new top-level
             // output only matters here if this read can match at the root.
             // Shared preparation separately observes the checkout root.
@@ -23,7 +24,7 @@ impl Walk<'_> {
             }
             let name = dir
                 .to_str()
-                .ok_or_else(|| refused(name, "has an invalid read folder"))?;
+                .ok_or_else(|| refused(&name, "has an invalid read folder"))?;
             if parents.contains_key(name) {
                 break;
             }
@@ -42,8 +43,7 @@ impl Walk<'_> {
         parents: &mut Digests,
     ) -> Result<(), Stop> {
         for root in roots {
-            let path = slashes(root).ok_or_else(|| refused(".", "has an invalid read pattern"))?;
-            if let Err(err) = self.record_parent(parents, &path) {
+            if let Err(err) = self.record_parent(parents, root) {
                 let existing = missing_parent(&self.look.root, root).ok_or(err)?;
                 self.record_parent(parents, &existing)?;
             }
@@ -53,7 +53,7 @@ impl Walk<'_> {
         for name in &self.cover.listed {
             self.check_time(name)?;
             if candidate(Path::new(name)) {
-                self.record_parent(parents, name)?;
+                self.record_parent(parents, Path::new(name))?;
             }
         }
         let mut dirs = self.listed_parents(files, entries, roots)?;
@@ -69,9 +69,7 @@ impl Walk<'_> {
         for dir in dirs {
             self.check_time(".")?;
             if candidate(&dir) {
-                let name =
-                    slashes(&dir).ok_or_else(|| refused(".", "has an invalid read folder"))?;
-                self.record_parent(parents, &name)?;
+                self.record_parent(parents, &dir)?;
             }
         }
         Ok(())

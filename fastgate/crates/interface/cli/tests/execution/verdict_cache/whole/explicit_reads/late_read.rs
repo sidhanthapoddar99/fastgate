@@ -5,6 +5,8 @@ use super::{COMMAND, Project, commit, document, fs};
 use crate::execution::verdict_cache::whole::why;
 use std::os::unix::fs::symlink;
 
+mod swaps;
+
 enum Before {
     Missing,
     Existing,
@@ -71,6 +73,10 @@ fn script(before: &Before, remove: bool) -> String {
         _ if remove => "rm out/sub/optional.in",
         _ => ":",
     };
+    fifo(read, setup, cleanup)
+}
+
+fn fifo(read: &str, setup: &str, cleanup: &str) -> String {
     format!(
         r#"set -e
 echo run >> 'GIT/ran'
@@ -102,6 +108,15 @@ fn late_read(pattern: &str, before: Before, remove: bool) {
     let p = Project::command(&format!("{COMMAND}reads=['{pattern}']\ntimeout='15s'\n"));
     prepare(&p, &before);
     p.write("note", &script(&before, remove));
+    let stable = if matches!(before, SwappedAncestor) {
+        "out/live/sub/optional.in"
+    } else {
+        "out/sub/optional.in"
+    };
+    verify(&p, pattern, stable, remove);
+}
+
+fn verify(p: &Project, pattern: &str, stable: &str, remove: bool) {
     commit(p.root(), "a declared input changes after lookup");
     let first = p.fresh("the test saw the temporary input");
     if !remove {
@@ -120,11 +135,6 @@ fn late_read(pattern: &str, before: Before, remove: bool) {
         !why(&first).contains("a verified pass was stored"),
         "{first}"
     );
-    let stable = if matches!(before, SwappedAncestor) {
-        "out/live/sub/optional.in"
-    } else {
-        "out/sub/optional.in"
-    };
     p.write(stable, "present\n");
     p.fresh_once("the stable input can store and reuse");
 }
