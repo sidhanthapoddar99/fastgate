@@ -1,0 +1,33 @@
+# Components every frontend imports. A change here reaches each boundary that lists this one in
+# `uses`.
+
+paths = ["apps/packages/**"]
+
+[target.ui]
+description = "The shared components"
+runner = "vitest"
+cwd = "apps/packages/ui"
+
+[target.ui-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "apps/packages/ui"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["ui"]
+
+[target.ui-oxfmt]
+runner = "oxfmt"
+rung = "format"
+root = "apps/packages/ui"
+executable = "node_modules/.bin/oxfmt"
+version = "0.83.0"
+follows = ["ui"]
+
+[target.ui-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/packages/ui"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["ui"]

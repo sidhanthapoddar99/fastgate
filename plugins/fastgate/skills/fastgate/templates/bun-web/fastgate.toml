@@ -1,0 +1,16 @@
+# One TypeScript web app run with Bun: a Vite frontend tested with `bun test`, linted with Oxlint,
+# formatted with oxfmt and type-checked with tsc. The tree:
+#   package.json        scripts: dev, build, test; oxlint, oxfmt, typescript and vite in devDependencies
+#   bun.lock, tsconfig.json (no `references`), .oxlintrc.json, vite.config.ts, index.html
+#   src/                the app; each test beside its file, as `cart.test.ts` beside `cart.ts`
+#   tests/fixtures/     files the tests read
+#   public/             static files no test reads, so no boundary lists them
+#   docs/, README.md    read by no test
+# Install the packages first with `bun install`, because fastgate installs nothing.
+# Set each `version` to what the tool's `--version` prints.
+
+[general]
+min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit, such as app-build
+
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.

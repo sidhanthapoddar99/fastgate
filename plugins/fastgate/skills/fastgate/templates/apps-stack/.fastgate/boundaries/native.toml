@@ -1,0 +1,56 @@
+paths = ["apps/engine/**"]
+uses = ["schema"]             # the engine's queries read the schema, so a migration runs its tests
+
+[target.engine]
+description = "The engine's crates"
+runner = "rust"
+manifest = "apps/engine/Cargo.toml"
+
+# Clippy on the lint rung. A passing Clippy has type-checked every module it checked, so the gate's
+# typecheck rung takes its pass for the Rust files (fastgate 0.4.3 and newer).
+[target.engine-clippy]
+runner = "clippy"
+rung = "lint"
+root = "apps/engine"
+version = "0.1.100"
+follows = ["engine"]
+
+[target.engine-rustfmt]
+runner = "rustfmt"
+rung = "format"
+root = "apps/engine"
+version = "1.11.0-stable"
+follows = ["engine"]
+
+# cargo-fuzz for 60 s on the target `parse`. A fuzzer draws new inputs each run, so it never keeps a
+# pass. cargo-fuzz needs a nightly toolchain: pin one in `.mise.toml` for it.
+[target.engine-fuzz]
+description = "Fuzz the engine's parser"
+runner = "command"
+cwd = "apps/engine"
+command = ["cargo", "+nightly", "fuzz", "run", "parse", "--", "-max_total_time=60"]
+cache-inputs = "never"
+tier = "heavy"
+budget = "5m"
+selection = "opt-in"
+
+# Benchmarks with criterion. They print numbers and fail only when they cannot run.
+[target.engine-bench]
+description = "The engine's benchmarks"
+runner = "command"
+cwd = "apps/engine"
+command = ["cargo", "bench"]
+cache-inputs = "never"
+tier = "heavy"
+budget = "10m"
+selection = "opt-in"
+
+# Known-vulnerable crates in Cargo.lock, from an advisory database that changes without a commit.
+[target.engine-audit]
+description = "The engine's dependency advisories"
+runner = "command"
+rung = "check"
+cwd = "apps/engine"
+command = ["cargo", "audit"]
+cache-inputs = "never"
+selection = "opt-in"

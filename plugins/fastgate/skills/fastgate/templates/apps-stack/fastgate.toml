@@ -1,0 +1,48 @@
+# A product of several apps under apps/, with one PostgreSQL schema, a shared frontend package and
+# the repository's own `ctl check`. It also holds the optional checks a stage close-out runs by
+# name: dead code, security scans, property tests, benchmarks and copy-paste. The tree:
+#   ctl, scripts/                    the repository's command; `ctl check` proves the layout
+#   .mise.toml                       pins every tool, so each worktree checks with the same versions,
+#                                    sqlx-cli included
+#   knip.json                        the dead-code census of the TypeScript apps, at the root
+#   apps/database/postgres/migrations/*.sql   SQLx migrations: the one schema every app reads
+#   apps/api/                        Python with uv: pyproject.toml, uv.lock, app/, tests/
+#                                    tests/ runs on pytest-xdist workers, each with its own server;
+#                                    tests/fuzz/ (Hypothesis) and tests/perf/ (pytest-benchmark)
+#                                    carry the markers `fuzz` and `perf`, which addopts leaves out
+#   apps/engine/                     a Rust workspace: Cargo.toml, Cargo.lock, rust-toolchain.toml,
+#                                    crates/*, fuzz/ (cargo-fuzz) and benches/
+#   apps/web/                        Vite app tested with Vitest; package.json, bun.lock,
+#                                    tsconfig.json, .oxlintrc.json; tests/fuzz/ holds fast-check tests;
+#                                    knip and jscpd pinned in its devDependencies
+#   apps/packages/ui/                components that every frontend imports, tested with Vitest
+#   AGENTS.md, docs/, README.md      read by no test
+# The database suite needs Linux with Docker. Install each app's packages first, because fastgate
+# installs nothing. Set each `version` to what the tool's `--version` prints.
+# The optional checks are opt-in, so a plain run and the gate leave them out. Run them by name:
+#   fastgate run api-fuzz web-fuzz engine-fuzz      property tests and fuzzing
+#   fastgate run api-perf engine-bench              benchmarks: read the numbers, the exit says only that they ran
+#   fastgate run knip api-deptry                    dead code
+#   fastgate run gitleaks api-bandit api-audit web-audit engine-audit   secrets, risky patterns, vulnerable dependencies
+#   fastgate run clones                             copy-pasted code
+
+[general]
+min-version = "0.4.3"        # the release this config was written for; 0.4.3 lets one Clippy unit cover both rungs
+
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
+# The schema, built once per run from the migrations, with a server for each pytest-xdist worker.
+# A change to a migration selects every target on this database. Set `image`, `schemas` and
+# `build-template` to the project's own: the image production runs (here pgvector, because the
+# first migration creates the extension `vector`), the schemas its migrations fill, and its own
+# migration command. A project that migrates in a container instead runs that container here.
+# Each copy renames its schemas, so the app reaches its tables through the search path in the URL
+# fastgate gives, never by a `public.` prefix.
+[database.app]
+description = "The product's schema, migrated with SQLx"
+image = "pgvector/pgvector:1.0.0-pg18"
+schemas = ["public"]
+inputs = ["apps/database/postgres/migrations/*.sql"]
+build-template = ["sqlx", "migrate", "run", "--source", "apps/database/postgres/migrations"]
+build-env = { DATABASE_URL = "{url}" }       # sqlx reads DATABASE_URL, and the build sees no other
