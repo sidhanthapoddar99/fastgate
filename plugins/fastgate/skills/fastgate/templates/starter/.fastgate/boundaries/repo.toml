@@ -7,9 +7,11 @@ paths = [
     ".fastgate/**",
 ]
 
-# `ctl check` is the only target until the first app's tests arrive. It stands on the test rung,
+# `ctl check` is the only target until the first app's tests arrive. It stands in on the test rung,
 # because `fastgate gate` cannot pass with no default test target (FG8011) and `[gate] without`
-# takes only lint and typecheck. When the first app's tests arrive, add `rung = "check"` here.
+# takes only lint and typecheck up to fastgate 0.4.3. When `[gate] without` can name the test rung,
+# list it there and add `rung = "check"` here. When the first app's tests arrive, add
+# `rung = "check"` here too.
 # `reads = ["**"]` selects it on every change. It also reads files Git ignores, such as `.env`, asks
 # Docker to validate Compose files, and checks that storage folders can be written, so no stored
 # pass can stand for it: it runs every time.
