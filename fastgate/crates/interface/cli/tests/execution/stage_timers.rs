@@ -174,6 +174,8 @@ fn assert_cold_run(cold: &Value) {
         "case_run",
         "judging",
         "cache_checkout_list",
+        "cache_export_metadata",
+        "cache_export_before",
         "cache_store_snapshot",
         "cache_tool_probe",
         "cache_store_write",

@@ -472,6 +472,7 @@ impl Driver<'_, '_> {
                 // Every worker learns that some target may store a pass, so a builder that stores
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
+                let handoff = reused::accepts_handoff(config, id);
                 let job = TargetJob {
                     prepared: batch
                         .prepared
@@ -507,15 +508,10 @@ impl Driver<'_, '_> {
                     builds: batch.builds.clone(),
                     logs,
                     sample: batch.sampled.contains(id.run_name()),
-                    shared_metadata: (part.is_none()
-                        && self.work.loaded.config.runs[target].needs.is_empty())
-                    .then(|| batch.shared_metadata.clone())
-                    .flatten(),
-                    before_handoff: (initial_wave
-                        && part.is_none()
-                        && self.work.loaded.config.runs[target].needs.is_empty())
-                    .then(|| batch.before_handoff.clone())
-                    .flatten(),
+                    shared_metadata: handoff.then(|| batch.shared_metadata.clone()).flatten(),
+                    before_handoff: (initial_wave && handoff)
+                        .then(|| batch.before_handoff.clone())
+                        .flatten(),
                     coordinator_snapshot,
                     started_at,
                     steps: None,

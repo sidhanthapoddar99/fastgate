@@ -526,12 +526,19 @@ fn s4_shared_widened_checkout_is_encoded_once_and_cap_falls_back_cleanly() {
         "exceeding the byte cap must return None before writing"
     );
 
+    let subset = coord.before_handoff_for(|name| name == "t2").unwrap();
+    assert_eq!(subset.bundle.entries.len(), 1);
+    assert_eq!(subset.bundle.entries[0].target, "t2");
+
     // Early termination: a small budget stops exporting before visiting all 4 targets.
     let mut visited = 0usize;
     let tight_budget = handoff.files_bin.len() + handoff.checkout_wide_bin.len() + 64;
     assert!(
         coord
-            .before_handoff_with_budget(tight_budget, |_| visited += 1)
+            .before_handoff_with_budget(tight_budget, |_| {
+                visited += 1;
+                true
+            })
             .is_none(),
         "tight budget must fail fast"
     );
