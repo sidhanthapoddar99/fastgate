@@ -1646,7 +1646,7 @@
       "properties": {
         "min-version": {
           "type": "string",
-          "description": "Minimum fastgate version required to read this file (`MAJOR.MINOR.PATCH`), such as\n`\"0.2.0\"`. Checked before any other key in `fastgate.toml`.",
+          "description": "The fastgate release this file was written for (`MAJOR.MINOR.PATCH`), such as `\"0.4.2\"`.\nChecked before any other key in `fastgate.toml`: an older fastgate stops (FG2035), and so\ndoes a fastgate that no longer reads configs written for this release (FG2060), until\n`fastgate config migrate` converts the file and raises this.",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
         },
         "id": {

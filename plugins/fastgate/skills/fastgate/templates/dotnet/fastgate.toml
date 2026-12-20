@@ -13,7 +13,7 @@
 # `dotnet format` runs on the gate's lint rung as a command unit in the boundary's file.
 
 [general]
-min-version = "0.4.1"        # 0.4.0 and older stop the gate on a command unit
+min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit
 
 [boundaries]                 # Settings every boundary inherits.
 docs = "exclude"            # Markdown, docs/ and README are no test input.

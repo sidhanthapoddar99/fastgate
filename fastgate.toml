@@ -4,8 +4,6 @@
 # This file holds the settings of the whole project. Each boundary has its own file,
 # `.fastgate/boundaries/<name>.toml`, with its paths, what it uses, its tests' environment and its
 # crates' tests.
-[general]
-min-version = "0.4.1"
 
 # Tests get the variables named here and the ones the tools need, so a pass holds in every shell and
 # under `ctl`, which exports its settings. Each switch below turns on tests or rewrites their files.
