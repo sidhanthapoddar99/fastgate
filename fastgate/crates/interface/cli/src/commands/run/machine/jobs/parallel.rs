@@ -138,7 +138,6 @@ struct Batch {
     /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
     before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
-    provisional: BTreeSet<String>,
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
     snapshots: BTreeMap<String, String>,
     /// Where every worker's Cargo builds go.
@@ -200,7 +199,6 @@ impl Driver<'_, '_> {
             sampled: BTreeSet::new(),
             shared_metadata: None,
             before_handoff: None,
-            provisional: Default::default(),
             baseline: Default::default(),
             snapshots: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
@@ -508,7 +506,7 @@ impl Driver<'_, '_> {
                         .or_else(|| batch.folders.build_threads(id)),
                     builds: batch.builds.clone(),
                     logs,
-                    sample: part.is_none() && batch.sampled.contains(target),
+                    sample: batch.sampled.contains(id.run_name()),
                     shared_metadata: (part.is_none()
                         && self.work.loaded.config.runs[target].needs.is_empty())
                     .then(|| batch.shared_metadata.clone())

@@ -100,3 +100,69 @@ fn final_recheck_exposes_git_walk_and_stamp_work() {
         );
     }
 }
+
+fn stepped_hits() -> Value {
+    let s = Sample::new();
+    let mut project = String::from(
+        r#"
+[step.setup]
+command = ["true"]
+[target.plain]
+runner = "command"
+command = ["true"]
+needs = ["setup"]
+[target.triplet]
+runner = "parts"
+parts = ["left", "middle", "right"]
+needs = ["setup"]
+[target.fresh]
+runner = "command"
+command = ["true"]
+cache-inputs = "never"
+"#,
+    );
+    for part in ["left", "middle", "right"] {
+        project.push_str(&format!(
+            "\n[target.{part}]\nselection='opt-in'\nrunner='command'\ncommand=['true']\n"
+        ));
+    }
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), project).unwrap();
+    commit(
+        s.dir.path(),
+        "one recipe shared between a whole target and three parts",
+    );
+    let fixture = Fixture { sample: s };
+    let run =
+        || fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    run();
+    let doc = run();
+    assert!(doc["steps"].as_array().unwrap().is_empty(), "{doc}");
+    assert_eq!(target(&doc, "plain")["reused"]["passed"], 1, "{doc}");
+    assert_eq!(target(&doc, "triplet")["reused"]["passed"], 3, "{doc}");
+    doc
+}
+
+#[test]
+fn one_file_inventory_per_stage_serves_all_the_shared_hits() {
+    let doc = stepped_hits();
+    let stages = doc["stages"].as_array().unwrap();
+    let count = |name: &str| {
+        stages
+            .iter()
+            .filter(|row| row["name"] == name && row["process"] == "coordinator")
+            .count()
+    };
+    // One decision before the fresh command, one recheck at the end.
+    // Each takes an initial and an independent confirmation inventory.
+    assert_eq!(count("cache_ignored_walk"), 4, "{}", doc["counts"]);
+    assert_eq!(count("cache_checkout_list"), 4);
+    assert_eq!(count("cache_decide_all"), 2);
+    assert_eq!(
+        doc["counts"]["worker_processes"], 2,
+        "only the coordinator and the fresh worker"
+    );
+    assert_eq!(
+        doc["counts"]["input_snapshots"], 16,
+        "four leaf-specific keys from each of four shared inventories"
+    );
+}

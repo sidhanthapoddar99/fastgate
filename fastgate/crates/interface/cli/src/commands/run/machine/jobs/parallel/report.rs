@@ -706,7 +706,6 @@ mod tests {
             sampled: Default::default(),
             shared_metadata: None,
             before_handoff: None,
-            provisional: Default::default(),
             baseline: Default::default(),
             snapshots: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),

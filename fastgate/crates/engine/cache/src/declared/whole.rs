@@ -481,7 +481,21 @@ fn ignored(
     let target = request.targets.first().copied().filter(|_| {
         files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
     });
-    let key = (wanted, target.map(str::to_owned));
+    // Scope::new uses the owning boundary and its transitive dependencies.
+    // A different leaf in that boundary needs the same walk if every other
+    // input (reads, outputs, folders and tool filters) also agrees.
+    let boundary = target
+        .map(|name| {
+            request
+                .project
+                .target
+                .get(name)
+                .and_then(|t| t.value.boundary.as_ref())
+                .map(|b| b.value.clone())
+                .ok_or_else(|| refusal("no boundary for the requested target"))
+        })
+        .transpose()?;
+    let key = (wanted, boundary);
     let cell = {
         let cells = listing.whole.ignored.lock();
         let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
