@@ -1,6 +1,6 @@
 //! A project right after `fastgate config migrate`, before its moves are staged.
 
-use super::{Project, migrate, old_project};
+use super::{migrate, old_project};
 use crate::common::write;
 
 /// Migrate deletes `.fastgate/.fastignore` from disk. Until that deletion is staged the file is
