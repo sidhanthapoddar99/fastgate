@@ -1,9 +1,7 @@
 //! What the page must not claim: that something passes when nobody saw it, that a run was
 //! counted when it was not, and that a failure is settled by a run of other tests.
 
-use super::{
-    FULL, ROOMY, SMALL, WIDE, broken, changed, line, page, run_again, said, selected, told,
-};
+use super::{FULL, ROOMY, SMALL, WIDE, broken, changed, line, page, run_again, said, selected};
 use crate::testing::{blank, fresh, story};
 use fastgate_status::{CauseState, Commands};
 
@@ -14,7 +12,7 @@ fn what_was_not_kept_is_said() {
         (cause.log, cause.rerun, cause.case_count) = (None, None, 4);
         cause.cases.clear();
     });
-    let screen = page(doc, FULL, "");
+    let screen = page(doc, WIDE, "");
     line(&screen, "none was kept");
     line(&screen, "This cause kept no command.");
     line(&screen, "4 tests, without names");
@@ -28,11 +26,11 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
         c.causes[0].now = CauseState::Gone;
         c.causes[0].places[0].gone = true;
     });
-    let screen = page(doc, FULL, "");
+    let screen = page(doc, WIDE, "");
     selected(&screen, "–", "gone");
-    told(
+    line(
         &screen,
-        &["slot-3    failed 14:24, and the", "worktree is gone now"],
+        "slot-3    failed 14:24, and the worktree is gone now",
     );
     assert!(!screen.contains("pass"), "{screen}");
 }

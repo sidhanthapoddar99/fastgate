@@ -149,17 +149,11 @@ fn the_cause_keeps_its_gist_and_where_keeps_its_target_at_every_size() {
     for size in [SMALL, FULL, WIDE, ROOMY] {
         let screen = page(story(), size, "t / unix_wait");
         let row = line(&screen, "▌✓");
-        let gist = if size == FULL {
-            "assertion: Out"
-        } else {
-            "assertion: Output {…}"
-        };
-        assert!(row.contains(gist), "{size:?}: {row}");
+        assert!(row.contains("assertion: Out"), "{size:?}: {row}");
         assert!(row.contains("cli-tests"), "{size:?}: {row}");
     }
-    // Beside the detail, whose title holds the whole gist, the list has less room for it. The
-    // detail keeps the file, its line and the target, not the folders.
-    let screen = page(story(), FULL, "t / unix_wait");
+    // The detail keeps the file, its line and the target, not the folders.
+    let screen = page(story(), WIDE, "t / unix_wait");
     line(&screen, "interrupted.rs:28:5");
     told(&screen, &["cli-tests"]);
 }
@@ -213,7 +207,7 @@ fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
     line(&page(broken(), ROOMY, "/ worker"), "● api +3 ");
     // Beside the detail the list names the target, its dot the project, and the detail the file
     // and line on one line and every target on the next, and the floor.
-    let screen = page(broken(), FULL, "");
+    let screen = page(broken(), WIDE, "");
     selected(&screen, "✗", "failing");
     assert!(line(&screen, "▌✗").contains("● api +3"), "{screen}");
     told(
@@ -249,9 +243,9 @@ fn a_cause_without_words_says_so_and_why() {
 fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let words: Vec<String> = (0..40).map(|n| format!("word{n}")).collect();
     let doc = changed(|c| c.causes[0].cause = vec![words.join(" ")]);
-    // One line taller than the full screen, so the detail has room for every word.
-    let screen = page(doc, (FULL.0, FULL.1 + 1), "");
-    let row = line(&screen, "▌✗ new 14:24");
+    // Beside the list, the detail has room for every word.
+    let screen = page(doc, WIDE, "");
+    let row = line(&screen, "▌✗");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
     let says = &screen[screen.find("── Why").expect("what it says")..];
     for word in &words {
@@ -272,23 +266,21 @@ fn it_says_in_which_worktree_it_still_fails() {
     // A short box keeps what failed, why and the command; the worktrees wait for room.
     let small = page(doc.clone(), SMALL, "down");
     assert!(!small.contains("slot-5"), "{small}");
-    let screen = page(doc, FULL, "down");
-    told(
-        &screen,
-        &[
-            "slot-2    passed 12:40 at commit",
-            "4be19c2, failed 14:02",
-            "slot-5    failed 13:52, passed again",
-            "14:03",
-        ],
-    );
+    let screen = page(doc, WIDE, "down");
+    for says in [
+        "slot-2    passed 12:40 at commit 4be19c2, failed 14:02",
+        "slot-5    failed 13:52, passed again 14:03",
+    ] {
+        line(&screen, says);
+    }
 }
 
 #[test]
 fn the_end_of_a_long_list_claims_only_what_is_true() {
     // The list's note, on the top of its box.
     let more = |doc| {
-        let top = line(&page(doc, SMALL, ""), "╭ Causes").to_owned();
+        // One row taller than the smallest window, so five causes stand above the detail.
+        let top = line(&page(doc, (SMALL.0, SMALL.1 + 1), ""), "╭ Causes").to_owned();
         let note = top.rsplit("── ").next().unwrap_or_default();
         note.trim_end_matches(['─', '╮', ' ']).to_owned()
     };

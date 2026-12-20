@@ -47,6 +47,20 @@ fn columns(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Column> {
     )
 }
 
+/// The cells inside its box the list needs for its core columns: the state's sign, since when,
+/// the cause at its `GIST`, the place at its `LEAST` and when last. The detail stands beside the
+/// list only where the list keeps them.
+pub(super) fn least() -> u16 {
+    let core = [
+        Column::left("", 1),
+        Column::left("Since", 9),
+        Column::left("Cause", GIST),
+        Column::left("Where", LEAST),
+        Column::right("Last", 6),
+    ];
+    crate::shell::layout::needs(&core)
+}
+
 /// Whether the list says how a cause stands by its sign alone, which the detail then says in
 /// words: beside the detail, or where the word would leave the cause less than its `GIST` with
 /// the place at its `LEAST`. When the cause was first met stays, because only the list says a
