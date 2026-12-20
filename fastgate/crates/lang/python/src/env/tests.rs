@@ -8,6 +8,8 @@ struct World {
     vars: Vec<(&'static str, String)>,
     asked: RefCell<Vec<String>>,
     poetry: Option<String>,
+    /// A program name fastgate left out of `PATH`, as the run reports it.
+    hides: Option<&'static str>,
 }
 
 impl World {
@@ -18,6 +20,7 @@ impl World {
             vars: Vec::new(),
             asked: RefCell::default(),
             poetry: None,
+            hides: None,
         };
         files
             .iter()
@@ -68,12 +71,14 @@ impl World {
             self.asked.borrow_mut().push(query.program.clone());
             self.poetry.clone().ok_or_else(|| "none".to_owned())
         };
+        let hidden = |name: &str| (self.hides == Some(name)).then(|| format!("hidden `{name}`"));
         let search = Search {
             root: &root,
             cwd: &cwd,
             executable: None,
             var: &var,
             ask: &ask,
+            hidden: &hidden,
         };
         search.find().map(|python| python.env)
     }
@@ -183,6 +188,7 @@ fn pytest_is_never_put_into_a_python_that_others_share() {
         executable: None,
         var: &|_| None,
         ask: &|_| Err(String::new()),
+        hidden: &|_| None,
     };
     let python = |env: Option<&str>| Python {
         program: "/p/bin/python".into(),
@@ -196,4 +202,62 @@ fn pytest_is_never_put_into_a_python_that_others_share() {
         search.installs_pytest(&python(Some("/p"))),
         "/p/bin/python -m pip install pytest"
     );
+}
+
+/// A `python3` that fastgate left out of the tests' `PATH`, such as one in a virtual environment
+/// at `.env`, stops the search with the run's reason. The system's copy later on `PATH` is not
+/// taken in its place.
+#[test]
+#[cfg(unix)]
+fn a_python_left_out_of_path_is_refused_not_passed_over() {
+    let mut world = World::new(&[]);
+    world.program("bin/python3");
+    let path = world.at("bin").display().to_string();
+    world.vars.push(("PATH", path));
+    assert!(world.find().is_ok());
+    world.hides = Some("python3");
+    assert_eq!(world.find(), Err("hidden `python3`".to_owned()));
+}
+
+/// An active environment whose path holds a name fastgate never opens is refused with the same
+/// fix, not read and not passed over for the next Python.
+#[test]
+fn an_active_environment_under_a_name_fastgate_never_opens_is_refused() {
+    let mut world = World::new(&[]);
+    world.env("checkout/.env");
+    let env = world.at("checkout/.env").display().to_string();
+    world.vars.push(("VIRTUAL_ENV", env.clone()));
+    let why = world.find().unwrap_err();
+    for part in [
+        format!("`VIRTUAL_ENV` names `{env}`"),
+        "`.env`".to_owned(),
+        "`.venv`".to_owned(),
+    ] {
+        assert!(why.contains(&part), "{part}: {why}");
+    }
+}
+
+/// A kept `python3` ahead of a left-out `python` is the one the search takes, as the shell would,
+/// so the left-out `python` refuses nothing.
+#[test]
+#[cfg(unix)]
+fn a_kept_python3_ahead_of_a_left_out_python_runs() {
+    let mut world = World::new(&[]);
+    world.program("bin/python3");
+    let path = world.at("bin").display().to_string();
+    world.vars.push(("PATH", path));
+    world.hides = Some("python");
+    assert_eq!(world.find(), Ok(None));
+}
+
+/// Another checkout's active environment is passed over before its name is judged, so one under
+/// `.env` refuses nothing here.
+#[test]
+fn another_checkouts_environment_under_a_name_fastgate_never_opens_is_passed_over() {
+    let mut world = World::new(&[]);
+    world.file("other/.git");
+    world.env("other/.env");
+    world.vars = vec![("VIRTUAL_ENV", world.at("other/.env").display().to_string())];
+    let why = world.find().expect_err("no Python here");
+    assert!(why.contains("no Python environment"), "{why}");
 }
