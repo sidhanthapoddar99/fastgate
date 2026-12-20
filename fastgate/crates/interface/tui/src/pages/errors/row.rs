@@ -57,10 +57,20 @@ impl Row {
 
     /// `api`, `api and 3 more`.
     pub(super) fn target(&self) -> String {
+        self.targets().swap_remove(0)
+    }
+
+    /// Where it lies, shorter and shorter, the target's name always first: `api and 3 more`,
+    /// `api +3`, `api`.
+    pub(super) fn targets(&self) -> Vec<String> {
         let first = &self.cause.newest().target;
-        match self.cause.parts.len() - 1 {
-            0 => first.clone(),
-            more => format!("{first} and {more} more"),
+        match self.cause.parts.len().saturating_sub(1) {
+            0 => vec![first.clone()],
+            more => vec![
+                format!("{first} and {more} more"),
+                format!("{first} +{more}"),
+                first.clone(),
+            ],
         }
     }
 }

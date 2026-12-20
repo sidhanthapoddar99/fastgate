@@ -100,16 +100,16 @@ fn a_failed_row_says_what_broke_at_every_size() {
         let screen = screen(story(), size, "down ".repeat(11).as_str());
         // The detail of the widest window stands beside the list.
         let row: String = row(&screen, "Fri 16:48").chars().take(110).collect();
-        assert!(!row.contains(['▓', '█']), "{row}");
-        // A row with the bar says there what broke; a row of few columns leaves it to the detail.
+        // A failed row keeps its bar and marks at its end how much failed; the detail says what.
         match row.contains("failed") {
             true => {
-                let said = if size.0 < 100 {
-                    "rename ret"
+                let mark = if size.0 < 100 {
+                    " ✗"
                 } else {
-                    "3 of 1,395: "
+                    "▒ ✗ 3 of 1,395"
                 };
-                assert!(row.contains(said), "{row}");
+                assert!(row.contains(mark), "{row}");
+                assert!(row.contains(['▓', '█']), "{row}");
             }
             false => says(&screen, &["3 of 1,395", "rename returns 200"]),
         }

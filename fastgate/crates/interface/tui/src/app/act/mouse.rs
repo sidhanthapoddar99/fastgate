@@ -71,6 +71,7 @@ impl App {
         // The box follows the mouse along one thing, so it is drawn again at each of its moves.
         self.dirty |= tip.is_some() || self.tip.is_some();
         self.tip = tip;
+        self.hover_timeline(at);
         let says = crate::shell::layout::fits(self.size)
             .then(|| menu::hover_at(self, frame.menu, frame.named(), at))
             .flatten();
@@ -81,6 +82,28 @@ impl App {
         };
         if next != self.notice {
             self.notice = next;
+            self.dirty = true;
+        }
+    }
+
+    /// Over a target's row of an opened run's time line, the time line marks that target and
+    /// tells its facts as `Tab` would. Anywhere else it marks the chosen target again.
+    fn hover_timeline(&mut self, at: Position) {
+        let found = self.cx().and_then(|cx| {
+            let opened = self.mode.opened()?;
+            let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
+            let inside = panel::inner(plan.timeline);
+            let room = crate::shell::layout::inner_room(plan.timeline);
+            let line = usize::from(at.y.checked_sub(inside.y)?);
+            let rows = usize::from(room.rows);
+            inside.contains(at).then(|| {
+                crate::pages::opened::timeline_target(&cx, opened, (room.width, rows), line)
+            })?
+        });
+        if let Some(opened) = self.mode.opened_mut()
+            && opened.hovered != found
+        {
+            opened.hovered = found;
             self.dirty = true;
         }
     }
@@ -154,7 +177,11 @@ impl App {
         Vec::new()
     }
 
+    /// A click on a chip of the page's own lines gives the page the keys first, as a click on a
+    /// row does, because a step such as opening the list of projects is the page's and the menu
+    /// refuses it without a word.
     fn chip(&mut self, chip: Chip) -> Vec<Effect> {
+        self.step(Step::Into);
         match chip {
             Chip::Days(days) => self.set_days(days),
             Chip::Project => return self.act(Act::Project),

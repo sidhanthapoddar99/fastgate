@@ -1,6 +1,6 @@
 //! The run as an agent reads it: one start line, a heartbeat only after a minute with no line,
 //! and at the end one verdict line, what stopped a target before its cases, each failure in at most
-//! six lines, `next`, and the log's
+//! six lines, or seven where its headline folded a value, `next`, and the log's
 //! path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
 //! log takes the same lines, and the headless mode prints none of them.
 
@@ -156,7 +156,8 @@ fn status(snap: &Snapshot) -> String {
 }
 
 /// One failure in at most six lines: its place and first cause, two more cause lines, the cases
-/// that failed the same way, and the command that reruns it.
+/// that failed the same way, and the command that reruns it. A first cause the headline folded
+/// stands whole as a seventh.
 pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     let mark = if f.status == fastgate_run::CaseStatus::Failed {
         "✗"
@@ -164,13 +165,7 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
         "?"
     };
     let mut lines = vec![single_line(&format!("{mark} {} {}", f.target, headline(f)))];
-    lines.extend(
-        f.cause
-            .iter()
-            .skip(1)
-            .take(MORE_CAUSE)
-            .map(|l| format!("  {}", single_line(l.trim()))),
-    );
+    lines.extend(more_cause(f).map(|l| format!("  {}", single_line(l.trim()))));
     if f.same_cause_count > 0 {
         lines.push(format!(
             "  same cause in {} more",
@@ -191,18 +186,45 @@ pub(super) fn logged_failure(f: &Failure) -> Vec<String> {
     lines
 }
 
-/// A failure in one line: its case, where it failed and its first cause.
+/// A failure in one line: its case, where it failed, and its kind and gist as every view says
+/// them, with long values folded.
 pub(super) fn headline(f: &Failure) -> String {
     let mut line = f.case.clone();
     if let Some(at) = &f.location {
         line.push(' ');
         line.push_str(at);
     }
-    if let Some(cause) = f.cause.first() {
+    if let Some(said) = said(f) {
         line.push(' ');
-        line.push_str(cause.trim());
+        line.push_str(&said);
     }
     single_line(&line)
+}
+
+/// `assertion: create returns 201`. The kind is left out where it says nothing that `✗` does not.
+fn said(f: &Failure) -> Option<String> {
+    use fastgate_diag::cause::Kind;
+    let read = read(f);
+    let gist = read.gist?;
+    Some(match read.kind {
+        Kind::Failed | Kind::NotRun => gist,
+        kind => format!("{}: {gist}", kind.word()),
+    })
+}
+
+fn read(f: &Failure) -> fastgate_diag::cause::Read {
+    let why = f.why.map(|w| w.name());
+    fastgate_diag::cause::read(&f.cause, Some(f.status.name()), why)
+}
+
+/// The `MORE_CAUSE` cause lines after the headline's own: from the second, or from the first,
+/// and then one more, when the headline folded a value of it, so an agent loses no value the
+/// headline left out and still reads the lines after it, such as a comparison's two sides.
+fn more_cause(f: &Failure) -> impl Iterator<Item = &String> {
+    let folded = read(f).folded;
+    let said = f.cause.iter().filter(|l| !l.trim().is_empty());
+    said.skip(usize::from(!folded))
+        .take(MORE_CAUSE + usize::from(folded))
 }
 
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
