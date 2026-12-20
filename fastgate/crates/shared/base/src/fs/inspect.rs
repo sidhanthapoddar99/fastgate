@@ -1,9 +1,11 @@
 //! Check inputs have plain directory ancestors and a regular file at the last component.
 
 use super::file::{self, FileId};
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::{File, Metadata, symlink_metadata};
 use std::io::{self, ErrorKind};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 /// Inspects a project-relative path without following any component that is a link.
 /// A missing component is the absence of the input. All other failures name the requested path.
@@ -44,13 +46,88 @@ pub fn split_absolute(path: &Path) -> io::Result<(&Path, &Path)> {
     Ok((root, relative))
 }
 
-/// Inspect an absolute path without following a link in an ancestor.
+/// The most links an absolute path may pass through, as the kernels allow.
+const MAX_LINKS: usize = 40;
+
+/// Inspect an absolute path without following a link in an ancestor, except one that only the
+/// system can change: a link in a folder that root owns and no one else may write, such as `/bin`
+/// on Linux or `/var` and `/tmp` on macOS. Such a link leads to the same folder on every read, as
+/// a plain folder does. The last component is never followed.
 pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
     let (root, relative) = split_absolute(path)?;
     if relative.as_os_str().is_empty() {
         return symlink_metadata(root).map(Some);
     }
-    metadata(root, relative)
+    let mut at = root.to_path_buf();
+    let mut remaining = VecDeque::new();
+    for part in relative.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => remaining.push_back(name.to_os_string()),
+            _ => return Err(io::Error::other("path escapes the project")),
+        }
+    }
+    let mut links = 0;
+    while let Some(part) = remaining.pop_front() {
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        at.push(&part);
+        let entry = match symlink_metadata(&at) {
+            Ok(entry) => entry,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if remaining.is_empty() {
+            return Ok(Some(entry));
+        }
+        if entry.is_dir() {
+            continue;
+        }
+        if !entry.is_symlink() || links == MAX_LINKS || !fixed_by_the_system(&at)? {
+            return Err(io::Error::other(
+                "an ancestor is a link or is not a directory",
+            ));
+        }
+        links += 1;
+        follow(&mut at, &mut remaining)?;
+    }
+    Err(io::Error::other("expected a path within the project"))
+}
+
+/// Replace the link `at` with the path it holds: `at` becomes the folder its target starts from,
+/// and the target's parts go before the parts still to walk, each checked as they are.
+fn follow(at: &mut PathBuf, remaining: &mut VecDeque<OsString>) -> io::Result<()> {
+    let target = std::fs::read_link(&*at)?;
+    at.pop();
+    if target.is_absolute() {
+        *at = split_absolute(&target)?.0.to_path_buf();
+    }
+    for part in target.components().rev() {
+        match part {
+            Component::Normal(name) => remaining.push_front(name.to_os_string()),
+            Component::ParentDir => remaining.push_front("..".into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether only root can replace the link `at`: its folder, already reached without an unfixed
+/// link, belongs to root and grants no one else write. A Windows link is never taken as fixed.
+fn fixed_by_the_system(at: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let folder = symlink_metadata(at.parent().unwrap_or(at))?;
+        Ok(folder.is_dir() && folder.uid() == 0 && folder.mode() & 0o022 == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = at;
+        Ok(false)
+    }
 }
 
 /// Refuses every existing input that is a link, directory, pipe, socket, or device.
@@ -227,6 +304,54 @@ pub fn directories<'a>(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A link the system put in `/`, such as `/bin` on Linux or `/var` on macOS, leads to the same
+    /// folder for every user, so an absolute path through it is read where it leads.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_follows_a_link_only_root_can_change() {
+        let Some((link, child)) = root_link_to_a_folder() else {
+            return;
+        };
+        let through = Path::new("/").join(&link).join(&child);
+        let found = absolute(&through).expect("through a system link");
+        let real = std::fs::symlink_metadata(std::fs::canonicalize(&through).expect("real"));
+        let (found, real) = (found.expect("present"), real.expect("real"));
+        assert_eq!(
+            file::id_with_metadata(&through, &found).ok(),
+            file::id_with_metadata(&through, &real).ok()
+        );
+        let missing = Path::new("/").join(&link).join("no such entry here");
+        assert!(absolute(&missing).expect("absent").is_none());
+    }
+
+    /// A link in a folder its user can write may be pointed elsewhere between two reads, so an
+    /// absolute path through it is still refused.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_refuses_a_link_its_user_can_change() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::create_dir(root.join("real")).expect("dir");
+        std::fs::write(root.join("real/f"), "x").expect("file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
+        assert!(absolute(&root.join("real/f")).expect("plain").is_some());
+        assert!(absolute(&root.join("link/f")).is_err());
+        std::os::unix::fs::symlink("real", root.join("relative")).expect("link");
+        assert!(absolute(&root.join("relative/f")).is_err());
+    }
+
+    /// The first entry of `/` that is a link to a folder, and an entry inside that folder.
+    #[cfg(unix)]
+    fn root_link_to_a_folder() -> Option<(std::ffi::OsString, std::ffi::OsString)> {
+        let entries = std::fs::read_dir("/").ok()?.flatten();
+        entries
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+            .find_map(|entry| {
+                let inside = std::fs::read_dir(entry.path()).ok()?.flatten().next()?;
+                Some((entry.file_name(), inside.file_name()))
+            })
+    }
 
     #[test]
     fn a_link_in_any_component_is_refused_and_a_missing_one_is_absent() {
