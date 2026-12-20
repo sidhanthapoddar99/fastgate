@@ -5,6 +5,7 @@
 Which tests run
 
 - A target is looked up for ignored files on every change set only where its config spells a path into them: a `reads` glob or a boundary `include` whose part before the first wildcard lies at or below a folder Git ignores, such as `dist/**` for an ignored `dist/`. In 0.4.2, a wildcard that only reached an ignored dependency install, environment, cache or build output, such as `web/**` over `web/node_modules/`, planned its target on every edit. Such a wildcard now plans nothing for it, and the target's key still catches a new file there on its next run. A boundary `include` that spells a path into an ignored folder now plans its target as a read does. To make a gate watch an ignored folder, spell its path.
+- A `reads` entry that names a folder, such as `shared`, selects its target when any file below the folder changes or is deleted. Before, only a change to the folder's own path did, so an edit below it could leave the reader out.
 
 ## 0.4.2
 

@@ -109,7 +109,8 @@ impl Compiled {
         &self.data.rules
     }
 
-    /// The targets whose `reads` or `rewrites` match the path, each with the glob that matched.
+    /// The targets whose `reads` or `rewrites` match the path or name a folder above it, each with
+    /// the glob that covers it.
     pub fn readers<'a>(
         &'a self,
         path: &'a str,
@@ -117,7 +118,7 @@ impl Compiled {
         self.data
             .reads
             .iter()
-            .filter_map(move |(name, set)| set.first_match(path).map(|p| (name.as_str(), p)))
+            .filter_map(move |(name, set)| set.first_covering(path).map(|p| (name.as_str(), p)))
     }
 
     /// The targets whose test database the path builds or serves, each with the database's name

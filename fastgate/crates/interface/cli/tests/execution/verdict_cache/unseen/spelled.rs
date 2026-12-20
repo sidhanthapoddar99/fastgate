@@ -106,3 +106,23 @@ fn a_boundary_include_that_spells_an_ignored_folder_is_looked_up() {
     project.write("other/main.js", "two\n");
     assert_eq!(planned(&project), ["o", "t"]);
 }
+
+/// A read that names a folder covers every path below it, as the target's key counts them: an
+/// edit to a tracked file there selects the reader, though another lane owns the folder and an
+/// unchanged ignored install lies in it.
+#[test]
+fn a_read_that_names_a_folder_selects_its_reader_for_an_edit_below_it() {
+    let web = Web {
+        boundary: "paths = ['note', 'web/src/**']\n\
+                   [boundary.lib]\npaths = ['shared/**']\n\
+                   [target.s]\nboundary = 'lib'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
+        reads: "['shared']",
+    };
+    let project = lanes(web, &[("shared/node_modules", &["pkg/package.json"])]);
+    project.write("shared/schema.json", "{}\n");
+    commit(project.root(), "a schema the reader's tests read");
+    project.write("shared/schema.json", "{\"changed\": true}\n");
+    assert_eq!(planned(&project), ["s", "t"]);
+    std::fs::remove_file(project.root().join("shared/schema.json")).unwrap();
+    assert_eq!(planned(&project), ["s", "t"], "a deletion below the folder");
+}

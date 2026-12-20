@@ -18,6 +18,9 @@ fn compile(pattern: &Pattern) -> fastgate_diag::Result<Glob> {
     project_glob(&pattern.glob).map_err(bad)
 }
 
+/// The characters that make a glob more than a literal path.
+pub(crate) const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
+
 /// Compile a repository-relative path pattern with the same rules as selection.
 pub fn project_glob(glob: &str) -> Result<Glob, String> {
     if glob.is_empty() {
@@ -117,6 +120,26 @@ impl PatternSet {
             .into_iter()
             .min()
             .map(|i| &self.patterns[i])
+    }
+
+    /// The first glob, in written order, that matches the path or names a folder above it. A
+    /// literal path names a folder when the path lies below it, as a target's key counts every
+    /// file in a folder its `reads` name; a deleted path counts the same way.
+    pub fn first_covering(&self, path: &str) -> Option<&Pattern> {
+        let names_folder = |pattern: &Pattern| {
+            let folder = pattern.glob.trim_end_matches('/');
+            !folder.contains(WILD)
+                && path
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let matched = self.set.matches(path).into_iter().min();
+        let below = self.patterns.iter().position(names_folder);
+        let first = match (matched, below) {
+            (Some(a), Some(b)) => a.min(b),
+            (one, other) => one.or(other)?,
+        };
+        Some(&self.patterns[first])
     }
 
     /// The index of every glob that matches the path, in written order.
