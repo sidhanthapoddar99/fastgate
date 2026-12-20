@@ -1,8 +1,8 @@
 //! Compare the coordinator's batch with each worker's own single-target
 //! lookup. Package visibility must depend on the consumer, not its peers.
 use super::*;
-use crate::verdict_cache::SharedChange;
 use crate::verdict_cache::preparation::{Evidence, Revisions, Seal};
+use crate::verdict_cache::snapshot;
 
 fn consumers() -> Checkout {
     let mut checkout = Checkout::new(vec!["native".into(), "web".into()], |_| "seed");
@@ -133,39 +133,83 @@ fn with_read_folders(reads: &str) -> Checkout {
     c.write(".fastignore", ignore);
     put(&c, "web/data/seed.json", "{}");
     put(&c, "web/vendor/lib.txt", "vendored");
-    let root = c.loaded.root.clone();
-    super::super::tests::committed_checkout(&root);
-    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    recommit(&mut c);
     c
 }
 
-const JSON: &str = "'web/data/*.json'";
-
-/// After the steps, a new name beside a target's reads that no read matches stops no consumer:
-/// a build folder a tool makes, as Cargo's target folder appears beside a package's manifest;
-/// one beside a folder a boundary's include reaches; an empty folder below a `**` read; and the
-/// folder that a missing read would sit in. Each case makes its own checkout, which holds a copy
-/// of the test program, so the cases run one after another.
-#[test]
-fn a_new_name_beside_the_reads_that_no_read_matches_stops_no_consumer() {
-    let built = |c: &Checkout| put(c, "web/data/target/debug/out", "built");
-    compare_in(with_read_folders(JSON), built, None);
-    // No read of its own: only the include makes `web` a folder of its reads.
-    let built = |c: &Checkout| put(c, "web/target/debug/out", "built");
-    compare_in(with_read_folders(""), built, None);
-    let below =
-        |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target/debug")).unwrap();
-    compare_in(with_read_folders("'web/data/**'"), below, None);
-    let route = |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target")).unwrap();
-    compare_in(with_read_folders("'web/data/target/none.txt'"), route, None);
+/// As [`with_read_folders`] with no read of its own, and a target `user` in another boundary that
+/// reaches `web`'s include through `uses`.
+fn with_a_user_of_the_include() -> Checkout {
+    let mut c = with_read_folders("");
+    let user = "paths=['two.txt']\nuses=['web-src']\n[target.user]\nrunner='command'\n\
+                command=['sh','web/run']\nneeds=['build']\n";
+    c.write(".fastgate/boundaries/zz-uses.toml", user);
+    c.write("two.txt", "2");
+    c.names.push("user".into());
+    recommit(&mut c);
+    c
 }
 
-/// A new file a read matches, and a folder of the reads swapped for a link to the same files,
-/// still stop the consumer.
+fn recommit(c: &mut Checkout) {
+    let root = c.loaded.root.clone();
+    super::super::tests::committed_checkout(&root);
+    c.loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+}
+
+const JSON: &str = "'web/data/*.json'";
+const TREE: &str = "'web/data/**'";
+
+/// After the steps, a new name beside a target's reads that no read counts stops no consumer: a
+/// build folder a tool makes, as Cargo's target folder appears beside a package's manifest; one
+/// beside a folder a boundary's include reaches, for the boundary's own target and for one that
+/// uses it; and the folder that a missing read would sit in. Each case makes its own checkout,
+/// which holds a copy of the test program, so the cases run one after another.
 #[test]
-fn a_change_a_read_reaches_still_stops_its_consumer() {
+fn a_new_name_beside_the_reads_that_no_read_counts_stops_no_consumer() {
+    let built = |c: &Checkout| put(c, "web/data/target/debug/out", "built");
+    keyed(with_read_folders(JSON), built, None);
+    // No read of its own: only the include makes `web` a folder of its reads.
+    let built = |c: &Checkout| put(c, "web/target/debug/out", "built");
+    keyed(with_a_user_of_the_include(), built, None);
+    let route = |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target")).unwrap();
+    keyed(with_read_folders("'web/data/target/none.txt'"), route, None);
+}
+
+/// Every change a read counts still stops the consumer: a new file a read matches, one deleted
+/// under a `**` read, a missing literal read that appears, a matching file below a tree the
+/// project leaves out but a `**` read reaches, a new empty folder below a `**` read, and a folder
+/// of the reads swapped for a link to the same files.
+#[test]
+fn a_change_a_read_counts_still_stops_its_consumer() {
     let new = "web/data/new.json";
-    compare_in(with_read_folders(JSON), |c| put(c, new, "{}"), Some(new));
+    keyed(with_read_folders(JSON), |c| put(c, new, "{}"), Some(new));
+    let delete = |c: &Checkout| fs::remove_file(c.loaded.root.join("web/data/seed.json")).unwrap();
+    let removed = Expect {
+        removed: true,
+        keyed: true,
+        ..Expect::default()
+    };
+    compare_named(with_read_folders(TREE), delete, removed);
+    let appears = "web/data/target/none.txt";
+    let read = format!("'{appears}'");
+    keyed(
+        with_read_folders(&read),
+        |c| put(c, appears, "now"),
+        Some(appears),
+    );
+    let below = "web/data/target/x.json";
+    keyed(
+        with_read_folders(TREE),
+        |c| put(c, below, "{}"),
+        Some(below),
+    );
+    let empty =
+        |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target/debug")).unwrap();
+    keyed(
+        with_read_folders(TREE),
+        empty,
+        Some("web/data/target/debug"),
+    );
     let swap = |c: &Checkout| {
         let root = &c.loaded.root;
         fs::rename(root.join("web/data"), root.join("web/real")).unwrap();
@@ -174,11 +218,16 @@ fn a_change_a_read_reaches_still_stops_its_consumer() {
         fastgate_base::fs::link::symlink(std::path::Path::new("real"), &link).unwrap();
     };
     let names = ["web/data/seed.json", "web/real/seed.json"];
-    compare_named(with_read_folders(JSON), swap, &names);
+    let both = Expect {
+        paths: &names,
+        keyed: true,
+        ..Expect::default()
+    };
+    compare_named(with_read_folders(JSON), swap, both);
 }
 
 /// Across the steps a folder of the reads keeps its stamp, so a step that makes and removes a
-/// file there, or a build folder that appears beside the reads, makes the steps run once more.
+/// file there makes the steps run once more.
 #[test]
 fn a_folder_of_the_reads_keeps_its_stamp_across_the_steps() {
     let c = with_read_folders(JSON);
@@ -186,9 +235,7 @@ fn a_folder_of_the_reads_keeps_its_stamp_across_the_steps() {
     let languages = Languages::new().with(&lang);
     let dir = c.claim("coordinator");
     let before = looked(&c, &dir, &languages);
-    let made = c.loaded.root.join("web/data/made.json");
-    fs::write(&made, "{}").unwrap();
-    fs::remove_file(&made).unwrap();
+    make_and_remove(&c);
     let after = looked(&c, &c.claim("again"), &languages);
     let (old, new) = (
         before["web"].as_ref().unwrap(),
@@ -203,6 +250,61 @@ fn a_folder_of_the_reads_keeps_its_stamp_across_the_steps() {
     );
 }
 
+/// A target that used another target's build keeps the folders' stamps between the coordinator's
+/// look and its own, because the build ran between them and may have read a file made and removed
+/// there. The handoff admits it, but its pass is not stored and the next run runs it again.
+#[test]
+fn a_borrowed_build_keeps_the_folder_stamps_and_stores_no_pass() {
+    assert!(borrowed(|_| {}), "the control stores its pass");
+    assert!(
+        !borrowed(make_and_remove),
+        "a file made and removed stores no pass"
+    );
+}
+
+/// Makes and removes a file a read of `web` matches.
+fn make_and_remove(c: &Checkout) {
+    let made = c.loaded.root.join("web/data/made.json");
+    fs::write(&made, "{}").unwrap();
+    fs::remove_file(&made).unwrap();
+}
+
+/// Whether `web`, which used another target's build, stores its pass when `between` happens
+/// between the coordinator's look and its own, and the next run reuses it.
+fn borrowed(between: fn(&Checkout)) -> bool {
+    let c = with_read_folders(JSON);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim("coordinator");
+    let before = looked(&c, &dir, &languages);
+    between(&c);
+    let prior = before["web"].as_ref().expect("coordinator proof");
+    let mut seal = Seal::default();
+    Evidence::new(&dir).attach(&mut seal, &prior.paths);
+    let worker_dir = c.claim("web");
+    let mut worker = c.run(&c.home, &worker_dir, &languages);
+    worker.set_coordinator_snapshot("web", Some(prior.snapshot.clone()), None);
+    worker.expect_preparation("web", &seal);
+    let seen = worker.look_up(c.asked(&["web".to_owned()]), &[]);
+    let admission = worker.verify_preparation("web", seen.snapshots.get("web"), &seal);
+    assert!(admission.is_ok(), "{admission:?}");
+    let mut report = passing_report(&["web".to_owned()]);
+    let compiler = None;
+    report.targets[0].shared_build = Some(crate::contract::SharedBuild { compiler });
+    let finished = worker.finish(&report, Ok(()));
+    let stored = finished.notes["web"]
+        .why
+        .contains("a verified pass was stored");
+    let next_dir = c.claim("next");
+    let mut next = c.run(&c.home, &next_dir, &languages);
+    let reused = next
+        .decide_all(&c.asked(&["web".to_owned()]))
+        .reused
+        .contains_key("web");
+    assert_eq!(stored, reused, "{}", finished.notes["web"].why);
+    stored
+}
+
 /// Writes `text` at `path`, making its folders.
 fn put(c: &Checkout, path: &str, text: &str) {
     let path = c.loaded.root.join(path);
@@ -211,7 +313,47 @@ fn put(c: &Checkout, path: &str, text: &str) {
 }
 
 fn compare_in(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&str>) {
-    compare_named(c, change, web_change.as_slice());
+    let paths = web_change.as_slice();
+    compare_named(
+        c,
+        change,
+        Expect {
+            paths,
+            ..Expect::default()
+        },
+    );
+}
+
+/// What a change does to `web` at the handoff.
+#[derive(Default)]
+struct Expect<'a> {
+    /// The paths the worker names.
+    paths: &'a [&'a str],
+    /// Whether it removed a path, which the coordinator's index holds by a digest of its name.
+    removed: bool,
+    /// Whether the handoff admits a consumer exactly when its ordinary pass key did not change.
+    /// An installed package's caches change that key but never the handoff's.
+    keyed: bool,
+}
+
+impl Expect<'_> {
+    fn stops(&self) -> bool {
+        self.removed || !self.paths.is_empty()
+    }
+}
+
+/// As [`compare_in`], where the handoff admits a consumer exactly when its ordinary key held.
+fn keyed(c: Checkout, change: impl FnOnce(&Checkout), web_change: Option<&str>) {
+    let paths = web_change.as_slice();
+    compare_named(
+        c,
+        change,
+        Expect {
+            paths,
+            keyed: true,
+            ..Expect::default()
+        },
+    );
 }
 
 /// The coordinator's look of every consumer, from `dir`.
@@ -227,12 +369,30 @@ fn looked(c: &Checkout, dir: &Folder, languages: &Languages<'_>) -> Revisions {
     coordinator.take_preparation()
 }
 
-/// As [`compare_in`], where the change names every path of `web_changes` for `web`.
-fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web_changes: &[&str]) {
+/// The parts of the ordinary pass key of `name`, from a look of its own.
+fn ordinary(c: &Checkout, look: &str, name: &str, languages: &Languages<'_>) -> Parts {
+    let dir = c.claim(&format!("{look}-{name}"));
+    let mut run = c.run(&c.home, &dir, languages);
+    let asked = c.asked(&[name.to_owned()]);
+    let listing = run.moment(&asked).expect("a look at the checkout");
+    let jobs = run.prepare_jobs(&asked);
+    let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
+    let keys = run.keys(name, &jobs[0].effective, &before).expect("keys");
+    keys.own.parts
+}
+
+type Parts = BTreeMap<String, String>;
+
+/// As [`compare_in`], where the change does to `web` what `web` expects.
+fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web: Expect<'_>) {
     let lang = StubRust::default();
     let languages = Languages::new().with(&lang);
     let dir = c.claim("coordinator");
     let before = looked(&c, &dir, &languages);
+    let names = c.names.iter().filter(|_| web.keyed);
+    let keys: BTreeMap<&String, Parts> = names
+        .map(|name| (name, ordinary(&c, "before", name, &languages)))
+        .collect();
     change(&c);
     let mut evidence = Evidence::new(&dir);
     for name in c.names.iter().rev() {
@@ -244,42 +404,36 @@ fn compare_named(c: Checkout, change: impl FnOnce(&Checkout), web_changes: &[&st
         worker.set_coordinator_snapshot(name, Some(prior.snapshot.clone()), None);
         worker.expect_preparation(name, &seal);
         let seen = worker.look_up(c.asked(std::slice::from_ref(name)), &[]);
-        if name == "web" && web_changes.is_empty() {
-            // A target that used another target's build compares the same key (FG6034).
-            let shared = crate::contract::SharedBuild { compiler: None };
-            let now = &worker.pending[name.as_str()].before;
-            let check = crate::verdict_cache::proof::shared_build_check(
-                &shared,
-                now,
-                Some(&prior.snapshot),
-            );
-            let files = check.is_some_and(|(_, change)| {
-                matches!(change, Some(SharedChange::Files | SharedChange::Both))
-            });
-            assert!(!files, "{name}: FG6034 {check:?}");
-        }
         let current = worker.worker_revision(name).expect("worker proof");
         // What the handoff compares: the proof's digest, and the paths the coordinator's index
         // names. The steps' own check, which keeps every stamp, is not asked here.
         let mut budget = usize::MAX;
         let index = prior.paths.worker_details(&mut budget).expect("index");
         let changed = current.paths.worker_changes(&index);
-        let expected = if name == "web" { web_changes } else { &[] };
-        assert_eq!(
-            changed,
-            (expected.iter().map(std::path::PathBuf::from).collect(), 0),
-            "{name}"
-        );
-        if expected.is_empty() {
+        let none = Expect::default();
+        let expected = if name == "web" { &web } else { &none };
+        let paths = expected.paths.iter().map(std::path::PathBuf::from);
+        assert_eq!(changed.0, paths.collect::<Vec<_>>(), "{name}");
+        assert_eq!(changed.1 > 0, expected.removed, "{name}: {changed:?}");
+        if !expected.stops() {
             assert_eq!(prior.paths.digest(), current.paths.digest(), "{name}");
-            assert_eq!(prior.snapshot, current.snapshot, "{name}");
+            let handoff = |key: &str| snapshot::handoff(key).to_owned();
+            assert_eq!(
+                handoff(&prior.snapshot),
+                handoff(&current.snapshot),
+                "{name}"
+            );
         }
         let admission = worker.verify_preparation(name, seen.snapshots.get(name), &seal);
         assert_eq!(
             admission.is_ok(),
-            expected.is_empty(),
+            !expected.stops(),
             "{name}: {admission:?}"
         );
+        if let Some(key) = keys.get(name) {
+            let same_key = *key == ordinary(&c, "after", name, &languages);
+            assert_eq!(admission.is_ok(), same_key, "{name}: the ordinary key");
+        }
     }
 }
 

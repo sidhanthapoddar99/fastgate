@@ -294,15 +294,6 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// The digest of [`Self::files`] without the folders that can be empty.
-    pub fn loose_files(&self) -> [u8; 32] {
-        let mut hash = Sha256::new();
-        for (path, digest) in self.files.iter().filter(|(path, _)| !path.ends_with('/')) {
-            feed(&mut hash, path.as_bytes(), digest);
-        }
-        hash.finalize().into()
-    }
-
     /// The counted files that `reads`, a boundary's `include` or `rewrites`
     /// names, relative to the checkout's top, sorted.
     pub fn named(&self) -> &[String] {
@@ -318,6 +309,13 @@ impl Ignored {
     /// proof keeps them too.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
+    }
+
+    /// The digest of the stamp of every folder of a declared read, or `None` with no such folder.
+    /// A folder's stamp moves when a name in it is made, even one made and removed again, so a
+    /// check that must see what happened between two looks compares it beside the files.
+    pub fn folder_stamps(&self) -> Option<[u8; 32]> {
+        (!self.read_parents.is_empty()).then(|| digest(&self.read_parents))
     }
 }
 

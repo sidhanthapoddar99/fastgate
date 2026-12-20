@@ -355,7 +355,7 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.pending.before.computed);
-            let digest = looked.pending.before.handoff_key().to_owned();
+            let digest = looked.pending.before.key().to_owned();
             decided.snapshots.insert(looked.target.clone(), digest);
             let sampled = looked.pending.sampled.take();
             if sampled.is_some() {

@@ -207,7 +207,7 @@ impl Run<'_> {
     /// The next run would begin with this pass, and lose it to that target again.
     pub(super) fn moves_each_run(&self, target: &str, before: &Snapshot) -> Option<Unkeyable> {
         let began = self.starting_snapshots.get(target)?;
-        if began == before.handoff_key() || !self.store.files_move(target) {
+        if began == before.key() || !self.store.files_move(target) {
             return None;
         }
         let change = self

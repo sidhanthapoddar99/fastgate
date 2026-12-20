@@ -283,9 +283,6 @@ impl Directories {
                 }
             }
         }
-        for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
-            directories.insert(name.trim_end_matches('/').into());
-        }
         directories.extend(ignored.visited.iter().map(PathBuf::from));
         let project = files.root.join(&files.repo.prefix);
         add_stamps(&mut rows, stamps, &project, files.root());
@@ -306,6 +303,11 @@ impl Directories {
                 !files.exclude.excludes_new_children(dir, stamped)
                     || scope.is_some_and(|s| s.restores_children(dir))
             });
+        }
+        // An empty folder a read counts stays, also below a tree the project leaves out, because
+        // the key holds its name.
+        for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
+            directories.insert(name.trim_end_matches('/').into());
         }
         // Explicit reads reach through project exclusions, even when the
         // declared file is absent or a glob has no matches at either look.

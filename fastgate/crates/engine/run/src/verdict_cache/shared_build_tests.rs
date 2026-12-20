@@ -84,13 +84,14 @@ fn a_snapshot_reuses_its_digest_until_a_fixture_adds_an_input() {
     let dir = checkout();
     let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let mut snap = snapshot_fixture("rustc 1.100.1", &root);
-    assert!(std::ptr::eq(snap.handoff_key(), snap.handoff_key()));
-    let original = snap.handoff_key().to_owned();
-    let (inputs, toolchain) = original.split_once(':').unwrap();
+    assert!(std::ptr::eq(snap.key(), snap.key()));
+    let original = snap.key().to_owned();
+    let mut parts = original.split(':');
+    let (inputs, toolchain) = (parts.next().unwrap(), parts.next().unwrap());
     let extra = root.join("extra.txt");
     std::fs::write(&extra, "extra").unwrap();
     snap.include(declared_input(&root, extra, InputKind::Content).unwrap());
-    assert_ne!(snap.inputs_digest(), inputs);
+    assert_ne!(snap.key().split(':').next().unwrap(), inputs);
     assert_eq!(snap.toolchain_digest(), toolchain);
 }
 
@@ -103,9 +104,9 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
 
     let dir = checkout();
     let snap1 = snapshot_fixture("rustc 1.100.1", dir.path());
-    let digest1 = snap1.handoff_key();
+    let digest1 = snap1.key();
     assert_eq!(
-        digest1.split_once(':').unwrap().1,
+        digest1.split(':').nth(1).unwrap(),
         "b61048c568510a483044da7cda87ab0a222d6e0c99d7429130428f6f2ac1ac09",
         "the toolchain part covers the prefix and the length and bytes of each fact"
     );
@@ -114,9 +115,12 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();
     let snap2 = snapshot_fixture("rustc 1.100.1", dir.path());
     let snap2_other_rustc = snapshot_fixture("rustc 1.100.2", dir.path());
-    assert_ne!(digest1, snap2.handoff_key());
-    assert_eq!(snap2.inputs_digest(), snap2_other_rustc.inputs_digest());
-    assert_ne!(snap2.handoff_key(), snap2_other_rustc.handoff_key());
+    assert_ne!(digest1, snap2.key());
+    assert_eq!(
+        snap2.strict_inputs_digest(),
+        snap2_other_rustc.strict_inputs_digest()
+    );
+    assert_ne!(snap2.key(), snap2_other_rustc.key());
 
     let same = SharedBuild {
         compiler: Some("rustc 1.100.1".into()),
@@ -138,7 +142,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &other,
         &snap2_other_rustc,
-        Some(snap2.handoff_key()),
+        Some(snap2.key()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -146,7 +150,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &other,
         &snap2,
-        Some(snap2.handoff_key()),
+        Some(snap2.key()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -154,7 +158,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_shared_refused(
         &unknown,
         &snap2,
-        Some(snap2.handoff_key()),
+        Some(snap2.key()),
         Some(SharedChange::Compiler),
         "compiler changed",
         Some("files"),
@@ -167,10 +171,7 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
         "files and compiler changed",
         None,
     );
-    assert_eq!(
-        shared_build_check(&same, &snap2, Some(snap2.handoff_key())),
-        None
-    );
+    assert_eq!(shared_build_check(&same, &snap2, Some(snap2.key())), None);
 }
 
 #[test]
