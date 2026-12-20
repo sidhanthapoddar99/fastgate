@@ -256,3 +256,28 @@ fn a_hidden_index_flag_selects_every_automatic_test_and_is_bound() {
         }
     });
 }
+
+#[test]
+fn unavailable_resources_stop_gate_selection_before_reuse() {
+    with_home(|| {
+        let dir = fixture();
+        let folder = dir.path().join("project/.fastgate");
+        fs::create_dir(folder.join("resources")).unwrap();
+        fs::write(
+            folder.join("resources/mail.toml"),
+            "kind='container'\nimage='mail:1'\nport=8025\nhealth={tcp=true}",
+        )
+        .unwrap();
+        fs::write(
+            folder.join("boundaries/fixture.toml"),
+            "paths=['**']\nresources=['mail']\n[target.t]\nrunner='command'\ncommand=['true']",
+        )
+        .unwrap();
+        let mode = Mode::Test(vec!["t".into()]);
+        let inputs = Inputs::load(&args(dir.path()), &mode).unwrap();
+        let Err(error) = inputs.tests(&mode) else {
+            panic!("unsupported resource reached the gate")
+        };
+        assert!(error.0.iter().any(|d| d.cause.contains("mail")));
+    });
+}

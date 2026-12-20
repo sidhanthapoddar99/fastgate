@@ -59,6 +59,15 @@
       "type": "boolean",
       "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
     },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
+      "uniqueItems": true
+    },
     "container-images": {
       "type": "array",
       "items": {
@@ -447,6 +456,15 @@
         "path-independent": {
           "type": "boolean",
           "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
+          "uniqueItems": true
         },
         "container-images": {
           "type": "array",

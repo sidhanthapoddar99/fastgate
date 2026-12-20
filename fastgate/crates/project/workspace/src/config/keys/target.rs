@@ -120,6 +120,10 @@ definitions! {
     /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_independent: Option<Sourced<bool>>,
+    /// Named test resources. A target list replaces its boundary's list. An empty list clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("uniqueItems" = true, "items" = {"type": "string", "pattern": super::project::NAME_PATTERN})))]
+    pub resources: Option<Vec<Sourced<String>>>,
     /// The images that this target's containers start from, such as `postgres:17`, by the names that
     /// Docker or Podman knows them by. Naming them promises that the containers keep nothing that
     /// changes a result, so the target can reuse a pass until an image has another ID. Without

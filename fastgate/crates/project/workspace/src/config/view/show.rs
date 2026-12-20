@@ -274,7 +274,7 @@ enum Step {
 /// database's `build-env`.
 fn secret_path(path: &[Step]) -> bool {
     matches!(path, [.., Step::Key(env), Step::Key(name)]
-        if matches!(env.as_str(), "env" | "build-env" | "build_env")
+        if matches!(env.as_str(), "env" | "build-env" | "build_env" | "container-env")
             && fastgate_base::secret::is_secret_name(name))
 }
 

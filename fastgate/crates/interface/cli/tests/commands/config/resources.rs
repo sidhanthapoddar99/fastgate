@@ -1,0 +1,108 @@
+use super::*;
+
+fn example() -> Project {
+    Project::new(&[
+        ("fastgate.toml", ""),
+        (
+            ".fastgate/resources/mail.toml",
+            "kind='container'\nimage='mail:1'\nport=8025\nhealth={tcp=true}\nenv={MAIL='{endpoint}'}",
+        ),
+        (
+            ".fastgate/boundaries/api.toml",
+            "paths=['**']\nresources=['mail']\n[target.suite]\nrunner='parts'\nparts=['bound']\n[target.bound]\nselection='opt-in'\nrunner='command'\ncommand=['touch','ran']\n[target.plain]\nrunner='command'\ncommand=['true']\nresources=[]",
+        ),
+    ])
+}
+
+#[test]
+fn check_show_and_explain_report_bindings_and_origins_without_an_engine() {
+    let p = example();
+    for args in [
+        &["check"][..],
+        &["config", "show", "--effective"],
+        &["config", "explain", "bound", "resources"],
+    ] {
+        let out = p.run(args, &[]);
+        assert!(out.status.success(), "{args:?} {}", stderr(&out));
+        if args[0] == "config" {
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains("mail") && text.contains("api.toml"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn resource_schema_matches_the_loader_and_rejects_other_schema_flags() {
+    let p = example();
+    let out = p.run(&["config", "schema", "--resource"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let schema: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(schema["properties"]["image"].is_object());
+    for flag in ["--boundary", "--fragment", "--global"] {
+        assert_eq!(
+            p.run(&["config", "schema", "--resource", flag], &[])
+                .status
+                .code(),
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn unavailable_resources_stop_direct_and_parts_runs_before_reuse_or_launch() {
+    let p = example();
+    for name in ["bound", "suite"] {
+        let out = p.run(&["run", name], &[]);
+        let why = stderr(&out);
+        assert!(
+            why.contains("mail") && why.contains("bound") && why.contains("not yet"),
+            "{why}"
+        );
+        assert!(!out.status.success() && !p.dir.path().join("ran").exists());
+    }
+}
+
+#[test]
+fn an_unselected_resource_does_not_block_a_plain_target() {
+    let out = example().run(&["run", "plain"], &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
+    let p = example();
+    let source = p.dir.path().join(".fastgate/resources/mail.toml");
+    let mut text = std::fs::read_to_string(&source).unwrap();
+    text.push_str("\ncontainer-env={API_TOKEN='hidden-fixture-token'}\n");
+    std::fs::write(source, text).unwrap();
+    let (doc, out) = p.json(&["config", "show", "--effective", "--json"], &[]);
+    assert!(out.status.success() && !doc.to_string().contains("hidden-fixture-token"));
+    for (name, expected) in [
+        ("bound", serde_json::json!(["mail"])),
+        ("plain", serde_json::json!([])),
+    ] {
+        let (doc, out) = p.json(&["config", "explain", name, "resources", "--json"], &[]);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(doc["value"], expected, "{doc}");
+        assert!(
+            doc["winner"]["file"]
+                .as_str()
+                .unwrap()
+                .ends_with("api.toml"),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn effective_show_names_the_boundary_that_supplied_the_resource() {
+    let (doc, out) = example().json(&["config", "show", "--effective", "--json"], &[]);
+    assert!(out.status.success());
+    let row = doc["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["key"] == "target.bound.resources[0]")
+        .unwrap();
+    assert_eq!(row["from_key"], "boundary.api.resources[0]", "{row}");
+}

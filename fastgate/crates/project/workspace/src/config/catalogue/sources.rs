@@ -63,6 +63,7 @@ pub(super) fn sources(layers: &[load::Layer], places: &Places) -> Vec<Source> {
 /// What `file` is and whose, or `None` for a layer that is not a project's file.
 fn role(layer: &load::Layer, file: &Path, places: &Places) -> Option<(&'static str, Layer)> {
     match (&layer.kind, places.part(file)) {
+        (_, Some(Part::Resource)) => Some(("resource", Layer::Project)),
         (_, Some(Part::Boundary)) => Some(("boundary", Layer::Project)),
         (_, Some(Part::Ignored)) => Some(("ignore list", Layer::Project)),
         (_, Some(Part::Skips)) => Some(("skip list", Layer::Project)),

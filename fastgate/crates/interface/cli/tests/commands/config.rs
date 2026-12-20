@@ -955,3 +955,5 @@ fn protected_ignored_glob_hints_do_not_repeat_secret_names() {
     assert!(doc["hints"].to_string().contains("generated"));
     assert!(!doc.to_string().contains("private-hint-12"));
 }
+
+mod resources;

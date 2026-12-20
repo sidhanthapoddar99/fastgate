@@ -445,6 +445,10 @@ fn load_found(
     std::sync::Arc::make_mut(&mut config.model).fastignore = fastignore;
     let mut warnings = found.warnings;
     warnings.extend(with_root(
+        crate::config::build::resources::unused(&project),
+        &root,
+    ));
+    warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,
     ));

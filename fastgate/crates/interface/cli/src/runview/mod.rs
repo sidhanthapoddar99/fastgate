@@ -60,6 +60,34 @@ pub(crate) struct Picked {
     pub(crate) warnings: Vec<Diagnostic>,
 }
 
+impl Picked {
+    pub(crate) fn require_available_resources(&self, loaded: &Loaded) -> Result<(), Failure> {
+        if loaded.project.resource.is_empty() {
+            return Ok(());
+        }
+        for name in self
+            .targets
+            .iter()
+            .flat_map(|n| loaded.config.execution_names(n))
+        {
+            if let Some(resource) = loaded
+                .config
+                .runs
+                .get(name)
+                .and_then(|run| run.resources.first())
+            {
+                let why = format!(
+                    "target `{name}` needs resource `{resource}`, but this version cannot yet start containers"
+                );
+                return Err(Diagnostic::error(&code::CANNOT_START, why)
+                    .next("fastgate --version")
+                    .into());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Every automatic test target in a whole test rung.
 pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> {
     automatic(loaded, fastgate_workspace::select::Rung::Test)

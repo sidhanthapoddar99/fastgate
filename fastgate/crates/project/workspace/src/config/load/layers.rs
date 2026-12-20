@@ -250,6 +250,13 @@ fn main_and_includes(
         let Some(mut tree) = tree else {
             continue;
         };
+        if part == Some(Part::Resource) {
+            match resource_layer(root, &inc, tree) {
+                Ok(layer) => layers.push(layer),
+                Err(error) => found.faults.push(*error),
+            }
+            continue;
+        }
         migrate::normalize_layer(&mut tree, &kind, found);
         roles::enforce(&mut tree, &kind, what, found);
         match part {
@@ -259,7 +266,7 @@ fn main_and_includes(
                 continue;
             }
             Some(Part::Skips) => super::folder::only_skips(&mut tree, found),
-            Some(Part::Boundary | Part::Ignored) | None => {}
+            Some(Part::Boundary | Part::Resource | Part::Ignored) | None => {}
         }
         layers.push(file_layer(kind, &inc, tree));
     }
@@ -437,4 +444,24 @@ pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
             found.faults.push(diagnostic);
         }
     }
+}
+
+fn resource_layer(root: &Path, file: &Path, tree: Node) -> fastgate_diag::Result<Layer> {
+    let path = shown(root, file);
+    let name = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+        Diagnostic::error(
+            &codes::config::BAD_NAME,
+            format!("invalid resource name {}", path.display()),
+        )
+        .boxed()
+    })?;
+    let mut placed = Node::empty_table();
+    placed.put(
+        &["resource", name],
+        Entry {
+            key_source: tree.source.clone(),
+            node: tree,
+        },
+    );
+    Ok(file_layer(LayerKind::Include, file, placed))
 }

@@ -290,3 +290,5 @@ fn removed_ignore_settings_point_to_the_migration_at_their_source() {
         );
     }
 }
+
+mod resources;

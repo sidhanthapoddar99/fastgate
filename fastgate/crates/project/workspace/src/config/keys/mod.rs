@@ -9,6 +9,7 @@ pub mod global;
 pub mod merge;
 pub mod options;
 pub mod project;
+pub mod resource;
 pub mod reuse;
 pub(crate) mod set;
 pub mod share_builds;

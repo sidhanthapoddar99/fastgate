@@ -4,6 +4,8 @@ Project commands read `fastgate.toml` from the current folder upward. `--config 
 
 Variables set in the shell change every command without a flag: `FASTGATE_CONFIG` names another config file, `FASTGATE_TIER` and `FASTGATE_BUDGET` set the tier and the time budget, and `FASTGATE_CONFIG_DIR` reads machine settings from another folder. Check for them with `env | grep FASTGATE_` when a command does not behave as this skill says.
 
+Use `fastgate config schema --resource` to print the schema for one resource file. Choose only one schema flag. Check inherited lists with `fastgate config show --effective` or `fastgate config explain api resources`. These inspect configuration without starting a service.
+
 ## Run in another folder or worktree
 
 These two options work on every command. The result is the one after `cd`: the same config, and passes are reused both ways.

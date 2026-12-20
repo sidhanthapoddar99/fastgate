@@ -1,0 +1,26 @@
+# The merged representation of a boundary and two standalone resource files.
+[boundary.orders]
+paths = ["orders/**"]
+resources = ["mail"]
+
+[target.api]
+boundary = "orders"
+runner = "command"
+command = ["pytest"]
+resources = ["mail", "cache"]
+
+[resource.mail]
+kind = "container"
+image = "mail:1"
+port = 8025
+health = { http = "/ready", timeout = "15s" }
+command = ["mail", "serve"]
+container-env = { MODE = "test" }
+env = { MAIL_API = "http://{endpoint}" }
+
+[resource.cache]
+kind = "container"
+image = "cache:1"
+port = 6379
+health = { tcp = true }
+env = { CACHE = "{host}:{port}" }

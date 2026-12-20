@@ -137,7 +137,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 
 Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stack additions.
 
-`fastgate/schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for `fastgate.toml`, `fastgate.boundary.schema.json` for a boundary's file, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--boundary`, `--fragment` and `--global` print; `fastgate.merged.schema.json`, the keys of all the files together, which no command prints; a test compares all five; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
+`fastgate/schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for `fastgate.toml`, `fastgate.boundary.schema.json` for a boundary's file, `fastgate.resource.schema.json` for one resource, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--boundary`, `--resource`, `--fragment` and `--global` print; `fastgate.merged.schema.json`, the keys of all the files together, which no command prints; a test compares all six; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 
 ## Commands
 

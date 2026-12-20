@@ -32,7 +32,7 @@ pub(super) fn load(root: &Path, found: &mut Found) -> fastgate_diag::Result<Load
             ".fastgate/boundaries/".into(),
         ]);
         for path in found.files.keys().filter_map(|p| p.strip_prefix(root).ok()) {
-            if path.starts_with(".fastgate/boundaries")
+            if (path.starts_with(".fastgate/boundaries") || path.starts_with(".fastgate/resources"))
                 && let Some(name) = fastgate_base::path::slashes(path)
             {
                 paths.insert(name);

@@ -61,6 +61,20 @@ fn resolve_until(
         match matches(root, &real_root, (g, optional), home, deadline) {
             Ok(matched) => {
                 if let Some(walk) = matched.walk {
+                    if optional && g.value == super::folder::RESOURCES {
+                        if let Some(path) = walk.invalid_toml_entry() {
+                            errors.push(g.diagnostic(&codes::config::BAD_INCLUDE,
+                                format!("{}: resources must be regular TOML files without links or subfolders", path.display())));
+                            continue;
+                        }
+                        if !walk.verified() {
+                            errors.push(g.diagnostic(
+                                &codes::config::BAD_INCLUDE,
+                                "cannot verify .fastgate/resources",
+                            ));
+                            continue;
+                        }
+                    }
                     walks.push(walk);
                 }
                 if !optional && matched.paths.is_empty() && matched.links.is_empty() {

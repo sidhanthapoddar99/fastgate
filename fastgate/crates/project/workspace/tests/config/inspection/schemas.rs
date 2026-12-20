@@ -75,6 +75,7 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
                         | "group"
                         | "step"
                         | "external"
+                        | "resource"
                         | "database"
                         | "rust.test.profile.package"
                 );
@@ -89,13 +90,18 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
 }
 
 #[test]
-fn the_two_samples_set_every_key() {
+fn the_samples_set_every_key() {
     let schema = fastgate_workspace::config::schema::merged();
     let mut allowed = Vec::new();
     schema_keys(&schema, &schema["$defs"], "", &mut allowed);
     let mut set = Vec::new();
     let suites = include_str!("../fixtures/suite-keys.toml");
-    for sample in [every_key_document(), suites.parse().expect("TOML")] {
+    let services = include_str!("../fixtures/resource-keys.toml");
+    for sample in [
+        every_key_document(),
+        suites.parse().expect("TOML"),
+        services.parse().expect("TOML"),
+    ] {
         toml_keys(&sample.into(), "", false, &mut set);
     }
     assert!(allowed.len() > 25, "the schema walk found only {allowed:?}");
@@ -123,10 +129,15 @@ fn the_two_samples_set_every_key() {
 
 #[test]
 fn the_sample_of_every_suite_key_fits_the_schema() {
-    let sample = include_str!("../fixtures/suite-keys.toml");
-    let sample: toml::Value = toml::from_str(sample).expect("TOML");
-    let sample = serde_json::to_value(sample).expect("JSON");
+    let samples = [
+        include_str!("../fixtures/suite-keys.toml"),
+        include_str!("../fixtures/resource-keys.toml"),
+    ];
     let schema = fastgate_workspace::config::schema::merged();
     let validator = jsonschema::validator_for(&schema).expect("schema");
-    assert!(validator.is_valid(&sample));
+    for text in samples {
+        let sample: toml::Value = toml::from_str(text).expect("TOML");
+        let sample = serde_json::to_value(sample).expect("JSON");
+        assert!(validator.is_valid(&sample));
+    }
 }

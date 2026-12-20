@@ -28,6 +28,7 @@ pub const FASTIGNORE: &str = ".fastignore";
 pub(in crate::config) const OLD_FASTIGNORE: &str = ".fastgate/.fastignore";
 
 const BOUNDARIES: &str = ".fastgate/boundaries/*.toml";
+pub(super) const RESOURCES: &str = ".fastgate/resources/*.toml";
 const SKIPS: &str = ".fastgate/skip.toml";
 const LOCALS: &str = ".fastgate/local/*.toml";
 
@@ -36,6 +37,8 @@ const LOCALS: &str = ".fastgate/local/*.toml";
 pub(in crate::config) enum Part {
     /// One boundary with its targets.
     Boundary,
+    /// A self-contained service, named by its file stem.
+    Resource,
     /// The paths every boundary leaves out.
     Ignored,
     Skips,
@@ -47,7 +50,9 @@ impl Part {
     pub(in crate::config) fn of(root: &Path, file: &Path) -> Option<Self> {
         let inside = file.strip_prefix(root).ok()?;
         let parent = inside.parent()?;
-        if inside == Path::new(SKIPS) {
+        if parent == Path::new(".fastgate/resources") && inside.extension()? == "toml" {
+            Some(Self::Resource)
+        } else if inside == Path::new(SKIPS) {
             Some(Self::Skips)
         } else if inside == Path::new(FASTIGNORE) {
             Some(Self::Ignored)
@@ -69,7 +74,7 @@ pub(in crate::config) fn globs(
     if is_home(root, home, user_home) {
         return Vec::new();
     }
-    [BOUNDARIES, FASTIGNORE, SKIPS, LOCALS]
+    [BOUNDARIES, RESOURCES, FASTIGNORE, SKIPS, LOCALS]
         .map(|glob| Sourced {
             key: PROJECT_FOLDER.into(),
             ..Sourced::default_value(glob.to_owned())

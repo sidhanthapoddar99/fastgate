@@ -405,3 +405,31 @@ fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
         assert_eq!(loader_ok, ok, "loader on {json}");
     }
 }
+
+#[test]
+fn container_resource_schema_and_loader_agree() {
+    let schema = schema::resource();
+    for (probe, allowed) in [
+        ("health = {tcp=true}", true),
+        ("health = {http='/ready',timeout='5s'}", true),
+        ("health = {tcp=false}", false),
+        ("health = {tcp=true,http='/ready'}", false),
+        ("health = {http='//example.test'}", false),
+        ("health = {http='/bad path'}", false),
+        ("health = {tcp=true,timeout='0s'}", false),
+        ("health = {tcp=true}\nenv={URL='{wrong}'}", false),
+        ("health = {tcp=true}\ncommand=[]", false),
+        ("health = {tcp=true}\nextra=true", false),
+    ] {
+        let text = format!("kind='container'\nimage='mail:1'\nport=8025\n{probe}");
+        assert_eq!(valid(&schema, &text), allowed, "{text}");
+        assert_eq!(
+            loads(&[
+                ("fastgate.toml", TARGET),
+                (".fastgate/resources/mail.toml", &text)
+            ]),
+            allowed,
+            "{text}"
+        );
+    }
+}
