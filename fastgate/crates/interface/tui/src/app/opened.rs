@@ -31,6 +31,9 @@ pub(crate) struct Opened {
     pub(crate) what: What,
     /// A place in `targets()`.
     pub(crate) target: usize,
+    /// The target whose row of the time line the mouse is over. The time line marks it and tells
+    /// its facts as `Tab` would, but its log is not read, so a sweep of the mouse reads nothing.
+    pub(crate) hovered: Option<usize>,
     pub(crate) pane: Pane,
     pub(crate) log: LogState,
     /// The first visible line of the log.
@@ -76,6 +79,7 @@ impl Opened {
             from: Page::Runs,
             what,
             target: 0,
+            hovered: None,
             pane: Pane::Whole,
             log: LogState::Missing("This target kept no log.".into()),
             top: 0,
@@ -129,6 +133,11 @@ impl Opened {
                 targets
             }
         }
+    }
+
+    /// The target the time line marks and tells of: the one under the mouse, else the chosen one.
+    pub(crate) fn shown(&self) -> usize {
+        self.hovered.unwrap_or(self.target)
     }
 
     /// The current target's failures.
@@ -190,6 +199,7 @@ impl Opened {
     pub(crate) fn turn(&mut self, by: i8) {
         let count = self.targets().len().max(1);
         self.target = step(self.target, by, count);
+        self.hovered = None;
         self.top = 0;
         (self.hit, self.failure, self.unnamed) = (None, None, false);
         self.hits.clear();

@@ -161,7 +161,7 @@ fn a_target_that_passed_before_the_stop_keeps_its_numbers_and_no_sum_is_whole() 
     stage.press("tab");
     says(
         &stage.screen(120, 40),
-        &["▌ long   ran 9m 13s, then was stopped"],
+        &["── long ─", "▌ ran 9m 13s, then was stopped"],
     );
 }
 
