@@ -330,6 +330,7 @@
             "paths": { "type": "array", "maxItems": 3, "items": { "type": "string" } },
             "protected": { "type": "integer", "minimum": 0 },
             "removed": { "type": "integer", "minimum": 0 },
+            "unnamed": { "type": "string", "description": "Why no changed path is named, when count is zero." },
             "remedy": { "type": "string" },
             "unverified": {
               "type": "array",
