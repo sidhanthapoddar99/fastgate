@@ -27,6 +27,9 @@ pub struct PreparationChange {
     /// How many consumers lack a revision, the ones `unverified` names included.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unverified_count: usize,
+    /// Why no changed path is named, when none is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<String>,
 }
 
 /// A consumer whose look gave no revision, and why.
@@ -58,10 +61,11 @@ impl PreparationChange {
             PreparationOutcome::Unproven => "The inputs could not be verified.",
         };
         let step = self.step.escape_debug();
-        let mut details = vec![match self.count {
-            0 => "path details unavailable".to_owned(),
-            1 => "1 path".to_owned(),
-            n => format!("{n} paths"),
+        let mut details = vec![match (self.count, &self.unnamed) {
+            (0, Some(why)) => format!("no path named: {why}"),
+            (0, None) => "path details unavailable".to_owned(),
+            (1, _) => "1 path".to_owned(),
+            (n, _) => format!("{n} paths"),
         }];
         details.extend(
             self.paths

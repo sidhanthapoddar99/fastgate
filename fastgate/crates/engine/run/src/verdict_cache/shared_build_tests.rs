@@ -172,3 +172,24 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
         None
     );
 }
+
+#[test]
+fn fg6034_names_shown_paths_after_leaving_out_protected_ones() {
+    use std::path::{Path, PathBuf};
+    let shown = |path: &Path| (!path.starts_with("secret")).then(|| path.display().to_string());
+    let candidates: Vec<PathBuf> = ["secret/a", "secret/b", "secret/c", "seen.rs"]
+        .map(PathBuf::from)
+        .into();
+    let (files, unnamed) = super::shown_changes(candidates, shown);
+    assert_eq!(files, ["seen.rs"]);
+    assert_eq!(unnamed, None);
+    let (files, unnamed) = super::shown_changes(vec![PathBuf::from("secret/a")], shown);
+    assert!(files.is_empty());
+    assert_eq!(
+        unnamed.as_deref(),
+        Some("the names of the changed paths are protected")
+    );
+    let (_, unnamed) = super::shown_changes(Vec::new(), shown);
+    let none = "no path of its key written after the run started was identified";
+    assert_eq!(unnamed.as_deref(), Some(none));
+}
