@@ -191,3 +191,17 @@ fn a_click_on_the_project_chip_opens_the_list_of_projects() {
     s.mouse(CLICK, project);
     assert!(matches!(s.app().mode, Mode::Picking(_)));
 }
+
+#[test]
+fn a_click_on_the_project_chip_opens_the_list_after_the_menu_opened_the_page() {
+    for page in ["Runs", "Errors"] {
+        let mut s = Stage::new(story());
+        let entry = entry(&mut s, page);
+        s.mouse(CLICK, entry);
+        assert!(matches!(s.app().mode, Mode::Menu), "the menu holds the keys");
+        let filter = Frame::of((120, 40)).filter.y;
+        let projects = chip(&mut s, filter, "all projects");
+        s.mouse(CLICK, projects);
+        assert!(matches!(s.app().mode, Mode::Picking(_)), "{page}: the list of projects opens");
+    }
+}

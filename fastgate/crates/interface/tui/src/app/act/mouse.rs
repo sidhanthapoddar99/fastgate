@@ -177,7 +177,11 @@ impl App {
         Vec::new()
     }
 
+    /// A click on a chip of the page's own lines gives the page the keys first, as a click on a
+    /// row does, because a step such as opening the list of projects is the page's and the menu
+    /// refuses it without a word.
     fn chip(&mut self, chip: Chip) -> Vec<Effect> {
+        self.step(Step::Into);
         match chip {
             Chip::Days(days) => self.set_days(days),
             Chip::Project => return self.act(Act::Project),
