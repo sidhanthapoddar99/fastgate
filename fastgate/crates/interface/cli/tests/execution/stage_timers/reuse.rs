@@ -6,11 +6,14 @@ fn mixed() -> Value {
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
+[step.setup]
+command = ["true"]
 [target.single]
 runner = "command"
 command = ["true"]
 threads = 1
 [target.bundle]
+needs = ["setup"]
 runner = "parts"
 parts = ["one", "two"]
 [target.one]
@@ -24,6 +27,7 @@ runner = "command"
 command = ["true"]
 threads = 2
 [target.fresh]
+needs = ["setup"]
 runner = "command"
 command = ["true"]
 cache-inputs = "never"
@@ -52,6 +56,10 @@ cache-inputs = "never"
 fn final_recheck_batches_distinct_grants() {
     let doc = mixed();
     let stages = doc["stages"].as_array().unwrap();
+    // The fresh peer requires setup, so the two hits in the bundle have
+    // real worker grants while the independent hit settles up front.
+    // Coordinator, shared setup, two part workers and the fresh worker.
+    assert_eq!(doc["counts"]["worker_processes"], 5);
     let ended = stages
         .iter()
         .find(|row| row["name"] == "command_run")
