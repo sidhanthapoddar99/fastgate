@@ -198,3 +198,26 @@ fn a_distinct_declared_read_gets_its_own_snapshot_and_recheck() {
         "two input sets at four independent looks"
     );
 }
+
+#[test]
+fn cold_parts_have_no_recipient_for_either_worker_handoff() {
+    let fixture = Fixture::new();
+    let mut project =
+        String::from("[target.group]\nrunner = 'parts'\nparts = ['alpha','beta','gamma']\n");
+    for name in NAMES {
+        project.push_str(&format!(
+            "[target.{name}]\nrunner = 'rust'\nselection = 'opt-in'\npackages = ['{name}']\nlib = true\n"
+        ));
+    }
+    let root = fixture.sample.dir.path();
+    crate::common::write_project(root.join("fastgate.toml"), project).unwrap();
+    commit(root, "one parts target");
+    let cold = fixture.run_json_args(&["run", "--cache", "--json"], &[crate::common::FIXED_QUEUE]);
+    assert_eq!(target(&cold, "group")["parts"].as_array().unwrap().len(), 3);
+    assert!(has_stage(&cold, "coordinator_reuse"));
+    let writes: Vec<_> = ["cache_export_metadata", "cache_export_before"]
+        .into_iter()
+        .filter(|name| has_stage(&cold, name))
+        .collect();
+    assert!(writes.is_empty(), "unused handoffs: {writes:?}");
+}

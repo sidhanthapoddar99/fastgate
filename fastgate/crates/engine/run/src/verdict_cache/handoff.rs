@@ -198,19 +198,18 @@ impl Run<'_> {
     /// `before` snapshots for wave-0 workers. Returns `None` if nothing can be handed off safely
     /// or the bundle would exceed [`BeforeHandoff::MAX_BYTES`].
     pub fn before_handoff(&self) -> Option<BeforeHandoff> {
-        self.before_handoff_bounded(BeforeHandoff::MAX_BYTES)
+        self.before_handoff_for(|_| true)
     }
 
-    /// Like [`Self::before_handoff`] with an explicit byte budget enforced incrementally while
-    /// exporting targets, stopping as soon as the budget is exhausted.
-    pub fn before_handoff_bounded(&self, max_bytes: usize) -> Option<BeforeHandoff> {
-        self.before_handoff_with_budget(max_bytes, |_| {})
+    /// Only encode entries for workers eligible to receive this handoff.
+    pub fn before_handoff_for(&self, accepts: impl FnMut(&str) -> bool) -> Option<BeforeHandoff> {
+        self.before_handoff_with_budget(BeforeHandoff::MAX_BYTES, accepts)
     }
 
     fn before_handoff_with_budget(
         &self,
         max_bytes: usize,
-        mut visited: impl FnMut(&str),
+        mut accepts: impl FnMut(&str) -> bool,
     ) -> Option<BeforeHandoff> {
         if self.audit
             || self.shadow.is_some()
@@ -228,8 +227,7 @@ impl Run<'_> {
         let mut checkout_wide_bin: Option<Vec<u8>> = None;
         let mut entries = Vec::with_capacity(self.pending.len());
         for (target, pending) in &self.pending {
-            visited(target);
-            if !Arc::ptr_eq(&pending.before.files, base_files) {
+            if !accepts(target) || !Arc::ptr_eq(&pending.before.files, base_files) {
                 continue;
             }
             // Never write raw Go environment facts (which may hold private GOPROXY credentials or

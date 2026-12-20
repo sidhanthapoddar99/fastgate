@@ -19,6 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
+/// Parts and workers that prepare their inputs take a fresh look.
+pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
+    matches!(id, JobId::Target(name) if config.runs[name].needs.is_empty())
+}
+
 impl Settled {
     pub(super) fn reused(&self) -> bool {
         matches!(self, Self::Judged(packet)
@@ -120,9 +125,6 @@ impl Driver<'_, '_> {
         dir: &Folder,
         (planned, languages, mut verdicts): (&Config, &Languages<'_>, verdict_cache::Run<'_>),
     ) -> Result<(), Failure> {
-        // Before any tool is asked, because an answer cached before this is never recorded, and
-        // then every worker asks Cargo again.
-        verdicts.record_shared_metadata();
         verdicts.capture_preparation();
         let (asked, multiple) = self.leaves(batch, planned, languages, &verdicts);
         if asked.is_empty() {
@@ -132,21 +134,30 @@ impl Driver<'_, '_> {
             verdicts.sample(&answered.sampled);
         }
         verdicts.draw_test_samples();
-        let count = asked.len();
+        let mut recipients = BTreeSet::new();
+        for (name, ..) in &asked {
+            let id = JobId::Target(name.clone());
+            if !multiple.contains(name)
+                && batch.graph.state(&id) == Some(State::Ready)
+                && accepts_handoff(planned, &id)
+            {
+                recipients.insert(name.clone());
+            }
+        }
+        // Recording parses Cargo replies and stamps their manifests. Start
+        // before the first lookup only if a worker can use the reply.
+        if !recipients.is_empty() {
+            verdicts.record_shared_metadata();
+        }
         let decided = verdicts.decide_leaves(asked, &multiple);
-        let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
         batch.snapshots.extend(decided.snapshots);
         batch.baseline.extend(verdicts.take_preparation());
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
-        if !shared.is_empty() && reports.len() < count {
-            batch.shared_metadata = write_shared_metadata(dir, &shared);
+        for (id, _) in &reports {
+            recipients.remove(id.run_name());
         }
-        if reports.len() < count
-            && let Some(handoff) = verdicts.before_handoff()
-        {
-            batch.before_handoff = write_before_handoff(dir, &handoff);
-        }
+        batch.export_handoffs(dir, &verdicts, &recipients);
         let notes = verdicts.keep_reused();
         for (id, report) in reports {
             self.settle(batch, dir, id, report, &notes)?;
@@ -371,6 +382,26 @@ fn only(notes: &Notes, name: &str) -> Notes {
         .collect()
 }
 
+impl Batch {
+    fn export_handoffs(
+        &mut self,
+        dir: &Folder,
+        verdicts: &verdict_cache::Run<'_>,
+        recipients: &BTreeSet<String>,
+    ) {
+        if recipients.is_empty() {
+            return;
+        }
+        let shared = verdicts.shared_metadata();
+        if !shared.is_empty() {
+            self.shared_metadata = write_shared_metadata(dir, &shared);
+        }
+        if let Some(handoff) = verdicts.before_handoff_for(|name| recipients.contains(name)) {
+            self.before_handoff = write_before_handoff(dir, &handoff);
+        }
+    }
+}
+
 /// Writes the coordinator's pre-run `cargo metadata` answers into the run's own invocation folder
 /// and returns the sealed reference for `TargetJob`. Returns `None` on any I/O or serialization
 /// failure so workers fall back to asking Cargo themselves.
@@ -378,6 +409,7 @@ fn write_shared_metadata(
     dir: &Folder,
     shared: &verdict_cache::SharedMetadata,
 ) -> Option<verdict_cache::SealedFile> {
+    let _span = fastgate_base::trace::span("cache_export_metadata");
     const FILE: &str = ".shared-metadata.json";
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
@@ -389,6 +421,7 @@ fn write_before_handoff(
     dir: &Folder,
     handoff: &verdict_cache::BeforeHandoff,
 ) -> Option<verdict_cache::SealedFile> {
+    let _span = fastgate_base::trace::span("cache_export_before");
     const FILE: &str = ".before-handoff.bin";
     let bytes = handoff.to_bytes()?;
     verdict_cache::SealedFile::write(dir, FILE, &bytes)
