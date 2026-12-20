@@ -1,19 +1,11 @@
-//! The sums of each local hour of the last 7 days and of each kept day, per starter and project.
-//! SQLite adds up every command once, by hour for the newest days and by day before them; the
-//! hours of a day are then added into it here.
+//! The sums of each local hour of the last 7 days and of each kept day, per starter and project,
+//! read from the hours' summaries; the hours of a day are added into it here.
 
-use super::Columns;
-use super::clock::{Clock, DAY_MS, HOUR_MS};
+use super::HOUR_DAYS;
 use crate::commands::read::{duration, unsigned};
 use rusqlite::{Connection, Row, params};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
-
-/// Today and the days before it that have hour buckets.
-pub(super) const HOUR_DAYS: u32 = 7;
-
-/// The wait kinds that mean the command waited for memory.
-const MEMORY_WAITS: &str = "('memory', 'floor', 'cgroup', 'share-memory', 'pressure')";
 
 /// One hour or day of one starter in one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +54,7 @@ pub struct Sums {
 }
 
 impl Sums {
-    fn add(&mut self, o: &Self) {
+    pub(crate) fn add(&mut self, o: &Self) {
         let counts = [
             (&mut self.runs, o.runs),
             (&mut self.passed, o.passed),
@@ -98,68 +90,18 @@ impl Sums {
     }
 }
 
-/// Each command's reused passes and what they saved.
-const PER_REUSED: &str = "SELECT command_id, count(*) AS reused, sum(saved_ns) AS saved_ns,
-     count(*) - count(saved_ns) AS saved_missing
-   FROM command_reused GROUP BY command_id";
-
-/// How many of a command's started targets lack their processor time, their case counts and their
-/// peak, in one sum: each costs SQLite about as much as the rest of the command's row, and no
-/// command has 65536 targets.
-const MISSING: &str = "sum(CASE WHEN t.wall_ns > 0 THEN (t.cpu_ns IS NULL)
-     + (t.passed + t.failed + t.skipped + t.not_run IS NULL) * 65536
-     + (t.peak_bytes IS NULL) * 4294967296 END)";
-
-/// One row per command with its started targets added up, read in the order the commands are
-/// kept so SQLite needs no sort. A target that never started ran nothing, so it lacks nothing.
-/// The two tables share no column name, so the commands' columns need no alias.
-fn per_command(c: &Columns) -> String {
-    format!(
-        "SELECT c.id, c.project, {starter} AS starter, c.exit, c.whole_ns, c.waited_ns, c.built_ns,
-           c.tested_ns, c.waited_ns IS NOT NULL AND c.ready_ns IS NOT NULL
-             AND c.built_ns IS NOT NULL AND c.tested_ns IS NOT NULL
-             AND c.finished_ns IS NOT NULL AS parts,
-           {grant} AS grant_bytes, coalesce({wait} IN {MEMORY_WAITS}, 0) AS memory, c.started_ms,
-           c.started_ms + c.whole_ns / 1000000 AS end_ms,
-           sum(t.passed + t.failed + t.skipped + t.not_run) AS tests, sum(t.cpu_ns) AS cpu_ns,
-           max(t.peak_bytes) AS peak, coalesce({MISSING}, 0) AS missing
-         FROM command_run c LEFT JOIN command_target t ON t.command_id = c.id AND t.wall_ns > 0
-         WHERE c.started_ms < ?2 GROUP BY c.rowid",
-        starter = c.starter,
-        grant = c.grant_bytes,
-        wait = c.wait_kind,
-    )
-}
-
-fn sql(clock: &Clock, c: &Columns) -> String {
-    format!(
-        "WITH r AS ({PER_REUSED}), k AS ({per_command}),
-         e AS (SELECT *, ?1 - {local} / {DAY_MS} AS age,
-             ({local} % {DAY_MS}) / {HOUR_MS} AS local_hour,
-             missing % 65536 > 0 AS cpu_missing, missing / 65536 % 65536 > 0 AS tests_missing,
-             missing / 4294967296 > 0 AS peak_missing
-           FROM k)
-         SELECT age, date((?1 - age) * 86400, 'unixepoch'),
-           CASE WHEN age < ?3 THEN local_hour END AS hour, starter, project,
-           count(*), count(*) FILTER (WHERE exit = 0), count(*) FILTER (WHERE exit = 1),
-           count(*) FILTER (WHERE exit NOT IN (0, 1, 130)), count(*) FILTER (WHERE exit = 130),
-           sum(whole_ns), sum(waited_ns) FILTER (WHERE parts), sum(built_ns) FILTER (WHERE parts),
-           sum(tested_ns) FILTER (WHERE parts), count(*) FILTER (WHERE NOT parts),
-           sum(coalesce(tests, 0)) FILTER (WHERE NOT tests_missing),
-           count(*) FILTER (WHERE tests_missing),
-           sum(r.reused), sum(r.saved_ns), sum(r.saved_missing),
-           sum(coalesce(cpu_ns, 0)) FILTER (WHERE NOT cpu_missing),
-           count(*) FILTER (WHERE cpu_missing),
-           max(grant_bytes), count(*) - count(grant_bytes),
-           max(peak), count(*) FILTER (WHERE peak_missing),
-           sum(memory), min(started_ms)
-         FROM e LEFT JOIN r ON r.command_id = e.id
-         WHERE age >= 0 GROUP BY age, hour, starter, project
-         ORDER BY age, hour DESC, starter, project",
-        per_command = per_command(c),
-        local = clock.local("end_ms"),
-    )
-}
+/// The hours of the last [`HOUR_DAYS`] days, and every older day, up to today. A day after today
+/// was written while the clock was ahead, and is not read until it comes.
+const SQL: &str = "SELECT age, day, CASE WHEN age < ?2 THEN hour END AS h, starter, project,
+     sum(runs), sum(passed), sum(failed), sum(not_run), sum(interrupted), sum(whole_ns),
+     sum(waited_ns), sum(built_ns), sum(tested_ns), sum(parts_unknown), sum(tests),
+     sum(tests_unknown), sum(reused), sum(saved_ns), sum(saved_unknown), sum(cpu_ns),
+     sum(cpu_unknown), max(reserved_most), sum(reserved_unknown), max(peak_most),
+     sum(peak_unknown), sum(waited_memory), min(oldest_ms)
+   FROM (SELECT CAST(julianday(?1) - julianday(day) AS INTEGER) AS age, * FROM hour_sum
+     WHERE day <= ?1)
+   GROUP BY age, h, starter, project
+   ORDER BY age, h DESC, starter, project";
 
 /// The sums from column `at` on.
 fn sums(row: &Row<'_>, at: usize) -> rusqlite::Result<Sums> {
@@ -206,14 +148,9 @@ pub(super) struct Lists {
     dropped: HashSet<(u32, String, String)>,
 }
 
-pub(super) fn read(
-    conn: &Connection,
-    clock: &Clock,
-    columns: &Columns,
-    most: usize,
-) -> rusqlite::Result<Lists> {
-    let mut statement = conn.prepare(&sql(clock, columns))?;
-    let mut rows = statement.query(params![clock.today_number, clock.before_ms, HOUR_DAYS])?;
+pub(super) fn read(conn: &Connection, today: &str, most: usize) -> rusqlite::Result<Lists> {
+    let mut statement = conn.prepare_cached(SQL)?;
+    let mut rows = statement.query(params![today, HOUR_DAYS])?;
     let mut lists = Lists::default();
     while let Some(row) = rows.next()? {
         let bucket = Bucket {

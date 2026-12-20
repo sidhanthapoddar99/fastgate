@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod speed;
+mod summaries;
 
 /// 12 December 2026, 12:00 UTC. Every test places its commands from the local start of this day,
 /// so it holds in any time zone.
@@ -27,8 +28,9 @@ fn reader(dir: &Path) -> Reader {
 
 fn read(dir: &Path, most: usize) -> Activity {
     let reader = reader(dir);
-    let columns = Columns::of(reader.schema().written);
-    read_all(reader.connection(), &columns, NOW, most).expect("activity")
+    read_all(reader.connection(), NOW, most)
+        .expect("activity")
+        .expect("summaries up to date")
 }
 
 /// One query on SQLite's own local clock, with `?1` the seconds since 1970.
@@ -246,11 +248,8 @@ fn a_starter_counts_its_sessions_gaps_streaks_and_repeats() {
     let agent = &activity.starters[0];
     assert_eq!((agent.runs, agent.failed), (4, 1));
     assert_eq!((agent.sessions, agent.runs_in_sessions), (Some(1), 4));
-    assert_eq!(
-        agent.gap,
-        Some(Duration::from_secs(120)),
-        "gaps of 1, 2 and 2 minutes"
-    );
+    let gap = agent.gap.expect("gaps of 1, 2 and 2 minutes").as_secs_f64();
+    assert!((gap - 120.0).abs() < 12.0, "about 2 minutes, not {gap} s");
     assert_eq!(
         agent.to_green,
         Some(1.0),
@@ -398,8 +397,10 @@ fn the_bound_keeps_the_newest_buckets_and_counts_the_rest() {
     assert_eq!(activity.left_out, 2, "an hour of today and the oldest day");
 }
 
+/// A store an older build wrote is read once this build has kept a command, with what the older
+/// build did not record read as unknown.
 #[test]
-fn a_store_from_before_the_starters_reads_them_as_unknown() {
+fn a_store_from_before_the_summaries_is_read_after_this_builds_next_command() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("store.sqlite");
     let steps = &MIGRATIONS[..usize::try_from(crate::store::COMMANDS_SCHEMA).expect("small")];
@@ -414,13 +415,19 @@ fn a_store_from_before_the_starters_reads_them_as_unknown() {
     })
     .expect("a command");
     drop(old);
-    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    let read = activity(&reader, NOW)
-        .expect("read")
-        .expect("a store with commands");
-    assert_eq!(read.days[0].starter, "unknown");
-    assert_eq!(read.days[0].sums.reserved_unknown, 1);
-    assert_eq!(read.starters[0].args_unknown, 1);
+    let unread = || activity(&reader(dir.path()), NOW).expect("read");
+    assert_eq!(unread(), None, "no summaries yet");
+    let mut store = store(dir.path());
+    assert_eq!(unread(), None, "the kept commands wait to be added");
+    let mut b = command("b", midnight() + 2 * HOUR);
+    b.project = "q".into();
+    keep(&mut store, &b);
+    let read = unread().expect("added with this build's command");
+    let theirs = read.days.iter().find(|d| d.project == "p").expect("theirs");
+    assert_eq!(theirs.starter, "unknown");
+    assert_eq!(theirs.sums.reserved_unknown, 1);
+    let unknown = read.starters.iter().find(|s| s.starter == "unknown");
+    assert_eq!(unknown.expect("the unknown starter").args_unknown, 1);
     let steps = &MIGRATIONS[..usize::try_from(crate::store::COMMANDS_SCHEMA - 2).expect("small")];
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("store.sqlite");

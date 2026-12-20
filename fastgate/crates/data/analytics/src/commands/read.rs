@@ -198,19 +198,7 @@ fn read_rows(
     now_ms: i64,
     (commands, causes): (Listing<'_>, usize),
 ) -> rusqlite::Result<Read> {
-    let today = conn.query_row(
-        "SELECT date(?1, 'unixepoch', 'localtime'),
-           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', 'utc'),
-           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', '+1 day', 'utc')",
-        [now_ms / 1000],
-        |row| {
-            Ok(Today {
-                day: row.get(0)?,
-                starts_ms: row.get(1)?,
-                ends_ms: row.get(2)?,
-            })
-        },
-    )?;
+    let today = today(conn, now_ms)?;
     let (kept, oldest_ms, ahead) = conn.query_row(
         "SELECT count(*) FILTER (WHERE started_ms < ?1),
            min(started_ms) FILTER (WHERE started_ms < ?1),
@@ -231,6 +219,23 @@ fn read_rows(
         disk_last: days::last(conn)?,
         today,
     })
+}
+
+/// Today on this computer's calendar at `now_ms`.
+fn today(conn: &Connection, now_ms: i64) -> rusqlite::Result<Today> {
+    conn.query_row(
+        "SELECT date(?1, 'unixepoch', 'localtime'),
+           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', 'utc'),
+           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', '+1 day', 'utc')",
+        [now_ms.div_euclid(1000)],
+        |row| {
+            Ok(Today {
+                day: row.get(0)?,
+                starts_ms: row.get(1)?,
+                ends_ms: row.get(2)?,
+            })
+        },
+    )
 }
 
 /// The five parts in the columns from `at`, or `None` when they are unknown.
@@ -255,13 +260,13 @@ fn measured<T>(value: Option<T>, reason: Option<String>) -> Measured<T> {
     value.ok_or_else(|| reason.unwrap_or_else(|| "the store gives no reason".to_owned()))
 }
 
-fn duration(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Duration>> {
+pub(crate) fn duration(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Duration>> {
     Ok(row
         .get::<_, Option<i64>>(at)?
         .map(|ns| Duration::from_nanos(unsigned(ns))))
 }
 
-fn unsigned(n: i64) -> u64 {
+pub(crate) fn unsigned(n: i64) -> u64 {
     u64::try_from(n).unwrap_or(0)
 }
 

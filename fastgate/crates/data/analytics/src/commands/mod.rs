@@ -8,6 +8,7 @@ mod cause;
 mod disk;
 mod parts;
 mod read;
+mod sums;
 #[cfg(test)]
 mod tests;
 mod write;

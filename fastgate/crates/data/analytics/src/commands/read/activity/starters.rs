@@ -1,16 +1,12 @@
 //! What each starter did over the last 1, 7, 30 and 92 days: runs, sessions, the time between a
-//! session's runs, how many runs a failure took to pass, and runs that repeated a pass. SQLite
-//! gives each command its age, and the commands come ordered by session and start; they are folded
-//! here one at a time, so none is kept. A window function per session in SQL sorted the commands
-//! once for each window and took four times as long.
+//! session's runs, how many runs a failure took to pass, and runs that repeated a pass. Each range
+//! adds up its days' summaries; a run counts under the local day it ended in, and so do the time
+//! since the session's run before it and the streak it ended.
 
-mod session;
-
-use super::Columns;
-use super::clock::{Clock, DAY_MS};
 use crate::commands::KEEP_DAYS;
-use rusqlite::{Connection, Row, params};
-use session::{After, Run, Session};
+use crate::commands::read::unsigned;
+use crate::commands::sums::spread::{median, middle_of};
+use rusqlite::{Connection, params};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -28,7 +24,8 @@ pub struct StarterSums {
     /// Distinct agent sessions, and the runs that have one. `None` when no run recorded one.
     pub sessions: Option<u64>,
     pub runs_in_sessions: u64,
-    /// The median time between two runs of one session that follow each other.
+    /// About the median time between two runs of one session that follow each other: the middle
+    /// of the bucket the median falls in, within a tenth of it.
     pub gap: Option<Duration>,
     /// The median number of runs from a failed run to the next passed one, in the same session and
     /// project, the pass included. `None` when no failed run was followed by a pass.
@@ -42,140 +39,106 @@ pub struct StarterSums {
     pub same_again: u64,
 }
 
-fn sql(clock: &Clock, c: &Columns) -> String {
-    format!(
-        "WITH c AS (SELECT id, {starter} AS starter, {session} AS session, project, exit,
-             started_ms, commit_id, {args} AS args, started_ms + whole_ns / 1000000 AS end_ms
-           FROM command_run WHERE started_ms < ?2),
-         d AS (SELECT *, ?1 - {local} / {DAY_MS} AS age FROM c)
-         SELECT age, starter, session, project, exit,
-           coalesce(instr(args, '\"--all\"') > 0, 0), coalesce(instr(args, '\"--no-cache\"') > 0, 0),
-           args IS NULL, started_ms, commit_id, args
-         FROM d WHERE age BETWEEN 0 AND ?3 ORDER BY session, started_ms, id",
-        starter = c.starter,
-        session = c.session,
-        args = c.args,
-        local = clock.local("end_ms"),
-    )
+/// The days of a range: from `?2` days before today up to today.
+const IN_RANGE: &str = "day BETWEEN date(?1, ?2) AND ?1";
+
+pub(super) fn read(conn: &Connection, today: &str) -> rusqlite::Result<Vec<StarterSums>> {
+    let mut out = Vec::new();
+    for days in RANGES {
+        let back = format!("-{} days", days - 1);
+        let mut by: BTreeMap<String, StarterSums> = BTreeMap::new();
+        counts(conn, (today, &back), days, &mut by)?;
+        sessions(conn, (today, &back), &mut by)?;
+        spreads(conn, (today, &back), &mut by)?;
+        out.extend(by.into_values().filter(|s| s.runs > 0));
+    }
+    Ok(out)
 }
 
-pub(super) fn read(
+fn counts(
     conn: &Connection,
-    clock: &Clock,
-    columns: &Columns,
-) -> rusqlite::Result<Vec<StarterSums>> {
-    let mut statement = conn.prepare(&sql(clock, columns))?;
-    let oldest = RANGES[RANGES.len() - 1] - 1;
-    let mut rows = statement.query(params![clock.today_number, clock.before_ms, oldest])?;
-    let mut fold = Fold::default();
+    (today, back): (&str, &str),
+    days: u32,
+    by: &mut BTreeMap<String, StarterSums>,
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT starter, sum(runs), sum(failed), sum(in_session), sum(everything),
+           sum(no_cache), sum(args_unknown), sum(same_again)
+         FROM hour_sum WHERE {IN_RANGE} GROUP BY starter"
+    ))?;
+    let mut rows = statement.query(params![today, back])?;
     while let Some(row) = rows.next()? {
-        fold.take(row)?;
+        let count = |at: usize| row.get::<_, i64>(at).map(unsigned);
+        let starter: String = row.get(0)?;
+        let runs_in_sessions = count(3)?;
+        by.insert(
+            starter.clone(),
+            StarterSums {
+                days,
+                starter,
+                runs: count(1)?,
+                failed: count(2)?,
+                sessions: (runs_in_sessions > 0).then_some(0),
+                runs_in_sessions,
+                gap: None,
+                to_green: None,
+                everything: count(4)?,
+                no_cache: count(5)?,
+                args_unknown: count(6)?,
+                same_again: count(7)?,
+            },
+        );
     }
-    Ok(fold.sums())
+    Ok(())
 }
 
-/// One starter's numbers in one range, while the commands are folded.
-#[derive(Default)]
-struct Acc {
-    runs: u64,
-    failed: u64,
-    sessions: u64,
-    runs_in_sessions: u64,
-    gaps_ms: Vec<u64>,
-    greens: Vec<u32>,
-    everything: u64,
-    no_cache: u64,
-    args_unknown: u64,
-    same_again: u64,
-}
-
-impl Acc {
-    /// Counts `run` in a range of `days`, with what its session said of it. `counted` is whether
-    /// its session is counted in this range yet.
-    fn add(&mut self, run: &Run<'_>, days: u32, after: &After, counted: &mut bool) {
-        self.runs += 1;
-        self.failed += u64::from(run.exit == 1);
-        self.everything += u64::from(run.flags[0]);
-        self.no_cache += u64::from(run.flags[1]);
-        self.args_unknown += u64::from(run.flags[2]);
-        self.same_again += u64::from(after.same_again);
-        if run.session.is_some() {
-            self.runs_in_sessions += 1;
-            self.sessions += u64::from(!std::mem::replace(counted, true));
-        }
-        if let Some((ms, _)) = after.gap.filter(|(_, before)| *before < days) {
-            self.gaps_ms.push(ms);
-        }
-        if let Some((runs, _)) = after.green.filter(|(_, failed)| *failed < days) {
-            self.greens.push(runs);
+fn sessions(
+    conn: &Connection,
+    (today, back): (&str, &str),
+    by: &mut BTreeMap<String, StarterSums>,
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT starter, count(DISTINCT session) FROM session_day WHERE {IN_RANGE}
+         GROUP BY starter"
+    ))?;
+    let mut rows = statement.query(params![today, back])?;
+    while let Some(row) = rows.next()? {
+        let starter: String = row.get(0)?;
+        if let Some(sums) = by.get_mut(&starter).filter(|s| s.sessions.is_some()) {
+            sums.sessions = Some(unsigned(row.get(1)?));
         }
     }
+    Ok(())
 }
 
-#[derive(Default)]
-struct Fold {
-    by: BTreeMap<String, [Acc; 4]>,
-    session: Session,
-}
-
-impl Fold {
-    fn take(&mut self, row: &Row<'_>) -> rusqlite::Result<()> {
-        let run = Run::of(row)?;
-        let after = self.session.follow(&run);
-        if !self.by.contains_key(run.starter) {
-            self.by.insert(run.starter.to_owned(), Default::default());
-        }
-        let Some(accs) = self.by.get_mut(run.starter) else {
-            return Ok(());
+fn spreads(
+    conn: &Connection,
+    (today, back): (&str, &str),
+    by: &mut BTreeMap<String, StarterSums>,
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT starter, kind, bucket, sum(n) FROM starter_spread WHERE {IN_RANGE}
+         GROUP BY starter, kind, bucket ORDER BY starter, kind, bucket"
+    ))?;
+    let mut found: BTreeMap<(String, String), Vec<(i64, u64)>> = BTreeMap::new();
+    let mut rows = statement.query(params![today, back])?;
+    while let Some(row) = rows.next()? {
+        found
+            .entry((row.get(0)?, row.get(1)?))
+            .or_default()
+            .push((row.get(2)?, unsigned(row.get(3)?)));
+    }
+    for ((starter, kind), buckets) in found {
+        let Some(sums) = by.get_mut(&starter) else {
+            continue;
         };
-        let counted = &mut self.session.counted;
-        for ((acc, days), counted) in accs.iter_mut().zip(RANGES).zip(counted) {
-            if run.age < days {
-                acc.add(&run, days, &after, counted);
+        match kind.as_str() {
+            "gap" => {
+                sums.gap =
+                    median(&buckets, middle_of).map(|ms| Duration::from_secs_f64(ms / 1000.0));
             }
+            _ => sums.to_green = median(&buckets, |runs| runs as f64),
         }
-        Ok(())
     }
-
-    fn sums(self) -> Vec<StarterSums> {
-        let mut out = Vec::new();
-        for (n, days) in RANGES.into_iter().enumerate() {
-            for (starter, accs) in &self.by {
-                let acc = &accs[n];
-                if acc.runs > 0 {
-                    out.push(starter_sums(days, starter, acc));
-                }
-            }
-        }
-        out
-    }
-}
-
-fn starter_sums(days: u32, starter: &str, acc: &Acc) -> StarterSums {
-    StarterSums {
-        days,
-        starter: starter.to_owned(),
-        runs: acc.runs,
-        failed: acc.failed,
-        sessions: (acc.runs_in_sessions > 0).then_some(acc.sessions),
-        runs_in_sessions: acc.runs_in_sessions,
-        gap: median(acc.gaps_ms.clone()).map(|ms| Duration::from_millis(ms.round() as u64)),
-        to_green: median(acc.greens.iter().map(|&n| u64::from(n)).collect()),
-        everything: acc.everything,
-        no_cache: acc.no_cache,
-        args_unknown: acc.args_unknown,
-        same_again: acc.same_again,
-    }
-}
-
-/// The middle value, or the mean of the two middle ones.
-#[allow(clippy::cast_precision_loss)]
-fn median(mut values: Vec<u64>) -> Option<f64> {
-    values.sort_unstable();
-    let n = values.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(values[n / 2] as f64),
-        _ => Some((values[n / 2 - 1] as f64 + values[n / 2] as f64) / 2.0),
-    }
+    Ok(())
 }

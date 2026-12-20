@@ -364,7 +364,7 @@
  │ ·     │ ╭ Claude Code ─────────────────────────────────────── last 7 days ─╮
  │       │ │ Runs          ━━━━━━━━━━━━━━━━━━━━━━━━  1,013                    │
  │       │ │ A session     ━━━━━━━━━━━━━━━━━━━━━━━━  8.9 runs                 │
- │       │ │ Between runs  ━━━━━━──────────────────  4m 00s                   │
+ │       │ │ Between runs  ━━━━━━──────────────────  about 4m 00s             │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy  t range  Tab tab  m count         ? explain  q quit
@@ -392,7 +392,7 @@
  │                    │ ╭ Each one ────────────────────────────────────────╮ ╭ Claude Code ───────────── last 7 days ─╮
  │ Help             ? │ │ WHO              RUNS   RED  TO GREEN            │ │ Runs          ━━━━━━  1,013            │
  │ Integrations     · │ │▌● Claude Code   1,013    4%       1.4            │ │ A session     ━━━━━━  8.9 runs         │
- │                    │ │ ● Codex           591   15%       2.6            │ │ Between runs  ━━────  4m 00s           │
+ │                    │ │ ● Codex           591   15%       2.6            │ │ Between runs  ━━────  about 4m 00s     │
  │ Machine            │ │ ● Antigravity     251    0%         —            │ │ Red           ━─────  50 of 1,013      │
  │ Processor      72% │ │ ● you             122    0%         —            │ │ Red to green  ━━━───  1.4 runs         │
  │ ━━━━━━━━━━╸━━╸──── │ │ ● CI               86    0%         —            │ │                                        │
@@ -433,7 +433,7 @@
  │                    │ ╭ Each one ──────────────────────────────────────────────────────────────╮ ╭ Claude Code ─────────────────────────────── last 7 days ─╮
  │ Help             ? │ │ WHO               RUNS    RED   TO GREEN                               │ │ Runs          ━━━━━━━━━━━━━━━━━━━━━━━━  1,013            │
  │ Integrations     · │ │▌● Claude Code    1,013     4%        1.4                               │ │ A session     ━━━━━━━━━━━━━━━━━━━━━━━━  8.9 runs         │
- │                    │ │ ● Codex            591    15%        2.6                               │ │ Between runs  ━━━━━━──────────────────  4m 00s           │
+ │                    │ │ ● Codex            591    15%        2.6                               │ │ Between runs  ━━━━━━──────────────────  about 4m 00s     │
  │                    │ │ ● Antigravity      251     0%          —                               │ │ Red           ━───────────────────────  50 of 1,013      │
  │                    │ │ ● you              122     0%          —                               │ │ Red to green  ━━━━━━━━━━━━━───────────  1.4 runs         │
  │                    │ │ ● CI                86     0%          —                               │ │                                                          │

@@ -4,6 +4,7 @@
 use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk};
 use crate::Store;
+use crate::store::SUMMARIES_SCHEMA;
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -30,12 +31,13 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             return Err(crate::timings::no_start_time(id));
         }
     }
+    let sums = store.knows(SUMMARIES_SCHEMA);
     store.batch(|tx| {
         for (run, targets, cases) in ended.runs {
             insert_rows(tx, run, targets, cases, KEEP_RUNS)?;
         }
         if let Some(command) = ended.command {
-            insert_command(tx, command)?;
+            insert_command(tx, command, sums)?;
         }
         for reading in ended.disks {
             disk::add(tx, reading)?;
@@ -62,7 +64,8 @@ pub fn project_of(store: &mut Store, worktree: &str) -> fastgate_diag::Result<Op
     })
 }
 
-fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
+/// Keeps `c`, and adds it with every other queued command to the summaries when `sums`.
+fn insert_command(tx: &Transaction<'_>, c: &Command, sums: bool) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
     let (starter, agent, session) = c.started_by.parts();
@@ -117,6 +120,9 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     }
     insert_reused(tx, &day, c)?;
     insert_failures(tx, c, ended_ms)?;
+    if sums {
+        super::sums::add_queued(tx)?;
+    }
     prune(tx, &day)
 }
 

@@ -447,7 +447,10 @@ fn the_build_before_the_means_still_opens_and_writes_a_store_that_has_them() {
         .expect("the older build writes it");
     let reader = Reader::open(&path, older).expect("the older build reads it");
     let schema = reader.schema();
-    assert_eq!((schema.written, schema.oldest), (15, 4));
+    assert_eq!(
+        (schema.written, schema.oldest),
+        (MIGRATIONS.len() as u32, 4)
+    );
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
     let read = read(&reader, NOW, (Listing::all(5), 5))
         .expect("read")

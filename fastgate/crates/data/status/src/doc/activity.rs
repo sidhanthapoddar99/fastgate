@@ -78,7 +78,8 @@ pub struct StarterSums {
     /// Distinct agent sessions, and the runs that have one. `None` when no run recorded one.
     pub sessions: Option<u64>,
     pub runs_in_sessions: u64,
-    /// The median time between two runs of one session that follow each other.
+    /// About the median time between two runs of one session that follow each other: the middle
+    /// of the bucket it falls in, within a tenth of the true median.
     pub gap_ms: Option<u64>,
     /// The median number of runs from a failed run to the next passed one, the pass included, in
     /// the same session and project. `None` when no failed run was followed by a pass.

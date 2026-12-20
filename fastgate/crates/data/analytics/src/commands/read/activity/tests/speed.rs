@@ -1,4 +1,5 @@
-//! How long the read takes on a store as full as a busy machine keeps it. Run it on purpose, in a
+//! How long the summaries take to fill from a store as full as a busy machine keeps it, and how
+//! long a read of them takes. Run it on purpose, in a
 //! release build: `cargo test --release -p fastgate-analytics activity_speed -- --ignored
 //! --nocapture`.
 
@@ -86,6 +87,11 @@ fn fill(dir: &std::path::Path) {
 fn activity_speed() {
     let dir = tempfile::tempdir().expect("temp");
     fill(dir.path());
+    let began = Instant::now();
+    store(dir.path())
+        .batch(crate::commands::sums::add_queued)
+        .expect("summed");
+    let summed = began.elapsed();
     let reader = reader(dir.path());
     let mut times = Vec::new();
     let mut read = None;
@@ -98,7 +104,8 @@ fn activity_speed() {
     let read = read.expect("a store with commands");
     let runs: u64 = read.days.iter().map(|b| b.sums.runs).sum();
     eprintln!(
-        "{COMMANDS} commands: fastest {:?}, median {:?}, slowest {:?}; {} hour and {} day buckets, {} starter rows",
+        "{COMMANDS} commands summed in {summed:?}; read: fastest {:?}, median {:?}, slowest {:?}; \
+         {} hour and {} day buckets, {} starter rows",
         times[0],
         times[times.len() / 2],
         times[times.len() - 1],
@@ -107,23 +114,4 @@ fn activity_speed() {
         read.starters.len()
     );
     assert_eq!(runs, u64::try_from(COMMANDS).expect("small"));
-    parts(&reader);
-}
-
-/// The time of each part of one read.
-fn parts(reader: &crate::Reader) {
-    use crate::commands::read::activity::{Columns, buckets, clock::Clock, starters};
-    let conn = reader.connection();
-    let began = Instant::now();
-    let clock = Clock::read(conn, NOW).expect("clock");
-    let at_clock = began.elapsed();
-    let columns = Columns::of(reader.schema().written);
-    buckets::read(conn, &clock, &columns, 2_000).expect("buckets");
-    let at_buckets = began.elapsed();
-    starters::read(conn, &clock, &columns).expect("starters");
-    eprintln!(
-        "clock {at_clock:?}, buckets {:?}, starters {:?}",
-        at_buckets - at_clock,
-        began.elapsed() - at_buckets
-    );
 }

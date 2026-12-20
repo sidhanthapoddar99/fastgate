@@ -62,6 +62,34 @@ fn unknown_why<T>(part: &Part<T>) -> Option<&str> {
     }
 }
 
+/// A command of 4 seconds that passed, as fastgate keeps it.
+fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
+    fastgate_analytics::commands::Command {
+        id: "a".into(),
+        project: "p".into(),
+        started_ms,
+        saved_ms: None,
+        command: "run".into(),
+        args: None,
+        started_by: fastgate_base::starter::Starter::Person,
+        worktree: "/w".into(),
+        commit: None,
+        filter: None,
+        fastgate: "0".into(),
+        exit: 0,
+        whole: std::time::Duration::from_secs(4),
+        parts: Err("not split".into()),
+        wait_reason: None,
+        wait_kind: None,
+        edited: None,
+        grant_bytes: None,
+        grant_threads: None,
+        targets: Vec::new(),
+        reused: Vec::new(),
+        failures: Vec::new(),
+    }
+}
+
 #[test]
 fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
     let home = tempfile::tempdir().expect("temp");
@@ -71,16 +99,12 @@ fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
         fastgate_analytics::Store::open_at(&path, fastgate_analytics::store::MIGRATIONS)
             .expect("a store");
     let started = i64::try_from(now_ms()).expect("now") - 60_000;
-    store
-        .batch(|tx| {
-            tx.execute(
-                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
-                   exit, whole_ns)
-                 VALUES ('a', 'p', ?1, 'run', '/w', '0', 0, 4000000000)",
-                [started],
-            )
-        })
-        .expect("a command");
+    let command = kept_command(started);
+    let ended = fastgate_analytics::commands::Ended {
+        command: Some(&command),
+        ..Default::default()
+    };
+    fastgate_analytics::commands::record_ended(&mut store, ended).expect("a command");
     drop(store);
     let mut g = Gatherer::new(Setup {
         home: Ok(home.path().to_owned()),

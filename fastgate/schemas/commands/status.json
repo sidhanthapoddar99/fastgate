@@ -527,7 +527,7 @@
         "args_unknown": {"type": "integer", "minimum": 0},
         "same_again": {"type": "integer", "minimum": 0}
       },
-      "description": "One starter over the last days, today included. sessions, gap_ms and to_green are null when no run gave them."
+      "description": "One starter over the last days, today included. gap_ms is about the median, within a tenth of it, read from buckets. sessions, gap_ms and to_green are null when no run gave them."
     },
     "part_activity": {
       "oneOf": [
