@@ -25,6 +25,20 @@ fn check_edit(project: &Project, path: &str, other: &str, computed: bool) {
 }
 
 #[test]
+fn creating_an_unrelated_output_root_does_not_move_a_nested_read() {
+    let p = Project::command(&format!("{COMMAND}reads=['data/**']\n"));
+    p.write(".gitignore", "/output/\n");
+    p.write(".fastignore", "/output/\n");
+    p.write("data/input", "ok");
+    p.write(
+        "note",
+        "echo run >> 'GIT/ran'\nmkdir -p output && grep -q ok data/input\n",
+    );
+    commit(p.root(), "a nested read beside a new build root");
+    p.fresh_once("the build left the declared read unchanged");
+}
+
+#[test]
 fn a_missing_plain_read_can_reuse_only_until_it_appears() {
     let p = Project::command(&format!("{COMMAND}reads=['out/sub/optional.in']\n"));
     p.write(".gitignore", "/out/\n");

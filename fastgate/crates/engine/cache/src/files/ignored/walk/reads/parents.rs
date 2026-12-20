@@ -15,6 +15,12 @@ impl Walk<'_> {
         // Swapping a subtree and restoring it can leave the immediate
         // parent untouched. Each previously seen route is complete.
         for dir in Path::new(name).ancestors() {
+            // The checkout itself is the fixed anchor. A new top-level
+            // output only matters here if this read can match at the root.
+            // Shared preparation separately observes the checkout root.
+            if dir.as_os_str().is_empty() && !name.is_empty() {
+                break;
+            }
             let name = dir
                 .to_str()
                 .ok_or_else(|| refused(name, "has an invalid read folder"))?;
