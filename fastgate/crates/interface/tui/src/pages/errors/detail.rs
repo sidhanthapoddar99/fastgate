@@ -10,7 +10,7 @@ use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::{cut, label, told_in};
+use crate::widgets::{cut, label, told_in, under};
 use fastgate_diag::cause::Read;
 use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
@@ -49,10 +49,10 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
 /// is what the row is about.
 fn head(cx: &Cx<'_>, row: &Row, room: Room, foot: usize) -> Vec<Line<'static>> {
     let (newest, rows) = (row.cause.newest(), usize::from(room.rows));
-    let mut lines = now(cx, row);
+    let mut lines = now(cx, row, room);
     let test = newest.cases.first();
     let mut test = test.map_or_else(Vec::new, |test| said(cx, ("Test", test), room, 2));
-    let mut at = said(cx, ("Where", &place(row)), room, 2);
+    let mut at = place(cx, row, room);
     let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
     let needs = |extra: usize| lines.len() + stands.len() + foot + extra;
     if needs(test.len() + at.len()) > rows {
@@ -105,9 +105,11 @@ fn said(cx: &Cx<'_>, (name, text): (&str, &str), room: Room, most: usize) -> Vec
     }
 }
 
-/// How it stands now in words, which a list beside the detail shows only as a sign.
-fn now(cx: &Cx<'_>, row: &Row) -> Vec<Line<'static>> {
-    if !cx.narrow() {
+/// How it stands now in words, where the list shows it only as a sign and the detail has rows to
+/// spare, or stands beside the list.
+fn now(cx: &Cx<'_>, row: &Row, room: Room) -> Vec<Line<'static>> {
+    let spare = cx.narrow() || usize::from(room.rows) >= ROOMY;
+    if !super::table::signs(cx) || !spare {
         return Vec::new();
     }
     let (sign, word, role) = state(row.cause.now());
@@ -194,13 +196,36 @@ fn met(cx: &Cx<'_>, row: &Row, room: usize) -> String {
     say::fitting(&texts, room.max(least))
 }
 
-/// The file and line, and the targets that met it there.
-fn place(row: &Row) -> String {
-    let targets = say::list(&row.cause.targets());
-    match &row.cause.newest().location {
-        Some(place) => format!("{place} · {targets}"),
-        None => targets,
+/// The file and line, and the targets that met it there. Where they do not fit on one line, the
+/// file's leading folders give way first, then the other targets, so the file, its line and the
+/// target's name stay: on two lines where there is room for them, else on one.
+fn place(cx: &Cx<'_>, row: &Row, room: Room) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let width = usize::from(room.width.saturating_sub(NAME));
+    let targets: Vec<String> = std::iter::once(say::list(&row.cause.targets()))
+        .chain(row.targets())
+        .collect();
+    let Some(at) = row.cause.newest().location.as_deref() else {
+        return vec![label(
+            t,
+            "Where",
+            NAME,
+            vec![Span::raw(say::fitting(&targets, width))],
+        )];
+    };
+    let whole = format!("{at} · {}", targets[0]);
+    if fmt::cells(&whole) <= width {
+        return vec![label(t, "Where", NAME, vec![Span::raw(whole)])];
     }
+    let target = say::fitting(&targets, width);
+    if cx.narrow() || usize::from(room.rows) >= ROOMY {
+        let lines = [say::tail(at, width), target].map(Line::raw);
+        return under(t, ("Where", NAME), lines.into());
+    }
+    let target = say::fitting(&targets, width / 2);
+    let room = width.saturating_sub(fmt::cells(&target) + 3);
+    let line = format!("{} · {target}", say::tail(at, room));
+    vec![label(t, "Where", NAME, vec![Span::raw(line)])]
 }
 
 /// How it stands in each worktree, and how many more there are.

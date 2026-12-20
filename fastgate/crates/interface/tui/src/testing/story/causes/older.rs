@@ -82,7 +82,7 @@ pub(super) fn older() -> Vec<Met> {
     let output = Met {
         location: Some("crates/interface/cli/tests/verdict_cache/interrupted.rs:28:5"),
         tests: &["verdict_cache::interrupted::an_interrupted_audit_leaves_no_result"],
-        ..passed(FASTGATE, "fastgate", OUTPUT, [9, 9], "10:30", 1)
+        ..passed(FASTGATE, "cli-tests", OUTPUT, [9, 9], "10:30", 1)
     };
     let contract = Met {
         location: Some("crates/vector/tests/contract.rs:99:9"),

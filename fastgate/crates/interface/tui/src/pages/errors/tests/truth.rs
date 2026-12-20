@@ -41,7 +41,11 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
 fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
     for size in [SMALL, FULL, WIDE] {
         let screen = page(run_again(|_| ()), size, "down");
-        selected(&screen, "✗", "failing");
+        // Under a short list the sign alone says how it stands, so the detail keeps its rows.
+        match size == SMALL {
+            true => drop(line(&screen, "▌✗")),
+            false => selected(&screen, "✗", "failing"),
+        }
         let note = "Some tests passed since (14:07), but no full run has.";
         assert!(said(&screen).contains(note), "{screen}");
     }
@@ -69,9 +73,18 @@ fn the_row_names_the_file_with_as_many_folders_as_fit() {
     // Its line gives way before its name.
     let row = line(&full, "● harbor · web");
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
-    assert!(line(&full, "! not run").contains("lumen · gate         —"));
+    let row = line(&full, "! not run");
+    assert!(
+        row.contains("lumen · gate") && row.contains("  —  "),
+        "{row}"
+    );
     // A crate's root file says nothing without its folder.
-    assert!(line(&page(broken(), ROOMY, ""), "harbor · api +3").contains("  core/src/lib.rs "));
+    let broken = page(broken(), ROOMY, "");
+    let row = line(&broken, "▌✗");
+    assert!(
+        row.contains("api") && row.contains("  core/src/lib.rs "),
+        "{row}"
+    );
 }
 
 #[test]

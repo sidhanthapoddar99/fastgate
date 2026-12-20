@@ -4,7 +4,7 @@ use super::row::Row;
 use crate::cx::{Cx, Width};
 use crate::fmt;
 use crate::model::causes::{file, state};
-use crate::pages::{Column, Section};
+use crate::pages::{Column, Section, Size};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::{dash, dotted};
@@ -26,41 +26,63 @@ fn widest(cx: &Cx<'_>, texts: impl Iterator<Item = String>) -> u16 {
     widest.clamp(9, (cx.list / 3).max(9))
 }
 
+/// What the cause keeps at least, before the place takes cells from it, because the cause is
+/// what a person reads the list for: `assertion: Output {…}` and a little more.
+const GIST: u16 = 24;
+/// The place keeps at least this, a short target's name and its project's dot.
+const LEAST: u16 = 11;
+
+/// The place as wide as its longest needs, less what the cause lacks of its `GIST`, down to
+/// `LEAST`.
 fn columns(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Column> {
-    if cx.narrow() {
-        // Beside the detail, which says the state in words, where it lies and how often.
-        return vec![
-            Column::left("", 1),
-            Column::left("Since", 9),
-            Column::rest("Cause"),
-            Column::left("Project", widest(cx, rows.iter().map(|r| r.project(cx)))),
-            Column::right("Last", 6),
-        ];
-    }
-    let mut columns = vec![
-        Column::left("Now", 12),
+    let places = rows.iter().map(|row| named(cx, row, several, row.target()));
+    let wanted = widest(cx, places);
+    let signs = signs(cx);
+    let cause = rest(&laid(cx, wanted, signs), cx.list);
+    let short = GIST.saturating_sub(cause);
+    laid(
+        cx,
+        wanted.saturating_sub(short).max(LEAST.min(wanted)),
+        signs,
+    )
+}
+
+/// Whether the list says how a cause stands by its sign alone, which the detail then says in
+/// words: beside the detail, or where the word would leave the cause less than its `GIST` with
+/// the place at its `LEAST`. When the cause was first met stays, because only the list says a
+/// cause is new.
+pub(super) fn signs(cx: &Cx<'_>) -> bool {
+    cx.narrow() || rest(&laid(cx, LEAST, false), cx.list) < GIST
+}
+
+/// The columns with the place in `place` cells. Beside the detail, which says how often, the
+/// list keeps only the time.
+fn laid(cx: &Cx<'_>, place: u16, signs: bool) -> Vec<Column> {
+    let mut columns = match signs {
+        true => vec![Column::left("", 1)],
+        false => vec![Column::left("Now", 12)],
+    };
+    columns.extend([
         Column::left("Since", 9),
         Column::rest("Cause"),
-    ];
-    let (place, file) = match cx.width {
-        Width::Wide => (26, 20),
-        _ => (21, 16),
-    };
-    match cx.width {
-        // The place alone, as wide as the longest needs, because the target says more than
-        // the project where the list shows one project.
-        Width::Compact => {
-            let places = rows.iter().map(|row| named(cx, row, several, row.target()));
-            columns.push(Column::left("Where", widest(cx, places)));
-        }
-        _ => columns.extend([
-            Column::left("Where", place),
-            Column::left("File", file),
-            Column::right(RUNS, 9),
-        ]),
+        Column::left("Where", place),
+    ]);
+    if !cx.narrow() && cx.width != Width::Compact {
+        let file = if cx.width == Width::Wide { 20 } else { 16 };
+        columns.extend([Column::left("File", file), Column::right(RUNS, 9)]);
     }
     columns.push(Column::right("Last", 6));
     columns
+}
+
+/// The cells the column that takes the rest has.
+fn rest(columns: &[Column], whole: u16) -> u16 {
+    let widths = crate::shell::layout::widths(columns, whole);
+    let rest = columns
+        .iter()
+        .zip(widths)
+        .find(|(c, _)| c.size == Size::Rest);
+    rest.map_or(0, |(_, cells)| cells)
 }
 
 pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Vec<Line<'static>> {
@@ -69,24 +91,15 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Ve
     let (sign, word, role) = state(row.cause.now());
     let cause = cause(cx, newest);
     let last = Line::raw(cx.facts.time.short(newest.last_ms));
-    if cx.narrow() {
-        return vec![
-            Line::from(t.span(role, sign)),
-            since(cx, row),
-            cause,
-            dotted(Some(t.project(&newest.project)), row.project(cx)),
-            last,
-        ];
-    }
-    let mut cells = vec![
-        Line::from(t.span(role, format!("{sign} {word}"))),
-        since(cx, row),
-        cause,
-    ];
+    let now = match signs(cx) {
+        true => t.span(role, sign),
+        false => t.span(role, format!("{sign} {word}")),
+    };
+    let mut cells = vec![Line::from(now), since(cx, row), cause];
     let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
-    cells.push(place(cx, row, several, room(3)));
-    if cx.width != Width::Compact {
-        cells.extend(placed(row, (room(4), dash(t))));
+    cells.push(place(cx, row, several, room(cells.len())));
+    if !cx.narrow() && cx.width != Width::Compact {
+        cells.extend(placed(row, (room(cells.len()), dash(t))));
     }
     cells.push(last);
     cells
