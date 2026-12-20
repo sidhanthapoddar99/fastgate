@@ -19,6 +19,18 @@ impl Updates {
     }
 }
 
+/// A newer fastgate in this program's place, which the view does not run yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InPlace {
+    /// The version the view runs.
+    pub have: String,
+    /// The version in its place.
+    pub version: String,
+}
+
+/// Whether the view starts the program in its place in its own stead, in the same terminal.
+const RESTARTS: bool = fastgate_base::own_program::RESTARTS;
+
 /// What the program is asked to do. Each may go over the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Errand {
@@ -60,6 +72,8 @@ pub(crate) enum UpgradeMove {
     Looked(Result<Updates, String>),
     Install,
     Installed(Result<String, String>),
+    /// The program's file was replaced since the view started, by a newer fastgate.
+    Replaced(InPlace),
 }
 
 impl Upgrade {
@@ -84,6 +98,16 @@ impl Upgrade {
             }
             (Self::Installing { known, .. }, UpgradeMove::Installed(Ok(version))) => {
                 let have = known.have.clone();
+                Self::Installed { have, version }
+            }
+            // The install's own answer comes, and says what is in place then.
+            (Self::Installing { .. }, UpgradeMove::Replaced(_)) => return false,
+            (Self::Installed { version, .. }, UpgradeMove::Replaced(found))
+                if *version == found.version =>
+            {
+                return false;
+            }
+            (_, UpgradeMove::Replaced(InPlace { have, version })) => {
                 Self::Installed { have, version }
             }
             _ => return false,
@@ -111,6 +135,26 @@ impl Upgrade {
     pub(crate) fn offer(&self) -> Option<&str> {
         match self {
             Self::Known(known) => known.offer(),
+            _ => None,
+        }
+    }
+
+    /// Whether the person may restart the view into the version in its place now, or why not.
+    pub(crate) fn restart(&self) -> Result<(), String> {
+        match self {
+            Self::Installed { .. } if RESTARTS => Ok(()),
+            Self::Installed { version, .. } => Err(in_place(version)),
+            _ => Err(
+                "No newer fastgate is in this one's place, so the view does not restart."
+                    .to_owned(),
+            ),
+        }
+    }
+
+    /// What the view says while it runs an older version than the one in its place.
+    pub(crate) fn waiting(&self) -> Option<String> {
+        match self {
+            Self::Installed { version, .. } => Some(in_place(version)),
             _ => None,
         }
     }
@@ -152,7 +196,10 @@ pub(crate) fn found(updates: &Updates) -> String {
 
 /// What to do once a version is in place.
 pub(crate) fn in_place(version: &str) -> String {
-    format!("fastgate {version} is installed. Quit and open the view again to use it.")
+    match RESTARTS {
+        true => format!("fastgate {version} is installed; press R to restart."),
+        false => format!("fastgate {version} is installed; quit and open the view again."),
+    }
 }
 
 fn cannot(why: &str) -> String {

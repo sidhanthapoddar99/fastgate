@@ -24,6 +24,7 @@ pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
 pub mod os_str;
+pub mod own_program;
 pub mod path;
 pub mod pipe;
 pub mod plain;

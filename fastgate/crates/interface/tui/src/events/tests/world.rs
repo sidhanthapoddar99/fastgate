@@ -40,6 +40,9 @@ pub(super) struct Does {
     pub(super) stop: AtomicBool,
     pub(super) saved: AtomicU32,
     pub(super) installed: AtomicU32,
+    /// The newer version a test put in the program's place.
+    pub(super) in_place: std::sync::Mutex<Option<String>>,
+    pub(super) restarts: AtomicU32,
 }
 
 impl Actions for Does {
@@ -100,12 +103,25 @@ impl Actions for Does {
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
+    fn replaced(&self) -> Option<crate::updates::InPlace> {
+        let version = fastgate_base::sync::lock(&self.in_place).clone()?;
+        Some(crate::updates::InPlace {
+            have: "0.1.230".into(),
+            version,
+        })
+    }
+    fn restart(&self) -> String {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+        "the new program could not start".into()
+    }
 }
 
 /// Keeps each frame as text, and does what the test says after each.
 pub(super) struct Frames<F: FnMut(&str)> {
     pub(super) frames: Vec<String>,
     pub(super) sent: Vec<String>,
+    /// How often the terminal was given to another program.
+    pub(super) handed: u32,
     after: F,
 }
 
@@ -131,6 +147,10 @@ impl<F: FnMut(&str)> Screen for Frames<F> {
     fn send(&mut self, codes: &str) -> std::io::Result<()> {
         self.sent.push(codes.to_owned());
         Ok(())
+    }
+    fn hand_over(&mut self, restart: &dyn Fn() -> String) -> std::io::Result<String> {
+        self.handed += 1;
+        Ok(restart())
     }
 }
 
@@ -169,6 +189,7 @@ pub(super) struct Played {
     pub(super) ended: std::io::Result<()>,
     pub(super) frames: Vec<String>,
     pub(super) sent: Vec<String>,
+    pub(super) handed: u32,
     pub(super) read: u32,
     pub(super) actions: Arc<Does>,
 }
@@ -195,6 +216,7 @@ pub(super) fn play(
     let mut screen = Frames {
         frames: Vec::new(),
         sent: Vec::new(),
+        handed: 0,
         after: after(hands),
     };
     let start = Instant::now();
@@ -205,6 +227,7 @@ pub(super) fn play(
         ended,
         frames: screen.frames,
         sent: screen.sent,
+        handed: screen.handed,
         read: read.load(Ordering::Relaxed),
         actions,
     }
