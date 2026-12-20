@@ -239,11 +239,14 @@ mod tests {
     fn a_disk_fallback_probes_the_cargo_configured_output_filesystems() {
         let input = tempfile::tempdir().expect("checkout");
         let external = other_filesystem().expect("another output mount");
-        let root = input.path();
+        // Resolved, as fastgate resolves a project's root: on macOS the temp folder lies behind
+        // the link `/var`, and Cargo reports its configured paths where they really are.
+        let root = &fs::canonicalize(input.path()).expect("resolved checkout");
+        let outside = fs::canonicalize(external.path()).expect("resolved mount");
         fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
         fs::create_dir(root.join(".cargo")).expect("Cargo config");
-        let target = external.path().join("final");
-        let cargo_home = external.path().join("cargo-home");
+        let target = outside.join("final");
+        let cargo_home = outside.join("cargo-home");
         fs::write(
             root.join(".cargo/external.toml"),
             format!("[build]\ntarget-dir = {:?}\n", target),
@@ -340,7 +343,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
     #[test]
     fn cargo_output_admission_uses_its_configured_working_directory() {
         let tree = tempfile::tempdir().expect("checkout");
-        let root = tree.path();
+        let root = &fs::canonicalize(tree.path()).expect("resolved checkout");
         let cwd = root.join("runner");
         let config = cwd.join(".cargo");
         fs::create_dir_all(&config).expect("runner Cargo config");
@@ -368,7 +371,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
     #[test]
     fn the_native_settings_are_applied_only_after_a_cache_is_admitted() {
         let tree = tempfile::tempdir().expect("tree");
-        let root = tree.path();
+        let root = &fs::canonicalize(tree.path()).expect("resolved tree");
         fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
         let cache = root.join("tmpfs-fixture");
         fs::create_dir(&cache).expect("cache");
