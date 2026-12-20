@@ -16,6 +16,7 @@ Which tests run and when a pass holds
 - The 50,000-entry budget for ignored inputs counts retained entries once, including loose files beside tracked source. Discarded logs and repeated listings of the same Cargo output no longer spend that budget. The run report and `fastgate why` name the folder where the limit was reached. Windows keeps the previous listing limit when the walk retains programs or file links.
 - A temporary input can appear, be read and disappear before a test ends. Fastgate checks folder revisions during the run for declared files, missing paths, directories, globs and links. It stores no pass if a relevant folder changes. A missing file whose parent stays unchanged can still earn a reusable pass.
 - A folder or glob in a step’s `inputs` selects its consumers when a matching file changes, appears or disappears. An unrelated edit no longer selects them all just because the input names a folder or a pattern. When Git cannot verify the inputs, fastgate still selects the consumers.
+- A run where many targets reuse their passes now checks them in one final decision, not once per worker, and shares each look at the files between targets with the same inputs. Each target still gets a fresh confirmation after any fresh work. The run report times Git, the ignored-folder walk and file stamps separately.
 
 Shared preparation
 
