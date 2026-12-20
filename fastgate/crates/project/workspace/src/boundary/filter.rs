@@ -6,9 +6,11 @@ use super::{Tracking, dependencies};
 use crate::config::de::Sourced;
 use crate::config::keys::boundaries::Docs;
 use crate::config::project::{BoundaryDef, ProjectFile};
-use crate::select::matcher::WILD;
 use crate::select::matcher::project_glob;
 use globset::{GlobSet, GlobSetBuilder};
+
+/// The characters that make a glob's name match more than itself.
+const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
 
 /// A list of globs. An entry that starts with `!` takes back what the entries before it matched,
 /// and a later plain entry may match it again: the last entry that matches a path decides.

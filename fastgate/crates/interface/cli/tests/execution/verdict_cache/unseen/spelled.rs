@@ -126,3 +126,22 @@ fn a_read_that_names_a_folder_selects_its_reader_for_an_edit_below_it() {
     std::fs::remove_file(project.root().join("shared/schema.json")).unwrap();
     assert_eq!(planned(&project), ["s", "t"], "a deletion below the folder");
 }
+
+/// A read whose wildcard matches a folder covers every path below that folder too: `shared/*`
+/// matches `shared/api`, so an edit or a deletion in it selects the reader.
+#[test]
+fn a_read_that_matches_a_folder_selects_its_reader_for_an_edit_below_it() {
+    let web = Web {
+        boundary: "paths = ['note', 'web/src/**']\n\
+                   [boundary.lib]\npaths = ['shared/**']\n\
+                   [target.s]\nboundary = 'lib'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
+        reads: "['shared/*']",
+    };
+    let project = lanes(web, &[("shared/node_modules", &["pkg/package.json"])]);
+    project.write("shared/api/schema.json", "{}\n");
+    commit(project.root(), "a schema the reader's tests read");
+    project.write("shared/api/schema.json", "{\"changed\": true}\n");
+    assert_eq!(planned(&project), ["s", "t"]);
+    std::fs::remove_file(project.root().join("shared/api/schema.json")).unwrap();
+    assert_eq!(planned(&project), ["s", "t"], "a deletion below the folder");
+}
