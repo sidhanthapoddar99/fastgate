@@ -193,3 +193,29 @@ fn a_protected_program_cannot_supply_a_declaration_or_hint() {
         }
     }
 }
+
+#[test]
+fn an_unselected_native_check_resolves_its_tool_from_the_unit_root() {
+    for (root, tool, offer) in [
+        (".", "scratch/rust/debug/oxlint", false),
+        ("scratch", "rust/debug/oxlint", false),
+        ("tools", "rust/debug/oxlint", true),
+    ] {
+        let s = fixture(
+            true,
+            &format!(
+                "[target.javascript]\nboundary='fixture'\nrunner='oxlint'\nrung='lint'\nversion='1.95.0'\nroot='{root}'\npaths=['src']\nexecutable='{tool}'\n"
+            ),
+        );
+        s.write(&format!("{root}/{tool}"), "tool");
+        s.write(&format!("{root}/src/main.ts"), "export {{}};");
+        common::commit(s.dir.path(), "a check uses a program relative to its root");
+        let remedy = blocked(&s, PROGRAM);
+        assert!(remedy.contains(OWNER), "{remedy}");
+        assert_eq!(
+            remedy.contains("scratch/.fastignore"),
+            offer,
+            "{root}: {remedy}"
+        );
+    }
+}
