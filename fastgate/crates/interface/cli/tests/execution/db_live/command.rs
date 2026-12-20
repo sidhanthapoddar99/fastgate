@@ -378,29 +378,26 @@ fn a_drop_that_fails_once_strands_no_room() {
     );
 }
 
-/// A per-file case that a client reports refused with SQLSTATE 53300, worded in another language,
-/// tested nothing: its target could not run, with FG7022 as the cause.
+/// A case whose output only reads like a refused connection, such as a test named for one or a
+/// line it prints, is a plain failure: only the server's own refusal of the case's copy is one.
 #[test]
-fn a_per_file_case_refused_a_connection_could_not_run() {
+fn a_case_that_only_prints_a_refusal_is_a_plain_failure() {
     let project = Project::new();
-    let refused = "echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n";
-    project.write("refused.sh", refused);
+    let printed = "echo 'test rejects_too_many_connections ... FAILED'\n\
+        echo 'FATAL: zu viele Verbindungen für Rolle (SQLSTATE 53300)' >&2\nexit 1\n";
+    project.write("refused.sh", printed);
     project.write("cases/one.txt", "");
     let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
         per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"refused.sh\", \"{file}\"] }\n\n\
         [cache]";
     project.configure("[cache]", target);
-    commit(dir_of(&project), "a per-file case refused a connection");
+    commit(dir_of(&project), "a per-file case prints a refusal");
     let out = project
         .command(&["run", "files", "--json"])
         .output()
         .unwrap();
-    let report = assert_json_exit(&out, 3);
-    assert!(report.to_string().contains("FG7022"), "{report}");
-    assert!(
-        report.to_string().contains("connections-per-case"),
-        "{report}"
-    );
+    let report = assert_json_exit(&out, 1);
+    assert!(!report.to_string().contains("FG7022"), "{report}");
 }
 
 /// A case whose client retries a refused connection and then fails with a plain timeout of its own

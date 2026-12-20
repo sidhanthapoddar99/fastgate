@@ -91,7 +91,11 @@ fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
             }
             Err(e) => e,
         };
-        if matches!(&e, wire::PgError::Server { code, .. } if code == "53300") {
+        // A wait for the broker's place already ended at the target's deadline: the connections
+        // are held, and another try would only wait past it.
+        let full = matches!(&e, wire::PgError::Busy(_))
+            || matches!(&e, wire::PgError::Server { code, .. } if code == "53300");
+        if full {
             return Err(Diagnostic::error(
                 &code::SERVER_FULL,
                 format!("{} has no free connection: {e}", shard.container),
@@ -112,5 +116,34 @@ fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
             .boxed());
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::admin::{Traffic, take, within};
+
+    /// A probe that finds every broker place taken until the target's deadline fails then, with
+    /// the server named full, not after a wait of its own as a server that does not answer.
+    #[test]
+    fn a_probe_of_a_busy_server_ends_at_the_deadline_as_full() {
+        let socket = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let held = [
+            take(port, Traffic::Management, None).unwrap(),
+            take(port, Traffic::Management, None).unwrap(),
+        ];
+        let shard = Shard {
+            container: "fastgate-pg-probe".into(),
+            container_id: "probe".into(),
+            port,
+        };
+        let started = Instant::now();
+        let soon = Some(started + Duration::from_millis(200));
+        let error = within(soon, || answers(&shard, "p")).unwrap_err();
+        assert_eq!(error.code.id, code::SERVER_FULL.id, "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{error:?}");
+        drop(held);
     }
 }

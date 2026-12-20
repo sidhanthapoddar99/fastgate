@@ -94,6 +94,7 @@ fn lifecycle_live() {
     setup::a_template_build_holds_one_cases_room(root);
     setup::a_target_waiting_for_room_lets_the_build_turn_go(root);
     broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
+    broker::a_close_past_the_deadline_waits_for_a_busy_place(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

@@ -20,6 +20,17 @@ pub fn admission_waiters(dir: &Path) -> usize {
     crate::lock::blocked_waiters(&dir.join("capacity.lock")).expect("the kernel's lock table")
 }
 
+/// How many waiters are blocked on the management places of the server at `port` now.
+pub fn management_waiters(port: u16) -> usize {
+    let directory = crate::lock::admission_dir().expect("the admission folder");
+    (0..2)
+        .map(|index| {
+            let place = directory.join(format!("postgres-{port}-{index}.lock"));
+            crate::lock::blocked_waiters(&place).expect("the kernel's lock table")
+        })
+        .sum()
+}
+
 /// Every management place of the server at `port` that is free now, held as busy cases hold them.
 pub fn free_management_places(port: u16) -> Vec<Held> {
     let directory = crate::lock::admission_dir().expect("the admission folder");

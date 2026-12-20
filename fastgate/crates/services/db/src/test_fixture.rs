@@ -16,7 +16,9 @@ mod starter;
 #[cfg(test)]
 mod tests;
 
-pub use broker::{admission_waiters, free_management_places, hold_admissions, server_of};
+pub use broker::{
+    admission_waiters, free_management_places, hold_admissions, management_waiters, server_of,
+};
 pub use starter::{Starter, WAIT_LIMIT, wait_until};
 
 pub(crate) const LABEL: &str = "fastgate.db.fixture";

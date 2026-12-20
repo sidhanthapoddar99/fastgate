@@ -118,11 +118,6 @@ pub fn drive<R: Runner + ?Sized>(
     let rows = rows.unwrap_or(&sink.results);
     let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows);
     executed.faults.extend(ran);
-    // The streamed rows too: a report's row can keep less of a case's output.
-    let both = rows.iter().chain(&sink.results);
-    executed
-        .faults
-        .extend(crate::judge::connections::fault(ctx.run, both));
     let selection = selected(
         ctx.target,
         caps.grain,

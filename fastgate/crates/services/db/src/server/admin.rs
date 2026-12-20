@@ -26,9 +26,10 @@ thread_local! {
 }
 
 /// Runs `work` with every wait on this thread for a broker place or a template build ending at
-/// `until` at the latest: the deadline of the target the work is for. So a probe of the server,
-/// a room check, a cleanup or a close for that target never waits past it, whichever call opens
-/// the connection.
+/// `until`: the one deadline of the work, such as the target's for its open or a cleanup's own
+/// grace for its close. It outranks the deadline a call names itself, such as the one a run file
+/// keeps, so a probe, a room check or a drop under a cleanup never fails for a deadline that
+/// already passed. A scope inside another sets its own, as a failed open's cleanup does.
 pub(crate) fn within<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
     struct Restore(Option<Instant>);
     impl Drop for Restore {
@@ -36,16 +37,8 @@ pub(crate) fn within<T>(until: Option<Instant>, work: impl FnOnce() -> T) -> T {
             DEADLINE.set(self.0);
         }
     }
-    let _restore = Restore(DEADLINE.replace(earliest(until, DEADLINE.get())));
+    let _restore = Restore(DEADLINE.replace(until));
     work()
-}
-
-/// The earlier of two deadlines, where none is no deadline.
-fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
 }
 
 /// A place for `traffic` on the server at `port`. When every place is taken, waits until one is
@@ -84,7 +77,7 @@ pub(crate) fn build_turn(port: u16, name: &str, until: Option<Instant>) -> io::R
 /// The first of `places` free now or let go before `until`, with the wait counted. A deadline that
 /// comes first is the error `TimedOut`, saying what was `waited` for.
 fn first_of(places: &[PathBuf], until: Option<Instant>, waited: &str) -> io::Result<Held> {
-    let until = earliest(until, DEADLINE.get());
+    let until = DEADLINE.get().or(until);
     for place in places {
         if let Some(held) = lock::try_acquire(place, Mode::Exclusive)? {
             return Ok(held);
@@ -276,5 +269,43 @@ mod tests {
             "a scoped deadline holds"
         );
         drop((first, next));
+    }
+
+    /// A cleanup's own deadline is the one every step under it reads, even a step whose run file
+    /// still names the target's deadline that has passed.
+    #[test]
+    fn a_scoped_deadline_outranks_an_expired_one() {
+        let socket = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let busy = (
+            take(port, Traffic::Management, None).unwrap(),
+            take(port, Traffic::Management, None).unwrap(),
+        );
+        let passed = std::time::Instant::now();
+        let grace = Some(passed + std::time::Duration::from_secs(60));
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let done = &done;
+            let cleanup = scope.spawn(move || {
+                let taken = within(grace, || take(port, Traffic::Management, Some(passed)));
+                done.store(true, std::sync::atomic::Ordering::Release);
+                taken
+            });
+            let directory = lock::admission_dir().unwrap();
+            let waiting = || {
+                (0..2).any(|index| {
+                    let place = directory.join(format!("postgres-{port}-{index}.lock"));
+                    lock::blocked_waiters(&place).unwrap() > 0
+                })
+            };
+            while !waiting() && !done.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            drop(busy);
+            cleanup
+                .join()
+                .unwrap()
+                .expect("the cleanup waited within its own deadline");
+        });
     }
 }

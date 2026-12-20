@@ -200,8 +200,6 @@ impl Batch {
             .rows
             .iter()
             .any(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut));
-        let refused = crate::judge::connections::fault(target.run, &self.rows);
-        self.faults.extend(refused);
         let end = RunEnd {
             exit: Some(i32::from(failed)),
             killed: false,
