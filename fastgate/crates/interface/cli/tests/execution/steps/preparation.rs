@@ -444,3 +444,97 @@ echo edited > "$other"
     assert_eq!(code(&out), 0, "{why}");
     assert_eq!(why["explanation"]["cache"]["preparation"], *note, "{why}");
 }
+
+/// Two consumers of one step, run one after the other because the step leaves a FIFO in the stage.
+/// Each consumer writes a log file into `logs/`, which holds the tracked `logs/.gitignore` and
+/// ignores every other entry. The step waits on `.git/barrier` once, when the test made it.
+fn logging_stage() -> Sample {
+    let s = Sample::new();
+    let mut text = String::from(
+        "[boundary.fixture]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['seed','prepare']\ntimeout='15s'\n",
+    );
+    for name in ["a", "b"] {
+        text.push_str(&format!(
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','check','{name}']\n"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
+    s.write(
+        "prepare",
+        r#"set -e
+echo attempt >> .git/attempts
+cp seed "$FASTGATE_RUN_DIR/copy"
+mkfifo "$FASTGATE_RUN_DIR/pipe"
+echo copied
+if test -p .git/barrier && ! test -e .git/again; then touch .git/again; read token < .git/barrier; fi
+"#,
+    );
+    s.write(
+        "check",
+        r#"date +%s%N > "logs/$1.log"
+touch ".git/ran-$1"
+test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
+"#,
+    );
+    s.write("seed", "good");
+    s.write("logs/.gitignore", "*\n!.gitignore\n");
+    common::commit(s.dir.path(), "a step whose consumers write logs");
+    s
+}
+
+/// Both consumers ran on one preparation, and neither was told its inputs moved.
+fn prepared_once(s: &Sample, doc: &Value) {
+    let root = s.dir.path();
+    let attempts = std::fs::read_to_string(root.join(".git/attempts")).unwrap();
+    assert_eq!(attempts.lines().count(), 1, "{doc}");
+    for name in ["a", "b"] {
+        assert!(root.join(format!(".git/ran-{name}")).exists(), "{doc}");
+        let note = &common::target(doc, name)["cache"]["preparation"];
+        assert!(note.is_null(), "{note}");
+    }
+}
+
+#[test]
+fn a_new_ignored_file_beside_a_tracked_one_lets_the_next_consumer_start() {
+    let s = logging_stage();
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), 0, "{doc}");
+    prepared_once(&s, &doc);
+}
+
+#[test]
+fn a_new_ignored_file_written_while_the_steps_run_does_not_run_them_again() {
+    let s = logging_stage();
+    let root = s.dir.path();
+    let barrier = root.join(".git/barrier");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&barrier)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut release = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&barrier)
+        .unwrap();
+    let mut child = s
+        .command()
+        .env(common::FIXED_QUEUE.0, common::FIXED_QUEUE.1)
+        .args(["run", "--json", "--cache", "--no-fail-fast"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let runs = s.home.path().join("fastgate/logs");
+    super::super::graph_queue::await_prepare_log(&mut child, &runs, "stage", "copied")
+        .expect("the step staged its copy");
+    s.write("logs/meanwhile.log", "another program's log");
+    std::io::Write::write_all(&mut release, b"go\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let doc = common::assert_json_exit(&out, 0);
+    prepared_once(&s, &doc);
+}
