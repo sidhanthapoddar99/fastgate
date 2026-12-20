@@ -56,7 +56,7 @@ impl Kind {
         self.gate_rung().units()
     }
 
-    fn gate_rung(self) -> GateRung {
+    pub(in crate::commands) fn gate_rung(self) -> GateRung {
         match self {
             Self::Lint => GateRung::Lint,
             Self::Typecheck => GateRung::Typecheck,
@@ -237,6 +237,7 @@ fn outcome(
     let coverage::Decision {
         uncovered,
         credited,
+        waived,
     } = coverage::decide(loaded, pick, results, credit);
     let no_work = results.is_empty() && credited.is_empty() && uncovered.is_none();
     let summary = Summary::of(results);
@@ -245,7 +246,7 @@ fn outcome(
         Some(ExitClass::Failed) => Exit::Failed,
         Some(_) => Exit::CouldNotRun,
     };
-    let text = match human_text(json, kind, no_work, results, &credited) {
+    let text = match human_text(json, kind, no_work, results, (&credited, &waived)) {
         Ok(text) => text,
         Err(why) => {
             let outcome = comparison(kind, reference, Some(&pick.base), "").diagnostic(*why);
@@ -283,6 +284,11 @@ fn outcome(
     } else {
         report.field("lint_credit", &credited)
     };
+    let report = if waived.is_empty() {
+        report
+    } else {
+        report.field("waived", &waived)
+    };
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(
             &code::FINDINGS,
@@ -303,7 +309,10 @@ fn human_text(
     kind: Kind,
     no_work: bool,
     results: &[UnitResult],
-    credited: &std::collections::BTreeMap<String, Vec<String>>,
+    (credited, waived): (
+        &std::collections::BTreeMap<String, Vec<String>>,
+        &[coverage::Waived],
+    ),
 ) -> fastgate_diag::Result<String> {
     if json {
         return Ok(String::new());
@@ -316,6 +325,7 @@ fn human_text(
         results_text(kind, results)?
     };
     text.push_str(&coverage::credit_text(kind.name(), credited));
+    text.push_str(&coverage::waived_text(kind.name(), waived));
     Ok(text)
 }
 

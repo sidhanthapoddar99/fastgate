@@ -16,6 +16,7 @@ mod suite_budget;
 mod test_start;
 mod tmpfs_fit;
 mod units;
+mod waivers;
 mod worker;
 
 const CONFIG: &str = r#"

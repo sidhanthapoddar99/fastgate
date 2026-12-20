@@ -2,7 +2,7 @@
 //! because `fastgate gate` then cannot pass after an edit to a file of that language: the rung
 //! without a unit for it covers no such file.
 
-use crate::common::{Sample, code, commit};
+use crate::common::{Sample, code, commit, stderr, stdout};
 use serde_json::Value;
 
 /// Python linted by Ruff and TypeScript checked on both rungs, so only the typecheck rung lacks
@@ -191,4 +191,129 @@ fn a_typecheck_clippy_unit_still_needs_a_lint_unit() {
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }
+}
+
+/// The FG9017 and FG9020 warnings `fastgate check` gives for `CONFIG` with `waivers` added as its
+/// `[gate.without-paths]` table.
+fn waived(waivers: &str) -> (Vec<Value>, Vec<Value>) {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!("[gate.without-paths]\n{waivers}\n{CONFIG}"),
+    );
+    sample.write("api/app.py", "\n");
+    sample.write("web/index.ts", "export {};\n");
+    commit(sample.dir.path(), "a config with waivers");
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(code(&out), 0, "a warning never fails the check: {doc}");
+    let diagnostics = doc["diagnostics"].as_array().expect("diagnostics");
+    let of = |id: &str| (diagnostics.iter().filter(|d| d["code"] == id).cloned()).collect();
+    (of("FG9017"), of("FG9020"))
+}
+
+/// A path the typecheck rung leaves unchecked on purpose needs no typecheck unit, but a file of
+/// the language that no waiver names still does.
+#[test]
+fn a_waiver_answers_only_the_files_it_names() {
+    let (one_rung, stale) = waived("typecheck = [\"api/app.py\"]");
+    assert_eq!(one_rung, Vec::<Value>::new());
+    assert_eq!(stale, Vec::<Value>::new());
+    let (one_rung, _) = waived("typecheck = [\"api/app.py.d/**\", \"web/index.ts\"]");
+    assert_eq!(one_rung.len(), 1, "a path component is whole: {one_rung:?}");
+    // A lint waiver does not excuse the typecheck rung.
+    let (one_rung, _) = waived("lint = [\"api/app.py\"]");
+    assert_eq!(one_rung.len(), 1, "{one_rung:?}");
+}
+
+#[test]
+fn check_warns_about_a_waiver_that_matches_no_tracked_file() {
+    let (_, stale) = waived("typecheck = [\"api/app.py\", \"api/gone/**\"]\nlint = [\"web/*.ts\"]");
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    let text = stale[0].to_string();
+    assert_eq!(stale[0]["severity"], "warning", "{text}");
+    assert!(text.contains("`api/gone/**`"), "{text}");
+    assert!(text.contains("gate.without-paths.typecheck"), "{text}");
+}
+
+/// A waiver under one named folder loads, braces and wildcards after that folder included.
+#[test]
+fn a_waiver_under_a_named_folder_loads() {
+    for waiver in [
+        "typecheck = ['apps/x/tests/**']",
+        "typecheck = ['{api,web}/scripts/**', 'api/app.py']",
+        "lint = ['api/generated/**/*.py']",
+    ] {
+        let (out, exit) = refused(&format!("[gate.without-paths]\n{waiver}"), None);
+        assert_eq!(exit, 0, "{waiver}: {out}");
+    }
+}
+
+/// What `fastgate check` says of a project whose waiver cannot stand, and its exit code.
+fn refused(config: &str, local: Option<&str>) -> (String, i32) {
+    let sample = Sample::new();
+    sample.write("fastgate.toml", &format!("{config}\n{CONFIG}"));
+    sample.write("api/app.py", "\n");
+    if let Some(local) = local {
+        sample.write("fastgate.local.toml", local);
+    }
+    commit(sample.dir.path(), "a config with a bad waiver");
+    let out = sample.run(&["check"]);
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    (said, code(&out))
+}
+
+#[test]
+fn a_waiver_names_paths_and_comes_only_from_a_committed_file() {
+    let anywhere = "does not start with a folder name";
+    let mut wrong = Vec::new();
+    for (waiver, said) in [
+        ("lint = ['**']", anywhere),
+        ("lint = ['*/**']", anywhere),
+        ("lint = ['**/*.*']", anywhere),
+        ("lint = ['**/{*,foo}']", anywhere),
+        ("lint = ['**/[^/]*']", "a character class"),
+        ("lint = ['**/*.rs']", anywhere),
+        ("lint = ['*.py']", anywhere),
+        ("lint = ['{api,*}/x/**']", anywhere),
+        ("lint = ['[a]pi/**']", "a character class"),
+        ("lint = ['{api/[}],*}/**']", "a character class"),
+        ("lint = ['api/[ab]/**']", "a character class"),
+        (
+            "lint = ['{api,web}{1,2,3,4,5,6,7,8,9}{1,2,3,4,5,6,7,8,9}{1,2}/**']",
+            "brace alternatives",
+        ),
+        ("lint = ['*\\*']", "separates folders with `\\`"),
+        ("lint = ['api\\scripts\\**']", "separates folders with `\\`"),
+        ("lint = ['C:/api/**']", "names a drive"),
+        ("lint = ['C:api/**']", "names a drive"),
+        ("lint = ['{api,c:x}/**']", "names a drive"),
+        ("lint = ['//server/share/**']", "is absolute"),
+        ("lint = ['/api/**']", "is absolute"),
+        ("lint = ['../api/**']", "a `..` component"),
+        ("lint = ['api/{..,web}/x']", "a `..` component"),
+        ("lint = ['!api/**']", "reads as a negation"),
+        ("lint = ['']", "is empty"),
+    ] {
+        let (out, exit) = refused(&format!("[gate.without-paths]\n{waiver}"), None);
+        if exit == 0 || !out.contains(said) {
+            wrong.push(format!("{waiver}: wanted `{said}`, exit {exit}: {out}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let (out, _) = refused("[gate.without-paths]\nlint = ['**/*.rs']", None);
+    assert!(
+        out.contains("`gate.without`"),
+        "the message names the whole-rung key: {out}"
+    );
+    let both = "[gate]\nwithout = [\"typecheck\"]\n[gate.without-paths]\ntypecheck = [\"api/**\"]";
+    let (out, exit) = refused(both, None);
+    assert_ne!(exit, 0, "{out}");
+    assert!(
+        out.contains("which `gate.without` already leaves out"),
+        "{out}"
+    );
+    let local = "[gate.without-paths]\nlint = [\"api/**\"]\n";
+    let (out, exit) = refused("", Some(local));
+    assert_ne!(exit, 0, "{out}");
+    assert!(out.contains("`gate.without-paths` is set in"), "{out}");
 }
