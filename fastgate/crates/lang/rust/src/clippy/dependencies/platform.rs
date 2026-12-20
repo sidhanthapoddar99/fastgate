@@ -134,11 +134,12 @@ fn small(path: &Path) -> Option<Option<Vec<u8>>> {
 /// Whether rustc flags may set a name in [`FIXED`]: `--cfg <name>` or `--cfg=<name>`, with or
 /// without a value, or an `@<file>` whose flags the record does not show.
 fn flags_set_fixed(flags: &[&str]) -> bool {
+    // Any argument may be a file of more flags, the value of a `--cfg` pair included.
+    if flags.iter().any(|flag| flag.starts_with('@')) {
+        return true;
+    }
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
-        if flag.starts_with('@') {
-            return true;
-        }
         let set = match flag.strip_prefix("--cfg") {
             Some("") => flags.next().copied(),
             Some(joined) => joined.strip_prefix('='),
