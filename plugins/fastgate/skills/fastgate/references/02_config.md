@@ -145,6 +145,15 @@ resources = []
 - Optional `command` replaces the image command and keeps the entrypoint. `container-env` holds literal nonsecret service variables. `env` sets test variables. Only `{host}`, `{port}` and `{endpoint}` expand there. The endpoint is always loopback host and assigned port without a scheme. Avoid reserved names and collisions with another resource, database or target.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
 
+The global `[resources]` table sets the memory limit for each private container. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
+
+```toml
+[resources]
+container-memory = "512MiB"
+```
+
+Use a positive size in KiB, MiB, GiB or TiB. Percentages and zero fail validation. Each live copy costs its own allowance. The queue keeps the full charge when it cannot prove cleanup. Changing `container-memory` changes a consumer’s pass key.
+
 ### Which file takes which key
 
 A key in the wrong file stops the load and names the file it belongs in, because a setting that silently does nothing would look applied.
@@ -157,7 +166,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -909,6 +918,7 @@ reads = ["api/input"]
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`. Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
+| `[resources]` (global config only) | the memory limit per disposable container (§ Test resources) |
 | `[db]` (global config only) | the size of the machine's test database servers (§ A fresh database for each case) |
 
 ```toml

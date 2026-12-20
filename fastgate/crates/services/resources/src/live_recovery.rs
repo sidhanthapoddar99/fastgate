@@ -1,0 +1,81 @@
+//! A real local Docker engine. No network, base image pull or process startup.
+use super::*;
+use crate::cleanup::Engine;
+use std::cell::RefCell;
+
+struct Fixture<'a> {
+    engine: &'a Engine,
+    image: String,
+    id: Option<String>,
+}
+
+impl Drop for Fixture<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            let _ = self.engine.command(&["rm", "-f", "-v", id]);
+        }
+        let _ = self.engine.command(&["image", "rm", &self.image]);
+    }
+}
+
+struct Pending(RefCell<String>);
+impl Journal for Pending {
+    fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        assert_eq!(old, Some(self.0.borrow().as_str()));
+        self.0.replace(new.unwrap().to_owned());
+        Ok(())
+    }
+}
+
+#[test]
+fn recover_an_interrupted_create_and_verify_its_anonymous_volume_is_gone() {
+    let engine = Engine::connect().unwrap();
+    let owner = Owner::new("fixture", engine.identity(), "test", 1);
+    let mut intent = owner.intent("mail", 1 << 26);
+    let name = format!("resources-{}", intent.token);
+    let mut fixture = Fixture {
+        engine: &engine,
+        image: name.clone(),
+        id: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("empty.tar");
+    std::fs::write(&archive, [0u8; 1024]).unwrap();
+    engine
+        .command(&["image", "import", archive.to_str().unwrap(), &name])
+        .unwrap();
+    let labels = intent.labels().map(|(k, v)| format!("{k}={v}"));
+    let pending = Pending(RefCell::new(intent.encode().unwrap()));
+    let id = engine
+        .command(&[
+            "create",
+            "--name",
+            &name,
+            "--network",
+            "none",
+            "--volume",
+            "/data",
+            "--label",
+            &labels[0],
+            "--label",
+            &labels[1],
+            "--label",
+            &labels[2],
+            &name,
+            "/unused",
+        ])
+        .unwrap();
+    assert!(crate::receipt::valid_id(&id));
+    fixture.id = Some(id.clone());
+    let actual = engine.instance(&intent, &id).unwrap();
+    eprintln!(
+        "fixture {name} id={id} anonymous volumes={:?}",
+        actual.volumes
+    );
+    assert_eq!(actual.volumes.len(), 1);
+    engine.retire(&mut intent, &pending).unwrap();
+    assert_eq!(intent.instance.as_ref(), Some(&actual));
+    fixture.id = None;
+    engine.retire(&mut intent, &pending).unwrap();
+    assert_eq!(*pending.0.borrow(), intent.encode().unwrap());
+}

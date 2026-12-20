@@ -292,7 +292,7 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
-            resources: resources::Batch::default(),
+            resources: resources::Batch::new(run.loaded),
             selecting,
             redactor: std::sync::OnceLock::new(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
@@ -1129,6 +1129,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
         current.root == loaded.root
             && current.missing_rule == loaded.missing_rule
             && current.project == loaded.project
+            && (loaded.project.resource.is_empty() || current.layers == loaded.layers)
             && current.consulted_files == loaded.consulted_files
     })
 }

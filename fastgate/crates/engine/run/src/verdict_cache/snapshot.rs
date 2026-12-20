@@ -324,17 +324,8 @@ impl Reader<'_> {
         // the moment after extends from, so Git is asked once for every target of the moment.
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
-        if !run.resources.is_empty() {
-            self.resources.append(&run.resources, &mut facts)?;
-            for name in &run.resources {
-                files.push(
-                    loaded
-                        .root
-                        .join(".fastgate/resources")
-                        .join(format!("{name}.toml")),
-                );
-            }
-        }
+        self.resources
+            .append(&run.resources, &loaded.root, &mut files, &mut facts)?;
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));

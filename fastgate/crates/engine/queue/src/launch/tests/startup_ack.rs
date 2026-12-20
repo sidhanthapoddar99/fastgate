@@ -105,6 +105,37 @@ fn verify_worker_split(root: &Path) {
     );
     lease.verify_capture_scope().unwrap();
     lease.register_service("fixture".into()).unwrap();
+    lease
+        .change_service("test/", 1, None, Some("test/intent"))
+        .unwrap();
+    assert!(
+        lease
+            .change_service("test/", 1, None, Some("test/other"))
+            .is_err()
+    );
+    assert!(
+        lease
+            .change_service("test/", 1, Some("fixture"), None)
+            .is_err()
+    );
+    lease
+        .change_service("test/", 1, Some("test/intent"), Some("test/id"))
+        .unwrap();
+    assert!(
+        lease
+            .change_service("test/", 1, Some("test/intent"), None)
+            .is_err()
+    );
+    assert!(store.abandoned_services().unwrap().is_empty());
+    let services = store.registered_services().unwrap();
+    assert!(
+        services
+            .iter()
+            .any(|(owner, keys)| *owner == lease.registration() && keys.contains("test/id"))
+    );
+    lease
+        .change_service("test/", 1, Some("test/id"), None)
+        .unwrap();
     assert!(lease.services_to_retire().is_err());
     std::fs::write(root.join("verified"), "ok").unwrap();
 }
@@ -278,7 +309,12 @@ fn verify_retained_charge(
     let mut other = owner.clone();
     other.seq += 1;
     assert!(store.services_retired(&other, &handles).is_err());
-    store.services_retired(&owner, &handles).unwrap();
+    assert!(store.identify_service(&other, "fixture", "known").is_err());
+    store.identify_service(&owner, "fixture", "known").unwrap();
+    assert!(store.identify_service(&owner, "fixture", "other").is_err());
+    let (_, named) = store.abandoned_services().unwrap().pop().unwrap();
+    assert_eq!(named, ["known".into()].into());
+    store.services_retired(&owner, &named).unwrap();
     assert!(store.scan().unwrap().registered(&registration).is_none());
 }
 

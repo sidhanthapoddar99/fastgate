@@ -107,3 +107,51 @@ fn effective_show_names_the_boundary_that_supplied_the_resource() {
         .unwrap();
     assert_eq!(row["from_key"], "boundary.api.resources[0]", "{row}");
 }
+
+#[test]
+fn resource_budget_is_global_and_must_be_a_positive_size() {
+    let p = example();
+    let env = [("FASTGATE_HOME", p.home.path().to_str().unwrap())];
+    let global = p.home.path().join("fastgate.toml");
+    for value in ["0MiB", "50%", "invalid"] {
+        std::fs::write(
+            &global,
+            format!("[resources]\ncontainer-memory='{value}'\n"),
+        )
+        .unwrap();
+        let out = p.run(&["check"], &env);
+        assert!(
+            !out.status.success() && stderr(&out).contains("container-memory"),
+            "{out:?}"
+        );
+    }
+    std::fs::write(&global, "[resources]\ncontainer-memory='256MiB'").unwrap();
+    let out = p.run(&["check"], &env);
+    assert!(
+        out.status.success() && !stderr(&out).contains("unknown"),
+        "{out:?}"
+    );
+    std::fs::write(
+        p.dir.path().join("fastgate.toml"),
+        "[resources]\ncontainer-memory='256MiB'",
+    )
+    .unwrap();
+    let out = p.run(&["check"], &env);
+    assert!(
+        !out.status.success() && stderr(&out).contains("FG2018"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn resource_status_and_repeat_gc_need_no_project_or_engine_for_an_empty_home() {
+    let p = Project::new(&[]);
+    for verb in ["status", "gc", "gc"] {
+        let (doc, out) = p.json(&["resources", verb, "--json"], &[]);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(doc["resources"], serde_json::json!([]), "{doc}");
+        use crate::commands::schemas::{bundled, check, validator};
+        let schema = bundled(&format!("resources-{verb}.json"));
+        check(&validator(&schema), &doc, verb);
+    }
+}

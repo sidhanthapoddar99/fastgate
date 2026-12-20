@@ -58,3 +58,46 @@ pub struct Health {
     #[cfg_attr(feature = "schema", schemars(length(min = 1), regex(pattern = fastgate_base::duration::PATTERN)))]
     pub timeout: Option<Sourced<String>>,
 }
+
+/// Machine-wide cap, separate from the image and the consumer's environment.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Limits {
+    /// A positive binary size such as 512MiB. Defaults to 1GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(regex(
+            pattern = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
+        ))
+    )]
+    pub container_memory: Option<String>,
+}
+
+pub(crate) fn memory(text: &str) -> Option<u64> {
+    use fastgate_base::amount::{Amount, Unit, parse};
+    match parse(text, Unit::Memory).ok()? {
+        Amount::Count(bytes) if bytes > 0 => Some(bytes),
+        _ => None,
+    }
+}
+
+impl crate::config::Loaded {
+    /// The global layer has already rejected invalid amounts.
+    pub fn container_memory(&self) -> u64 {
+        self.layers
+            .iter()
+            .filter(|layer| layer.kind == crate::config::LayerKind::Global)
+            .find_map(|layer| layer.tree.at(&["resources", "container-memory"]))
+            .and_then(|node| {
+                crate::config::de::read::<String>(
+                    node,
+                    "resources.container-memory",
+                    &Default::default(),
+                )
+            })
+            .and_then(|text| memory(&text))
+            .unwrap_or(1 << 30)
+    }
+}

@@ -1,0 +1,170 @@
+//! A worker may die before it records the container ID. Persist it before
+//! removal so that another interruption cannot lose the volume identities.
+use super::fault;
+use crate::frame::spec::{Failure, Outcome};
+use fastgate_diag::Diagnostic;
+use fastgate_queue::{Lease, Store};
+use fastgate_resources::{Entry, Journal, cleanup::Engine};
+use fastgate_schedule::model::Registration;
+use fastgate_store::Home;
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+struct Retired<'a> {
+    store: &'a Store,
+    registration: &'a Registration,
+}
+
+impl Journal for Retired<'_> {
+    fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        let old = old.ok_or("a retired worker cannot claim new services")?;
+        match new {
+            Some(key) => self.store.identify_service(self.registration, old, key),
+            None => self
+                .store
+                .services_retired(self.registration, &BTreeSet::from([old.to_owned()])),
+        }
+        .map_err(|d| d.cause)
+    }
+}
+
+#[derive(Serialize)]
+struct Row {
+    run: String,
+    name: String,
+    memory: u64,
+    state: &'static str,
+    container: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Report {
+    rows: Vec<Row>,
+    errors: Vec<Diagnostic>,
+    engine: std::cell::OnceCell<Result<Engine, String>>,
+}
+
+fn root(home: &Home) -> Result<&str, Failure> {
+    home.root()
+        .to_str()
+        .ok_or_else(|| fault("cannot identify the resource home").into())
+}
+
+impl Report {
+    pub(super) fn collect(&mut self, store: &Store, home: &Home, gc: bool) -> Result<(), Failure> {
+        let root = root(home)?;
+        let records = if gc {
+            store.abandoned_services_matching(&Entry::home_prefix(root))?
+        } else {
+            store.registered_services()?
+        };
+        for (registration, keys) in records {
+            let retired = Retired {
+                store,
+                registration: &registration,
+            };
+            self.inspect(root, &retired, keys, gc);
+        }
+        Ok(())
+    }
+
+    fn inspect(&mut self, root: &str, retired: &Retired<'_>, keys: BTreeSet<String>, gc: bool) {
+        let owner = retired.registration;
+        for key in keys {
+            let mut entry = match Entry::decode(&key, root, owner.run.as_str(), owner.seq) {
+                Ok(None) => continue,
+                Ok(Some(entry)) => entry,
+                Err(why) => {
+                    self.errors.push(fault(why));
+                    continue;
+                }
+            };
+            let state = if gc {
+                match self.retire(&mut entry, retired) {
+                    Ok(()) => "retired",
+                    Err(why) => {
+                        self.errors.push(fault(format!(
+                            "resource {} remains charged: {why}",
+                            entry.name
+                        )));
+                        "retained"
+                    }
+                }
+            } else if entry.instance.is_some() {
+                "registered"
+            } else {
+                "creating"
+            };
+            self.rows.push(Row {
+                run: owner.run.to_string(),
+                name: entry.name,
+                memory: entry.memory,
+                state,
+                container: entry.instance.map(|i| i.id),
+            });
+        }
+    }
+
+    fn retire(&self, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+        let engine = self
+            .engine
+            .get_or_init(Engine::connect)
+            .as_ref()
+            .map_err(Clone::clone)?;
+        engine.retire(entry, retired)?;
+        retired.change(Some(&entry.encode()?), None)
+    }
+
+    pub(super) fn checked(self) -> Result<(), Failure> {
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Failure(self.errors))
+        }
+    }
+
+    pub(super) fn outcome(self, gc: bool) -> Outcome {
+        let mut text = String::new();
+        for row in &self.rows {
+            let id = row.container.as_deref().unwrap_or("pending");
+            let _ = writeln!(
+                text,
+                "{}  {}  {}  {}  {id}",
+                row.run,
+                row.name,
+                row.state,
+                fastgate_base::format::bytes(row.memory)
+            );
+        }
+        if self.rows.is_empty() {
+            text.push_str(if gc {
+                "no abandoned container resources\n"
+            } else {
+                "no registered container resources\n"
+            });
+        }
+        Outcome::new()
+            .text(text)
+            .field("resources", &self.rows)
+            .diagnostics(self.errors)
+    }
+}
+
+pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
+    if lease.external_memory() == 0 {
+        return Ok(());
+    }
+    let keys = lease.services_to_retire()?;
+    if !keys.iter().any(|k| k.starts_with(Entry::PREFIX)) {
+        return Ok(());
+    }
+    let home = Home::open(&fastgate_store::locate()?)?;
+    let retired = Retired {
+        store: lease.store(),
+        registration: &lease.registration(),
+    };
+    let mut report = Report::default();
+    report.inspect(root(&home)?, &retired, keys, true);
+    report.checked()
+}

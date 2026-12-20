@@ -289,6 +289,17 @@ impl Results {
         scope: VerdictScope<'a>,
         shared: SharedParts<'_>,
     ) -> KeyedInputs<'a> {
+        self.keyed_inputs_with_global(scope, shared, None)
+    }
+
+    /// The caller may key a machine file by its common settings when it keys
+    /// the remaining settings per consumer. Still watch the complete file.
+    pub fn keyed_inputs_with_global<'a>(
+        &'a self,
+        scope: VerdictScope<'a>,
+        shared: SharedParts<'_>,
+        global: Option<&(PathBuf, [u8; 32])>,
+    ) -> KeyedInputs<'a> {
         let SharedParts {
             environment,
             configs,
@@ -301,7 +312,7 @@ impl Results {
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         parts.insert("repository scope".into(), repository_part(keys, scope));
         parts.insert("environment".into(), environment_part);
-        parts.extend(input_parts(keys, root, inputs, configs));
+        parts.extend(input_parts(keys, root, inputs, configs, global));
         // A target that declares its inputs has none of these parts, so its pass never answers for
         // one that sees the whole checkout.
         for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
@@ -398,6 +409,7 @@ fn input_parts(
     root: &Path,
     inputs: &[InputStamp],
     configs: &[PathBuf],
+    global: Option<&(PathBuf, [u8; 32])>,
 ) -> Vec<(String, String)> {
     // Each config's path as an input names it, worked out once for every input.
     let configs: Vec<&Path> = configs
@@ -410,7 +422,10 @@ fn input_parts(
         let hash = stamps.entry(category(path, kind, &configs)).or_default();
         feed(hash, b"path", path.as_os_str().as_encoded_bytes());
         feed(hash, b"kind", kind.name().as_bytes());
-        feed(hash, b"digest", input.digest());
+        let digest = global
+            .filter(|(file, _)| file == path)
+            .map_or_else(|| input.digest(), |(_, digest)| digest);
+        feed(hash, b"digest", digest);
     }
     stamps
         .into_iter()

@@ -518,7 +518,11 @@ impl<'a> Run<'a> {
             facts: before.facts(),
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
-        let hashed = self.store.keyed_inputs(self.scope(), shared);
+        let hashed = self.store.keyed_inputs_with_global(
+            self.scope(),
+            shared,
+            self.resources.common.as_ref(),
+        );
         let keyed = |run, built| {
             let action = action(self.loaded, (target, run), &steps, built)?;
             Some(hashed.key(target, &action, &settings(run)))

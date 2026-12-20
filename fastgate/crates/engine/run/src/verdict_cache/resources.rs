@@ -1,6 +1,6 @@
 //! The named services behind the current batch of snapshots. The next look replaces this batch.
 
-mod docker;
+use fastgate_resources::docker::{self, Image};
 
 use super::Run;
 use fastgate_base::fs::inspect::Identity;
@@ -11,20 +11,13 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-#[derive(Default, Serialize, PartialEq, Clone)]
-struct Image {
-    engine: String,
-    endpoint: String,
-    platform: String,
-    id: String,
-}
-
 #[derive(Serialize)]
 enum ResourceFact<'a> {
     Container {
         image: &'a Image,
         spec: &'a ResourceDef,
         client: &'a (PathBuf, Identity),
+        memory: u64,
         expansion: u8,
     },
 }
@@ -33,6 +26,7 @@ type Observation = ((PathBuf, Identity), BTreeMap<String, Image>);
 
 #[derive(Default)]
 pub(super) struct Batch {
+    pub(super) common: Option<(PathBuf, [u8; 32])>,
     facts: BTreeMap<String, Result<String, String>>,
     #[cfg(test)]
     pub(super) client: Option<PathBuf>,
@@ -56,6 +50,7 @@ impl Run<'_> {
         if requested.is_empty() {
             return;
         }
+        let memory = self.loaded.container_memory();
         let observed = self.resources.observe(&requested);
         for name in names {
             let spec = &specs[name].value;
@@ -70,6 +65,7 @@ impl Run<'_> {
                         image,
                         spec,
                         client,
+                        memory,
                         expansion: 1,
                     };
                     let data = serde_json::to_vec(&record)
@@ -83,6 +79,30 @@ impl Run<'_> {
 }
 
 impl Batch {
+    pub(super) fn new(loaded: &fastgate_workspace::config::Loaded) -> Self {
+        use fastgate_workspace::config::LayerKind;
+        let mut batch = Self::default();
+        if loaded.project.resource.is_empty() {
+            return batch;
+        }
+        let global = loaded
+            .layers
+            .iter()
+            .find(|layer| layer.kind == LayerKind::Global);
+        if let Some(layer) = global
+            && let Some(file) = &layer.file
+            && !file.starts_with(&loaded.root)
+            && layer.tree.at(&["resources"]).is_some()
+        {
+            let mut settings = layer.tree.clone();
+            settings.take(&["resources"]);
+            let mut hash = Sha256::new_with_prefix(b"machine settings v1\0");
+            hash.update(settings.to_json().to_string());
+            batch.common = Some((file.clone(), hash.finalize().into()));
+        }
+        batch
+    }
+
     fn observe(&self, requested: &BTreeSet<&str>) -> Result<Observation, String> {
         let path = self.client()?;
         let stamp = || {
@@ -103,17 +123,19 @@ impl Batch {
         if let Some(client) = &self.client {
             return Ok(client.clone());
         }
-        let cwd = std::env::current_dir().map_err(|_| "unknown Docker client directory")?;
-        let search = std::env::var_os("PATH").unwrap_or_default();
-        fastgate_base::executable::which(&cwd, &search, "docker")
-            .ok_or_else(|| "Docker client unavailable".to_owned())
+        docker::client()
     }
 
     pub(super) fn append(
         &self,
         bindings: &[String],
+        root: &std::path::Path,
+        files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
     ) -> Result<(), Unkeyable> {
+        if bindings.is_empty() {
+            return Ok(());
+        }
         let mut ordered = bindings.iter().collect::<Vec<_>>();
         ordered.sort_unstable();
         for name in ordered {
@@ -122,6 +144,10 @@ impl Batch {
                 Some(Err(why)) => return Err(Unkeyable(format!("resource `{name}`: {why}"))),
                 None => return Err(Unkeyable(format!("resource `{name}` was not inspected"))),
             };
+            files.push(
+                root.join(".fastgate/resources")
+                    .join(format!("{name}.toml")),
+            );
             facts.push((format!("resource {name}"), value.clone()));
         }
         Ok(())

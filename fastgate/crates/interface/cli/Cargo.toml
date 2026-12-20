@@ -25,6 +25,7 @@ schema = ["fastgate-workspace/schema"]
 [dependencies]
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true
+fastgate-resources.workspace = true
 clap.workspace = true
 fastgate-cache.workspace = true
 fastgate-workspace.workspace = true

@@ -802,6 +802,7 @@ dependencies = [
  "fastgate-lint",
  "fastgate-merge",
  "fastgate-queue",
+ "fastgate-resources",
  "fastgate-reuse",
  "fastgate-run",
  "fastgate-schedule",
@@ -1106,6 +1107,17 @@ name = "fastgate-remote"
 version = "0.0.0"
 
 [[package]]
+name = "fastgate-resources"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-reuse"
 version = "0.0.0"
 dependencies = [
@@ -1133,6 +1145,7 @@ dependencies = [
  "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-resources",
  "fastgate-reuse",
  "fastgate-store",
  "fastgate-workspace",

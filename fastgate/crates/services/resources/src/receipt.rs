@@ -1,0 +1,112 @@
+//! Opaque queue handles carry ownership and disposal evidence only.
+use fastgate_base::RunId;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Owner {
+    pub home: String,
+    pub engine: String,
+    pub run: String,
+    pub seq: u64,
+}
+
+pub(crate) fn tag(input: &[u8]) -> String {
+    fastgate_base::hex::encode(Sha256::digest(input))
+}
+
+impl Owner {
+    pub fn new(home: &str, engine: &str, run: &str, seq: u64) -> Self {
+        Self {
+            home: tag(home.as_bytes()),
+            engine: tag(engine.as_bytes()),
+            run: run.into(),
+            seq,
+        }
+    }
+
+    pub(crate) fn intent(&self, name: &str, memory: u64) -> Entry {
+        Entry {
+            owner: self.clone(),
+            token: RunId::generate(),
+            name: name.into(),
+            memory,
+            instance: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    pub owner: Owner,
+    pub token: RunId,
+    pub name: String,
+    pub memory: u64,
+    pub instance: Option<Instance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Instance {
+    pub id: String,
+    pub volumes: Vec<String>,
+}
+
+pub(crate) fn valid_id(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+impl Entry {
+    pub const PREFIX: &'static str = "container/1/";
+
+    pub fn labels(&self) -> [(&'static str, String); 3] {
+        [
+            ("fastgate.home", self.owner.home.clone()),
+            (
+                "fastgate.lease",
+                format!("{}-{}", self.owner.run, self.owner.seq),
+            ),
+            ("fastgate.resource", self.token.to_string()),
+        ]
+    }
+
+    pub fn bind(&self, instance: Instance) -> Result<Self, String> {
+        if !valid_id(&instance.id) || !instance.volumes.iter().all(|v| valid_id(v)) {
+            return Err("invalid container ID or anonymous volume name".into());
+        }
+        Ok(Self {
+            instance: Some(instance),
+            ..self.clone()
+        })
+    }
+
+    pub fn encode(&self) -> Result<String, String> {
+        let data = serde_json::to_string(self).map_err(|_| "cannot record resource intent")?;
+        Ok(format!("{}{}/{data}", Self::PREFIX, self.owner.home))
+    }
+
+    pub fn home_prefix(home: &str) -> String {
+        format!("{}{}/", Self::PREFIX, tag(home.as_bytes()))
+    }
+
+    pub fn decode(key: &str, home: &str, run: &str, seq: u64) -> Result<Option<Self>, String> {
+        let Some(data) = key.strip_prefix(&Self::home_prefix(home)) else {
+            return Ok(None);
+        };
+        let entry: Self = serde_json::from_str(data).map_err(|_| "invalid container receipt")?;
+        if entry.owner.run != run
+            || entry.owner.seq != seq
+            || entry.encode()? != key
+            || !valid_id(&entry.owner.engine)
+            || entry.memory == 0
+        {
+            return Err("container registration changed".into());
+        }
+        if let Some(instance) = &entry.instance {
+            entry.bind(instance.clone())?;
+        }
+        Ok(Some(entry))
+    }
+}

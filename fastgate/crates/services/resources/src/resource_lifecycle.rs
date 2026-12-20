@@ -1,0 +1,141 @@
+use super::*;
+use std::cell::RefCell;
+
+#[derive(Default)]
+struct Fake {
+    actions: RefCell<Vec<String>>,
+    records: RefCell<Vec<String>>,
+    fail: &'static str,
+    stuck: &'static str,
+}
+
+impl Journal for Fake {
+    fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        let mut rows = self.records.borrow_mut();
+        if let Some(old) = old {
+            let pos = rows.iter().position(|s| s == old).unwrap();
+            rows.remove(pos);
+        }
+        if let Some(new) = new {
+            rows.push(new.to_owned());
+        }
+        Ok(())
+    }
+}
+
+impl Runtime for Fake {
+    fn create(&self, entry: &Entry) -> Result<Instance, String> {
+        assert!(self.records.borrow().contains(&entry.encode()?));
+        self.actions
+            .borrow_mut()
+            .push(format!("create {}", entry.name));
+        if self.fail == entry.name {
+            return Err("create failed".into());
+        }
+        Ok(Instance {
+            id: "a".repeat(64),
+            volumes: vec![],
+        })
+    }
+
+    fn start(&self, entry: &Entry) -> Result<u16, String> {
+        assert!(entry.instance.is_some());
+        assert!(self.records.borrow().contains(&entry.encode()?));
+        self.actions
+            .borrow_mut()
+            .push(format!("start {}", entry.name));
+        Ok(1234)
+    }
+
+    fn retire(&self, entry: &mut Entry, _: &dyn Journal) -> Result<(), String> {
+        self.actions
+            .borrow_mut()
+            .push(format!("retire {}", entry.name));
+        if self.stuck == entry.name {
+            return Err("uncertain removal".into());
+        }
+        Ok(())
+    }
+}
+
+fn acquire<'a>(fake: &'a Fake) -> Result<Bundle<'a>, String> {
+    let owner = Owner::new("home", "engine", "run-1", 7);
+    Bundle::acquire(
+        &owner,
+        fake,
+        fake,
+        &["zoo".into(), "api".into()],
+        1024,
+        || false,
+    )
+}
+
+#[test]
+fn second_create_failure_unwinds_in_reverse_without_exposing_a_partial_bundle() {
+    let fake = Fake {
+        fail: "zoo",
+        ..Fake::default()
+    };
+    assert!(acquire(&fake).is_err());
+    assert_eq!(
+        *fake.actions.borrow(),
+        [
+            "create api",
+            "start api",
+            "create zoo",
+            "retire zoo",
+            "retire api"
+        ]
+    );
+    assert!(fake.records.borrow().is_empty());
+}
+
+#[test]
+fn keep_the_charge_and_both_errors_when_rollback_is_uncertain() {
+    let fake = Fake {
+        fail: "zoo",
+        stuck: "api",
+        ..Fake::default()
+    };
+    let why = acquire(&fake).err().unwrap();
+    assert!(
+        why.contains("create failed") && why.contains("uncertain removal"),
+        "{why}"
+    );
+    assert_eq!(fake.records.borrow().len(), 1);
+}
+
+#[test]
+fn cancellation_and_a_live_borrower_keep_bindings_private() {
+    let fake = Fake::default();
+    let owner = Owner::new("home", "engine", "run-1", 7);
+    let cancelled = || fake.actions.borrow().len() == 1;
+    assert!(Bundle::acquire(&owner, &fake, &fake, &["api".into()], 1024, cancelled).is_err());
+    assert_eq!(*fake.actions.borrow(), ["create api", "retire api"]);
+    assert!(fake.records.borrow().is_empty());
+    let lease = acquire(&fake).unwrap();
+    assert_eq!(lease.ports()["api"], 1234);
+    assert!(lease.close(false).is_err());
+    assert_eq!(fake.records.borrow().len(), 2);
+}
+
+#[test]
+fn two_borrowers_have_distinct_labels_and_only_release_their_own() {
+    let fake = Fake::default();
+    let a = acquire(&fake).unwrap();
+    let b = acquire(&fake).unwrap();
+    assert_ne!(a.held[0].token, b.held[0].token);
+    a.close(true).unwrap();
+    assert_eq!(fake.records.borrow().len(), 2);
+    b.close(true).unwrap();
+    assert!(fake.records.borrow().is_empty());
+}
+
+#[test]
+fn a_reused_name_with_a_foreign_label_is_never_removed() {
+    let owner = Owner::new("home", "engine", "run-1", 7);
+    let entry = owner.intent("api", 1024);
+    let id = "a".repeat(64);
+    let inspect = format!("{id}\t{{\"fastgate.lease\":\"other\"}}\t[]");
+    assert!(crate::cleanup::owned(&entry, &id, &inspect).is_err());
+}

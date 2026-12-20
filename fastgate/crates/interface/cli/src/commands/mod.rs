@@ -30,6 +30,7 @@ mod native_check;
 pub(crate) mod plan;
 pub(crate) mod queue;
 pub(crate) mod report;
+pub(crate) mod resources;
 pub(crate) mod run;
 pub(crate) mod schema;
 pub(crate) mod setup;
@@ -69,6 +70,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &uninstall::SPEC,
     &cache::SPEC,
     &db::SPEC,
+    &resources::SPEC,
     &wrap_db::SPEC,
     &queue::SPEC,
     &report::SPEC,

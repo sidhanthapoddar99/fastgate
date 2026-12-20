@@ -6,6 +6,12 @@ Variables set in the shell change every command without a flag: `FASTGATE_CONFIG
 
 Use `fastgate config schema --resource` to print the schema for one resource file. Choose only one schema flag. Check inherited lists with `fastgate config show --effective` or `fastgate config explain api resources`. These inspect configuration without starting a service.
 
+## Inspect private containers
+
+Use `fastgate resources status --json` to list the current home’s registrations, including interrupted creation. Status reads the queue without asking Docker. `registered` means an ID is on file. It says nothing about readiness.
+
+After an interrupted run, `fastgate resources gc` checks abandoned leases. It leaves live workers alone. A retained charge means cleanup could not be proved. Restore the original local Docker context and repeat the command. `fastgate resources gc --json` reports each result. Database cleanup still uses `fastgate db gc`.
+
 ## Run in another folder or worktree
 
 These two options work on every command. The result is the one after `cd`: the same config, and passes are reused both ways.

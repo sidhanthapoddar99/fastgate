@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate resources status --json",
+  "description": "Show outstanding private containers.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": [
+            "resources status"
+          ]
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "run": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "memory": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "state": {
+                "enum": [
+                  "creating",
+                  "registered",
+                  "retired",
+                  "retained"
+                ]
+              },
+              "container": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "run",
+              "name",
+              "memory",
+              "state",
+              "container"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

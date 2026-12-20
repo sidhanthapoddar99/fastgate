@@ -178,6 +178,7 @@ pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spe
 /// Retire the private servers of a worker that has ended. A caller whose worker left a report
 /// adds a failure here to that report, so the verdicts that finished stay beside it.
 pub(in crate::commands) fn retire_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
+    super::resources::recovery::finish(lease)?;
     served::finish_workers(lease)
 }
 

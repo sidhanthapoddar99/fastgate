@@ -1,14 +1,30 @@
 //! Resolve only the local images Docker already has. No pull or service operation here.
 
-use super::Image;
-use crate::verdict_cache::containers::LIMIT;
+use serde::Serialize;
+use std::path::PathBuf;
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+#[derive(Default, Serialize, PartialEq, Clone)]
+pub struct Image {
+    engine: String,
+    endpoint: String,
+    platform: String,
+    pub id: String,
+}
+
+pub fn client() -> Result<PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|_| "unknown Docker client directory")?;
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    fastgate_base::executable::which(&cwd, &search, "docker")
+        .ok_or_else(|| "Docker client unavailable".to_owned())
+}
+
 type Images = BTreeMap<String, Image>;
 
-fn ask(client: &Path, args: &[&str]) -> Result<(bool, String), String> {
+pub(crate) fn ask(client: &Path, args: &[&str]) -> Result<(bool, String), String> {
     let mut command = Command::new(client);
     command
         .args(args)
@@ -62,7 +78,7 @@ fn endpoint(client: &Path) -> Result<String, String> {
     Ok(host)
 }
 
-pub(super) fn inspect(client: &Path, names: &BTreeSet<&str>) -> Result<Images, String> {
+pub fn local_engine(client: &Path) -> Result<(String, String), String> {
     let host = endpoint(client)?;
     let engine = required(
         client,
@@ -77,6 +93,11 @@ pub(super) fn inspect(client: &Path, names: &BTreeSet<&str>) -> Result<Images, S
     if engine.split_whitespace().count() != 3 || engine.contains("<no value>") {
         return Err("incomplete Docker engine identity".into());
     }
+    Ok((host, engine))
+}
+
+pub fn inspect(client: &Path, names: &BTreeSet<&str>) -> Result<Images, String> {
+    let (host, engine) = local_engine(client)?;
     let mut args = vec![
         "--host",
         &host,
