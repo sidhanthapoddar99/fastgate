@@ -1,15 +1,15 @@
 //! What installed packages put in a key, and how the files that say it are read.
 
 use super::Digests;
-use super::observed::{EntryKind, Folder, Found, Record};
+use super::observed::{EntryKind, Folder, Found, Record, read_dir};
 use crate::files::Stop;
 use crate::files::seen::Look;
 use crate::files::stamp::{Stamp, refused, sealed, unreadable};
 use fastgate_base::forbidden;
 use fastgate_base::fs::{file::is_absent, regular};
+use std::io;
 use std::path::Path;
 use std::time::Instant;
-use std::{fs, io};
 
 const LARGEST: usize = 256 << 20;
 
@@ -65,7 +65,7 @@ pub(super) fn names(look: &Look, path: &str) -> Result<Vec<Name>, Stop> {
     let mut names = match shared.and_then(|seen| seen.folder(&full, look.until)) {
         Some(Folder::Absent) => return Ok(Vec::new()),
         Some(Folder::Listed(entries)) => entries.iter().map(Name::of).collect(),
-        Some(Folder::TooLarge) | None => on_disk(&full, path)?,
+        Some(Folder::TooLarge) | None => on_disk(&full, path, look.until)?,
     };
     names.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     Ok(names)
@@ -80,8 +80,12 @@ impl Name {
     }
 }
 
-/// The entries of the folder at `full` as the system gives them, read now.
-fn on_disk(full: &Path, path: &str) -> Result<Vec<Name>, Stop> {
+/// The entries of the folder at `full` as the system gives them, read now and by `until`.
+fn on_disk(full: &Path, path: &str, until: Instant) -> Result<Vec<Name>, Stop> {
+    let late = || Instant::now() >= until;
+    if late() {
+        return Err(Stop::Late);
+    }
     let failed = |why: io::Error| unreadable(path, &why);
     let entries = match read_dir(full) {
         Ok(entries) => entries,
@@ -91,6 +95,9 @@ fn on_disk(full: &Path, path: &str) -> Result<Vec<Name>, Stop> {
     let mut names = Vec::new();
     for entry in entries {
         let entry = entry.map_err(failed)?;
+        if late() {
+            return Err(Stop::Late);
+        }
         let name = entry.file_name().into_string();
         names.push(Name {
             name: name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?,
@@ -98,14 +105,6 @@ fn on_disk(full: &Path, path: &str) -> Result<Vec<Name>, Stop> {
         });
     }
     Ok(names)
-}
-
-/// Enumerates the folder at `full` on disk, counted for the run's report.
-pub(super) fn read_dir(full: &Path) -> io::Result<fs::ReadDir> {
-    fastgate_base::trace::record_ignored_folder_read();
-    #[cfg(test)]
-    crate::files::tests::read_on_disk(crate::files::tests::OnDisk::Folder, full);
-    fs::read_dir(full)
 }
 
 fn read(look: &Look, path: &str) -> Result<Record, Stop> {

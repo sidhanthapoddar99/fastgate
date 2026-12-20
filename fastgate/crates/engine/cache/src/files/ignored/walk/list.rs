@@ -3,11 +3,10 @@
 
 use super::kind::Child;
 use super::{Stop, Walk, too_much};
-use crate::files::ignored::observed::{EntryKind, Folder, Meta};
-use crate::files::ignored::packages::read_dir;
+use crate::files::ignored::observed::{EntryKind, Folder, Meta, read_dir};
 use crate::files::stamp::{refused, unreadable};
-use std::fs;
 use std::time::Instant;
+use std::{fs, io};
 
 /// The retained entries of all the ignored folders share one budget.
 /// The deadline applies to every inspection, even when nothing is kept.
@@ -72,26 +71,21 @@ impl Walk<'_> {
             + usize::from(programs == Some(CargoFolder::Platform))
             + usize::from(programs.is_some() && children.is_some());
         let seen = self.look.observed.as_ref();
-        if let Some(Folder::Listed(entries)) =
-            seen.and_then(|seen| seen.folder(&full, self.look.until))
-        {
-            for entry in entries.iter() {
-                let found = (entry.name.clone(), entry.kind);
-                let child = self.entry(path, found, || entry.meta(&full), programs.is_some())?;
-                self.listed(path, (child, visits), programs, children.as_deref_mut())?;
+        match seen.and_then(|seen| seen.folder(&full, self.look.until)) {
+            Some(Folder::Listed(entries)) => {
+                for entry in entries.iter() {
+                    self.inspect(path, visits)?;
+                    let found = (entry.name.clone(), entry.kind);
+                    let child =
+                        self.entry(path, found, || entry.meta(&full), programs.is_some())?;
+                    self.listed(path, child, programs, children.as_deref_mut())?;
+                }
             }
-        } else {
-            let failed = |why| unreadable(path, &why);
-            for entry in read_dir(&full).map_err(failed)? {
-                let entry = entry.map_err(failed)?;
-                let name = entry
-                    .file_name()
-                    .into_string()
-                    .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
-                let kind = EntryKind::of(entry.file_type().map_err(failed)?);
-                let meta = || entry.metadata().ok().map(|meta| Meta::of(&name, &meta));
-                let child = self.entry(path, (name.clone(), kind), meta, programs.is_some())?;
-                self.listed(path, (child, visits), programs, children.as_deref_mut())?;
+            Some(Folder::Absent) => {
+                return Err(unreadable(path, &io::Error::from(io::ErrorKind::NotFound)));
+            }
+            Some(Folder::TooLarge) | None => {
+                self.on_disk(path, (programs, visits), children)?;
             }
         }
         self.check_time(path)?;
@@ -99,18 +93,47 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Takes one entry that [`Walk::list`] found.
-    fn listed(
+    /// Lists the folder at `path` from disk, as [`Walk::list`] does from the observation.
+    fn on_disk(
         &mut self,
         path: &str,
-        (child, visits): (Option<Child>, usize),
-        programs: Option<CargoFolder>,
-        children: Option<&mut Vec<Child>>,
+        (programs, visits): (Option<CargoFolder>, usize),
+        mut children: Option<&mut Vec<Child>>,
     ) -> Result<(), Stop> {
+        self.check_time(path)?;
+        let failed = |why| unreadable(path, &why);
+        for entry in read_dir(&self.look.root.join(path)).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            self.inspect(path, visits)?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+            let kind = EntryKind::of(entry.file_type().map_err(failed)?);
+            let meta = || entry.metadata().ok().map(|meta| Meta::of(&name, &meta));
+            let child = self.entry(path, (name.clone(), kind), meta, programs.is_some())?;
+            self.listed(path, child, programs, children.as_deref_mut())?;
+        }
+        Ok(())
+    }
+
+    /// Spends the time and the Windows listing count of one entry before the walk looks at it.
+    fn inspect(&mut self, path: &str, visits: usize) -> Result<(), Stop> {
         self.check_time(path)?;
         if cfg!(any(windows, test)) {
             self.inspected = self.inspected.saturating_add(visits);
         }
+        Ok(())
+    }
+
+    /// Takes one entry that [`Walk::list`] found.
+    fn listed(
+        &mut self,
+        path: &str,
+        child: Option<Child>,
+        programs: Option<CargoFolder>,
+        children: Option<&mut Vec<Child>>,
+    ) -> Result<(), Stop> {
         let Some(child) = child else {
             return Ok(());
         };
@@ -151,9 +174,20 @@ impl Walk<'_> {
         if (link || !self.look.exclude.is_empty()) && !self.keep_entry(path, &mut child)? {
             return Ok(None);
         }
-        if let Some(meta) = meta() {
-            child.size = meta.size;
-            child.program = programs && !child.folder && meta.runs;
+        match meta() {
+            Some(meta) => {
+                child.size = meta.size;
+                child.program = programs && !child.folder && meta.runs;
+            }
+            // Only its metadata says whether a file of Cargo's is a program that counts.
+            None if programs && !child.folder => {
+                let at = format!("{path}/{}", child.name);
+                return Err(refused(
+                    &at,
+                    "could not be looked at to tell whether it is a program",
+                ));
+            }
+            None => {}
         }
         Ok(Some(child))
     }

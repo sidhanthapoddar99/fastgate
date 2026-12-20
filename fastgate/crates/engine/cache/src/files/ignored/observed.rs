@@ -4,19 +4,20 @@
 //! record is read once however many targets, filters and views ask. A later look starts a new
 //! observation, so a confirmation reads everything again.
 //!
-//! Only complete answers are kept. A read that failed, ran out of time or was too large is not
-//! kept, and the caller reads on its own, as it would without an observation, so every refusal
-//! and deadline stays the caller's own.
+//! Only complete answers are kept, within one budget for the whole observation. A read that
+//! failed, ran out of time, was too large or did not fit is not kept, and the caller reads on its
+//! own, as it would without an observation, so every refusal and deadline stays the caller's own.
+//! A folder past the buffer is enumerated up to that point once, then by each caller in full.
 
 mod cells;
 mod entries;
 
-use super::packages::read_dir;
 use super::walk::runs;
 use crate::Unkeyable;
 use crate::files::Files;
+use crate::files::seen::Look;
 use crate::files::stamp::Stamp;
-use cells::Cells;
+use cells::{Budget, Cells};
 pub use entries::Entries;
 pub(super) use entries::Entry;
 use fastgate_base::fs::file::is_absent;
@@ -31,14 +32,23 @@ const MOST_IN_A_FOLDER: usize = super::walk::MOST_BUFFERED;
 /// The largest package record that is kept. A larger one is read by each caller.
 const LARGEST_RECORD: usize = 1 << 20;
 
+/// How many bytes one observation keeps in all. Past it, each read is the caller's alone.
+const MOST_KEPT: usize = 128 << 20;
+
 /// What a moment's ignored walks share.
-#[derive(Default)]
 pub struct Observation {
     entries: OnceLock<Result<Arc<Entries>, Unkeyable>>,
+    budget: Budget,
     folders: Cells<Folder>,
     records: Cells<Record>,
     /// Where each link leads, or nothing there.
     reals: Cells<Option<PathBuf>>,
+}
+
+impl Default for Observation {
+    fn default() -> Self {
+        Self::within(MOST_KEPT)
+    }
 }
 
 /// A package record as one read found it: its bytes and the stamp of the file it leads to, or
@@ -58,7 +68,7 @@ pub(super) enum Folder {
 pub(super) struct Found {
     pub(super) name: String,
     pub(super) kind: EntryKind,
-    meta: OnceLock<Option<Meta>>,
+    meta: OnceLock<Meta>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,16 +111,29 @@ impl Meta {
 }
 
 impl Found {
-    /// The entry's metadata, read once for the observation. `None` when it cannot be read.
+    /// The entry's metadata, read once for the observation. `None` when it cannot be read now,
+    /// which is not kept, so the next caller looks again.
     pub(super) fn meta(&self, folder: &Path) -> Option<Meta> {
-        *self.meta.get_or_init(|| {
-            let meta = fs::symlink_metadata(folder.join(&self.name)).ok()?;
-            Some(Meta::of(&self.name, &meta))
-        })
+        if let Some(meta) = self.meta.get() {
+            return Some(*meta);
+        }
+        let meta = fs::symlink_metadata(folder.join(&self.name)).ok()?;
+        Some(*self.meta.get_or_init(|| Meta::of(&self.name, &meta)))
     }
 }
 
 impl Observation {
+    /// An observation that keeps at most `most` bytes.
+    fn within(most: usize) -> Self {
+        Self {
+            entries: OnceLock::new(),
+            budget: Budget::new(most),
+            folders: Cells::default(),
+            records: Cells::default(),
+            reals: Cells::default(),
+        }
+    }
+
     /// What Git ignores at this moment, asked once for every view of it.
     pub fn entries(&self, files: &Files, until: Instant) -> Result<Arc<Entries>, Unkeyable> {
         let entries = self
@@ -124,9 +147,12 @@ impl Observation {
     pub(super) fn folder(&self, full: &Path, until: Instant) -> Option<Folder> {
         let cost = |folder: &Folder| match folder {
             Folder::Listed(entries) => entries.iter().map(|entry| entry.name.len() + 64).sum(),
-            Folder::Absent | Folder::TooLarge => 64,
+            Folder::Absent | Folder::TooLarge => 0,
         };
-        self.folders.get(full, || enumerate(full, until), cost).ok()
+        let budget = &self.budget;
+        self.folders
+            .get(budget, full, || enumerate(full, until), cost)
+            .ok()
     }
 
     /// The package record at `full`, read once for the observation by `read`. An error is not
@@ -138,25 +164,40 @@ impl Observation {
     ) -> Result<Record, E> {
         let cost = |record: &Record| match record {
             Some((bytes, _)) if bytes.len() > LARGEST_RECORD => usize::MAX,
-            Some((bytes, _)) => bytes.len() + 128,
-            None => 128,
+            Some((bytes, _)) => bytes.len(),
+            None => 0,
         };
-        self.records.get(full, read, cost)
+        self.records.get(&self.budget, full, read, cost)
+    }
+
+    /// Where the path `full` leads with every link followed, once for the observation, or `None`
+    /// when nothing is there.
+    fn real(&self, full: &Path) -> io::Result<Option<PathBuf>> {
+        let cost = |real: &Option<PathBuf>| real.as_ref().map_or(0, |real| real.as_os_str().len());
+        self.reals.get(&self.budget, full, || real(full), cost)
     }
 }
 
-impl Observation {
-    /// Where the path `full` leads with every link followed, once for the observation, or `None`
-    /// when nothing is there.
-    pub(super) fn real(&self, full: &Path) -> io::Result<Option<PathBuf>> {
-        let cost =
-            |real: &Option<PathBuf>| real.as_ref().map_or(64, |real| real.as_os_str().len() + 64);
-        self.reals.get(full, || real(full), cost)
+/// Where the path `path`, relative to the look's checkout, leads with every link followed, or
+/// `None` when nothing is there. The look's observation answers once for every walk.
+pub(super) fn resolved(look: &Look, path: &str) -> io::Result<Option<PathBuf>> {
+    let full = look.root.join(path);
+    match &look.observed {
+        Some(seen) => seen.real(&full),
+        None => real(&full),
     }
+}
+
+/// Enumerates the folder at `full` on disk, counted for the run's report.
+pub(super) fn read_dir(full: &Path) -> io::Result<fs::ReadDir> {
+    fastgate_base::trace::record_ignored_folder_read();
+    #[cfg(test)]
+    crate::files::tests::read_on_disk(crate::files::tests::OnDisk::Folder, full);
+    fs::read_dir(full)
 }
 
 /// Where the path `full` leads now with every link followed, or `None` when nothing is there.
-pub(super) fn real(full: &Path) -> io::Result<Option<PathBuf>> {
+fn real(full: &Path) -> io::Result<Option<PathBuf>> {
     match fastgate_base::path::canonical(full) {
         Ok(real) => Ok(Some(real)),
         Err(why) if is_absent(&why) => Ok(None),
@@ -167,6 +208,9 @@ pub(super) fn real(full: &Path) -> io::Result<Option<PathBuf>> {
 /// The entries of the folder at `full` in the order the system gives them. A name that is not
 /// UTF-8, or an entry that cannot be read, leaves the caller to refuse the folder itself.
 fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
+    if Instant::now() >= until {
+        return Err(());
+    }
     let listed = match read_dir(full) {
         Ok(listed) => listed,
         Err(why) if is_absent(&why) => return Ok(Folder::Absent),
@@ -189,3 +233,6 @@ fn enumerate(full: &Path, until: Instant) -> Result<Folder, ()> {
     }
     Ok(Folder::Listed(entries.into()))
 }
+
+#[cfg(test)]
+mod tests;

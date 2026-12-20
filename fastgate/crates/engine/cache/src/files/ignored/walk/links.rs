@@ -3,6 +3,7 @@
 
 use super::{Walk, is_link, known};
 use crate::files::Stop;
+use crate::files::ignored::observed::resolved;
 use crate::files::stamp::{Stamp, refused, sealed};
 use fastgate_base::fs::{file, link};
 use std::collections::BTreeSet;
@@ -102,8 +103,7 @@ impl Walk<'_> {
 
     /// The real path that the link at `link`, relative to the checkout's top, leads to, asked once.
     fn resolve(&mut self, link: &str) -> Option<PathBuf> {
-        let root = &self.look.root;
-        let ask = || fastgate_base::path::canonical(root.join(link)).ok();
+        let ask = || resolved(self.look, link).ok().flatten();
         self.resolved
             .entry(link.to_owned())
             .or_insert_with(ask)

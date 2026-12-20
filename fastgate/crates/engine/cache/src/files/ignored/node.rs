@@ -130,12 +130,7 @@ fn packages(look: &Look, path: &str) -> Result<Vec<(String, bool)>, Stop> {
 /// A link to a package of the checkout leads to files that count, and one into a package store to
 /// files that nobody edits. Any other one leads to code that changes unseen.
 fn stays(look: &Look, path: &str) -> Result<(), Stop> {
-    let full = look.root.join(path);
-    let real = match &look.observed {
-        Some(seen) => seen.real(&full),
-        None => observed::real(&full),
-    };
-    let real = match real {
+    let real = match observed::resolved(look, path) {
         Ok(Some(real)) => real,
         Ok(None) => return Ok(()),
         Err(_) => return Err(refused(path, "is a link that cannot be followed")),
