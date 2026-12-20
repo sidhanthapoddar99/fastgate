@@ -102,33 +102,43 @@ pub(super) fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
 /// `room` is what the run reserves on each shard, and what one of its cases may hold when its
 /// cases reserve their own.
+///
+/// The management connections come before the admissions lock, as they do for every case that
+/// reserves its room: the other order lets a run hold the lock while it waits for a connection
+/// that cases hold while they wait for the lock. A failure is undone after both are let go.
 pub(super) fn record(
     server: &Server,
     row: &RunRow,
     room: (u32, Option<u32>),
 ) -> fastgate_diag::Result<()> {
-    let _held = crate::capacity::lock_admissions(&server.dir)?;
-    for shard in 0..server.record.shards.len() {
-        if let Err(e) = record_shard(server, shard, row, room) {
-            return Err(undo_record(server, &row.run, shard, e));
+    let mut connections = (0..server.record.shards.len())
+        .map(|shard| {
+            server
+                .management(shard)
+                .map_err(|e| sql_error("reach the management database", &e))
+        })
+        .collect::<fastgate_diag::Result<Vec<_>>>()?;
+    // The shard whose step failed, after those before it were recorded.
+    let mut recorded = || -> Result<(), (usize, Box<fastgate_diag::Diagnostic>)> {
+        let _held = crate::capacity::lock_admissions(&server.dir).map_err(|e| (0, e))?;
+        for (shard, mgmt) in connections.iter_mut().enumerate() {
+            record_shard(mgmt, row, room).map_err(|e| (shard, e))?;
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    let recorded = recorded();
+    drop(connections);
+    recorded.map_err(|(shard, e)| undo_record(server, &row.run, shard, e))
 }
 
 fn record_shard(
-    server: &Server,
-    shard: usize,
+    mgmt: &mut crate::wire::Conn,
     row: &RunRow,
     (connections, first_case): (u32, Option<u32>),
 ) -> fastgate_diag::Result<()> {
-    let mut mgmt = server
-        .management(shard)
-        .map_err(|e| sql_error("reach the management database", &e))?;
-    records::check_format(&mut mgmt)
-        .map_err(|e| sql_error("read the broker's record format", &e))?;
-    crate::capacity::check(&mut mgmt, connections, first_case)?;
-    records::reserve_run(&mut mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
+    records::check_format(mgmt).map_err(|e| sql_error("read the broker's record format", &e))?;
+    crate::capacity::check(mgmt, connections, first_case)?;
+    records::reserve_run(mgmt, row, connections).map_err(|e| sql_error("record the run", &e))
 }
 
 pub(super) fn undo_record(

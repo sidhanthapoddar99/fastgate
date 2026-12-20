@@ -147,6 +147,9 @@ pub fn ensure(
     db: &Database,
     name: &str,
 ) -> fastgate_diag::Result<Ready> {
+    let port = server.record.shards[shard].port;
+    let _turn = crate::server::admin::build_turn(port, name)
+        .map_err(|e| failed(format!("could not wait for template {name}'s build: {e}")))?;
     let mut mgmt = server
         .management(shard)
         .map_err(|e| sql_error("reach the management database", &e))?;

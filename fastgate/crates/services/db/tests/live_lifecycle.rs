@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod broker;
 mod cleanup;
 mod setup;
 
@@ -90,6 +91,7 @@ fn lifecycle_live() {
     setup::a_copy_registers_each_name_before_it_exists(root);
     setup::a_case_gets_its_declared_connections_at_every_width(root);
     setup::a_short_server_runs_fewer_cases_at_once(root);
+    broker::a_run_that_registers_beside_busy_cases_waits_its_turn(root);
     cleanup::planned_names_do_not_authorize_cleanup(root);
     a_running_test_holds_no_broker_connection(root);
     cleanup::a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root);

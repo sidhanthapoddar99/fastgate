@@ -78,7 +78,7 @@ impl Conn {
             } else {
                 Traffic::Schema
             };
-            admission = Some(crate::server::admin::take(port, traffic, target.timeout)?);
+            admission = Some(crate::server::admin::take(port, traffic)?);
         }
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()

@@ -28,12 +28,8 @@ pub(super) fn migrate(
         .copied()
         .collect();
     let port = server.record.shards[shard].port;
-    let _builder = crate::server::admin::take(
-        port,
-        crate::server::admin::Traffic::Builder,
-        Duration::from_secs(30),
-    )
-    .map_err(|e| sql_error("reserve the template builder's connection", &e.into()))?;
+    let _builder = crate::server::admin::take(port, crate::server::admin::Traffic::Builder)
+        .map_err(|e| sql_error("reserve the template builder's connection", &e.into()))?;
     for schema in &db.schemas {
         let urls = Urls {
             server: server_url(server, shard),

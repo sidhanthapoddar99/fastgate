@@ -337,16 +337,15 @@ fn a_drop_that_fails_once_strands_no_room() {
     for file in ["cases/one.txt", "cases/two.txt"] {
         project.write(file, "");
     }
-    let hook = "before-drop = { command = [\"sh\", \"drop.sh\"] }\nenv = { APP_URL";
-    project.configure("env = { APP_URL", hook);
+    room_for_one(
+        &project,
+        "before-drop = { command = [\"sh\", \"drop.sh\"] }",
+    );
     let target = "[target.files]\nboundary = 'fixture'\nrunner = \"command\"\ndatabase = \"d\"\n\
         threads = 1\ntimeout = \"30s\"\n\
         per-file = { files = [\"cases/*.txt\"], command = [\"sh\", \"mark.sh\", \"{file}\"] }\n\n\
         [cache]";
     project.configure("[cache]", target);
-    let file = project.home().join("fastgate.toml");
-    let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
-    std::fs::write(file, limits).unwrap();
     commit(
         dir_of(&project),
         "a drop that fails once on a server with room for one copy",
@@ -379,9 +378,12 @@ fn a_drop_that_fails_once_strands_no_room() {
     );
 }
 
-/// A server with room for one copy, and `hooks` added to the database `d`.
+/// A server with room for one copy, and `hooks` added to the database `d`: ten connections leave
+/// six beside the reserved ones, and the target's registration and one case of three with its
+/// broker's connection take five.
 fn room_for_one(project: &Project, hooks: &str) {
-    project.configure("env = { APP_URL", &format!("{hooks}\nenv = {{ APP_URL"));
+    let declared = format!("{hooks}\nconnections-per-case = 3\nenv = {{ APP_URL");
+    project.configure("env = { APP_URL", &declared);
     let file = project.home().join("fastgate.toml");
     let limits = crate::common::project_text(&file).unwrap() + "max-connections = 10\n";
     std::fs::write(file, limits).unwrap();

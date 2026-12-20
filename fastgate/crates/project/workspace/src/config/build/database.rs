@@ -313,15 +313,23 @@ mod tests {
         assert!(shards_fault(&sourced(1)).is_none());
         assert!(shards_fault(&sourced(0)).is_some());
         assert!(shards_fault(&sourced(17)).is_some());
-        assert!(per_case_fault(&sourced(1)).is_none());
-        assert!(per_case_fault(&sourced(9_995)).is_none());
-        assert!(per_case_fault(&sourced(0)).is_some());
-        assert!(per_case_fault(&sourced(9_996)).is_some());
         assert!(globs_fault(&sourced(strings(&["canvas::*"]))).is_none());
         assert!(globs_fault(&sourced(strings(&["a[b"]))).is_some());
         assert!(docker_size("3g") && docker_size("512m"));
         for bad in ["3", "g", "3gb", "0g", "-1g", "3G"] {
             assert!(!docker_size(bad), "{bad}");
+        }
+    }
+
+    /// A case may hold from one connection to all a server of the most connections leaves it.
+    #[test]
+    fn connections_per_case_is_checked() {
+        for (per_case, ok) in [(1, true), (9_995, true), (0, false), (9_996, false)] {
+            assert_eq!(
+                per_case_fault(&sourced(per_case)).is_none(),
+                ok,
+                "{per_case}"
+            );
         }
     }
 }

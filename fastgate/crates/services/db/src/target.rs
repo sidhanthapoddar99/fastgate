@@ -179,6 +179,12 @@ impl Target {
         }
     }
 
+    /// The run file of the session, for a live test that stands in for other runs.
+    #[cfg(feature = "test-fixtures")]
+    pub(crate) fn run_file(&self) -> &RunFile {
+        &self.file
+    }
+
     fn stranded(&self) -> bool {
         self.file
             .within
