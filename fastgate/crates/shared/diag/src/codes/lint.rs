@@ -124,9 +124,10 @@ write `without = [\"lint\"]` or `[\"typecheck\"]` under `[gate]`.",
 pub const REPORT_LIMIT: Code = Code {
     id: "FG9015",
     exit: ExitClass::CouldNotRun,
-    title: "lint reports exceeded their combined limit",
-    explain: "Lint uses an allowance for the bytes native tools report and the findings it collects. \
-The reports did not fit, so fastgate cannot give a complete verdict. Run smaller groups of checks.",
+    title: "a unit's lint reports passed its limit",
+    explain: "Each lint unit has its own allowance for the bytes its tool reports and the findings \
+fastgate keeps from them. The message names the unit and the limit it passed. Its reports did not \
+fit, so fastgate cannot give a complete verdict for it. Split the unit into smaller ones.",
     next: Some("fastgate lint --help"),
 };
 

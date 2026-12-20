@@ -77,6 +77,7 @@ typecheck() {
 # fastgate rightly refuses FASTGATE_GUARD=off. No memory lid: the runner holds nothing else.
 user_scope=(systemd-run --user --scope --quiet --expand-environment=no -p MemorySwapMax=0 --)
 user_scope_works() { bare "${user_scope[@]}" true >/dev/null 2>&1; }
+no_user_scope() { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
 
 # tests <filters…> — cargo test narrowed to --only and --skip. libtest runs a test whose name holds
 # one of the --only filters, or any test when there is none, and leaves out every test whose name
@@ -92,13 +93,15 @@ tests() {
       *) die "$1 is not --only or --skip; $usage" ;;
     esac
   done
-  output="$scratch/tests.log"
-  user_scope_works \
-    || { err "the tests need a user systemd scope, and systemd-run --user could not start one"; exit 3; }
-  ( umask 077 && cd "$APP" && bare NO_COLOR=1 "${user_scope[@]}" \
+  output="$scratch/tests.log" started="$scratch/tests.started"
+  user_scope_works || no_user_scope
+  # The command leaves a mark once it runs inside the scope, so a scope that fails to start after
+  # the preflight is told from a test run that failed.
+  ( umask 077 && cd "$APP" && bare NO_COLOR=1 "${user_scope[@]}" bash -c ': > "$0" && exec "$@"' "$started" \
       cargo test --workspace --locked --no-fail-fast -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"} ) \
     >"$output" 2>&1 || result=$?
   cat -- "$output"
+  [[ -e $started ]] || no_user_scope
   grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$output" \
     || { err "the filters matched no passing test, or cargo reported none"; return 1; }
   return "$result"

@@ -2,9 +2,7 @@
 
 use super::reuse::{Ground, Settled};
 use super::{fault, schedule};
-use crate::commands::native_check::{
-    check_context, outcome, pick::Pick, probe::Observation, report_budget,
-};
+use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::UnitResult;
 use fastgate_exec::process::capture::Session;
@@ -102,13 +100,11 @@ pub(in crate::commands::native_check) fn check(
         ))
     })?;
     let work_check = lease.capture_check(serial);
-    let report_budget = report_budget();
     let ctx = check_context(
         loaded,
         pick,
         observed,
         threads,
-        &report_budget,
         Control {
             home: Some(home),
             project: Some(project),

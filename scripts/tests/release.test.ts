@@ -355,6 +355,20 @@ printf 'cargo-args:'; printf ' [%s]' "$@"; printf '\\n'
 printf 'test result: ok. ${passed} passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n'
 `;
 
+// A stand-in for `systemd-run --user --scope … -- <command>`: it runs the command after `--`. One
+// that `fails` starts the preflight's `true` and refuses every other scope, as a user manager that
+// refuses a unit after the preflight passed would. checks.sh hands its tools a bare environment, so
+// the choice is written into the stand-in.
+const fake_systemd_run = (fails: boolean) => `#!/usr/bin/env bash
+while (( $# )) && [[ $1 != -- ]]; do shift; done
+shift
+if ${fails} && [[ $1 != true ]]; then
+  echo "Failed to start transient scope unit: Unit run-fixture.scope was already loaded" >&2
+  exit 1
+fi
+exec "$@"
+`;
+
 let checkout: { dir: string; head: string } | undefined;
 async function checks_repo() {
   if (checkout) return checkout;
@@ -376,10 +390,11 @@ async function checks_repo() {
   return checkout;
 }
 
-async function fake_test(args: string[], passed = 1) {
+async function fake_test(args: string[], passed = 1, scope_fails = false) {
   const repo = await checks_repo();
   const bin = await mkdtemp(join(fixture, "cargo-"));
   await writeFile(join(bin, "cargo"), fake_cargo(passed), { mode: 0o755 });
+  await writeFile(join(bin, "systemd-run"), fake_systemd_run(scope_fails), { mode: 0o755 });
   const done = Bun.spawnSync(["bash", "scripts/release/checks.sh", "test", ...args], { cwd: repo.dir,
     env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, RELEASE_SHA: repo.head } });
   return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
@@ -406,6 +421,14 @@ test("a filtered run with no passing test fails, and so do a filter that looks l
   const changed = await fake_test(["--only", "a::", "--changed"]);
   expect(changed.out).toContain("--changed is not --only or --skip");
   expect(changed.code).not.toBe(0);
+});
+
+test("a test scope that systemd refuses after the preflight passed could not run, and never reads as a failed test", async () => {
+  const done = await fake_test(["--only", "a::"], 1, true);
+  expect(done.out).toContain("Failed to start transient scope unit");
+  expect(done.out).toContain("systemd-run --user could not start one");
+  expect(done.out).not.toContain("cargo-args:");
+  expect(done.code).toBe(3);
 });
 
 // The shards rest on libtest: under `-- <filters>` a test runs when its name holds one of them, and

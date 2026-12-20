@@ -2,7 +2,7 @@
 
 use crate::common::{Project, codes};
 use fastgate_diag::findings::Status;
-use fastgate_lint::{Control, Ctx, ReportBudget};
+use fastgate_lint::{Control, Ctx, ReportLimits};
 use fastgate_workspace::check::Tool;
 
 #[test]
@@ -745,7 +745,7 @@ esac
     target_os = "macos",
     ignore = "its 3 KiB paths pass the 1024-byte path limit of macOS"
 )]
-fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
+fn individually_small_oxlint_batches_can_exhaust_their_units_report_budget() {
     let mut p = Project::new(Tool::Oxlint, &[]);
     // Long shared path components reach the command-line batch limit with fewer files.
     let folder = vec!["a".repeat(218); 15].join("/");
@@ -758,7 +758,6 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
         };
         p.put(&path, text);
     }
-    let budget = ReportBudget::new(1 << 20, 2);
     let result = crate::common::run_one(
         &p.unit(Tool::Oxlint, &["src/**/*.ts"], &[]),
         Ctx {
@@ -767,7 +766,10 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
             threads: 1,
             limit: std::time::Duration::from_secs(30),
             control: Control {
-                report_budget: Some(&budget),
+                report_limits: Some(ReportLimits {
+                    bytes: 1 << 20,
+                    findings: 2,
+                }),
                 ..Control::default()
             },
         },
