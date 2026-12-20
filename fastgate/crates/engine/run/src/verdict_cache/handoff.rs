@@ -390,6 +390,9 @@ impl Run<'_> {
             let Some(run) = self.loaded.config.runs.get(target) else {
                 return false;
             };
+            // Only a target that needs no step takes a handoff, and its look asks every tool in
+            // its own `cwd`, so each check it rests on has that `cwd`. A question asked from a
+            // parent folder belongs to a target with steps, whose worker looks for itself.
             let target_cwd = run.cwd.as_deref().unwrap_or(&self.loaded.root);
             let env_dig = env_digest(keys, effective);
             for check in checks
