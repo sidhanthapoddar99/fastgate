@@ -131,6 +131,12 @@ fn spilled(
     (room, width): (Room, u16),
 ) -> (Head, Vec<Line<'static>>, Vec<Hint>) {
     let detail = model.detail(cx, at, room);
+    // A title of its own would be lost here, under the fixed one.
+    debug_assert!(
+        detail.title.spans.is_empty() || detail.title == Line::raw(TITLE),
+        "the Details box would drop the title {:?}",
+        detail.title
+    );
     let head = Head {
         title: Line::raw(TITLE),
         note: detail.right.clone(),

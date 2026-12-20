@@ -514,9 +514,11 @@ impl Detail {
         }
     }
 
-    /// A box that sums up rather than tells of a row, such as Now's last finished runs, with
-    /// its own title.
-    pub(crate) fn new(
+    /// A box with its own title: a pop-up over a setup page's row, or a box that sums up rather
+    /// than tells of a row, such as Analytics' "What stands out". The Details box beside or under
+    /// a list draws only its fixed title, so a page's detail for that box is made with
+    /// [`Self::details`], [`Self::named`] or [`Self::said`]; a test build stops on any other.
+    pub(crate) fn titled(
         cx: &Cx<'_>,
         title: impl Into<String>,
         right: impl Into<String>,

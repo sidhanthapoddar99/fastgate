@@ -266,7 +266,7 @@ pub(in crate::pages::analytics) fn graph_rows(cx: &Cx<'_>, data: &Data) -> u16 {
 pub(in crate::pages::analytics) fn graph(cx: &Cx<'_>, data: &Data, room: Room) -> Option<Detail> {
     let mut lines = told(cx, data, room.width);
     lines.truncate(usize::from(room.rows));
-    Some(Detail::new(cx, "What stands out", "", lines))
+    Some(Detail::titled(cx, "What stands out", "", lines))
 }
 
 /// Since when there are numbers, then a sentence for each starter that carries one, each wrapped

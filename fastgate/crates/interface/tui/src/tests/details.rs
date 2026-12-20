@@ -53,6 +53,40 @@ fn every_row_of_every_page_is_told_under_the_title_details() {
     }
 }
 
+/// The setup pages, whose rows open a pop-up with the row's own title, as the keys that open them.
+const SHEETS: [&str; 6] = [
+    "8",
+    "9",
+    "9 esc down enter",
+    "9 esc down down enter",
+    "9 esc down down down enter",
+    "9 esc down down down down enter",
+];
+
+#[test]
+fn every_row_of_a_setup_page_names_itself_in_its_pop_up() {
+    for keys in SHEETS {
+        let mut s = Stage::new(story());
+        s.press(keys);
+        let app = s.app();
+        assert!(app.page.is_setup(), "{keys}: {:?}", app.page);
+        let (cx, shown) = (app.cx().expect("a document"), app.shown.as_ref());
+        let shown = shown.expect("a page");
+        for at in 0..shown.fixed.items.len() {
+            let room = crate::pages::Room {
+                width: 60,
+                rows: crate::pages::Room::ALL,
+            };
+            let detail = shown.model.detail(&cx, at, room);
+            let title = plain(&detail.title.spans);
+            assert!(
+                detail.lines.is_empty() || !title.is_empty() && title != TITLE,
+                "{keys}: row {at} is titled {title:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_command_block_shows_what_c_copies() {
     for keys in every_page() {

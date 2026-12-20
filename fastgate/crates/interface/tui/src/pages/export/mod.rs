@@ -166,7 +166,7 @@ impl PageModel for ExportPage {
         lines.extend(wrapped(cx.theme, Role::Dim, &said(cx.export), width));
         lines.push(Line::default());
         lines.extend(wrapped(cx.theme, Role::Warn, BEFORE_SHARING, width));
-        Detail::new(cx, folder, "", lines)
+        Detail::titled(cx, folder, "", lines)
     }
 
     fn enter(&self, _: &Cx<'_>, _: Option<usize>) -> Enter {
