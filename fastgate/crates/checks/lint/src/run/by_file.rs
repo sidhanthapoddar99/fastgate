@@ -102,7 +102,11 @@ impl Observation {
     }
 }
 
-/// Identify the eligible files by subdividing only a partially checked batch.
+/// Identify the eligible files by subdividing only a partially checked batch. A batch of several
+/// kinds is split by kind first, because a formatter skips whole kinds it cannot format, which lie
+/// scattered through a sorted list, and halving costs two starts for each level above every
+/// scattered file. The split only groups the questions: the tool's own count still decides
+/// every file, and a kind it takes in part is halved as before.
 fn observe(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -136,11 +140,36 @@ fn observe(
             },
         });
     }
-    let (left, right) = chunk.split_at(chunk.len() / 2);
-    let mut split = observe(unit, ctx, argv, left)?;
-    split.append(observe(unit, ctx, argv, right)?);
+    let kinds = by_kind(chunk);
+    let mut split = Observation::default();
+    if kinds.len() > 1 {
+        for group in kinds.values() {
+            split.append(observe(unit, ctx, argv, group)?);
+        }
+        split.files.sort();
+        split.findings.sort();
+    } else {
+        let (left, right) = chunk.split_at(chunk.len() / 2);
+        split.append(observe(unit, ctx, argv, left)?);
+        split.append(observe(unit, ctx, argv, right)?);
+    }
     consistent(unit, report, &split)?;
     Ok(split)
+}
+
+/// The files of `chunk` by their kind: the extension of the file's name, or the whole name when it
+/// has none, in the chunk's order within each kind.
+fn by_kind(chunk: &[String]) -> std::collections::BTreeMap<&str, Vec<String>> {
+    let mut kinds = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for path in chunk {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let kind = match name.rsplit_once('.') {
+            Some((stem, extension)) if !stem.is_empty() => extension,
+            _ => name,
+        };
+        kinds.entry(kind).or_default().push(path.clone());
+    }
+    kinds
 }
 
 fn consistent(
@@ -194,6 +223,26 @@ pub fn chunks(files: &[String]) -> Vec<&[String]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_is_the_names_extension_or_the_whole_name() {
+        let files: Vec<String> = [
+            "a/b.ts",
+            "a/c.d.ts",
+            "e.ts",
+            "a/.gitignore",
+            "a/LICENSE",
+            "f.png",
+        ]
+        .map(String::from)
+        .into();
+        let kinds = by_kind(&files);
+        let kinds: Vec<_> = kinds.iter().map(|(k, v)| (*k, v.len())).collect();
+        assert_eq!(
+            kinds,
+            [(".gitignore", 1), ("LICENSE", 1), ("png", 1), ("ts", 3)]
+        );
+    }
 
     #[test]
     fn long_lists_are_split_and_short_ones_kept_whole() {

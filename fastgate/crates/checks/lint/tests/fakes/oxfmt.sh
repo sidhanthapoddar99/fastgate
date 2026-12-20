@@ -1,7 +1,8 @@
 #!/bin/sh
 # A stand-in for oxfmt 0.80: every file holding `ugly` would change. It answers --list-different
-# and --check as oxfmt does, skips `.py` and `.png` files as kinds it cannot format, and with
-# `state` set to `ignored` says that ignore rules excluded every file.
+# and --check as oxfmt does, skips `.py`, `.png` and `.sh` files as kinds it cannot format, or the
+# files the extended regex in `skips` names, as its ignore rules would, and with `state` set to
+# `ignored` says that ignore rules excluded every file.
 printf 'argv: %s\n' "$*" >> calls.log
 if [ "$1" = "--version" ]; then echo "Version: 0.80.0"; exit 0; fi
 check=0 paths="" next=""
@@ -19,7 +20,8 @@ for a in "$@"; do
 done
 files=$(for p in $paths; do
   if [ -d "$p" ]; then find "$p" -type f; elif [ -e "$p" ]; then echo "$p"; fi
-done | sed 's|^\./||' | grep -v -e '\.py$' -e '\.png$' -e '\.sh$' -e 'calls\.log' -e '^state$' | sort)
+done | sed 's|^\./||' | grep -v -E "$(cat skips 2>/dev/null || echo '\.py$|\.png$|\.sh$')" \
+  | grep -v -e 'calls\.log' -e '^state$' -e '^skips$' | sort)
 [ $check = 1 ] && printf 'Checking formatting...\n\n'
 if [ "$(cat state 2>/dev/null)" = ignored ] || [ -z "$files" ]; then
   echo "Expected at least one target file. All matched files may have been excluded by ignore rules." >&2
