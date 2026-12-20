@@ -21,7 +21,7 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Copy-pasted code | Clone detection | an opt-in command unit on the check rung | a refactor round |
 | Images and bundles build | Build verification | a command unit on the check rung | the first image or bundle |
 
-The template `templates/apps-stack/` holds every optional check above as a filled unit, with the command for each language: knip, deptry, `ruff check --select F401,F841`, bandit, pip-audit, `bun audit`, `cargo audit`, gitleaks and jscpd. Copy the ones the project needs. Two more fit the same shape: `govulncheck ./...` for Go, and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Staticcheck's U1000 finds unused Go code, and Clippy's `dead_code` already runs on the lint rung.
+Filled units to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks as opt-in units (knip, deptry with `ruff check --select F401,F841`, bandit, pip-audit, `bun audit`, `cargo audit`, gitleaks and jscpd), and `templates/bun-web/` holds a build check (`app-build`). Copy the ones the project needs. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs on the lint rung.
 
 An opt-in unit runs only when named, as `fastgate run knip gitleaks`, so the gate stays fast on every change. Run the opt-in checks by name when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the default gate.
 
@@ -84,15 +84,13 @@ Add hooks on the user's word, usually at the second contributor or with CI. A ho
 pre-commit:
   commands:
     lint:
-      run: fastgate lint            # the native lint and format units over the uncommitted changes
+      run: fastgate lint      # only while the lint and format rungs hold native units alone (below)
 pre-push:
   commands:
-    test:
-      run: fastgate run --changed origin/main   # the tests the branch reaches
+    gate:
+      run: fastgate gate --delta origin/main   # the whole gate over the branch; exit 0 when nothing changed
 ```
 
-Keep `fastgate merge` out of hooks, because it refuses to run under `GIT_INDEX_FILE`, which git sets for a hook (`03_commands.md` § `fastgate merge`).
-
-## CI
-
-CI runs `fastgate gate --delta <base>`, where `<base>` is the target branch on a pull request and the commit the branch held before a push. A CI checkout has no uncommitted changes, so a bare `fastgate gate` there checks nothing. `09_wiring.md` § In CI holds the rest.
+- `fastgate lint` exits 3 (FG9014) when a change selects a command unit on the lint or format rung, such as `ruff format --check` or golangci-lint. A project with such a unit leaves out the pre-commit hook, because only `fastgate gate` runs command units.
+- Use `fastgate gate --delta <base>` on pre-push, not `fastgate run --changed <base>`, because `run --changed` exits 3 (FG6026) when the branch has nothing beyond `<base>`, such as on a second push.
+- Keep `fastgate merge` out of hooks, because it refuses to run under `GIT_INDEX_FILE`, which git sets for a hook (`03_commands.md` § `fastgate merge`).

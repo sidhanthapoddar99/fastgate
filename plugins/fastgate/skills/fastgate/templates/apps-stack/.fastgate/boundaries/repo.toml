@@ -41,13 +41,14 @@ cache-inputs = "never"
 selection = "opt-in"
 
 # Copy-pasted code: 10 lines and 70 tokens repeated, production code only. It prints the share of
-# duplicated lines; add `--threshold <percent>` to fail above a share the team agreed.
+# duplicated lines; add `--threshold <percent>` to fail above a share the team agreed. jscpd is a
+# pinned devDependency of apps/web, as knip is, so every worktree measures with one version.
 [target.clones]
 description = "Copy-pasted code across the apps"
 runner = "command"
 rung = "check"
 command = [
-    "bunx", "jscpd", "apps", "--min-lines", "10", "--min-tokens", "70", "--reporters", "console",
+    "apps/web/node_modules/.bin/jscpd", "apps", "--min-lines", "10", "--min-tokens", "70", "--reporters", "console",
     "--ignore", "**/node_modules/**,**/target/**,**/.venv/**,**/dist/**,**/tests/**,**/*.test.*",
 ]
 reads = ["apps/**"]

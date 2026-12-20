@@ -15,6 +15,14 @@ executable = "node_modules/.bin/oxlint"
 version = "1.98.0"
 follows = ["web"]
 
+[target.web-oxfmt]
+runner = "oxfmt"
+rung = "format"
+root = "apps/web"
+executable = "node_modules/.bin/oxfmt"
+version = "0.83.0"
+follows = ["web"]
+
 [target.web-tsc]
 runner = "tsc"
 rung = "typecheck"

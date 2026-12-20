@@ -6,18 +6,11 @@ description = "The engine's crates"
 runner = "rust"
 manifest = "apps/engine/Cargo.toml"
 
-# Clippy on both rungs with the same root, version and arguments, so the typecheck rung reuses the
-# lint result and Clippy runs once.
+# Clippy on the lint rung. A passing Clippy has type-checked every module it checked, so the gate's
+# typecheck rung takes its pass for the Rust files (fastgate 0.4.3 and newer).
 [target.engine-clippy]
 runner = "clippy"
 rung = "lint"
-root = "apps/engine"
-version = "0.1.100"
-follows = ["engine"]
-
-[target.engine-clippy-types]
-runner = "clippy"
-rung = "typecheck"
 root = "apps/engine"
 version = "0.1.100"
 follows = ["engine"]

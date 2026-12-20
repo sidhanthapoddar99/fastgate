@@ -4,6 +4,8 @@ uses = ["schema"]
 # The whole suite on pytest-xdist workers, each with a PostgreSQL server of its own. fastgate sets
 # the worker count from the run's grant, so `args` sets no `-n`. Each worker finds its server's URL
 # in TEST_WORKER_DATABASE_URLS by its index. pyproject's addopts leaves out `fuzz` and `perf`.
+# `--dist loadfile` keeps each file's fixtures in one worker, and `--max-worker-restart 0` fails the
+# run on a crashed worker instead of hiding the crash behind a replacement.
 [target.api]
 description = "The API's tests against PostgreSQL"
 runner = "pytest"
@@ -11,6 +13,7 @@ cwd = "apps/api"
 split = false
 database = "app"
 worker-urls-env = "TEST_WORKER_DATABASE_URLS"
+args = ["--dist", "loadfile", "--max-worker-restart", "0"]
 
 [target.api-ruff]
 runner = "ruff"
@@ -18,6 +21,14 @@ rung = "lint"
 root = "apps/api"
 executable = ".venv/bin/ruff"
 version = "0.17.7"
+follows = ["api"]
+
+# `ruff format` has no native unit, so it runs as a command unit on the format rung.
+[target.api-ruff-format]
+runner = "command"
+rung = "format"
+cwd = "apps/api"
+command = [".venv/bin/ruff", "format", "--check"]
 follows = ["api"]
 
 [target.api-mypy]
@@ -49,25 +60,35 @@ cache-inputs = "never"
 tier = "heavy"
 selection = "opt-in"
 
-# Unused, missing and transitive dependencies.
+# Unused, missing and transitive dependencies, then unused imports and variables.
 [target.api-deptry]
 description = "The API's dependency census"
 runner = "command"
 rung = "check"
 cwd = "apps/api"
-command = [".venv/bin/deptry", "."]
+command = ["sh", "-c", ".venv/bin/deptry . && .venv/bin/ruff check --select F401,F841 ."]
 selection = "opt-in"
 
-# Security patterns in the source, then known-vulnerable dependencies. The advisory database
-# changes without a commit, so the scan never keeps a pass.
+# Security patterns in the source. They depend only on the files, so the scan keeps its pass.
+[target.api-bandit]
+description = "The API's security patterns"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = [".venv/bin/bandit", "-q", "-r", "app"]
+selection = "opt-in"
+
+# Known-vulnerable dependencies. `pipefail` makes a failed `uv export` fail the unit, where a plain
+# pipe would hand pip-audit nothing and pass. The advisory database changes without a commit, so
+# the scan never keeps a pass.
 [target.api-audit]
-description = "The API's security scan"
+description = "The API's dependency advisories"
 runner = "command"
 rung = "check"
 cwd = "apps/api"
 command = [
-    "sh", "-c",
-    "set -e; .venv/bin/bandit -q -r app; uv export --no-hashes --quiet | .venv/bin/pip-audit --strict -r /dev/stdin",
+    "bash", "-o", "pipefail", "-c",
+    "uv export --no-hashes --quiet | .venv/bin/pip-audit --strict -r /dev/stdin",
 ]
 cache-inputs = "never"
 selection = "opt-in"

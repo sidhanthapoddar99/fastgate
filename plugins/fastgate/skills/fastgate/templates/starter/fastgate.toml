@@ -1,6 +1,7 @@
 # The first config of a repository that has no app yet, only its own command `ctl` and the checks
 # `ctl check` makes of the whole tree. The tree:
-#   ctl              the repository's command; `ctl check` proves the layout and the settings
+#   ctl              the repository's command; `ctl check` proves the layout and the settings.
+#                    Replace `./ctl check` with the repository's own check script, if it has another
 #   scripts/         what `ctl` runs
 #   AGENTS.md, README.md   read by no test
 # `ctl check` runs as the test rung's target until the first app has tests, so the gate can pass.

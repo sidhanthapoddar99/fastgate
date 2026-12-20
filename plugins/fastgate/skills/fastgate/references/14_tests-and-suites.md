@@ -16,7 +16,7 @@ A unit test beside non-trivial logic is ordinary work at any stage and needs no 
 | Random and malformed input, invariants | Property-based testing, fuzzing | an opt-in target | a parser or a codec exists |
 | Load, stress, leaks, benchmarks | Performance testing | an opt-in target with `cache-inputs = "never"` | a latency or throughput target exists |
 
-Runners: pytest, Vitest, Jest, `bun test`, `cargo test`, `go test`, CTest and `dotnet test` run as native targets. Playwright runs as a `command` target. Hypothesis and fast-check run inside pytest and Vitest. cargo-fuzz, pytest-benchmark, criterion and k6 run as `command` targets. `templates/apps-stack/` has a filled target for each optional kind.
+Runners: pytest, Vitest, Jest, `bun test`, `cargo test`, `go test`, CTest and `dotnet test` run as native targets. Playwright runs as a `command` target. Hypothesis and fast-check run inside pytest and Vitest. cargo-fuzz, pytest-benchmark, criterion and k6 run as `command` targets. `templates/apps-stack/` has filled opt-in targets for property tests (Hypothesis, fast-check, cargo-fuzz) and benchmarks (pytest-benchmark, criterion), and `templates/fullstack/` has the browser suite.
 
 A Go fuzz target is a test function, so the `go` runner already judges it with its seed corpus on every run. Run it with `-fuzz` only by name, because fuzzing has no natural end.
 
@@ -42,7 +42,7 @@ Keep no root `tests/` folder for several apps. Each app owns its suite, so its b
 - Pay a setup once per run or once per suite, not once per test, such as one migration per run and one database copy per suite, because a setup per test multiplies by the size of the suite.
 - Wait for the exact state a test needs, such as a health check or a row, never for a fixed time, because a sleep that passes on an idle machine fails on a shared one.
 - Give each wait one deadline, a constant the whole suite shares, of about a minute. The deadline only turns a hang into a failure, so a passing test never waits for it. A 15 s deadline fails tests that pass alone once the suite runs beside builds on a busy machine.
-- Put a heavy test behind a switch that is off by default, because every default run would otherwise pay for it. In Cargo the switch is a feature with `required-features`, so the default build skips its compile too. In pytest it is a marker, such as `heavy`, that `addopts = "-m 'not heavy'"` leaves out. Then give the heavy test an opt-in target whose command turns the switch on, such as `features = ["heavy-tests"]` on a Rust target or `args = ["-m", "heavy"]` on a pytest one, because a test behind a switch that nothing turns on never runs.
+- Put a heavy test behind a switch that is off by default, because every default run would otherwise pay for it. In Cargo the switch is a feature with `required-features`, so the default build skips its compile too (`15_test-speed.md` § Rust builds that write less shows the `Cargo.toml` form). In pytest it is a marker, such as `heavy`, that `addopts = "-m 'not heavy'"` leaves out. Then give the heavy test an opt-in target whose command turns the switch on, such as `features = ["heavy-tests"]` on a Rust target or `args = ["-m", "heavy"]` on a pytest one, because a test behind a switch that nothing turns on never runs.
 - Test the contract, not old bytes. Assert what the code promises: an output's shape, a round trip, a refusal by name. A test that compares output byte for byte with an old release fails on every intended change.
 - A state machine's tests cover every allowed move, at least one refused move, and a way out of every state that is not final (`17_state-machines.md` § Converting one machine), because a machine tested one call at a time misses the order of events that breaks it.
 
@@ -55,7 +55,10 @@ Keep no root `tests/` folder for several apps. Each app owns its suite, so its b
 - Build the schema with the migration tool and the migration files production uses, in `build-template`, because a schema copied any other way can differ from production in roles, grants and settings.
 - Give each case or each file its own copy of the migrated template, as `database` on a Rust or `command` target does. A copy takes milliseconds where a migration takes seconds.
 - Wrapping each test in a transaction that it rolls back is faster than a copy, but only for code that opens no transaction of its own.
-- A pytest suite with many database tests runs on pytest-xdist workers with `worker-urls-env`, each worker with a server of its own. Read the worker's database URL in a fixture, never at import, because a worker imports its conftest files before it knows its index. Close every database the tests open before the controller exits.
+- A pytest suite with many database tests runs on pytest-xdist workers with `worker-urls-env`, each worker with a server of its own. Give its target `args = ["--dist", "loadfile", "--max-worker-restart", "0"]`, because fastgate sets the worker count but not these: `loadfile` keeps a file's fixtures in one worker, and a crashed worker then fails the run instead of being replaced, which would hide the crash.
+- Read the worker's database URL in a fixture, never at import, because a worker imports its conftest files before it knows its index.
+- Take the worker's index from its name, `gw<n>`, and refuse any other name and any index past the end of the URL list, because a guessed server shares another worker's data.
+- Drop only a database this run created, after a crash or a SIGTERM too: check its name against a fixed pattern and a marker the run set at creation, such as a comment, and never adopt one that already has the name, because a cleanup that drops by name alone can drop someone else's database.
 - A failed connect fails with a message alone. A traceback can print the arguments of a driver's frames, and those can hold the password.
 - `15_test-speed.md` § Database suites holds the numbers for sizing pools and workers.
 
@@ -69,22 +72,6 @@ Add it on the user's word, when a user flow is worth protecting. It is Playwrigh
 
 1. Add `@playwright/test` to that frontend's devDependencies and `"test:e2e": "playwright test"` to its scripts.
 2. Make the script start what it tests: a built stack on throwaway data, under its own Compose project name. Never the development servers, because their state differs from run to run.
-3. Give it an opt-in `command` target. `templates/fullstack/.fastgate/boundaries/system.toml` is a filled one:
-
-```toml
-# .fastgate/boundaries/system.toml
-paths = [".fastgate/boundaries/system.toml"]
-uses = ["http", "browser"]       # the boundaries of both halves, so a change to either reaches it
-
-[target.e2e]
-description = "The end-to-end suite in a browser"
-runner = "command"
-command = ["bun", "run", "test:e2e"]
-cwd = "frontend"
-tier = "heavy"
-budget = "10m"                   # a plain command is one case, so this limits the whole suite
-timeout = "30m"
-selection = "opt-in"             # run it by name: fastgate run e2e
-```
+3. Give it an opt-in `command` target with `tier = "heavy"` and a `budget` for the whole suite, in a boundary file whose `uses` names the boundaries of both halves, as `templates/fullstack/.fastgate/boundaries/system.toml` does. Run it by name: `fastgate run e2e`.
 
 Keep the browser suite out of the default gate, because a browser on every change makes agents stop running the gate. Once added, it stays.
