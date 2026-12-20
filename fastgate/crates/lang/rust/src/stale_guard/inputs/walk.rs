@@ -180,9 +180,8 @@ mod tests {
     const CHILD: &str = "FG_TEST_CHILD";
 
     fn git(dir: &Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let status = fastgate_base::test_git::command(dir)
             .args(args)
-            .current_dir(dir)
             .status()
             .unwrap();
         assert!(status.success(), "git {args:?}");

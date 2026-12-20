@@ -1,7 +1,7 @@
 use super::*;
 use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
-use std::{cell::RefCell, fs, process::Command, sync::Arc, time::Duration};
+use std::{cell::RefCell, fs, sync::Arc, time::Duration};
 
 // Its search path and the tool link it makes use Unix paths.
 #[cfg(unix)]
@@ -213,15 +213,8 @@ fn shell() -> String {
     }
 }
 
-/// Runs git with no variable from the caller, so a calling hook's `GIT_DIR` never reaches it.
-/// Windows has no fixed path for git, so there it is found on `PATH`, the one variable kept.
 fn git(root: &Path, args: &[&str]) {
-    let mut command = Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" });
-    command.args(args).current_dir(root).env_clear();
-    if cfg!(windows) {
-        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
-    }
-    assert!(command.status().unwrap().success());
+    fastgate_base::test_git::git(root, args);
 }
 
 #[test]

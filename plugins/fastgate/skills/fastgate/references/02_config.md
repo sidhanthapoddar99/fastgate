@@ -906,6 +906,7 @@ fastgate removes variables that belong to one terminal or login session, because
 | desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SEAT`, `XDG_VTNR`, `XDG_SESSION_*` |
 | systemd | what it sets for one start of a service, its service protocol and its pressure watch: `INVOCATION_ID`, `MANAGERPID`, `MANAGERPIDFDID`, `SYSTEMD_EXEC_PID`, `JOURNAL_STREAM`, `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_PIDFDID`, `LISTEN_FDNAMES`, `NOTIFY_SOCKET`, `WATCHDOG_PID`, `WATCHDOG_USEC`, `MEMORY_PRESSURE_WATCH`, `MEMORY_PRESSURE_WRITE`, `CPU_PRESSURE_WATCH`, `CPU_PRESSURE_WRITE`, `IO_PRESSURE_WATCH` and `IO_PRESSURE_WRITE`. Its folder and hook variables, such as `STATE_DIRECTORY` or `EXIT_STATUS`, stay, because a test may read them |
 | locale | on Linux and macOS, `LANG`, `LANGUAGE` and `LC_*`, replaced by one `LC_ALL`: `C.UTF-8`, else `en_US.UTF-8`, else `C` |
+| git | every name `git rev-parse --local-env-vars` lists: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_PREFIX`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT` and the rest. A git hook, `git bisect run` or `git rebase --exec` sets them for the caller's repository, and a test's `git init` under an inherited `GIT_DIR` rewrites that repository's config. Steps lose them too, in either mode. `pass-env` does not keep them; a target or step that needs one sets it in its own `env`. fastgate's own git calls still read a hook's index |
 
 | To | Write |
 |---|---|

@@ -63,6 +63,14 @@ fn local_vars() -> fastgate_diag::Result<&'static [String]> {
         .map_err(|why| fail(&codes::git::GIT_FAILED, why.clone()))
 }
 
+/// Every repository-local variable, config ones included. No test or step fastgate starts inherits
+/// one: a hook's or `git bisect run`'s `GIT_DIR` names the caller's repository, never one a test
+/// makes, and a `git init` under it rewrites the caller's config. A target's own `env` may still set
+/// one.
+pub fn workload_vars() -> fastgate_diag::Result<&'static [String]> {
+    local_vars()
+}
+
 /// Local variables that carry config, not a repository: a container passes `safe.directory` this
 /// way, and like the user's config files they are kept.
 const CONFIG_VARS: [&str; 2] = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];

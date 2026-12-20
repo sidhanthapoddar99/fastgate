@@ -76,9 +76,9 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     };
     if !exit.success() {
         owned::block_launches();
-        return Err(io::Error::other(format!(
-            "case supervisor ended with {exit}"
-        )));
+        // The supervisor wrote its reason last; output it cannot finish leaves the status alone.
+        let stderr = pipes::finish(stderr, Instant::now() + super::CLEANUP).unwrap_or_default();
+        return Err(super::supervisor_failed(exit, &stderr));
     }
     let outcome = super::report::read(&report).inspect_err(|_| owned::block_launches())?;
     if outcome.survivors {

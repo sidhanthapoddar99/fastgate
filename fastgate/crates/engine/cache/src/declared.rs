@@ -429,5 +429,25 @@ fn refusal(why: &str) -> Unkeyable {
     Unkeyable(why.into())
 }
 
+/// The refusal for a lookup, `what`, whose candidate `path` the guarded resolver blocked. It names
+/// the rule that fired: a folder in the spelled path whose name fastgate never opens, or else a
+/// link on the way that cannot be followed safely. A folder that is private or unreadable is
+/// skipped as a miss, never refused, so the text does not blame one.
+fn blocked(what: &str, path: &Path) -> Unkeyable {
+    let named = path.ancestors().filter(|part| forbidden(part)).last();
+    Unkeyable(match named {
+        Some(folder) => format!(
+            "{what} crosses `{}`, a name fastgate never opens because it can hold credentials \
+             (`.env`, `.env.<name>` other than `.env.template`, or `.cswap`)",
+            folder.display()
+        ),
+        None => format!(
+            "{what} reaches `{}` through a link fastgate cannot follow safely: a link to a name \
+             it never opens, a loop, a link it cannot read, or `..` after a missing folder",
+            path.display()
+        ),
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests;
