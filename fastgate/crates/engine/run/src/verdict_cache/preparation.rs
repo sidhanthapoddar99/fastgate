@@ -226,9 +226,14 @@ impl Run<'_> {
         } else {
             PreparationOutcome::Unproven
         };
-        let (paths, removed, unnamed) = match row {
+        let Named {
+            paths,
+            removed,
+            unnamed,
+            new_folders,
+        } = match row {
             Some(row) => self.named_changes(&row.paths, seal, dir),
-            None => (Vec::new(), 0, None),
+            None => Named::none(None),
         };
         let mut note = super::preparation_note::change(
             step,
@@ -248,25 +253,45 @@ impl Run<'_> {
             let lacking = [(target, format!("before it started: {why}"))];
             super::preparation_note::unverified(&mut note, lacking, self.redactor());
         }
-        super::preparation_note::overlap(
-            &mut note,
-            seal.peers.iter().map(String::as_str),
-            self.redactor(),
-            "since preparation",
-        );
+        let peers = seal.peers.iter().map(String::as_str);
+        match new_folders
+            .iter()
+            .find_map(|folder| self.ignored_folder(folder))
+        {
+            Some((folder, hint)) => super::preparation_note::new_ignored_folder(
+                &mut note,
+                (&folder, &hint),
+                peers,
+                self.redactor(),
+            ),
+            None => super::preparation_note::overlap(
+                &mut note,
+                peers,
+                self.redactor(),
+                "since preparation",
+            ),
+        }
         let message = note.at_handoff();
         self.preparation.insert(target.into(), note);
         message
     }
 
+    /// A folder that appeared after the coordinator's look, as shown, with the `.fastignore` advice
+    /// for it, when Git ignores it and masking hides neither. Such a folder is most often a build
+    /// or cache folder that a target of the run made, which the project counts by mistake.
+    fn ignored_folder(&self, folder: &std::path::Path) -> Option<(String, String)> {
+        let shown = self.redactor().visible_ignored(folder)?;
+        let relative = fastgate_base::path::slashes(folder)?;
+        if !self.place.repo.ignores(&relative).ok()? {
+            return None;
+        }
+        let hint = self.place.exclude.hint(folder)?;
+        (!self.redactor().protects(&hint)).then_some((shown, hint))
+    }
+
     /// The paths that differ from the coordinator's index, or why none can be named.
-    fn named_changes(
-        &self,
-        current: &Preparation,
-        seal: &Seal,
-        dir: &Claimed,
-    ) -> (Vec<std::path::PathBuf>, usize, Option<String>) {
-        let none = |why: String| (Vec::new(), 0, Some(why));
+    fn named_changes(&self, current: &Preparation, seal: &Seal, dir: &Claimed) -> Named {
+        let none = |why: String| Named::none(Some(why));
         if seal.folders == Some(current.digest()) {
             return none(
                 "every file and folder of its proof matches the coordinator's, so what changed is \
@@ -293,7 +318,15 @@ impl Run<'_> {
                 "every row matches the coordinator's index, though the two proofs differ".into(),
             );
         }
-        (paths, removed, None)
+        let new_folders = (current.new_folders(&bytes, &paths).into_iter())
+            .map(std::path::Path::to_path_buf)
+            .collect();
+        Named {
+            paths,
+            removed,
+            unnamed: None,
+            new_folders,
+        }
     }
 
     fn unindexed(&self, why: &Unindexed, current: &Preparation) -> String {
@@ -350,5 +383,25 @@ impl Run<'_> {
         };
         self.worker_revision(target)
             .is_some_and(|row| row.paths.digest() == expected)
+    }
+}
+
+/// What a worker can name of its changed proof: the current paths, how many were removed, why none
+/// is named, and the folders among the paths that appeared after the coordinator's look.
+struct Named {
+    paths: Vec<std::path::PathBuf>,
+    removed: usize,
+    unnamed: Option<String>,
+    new_folders: Vec<std::path::PathBuf>,
+}
+
+impl Named {
+    fn none(unnamed: Option<String>) -> Self {
+        Self {
+            paths: Vec::new(),
+            removed: 0,
+            unnamed,
+            new_folders: Vec::new(),
+        }
     }
 }
