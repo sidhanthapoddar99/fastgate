@@ -265,19 +265,28 @@ fn refused(config: &str, local: Option<&str>) -> (String, i32) {
 #[test]
 fn a_waiver_names_paths_and_comes_only_from_a_committed_file() {
     let anywhere = "does not start with a folder name";
+    let mut wrong = Vec::new();
     for (waiver, said) in [
         ("lint = ['**']", anywhere),
         ("lint = ['*/**']", anywhere),
         ("lint = ['**/*.*']", anywhere),
         ("lint = ['**/{*,foo}']", anywhere),
-        ("lint = ['**/[^/]*']", anywhere),
+        ("lint = ['**/[^/]*']", "a character class"),
         ("lint = ['**/*.rs']", anywhere),
         ("lint = ['*.py']", anywhere),
         ("lint = ['{api,*}/x/**']", anywhere),
-        ("lint = ['[a]pi/**']", anywhere),
+        ("lint = ['[a]pi/**']", "a character class"),
+        ("lint = ['{api/[}],*}/**']", "a character class"),
+        ("lint = ['api/[ab]/**']", "a character class"),
+        (
+            "lint = ['{api,web}{1,2,3,4,5,6,7,8,9}{1,2,3,4,5,6,7,8,9}{1,2}/**']",
+            "brace alternatives",
+        ),
         ("lint = ['*\\*']", "separates folders with `\\`"),
         ("lint = ['api\\scripts\\**']", "separates folders with `\\`"),
         ("lint = ['C:/api/**']", "names a drive"),
+        ("lint = ['C:api/**']", "names a drive"),
+        ("lint = ['{api,c:x}/**']", "names a drive"),
         ("lint = ['//server/share/**']", "is absolute"),
         ("lint = ['/api/**']", "is absolute"),
         ("lint = ['../api/**']", "a `..` component"),
@@ -286,9 +295,11 @@ fn a_waiver_names_paths_and_comes_only_from_a_committed_file() {
         ("lint = ['']", "is empty"),
     ] {
         let (out, exit) = refused(&format!("[gate.without-paths]\n{waiver}"), None);
-        assert_ne!(exit, 0, "{waiver}: {out}");
-        assert!(out.contains(said), "{waiver}: {said}: {out}");
+        if exit == 0 || !out.contains(said) {
+            wrong.push(format!("{waiver}: wanted `{said}`, exit {exit}: {out}"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let (out, _) = refused("[gate.without-paths]\nlint = ['**/*.rs']", None);
     assert!(
         out.contains("`gate.without`"),

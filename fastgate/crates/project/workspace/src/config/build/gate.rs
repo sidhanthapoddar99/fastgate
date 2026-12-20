@@ -153,6 +153,14 @@ fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
             "`{glob}` separates folders with `\\`; write `/`, the only separator a waiver takes"
         ));
     }
+    // A class can hide a brace or a separator, as `{api/[}],*}` hides `*`, so the brace reading
+    // below could see a different glob from the compiler's. A waiver names paths and needs none.
+    if glob.contains(['[', ']']) {
+        return Some(format!(
+            "`{glob}` holds a character class `[...]`; a waiver names folders and files, so \
+             write each name out, or list them as `{{a,b}}`"
+        ));
+    }
     let Some(alternatives) = alternatives(glob) else {
         return Some(format!(
             "`{glob}` has more than {MAX_ALTERNATIVES} brace alternatives"
@@ -164,7 +172,7 @@ fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
             format!("`{glob}` holds a `..` component; a waiver names paths inside the project")
         } else if one.starts_with('/') {
             format!("`{glob}` is absolute; a waiver is relative to the project root")
-        } else if first.len() == 2 && first.ends_with(':') {
+        } else if is_drive(first) {
             format!("`{glob}` names a drive; a waiver is relative to the project root")
         } else if first.is_empty() || first == "." || first.contains(GLOB_CHARACTERS) {
             format!(
@@ -179,8 +187,16 @@ fn waiver_fault(glob: &str, rung: GateRung) -> Option<String> {
     })
 }
 
-/// The characters that make a path component a pattern rather than a name.
-const GLOB_CHARACTERS: &[char] = &['*', '?', '[', ']', '{', '}'];
+/// Whether a first component starts with a Windows drive, as `C:` and the drive-relative `C:foo`
+/// do.
+fn is_drive(first: &str) -> bool {
+    let mut chars = first.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':')
+}
+
+/// The characters that make a path component a pattern rather than a name. A class is refused
+/// before this is read.
+const GLOB_CHARACTERS: &[char] = &['*', '?', '{', '}'];
 
 /// Past this many brace alternatives a waiver is refused, because a list that long is a mistake
 /// and expanding it costs more than it is worth.
@@ -197,11 +213,13 @@ fn alternatives(glob: &str) -> Option<Vec<String>> {
             done.push(one);
             continue;
         };
+        // Every string still to expand yields at least one alternative, so the count is known
+        // before any copy is made.
+        if done.len() + todo.len() + parts.len() > MAX_ALTERNATIVES {
+            return None;
+        }
         for part in parts {
             todo.push(format!("{}{part}{}", &one[..open], &one[close + 1..]));
-        }
-        if done.len() + todo.len() > MAX_ALTERNATIVES {
-            return None;
         }
     }
     Some(done)
