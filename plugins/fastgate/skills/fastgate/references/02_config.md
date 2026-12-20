@@ -504,7 +504,7 @@ components = ["clippy", "rustfmt"]
 | `root` | the unit's working folder, relative to the project root |
 | `paths` | the files or folders it checks |
 | `executable` | the tool's path, relative to `root`, such as `.venv/bin/ruff`. Without it, the tool comes from `PATH` |
-| `launcher` | words before the tool, such as `["uv", "run"]` |
+| `launcher` | words before the tool, such as `["uv", "run"]`. Under `["bun", "run"]` or a bare `["bun"]`, flags allowed, fastgate hands Bun the file it resolved, such as `./node_modules/.bin/tsc`, so a package script named after the tool never runs in its place |
 | `args` | extra words for the tool |
 | `project-file` | for `tsc` and `bun-check`: its config. Without it, the nearest `tsconfig.json` from `root` up. A project with `references` is refused |
 
