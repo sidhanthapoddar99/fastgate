@@ -253,12 +253,7 @@ fn render(
             format!("target `{target}`: no part matches the requested case"),
         ));
     }
-    // A text one part of the target took is not left over by the target.
-    let parts = merged.unmatched.iter().map(|left| (false, left.as_slice()));
-    let unmatched = driver
-        .work
-        .filter
-        .map_or_else(Vec::new, |f| f.left_over_everywhere(parts));
+    let unmatched = merged.left_over(driver.work.filter);
     let log_name = format!("{target}.log");
     let log = if batch.checkpoint() {
         None
@@ -486,6 +481,17 @@ struct Merge {
 }
 
 impl Merge {
+    /// The texts of a filter of several that no part of the target took. A text one part took is
+    /// not left over by the target, and a part that did not run could have taken any text, so a
+    /// target with such a part leaves nothing over.
+    fn left_over(&self, filter: Option<&fastgate_run::contract::Filter>) -> Vec<String> {
+        if self.incomplete || !self.untouched.is_empty() {
+            return Vec::new();
+        }
+        let parts = self.unmatched.iter().map(|left| (false, left.as_slice()));
+        filter.map_or_else(Vec::new, |f| f.left_over_everywhere(parts))
+    }
+
     fn add(
         &mut self,
         name: &str,
@@ -953,6 +959,36 @@ mod tests {
                 "{ended:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_that_did_not_run_excuses_every_text_its_siblings_left_over() {
+        let filter = fastgate_run::contract::Filter::holds(vec!["foo".into(), "bar".into()])
+            .expect("two texts");
+        let ran = || Merge {
+            unmatched: vec![vec!["bar".to_owned()]],
+            ..Merge::default()
+        };
+        assert_eq!(ran().left_over(Some(&filter)), ["bar"]);
+        let mut warnings = Vec::new();
+        let mut stopped = ran();
+        let gone = Settled::Stopped("the run stopped first".into());
+        stopped
+            .add(
+                "b",
+                Some(gone),
+                true,
+                Some(StopReason::CaseFailure),
+                &mut warnings,
+            )
+            .unwrap();
+        assert!(stopped.incomplete || !stopped.untouched.is_empty());
+        assert!(stopped.left_over(Some(&filter)).is_empty());
+        let untouched = Merge {
+            untouched: vec!["b".into()],
+            ..ran()
+        };
+        assert!(untouched.left_over(Some(&filter)).is_empty());
     }
 
     #[test]

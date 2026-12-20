@@ -709,10 +709,8 @@ fn run_targets(
     )?;
     // A worker runs one leaf, so only the coordinator sees whether another target took a text.
     if let (None, Some(filter)) = (run.job, filter) {
-        let leaves = report.targets.iter();
-        let leaves = leaves.map(|t| (t.filter_missed, t.unmatched.as_slice()));
         let show = session::run_redactor(config, Some(filter));
-        let missed = filter.missed_everywhere(leaves, |text| show.apply(text));
+        let missed = report.missed_texts(filter, |text| show.apply(text));
         report.diagnostics.extend(missed);
     }
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.

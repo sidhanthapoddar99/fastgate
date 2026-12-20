@@ -333,6 +333,18 @@ pub struct Report {
 }
 
 impl Report {
+    /// The error of each text of `filter` that no target took, shown by `show`, which hides any
+    /// secret a text holds. A run that stopped early left cases or targets unrun that could have
+    /// taken any text, so it names none.
+    pub fn missed_texts(&self, filter: &Filter, show: impl Fn(&str) -> String) -> Vec<Diagnostic> {
+        if self.stopped.is_some() {
+            return Vec::new();
+        }
+        let leaves = self.targets.iter();
+        let leaves = leaves.map(|t| (t.filter_missed, t.unmatched.as_slice()));
+        filter.missed_everywhere(leaves, show)
+    }
+
     pub fn exit(&self) -> u8 {
         let diagnostics = fastgate_diag::exit_code(&self.diagnostics);
         if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
