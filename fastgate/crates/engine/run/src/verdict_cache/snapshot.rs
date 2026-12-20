@@ -442,7 +442,7 @@ impl Reader<'_> {
         facts.extend(
             crate::session::go_flags::image_inputs(
                 self.languages,
-                root,
+                (root, asked),
                 config,
                 target,
                 launched,

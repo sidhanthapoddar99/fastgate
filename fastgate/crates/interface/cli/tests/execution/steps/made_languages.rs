@@ -25,10 +25,18 @@ fn project(runner: &str, keys: &str, files: &[(&str, &str)]) -> Sample {
 /// A cold run passes `inview` with its evidence before and after the steps, and the next run
 /// reuses that pass. fastgate starts with the installed tools' homes, so Cargo and Go find them.
 fn starts_cold_and_reuses(s: &Sample) {
+    starts_cold_and_reuses_with(s, &[]);
+}
+
+/// [`starts_cold_and_reuses`] with `env` added to the run's own variables, and no GOFLAGS or
+/// GOENV of this process's own.
+fn starts_cold_and_reuses_with(s: &Sample, env: &[(&str, &str)]) {
     let run = |reuses: bool| {
         let mut command = s.kept_command();
         let (name, value) = common::FIXED_QUEUE;
+        let command = command.env_remove("GOFLAGS").env_remove("GOENV");
         let out = command.args(["run", "--cache", "--json"]).env(name, value);
+        let out = out.envs(env.iter().copied());
         let out = out.output().expect("fastgate runs");
         let doc: Value = serde_json::from_slice(&out.stdout).expect("a JSON document");
         assert_eq!(code(&out), 0, "{doc}");
@@ -102,4 +110,20 @@ fn a_pytest_target_in_a_made_folder_starts_on_a_fresh_checkout() {
     let keys = format!("executable = '{python}'");
     let files = [("src/test_made.py", "def test_made():\n    pass\n")];
     starts_cold_and_reuses(&project("pytest", &keys, &files));
+}
+
+/// A command that names a container image keys the GOFLAGS that Go on PATH would fill in, and Go
+/// is asked them in `cwd`. Its stand-in answers by folder, so a question asked in the wrong one
+/// shows, and it needs no Go installed.
+#[test]
+fn an_image_backed_command_in_a_made_folder_starts_on_a_fresh_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    common::fixture::container_step(dir.path());
+    let go = "#!/bin/sh\ntest \"$1 $2\" = 'env GOFLAGS' || exit 2\n\
+case $PWD in */made/view) echo -p=2 ;; *) echo -p=3 ;; esac\n";
+    common::write_script(&dir.path().join("go"), go);
+    let keys = "command=['sh','-c','true']\ncontainer-images=['fixture:1']";
+    let s = project("command", keys, &[("src/keep", "")]);
+    let path = format!("{}:/usr/bin:/bin", dir.path().display());
+    starts_cold_and_reuses_with(&s, &[("PATH", &path)]);
 }
