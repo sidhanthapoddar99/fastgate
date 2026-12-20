@@ -65,7 +65,7 @@ pub fn project_of(store: &mut Store, worktree: &str) -> fastgate_diag::Result<Op
 }
 
 /// Keeps `c`, and adds it with every other queued command to the summaries when `sums`.
-fn insert_command(tx: &Transaction<'_>, c: &Command, sums: bool) -> rusqlite::Result<()> {
+pub(crate) fn insert_command(tx: &Transaction<'_>, c: &Command, sums: bool) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
     let (starter, agent, session) = c.started_by.parts();

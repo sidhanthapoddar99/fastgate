@@ -1,117 +1,126 @@
-//! How long the summaries take to fill from a store as full as a busy machine keeps it, and how
-//! long a read of them takes. Run it on purpose, in a
-//! release build: `cargo test --release -p fastgate-analytics activity_speed -- --ignored
-//! --nocapture`.
+//! How a store as full as a busy machine keeps it fills through the writer, and how long the reads
+//! of it take. Run it on purpose, in a release build, on a machine that runs nothing else:
+//! `FG_SPEED_COMMANDS=1840000 cargo test --release -p fastgate-analytics store_speed -- --ignored
+//! --nocapture`. Without the variable it writes 50,000 commands.
 
-use super::{DAY, NOW, midnight, reader, store};
+use super::{DAY, MINUTE, NOW, agent, command, measured, midnight, reader, store, unmeasured};
 use crate::commands::read::activity::activity;
-use rusqlite::params;
-use std::time::Instant;
+use crate::commands::{Cause, Command, Failed, Listing, Reused, read};
+use fastgate_base::starter::Starter;
+use std::time::{Duration, Instant};
 
-const COMMANDS: i64 = 50_000;
-const STARTERS: [(&str, Option<&str>); 4] = [
-    ("agent", Some("Claude Code")),
-    ("agent", Some("Codex")),
-    ("person", None),
-    ("script", None),
-];
+/// Commands written in one transaction while the store fills.
+const BATCH: i64 = 10_000;
 
-/// Writes `COMMANDS` commands over 92 days, three targets each, with a reused pass every fifth.
-fn fill(dir: &std::path::Path) {
-    let mut store = store(dir);
-    let first = midnight() - 91 * DAY;
-    let step = (NOW - first) / COMMANDS;
-    store
-        .batch(|tx| {
-            let mut run = tx.prepare(
-                "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id,
-                   fastgate, exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns,
-                   args, wait_kind, grant_bytes, started_by, agent, agent_session)
-                 VALUES (?1, ?2, ?3, 'run', '/w', ?4, '0', ?5, 9000000000, ?6, 0, 3000000000,
-                   4000000000, 0, ?7, ?8, ?9, ?10, ?11, ?12)",
-            )?;
-            let mut target = tx.prepare(
-                "INSERT INTO command_target (command_id, kind, target, status, wall_ns, cpu_ns,
-                   peak_bytes, passed, failed, skipped, not_run)
-                 VALUES (?1, 'test', ?2, 'passed', 3000000000, ?3, ?4, ?5, 0, 1, 0)",
-            )?;
-            let mut reused = tx.prepare(
-                "INSERT INTO command_reused (command_id, target, origin, saved_ns)
-                 VALUES (?1, 't9', 'o', ?2)",
-            )?;
-            for n in 0..COMMANDS {
-                let id = format!("c{n}");
-                let (kind, agent) = STARTERS[usize::try_from(n % 4).expect("small")];
-                let session = agent.map(|_| format!("s{}", n / 40));
-                let exit = [0, 0, 0, 1, 0, 2, 0, 130][usize::try_from(n % 8).expect("small")];
-                let waited = (n % 11 != 0).then_some(2_000_000_000_i64);
-                let args = ["[]", "[\"--all\"]", "[\"--no-cache\"]"]
-                    [usize::try_from(n % 3).expect("small")];
-                run.execute(params![
-                    id,
-                    format!("p{}", n % 6),
-                    first + n * step,
-                    format!("commit{}", n / 7),
-                    exit,
-                    waited,
-                    (n % 13 != 0).then_some(args),
-                    (n % 9 == 0).then_some("memory"),
-                    (n % 17 != 0).then_some(1_i64 << 30),
-                    kind,
-                    agent,
-                    session,
-                ])?;
-                for t in 0..3 {
-                    let known = (n + t) % 19 != 0;
-                    let cpu = known.then_some(2_500_000_000_i64);
-                    let cases = known.then_some(12);
-                    target.execute(params![
-                        id,
-                        format!("t{t}"),
-                        cpu,
-                        known.then_some(1_i64 << 28),
-                        cases
-                    ])?;
-                }
-                if n % 5 == 0 {
-                    reused.execute(params![id, (n % 10 == 0).then_some(1_000_000_000_i64)])?;
-                }
-            }
-            Ok(())
-        })
-        .expect("filled");
+/// Command `n` of a busy day: six projects, two agents with sessions, a person and a script, most
+/// agent runs narrowed, a failure in one of four with a cause out of 300, and a reuse in one of
+/// ten.
+fn busy(n: i64, started_ms: i64) -> Command {
+    let small = |m: i64| usize::try_from(n % m).expect("small");
+    let mut c = command(&format!("c{n}"), started_ms);
+    c.project = format!("p{}", n % 6);
+    c.started_by = match n % 10 {
+        0 => Starter::Person,
+        1 => Starter::Script,
+        2..=5 => agent(&format!("s{}", n / 40)),
+        _ => Starter::Agent {
+            name: "Codex".into(),
+            session: Some(format!("x{}", n / 30)),
+        },
+    };
+    let narrowed = n % 10 > 1 && n % 7 != 0;
+    c.filter = narrowed.then(|| format!("--filter m{}", n % 23));
+    c.exit = [0, 1, 0, 0, 0, 1, 2, 0, 130, 0, 0, 1][small(12)];
+    c.commit = Some(format!("k{}", n / 9));
+    c.whole = Duration::from_millis(u64::try_from(2_000 + (n * 7_919) % 90_000).expect("small"));
+    c.targets.push(measured("t1"));
+    if n % 4 == 0 {
+        c.targets.push(unmeasured(&format!("t{}", 2 + n % 3)));
+    }
+    if n % 10 == 3 {
+        c.reused = vec![Reused {
+            target: "t9".into(),
+            origin: "o".into(),
+            saved: Some(Duration::from_secs(4)),
+        }];
+    }
+    if c.exit == 1 {
+        c.failures.push(Failed {
+            cause: Cause {
+                target: "t1".into(),
+                location: Some(format!("src/m{}.rs:{}:5", n % 30, n % 300)),
+                lines: vec![format!("assertion {} failed", n % 300)],
+            },
+            case_id: format!("case{}", n % 50),
+            status: "failed".into(),
+            why: Some("failed".into()),
+            same_cause: 0,
+            same_cases: Vec::new(),
+            rerun: None,
+            log: None,
+        });
+    }
+    c
+}
+
+fn commands() -> i64 {
+    std::env::var("FG_SPEED_COMMANDS").map_or(50_000, |n| n.parse().expect("a count"))
+}
+
+/// Times `f` seven times: the fastest, the median and the slowest.
+fn seven<T>(mut f: impl FnMut() -> T) -> (T, [Duration; 3]) {
+    let mut times = Vec::new();
+    let mut last = None;
+    for _ in 0..7 {
+        let began = Instant::now();
+        last = Some(f());
+        times.push(began.elapsed());
+    }
+    times.sort();
+    (last.expect("seven runs"), [times[0], times[3], times[6]])
 }
 
 #[test]
 #[ignore = "a measure, run on purpose in a release build"]
-fn activity_speed() {
+fn store_speed() {
+    let count = commands();
     let dir = tempfile::tempdir().expect("temp");
-    fill(dir.path());
+    let mut store = store(dir.path());
+    let first = midnight() - 91 * DAY + MINUTE;
+    let step = (NOW - first) / count;
     let began = Instant::now();
-    store(dir.path())
-        .batch(crate::commands::sums::add_queued)
-        .expect("summed");
-    let summed = began.elapsed();
-    let reader = reader(dir.path());
-    let mut times = Vec::new();
-    let mut read = None;
-    for _ in 0..7 {
-        let began = Instant::now();
-        read = activity(&reader, NOW).expect("read");
-        times.push(began.elapsed());
+    for from in (0..count).step_by(usize::try_from(BATCH).expect("small")) {
+        store
+            .batch(|tx| {
+                for n in from..(from + BATCH).min(count) {
+                    crate::commands::write::insert_command(tx, &busy(n, first + n * step), true)?;
+                }
+                Ok(())
+            })
+            .expect("written");
     }
-    times.sort();
-    let read = read.expect("a store with commands");
-    let runs: u64 = read.days.iter().map(|b| b.sums.runs).sum();
+    let written = began.elapsed();
+    drop(store);
+    let file = std::fs::metadata(dir.path().join("store.sqlite")).map_or(0, |m| m.len());
+    let reader = reader(dir.path());
+    let (activity, analytics) = seven(|| activity(&reader, NOW).expect("read").expect("kept"));
+    let (kept, commands) = seven(|| {
+        let read = read(&reader, NOW, (Listing::all(1_000), 50)).expect("read");
+        read.expect("kept")
+    });
     eprintln!(
-        "{COMMANDS} commands summed in {summed:?}; read: fastest {:?}, median {:?}, slowest {:?}; \
-         {} hour and {} day buckets, {} starter rows",
-        times[0],
-        times[times.len() / 2],
-        times[times.len() - 1],
-        read.hours.len(),
-        read.days.len(),
-        read.starters.len()
+        "{count} commands written in {written:?}, {:?} each; file {} MB\n\
+         analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets\n\
+         commands read: {commands:?}; {} listed, {} causes, {} command days, {} target days",
+        written / u32::try_from(count).expect("small"),
+        file / 1_000_000,
+        activity.hours.len(),
+        activity.days.len(),
+        kept.commands.len(),
+        kept.causes.len(),
+        kept.command_days.len(),
+        kept.days.len(),
     );
-    assert_eq!(runs, u64::try_from(COMMANDS).expect("small"));
+    let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
+    assert_eq!(runs, u64::try_from(count).expect("small"));
 }
