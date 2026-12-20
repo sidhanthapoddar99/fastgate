@@ -87,13 +87,19 @@ pub(crate) fn fold(conn: &Connection, source: Source) -> rusqlite::Result<Added>
     while let Some(row) = rows.next()? {
         added.take(conn, Queued::of(row)?)?;
     }
+    Ok(added)
+}
+
+/// [`fold`] with the targets of the same commands: what the day lists need, and Analytics not.
+pub(crate) fn fold_all(conn: &Connection, source: Source) -> rusqlite::Result<Added> {
+    let mut added = fold(conn, source)?;
     days::fold_targets(conn, source, &mut added)?;
     Ok(added)
 }
 
 /// Adds every queued command to the summaries and empties the queue, in `tx`.
 pub(crate) fn add_queued(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    fold(tx, Source::Queued)?.write(tx)?;
+    fold_all(tx, Source::Queued)?.write(tx)?;
     tx.execute("DELETE FROM command_unsummed", [])?;
     Ok(())
 }

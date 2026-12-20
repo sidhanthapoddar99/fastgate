@@ -683,8 +683,11 @@
     "failed": 1,
     "not_run": 0,
     "interrupted": 0,
-    "whole_ms": [
-     206000
+    "whole": [
+     {
+      "ms": 206000,
+      "n": 1
+     }
     ],
     "parts": {
      "waited_ms": 18000,
@@ -702,8 +705,11 @@
     "failed": 0,
     "not_run": 0,
     "interrupted": 1,
-    "whole_ms": [
-     160000
+    "whole": [
+     {
+      "ms": 160000,
+      "n": 1
+     }
     ],
     "parts": {
      "waited_ms": 0,
@@ -738,8 +744,11 @@
     "phases_unknown": 1,
     "phases_wall_ms": 150000,
     "first_commit": "4bae43e3",
-    "full_ms": [
-     150000
+    "full": [
+     {
+      "ms": 150000,
+      "n": 1
+     }
     ]
    },
    {
@@ -764,7 +773,7 @@
     "test_ms": 70400,
     "phases_unknown": 0,
     "first_commit": "4bae43e3",
-    "full_ms": []
+    "full": []
    },
    {
     "age": 0,
@@ -787,8 +796,11 @@
     "test_ms": 37600,
     "phases_unknown": 0,
     "first_commit": "4bae43e3",
-    "full_ms": [
-     94000
+    "full": [
+     {
+      "ms": 94000,
+      "n": 1
+     }
     ]
    },
    {
@@ -812,7 +824,7 @@
     "test_ms": 0,
     "phases_unknown": 0,
     "first_commit": null,
-    "full_ms": []
+    "full": []
    }
   ],
   "read_at_ms": 1764590398000

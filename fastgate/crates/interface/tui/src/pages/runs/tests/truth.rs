@@ -4,7 +4,7 @@ use super::{FULL, SMALL, WIDE, commands, only, row, says, screen, selected};
 use crate::pages::opened::tests::refused::missing_program;
 use crate::pages::opened::tests::stopped::{newer, older, with_three_before};
 use crate::testing::story;
-use fastgate_status::{CommandRun, Part};
+use fastgate_status::{CommandRun, Part, Spread};
 
 const SIZES: [(u16, u16); 6] = [(80, 20), SMALL, (100, 30), FULL, WIDE, (200, 60)];
 
@@ -147,7 +147,7 @@ fn stopped_runs_of_the_range_are_on_the_tile() {
 fn the_usual_time_of_all_runs_has_no_mark() {
     let mut doc = story();
     for day in &mut commands(&mut doc).days {
-        day.whole_ms = vec![if day.age < 7 { 200 } else { 1_900 }; 5];
+        day.whole = Spread::of(vec![if day.age < 7 { 200 } else { 1_900 }; 5]);
     }
     let screen = screen(doc, FULL, "");
     says(&screen, &["200ms", "was 1.9s"]);

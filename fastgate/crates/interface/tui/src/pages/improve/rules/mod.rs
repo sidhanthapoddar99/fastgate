@@ -138,7 +138,7 @@ impl<'a> Week<'a> {
         let c = cx.commands()?;
         let project = cx.scope.project.as_deref();
         let w: Window = WEEK.window();
-        let time: u64 = wholes(c, project, w).iter().sum();
+        let time = wholes(c, project, w).total_ms();
         let count = covered(c, &cx.facts.time, w);
         let speed = speed_rows(c, project, WEEK);
         Ok(Self {

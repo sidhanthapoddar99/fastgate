@@ -224,7 +224,7 @@ fn read_rows(
         true => (Source::Queued, true),
         false => (Source::Every(written), false),
     };
-    let added = sums::fold(conn, source)?;
+    let added = sums::fold_all(conn, source)?;
     let mut ages = Ages::new(&today.day);
     let summed = (stored, &added);
     Ok(Read {

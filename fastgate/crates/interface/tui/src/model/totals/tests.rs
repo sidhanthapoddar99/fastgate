@@ -24,7 +24,7 @@ fn day(age: u32, project: &str, runs: u64) -> TargetDay {
         phases_unknown: 0,
         phases_wall_ms: None,
         first_commit: None,
-        full_ms: Vec::new(),
+        full: Spread::default(),
     }
 }
 

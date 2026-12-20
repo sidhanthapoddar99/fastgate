@@ -283,7 +283,7 @@
         "failed",
         "not_run",
         "interrupted",
-        "whole_ms",
+        "whole",
         "parts",
         "parts_unknown"
       ],
@@ -294,9 +294,21 @@
         "failed": {"type": "integer", "minimum": 0},
         "not_run": {"type": "integer", "minimum": 0},
         "interrupted": {"type": "integer", "minimum": 0},
-        "whole_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "whole": {"$ref": "#/$defs/spread", "description": "How long the commands took, without those that were stopped or could not run."},
         "parts": {"$ref": "#/$defs/command_parts"},
         "parts_unknown": {"type": "integer", "minimum": 0}
+      }
+    },
+    "spread": {
+      "type": "array",
+      "description": "Times as counts per value, ascending by ms: each ms is the middle of a log-scale bucket about 2% wide, within about 1% of every time it counts, so the list grows with the buckets, not the runs.",
+      "items": {
+        "type": "object",
+        "required": ["ms", "n"],
+        "properties": {
+          "ms": {"type": "integer", "minimum": 0},
+          "n": {"type": "integer", "minimum": 1}
+        }
       }
     },
     "target_day": {
@@ -322,7 +334,7 @@
         "test_ms",
         "phases_unknown",
         "first_commit",
-        "full_ms"
+        "full"
       ],
       "properties": {
         "age": {"type": "integer", "minimum": 0},
@@ -347,7 +359,7 @@
         "phases_unknown": {"type": "integer", "minimum": 0},
         "phases_wall_ms": {"type": "integer", "minimum": 0},
         "first_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-        "full_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+        "full": {"$ref": "#/$defs/spread", "description": "How long the passes of the whole target took."}
       },
       "description": "What one target cost in one worktree on one day. A sum leaves out the runs its _unknown counts, so it is a floor while that is not 0. cpu_wall_ms is the wall time of the runs whose processor time is in cpu_ms, and it is absent when it was not recorded. phases_wall_ms is the same for build_ms and test_ms, and it is there only while phases_unknown is not 0."
     },

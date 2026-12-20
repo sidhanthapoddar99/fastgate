@@ -5,7 +5,7 @@ use super::live::{API, NOTEBOOK};
 use crate::testing::{HOME, NOW};
 use fastgate_base::starter::Starter;
 use fastgate_status::{
-    CommandDay, CommandParts, CommandRun, Commands, Part, ReusedPass, Status, TargetDay,
+    CommandDay, CommandParts, CommandRun, Commands, Part, ReusedPass, Spread, Status, TargetDay,
 };
 
 /// When notebook's `rust` passes, and when harbor's `api` fails.
@@ -201,7 +201,7 @@ fn count(c: &mut Commands, run: &CommandRun) {
     } else {
         day.failed += 1;
     }
-    day.whole_ms.push(run.whole_ms);
+    day.whole.count_as(run.whole_ms, 1);
     if let Part::Read(p) = &run.parts {
         day.parts.waited_ms += p.waited_ms;
         day.parts.ready_ms += p.ready_ms;
@@ -232,7 +232,7 @@ fn count(c: &mut Commands, run: &CommandRun) {
             row.test_ms += p.test_ms.unwrap_or(0);
         }
         if t.status == "passed" {
-            row.full_ms.push(t.wall_ms);
+            row.full.count_as(t.wall_ms, 1);
         }
     }
     for pass in &run.reused {
@@ -254,7 +254,7 @@ fn day<'a>(days: &'a mut Vec<CommandDay>, project: &str) -> &'a mut CommandDay {
                 failed: 0,
                 not_run: 0,
                 interrupted: 0,
-                whole_ms: Vec::new(),
+                whole: Spread::default(),
                 parts: CommandParts {
                     waited_ms: 0,
                     ready_ms: 0,
@@ -293,7 +293,7 @@ fn saved(template: TargetDay, run: &CommandRun, pass: &ReusedPass) -> TargetDay 
         phases_unknown: 0,
         phases_wall_ms: None,
         first_commit: None,
-        full_ms: Vec::new(),
+        full: Spread::default(),
         ..template
     }
 }

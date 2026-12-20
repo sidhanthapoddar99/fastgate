@@ -1,7 +1,7 @@
 //! How long targets take: the middle, the slow end, and the change against the days before.
 
 use crate::model::totals::{Range, Totals, is};
-use fastgate_status::{Commands, TargetDay};
+use fastgate_status::{Commands, Spread, TargetDay};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -24,6 +24,16 @@ pub(crate) fn middle(values: &[u64]) -> Option<u64> {
 /// 19 in 20 are faster. `None` under 3 values.
 pub(crate) fn slow(values: &[u64]) -> Option<u64> {
     (values.len() >= ENOUGH).then(|| rank(values, 95))?
+}
+
+/// [`middle`] of the times a spread counts.
+pub(crate) fn spread_middle(times: &Spread) -> Option<u64> {
+    (times.count() >= ENOUGH as u64).then(|| times.rank(50))?
+}
+
+/// [`slow`] of the times a spread counts.
+fn spread_slow(times: &Spread) -> Option<u64> {
+    (times.count() >= ENOUGH as u64).then(|| times.rank(95))?
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,9 +126,9 @@ pub(crate) struct SpeedRow {
 /// What one pass over the days gathers for one target.
 #[derive(Default)]
 struct Gathered {
-    now: Vec<u64>,
-    before: Vec<u64>,
-    week: [Vec<u64>; 7],
+    now: Spread,
+    before: Spread,
+    week: [Spread; 7],
     totals: Totals,
     totals_before: Totals,
 }
@@ -143,33 +153,33 @@ pub(crate) fn speed_rows(c: &Commands, project: Option<&str>, range: Range) -> V
 
 fn gather(g: &mut Gathered, d: &TargetDay, range: Range) {
     if range.window().holds(d.age) {
-        g.now.extend(&d.full_ms);
+        g.now.add(&d.full);
         g.totals.add(d);
     }
     if range.before().holds(d.age) {
-        g.before.extend(&d.full_ms);
+        g.before.add(&d.full);
         g.totals_before.add(d);
     }
     if let Some(day) = 6usize
         .checked_sub(d.age as usize)
         .and_then(|i| g.week.get_mut(i))
     {
-        day.extend(&d.full_ms);
+        day.add(&d.full);
     }
 }
 
 fn row(project: &str, kind: &str, target: &str, g: Gathered) -> SpeedRow {
-    let (usual, before) = (middle(&g.now), middle(&g.before));
+    let (usual, before) = (spread_middle(&g.now), spread_middle(&g.before));
     SpeedRow {
         project: project.to_owned(),
         kind: kind.to_owned(),
         target: target.to_owned(),
-        whole_runs: g.now.len(),
+        whole_runs: usize::try_from(g.now.count()).unwrap_or(usize::MAX),
         usual,
-        slow: slow(&g.now),
+        slow: spread_slow(&g.now),
         before,
         change: change(usual, before),
-        week: g.week.map(|day| rank(&day, 50)),
+        week: g.week.map(|day| day.rank(50)),
         totals: g.totals,
         totals_before: g.totals_before,
     }
