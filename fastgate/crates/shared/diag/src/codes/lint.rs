@@ -124,9 +124,10 @@ write `without = [\"lint\"]` or `[\"typecheck\"]` under `[gate]`.",
 pub const REPORT_LIMIT: Code = Code {
     id: "FG9015",
     exit: ExitClass::CouldNotRun,
-    title: "lint reports exceeded their combined limit",
-    explain: "Lint uses an allowance for the bytes native tools report and the findings it collects. \
-The reports did not fit, so fastgate cannot give a complete verdict. Run smaller groups of checks.",
+    title: "a unit's lint reports passed its limit",
+    explain: "Each lint unit has its own allowance for the bytes its tool reports and the findings \
+fastgate keeps from them. The message names the unit and the limit it passed. Its reports did not \
+fit, so fastgate cannot give a complete verdict for it. Split the unit into smaller ones.",
     next: Some("fastgate lint --help"),
 };
 
@@ -150,17 +151,6 @@ check of its kind. The warning never changes the exit code.",
     next: Some("fastgate check"),
 };
 
-pub const WAIVER_MATCHES_NOTHING: Code = Code {
-    id: "FG9019",
-    exit: ExitClass::CouldNotRun,
-    title: "a gate.without-paths glob matches no tracked file",
-    explain: "A glob under `[gate.without-paths]` leaves a rung's proof unrequired for the changed \
-sources it matches, but no file Git tracks matches it, so it is stale or misspelled. Fix the glob, or \
-remove it. A glob that matches no file of one change is normal and quiet; this warning comes only \
-from `fastgate check`, and never changes the exit code.",
-    next: Some("fastgate check"),
-};
-
 pub const TYPESCRIPT_CHECKER: Code = Code {
     id: "FG9018",
     exit: ExitClass::CouldNotRun,
@@ -174,6 +164,30 @@ and `strict` off. A tsconfig with a `transform` plugin stops the check unless th
 patched, because only a patched compiler reports that plugin's errors. Write \
 `checker = \"tsc\"` under `[typescript.typecheck]` to keep tsc.",
     next: Some("fastgate config show"),
+};
+
+pub const REPORT_FULL: Code = Code {
+    id: "FG9019",
+    exit: ExitClass::CouldNotRun,
+    title: "a lint run's report is full",
+    explain: "A lint or typecheck run keeps every unit's findings until it writes its report, and \
+one run keeps at most 100,000 findings in 8 MiB of written report. A unit whose findings did not \
+fit in what was left is shown as not run, without its findings, and the message names it with its \
+count and size. A stored pass that its check contradicts is still dropped, and clean units still \
+pass. Run fewer units at a time, such as one boundary, or fix the findings the other units \
+reported first.",
+    next: Some("fastgate lint --help"),
+};
+
+pub const WAIVER_MATCHES_NOTHING: Code = Code {
+    id: "FG9020",
+    exit: ExitClass::CouldNotRun,
+    title: "a gate.without-paths glob matches no tracked file",
+    explain: "A glob under `[gate.without-paths]` leaves a rung's proof unrequired for the changed \
+sources it matches, but no file Git tracks matches it, so it is stale or misspelled. Fix the glob, or \
+remove it. A glob that matches no file of one change is normal and quiet; this warning comes only \
+from `fastgate check`, and never changes the exit code.",
+    next: Some("fastgate check"),
 };
 
 pub const ALL: &[&Code] = &[
@@ -190,6 +204,7 @@ pub const ALL: &[&Code] = &[
     &REPORT_LIMIT,
     &UNCOVERED_SOURCE,
     &ONE_RUNG,
-    &WAIVER_MATCHES_NOTHING,
     &TYPESCRIPT_CHECKER,
+    &REPORT_FULL,
+    &WAIVER_MATCHES_NOTHING,
 ];

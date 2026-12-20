@@ -121,13 +121,28 @@ fn a_lone_typecheck_never_borrows_the_lint_rung() {
     assert!(doc["diagnostics"].to_string().contains("FG9014"), "{doc:#}");
 }
 
+/// A typecheck command unit that moves a Rust module after the typecheck rung's Clippy work.
+const MOVES_CHILD: &str = "[target.types-command]\nrunner = \"command\"\nrung = \"typecheck\"\ncommand = [\"sh\", \"-c\", \"printf '// moved\\\\n' >> src/child.rs\"]\nboundary = 'lane-test'\n";
+
 #[test]
 fn a_carried_module_edited_during_typecheck_commands_withdraws_the_credit() {
-    let sample = lint_clippy_with(
-        "[target.types-command]\nrunner = \"command\"\nrung = \"typecheck\"\ncommand = [\"sh\", \"-c\", \"printf '// moved\\\\n' >> src/child.rs\"]\nboundary = 'lane-test'\n",
-    );
+    let sample = lint_clippy_with(MOVES_CHILD);
+    withdrawn(&sample);
+}
+
+/// An exact typecheck twin of the lint Clippy shares its run, so it borrows the same evidence,
+/// and the rung's own row says the move before the gate keeps it, not only a later plan check.
+#[test]
+fn a_shared_twin_edited_during_typecheck_commands_withdraws_the_shared_pass() {
+    let twin = &CONFIG[CONFIG.find("[target.rust-types]").unwrap()..];
+    let sample = lint_clippy_with(&format!("{twin}{MOVES_CHILD}"));
+    withdrawn(&sample);
+}
+
+/// The gate whose typecheck command unit moved `src/child.rs` stops that rung with FG9013.
+fn withdrawn(sample: &Sample) {
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
-    let (doc, _) = counted(&sample, &["gate", "--changed"], 3);
+    let (doc, _) = counted(sample, &["gate", "--changed"], 3);
     let rung = typecheck(&doc);
     assert_eq!(rung["status"], "could-not-run", "{doc:#}");
     let diagnostics = rung["details"]["diagnostics"].to_string();

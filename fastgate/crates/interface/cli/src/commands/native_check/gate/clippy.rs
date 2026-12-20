@@ -21,8 +21,8 @@ pub(in crate::commands) struct SharedClippy<'a> {
     /// The lint units whose pass also answers for the typecheck rung.
     providers: BTreeSet<&'a str>,
     evidence: Option<Evidence>,
-    /// Whether a rung kept a pass that this evidence proved part of, so the gate confirms the
-    /// evidence again after the rung's later work.
+    /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
+    /// twin run, so the gate confirms the evidence again after the rung's later work.
     pub(in crate::commands::native_check) lent: bool,
 }
 
@@ -88,7 +88,7 @@ impl<'a> SharedClippy<'a> {
         }
     }
 
-    /// Whether a kept rung used this evidence for coverage.
+    /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
     pub(in crate::commands) fn lent(&self) -> bool {
         self.lent
     }
@@ -122,7 +122,7 @@ impl<'a> SharedClippy<'a> {
         loaded: &Loaded,
         repo: &Repo,
         pick: &Pick,
-    ) -> Borrowed {
+    ) -> Borrowed<'_> {
         let Some(evidence) = &self.evidence else {
             return Borrowed::default();
         };
@@ -137,7 +137,6 @@ impl<'a> SharedClippy<'a> {
                         .iter()
                         .any(|path| unit.covered_paths().contains(path))
             })
-            .cloned()
             .collect();
         let aliases = self.aliased(loaded, pick, evidence);
         let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo) {
@@ -148,7 +147,12 @@ impl<'a> SharedClippy<'a> {
         Borrowed { aliases, credit }
     }
 
-    fn aliased(&self, loaded: &Loaded, pick: &Pick, evidence: &Evidence) -> Vec<SharedCheck> {
+    fn aliased<'e>(
+        &self,
+        loaded: &Loaded,
+        pick: &Pick,
+        evidence: &'e Evidence,
+    ) -> Vec<SharedCheck<'e>> {
         let mut shared = Vec::new();
         for job in pick.jobs(loaded) {
             let name = &job.unit.name;
@@ -167,8 +171,8 @@ impl<'a> SharedClippy<'a> {
                 continue;
             }
             shared.push(SharedCheck {
-                result: original.clone().reported_as(name),
-                source: original.name().to_owned(),
+                original,
+                name: name.clone(),
             });
         }
         shared

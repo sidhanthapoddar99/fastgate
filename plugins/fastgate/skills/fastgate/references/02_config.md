@@ -530,7 +530,7 @@ components = ["clippy", "rustfmt"]
   - The rung's row says `<rung> · intentionally unchecked <n> (<path> via <glob>, …)`, and `--json` lists each one under `waived` with its `path` and `rule`. A rung that left nothing out says nothing.
   - Globs are relative to the project root, as in `[[rule]]`. A glob with no literal character, such as `**`, is refused (FG2013): write the rung in `without` to leave a whole rung out. A rung that `without` names takes no paths, and a glob starting with `!` is refused, because there is no negation.
   - Set it in `fastgate.toml` or a file it includes, never in `fastgate.local.toml`, `.fastgate/local/` or `fastgate.extra.json` (FG2018), because one person's file would let a change pass unchecked where a merge does not see why.
-  - A glob that matches no tracked file is stale or misspelled: `fastgate check` warns (FG9019). A glob that matches nothing a change touched is normal and quiet.
+  - A glob that matches no tracked file is stale or misspelled: `fastgate check` warns (FG9020). A glob that matches nothing a change touched is normal and quiet.
   - It never answers FG9014: a rung with no unit still needs `without`.
 
 ### Clippy and rustfmt

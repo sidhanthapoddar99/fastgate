@@ -132,6 +132,9 @@ fn a_module_behind_an_absent_target_name_needs_a_build_that_sets_no_such_name() 
     let joined = format!("[\"--cfg={absent}\"]");
     assert_eq!(credited("joined", Some(&joined), None), ["src/lib.rs"]);
     assert_eq!(credited("unrecorded", None, None), ["src/lib.rs"]);
+    // rustc reads more flags from a file named after `@`, which the record does not show.
+    let response = "[\"@flags.txt\"]";
+    assert_eq!(credited("response", Some(response), None), ["src/lib.rs"]);
     let script = format!("cargo::rustc-cfg={absent}\n");
     assert_eq!(
         credited("scripted", Some("[]"), Some(&script)),

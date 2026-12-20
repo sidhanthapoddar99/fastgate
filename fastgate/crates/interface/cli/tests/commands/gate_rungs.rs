@@ -193,7 +193,7 @@ fn a_typecheck_clippy_unit_still_needs_a_lint_unit() {
     }
 }
 
-/// The FG9017 and FG9019 warnings `fastgate check` gives for `CONFIG` with `waivers` added as its
+/// The FG9017 and FG9020 warnings `fastgate check` gives for `CONFIG` with `waivers` added as its
 /// `[gate.without-paths]` table.
 fn waived(waivers: &str) -> (Vec<Value>, Vec<Value>) {
     let sample = Sample::new();
@@ -208,7 +208,7 @@ fn waived(waivers: &str) -> (Vec<Value>, Vec<Value>) {
     assert_eq!(code(&out), 0, "a warning never fails the check: {doc}");
     let diagnostics = doc["diagnostics"].as_array().expect("diagnostics");
     let of = |id: &str| (diagnostics.iter().filter(|d| d["code"] == id).cloned()).collect();
-    (of("FG9017"), of("FG9019"))
+    (of("FG9017"), of("FG9020"))
 }
 
 /// A path the typecheck rung leaves unchecked on purpose needs no typecheck unit, but a file of

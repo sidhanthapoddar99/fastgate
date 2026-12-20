@@ -20,7 +20,6 @@ use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::Read;
 use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -545,43 +544,20 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child =
-        fastgate_base::launch::spawn(&mut command).map_err(|_| failed("could not start"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| failed("gave no output"))?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes)
-    });
-    let status = match fastgate_base::launch::wait_until(&mut child, Instant::now() + limit) {
-        Ok(Some(status)) => Ok(status),
-        Ok(None) => Err(failed("did not finish in time")),
-        Err(_) => Err(failed("could not be waited for")),
-    };
-    let status = match status {
-        Ok(status) => status,
-        Err(why) => {
-            // The reader is left to end with the pipe, so a descendant that holds it open
-            // cannot hold the run.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(why);
-        }
-    };
-    let bytes = reader
-        .join()
-        .map_err(|_| failed("output could not be read"))?
-        .map_err(|_| failed("output could not be read"))?;
+    use fastgate_base::launch::Unanswered;
+    let (status, bytes) =
+        fastgate_base::launch::bounded(&mut command, MAX_BYTES, limit).map_err(|why| {
+            failed(match why {
+                Unanswered::NotStarted => "could not start",
+                Unanswered::NoOutput => "gave no output",
+                Unanswered::Late => "did not finish in time",
+                Unanswered::NotWaited => "could not be waited for",
+                Unanswered::Unreadable => "output could not be read",
+                Unanswered::TooLong => "printed more than the key reads",
+            })
+        })?;
     if !status.success() {
         return Err(failed(NO_ANSWER));
-    }
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(failed("printed more than the key reads"));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }

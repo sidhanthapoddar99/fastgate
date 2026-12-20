@@ -66,6 +66,16 @@ pub(in crate::commands) fn borrowed_rung(
             "the lint Clippy inputs that typecheck used changed while typecheck was running",
         ));
     }
+    // The shared units borrow the lint rung's evidence, so they are named before it can change.
+    let aliased = !borrowed.aliases.is_empty();
+    if aliased {
+        let aliases = borrowed
+            .aliases
+            .iter()
+            .map(|unit| (unit.name.as_str(), unit.original.name()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        report = report.field("shared_clippy", aliases);
+    }
 
     let mut evidence = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
@@ -73,15 +83,9 @@ pub(in crate::commands) fn borrowed_rung(
         if let Some(binding) = binding {
             clippy.remember(binding, evidence.live, fresh, answered);
         }
-        clippy.lent |= credited;
-    }
-    if !borrowed.aliases.is_empty() {
-        let aliases = borrowed
-            .aliases
-            .iter()
-            .map(|unit| (unit.result.name(), unit.source.as_str()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        report = report.field("shared_clippy", aliases);
+        // An exact twin's alias borrows the same lint evidence as a credit does, so either one
+        // makes the gate confirm that evidence again after the rung's command units.
+        clippy.lent |= credited || aliased;
     }
     Ok(report)
 }

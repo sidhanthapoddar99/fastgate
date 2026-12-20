@@ -64,6 +64,10 @@ impl Target {
     }
 }
 
+/// How long the compiler may take to print its cfg list. It answers at once from its own tables,
+/// so one that takes longer is stuck and proves nothing.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The most a record of Cargo's, or the compiler's cfg list, may hold. A longer one is not what it
 /// should be, and proves nothing.
 const RECORD_LIMIT: u64 = 4 << 20;
@@ -127,11 +131,14 @@ fn small(path: &Path) -> Option<Option<Vec<u8>>> {
     (bytes.len() as u64 <= RECORD_LIMIT).then_some(Some(bytes))
 }
 
-/// Whether rustc flags set a name in [`FIXED`]: `--cfg <name>` or `--cfg=<name>`, with or without
-/// a value.
+/// Whether rustc flags may set a name in [`FIXED`]: `--cfg <name>` or `--cfg=<name>`, with or
+/// without a value, or an `@<file>` whose flags the record does not show.
 fn flags_set_fixed(flags: &[&str]) -> bool {
     let mut flags = flags.iter();
     while let Some(flag) = flags.next() {
+        if flag.starts_with('@') {
+            return true;
+        }
         let set = match flag.strip_prefix("--cfg") {
             Some("") => flags.next().copied(),
             Some(joined) => joined.strip_prefix('='),
@@ -190,22 +197,10 @@ fn ask(rustc: &Path, triple: Option<&str>) -> Option<Cfg> {
         command.args(["--target", triple]);
     }
     command.envs(fastgate_base::env::ASK_ONLY);
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = fastgate_base::launch::spawn(&mut command).ok()?;
-    let mut text = Vec::new();
-    let read = (child.stdout.take()?)
-        .take(RECORD_LIMIT + 1)
-        .read_to_end(&mut text);
-    let whole = read.is_ok() && text.len() as u64 <= RECORD_LIMIT;
-    if !whole {
-        // The compiler may still be writing, so it is stopped before it is waited for.
-        let _ = child.kill();
-    }
-    let status = child.wait().ok()?;
-    (whole && status.success()).then_some(())?;
+    command.stdin(Stdio::null()).stderr(Stdio::null());
+    let (status, text) =
+        fastgate_base::launch::bounded(&mut command, RECORD_LIMIT, ASK_LIMIT).ok()?;
+    status.success().then_some(())?;
     parse(std::str::from_utf8(&text).ok()?)
 }
 
