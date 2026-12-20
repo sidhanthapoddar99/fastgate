@@ -19,20 +19,24 @@ pub type Revisions = BTreeMap<String, Result<Revision, String>>;
 /// Why a consumer that no look reached has no revision.
 pub const NO_LOOK: &str = "no look of its inputs finished";
 
-/// Each consumer that lacks a revision on either side of the steps, with why, in name order.
+/// Each consumer that lacks a revision on either side of the steps, in name order, with why on
+/// each side that lacks one.
 pub fn lacking<'a>(before: &'a Revisions, after: &'a Revisions) -> Vec<(&'a str, String)> {
-    let mut found = Vec::new();
+    let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (rows, others, when) in [(before, after, "before"), (after, before, "after")] {
         let absent = others.keys().filter(|name| !rows.contains_key(*name));
         let failed = rows
             .iter()
             .filter_map(|(name, row)| Some((name, row.as_ref().err()?.as_str())));
         for (name, why) in failed.chain(absent.map(|name| (name, NO_LOOK))) {
-            found.push((name.as_str(), format!("{when} the steps: {why}")));
+            let sides = found.entry(name.as_str()).or_default();
+            sides.push(format!("{when} the steps: {why}"));
         }
     }
-    found.sort_by(|a, b| a.0.cmp(b.0));
-    found
+    let joined = found
+        .into_iter()
+        .map(|(name, sides)| (name, sides.join("; ")));
+    joined.collect()
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

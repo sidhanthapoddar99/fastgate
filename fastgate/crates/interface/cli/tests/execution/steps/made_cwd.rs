@@ -30,13 +30,17 @@ fn manager(dir: &Path, answers: bool) -> PathBuf {
 /// The step `view` copies `seed` into `made/view`, which Git and fastgate ignore. `inview` starts
 /// there through the manager's stand-in and `plain` starts at the root. Both need the step.
 fn made_by_a_step(cwd: &str, answers: bool) -> (Sample, tempfile::TempDir) {
+    project(cwd, answers, "needs=['view']\n")
+}
+
+fn project(cwd: &str, answers: bool, needs: &str) -> (Sample, tempfile::TempDir) {
     let s = Sample::new();
     let outside = tempfile::tempdir().unwrap();
     let shim = manager(outside.path(), answers);
     let text = format!(
         "[boundary.fixture]\npaths=['**']\n[step.view]\ncommand=['sh','-ec','echo run >> .git/attempts; mkdir -p made/view; cp seed made/view/seed']\n\
-[target.inview]\nneeds=['view']\nrunner='command'\ncwd='{cwd}'\ncommand=['{}','seed']\n\
-[target.plain]\nneeds=['view']\nrunner='command'\ncommand=['sh','-c','test -f seed']\n",
+[target.inview]\n{needs}runner='command'\ncwd='{cwd}'\ncommand=['{}','seed']\n\
+[target.plain]\n{needs}runner='command'\ncommand=['sh','-c','test -f seed']\n",
         shim.display()
     );
     common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
@@ -108,25 +112,44 @@ fn a_folder_no_step_makes_fails_its_target_and_names_the_folder() {
     assert_eq!(common::target(&doc, "plain")["status"], "passed", "{doc}");
 }
 
+/// A target that needs no step cannot get its `cwd` back from one. Once its ignored folder is
+/// gone, its old pass no longer holds, and it fails to start, naming the folder.
+#[test]
+fn a_folder_gone_after_a_pass_of_a_target_with_no_steps_fails_and_never_reuses() {
+    let (s, _outside) = project("made/view", true, "");
+    std::fs::create_dir_all(s.dir.path().join("made/view")).unwrap();
+    s.write("made/view/seed", "one");
+    let doc = run(&s, 0);
+    assert!(!reused(&doc, "inview"), "{doc}");
+    std::fs::remove_dir_all(s.dir.path().join("made")).unwrap();
+    let doc = run(&s, 3);
+    let row = common::target(&doc, "inview");
+    assert!(row["reused"].is_null(), "{doc}");
+    assert_ne!(row["status"], "passed", "{doc}");
+    let text = doc.to_string();
+    assert!(text.contains("FG6024"), "{doc}");
+    assert!(
+        text.contains("target `inview` cannot start in `made/view`"),
+        "{doc}"
+    );
+    assert_eq!(attempts(&s), 0, "{doc}");
+}
+
 /// A look that gives a consumer no revision stops the recipe's consumers, and the note says
-/// which consumer lacked it, on which side of the steps, and why.
+/// which consumer lacked it, once, with why on each side of the steps.
 #[test]
 fn incomplete_evidence_names_the_consumer_and_why() {
     let (s, _outside) = made_by_a_step("made/view", false);
     let doc = run(&s, 3);
     let note = &common::target(&doc, "plain")["cache"]["preparation"];
     assert_eq!(note["outcome"], "unproven", "{note}");
-    assert_eq!(note["unverified_count"], 2, "{note}");
-    for (row, when) in note["unverified"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(["before", "after"])
-    {
-        assert_eq!(row["target"], "inview", "{note}");
-        let why = row["why"].as_str().unwrap();
-        assert!(why.starts_with(&format!("{when} the steps: ")), "{note}");
-    }
+    assert_eq!(note["unverified_count"], 1, "{note}");
+    let rows = note["unverified"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{note}");
+    assert_eq!(rows[0]["target"], "inview", "{note}");
+    let why = rows[0]["why"].as_str().unwrap();
+    assert!(why.starts_with("before the steps: "), "{note}");
+    assert!(why.contains("; after the steps: "), "{note}");
     let text = doc.to_string();
     assert!(
         text.contains("No evidence for `inview` before the steps: "),

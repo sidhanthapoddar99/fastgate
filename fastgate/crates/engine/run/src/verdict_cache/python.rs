@@ -28,6 +28,8 @@ pub(super) struct Place<'a> {
     pub(super) files: &'a Files,
     pub(super) inventory: Option<&'a fastgate_cache::declared::Whole>,
     pub(super) cwd: &'a Path,
+    /// Where its tools are asked from, which is `cwd` once that is there.
+    pub(super) asked: &'a Path,
     pub(super) search: &'a OsStr,
     pub(super) env: &'a BTreeMap<String, String>,
     /// Asks a version manager which file it starts.
@@ -51,7 +53,7 @@ pub(super) fn facts(
     until: Instant,
 ) -> Result<Vec<(String, String)>, Unkeyable> {
     let mut found = Found {
-        environments: kept(place.cwd, reach, ask)?,
+        environments: kept(place.asked, reach, ask)?,
         ..Found::default()
     };
     let homes = reach

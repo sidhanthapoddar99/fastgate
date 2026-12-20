@@ -20,6 +20,7 @@ use fastgate_store::CaseKeys;
 use kept::{Earlier, Moment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::path::Path;
 use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -423,12 +424,6 @@ impl Answers {
         limit: Duration,
         kept: impl FnOnce() -> Option<String>,
     ) -> Result<String, String> {
-        // A step can make the folder a target starts in. Until it does, the tool answers there as
-        // in the nearest folder above, which holds every config file it finds by walking up. Keep
-        // no such answer, because the folder can appear with a config file of its own.
-        if not_made(&query.cwd) {
-            return run(query, env, limit);
-        }
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
@@ -541,10 +536,9 @@ pub fn run(
     let _tools = fastgate_base::trace::span("cache_tool_probe");
     let failed = |why: &str| format!("`{} {}` {why}", query.program, query.args.join(" "));
     let mut command = Command::new(&query.program);
-    let made = query.cwd.ancestors().find(|dir| !not_made(dir));
     command
         .args(&query.args)
-        .current_dir(made.unwrap_or(&query.cwd))
+        .current_dir(&query.cwd)
         .env_clear()
         .envs(env)
         .envs(fastgate_base::env::ASK_ONLY)
@@ -569,10 +563,16 @@ pub fn run(
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
 }
 
-/// Whether nothing is at `cwd` yet. A file there, or one that cannot be checked, is no folder
-/// to start in, and the question then fails as it is.
-fn not_made(cwd: &std::path::Path) -> bool {
-    matches!(cwd.try_exists(), Ok(false))
+/// The folder to ask a target's tools from, chosen once per look. A step that the target needs
+/// may make its `cwd`, so until it does the nearest folder above that exists answers: it holds
+/// every config file a tool finds by walking up, and an answer asked there is kept under that
+/// folder, never under `cwd`. A target with no steps, or a `cwd` that is there, asks in `cwd`.
+pub(super) fn asked_from(cwd: &Path, prepared: bool) -> &Path {
+    let absent = |dir: &Path| matches!(dir.try_exists(), Ok(false));
+    if !prepared || !absent(cwd) {
+        return cwd;
+    }
+    cwd.ancestors().find(|dir| !absent(dir)).unwrap_or(cwd)
 }
 
 #[cfg(test)]

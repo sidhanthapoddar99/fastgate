@@ -20,7 +20,8 @@ pub struct PreparationChange {
     pub protected: usize,
     pub removed: usize,
     pub remedy: String,
-    /// The first few consumers whose look gave no revision, when the outcome is unproven.
+    /// The first few consumers whose look gave no revision, when the outcome is unproven, each
+    /// with why on each side of the steps that lacks one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unverified: Vec<Unverified>,
     /// How many consumers lack a revision, the ones `unverified` names included.
@@ -79,20 +80,22 @@ impl PreparationChange {
             "inputs changed"
         };
         let paths = details.join(", ");
-        let mut lacking: Vec<_> = self
+        let mut lacking: String = self
             .unverified
             .iter()
-            .map(|row| format!("`{}` {}", row.target.escape_debug(), row.why))
+            .map(|row| {
+                format!(
+                    " No evidence for `{}` {}.",
+                    row.target.escape_debug(),
+                    row.why
+                )
+            })
             .collect();
-        if let Some(more) = self.unverified_count.checked_sub(lacking.len())
-            && more > 0
-        {
-            lacking.push(format!("{more} more"));
+        match self.unverified_count.saturating_sub(self.unverified.len()) {
+            0 => {}
+            1 => lacking.push_str(" No evidence for 1 more consumer."),
+            more => lacking.push_str(&format!(" No evidence for {more} more consumers.")),
         }
-        let lacking = match lacking.is_empty() {
-            true => String::new(),
-            false => format!(" No evidence for {}.", lacking.join("; ")),
-        };
         format!(
             "{what} {when} shared preparation starting at `{step}` ({paths}).{lacking} {action} {}",
             self.remedy

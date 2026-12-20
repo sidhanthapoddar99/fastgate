@@ -334,7 +334,7 @@
             "unverified": {
               "type": "array",
               "maxItems": 3,
-              "description": "The first consumers whose look gave no revision, when the outcome is unproven. `why` says on which side of the steps and why.",
+              "description": "The first consumers whose look gave no revision, when the outcome is unproven, one entry per consumer. `why` names each side of the steps that lacks a revision, with its reason, joined by `; `.",
               "items": {
                 "type": "object",
                 "required": ["target", "why"],
@@ -345,7 +345,7 @@
                 }
               }
             },
-            "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision, the ones `unverified` names included." }
+            "unverified_count": { "type": "integer", "minimum": 1, "description": "How many consumers lack a revision on either side of the steps, the ones `unverified` names included." }
           }
         },
         "changed_ignored": {
