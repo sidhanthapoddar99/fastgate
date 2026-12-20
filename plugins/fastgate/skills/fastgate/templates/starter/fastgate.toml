@@ -1,0 +1,16 @@
+# The first config of a repository that has no app yet, only its own command `ctl` and the checks
+# `ctl check` makes of the whole tree. The tree:
+#   ctl              the repository's command; `ctl check` proves the layout and the settings
+#   scripts/         what `ctl` runs
+#   AGENTS.md, README.md   read by no test
+# When the first app arrives, copy its boundary file from the template of its kind, such as
+# `python` or `bun-web`, into `.fastgate/boundaries/`, and take its rungs out of `[gate] without`.
+
+[general]
+min-version = "0.4.2"        # the release this config was written for; 0.4.0 and older stop the gate on a command unit
+
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
+[gate]                       # No app yet, so nothing to lint or type-check.
+without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). Remove each rung when its first unit arrives.

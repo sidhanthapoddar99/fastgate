@@ -1,0 +1,73 @@
+paths = ["apps/api/**"]
+uses = ["schema"]
+
+# The whole suite on pytest-xdist workers, each with a PostgreSQL server of its own. fastgate sets
+# the worker count from the run's grant, so `args` sets no `-n`. Each worker finds its server's URL
+# in TEST_WORKER_DATABASE_URLS by its index. pyproject's addopts leaves out `fuzz` and `perf`.
+[target.api]
+description = "The API's tests against PostgreSQL"
+runner = "pytest"
+cwd = "apps/api"
+split = false
+database = "app"
+worker-urls-env = "TEST_WORKER_DATABASE_URLS"
+
+[target.api-ruff]
+runner = "ruff"
+rung = "lint"
+root = "apps/api"
+executable = ".venv/bin/ruff"
+version = "0.17.7"
+follows = ["api"]
+
+[target.api-mypy]
+runner = "mypy"
+rung = "typecheck"
+root = "apps/api"
+executable = ".venv/bin/mypy"
+version = "2.4.1"
+paths = ["app", "tests"]
+follows = ["api"]
+
+# Property tests with Hypothesis. The last `-m` wins over the one in addopts.
+[target.api-fuzz]
+description = "The API's property tests"
+runner = "pytest"
+cwd = "apps/api"
+paths = ["tests/fuzz"]
+args = ["-m", "fuzz"]
+selection = "opt-in"
+
+# Benchmarks. A timing depends on the machine and its load, not only on the files, so it never
+# keeps a pass. It fails only when a benchmark cannot run: compare the numbers with the last run.
+[target.api-perf]
+description = "The API's benchmarks"
+runner = "command"
+cwd = "apps/api"
+command = [".venv/bin/pytest", "tests/perf", "-m", "perf", "--benchmark-only"]
+cache-inputs = "never"
+tier = "heavy"
+selection = "opt-in"
+
+# Unused, missing and transitive dependencies.
+[target.api-deptry]
+description = "The API's dependency census"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = [".venv/bin/deptry", "."]
+selection = "opt-in"
+
+# Security patterns in the source, then known-vulnerable dependencies. The advisory database
+# changes without a commit, so the scan never keeps a pass.
+[target.api-audit]
+description = "The API's security scan"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = [
+    "sh", "-c",
+    "set -e; .venv/bin/bandit -q -r app; uv export --no-hashes --quiet | .venv/bin/pip-audit --strict -r /dev/stdin",
+]
+cache-inputs = "never"
+selection = "opt-in"

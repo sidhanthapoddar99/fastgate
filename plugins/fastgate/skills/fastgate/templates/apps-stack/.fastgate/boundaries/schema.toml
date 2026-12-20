@@ -1,0 +1,4 @@
+# The migrations. No target: the database's `inputs` select the suites that run on it, and each
+# boundary that lists this one in `uses` runs when a migration changes.
+
+paths = ["apps/database/**"]

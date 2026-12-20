@@ -1,11 +1,13 @@
 ---
 name: fastgate
-description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project or set it up properly, also beyond what `fastgate init` writes: a monorepo, a Rust workspace of many crates, several languages, services, shared data, database or Docker test suites, steps that build what tests read, slow suites, the project's own linters in the gate, or a CI to match; to write or fix fastgate.toml, its targets, rules or boundaries; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3 ("could not run"); to parse its `--json`; to find out why a target reruns, waits, is slow or is flaky; or to call it from a script or CI. Use it too when the user never says fastgate but asks to run only the tests a change touches, to stop worktrees rebuilding and retesting the same thing, or to keep several agents' test runs from overloading one machine.
+description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs; and the home of testing practice for any project. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project or set it up properly, also beyond what `fastgate init` writes: a monorepo, a Rust workspace, several languages, services, database or Docker test suites, steps that build what tests read, the project's own linters in the gate, or a CI to match; to write or fix fastgate.toml, its targets, rules or boundaries; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3; to parse its `--json`; to find out why a target reruns, waits, is slow or is flaky; or to call it from a script or CI. Use it too to write, place, fix or speed up tests; for a red, slow or flaky gate; for linters, complexity limits, layer rules, dead-code, security or copy-paste checks and git hooks; for a browser or database suite; to offer or run a review pass; to find or convert implicit state machines (phases in flags, status columns or call order); to run only the tests a change touches; to stop worktrees retesting the same thing; or to keep agents' test runs from overloading one machine.
 ---
 
 # fastgate
 
 fastgate runs the targets in the project's config, each one a test suite, linter or type checker of the project, with the project's own tools. It keeps each pass with everything the target read, so an unchanged target answers in about a tenth of a second, in any worktree. Every run on the machine waits its turn in one queue.
+
+This skill is also the one home for testing practice: which checks and tests a project runs, where they live, how fast they must be, the review passes a second party runs, and how hidden state machines are found and made explicit. Pages 13 to 17 hold it.
 
 ## Before you act
 
@@ -29,8 +31,23 @@ Find your task in the table. Open its file before your first command or edit for
 | Parse `--json` or the event stream, or branch on the exit code | `references/08_json-and-exit-codes.md` |
 | Call fastgate from a gate script or CI | `references/09_wiring.md` |
 | fastgate itself crashed, kept a wrong pass or gave an unclear error, or its maintainers ask for its logs | `references/11_report.md` |
+| Choose a project's checks: linters and their complexity limits, layer rules, dead-code, security, secret or copy-paste scans, git hooks, or a project's own check script | `references/13_static-checks.md` |
+| Write, place or fix a test; choose its kind; add an integration, database, Docker, browser, property or benchmark suite | `references/14_tests-and-suites.md` |
+| Make tests or the gate faster, size a database suite, or slim a Rust test build | `references/15_test-speed.md`, after `references/07_flaky-and-slow.md` for a slow case |
+| A stage closes, a brief changed, or the user asks for a review: which review pass to offer and how it runs | `references/16_review.md` |
+| Code keeps state between calls; a stuck-state or lost-work bug keeps coming back; find or convert state machines | `references/17_state-machines.md` |
 
-The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` and its `.fastgate/` folder, for the shapes `rust-workspace`, `python`, `js-workspaces`, `go`, `cmake`, `dotnet`, `fullstack` (Rust, PostgreSQL, Redis and a frontend) and `monorepo` (several languages). The top comment of each `fastgate.toml` names the tree it fits.
+The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` and its `.fastgate/` folder. The top comment of each `fastgate.toml` names the tree it fits:
+
+| Template | Fits |
+|---|---|
+| `starter` | a repository with no app yet: its own `ctl check` on the check rung, and the lint and typecheck rungs left out until the first app |
+| `python`, `bun-web`, `go`, `cmake`, `dotnet` | one project of that language: pytest, a Bun web app, Go modules, CMake with CTest, a .NET solution |
+| `rust-workspace` | a Cargo workspace of many crates |
+| `js-workspaces` | a TypeScript monorepo with a different test tool per package |
+| `monorepo` | a TypeScript app and a Python service that share data files |
+| `fullstack` | a Rust backend with PostgreSQL and Redis in Docker, a frontend, an API schema both read, and a browser suite |
+| `apps-stack` | apps under `apps/`: a Python API on pytest-xdist workers, SQLx migrations, a Rust engine, a Vite app and a shared package, with every optional check of `references/13_static-checks.md` and `references/14_tests-and-suites.md` as an opt-in unit |
 
 When this skill and the installed program disagree, follow the program, because it describes its own version:
 
@@ -65,7 +82,9 @@ fastgate gate --all                        # the whole project, with lint and ty
 
 ## When you run this skill
 
-Decide these yourself and keep going: names, boundary paths and dependencies, filters for files no check reads, which projects that `init` left out to add, and which command proves the change.
+Decide these yourself and keep going: names, boundary paths and dependencies, filters for files no check reads, which projects that `init` left out to add, which command proves the change, the kind of a test and where its file goes, the fix for a red check, and the state-machine check on a change that adds state kept between calls (`references/17_state-machines.md` § Checking one change).
+
+Recommend these with their reason, then wait for the user's yes, because each one costs time on every run or spends a second party's time: a check beyond the four rungs' floor, a git hook, a browser, integration, property or benchmark suite, a changed lint threshold, and a review pass whose standing rule is `on request`.
 
 fastgate does these by itself, so leave them out:
 
@@ -88,7 +107,9 @@ Stop and ask the user before:
 - `fastgate doctor --fix`, because it changes the user's systemd settings;
 - `--set reserve.cpu=...`, `reserve.memory` or `reserve.memory-floor` outside CI or a machine kept for one job, because it lets one command take the part of the machine that fastgate keeps free for everything else;
 - `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine;
-- `fastgate report send`, because it posts a public issue that cannot be taken back. A user who asked you to report it has already said yes (`references/11_report.md`).
+- `fastgate report send`, because it posts a public issue that cannot be taken back. A user who asked you to report it has already said yes (`references/11_report.md`);
+- choosing the version of a tool a new check needs, because a version from memory is a guess that installs;
+- a state-machine scan, the explicit form a project uses, and a conversion that changes device output, a saved format, live data or an app boundary (`references/17_state-machines.md`), because those are the user's choices or cannot be undone by a revert.
 
 ## Hard limits
 

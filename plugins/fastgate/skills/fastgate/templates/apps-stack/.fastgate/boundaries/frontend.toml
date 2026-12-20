@@ -1,0 +1,42 @@
+paths = ["apps/web/**"]
+uses = ["shared-ui"]
+
+[target.web]
+description = "The web app's tests"
+runner = "vitest"
+cwd = "apps/web"
+paths = ["src"]               # tests/fuzz/ runs by name
+
+[target.web-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "apps/web"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["web"]
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/web"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]
+
+# Property tests with fast-check.
+[target.web-fuzz]
+description = "The web app's property tests"
+runner = "vitest"
+cwd = "apps/web"
+paths = ["tests/fuzz"]
+selection = "opt-in"
+
+# Known-vulnerable packages in bun.lock, at high severity and above.
+[target.web-audit]
+description = "The web app's dependency advisories"
+runner = "command"
+rung = "check"
+cwd = "apps/web"
+command = ["bun", "audit", "--audit-level=high"]
+cache-inputs = "never"
+selection = "opt-in"

@@ -1,0 +1,39 @@
+paths = [
+    "src/**",
+    "tests/**",
+    "index.html",
+    "package.json",
+    "bun.lock",
+    "tsconfig.json",
+    "vite.config.ts",
+    "fastgate.toml",
+    ".fastgate/**",
+]
+
+[target.app]
+description = "The app's tests"
+runner = "bun"
+test-files = { patterns = ["src/**/*.test.ts", "src/**/*.test.tsx"] }
+
+[target.app-oxlint]
+runner = "oxlint"
+rung = "lint"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["app"]
+
+[target.app-tsc]
+runner = "tsc"
+rung = "typecheck"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["app"]
+
+# The production build on the check rung, which runs after the tests: a type-correct app can still
+# fail to bundle, such as on an import Vite cannot resolve. It keeps its pass while nothing it reads
+# changed.
+[target.app-build]
+runner = "command"
+rung = "check"
+command = ["bun", "run", "build"]
+follows = ["app"]
