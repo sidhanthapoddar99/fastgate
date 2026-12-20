@@ -205,6 +205,9 @@ pub struct StaleSharedBuild {
     pub change: SharedChange,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// Why `files` is empty though files changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<String>,
 }
 
 pub type Notes = BTreeMap<String, VerdictNote>;
@@ -708,13 +711,17 @@ impl<'a> Run<'a> {
             )
         {
             if let Some(change) = change {
-                let files = if change == SharedChange::Compiler {
-                    Vec::new()
+                let (files, unnamed) = if change == SharedChange::Compiler {
+                    (Vec::new(), None)
                 } else {
                     self.changed_files_since(&pending.before)
                 };
-                self.stale_shared_build
-                    .push((target.name.clone(), StaleSharedBuild { change, files }));
+                let stale = StaleSharedBuild {
+                    change,
+                    files,
+                    unnamed,
+                };
+                self.stale_shared_build.push((target.name.clone(), stale));
             }
             return Ok(why);
         }
@@ -875,18 +882,31 @@ impl<'a> Run<'a> {
     }
 
     /// Up to three of the target's files that changed after the run began.
-    fn changed_files_since(&self, before: &Snapshot) -> Vec<String> {
+    /// Up to three files the key holds that were written after the run started, or why none
+    /// can be named.
+    fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
         let Some(boundary) = self.run_started else {
-            return Vec::new();
+            let why = "the worker was not told when the run started";
+            return (Vec::new(), Some(why.into()));
         };
-        before
-            .inputs()
-            .changed_since(boundary, 3)
+        let changed = before.inputs().changed_since(boundary, 3);
+        let found = changed.len();
+        let files: Vec<_> = changed
             .into_iter()
             .filter_map(|path| {
                 self.visible_ignored(path.strip_prefix(&self.loaded.root).unwrap_or(&path))
             })
-            .collect()
+            .collect();
+        let unnamed = match (files.is_empty(), found) {
+            (false, _) => None,
+            (true, 0) => Some(
+                "no file its key holds was written after the run started, so a file was removed, \
+                 or what changed is the installed packages, ignored files or tools its key holds"
+                    .into(),
+            ),
+            (true, _) => Some("the changed files' names are protected".into()),
+        };
+        (files, unnamed)
     }
 }
 

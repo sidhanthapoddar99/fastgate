@@ -397,7 +397,13 @@ fn merge_stale_shared(
             break;
         }
     }
-    Some(StaleSharedBuild { change, files })
+    let unnamed = entries.iter().find_map(|(_, stale)| stale.unnamed.clone());
+    let unnamed = unnamed.filter(|_| files.is_empty());
+    Some(StaleSharedBuild {
+        change,
+        files,
+        unnamed,
+    })
 }
 
 pub(super) fn stale_shared_warning(
@@ -411,11 +417,11 @@ pub(super) fn stale_shared_warning(
         .join(", ");
     let merged = merge_stale_shared(targets);
     let kind = merged.as_ref().map_or(SharedChange::Files, |s| s.change);
-    let files = merged.map_or_else(Vec::new, |s| s.files);
-    let changed = if files.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", files.join(", "))
+    let (files, unnamed) = merged.map_or_else(Default::default, |s| (s.files, s.unnamed));
+    let changed = match (files.is_empty(), unnamed) {
+        (false, _) => format!(" ({})", files.join(", ")),
+        (true, Some(why)) => format!(" (no file named: {why})"),
+        (true, None) => " (no file named: no worker said which)".to_owned(),
     };
     let file_advice = "run again if you edited them; if a test writes them, write them somewhere else or list them in .fastignore only if no test reads them";
     let cause = match kind {
@@ -949,6 +955,31 @@ fn load_before_handoff(
 
 #[cfg(test)]
 mod tests {
+    use fastgate_run::verdict_cache::{SharedChange, StaleSharedBuild};
+
+    fn warning(files: &[&str], unnamed: Option<&str>) -> String {
+        let stale = StaleSharedBuild {
+            change: SharedChange::Files,
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            unnamed: unnamed.map(str::to_owned),
+        };
+        super::stale_shared_warning(&[("api".to_owned(), stale)]).cause
+    }
+
+    #[test]
+    fn fg6034_names_the_changed_files_or_says_why_it_cannot() {
+        let named = warning(&["a.rs"], None);
+        assert!(named.contains("for api (a.rs);"), "{named}");
+        let why = "no file its key holds was written after the run started";
+        let unnamed = warning(&[], Some(why));
+        assert!(
+            unnamed.contains(&format!("for api (no file named: {why});")),
+            "{unnamed}"
+        );
+        let silent = warning(&[], None);
+        assert!(silent.contains("(no file named: "), "{silent}");
+    }
+
     #[test]
     fn run_reads_every_config_variable() {
         let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();

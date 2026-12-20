@@ -416,7 +416,7 @@ fn write_shared_metadata(
     let mut writer =
         fastgate_base::bounded_io::BoundedWriter::new(verdict_cache::SharedMetadata::MAX_BYTES, 0);
     serde_json::to_writer(&mut writer, shared).ok()?;
-    verdict_cache::SealedFile::write(dir, FILE, &writer.buf)
+    verdict_cache::SealedFile::write(dir, FILE, &writer.buf).ok()
 }
 
 fn write_before_handoff(
@@ -426,5 +426,5 @@ fn write_before_handoff(
     let _span = fastgate_base::trace::span("cache_export_before");
     const FILE: &str = ".before-handoff.bin";
     let bytes = handoff.to_bytes()?;
-    verdict_cache::SealedFile::write(dir, FILE, &bytes)
+    verdict_cache::SealedFile::write(dir, FILE, &bytes).ok()
 }

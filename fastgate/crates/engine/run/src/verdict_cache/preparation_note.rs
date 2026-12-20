@@ -42,6 +42,7 @@ pub fn change(
                 .into(),
         unverified: Vec::new(),
         unverified_count: 0,
+        unnamed: None,
     };
     if outcome == PreparationOutcome::Blocked
         && let Some((loaded, repo)) = project

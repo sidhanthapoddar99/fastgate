@@ -3,7 +3,7 @@
 //! index only after a mismatch, to name current inputs in the refusal.
 use super::{Run, SealedFile, Snapshot, around};
 use fastgate_base::fs::claimed::Claimed;
-use fastgate_cache::declared::Preparation;
+use fastgate_cache::declared::{Preparation, Unindexed};
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use std::collections::BTreeMap;
 
@@ -56,6 +56,9 @@ pub struct Seal {
     pub change: Option<PreparationChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     details: Option<SealedFile>,
+    /// Why `details` is absent, when the coordinator tried to write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unindexed: Option<Unindexed>,
     /// Bounded scheduling context, never part of the proof.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     peers: Vec<String>,
@@ -66,8 +69,11 @@ pub struct Seal {
 pub struct Evidence<'a> {
     dir: &'a Claimed,
     remaining: usize,
-    files: BTreeMap<[u8; 32], Option<SealedFile>>,
+    files: BTreeMap<[u8; 32], Result<SealedFile, Unindexed>>,
 }
+
+/// What all of a run's indexes may take together.
+const BUDGET: usize = 32 << 20;
 
 impl<'a> Evidence<'a> {
     pub fn new(dir: &'a Claimed) -> Self {
@@ -75,7 +81,7 @@ impl<'a> Evidence<'a> {
             dir,
             // One run can have many distinct proofs. Bound all attempts,
             // including an index whose write fails partway through.
-            remaining: 32 << 20,
+            remaining: BUDGET,
             files: BTreeMap::new(),
         }
     }
@@ -85,15 +91,27 @@ impl<'a> Evidence<'a> {
         seal.folders = Some(digest);
         if !seal.blocked() {
             let next = self.files.len();
-            seal.details = self
-                .files
-                .entry(digest)
-                .or_insert_with(|| {
-                    let name = format!(".prepared-{next}.bin");
-                    SealedFile::write(self.dir, &name, &paths.worker_details(&mut self.remaining)?)
-                })
-                .clone();
+            let index = self.files.entry(digest).or_insert_with(|| {
+                let name = format!(".prepared-{next}.bin");
+                let bytes = paths.worker_details(&mut self.remaining)?;
+                SealedFile::write(self.dir, &name, &bytes)
+                    .map_err(|error| Unindexed::Unwritten { error })
+            });
+            (seal.details, seal.unindexed) = match index {
+                Ok(file) => (Some(file.clone()), None),
+                Err(why) => (None, Some(why.clone())),
+            };
         }
+    }
+}
+
+#[cfg(test)]
+impl<'a> Evidence<'a> {
+    /// Evidence whose indexes may take only `bytes` together.
+    pub(crate) fn with_budget(dir: &'a Claimed, bytes: usize) -> Self {
+        let mut evidence = Self::new(dir);
+        evidence.remaining = bytes;
+        evidence
     }
 }
 
@@ -208,12 +226,10 @@ impl Run<'_> {
         } else {
             PreparationOutcome::Unproven
         };
-        let (paths, removed) = row
-            .and_then(|row| {
-                let bytes = seal.details.as_ref()?.read(dir, Preparation::MAX_DETAILS)?;
-                Some(row.paths.worker_changes(&bytes))
-            })
-            .unwrap_or_default();
+        let (paths, removed, unnamed) = match row {
+            Some(row) => self.named_changes(&row.paths, seal, dir),
+            None => (Vec::new(), 0, None),
+        };
         let mut note = super::preparation_note::change(
             step,
             outcome,
@@ -222,6 +238,7 @@ impl Run<'_> {
             self.redactor(),
             Some((self.loaded, &self.place.repo)),
         );
+        note.unnamed = unnamed;
         if outcome == PreparationOutcome::Unproven {
             let why = match self.revisions.as_ref().and_then(|rows| rows.get(target)) {
                 Some(Err(why)) => why.as_str(),
@@ -240,6 +257,65 @@ impl Run<'_> {
         let message = note.at_handoff();
         self.preparation.insert(target.into(), note);
         message
+    }
+
+    /// The paths that differ from the coordinator's index, or why none can be named.
+    fn named_changes(
+        &self,
+        current: &Preparation,
+        seal: &Seal,
+        dir: &Claimed,
+    ) -> (Vec<std::path::PathBuf>, usize, Option<String>) {
+        let bytes = match (&seal.details, &seal.unindexed) {
+            (Some(file), _) => file.read_checked(dir, Preparation::MAX_DETAILS),
+            (None, Some(why)) => return (Vec::new(), 0, Some(self.unindexed(why))),
+            (None, None) => Err("the coordinator sent none"),
+        };
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                let why = format!("the coordinator's index of the proof cannot be used: {why}");
+                return (Vec::new(), 0, Some(why));
+            }
+        };
+        let (paths, removed) = current.worker_changes(&bytes);
+        let unnamed = (paths.is_empty() && removed == 0).then(|| {
+            "every row matches the coordinator's index, though the two proofs differ".to_owned()
+        });
+        (paths, removed, unnamed)
+    }
+
+    fn unindexed(&self, why: &Unindexed) -> String {
+        const ROWS: usize = Preparation::MAX_DETAILS / Preparation::ROW;
+        match why {
+            Unindexed::Large { rows, largest } => {
+                let mut said = format!(
+                    "its proof has {rows} rows, more than the {ROWS} one index holds, so no index was written"
+                );
+                let folders: Vec<_> = largest
+                    .iter()
+                    .map(|(folder, n)| {
+                        let shown = self
+                            .redactor()
+                            .visible_ignored(std::path::Path::new(folder));
+                        let shown =
+                            shown.map_or_else(|| "a protected folder".into(), |f| format!("`{f}`"));
+                        format!("{shown} ({n})")
+                    })
+                    .collect();
+                if !folders.is_empty() {
+                    said.push_str(&format!("; most rows are in {}", folders.join(", ")));
+                }
+                said
+            }
+            Unindexed::Spent { rows, left } => format!(
+                "its proof has {rows} rows, and earlier proofs of this run left {left} of the {BUDGET} bytes all indexes share"
+            ),
+            Unindexed::Unwritten { error } => format!(
+                "the coordinator could not write its index: {}",
+                self.redactor().apply(error)
+            ),
+        }
     }
 
     pub(crate) fn confirms(&self, target: &str, seal: &Seal) -> bool {

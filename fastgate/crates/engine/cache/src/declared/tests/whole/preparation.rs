@@ -36,12 +36,40 @@ fn worker_details_share_one_budget_across_distinct_snapshots() {
     let c = Checkout::new("");
     let first = proof(&c);
     let mut budget = details_of(&first).len();
-    assert!(first.worker_details(&mut budget).is_some());
+    assert!(first.worker_details(&mut budget).is_ok());
     c.write("app/src.txt", "changed");
     let second = proof(&c);
     assert_ne!(first.digest(), second.digest());
-    assert!(second.worker_details(&mut budget).is_none());
+    let refused = second.worker_details(&mut budget).unwrap_err();
+    assert!(
+        matches!(refused, Unindexed::Spent { left: 0, .. }),
+        "{refused:?}"
+    );
     assert_eq!(budget, 0);
+}
+
+#[test]
+fn a_proof_too_large_to_index_names_the_folders_that_hold_its_rows() {
+    let mut names: Vec<String> = (0..180_000)
+        .map(|n| format!("app/.venv/lib/site-packages/p{}/f{n}", n % 900))
+        .collect();
+    names.extend((0..40_000).map(|n| format!("web/node_modules/m{}/f{n}", n % 300)));
+    names.extend((0..50).map(|n| format!("src/f{n}.rs")));
+    let proof = Preparation::of_files(names.iter().map(String::as_str));
+    let mut budget = usize::MAX;
+    let Err(Unindexed::Large { rows, largest }) = proof.worker_details(&mut budget) else {
+        panic!("indexed a proof over the size one index holds");
+    };
+    assert_eq!(rows, 220_050);
+    assert_eq!(budget, usize::MAX, "a refused index spends no budget");
+    let largest: Vec<_> = largest.iter().map(|(f, n)| (f.as_str(), *n)).collect();
+    assert_eq!(
+        largest,
+        [
+            ("app/.venv/lib/site-packages", 180_000),
+            ("web/node_modules", 40_000)
+        ]
+    );
 }
 
 #[test]

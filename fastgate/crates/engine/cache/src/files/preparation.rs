@@ -8,6 +8,10 @@
 //! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
 //! must not stop a consumer.
 
+mod unindexed;
+
+pub use unindexed::Unindexed;
+
 use super::ignored::{Entries, Ignored};
 use super::stamp::Stamp;
 use super::{Files, Kind};
@@ -57,7 +61,7 @@ impl Preparation {
     // Only used to explain an already rejected handoff. Never put
     // names on disk or use these short fingerprints to accept a job.
     pub const MAX_DETAILS: usize = 8 << 20;
-    const ROW: usize = 48;
+    pub const ROW: usize = 48;
 
     /// As in [`Self::digest`], a folder's row holds no stamp.
     fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
@@ -72,12 +76,23 @@ impl Preparation {
         files.chain(folders)
     }
 
-    pub fn worker_details(&self, remaining: &mut usize) -> Option<Vec<u8>> {
-        let size = (self.files.len() + self.directories.len()).checked_mul(Self::ROW)?;
+    /// The index a worker names changed paths from, or why there is none. `remaining` is what
+    /// is left of the run's budget for all indexes.
+    pub fn worker_details(&self, remaining: &mut usize) -> Result<Vec<u8>, Unindexed> {
+        let rows = self.files.len() + self.directories.len();
+        let size = rows.saturating_mul(Self::ROW);
         if size > Self::MAX_DETAILS {
-            return None;
+            let largest = self.largest_folders(3);
+            let largest = largest
+                .into_iter()
+                .map(|(path, rows)| (path.to_string_lossy().into_owned(), rows));
+            let largest = largest.collect();
+            return Err(Unindexed::Large { rows, largest });
         }
-        *remaining = remaining.checked_sub(size)?;
+        *remaining = remaining.checked_sub(size).ok_or(Unindexed::Spent {
+            rows,
+            left: *remaining,
+        })?;
         let mut bytes = Vec::with_capacity(size);
         let mut parent = None;
         let mut parent_id = [0; 16];
@@ -90,7 +105,7 @@ impl Preparation {
             bytes.extend_from_slice(revision);
             bytes.extend_from_slice(&parent_id);
         }
-        Some(bytes)
+        Ok(bytes)
     }
 
     pub fn worker_changes(&self, bytes: &[u8]) -> (Vec<PathBuf>, usize) {
@@ -167,6 +182,16 @@ impl Preparation {
         // alone is evidence of a transient child in its own right.
         removed.retain(|name| !paths.contains(name));
         (children(paths, parents), removed.len())
+    }
+
+    /// A proof of these files alone, each with the same revision.
+    #[cfg(test)]
+    pub(crate) fn of_files<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let files = names.into_iter().map(|n| (Path::new(n).into(), [0; 32]));
+        Self {
+            files: files.collect(),
+            directories: Rows::new(),
+        }
     }
 
     #[cfg(test)]
