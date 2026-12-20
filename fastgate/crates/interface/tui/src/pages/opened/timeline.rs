@@ -34,12 +34,28 @@ pub(super) fn lines(
         cx,
         run,
         targets: &targets,
-        selected: opened.target,
+        selected: opened.shown(),
         columns,
     };
     let mut lines = vec![line.head()];
     lines.extend(rows.iter().map(|row| line.row(row)));
     lines
+}
+
+/// The target whose row stands at `line` of the time line in at most `most` rows, its head
+/// included. The rows come from the chosen target, so the mouse over another never moves them.
+pub(super) fn target_at(
+    opened: &Opened,
+    run: &CommandRun,
+    most: usize,
+    line: usize,
+) -> Option<usize> {
+    let targets = opened.targets();
+    let rows = rows(run, &targets, opened.target, most.saturating_sub(1));
+    match rows.get(line.checked_sub(1)?)? {
+        Row::Target(at) => Some(*at),
+        _ => None,
+    }
 }
 
 struct Timeline<'a> {

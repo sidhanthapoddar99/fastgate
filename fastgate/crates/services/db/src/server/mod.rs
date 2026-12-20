@@ -48,11 +48,17 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// Every setting the server starts with: the project's, then the broker's own, then the
-    /// connection limit. A later `-c` wins, so the broker's come last.
+    /// Every setting the server starts with: the language of its messages, which the project's may
+    /// change, then the project's, then the broker's own, then the connection limit. A later `-c`
+    /// wins, so the broker's come last.
     pub fn all_settings(&self) -> Vec<String> {
-        let mut all = self.settings.clone();
+        // English messages, unless the project chose a language: a refusal in the log then says
+        // whose limit it met. Each log line shows its time, SQLSTATE and role, so a failed case's
+        // refused connection is found by its own copy's role.
+        let mut all = vec!["lc_messages=C".to_owned()];
+        all.extend(self.settings.iter().cloned());
         all.extend(SPEED_SETTINGS.iter().map(|s| s.to_string()));
+        all.push(format!("log_line_prefix={}", crate::refusals::LOG_PREFIX));
         let reserved = self
             .settings
             .iter()
@@ -137,6 +143,17 @@ impl Server {
         management(self.record.shards[index].port, &self.password)
     }
 
+    /// As [`Server::management`], for a target whose wait for the broker's place ends at `until`.
+    pub(crate) fn management_until(
+        &self,
+        index: usize,
+        until: Option<std::time::Instant>,
+    ) -> Result<Conn, crate::wire::PgError> {
+        let mut target = self.target(index, ident::MANAGEMENT_DB);
+        target.until = until;
+        Conn::connect(&target)
+    }
+
     /// How to reach shard `index` as the broker, in `database`.
     pub fn target(&self, index: usize, database: &str) -> Target {
         target(self.record.shards[index].port, &self.password, database)
@@ -152,6 +169,7 @@ pub fn target(port: u16, password: &str, database: &str) -> Target {
         password: Some(password.into()),
         database: database.into(),
         timeout: Duration::from_secs(30),
+        until: None,
     }
 }
 

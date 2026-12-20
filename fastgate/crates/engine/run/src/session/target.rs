@@ -21,7 +21,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::{Run, RunKind};
-use std::{collections::BTreeMap, time::Instant};
+use std::{collections::BTreeMap, path::Path, time::Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
@@ -243,6 +243,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
+    let broker = BrokerWait::start(t.run);
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -307,6 +308,7 @@ pub(super) fn run(
         binaries: pass.binaries,
         stale_guard: pass.stale_guard,
         in_run_queue_ms: None,
+        broker_wait_ms: broker.since(),
         compiled_inputs: pass.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -322,6 +324,23 @@ pub(super) fn run(
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
     Leaf { report, outcome }
+}
+
+/// The broker's waits from a target's start: one process runs one target at a time, so the waits
+/// the process counts meanwhile are the target's. Only a target with a database meets the broker.
+pub(super) struct BrokerWait(Option<u64>);
+
+impl BrokerWait {
+    pub(super) fn start(run: &fastgate_workspace::config::Run) -> Self {
+        let counted = &fastgate_base::waited::DATABASE_BROKER;
+        Self(run.database.as_ref().map(|_| counted.ms()))
+    }
+
+    /// The milliseconds waited since the start.
+    pub(super) fn since(&self) -> Option<u64> {
+        let now = fastgate_base::waited::DATABASE_BROKER.ms();
+        self.0.map(|then| now.saturating_sub(then))
+    }
 }
 
 /// Whether the run looked for every case of the target, so one it did not find is in none of it.
@@ -472,7 +491,7 @@ fn launcher(
         .claim_child(t.name)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
     let slice = target_slice(t);
-    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let cwd = start_folder(t.name, t.run, req.root)?;
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, &mut env)?;
     }
@@ -489,6 +508,29 @@ fn launcher(
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
     Ok((folder, launcher))
+}
+
+/// The folder the target `name`, which is `run`, starts in. A `cwd` that is not there fails here
+/// with its name, because starting the program there would blame the program instead.
+pub(super) fn start_folder<'a>(
+    name: &str,
+    run: &'a Run,
+    root: &'a Path,
+) -> fastgate_diag::Result<&'a Path> {
+    let Some(cwd) = run.cwd.as_deref() else {
+        return Ok(root);
+    };
+    if cwd.is_dir() {
+        return Ok(cwd);
+    }
+    let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
+    let why = format!(
+        "target `{name}` cannot start in `{shown}`, its `cwd`, because no such folder exists. A step it \
+needs must make it, or `cwd` must name a folder that exists"
+    );
+    Err(Diagnostic::error(&code::CANNOT_START, why)
+        .next("fastgate config show")
+        .boxed())
 }
 
 fn drive(

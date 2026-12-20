@@ -37,9 +37,8 @@ fn reused(sample: &Sample, dir: &Path, exit: i32) -> (bool, Value) {
     for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
         command.env_remove(name);
     }
-    let cache = seed::suite_cache().map(|cache| ("GOCACHE", cache));
     let out = command
-        .envs(cache)
+        .env("GOCACHE", seed::cache(sample.home.path()))
         .current_dir(dir)
         .args(["run", "go", "--json"])
         .output();

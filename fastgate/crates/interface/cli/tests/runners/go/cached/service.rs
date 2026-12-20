@@ -156,7 +156,7 @@ fn service_target(mode: Mode) -> String {
 }
 
 fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
-    let cache = super::super::seed::suite_cache().map(|dir| ("GOCACHE", dir));
+    let cache = super::super::seed::cache(sample.home.path());
     let out = sample
         .kept_command()
         .args(["run", "go", "--json"])
@@ -169,7 +169,7 @@ fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
         .envs((mode == Mode::ImageScript).then_some(("GOFLAGS", "-p=2 -short")))
         .env_remove("GOCACHE")
         .env_remove("GOCACHEPROG")
-        .envs(cache)
+        .env("GOCACHE", cache)
         .env("PATH", path)
         .output()
         .unwrap();

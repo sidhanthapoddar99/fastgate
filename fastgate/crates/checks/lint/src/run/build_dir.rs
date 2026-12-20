@@ -4,7 +4,11 @@
 use super::Ctx;
 use fastgate_diag::Diagnostic;
 use fastgate_store::{CacheShare, Home};
-use std::path::PathBuf;
+use fastgate_workspace::check::Unit;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Why a unit has no build folder.
 #[derive(Debug)]
@@ -27,6 +31,17 @@ impl From<Box<Diagnostic>> for BuildDirFault {
 
 /// The physical path of the folder `name` in the project's lint cache, made when missing.
 pub fn build_dir(ctx: &Ctx<'_>, name: &str) -> Result<PathBuf, BuildDirFault> {
+    let dir = located(ctx, name)?;
+    let _ = fastgate_store::entry_dir(&dir)?;
+    let dir = fastgate_base::path::canonical(&dir).map_err(|_| BuildDirFault::Unresolved)?;
+    if dir.starts_with(ctx.root) {
+        return Err(BuildDirFault::InsideCheckout);
+    }
+    Ok(dir)
+}
+
+/// Where the folder `name` is in the project's lint cache, made or not.
+pub(crate) fn located(ctx: &Ctx<'_>, name: &str) -> Result<PathBuf, BuildDirFault> {
     let standalone;
     let home = match ctx.control.home {
         Some(home) => home,
@@ -37,13 +52,31 @@ pub fn build_dir(ctx: &Ctx<'_>, name: &str) -> Result<PathBuf, BuildDirFault> {
     };
     let id = ctx.control.project.ok_or(BuildDirFault::NoProject)?;
     let (cache, _) = home.cache_dir(CacheShare::Lint, id)?;
-    let dir = cache.join(name);
-    let _ = fastgate_store::entry_dir(&dir)?;
-    let dir = fastgate_base::path::canonical(&dir).map_err(|_| BuildDirFault::Unresolved)?;
-    if dir.starts_with(ctx.root) {
-        return Err(BuildDirFault::InsideCheckout);
-    }
-    Ok(dir)
+    Ok(cache.join(name))
+}
+
+/// The name `<what>-<key>` of a folder one unit keeps in the home, keyed by `place` and the unit's
+/// name. bun-check keys its state by the checkout's folder, as the state belongs to one checkout's
+/// files; a skipped-files hint keys by the unit's root in the project, so every checkout shares it.
+pub(crate) fn unit_folder(unit: &Unit, what: &str, place: &Path) -> String {
+    let mut key = Sha256::new();
+    key.update(place.as_os_str().as_encoded_bytes());
+    key.update([0]);
+    key.update(&unit.name);
+    format!(
+        "{what}-{}",
+        fastgate_base::hex::encode(&key.finalize()[..16])
+    )
+}
+
+/// A name no other call of this process or another has.
+pub(crate) fn unique() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{nanos}-{next}", std::process::id())
 }
 
 #[test]

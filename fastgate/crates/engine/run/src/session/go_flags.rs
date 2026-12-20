@@ -225,7 +225,10 @@ impl Languages<'_> {
                 let _ = self.go_flags.effective(command, &env);
             }
         };
-        if let Some(command) = Command::target(root, run) {
+        // A folder a step has yet to make cannot answer; the look asks from the folder it chose.
+        let target =
+            Command::target(root, run).filter(|c| !matches!(c.cwd.try_exists(), Ok(false)));
+        if let Some(command) = target {
             probe(command, &run.env);
         }
         let above = match id {
@@ -240,10 +243,11 @@ impl Languages<'_> {
 }
 
 /// Only image-backed launches can both require fresh inner results and store
-/// a pass. Include each command's effective flags in that pass.
+/// a pass. Include each command's effective flags in that pass. The target's own
+/// flags are asked in `asked`, the folder its look chose; each step's at the root.
 pub(crate) fn image_inputs(
     languages: &Languages<'_>,
-    root: &Path,
+    (root, asked): (&Path, &Path),
     config: &Config,
     target: &str,
     launched: &Env,
@@ -258,6 +262,10 @@ pub(crate) fn image_inputs(
     };
     let run = &config.runs[target];
     if let Some(command) = Command::target(root, run) {
+        let command = Command {
+            cwd: asked,
+            ..command
+        };
         count("command GOFLAGS".into(), command, launched)?;
     }
     for (name, step) in steps {

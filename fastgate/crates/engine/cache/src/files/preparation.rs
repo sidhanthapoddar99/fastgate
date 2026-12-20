@@ -1,6 +1,21 @@
 //! A shared recipe can read an input and then put it back. Compare revisions,
 //! including those of directories where a temporary name could have vanished.
 //! All evidence here lives only for this invocation.
+//!
+//! Across the steps every stamp counts, because only a folder's stamp shows a counted entry made
+//! and removed meanwhile. At the handoff, after the steps ended, a folder counts by its name
+//! alone: the file rows already hold every entry the pass counts, and a temporary entry can no
+//! longer reach the steps' outputs, while an uncounted one, such as a log another target writes,
+//! must not stop a consumer. In the same way an installed package folder keeps its stamp across
+//! the steps, which can make and remove a module in it, and counts by its entries at the handoff,
+//! where a program that imported the package may since have written a bytecode cache inside it.
+
+mod installed;
+mod unindexed;
+
+#[cfg(test)]
+pub(crate) use installed::MOST_ENTRIES;
+pub use unindexed::Unindexed;
 
 use super::ignored::{Entries, Ignored};
 use super::stamp::Stamp;
@@ -23,6 +38,14 @@ type Rows = BTreeMap<Box<Path>, [u8; 32]>;
 pub struct Preparation {
     files: Rows,
     directories: Rows,
+    /// The installed package folders among `files`, each by its entries, which stand in for its
+    /// stamp at the handoff. See [`installed`].
+    handoff: Rows,
+    /// The folders of declared reads that hold no counted file, such as the folder a missing read
+    /// would sit in, or an empty one below a `**` read. They count across the steps, where a read
+    /// may meet a file made and removed in them, and not at the handoff, where the file rows hold
+    /// every file a read reaches.
+    routes: Rows,
 }
 
 fn path_id(path: &Path) -> [u8; 16] {
@@ -33,36 +56,61 @@ fn path_id(path: &Path) -> [u8; 16] {
 }
 
 impl Preparation {
-    /// The worker can compare this proof without receiving any file names.
+    /// The worker can compare this proof without receiving any file names. It holds each
+    /// folder by its name alone: the handoff comes after the steps ended.
     pub fn digest(&self) -> [u8; 32] {
-        let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v1\0");
-        for rows in [&self.files, &self.directories] {
-            hash.update((rows.len() as u64).to_le_bytes());
-            for (name, revision) in rows {
-                feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
-            }
+        let mut hash = Sha256::new_with_prefix(b"fastgate-preparation-v2\0");
+        hash.update((self.files.len() as u64).to_le_bytes());
+        for (name, revision) in self.handed() {
+            feed(&mut hash, name.as_os_str().as_encoded_bytes(), revision);
+        }
+        hash.update((self.directories.len() as u64).to_le_bytes());
+        for name in self.directories.keys() {
+            feed(&mut hash, name.as_os_str().as_encoded_bytes(), &[]);
         }
         hash.finalize().into()
+    }
+
+    /// The file rows as the handoff counts them.
+    fn handed(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
+        let files = self.files.iter();
+        files.map(|(name, revision)| (name.as_ref(), self.handoff.get(name).unwrap_or(revision)))
+    }
+
+    /// How many files and folders the proof holds.
+    pub fn rows(&self) -> usize {
+        self.files.len() + self.directories.len()
     }
 
     // Only used to explain an already rejected handoff. Never put
     // names on disk or use these short fingerprints to accept a job.
     pub const MAX_DETAILS: usize = 8 << 20;
-    const ROW: usize = 48;
+    pub const ROW: usize = 48;
 
+    /// As in [`Self::digest`], a folder's row holds no stamp.
     fn details(&self) -> impl Iterator<Item = (&Path, [u8; 16], &[u8])> {
-        self.files
-            .iter()
-            .chain(&self.directories)
-            .map(|(path, revision)| (path.as_ref(), path_id(path), &revision[..16]))
+        let files = self
+            .handed()
+            .map(|(path, revision)| (path, path_id(path), &revision[..16]));
+        let folders = self
+            .directories
+            .keys()
+            .map(|path| (path.as_ref(), path_id(path), &[0; 16][..]));
+        files.chain(folders)
     }
 
-    pub fn worker_details(&self, remaining: &mut usize) -> Option<Vec<u8>> {
-        let size = (self.files.len() + self.directories.len()).checked_mul(Self::ROW)?;
+    /// The index a worker names changed paths from, or why there is none. `remaining` is what
+    /// is left of the run's budget for all indexes.
+    pub fn worker_details(&self, remaining: &mut usize) -> Result<Vec<u8>, Unindexed> {
+        let rows = self.rows();
+        let size = rows.saturating_mul(Self::ROW);
         if size > Self::MAX_DETAILS {
-            return None;
+            return Err(Unindexed::Large { rows });
         }
-        *remaining = remaining.checked_sub(size)?;
+        *remaining = remaining.checked_sub(size).ok_or(Unindexed::Spent {
+            rows,
+            left: *remaining,
+        })?;
         let mut bytes = Vec::with_capacity(size);
         let mut parent = None;
         let mut parent_id = [0; 16];
@@ -75,7 +123,7 @@ impl Preparation {
             bytes.extend_from_slice(revision);
             bytes.extend_from_slice(&parent_id);
         }
-        Some(bytes)
+        Ok(bytes)
     }
 
     pub fn worker_changes(&self, bytes: &[u8]) -> (Vec<PathBuf>, usize) {
@@ -135,6 +183,8 @@ impl Preparation {
             for (old, new) in [
                 (&before.files, &after.files),
                 (&before.directories, &after.directories),
+                (&before.handoff, &after.handoff),
+                (&before.routes, &after.routes),
             ] {
                 for (name, revision) in new {
                     if old.get(name) != Some(revision) {
@@ -152,6 +202,18 @@ impl Preparation {
         // alone is evidence of a transient child in its own right.
         removed.retain(|name| !paths.contains(name));
         (children(paths, parents), removed.len())
+    }
+
+    /// A proof of these files alone, each with the same revision.
+    #[cfg(test)]
+    pub(crate) fn of_files<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let files = names.into_iter().map(|n| (Path::new(n).into(), [0; 32]));
+        Self {
+            files: files.collect(),
+            directories: Rows::new(),
+            handoff: Rows::new(),
+            routes: Rows::new(),
+        }
     }
 
     #[cfg(test)]
@@ -180,6 +242,8 @@ fn children<'a>(paths: BTreeSet<&'a Path>, parents: BTreeSet<&'a Path>) -> Vec<P
 pub(crate) struct Directories {
     collapsed: OnceLock<Result<BTreeSet<PathBuf>, Unkeyable>>,
     seen: Mutex<Rows>,
+    /// Installed package folders, each listed once for every consumer of the moment.
+    packages: Mutex<BTreeMap<Box<Path>, Option<[u8; 32]>>>,
 }
 
 impl Directories {
@@ -207,15 +271,17 @@ impl Directories {
         for (name, revision) in &ignored.revisions {
             rows.insert(Path::new(name).into(), *revision);
         }
+        let mut handoff = Rows::new();
         for name in ignored.installed.keys() {
             remaining(until)?;
             if !name.starts_with("../") {
-                let stamp = Stamp::revision(&files.root.join(name)).ok_or_else(unavailable)?;
-                rows.insert(Path::new(name).into(), stamp);
+                let path = files.root.join(name);
+                let revision = Stamp::revision(&path).ok_or_else(unavailable)?;
+                rows.insert(Path::new(name).into(), revision);
+                if let Some(entries) = self.package(&path, until)? {
+                    handoff.insert(Path::new(name).into(), entries);
+                }
             }
-        }
-        for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
-            directories.insert(name.trim_end_matches('/').into());
         }
         directories.extend(ignored.visited.iter().map(PathBuf::from));
         let project = files.root.join(&files.repo.prefix);
@@ -238,13 +304,22 @@ impl Directories {
                     || scope.is_some_and(|s| s.restores_children(dir))
             });
         }
+        // An empty folder a read counts stays, also below a tree the project leaves out, because
+        // the key holds its name.
+        for name in ignored.counted().keys().filter(|name| name.ends_with('/')) {
+            directories.insert(name.trim_end_matches('/').into());
+        }
         // Explicit reads reach through project exclusions, even when the
         // declared file is absent or a glob has no matches at either look.
-        directories.extend(ignored.read_parents.keys().map(PathBuf::from));
+        let routes = ignored.read_parents.keys().map(PathBuf::from);
+        let routes = routes.filter(|dir| !directories.contains(dir)).collect();
+        let routes = self.observe(files.root(), routes, until)?;
         let directories = self.observe(files.root(), directories, until)?;
         Ok(Preparation {
             files: rows,
             directories,
+            handoff,
+            routes,
         })
     }
 

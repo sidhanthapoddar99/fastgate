@@ -1,0 +1,55 @@
+# The whole repository: `ctl check`, and the optional checks that read every app at once.
+
+paths = [
+    "ctl",
+    "scripts/**",
+    ".mise.toml",
+    "knip.json",
+    "fastgate.toml",
+    ".fastgate/**",
+]
+
+# `ctl check` on the gate's check rung. `reads = ["**"]` selects it on every change. It also reads
+# files Git ignores, such as `.env`, and asks Docker to validate Compose files, so no stored pass
+# can stand for it: it runs every time.
+[target.repo-contract]
+description = "The repository's layout and settings"
+runner = "command"
+rung = "check"
+command = ["./ctl", "check"]
+reads = ["**"]
+cache-inputs = "never"
+
+# The dead-code census of every TypeScript app: files, exports and dependencies nothing reaches.
+# Green only at zero findings. A kept export is listed in knip.json with its reason beside it.
+[target.knip]
+description = "Dead TypeScript code and unused dependencies"
+runner = "command"
+rung = "check"
+command = ["apps/web/node_modules/.bin/knip", "--no-progress", "--config", "knip.json"]
+reads = ["apps/web/**", "apps/packages/**", "knip.json"]
+selection = "opt-in"
+
+# Secrets in the tree and its history. A scan's answer changes with the history and with the
+# scanner's rules, not only with the files, so it never keeps a pass.
+[target.gitleaks]
+description = "Committed secrets"
+runner = "command"
+rung = "check"
+command = ["gitleaks", "detect", "--no-banner", "--redact", "--source", "."]
+cache-inputs = "never"
+selection = "opt-in"
+
+# Copy-pasted code: 10 lines and 70 tokens repeated, production code only. It prints the share of
+# duplicated lines; add `--threshold <percent>` to fail above a share the team agreed. jscpd is a
+# pinned devDependency of apps/web, as knip is, so every worktree measures with one version.
+[target.clones]
+description = "Copy-pasted code across the apps"
+runner = "command"
+rung = "check"
+command = [
+    "apps/web/node_modules/.bin/jscpd", "apps", "--min-lines", "10", "--min-tokens", "70", "--reporters", "console",
+    "--ignore", "**/node_modules/**,**/target/**,**/.venv/**,**/dist/**,**/tests/**,**/*.test.*",
+]
+reads = ["apps/**"]
+selection = "opt-in"

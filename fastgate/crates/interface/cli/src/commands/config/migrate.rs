@@ -70,11 +70,17 @@ pub(super) fn command() -> Command {
         )
 }
 
+/// The version migrate writes into `min-version`: this fastgate's, or the oldest config it reads
+/// when a development build cannot tell its own, because the load refuses anything older either way.
+fn written_version(read: Option<&'static str>) -> Option<&'static str> {
+    read.or(Some(fastgate_workspace::config::OLDEST_CONFIG))
+}
+
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let opts = MigrateOptions {
         dry_run: m.get_flag("dry-run"),
         check: m.get_flag("check"),
-        version: crate::version::read(),
+        version: written_version(crate::version::read()),
     };
     let report = if m.get_flag("global") {
         let dir = global_dir(m)?;
@@ -170,4 +176,18 @@ fn render_text(
         text.push_str(&format!("note: {note}\n"));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::written_version;
+    use fastgate_workspace::config::OLDEST_CONFIG;
+
+    /// A build that cannot tell its version still refuses a config older than it reads, so
+    /// migrate must still raise one, or `fastgate check` and migrate would send the user in a loop.
+    #[test]
+    fn a_build_that_cannot_tell_its_version_writes_the_oldest_it_reads() {
+        assert_eq!(written_version(None), Some(OLDEST_CONFIG));
+        assert_eq!(written_version(Some("9.0.0")), Some("9.0.0"));
+    }
 }

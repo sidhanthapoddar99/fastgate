@@ -311,3 +311,19 @@ fn each_status_name_is_the_word_serde_writes_and_reads_back() {
     }
     assert_eq!(TargetStatus::named("filtered"), None);
 }
+
+#[test]
+fn a_reason_is_named_by_the_word_serde_writes() {
+    let all = [
+        Why::Failed,
+        Why::Flaky,
+        Why::TimedOut,
+        Why::OverBudget,
+        Why::NoResult,
+        Why::NoTime,
+    ];
+    for why in all {
+        let written = serde_json::to_value(why).expect("a reason writes");
+        assert_eq!(written, why.name(), "{why:?}");
+    }
+}

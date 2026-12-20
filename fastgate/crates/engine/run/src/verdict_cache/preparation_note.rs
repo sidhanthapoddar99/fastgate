@@ -3,7 +3,7 @@
 use super::cargo_advice;
 
 use crate::process::redact::Redactor;
-use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
+use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome, Unverified};
 use fastgate_workspace::{config::Loaded, git::Repo};
 use std::path::PathBuf;
 
@@ -40,6 +40,9 @@ pub fn change(
         remedy:
             "Leave already correct outputs untouched. Write temporary files under FASTGATE_RUN_DIR."
                 .into(),
+        unverified: Vec::new(),
+        unverified_count: 0,
+        unnamed: None,
     };
     if outcome == PreparationOutcome::Blocked
         && let Some((loaded, repo)) = project
@@ -47,6 +50,23 @@ pub fn change(
         cargo_advice::advise(&mut note, loaded, repo, redactor);
     }
     note
+}
+
+/// Name the first consumers whose look gave no revision, and why, and count them all.
+pub fn unverified<'a>(
+    note: &mut PreparationChange,
+    lacking: impl IntoIterator<Item = (&'a str, String)>,
+    redactor: &Redactor,
+) {
+    for (target, why) in lacking {
+        note.unverified_count += 1;
+        if note.unverified.len() < 3 {
+            note.unverified.push(Unverified {
+                target: redactor.apply(target),
+                why: redactor.apply(&why),
+            });
+        }
+    }
 }
 
 /// Name other scheduled targets as places to investigate, without

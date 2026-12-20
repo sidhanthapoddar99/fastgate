@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot setup for one benchmark server (EC2 m7a.2xlarge, Ubuntu 24.04). `ctl aws up` sends it as user data,
+# Boot setup for one benchmark server (EC2, Ubuntu 24.04). `ctl aws up` sends it as user data,
 # with a HOURS=<n> line put in below the first; cloud-init runs it as root.
 # Writes /var/lib/fastgate-ready when done, or /var/lib/fastgate-setup-failed.
 set -euxo pipefail

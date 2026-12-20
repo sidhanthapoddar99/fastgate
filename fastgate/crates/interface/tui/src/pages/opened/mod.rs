@@ -65,8 +65,8 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, width: u16) -> Detail {
     }
 }
 
-/// The time line in at most `rows` rows, with the facts of the selected target under it. Empty
-/// for a cause whose run is gone.
+/// The time line in at most `rows` rows, with the facts of the selected target under it, apart
+/// from the chart under a rule with its name. Empty for a cause whose run is gone.
 pub(crate) fn timeline(
     cx: &Cx<'_>,
     opened: &Opened,
@@ -76,20 +76,50 @@ pub(crate) fn timeline(
     let What::Run(run) = &opened.what else {
         return Vec::new();
     };
-    // The facts of the selected target only where the time line keeps its least rows beside them.
-    let chosen = chosen::line(cx, opened, run, width).filter(|_| rows > TIMELINE);
-    let rows = rows
-        .saturating_sub(usize::from(chosen.is_some()))
-        .max(TIMELINE);
-    let mut lines = timeline::lines(cx, opened, run, width, rows);
+    let chosen = chosen(cx, opened, width, rows);
+    let mut lines = timeline::lines(cx, opened, run, width, chart_rows(rows, &chosen));
     lines.extend(chosen);
     lines
+}
+
+/// The facts of the target the time line marks, under a rule with its name, only where the time
+/// line keeps its least rows beside them. With one row to spare they stand alone and name it.
+fn chosen(cx: &Cx<'_>, opened: &Opened, width: u16, rows: usize) -> Vec<Line<'static>> {
+    let What::Run(run) = &opened.what else {
+        return Vec::new();
+    };
+    let fits = |lines: Vec<Line<'static>>| (rows >= TIMELINE + lines.len()).then_some(lines);
+    let ruled = fits(chosen::lines(cx, opened, run, (width, true)));
+    let alone = || fits(chosen::lines(cx, opened, run, (width, false)));
+    ruled.or_else(alone).unwrap_or_default()
+}
+
+/// The rows the chart has beside these facts.
+fn chart_rows(rows: usize, chosen: &[Line<'static>]) -> usize {
+    rows.saturating_sub(chosen.len()).max(TIMELINE)
+}
+
+/// The target whose row stands at `line` of the time line in `rows` rows of `width` cells.
+pub(crate) fn timeline_target(
+    cx: &Cx<'_>,
+    opened: &Opened,
+    (width, rows): (u16, usize),
+    line: usize,
+) -> Option<usize> {
+    let What::Run(run) = &opened.what else {
+        return None;
+    };
+    let chosen = chosen(cx, opened, width, rows);
+    timeline::target_at(opened, run, chart_rows(rows, &chosen), line)
 }
 
 /// How many rows the whole time line would take, the target's facts included.
 pub(crate) fn timeline_rows(cx: &Cx<'_>, opened: &Opened) -> usize {
     match &opened.what {
-        What::Run(run) => timeline::lines(cx, opened, run, 200, 64).len() + 1,
+        What::Run(run) => {
+            let facts = chosen::lines(cx, opened, run, (200, true)).len();
+            timeline::lines(cx, opened, run, 200, 64).len() + facts
+        }
         What::Cause(_) => 0,
     }
 }

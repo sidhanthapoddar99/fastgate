@@ -50,6 +50,20 @@ Projects using `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` m
 2. Run `fastgate config migrate`, then `fastgate check` and `fastgate config migrate --check`. Commit the new rules, the TOML changes and the removal of the old files together. A 0.4.2 conversion writes `min-version = "0.4.2"` unless a higher minimum already applies.
 3. For any TypeScript project, run `fastgate why <unit>` to check whether a `tsc` unit now uses `bun check`. See `02_config.md` § TypeScript: bun check or tsc for the fallback rules and how to keep tsc.
 
+## After an update to 0.4.3
+
+A project whose `min-version` is below 0.4.2 stops with FG2060 and exit 2. Run `fastgate config migrate`, which converts anything old and raises `min-version`, then `fastgate check`, and commit. A project already in the 0.4.2 layout only gets the raise.
+
+A database case may hold 16 connections on every machine, set by `connections-per-case` on `[database.<name>]`. Before 0.4.3 the limit grew on a narrow machine, so a case that passed there may now fail with FG7022, which names the key. Raise it for the cases that need more, or give them their own `[database.<name>]` table; tables that differ only in `connections-per-case` share one server and one template.
+
+The test database server is replaced once on its first use after the update, because its log lines changed. A run that starts it waits for the new server; nothing else is needed.
+
+Two limits of 0.4.3 stop the consumers of shared preparation steps with FG6025, though nothing is wrong:
+
+- An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`).
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected.
+
+The database build cannot yet create an extension that needs a superuser, such as `vector`, and the per-worker URLs set no search path (`02_config.md` § A fresh database for each case).
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
@@ -63,7 +77,9 @@ Put `target/release/fastgate` on `PATH`, or call it by its full path. Then run `
 
 ## Pin the version a project expects
 
-Set `min-version` under `[general]` to the earliest release that supports the project’s config. An older fastgate exits 2 with FG2035. The setting has no upper limit.
+Set `min-version` under `[general]` to the release the project's config was written for: the newest release whose keys it uses. An older fastgate exits 2 with FG2035. The setting has no upper limit.
+
+A newer fastgate reads configs written for releases back to the oldest it still reads unchanged, which `fastgate check` shows (`reads configs from 0.4.2 on` for 0.4.3). A config written for an older release stops with FG2060 and exit 2 until `fastgate config migrate` converts it and raises `min-version`. A config with no `min-version` gets one error per key that release no longer reads instead. `02_config.md` § Which version a key needs has the rule.
 
 To hold one exact version, let the project's gate script check it, because a newer fastgate can select or judge differently:
 

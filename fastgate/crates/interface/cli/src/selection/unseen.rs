@@ -89,7 +89,12 @@ pub(crate) fn unseen(
     found
 }
 
-/// The targets whose config names ignored files, for themselves or for the whole project.
+/// The targets whose config spells a path into ignored files, for themselves or for the whole
+/// project. A file that appears where Git ignores it, with no change Git sees, is no ordinary
+/// edit: a target is looked up for one only where a read or a boundary `include` names a path
+/// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
+/// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
+/// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
 fn declared(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
@@ -97,9 +102,9 @@ fn declared(
 ) -> Vec<(String, Reason)> {
     let repo = candidates.repo;
     let kept = Kept::new(loaded, candidates);
-    let reads_ignored = |name: &str| {
-        let reads = &loaded.config.model.targets[name].reads;
-        if reads.is_empty() {
+    let spells = |name: &str| {
+        let globs = spelled_inputs(loaded, name);
+        if globs.is_empty() {
             return false;
         }
         // A literal input already in the pass has its own revision check below.
@@ -108,17 +113,17 @@ fn declared(
         let known = |p: &Pattern| {
             recorded.is_some_and(|r| r.named.contains_key(&format!("{}{}", repo.prefix, p.glob)))
         };
-        if reads.iter().all(known) {
+        if globs.iter().all(known) {
             return false;
         }
         let Some(entries) = candidates.ignored() else {
             return true;
         };
-        fastgate_cache::declared::may_read_ignored(reads, entries)
+        fastgate_cache::declared::spells_ignored(&globs, entries)
     };
     let declares = |name: &str| match kept.line(name) {
         Some(kept_by) => Some(kept_by),
-        None => reads_ignored(name).then_some(None),
+        None => spells(name).then_some(None),
     };
     let targets = loaded.config.model.targets.keys();
     let found = targets.filter_map(|name| declares(name).map(|kept_by| (name, kept_by)));
@@ -219,6 +224,18 @@ fn in_reach<'a>(
         .iter()
         .find(reaches)
         .map(|path| (path.as_str(), Unseen::Reach))
+}
+
+/// The globs that can spell a path into ignored files for `target`: its reads, and the `include`
+/// entries of its boundaries, which a pass counts wherever Git ignores the path.
+fn spelled_inputs(loaded: &Loaded, target: &str) -> Vec<Pattern> {
+    let mut globs = loaded.config.model.targets[target].reads.clone();
+    if let Some(scope) = scope(loaded, target) {
+        let file = Path::new(fastgate_workspace::config::PROJECT_FILE);
+        let includes = scope.include_globs();
+        globs.extend(includes.map(|glob| Pattern::in_file(glob.to_owned(), file)));
+    }
+    globs
 }
 
 /// The boundaries a target reaches, or none when it reaches the whole project: it has no boundary,

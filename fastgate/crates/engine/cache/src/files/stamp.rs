@@ -74,12 +74,29 @@ impl Stamp {
     /// The revision of a resolved file or directory for an in-run comparison.
     pub(super) fn revision(path: &Path) -> Option<[u8; 32]> {
         let (_, stamp) = Self::behind(path).ok()??;
-        let bytes: Vec<_> = stamp
+        Some(stamp.digest())
+    }
+
+    /// What says that an entry of an installed package is the same one: its file id and kind,
+    /// and for a file its size and last write. The change time is left out, because an install
+    /// of another project can link the same file, and a folder's times are left out, because
+    /// they move with a cache written inside it.
+    pub(super) fn installed(&self, folder: bool) -> [u64; 5] {
+        let [device, inode, size, mode, written, written_ns, ..] = self.numbers();
+        if folder {
+            [device, inode, mode, 0, 0]
+        } else {
+            [device, inode, size, written, written_ns]
+        }
+    }
+
+    fn digest(&self) -> [u8; 32] {
+        let bytes: Vec<_> = self
             .numbers()
             .into_iter()
             .flat_map(u64::to_le_bytes)
             .collect();
-        Some(sealed(&[&bytes]))
+        sealed(&[&bytes])
     }
 
     /// The stamp as numbers, for the index.

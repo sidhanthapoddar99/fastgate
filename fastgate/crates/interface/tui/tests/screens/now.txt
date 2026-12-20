@@ -173,7 +173,7 @@
  │ ·     │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ────────────────────────────────────────────── ✗ failed ─╮
- │       │ │ Cause        create returns 201 (left 409, right 201), at        │
+ │       │ │ Cause        assertion: create returns 201, at                   │
  │       │ │              crates/api/tests/projects.rs:118                    │
  │       │ │ Run it again fastgate run api                           c copies │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

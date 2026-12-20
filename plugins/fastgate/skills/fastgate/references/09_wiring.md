@@ -50,9 +50,12 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 
 ## In CI
 
+- Run `fastgate gate --delta <base>`, where `<base>` is the target branch as CI fetched it on a pull request, such as `origin/main`, and the commit the branch held before the push on a push. A CI checkout has no uncommitted changes, so a bare `fastgate gate` there checks nothing.
+- Fetch the history back to `<base>`, because `--delta` needs the merge base of `<base>` and `HEAD`, and a default shallow clone, such as `actions/checkout` with its depth of 1, does not hold it. Set `fetch-depth: 0`, or fetch the base branch.
+- Expect no secrets in a pull request's build from a fork, because the host withholds them. A target that needs one fails there, so give it `selection = "opt-in"` and run it where the secret exists.
 - Update every runner to fastgate 0.4.2 or later before merging a migration to root or nested `.fastignore` files. Commit the conversion in the project. Keep CI read-only with `fastgate config migrate --check`.
 - For TypeScript on 0.4.2 or later, pin the same Bun version locally and in CI or set `checker = "tsc"` under `[typescript.typecheck]`. Verify the selection with `fastgate why <unit>`.
 
 - A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
-- `--headless` keeps the CI log short: the exit code carries the verdict, and fastgate still writes its own log.
+- `fastgate run --headless` keeps the CI log short: the exit code carries the verdict, and fastgate still writes its own log. `fastgate gate` has no `--headless` and stops on it (FG1003); its exit code carries the verdict too.

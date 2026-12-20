@@ -14,6 +14,18 @@ fn until_exited(pid: u32) {
     }
 }
 
+/// Waits until the child `pid` has exited, reaped or not.
+fn until_exited_or_reaped(pid: u32) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while task_of(pid)
+        .expect("the child's state reads")
+        .is_some_and(|task| !task.zombie)
+    {
+        assert!(Instant::now() < end, "the child {pid} never exited");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_listing_leaves_a_registered_exited_child_with_its_status() {
     let mut child = fastgate_base::reaper::spawn(
@@ -43,7 +55,9 @@ fn a_listing_reaps_an_exited_child_the_register_does_not_hold() {
         .spawn()
         .expect("the child starts");
     let pid = child.id();
-    until_exited(pid);
+    // Another test's listing in this process may reap the child before it is seen as a zombie,
+    // which is the behaviour under test, so a child that is already gone also ends the wait.
+    until_exited_or_reaped(pid);
     let end = Instant::now() + Duration::from_secs(10);
     // A concurrent spawn may hold the register, which skips one listing's reaping.
     while task_of(pid).expect("the state reads").is_some() {

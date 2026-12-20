@@ -16,36 +16,55 @@ use ratatui::text::{Line, Span};
 /// Times under this are not worth a word.
 const WORTH_MS: u64 = 1_000;
 
-/// The facts of the target, the most telling first, as many as fit.
-pub(super) fn line(
+/// The facts of the target the time line marks, the most telling first, as many as fit. With
+/// `ruled`, a rule that names the target stands above them, apart from the chart; without, the
+/// facts line names it. Nothing for a run stopped too early, whose first lines say all that is
+/// known of its target.
+pub(super) fn lines(
     cx: &Cx<'_>,
     opened: &Opened,
     run: &CommandRun,
-    width: u16,
-) -> Option<Line<'static>> {
-    // The first lines of a run that was stopped too early say all that is known of its target.
+    (width, ruled): (u16, bool),
+) -> Vec<Line<'static>> {
     let targets = opened.targets();
-    let target = targets
-        .get(opened.target)
-        .filter(|_| silent(run).is_none())?;
+    let Some(target) = targets
+        .get(opened.shown())
+        .filter(|_| silent(run).is_none())
+    else {
+        return Vec::new();
+    };
     let t = cx.theme;
-    let mut line = Line::from(vec![
-        t.span(Role::Accent, "▌ "),
-        Span::styled(target.name.to_owned(), t.bold()),
-    ]);
+    let mut line = Line::from(t.span(Role::Accent, "▌"));
+    if !ruled {
+        line.push_span(Span::raw(" "));
+        line.push_span(Span::styled(target.name.to_owned(), t.bold()));
+    }
+    let rule = ruled.then(|| rule(t, target.name, width));
     let Some(cost) = target.cost.filter(|cost| started(cost)) else {
-        line.push_span(t.span(Role::Dim, "   it never started"));
-        return Some(line);
+        line.push_span(t.span(Role::Dim, " it never started"));
+        return rule.into_iter().chain([line]).collect();
     };
     for part in parts(t, cost, width) {
         let room = usize::from(width).saturating_sub(line.width());
         let wide: usize = part.iter().map(Span::width).sum();
-        if wide + 3 <= room {
-            line.push_span(Span::raw("   "));
+        let gap = if line.width() == 1 { " " } else { "   " };
+        if wide + gap.len() <= room {
+            line.push_span(Span::raw(gap));
             line.extend(part);
         }
     }
-    Some(line)
+    rule.into_iter().chain([line]).collect()
+}
+
+/// `── lang-tests ──────`: a rule across the box with the target's name in it.
+fn rule(t: &Theme, name: &str, width: u16) -> Line<'static> {
+    let name = fmt::fit(name, usize::from(width).saturating_sub(4));
+    let rest = usize::from(width).saturating_sub(fmt::cells(&name) + 4);
+    Line::from(vec![
+        t.span(Role::Dim, "── "),
+        Span::styled(name, t.bold()),
+        t.span(Role::Dim, format!(" {}", "─".repeat(rest))),
+    ])
 }
 
 /// Not so for what was still to come when its run ended.

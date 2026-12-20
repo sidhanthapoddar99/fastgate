@@ -38,15 +38,17 @@ pub(super) fn plan(
     if let Some(text) = previous {
         changes.push(Planned::new(old, OLD_FASTIGNORE, Some(text), None));
     }
-    if version.is_some() && (!changes.is_empty() || root.join(FASTIGNORE).is_file()) {
+    if version.is_some() {
         let migrating = !changes.is_empty();
+        let fastignore = root.join(FASTIGNORE).is_file();
         edit(root, &files[0], &mut changes, |doc| {
-            if !migrating
-                && doc
-                    .get("general")
-                    .and_then(|g| g.get("min-version"))
-                    .is_some()
-            {
+            // A config this release no longer reads is raised even when nothing else moves.
+            let raise = migrating
+                || match doc.get("general").and_then(|g| g.get("min-version")) {
+                    Some(held) => layout::older_than_read(held),
+                    None => fastignore,
+                };
+            if !raise {
                 return Ok(Vec::new());
             }
             layout::raise_min_version(doc, version).map(|()| Vec::new())

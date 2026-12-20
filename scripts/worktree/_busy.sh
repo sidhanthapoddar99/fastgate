@@ -7,8 +7,9 @@
 #   processes   a process recorded under the slot's LOGS_DIR/run that may still run: the records
 #               ctl dev and ctl build start write and ctl stop reads. process_live_records judges
 #               them, as it does for ctl dev db stop, and a record it cannot verify counts too.
-#   the gate    a gate that waits or runs in the slot: it holds ctl-gate.lock in the slot's git
-#               folder (_slot_gate_reason). For a branch whose scripts predate that file, the gate
+#   the gate    a gate or test run that waits or runs in the slot: ctl's gate holds ctl-gate.lock
+#               and fastgate holds fastgate-checkout.lock in the slot's git folder, a gate alone and
+#               runs shared (_slot_gate_reason). For a branch whose scripts predate that file, the gate
 #               lock that the slot's scripts/gate/_lock.sh names (GATE_LOCK_FILE), held by a run in
 #               this slot. It is tested with a shared flock that never waits and never writes. A lock
 #               file inside the slot belongs to the slot. A lock that every checkout shares names its
@@ -54,18 +55,22 @@ _slot_busy_reasons() (
   fi
 )
 
-# _slot_gate_reason <slot folder> — print a reason when a gate run waits or runs in the slot. A gate
-# holds ctl-gate.lock in the slot's git folder from before its wait to its end, so an exclusive
-# flock that never waits fails while one is there. A branch whose scripts predate that file is
-# judged by the user's gate lock, which only a running gate holds.
+# _slot_gate_reason <slot folder> — print a reason when a gate or test run waits or runs in the slot.
+# ctl's gate holds ctl-gate.lock in the slot's git folder from before its wait to its end; fastgate
+# holds fastgate-checkout.lock there, alone for a gate and shared for a run. An exclusive flock that
+# never waits fails while either is held. A branch whose scripts predate ctl-gate.lock is judged by
+# the user's gate lock, which only a running gate holds.
 _slot_gate_reason() {
-  local slot=$1 file fd holder own
-  if own=$(git -C "$slot" rev-parse --absolute-git-dir 2>/dev/null) && [[ -e $own/ctl-gate.lock ]]; then
-    if ! { exec {fd}<"$own/ctl-gate.lock"; } 2>/dev/null; then
-      echo "its gate lock $own/ctl-gate.lock cannot be opened, so ctl cannot tell whether a gate runs there"; return 0
-    fi
-    if ! flock -n -x "$fd"; then exec {fd}<&-; echo "a gate run waits or runs there: $own/ctl-gate.lock is held"; return 0; fi
-    exec {fd}<&-
+  local slot=$1 file fd holder own lock
+  if own=$(git -C "$slot" rev-parse --absolute-git-dir 2>/dev/null); then
+    for lock in ctl-gate.lock fastgate-checkout.lock; do
+      [[ -e $own/$lock ]] || continue
+      if ! { exec {fd}<"$own/$lock"; } 2>/dev/null; then
+        echo "its lock $own/$lock cannot be opened, so ctl cannot tell whether a gate or run is there"; return 0
+      fi
+      if ! flock -n -x "$fd"; then exec {fd}<&-; echo "a gate or run waits or runs there: $own/$lock is held"; return 0; fi
+      exec {fd}<&-
+    done
   fi
   [[ -f $slot/scripts/gate/_lock.sh ]] || return 0
   if ! file=$(source "$slot/scripts/gate/_lock.sh" >/dev/null 2>&1; printf '%s' "${GATE_LOCK_FILE-}"); then

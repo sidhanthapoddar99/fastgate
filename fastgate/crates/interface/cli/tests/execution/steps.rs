@@ -331,6 +331,8 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
 /// The reader cannot succeed until the writer runs, and neither may run before prep.
 mod cargo_hint;
 mod ignored_parents;
+mod made_cwd;
+mod made_languages;
 mod preparation;
 mod provisional;
 mod timeout;

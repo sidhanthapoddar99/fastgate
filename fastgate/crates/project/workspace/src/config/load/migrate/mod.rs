@@ -1,4 +1,4 @@
-//! Per-file `[general] min-version` pre-check and old-to-new key normalization.
+//! Old-to-new key normalization.
 //!
 //! Runs on each file's own tree before file-role checks and before per-layer validation, so an
 //! old-style file and its new-style equivalent normalize to the same canonical keys while
@@ -15,28 +15,6 @@ use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
-
-/// Checks `[general] min-version` against `current` before any other validation runs on
-/// `fastgate.toml`.
-pub(super) fn check_min_version(tree: &Node, current: Option<&str>) -> Option<Diagnostic> {
-    let node = tree.at(&["general", "min-version"])?;
-    let Value::String(req) = &node.value else {
-        return None;
-    };
-    let req_ver = fastgate_base::version::parse_semver(req)?;
-    let cur_str = current?;
-    let cur_ver = fastgate_base::version::parse_semver(cur_str)?;
-    if req_ver <= cur_ver {
-        return None;
-    }
-    let diag = Diagnostic::error(
-        &codes::config::MIN_VERSION,
-        format!(
-            "this project needs fastgate {req} or newer, and this is {cur_str}; run the newer version"
-        ),
-    );
-    Some(node.source.place(diag, "general.min-version"))
-}
 
 /// Normalizes one standalone tree (used to verify migrated TOML matches original semantics).
 /// Returns `(faults, warnings)`.

@@ -1,0 +1,96 @@
+paths = ["apps/api/**"]
+uses = ["schema"]
+
+# The whole suite on pytest-xdist workers, each with a PostgreSQL server of its own. fastgate sets
+# the worker count from the run's grant, so `args` sets no `-n`. Each worker finds its server's URL
+# in TEST_WORKER_DATABASE_URLS by its index. Those URLs set no search path, so the suite's fixture
+# runs `SET search_path` to the copy's one schema named `test_<hex>` on each connection.
+# pyproject's addopts leaves out `fuzz` and `perf`.
+# `--dist loadfile` keeps each file's fixtures in one worker, and `--max-worker-restart 0` fails the
+# run on a crashed worker instead of hiding the crash behind a replacement.
+[target.api]
+description = "The API's tests against PostgreSQL"
+runner = "pytest"
+cwd = "apps/api"
+split = false
+database = "app"
+worker-urls-env = "TEST_WORKER_DATABASE_URLS"
+args = ["--dist", "loadfile", "--max-worker-restart", "0"]
+
+[target.api-ruff]
+runner = "ruff"
+rung = "lint"
+root = "apps/api"
+executable = ".venv/bin/ruff"
+version = "0.17.7"
+follows = ["api"]
+
+# `ruff format` has no native unit, so it runs as a command unit on the format rung.
+[target.api-ruff-format]
+runner = "command"
+rung = "format"
+cwd = "apps/api"
+command = [".venv/bin/ruff", "format", "--check"]
+follows = ["api"]
+
+[target.api-mypy]
+runner = "mypy"
+rung = "typecheck"
+root = "apps/api"
+executable = ".venv/bin/mypy"
+version = "2.4.1"
+paths = ["app", "tests"]
+follows = ["api"]
+
+# Property tests with Hypothesis. The last `-m` wins over the one in addopts.
+[target.api-fuzz]
+description = "The API's property tests"
+runner = "pytest"
+cwd = "apps/api"
+paths = ["tests/fuzz"]
+args = ["-m", "fuzz"]
+selection = "opt-in"
+
+# Benchmarks. A timing depends on the machine and its load, not only on the files, so it never
+# keeps a pass. It fails only when a benchmark cannot run: compare the numbers with the last run.
+[target.api-perf]
+description = "The API's benchmarks"
+runner = "command"
+cwd = "apps/api"
+command = [".venv/bin/pytest", "tests/perf", "-m", "perf", "--benchmark-only"]
+cache-inputs = "never"
+tier = "heavy"
+selection = "opt-in"
+
+# Unused, missing and transitive dependencies, then unused imports and variables.
+[target.api-deptry]
+description = "The API's dependency census"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = ["sh", "-c", ".venv/bin/deptry . && .venv/bin/ruff check --select F401,F841 ."]
+selection = "opt-in"
+
+# Security patterns in the source. They depend only on the files, so the scan keeps its pass.
+[target.api-bandit]
+description = "The API's security patterns"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = [".venv/bin/bandit", "-q", "-r", "app"]
+selection = "opt-in"
+
+# Known-vulnerable dependencies. `pipefail` makes a failed `uv export` fail the unit, where a plain
+# pipe would hand pip-audit nothing and pass. The advisory database changes without a commit, so
+# the scan never keeps a pass.
+[target.api-audit]
+description = "The API's dependency advisories"
+runner = "command"
+rung = "check"
+cwd = "apps/api"
+command = [
+    "bash", "-o", "pipefail", "-c",
+    "uv export --no-hashes --quiet | .venv/bin/pip-audit --strict -r /dev/stdin",
+]
+cache-inputs = "never"
+selection = "opt-in"

@@ -480,7 +480,7 @@ impl Driver<'_, '_> {
                         .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
                         .cloned()
                         .map(|mut prepared| {
-                            if let Some(Some(row)) = batch.baseline.get(id.run_name()) {
+                            if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
                                 evidence.attach(&mut prepared.seal, &row.paths);
                                 for peer in batch.active.keys().take(3) {
                                     prepared.seal.remember_peer(peer.run_name());
@@ -669,7 +669,7 @@ impl Driver<'_, '_> {
                     );
                 }
                 for (name, row) in &revisions {
-                    if let Some(row) = row {
+                    if let Ok(row) = row {
                         batch.snapshots.insert(name.clone(), row.snapshot.clone());
                     }
                 }

@@ -153,6 +153,11 @@ pub(super) fn saw(project: &Project, name: &str) -> Vec<String> {
 
 /// A connection by `url`, as the case that was given it would open one.
 pub(super) fn connect(url: &str) -> Conn {
+    try_connect(url).expect("the copy lets its case in")
+}
+
+/// [`connect`], with the server's refusal as an error.
+pub(super) fn try_connect(url: &str) -> Result<Conn, fastgate_db::wire::PgError> {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let (sign_in, place) = rest.split_once('@').expect("a user");
     let (user, password) = sign_in.split_once(':').expect("a password");
@@ -166,8 +171,8 @@ pub(super) fn connect(url: &str) -> Conn {
         password: Some(password.into()),
         database: database.into(),
         timeout: Duration::from_secs(10),
+        until: None,
     })
-    .expect("the copy lets its case in")
 }
 
 pub(super) fn cache<'a>(report: &'a Value, name: &str) -> &'a str {

@@ -21,6 +21,7 @@ pub(in crate::config) mod pattern;
 pub mod process;
 pub(in crate::config) mod roles;
 mod rules;
+mod versions;
 
 pub use discover::find;
 pub use folder::{
@@ -32,6 +33,7 @@ pub(in crate::config) use layers::config_text;
 pub(in crate::config) use layers::read_regular;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
+pub use versions::OLDEST_CONFIG;
 
 use crate::config::build::check;
 use crate::config::build::join::Place;

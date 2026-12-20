@@ -6,7 +6,8 @@ use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
 use fastgate_run::session;
-use fastgate_run::verdict_cache::{preparation::Revisions, preparation_note};
+use fastgate_run::verdict_cache::preparation::{self, Revisions};
+use fastgate_run::verdict_cache::preparation_note;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -123,15 +124,15 @@ impl Driver<'_, '_> {
     ) -> Option<PreparationChange> {
         use PreparationOutcome::*;
         let step = job.steps.as_ref()?.recipe.first()?;
-        let missing = before.keys().ne(after.keys())
-            || before.values().chain(after.values()).any(Option::is_none);
-        if !missing && before == after {
+        let lacking = preparation::lacking(before, after);
+        if lacking.is_empty() && before == after {
             return None;
         }
+        let missing = !preparation::ready_after(before, after);
         let pairs = before.iter().filter_map(|(name, old)| {
             Some((
-                old.as_ref()?.paths.as_ref(),
-                after.get(name)?.as_ref()?.paths.as_ref(),
+                old.as_ref().ok()?.paths.as_ref(),
+                after.get(name)?.as_ref().ok()?.paths.as_ref(),
             ))
         });
         let (paths, removed) = fastgate_cache::declared::Preparation::changes(pairs);
@@ -143,7 +144,7 @@ impl Driver<'_, '_> {
             Retried
         };
         let mask = session::run_redactor(&self.work.loaded.config, self.work.filter);
-        Some(preparation_note::change(
+        let mut note = preparation_note::change(
             step,
             outcome,
             paths,
@@ -154,7 +155,11 @@ impl Driver<'_, '_> {
                 .repo()
                 .ok()
                 .map(|repo| (self.work.loaded, repo)),
-        ))
+        );
+        if missing {
+            preparation_note::unverified(&mut note, lacking, &mask);
+        }
+        Some(note)
     }
 }
 

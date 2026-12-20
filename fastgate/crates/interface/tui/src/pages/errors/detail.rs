@@ -1,5 +1,6 @@
-//! The selected cause: how often it was met and since when, where it lies, how it stands in each
-//! worktree, what it says, the tests that met it, and the command that runs them again.
+//! The selected cause: how often it was met and since when, its test, where it lies, how it
+//! stands in each worktree, its message as a block of code, the values it compared, the other
+//! tests that met it, and the command that runs them again in a block of its own.
 
 use super::row::Row;
 use super::table::first;
@@ -9,7 +10,8 @@ use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::{cut, label, told_in, wrapped};
+use crate::widgets::{cut, label, told_in, under};
+use fastgate_diag::cause::Read;
 use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
 
@@ -20,40 +22,71 @@ const ROOMY: usize = 8;
 
 pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let (t, newest, rows) = (cx.theme, row.cause.newest(), usize::from(room.rows));
-    let title = say::cause::line(&newest.cause);
+    let read = say::cause::cause(newest);
+    let title = say::cause::said(&read);
     let title = title.unwrap_or_else(|| "No reason was kept".into());
     let free = usize::from(room.width).saturating_sub(fmt::cells(&title) + 2);
     let right = met(cx, row, free);
-    let whole = fmt::cells(&right) <= free && say::cause::is_whole(&newest.cause);
+    // A title too long for the top edge is cut there, so the message then stands whole below.
+    let whole = fmt::cells(&right) <= free && read.whole();
     let width = room.width.saturating_sub(NAME);
-
-    let mut lines = now(cx, row);
-    let at = said(cx, ("In", &place(row)), room, 2);
-    let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
     let foot = foot(cx, newest, room);
-    // Where the cause lies gives way first, because how it stands is what the row is about.
-    if lines.len() + at.len() + stands.len() + foot.len() <= rows {
-        lines.extend(at);
-    }
-    lines.extend(stands);
-
-    lines.truncate(rows.saturating_sub(foot.len()));
-    // The cause's words and its tests share what the rest leaves.
+    let mut lines = head(cx, row, room, foot.len());
+    // The message, the values it compared and the other tests share what the rest leaves.
     let left = rows.saturating_sub(lines.len() + foot.len());
     let (tests, all) = tests(t, row);
     let kept = tests.len().min((left / 3).max(1));
-    if !whole {
-        let words = words(cx, row, width);
-        let all = words.len();
-        let what = ("more line", "more lines");
-        let words = some(t, words, (all, what), (width, left.saturating_sub(kept)));
-        lines.extend(named(t, "Says", words));
-    }
+    lines.extend(body(t, &read, whole, (width, left.saturating_sub(kept))));
     let left = rows.saturating_sub(lines.len() + foot.len());
-    let tests = some(t, tests, (all, ("more test", "more tests")), (width, left));
-    lines.extend(named(t, "Tests", tests));
+    let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, left));
+    lines.extend(named(t, "Also in", tests));
     lines.extend(foot);
     Detail::new(cx, title, right, lines)
+}
+
+/// How it stands now, its test, where it lies and how it stands in each worktree, in the rows
+/// that `foot` lines leave. Where it lies gives way first, then its test, because how it stands
+/// is what the row is about.
+fn head(cx: &Cx<'_>, row: &Row, room: Room, foot: usize) -> Vec<Line<'static>> {
+    let (newest, rows) = (row.cause.newest(), usize::from(room.rows));
+    let mut lines = now(cx, row, room);
+    let test = newest.cases.first();
+    let mut test = test.map_or_else(Vec::new, |test| said(cx, ("Test", test), room, 2));
+    let mut at = place(cx, row, room);
+    let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
+    let needs = |extra: usize| lines.len() + stands.len() + foot + extra;
+    if needs(test.len() + at.len()) > rows {
+        at.clear();
+    }
+    if needs(test.len()) > rows {
+        test.clear();
+    }
+    lines.extend(test);
+    lines.extend(at);
+    lines.extend(stands);
+    lines.truncate(rows.saturating_sub(foot));
+    lines
+}
+
+/// The message as a block of code unless the title holds it whole, then the values it compared,
+/// in at most `rows` lines.
+fn body(t: &Theme, read: &Read, whole: bool, (width, rows): (u16, usize)) -> Vec<Line<'static>> {
+    let shown = ("more line", "more lines");
+    let mut lines = Vec::new();
+    if !whole {
+        let message = say::failure::block(t, &read.message, width);
+        lines.extend(named(t, "Message", some(t, message, (shown, width, rows))));
+    }
+    if let Some(sides) = &read.sides {
+        let compared = say::failure::compared(t, sides, width);
+        let left = rows.saturating_sub(lines.len());
+        lines.extend(named(
+            t,
+            "Compared",
+            some(t, compared, (shown, width, left)),
+        ));
+    }
+    lines
 }
 
 /// A named line, over at most `most` lines where the detail has rows to spare or stands beside a
@@ -72,9 +105,11 @@ fn said(cx: &Cx<'_>, (name, text): (&str, &str), room: Room, most: usize) -> Vec
     }
 }
 
-/// How it stands now in words, which a list beside the detail shows only as a sign.
-fn now(cx: &Cx<'_>, row: &Row) -> Vec<Line<'static>> {
-    if !cx.narrow() {
+/// How it stands now in words, where the list shows it only as a sign and the detail has rows to
+/// spare, or stands beside the list.
+fn now(cx: &Cx<'_>, row: &Row, room: Room) -> Vec<Line<'static>> {
+    let spare = cx.narrow() || usize::from(room.rows) >= ROOMY;
+    if !super::table::signs(cx) || !spare {
         return Vec::new();
     }
     let (sign, word, role) = state(row.cause.now());
@@ -96,7 +131,9 @@ fn foot(cx: &Cx<'_>, newest: &FailureCause, room: Room) -> Vec<Line<'static>> {
     let log = label(t, "Log", NAME, vec![path]);
     let log = (usize::from(room.rows) >= ROOMY).then_some(log);
     let command = Copied::cause(newest).lines(cx, ("Run it", NAME), room.width);
-    log.into_iter().chain(command).collect()
+    // The command stands as a block of its own, apart from what the run said, where there is room.
+    let apart = (usize::from(room.rows) >= ROOMY).then(Line::default);
+    log.into_iter().chain(apart).chain(command).collect()
 }
 
 /// A part over several lines, named at its first.
@@ -110,6 +147,16 @@ fn named(t: &Theme, name: &str, values: Vec<Line<'static>>) -> Vec<Line<'static>
 
 /// At most `rows` of these lines. The last one says how many more there are.
 fn some(
+    t: &Theme,
+    lines: Vec<Line<'static>>,
+    (what, width, rows): ((&str, &str), u16, usize),
+) -> Vec<Line<'static>> {
+    let all = lines.len();
+    some_of(t, lines, (all, what), (width, rows))
+}
+
+/// As [`some`], out of `all`, which can be more than the lines given.
+fn some_of(
     t: &Theme,
     mut lines: Vec<Line<'static>>,
     (all, (one, many)): (usize, (&str, &str)),
@@ -149,13 +196,36 @@ fn met(cx: &Cx<'_>, row: &Row, room: usize) -> String {
     say::fitting(&texts, room.max(least))
 }
 
-/// The file and line, and the targets that met it there.
-fn place(row: &Row) -> String {
-    let targets = say::list(&row.cause.targets());
-    match &row.cause.newest().location {
-        Some(place) => format!("{place} · {targets}"),
-        None => targets,
+/// The file and line, and the targets that met it there. Where they do not fit on one line, the
+/// file's leading folders give way first, then the other targets, so the file, its line and the
+/// target's name stay: on two lines where there is room for them, else on one.
+fn place(cx: &Cx<'_>, row: &Row, room: Room) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let width = usize::from(room.width.saturating_sub(NAME));
+    let targets: Vec<String> = std::iter::once(say::list(&row.cause.targets()))
+        .chain(row.targets())
+        .collect();
+    let Some(at) = row.cause.newest().location.as_deref() else {
+        return vec![label(
+            t,
+            "Where",
+            NAME,
+            vec![Span::raw(say::fitting(&targets, width))],
+        )];
+    };
+    let whole = format!("{at} · {}", targets[0]);
+    if fmt::cells(&whole) <= width {
+        return vec![label(t, "Where", NAME, vec![Span::raw(whole)])];
     }
+    let target = say::fitting(&targets, width);
+    if cx.narrow() || usize::from(room.rows) >= ROOMY {
+        let lines = [say::tail(at, width), target].map(Line::raw);
+        return under(t, ("Where", NAME), lines.into());
+    }
+    let target = say::fitting(&targets, width / 2);
+    let room = width.saturating_sub(fmt::cells(&target) + 3);
+    let line = format!("{} · {target}", say::tail(at, room));
+    vec![label(t, "Where", NAME, vec![Span::raw(line)])]
 }
 
 /// How it stands in each worktree, and how many more there are.
@@ -181,24 +251,16 @@ fn worktrees(cx: &Cx<'_>, row: &Row, most: usize, room: Room) -> Vec<Line<'stati
     lines
 }
 
-/// The cause as it was printed.
-fn words(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
-    let one = |text: &String| match fmt::cells(text) <= usize::from(width) {
-        true => vec![Line::raw(text.clone())],
-        false => wrapped(cx.theme, Role::Text, text, width),
-    };
-    row.cause.newest().cause.iter().flat_map(one).collect()
-}
-
-/// One test in each line, and how many there are. The document names the first few.
+/// The tests after the first, which the detail names on its own line, one in each line, and how
+/// many there are. The document names the first few.
 fn tests(t: &Theme, row: &Row) -> (Vec<Line<'static>>, usize) {
-    let names = row.cause.parts.iter().flat_map(|p| &p.cases);
+    let names = row.cause.parts.iter().flat_map(|p| &p.cases).skip(1);
     let names: Vec<_> = names.map(|name| Line::raw(name.clone())).collect();
     let all = row.cause.tests() as usize;
-    if names.is_empty() && all > 0 {
+    if row.cause.newest().cases.is_empty() && all > 0 {
         let text = format!("{}, without names", fmt::count(all as u64, "test", "tests"));
         return (vec![Line::from(t.span(Role::Dim, text))], 1);
     }
-    let all = all.max(names.len());
+    let all = all.saturating_sub(1).max(names.len());
     (names, all)
 }

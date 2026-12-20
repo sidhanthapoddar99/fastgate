@@ -463,11 +463,13 @@ fn preparation_catches_a_transient_child_beside_an_ignored_sibling_in_scope() {
     assert_eq!(fs::read(&temporary).unwrap(), b"good");
     fs::remove_file(temporary).unwrap();
     let after = proof();
-    assert_ne!(before.digest(), after.digest());
+    assert_ne!(before, after);
     assert_eq!(
         before.changed(&after),
         (vec!["front/cache/nested".into()], 0)
     );
+    // After the steps ended, a temporary entry can no longer reach their outputs.
+    assert_eq!(before.digest(), after.digest());
 }
 
 #[cfg(unix)]

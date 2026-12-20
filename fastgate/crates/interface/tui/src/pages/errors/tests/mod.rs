@@ -128,11 +128,38 @@ fn the_page_at_each_size() {
         ("some tests passed since", run_again(|_| ()), FULL, "down"),
         ("nothing could be read", blank(), SMALL, ""),
         ("a new machine", fresh(), SMALL, ""),
+        ("a printed value", story(), SMALL, "t / unix_wait"),
+        ("a printed value", story(), FULL, "t / unix_wait"),
+        ("a printed value", story(), WIDE, "t / unix_wait"),
+        ("a printed value", story(), ROOMY, "t / unix_wait"),
+        ("two lists compared", story(), ROOMY, "/ spelled"),
+        ("a JSON document", story(), FULL, "/ contract"),
+        ("an error value", story(), FULL, "t / FG2060"),
     ] {
         screens.push((format!("{name}, {}", size(at)), page(doc, at, keys)));
     }
     committed("errors", &screens);
     fits(&broken(), "3");
+}
+
+#[test]
+fn the_cause_keeps_its_gist_and_where_keeps_its_target_at_every_size() {
+    for size in [SMALL, FULL, WIDE, ROOMY] {
+        let screen = page(story(), size, "t / unix_wait");
+        let row = line(&screen, "▌✓");
+        let gist = if size == FULL {
+            "assertion: Out"
+        } else {
+            "assertion: Output {…}"
+        };
+        assert!(row.contains(gist), "{size:?}: {row}");
+        assert!(row.contains("cli-tests"), "{size:?}: {row}");
+    }
+    // Beside the detail, whose title holds the whole gist, the list has less room for it. The
+    // detail keeps the file, its line and the target, not the folders.
+    let screen = page(story(), FULL, "t / unix_wait");
+    line(&screen, "interrupted.rs:28:5");
+    told(&screen, &["cli-tests"]);
 }
 
 #[test]
@@ -171,8 +198,9 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
 
 #[test]
 fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
+    // The cause keeps its gist first, so the place gives up the project, then the other names.
     let screen = page(broken(), ROOMY, "");
-    line(&screen, "harbor · 4 targets");
+    line(&screen, "● api +3 ");
     line(
         &screen,
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
@@ -180,14 +208,15 @@ fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
     assert!(line(&screen, "▌✗ failing").contains(" 5+ "), "a floor");
     line(&screen, "met in at least 5 runs");
     line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
-    line(&page(broken(), ROOMY, "/ worker"), "harbor · 4 targets");
-    // Beside the detail the list names the project, and the detail the targets and the floor.
+    line(&page(broken(), ROOMY, "/ worker"), "● api +3 ");
+    // Beside the detail the list names the target, its dot the project, and the detail the file
+    // and line on one line and every target on the next, and the floor.
     let screen = page(broken(), FULL, "");
     selected(&screen, "✗", "failing");
-    assert!(line(&screen, "▌✗").contains("● harbor"), "{screen}");
+    assert!(line(&screen, "▌✗").contains("● api +3"), "{screen}");
     told(
         &screen,
-        &["crates/core/src/lib.rs:12:5", "· api, web, worker and cli"],
+        &["crates/core/src/lib.rs:12:5", "api, web, worker and cli"],
     );
     line(&screen, "met in at least 5 runs");
     // The command of the target that met it last.
@@ -222,7 +251,7 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let screen = page(doc, (FULL.0, FULL.1 + 1), "");
     let row = line(&screen, "▌✗ new 14:24");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
-    let says = &screen[screen.find("│ Says").expect("what it says")..];
+    let says = &screen[screen.find("│ Message").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
     }

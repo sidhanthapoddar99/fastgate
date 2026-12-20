@@ -144,7 +144,7 @@ end_server() {
   local rows
   for _ in {1..10}; do
     if bash "$here/down.sh" --name "$INSTANCE" --to "$OUT/$INSTANCE" "${dry[@]}"; then
-      tell "ended $INSTANCE after $(clock "$(age)"), about \$$(cost_of "$(age)") and its disk"; return 0
+      tell "ended $INSTANCE after $(clock "$(age)"), about $(cost_of "$(age)") and its disk"; return 0
     fi
     if rows=$(servers pending,running "$INSTANCE") && [[ -z $rows ]]; then
       tell "FAILED: $INSTANCE does not run, but its end is not proved: look at it by hand"; return 1

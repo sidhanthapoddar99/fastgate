@@ -31,6 +31,9 @@ pub struct Target {
     pub database: String,
     /// How long connecting, and each read or write, may take.
     pub timeout: Duration,
+    /// The deadline of the target that waits, when the broker signs in: a wait for one of the
+    /// broker's own places ends there.
+    pub until: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for Target {
@@ -68,8 +71,8 @@ pub struct Conn {
 }
 
 impl Conn {
+    /// Signs in to `target`. The broker's own sign-ins take one of its places first.
     pub fn connect(target: &Target) -> Result<Self, PgError> {
-        let (host, port) = (target.host.as_str(), target.port);
         let mut admission = None;
         if target.user == crate::server::USER {
             use crate::server::admin::Traffic;
@@ -78,8 +81,21 @@ impl Conn {
             } else {
                 Traffic::Schema
             };
-            admission = Some(crate::server::admin::take(port, traffic, target.timeout)?);
+            let place = crate::server::admin::take(target.port, traffic, target.until);
+            admission = Some(place.map_err(PgError::of_wait)?);
         }
+        Self::open(target, admission)
+    }
+
+    /// Signs in to `target` as a project's own tool does, such as a migration in a template build
+    /// with the superuser's URL: with none of the broker's places.
+    #[cfg(feature = "test-fixtures")]
+    pub fn connect_as_project(target: &Target) -> Result<Self, PgError> {
+        Self::open(target, None)
+    }
+
+    fn open(target: &Target, admission: Option<crate::lock::Held>) -> Result<Self, PgError> {
+        let (host, port) = (target.host.as_str(), target.port);
         let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
             .ok_or_else(|| PgError::Io(format!("{host}:{port} resolves to nothing")))?;
@@ -207,7 +223,12 @@ impl Conn {
     fn until_ready(&mut self, rows: &mut Vec<Row>) -> Result<(), PgError> {
         let mut failure = None;
         loop {
-            let (tag, body) = self.read()?;
+            // A fatal error ends the session with no `ReadyForQuery`: the server's own words say
+            // why, not the closed stream after them.
+            let (tag, body) = match self.read() {
+                Ok(message) => message,
+                Err(closed) => return Err(failure.unwrap_or(closed)),
+            };
             match tag {
                 b'Z' => return failure.map_or(Ok(()), Err),
                 b'E' => failure = failure.or(Some(server_error(&body))),
@@ -382,6 +403,33 @@ mod tests {
         let mut skipped = auth(10, b"SCRAM-SHA-256\0\0");
         skipped.extend(auth(12, b"v=AAAA"));
         assert!(sign_in_against(skipped).is_err());
+    }
+
+    /// A role at its connection limit is refused after sign-in, and the server closes the stream
+    /// with no `ReadyForQuery`: the refusal is the error, not the closed stream.
+    #[test]
+    fn a_fatal_error_before_ready_is_the_servers_refusal() {
+        let mut body = Vec::new();
+        for (k, v) in [
+            (b'S', "FATAL"),
+            (b'C', "53300"),
+            (b'M', "too many connections for role \"fgc_a\""),
+        ] {
+            body.push(k);
+            body.extend_from_slice(&cstr(v));
+        }
+        body.push(0);
+        let mut conn = Conn {
+            stream: Box::new(Scripted {
+                input: io::Cursor::new(message(b'E', &body)),
+            }),
+            _admission: None,
+        };
+        let refused = conn.until_ready(&mut Vec::new());
+        assert!(
+            matches!(&refused, Err(PgError::Server { code, .. }) if code == "53300"),
+            "{refused:?}"
+        );
     }
 
     #[test]
