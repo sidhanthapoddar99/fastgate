@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod budget;
+mod interrupted;
 mod parts;
 
 /// `ui` in `front`, which uses `shared`, reads with `cat` the files `reads` names. `back` is another
