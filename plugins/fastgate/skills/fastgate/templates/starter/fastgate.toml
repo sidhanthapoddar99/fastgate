@@ -17,3 +17,11 @@ docs = "exclude"            # Markdown, docs/ and README are no test input.
 
 [gate]                       # No app yet, so nothing to lint or type-check.
 without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). Remove each rung when its first unit arrives.
+
+# A repository that lands work with `fastgate merge` names the branch that receives it, and may
+# run its own commands around the merge. Each command is a list of words, not a shell line.
+# Uncomment and point them at the repository's own scripts (02_config.md § [merge]).
+# [merge]
+# into = "main"                                                  # the default branch
+# version = ["bash", "scripts/release/version.sh", "{base}"]     # sets the versions the branch changed; {base} is the receiving branch's commit
+# after = ["bash", "scripts/release/landed.sh", "{commit}"]      # runs once the merge landed; {commit} is the merge commit
