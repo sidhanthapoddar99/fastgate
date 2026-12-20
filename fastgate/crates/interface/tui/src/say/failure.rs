@@ -80,10 +80,7 @@ fn aligned(t: &Theme, sides: &Sides, (names, width): (usize, u16)) -> Vec<Line<'
                 t.span(Role::Dim, words.unwrap_or_default()),
             ]
         }
-        None => vec![
-            Span::raw(" ".repeat(names)),
-            t.span(Role::Dim, "the two are equal"),
-        ],
+        None => vec![Span::raw(" ".repeat(names)), agree(t, sides)],
     };
     lines.push(Line::from(under));
     lines
@@ -107,7 +104,22 @@ fn laid(t: &Theme, sides: &Sides, width: u16) -> Vec<Line<'static>> {
             }
         }
     }
+    if sides.differs.is_none() {
+        lines.push(Line::from(agree(t, sides)));
+    }
     lines
+}
+
+/// What two values that differ nowhere in what was kept come to. A cut value may go on
+/// differently, so two cut values are never called equal.
+fn agree(t: &Theme, sides: &Sides) -> Span<'static> {
+    match sides.cut {
+        true => t.span(
+            Role::Dim,
+            "equal as far as they were kept; the rest was cut",
+        ),
+        false => t.span(Role::Dim, "the two are equal"),
+    }
 }
 
 /// The byte where the character at `at` starts, or the end.

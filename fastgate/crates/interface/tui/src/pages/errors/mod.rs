@@ -82,7 +82,7 @@ impl PageModel for Errors {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        table::sections(cx, &self.rows)
+        table::sections(cx, &self.rows, self.several)
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {

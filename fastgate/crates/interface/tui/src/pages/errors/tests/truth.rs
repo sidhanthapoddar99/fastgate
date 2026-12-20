@@ -71,7 +71,7 @@ fn the_row_names_the_file_with_as_many_folders_as_fit() {
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
     assert!(line(&full, "! not run").contains("lumen · gate         —"));
     // A crate's root file says nothing without its folder.
-    assert!(line(&page(broken(), ROOMY, ""), "harbor · 4").contains("  core/src/lib.rs "));
+    assert!(line(&page(broken(), ROOMY, ""), "harbor · api +3").contains("  core/src/lib.rs "));
 }
 
 #[test]

@@ -128,6 +128,7 @@ fn the_page_at_each_size() {
         ("some tests passed since", run_again(|_| ()), FULL, "down"),
         ("nothing could be read", blank(), SMALL, ""),
         ("a new machine", fresh(), SMALL, ""),
+        ("a printed value", story(), FULL, "t / unix_wait"),
         ("a printed value", story(), WIDE, "t / unix_wait"),
         ("a printed value", story(), ROOMY, "t / unix_wait"),
         ("two lists compared", story(), ROOMY, "/ spelled"),
@@ -177,7 +178,7 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
 #[test]
 fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
     let screen = page(broken(), ROOMY, "");
-    line(&screen, "harbor · 4 targets");
+    line(&screen, "harbor · api +3");
     line(
         &screen,
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
@@ -185,7 +186,7 @@ fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
     assert!(line(&screen, "▌✗ failing").contains(" 5+ "), "a floor");
     line(&screen, "met in at least 5 runs");
     line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
-    line(&page(broken(), ROOMY, "/ worker"), "harbor · 4 targets");
+    line(&page(broken(), ROOMY, "/ worker"), "harbor · api +3");
     // Beside the detail the list names the project, and the detail the targets and the floor.
     let screen = page(broken(), FULL, "");
     selected(&screen, "✗", "failing");

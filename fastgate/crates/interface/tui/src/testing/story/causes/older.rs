@@ -143,8 +143,9 @@ const SPELLED: &[&str] = &[
     "  left: [\"s\"]",
     " right: [\"s\", \"t\"]",
 ];
+/// The first line as fastgate keeps it: cut at 240 characters, inside the printed value.
 const OUTPUT: &[&str] = &[
-    r#"assertion `left != right` failed: Output { status: ExitStatus(unix_wait_status(0)), stdout: "{\n  \"schema_version\": 1,\n  \"command\": \"check\",\n  \"ok\": true,\n  \"exit_code\": 0\n}\n", stderr: "" }"#,
+    r#"assertion `left != right` failed: Output { status: ExitStatus(unix_wait_status(0)), stdout: "{\n  \"schema_version\": 1,\n  \"command\": \"check\",\n  \"ok\": true,\n  \"exit_code\": 0,\n  \"summary\": {\n    \"file\": \"/tmp/.fastgate-1000…"#,
     "  left: Some(0)",
     " right: Some(0)",
 ];

@@ -9,32 +9,31 @@ use crate::say;
 use crate::theme::Role;
 use crate::widgets::{dash, dotted};
 use fastgate_status::FailureCause;
-use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// They are counted since the cause was first met, whatever the time range.
 pub(super) const RUNS: &str = "Runs ever";
 
-pub(super) fn sections(cx: &Cx<'_>, rows: &[Row]) -> Vec<Section> {
-    vec![Section::new(Some("Causes".into()), true, columns(cx, rows))]
+pub(super) fn sections(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Section> {
+    let columns = columns(cx, rows, several);
+    vec![Section::new(Some("Causes".into()), true, columns)]
 }
 
-/// The longest name after its dot, so no project is cut, and not more than a third of the list.
-fn project(cx: &Cx<'_>, rows: &[Row]) -> u16 {
-    let longest = rows.iter().map(|row| fmt::cells(&row.project(cx))).max();
-    let project = u16::try_from(longest.unwrap_or(7) + 2).unwrap_or(u16::MAX);
-    project.clamp(9, (cx.list / 3).max(9))
+/// The longest of `texts` and its sign, so none is cut, and not more than a third of the list.
+fn widest(cx: &Cx<'_>, texts: impl Iterator<Item = String>) -> u16 {
+    let longest = texts.map(|text| fmt::cells(&text)).max();
+    let widest = u16::try_from(longest.unwrap_or(7) + 2).unwrap_or(u16::MAX);
+    widest.clamp(9, (cx.list / 3).max(9))
 }
 
-fn columns(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
-    let project = project(cx, rows);
+fn columns(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Column> {
     if cx.narrow() {
         // Beside the detail, which says the state in words, where it lies and how often.
         return vec![
             Column::left("", 1),
             Column::left("Since", 9),
             Column::rest("Cause"),
-            Column::left("Project", project),
+            Column::left("Project", widest(cx, rows.iter().map(|r| r.project(cx)))),
             Column::right("Last", 6),
         ];
     }
@@ -48,7 +47,12 @@ fn columns(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
         _ => (21, 16),
     };
     match cx.width {
-        Width::Compact => columns.push(Column::left("Project", project)),
+        // The place alone, as wide as the longest needs, because the target says more than
+        // the project where the list shows one project.
+        Width::Compact => {
+            let places = rows.iter().map(|row| named(cx, row, several, row.target()));
+            columns.push(Column::left("Where", widest(cx, places)));
+        }
         _ => columns.extend([
             Column::left("Where", place),
             Column::left("File", file),
@@ -64,15 +68,13 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Ve
     let newest = row.cause.newest();
     let (sign, word, role) = state(row.cause.now());
     let cause = cause(cx, newest);
-    let project = row.project(cx);
-    let dot = Some(t.project(&newest.project));
     let last = Line::raw(cx.facts.time.short(newest.last_ms));
     if cx.narrow() {
         return vec![
             Line::from(t.span(role, sign)),
             since(cx, row),
             cause,
-            dotted(dot, project),
+            dotted(Some(t.project(&newest.project)), row.project(cx)),
             last,
         ];
     }
@@ -81,11 +83,10 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Ve
         since(cx, row),
         cause,
     ];
-    if cx.width == Width::Compact {
-        cells.push(dotted(dot, project));
-    } else {
-        let project = several.then_some((project, dot));
-        cells.extend(placed(cx, row, project, widths));
+    let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
+    cells.push(place(cx, row, several, room(3)));
+    if cx.width != Width::Compact {
+        cells.extend(placed(row, (room(4), dash(t))));
     }
     cells.push(last);
     cells
@@ -106,35 +107,40 @@ fn cause(cx: &Cx<'_>, cause: &FailureCause) -> Line<'static> {
     line
 }
 
-/// Where it lies, its file and how often it was met, for a list with room for them. The project
-/// stands before the target only where the list shows more than one.
-fn placed(
-    cx: &Cx<'_>,
-    row: &Row,
-    project: Option<(String, Option<Style>)>,
-    widths: &[u16],
-) -> [Line<'static>; 3] {
-    let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
-    let targets = row.cause.parts.len();
-    let named = |text: String| match &project {
-        Some((project, _)) => format!("{project} · {text}"),
-        None => text,
-    };
-    let places = [named(row.target()), named(format!("{targets} targets"))];
-    let dots = if project.is_some() { 2 } else { 0 };
-    let place = say::fitting(&places, room(3).saturating_sub(dots));
-    let place = match project {
-        Some((_, dot)) => dotted(dot, place),
-        None => Line::raw(place),
-    };
-    let file = match short(row, room(4)) {
+/// `fastgate-bdcd · api`: the project before the target only where the list shows more than one.
+fn named(cx: &Cx<'_>, row: &Row, several: bool, target: String) -> String {
+    match several {
+        true => format!("{} · {target}", row.project(cx)),
+        false => target,
+    }
+}
+
+/// Where it lies, in `cells`: `harbor · api and 3 more`, `harbor · api +3`, then without the
+/// project, its dot still telling it, down to `api`, so the target's name is the last to go.
+fn place(cx: &Cx<'_>, row: &Row, several: bool, cells: usize) -> Line<'static> {
+    let targets = row.targets();
+    if !several {
+        return Line::raw(say::fitting(&targets, cells));
+    }
+    let named = targets
+        .iter()
+        .take(2)
+        .map(|t| named(cx, row, true, t.clone()));
+    let places: Vec<String> = named.chain(targets.iter().cloned()).collect();
+    let dot = Some(cx.theme.project(&row.cause.newest().project));
+    dotted(dot, say::fitting(&places, cells.saturating_sub(2)))
+}
+
+/// Its file and how often it was met, for a list with room for them.
+fn placed(row: &Row, (room, none): (usize, Span<'static>)) -> [Line<'static>; 2] {
+    let file = match short(row, room) {
         Some(file) => Line::raw(file),
-        None => Line::from(dash(cx.theme)),
+        None => Line::from(none),
     };
     let (runs, exact) = row.cause.runs();
     let more = if exact { "" } else { "+" };
     let runs = fmt::number(u64::from(runs));
-    [place, file, Line::raw(format!("{runs}{more}"))]
+    [file, Line::raw(format!("{runs}{more}"))]
 }
 
 /// When it was first met: the time of today, else the day.
