@@ -19,12 +19,11 @@ pub(in crate::config) mod old_layout;
 pub(in crate::config) mod path;
 pub(in crate::config) mod pattern;
 pub mod process;
-mod versions;
 pub(in crate::config) mod roles;
 mod rules;
+mod versions;
 
 pub use discover::find;
-pub use versions::OLDEST_CONFIG;
 pub use folder::{
     FASTIGNORE, LOCAL_FOLDER, PROJECT_FOLDER, in_project_folder, is_home as folder_is_home,
 };
@@ -34,6 +33,7 @@ pub(in crate::config) use layers::config_text;
 pub(in crate::config) use layers::read_regular;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
+pub use versions::OLDEST_CONFIG;
 
 use crate::config::build::check;
 use crate::config::build::join::Place;

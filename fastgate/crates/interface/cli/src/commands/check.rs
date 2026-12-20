@@ -282,9 +282,10 @@ fn report(
     let written = versions
         .written_for
         .map_or_else(|| "no min-version".to_owned(), |v| format!("fastgate {v}"));
-    let running = versions
-        .running
-        .map_or_else(|| "a fastgate of unknown version".to_owned(), |v| format!("fastgate {v}"));
+    let running = versions.running.map_or_else(
+        || "a fastgate of unknown version".to_owned(),
+        |v| format!("fastgate {v}"),
+    );
     text.push_str(&format!(
         "config written for {written}; this is {running}, which reads configs from {} on\n",
         versions.reads_from

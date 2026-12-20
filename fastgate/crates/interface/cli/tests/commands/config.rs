@@ -933,8 +933,8 @@ fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
     assert!(!out2.contains("to use the project's own value"), "{out2}");
 }
 mod migrated;
-mod versions;
 mod reserve;
+mod versions;
 
 #[test]
 fn protected_ignored_glob_hints_do_not_repeat_secret_names() {

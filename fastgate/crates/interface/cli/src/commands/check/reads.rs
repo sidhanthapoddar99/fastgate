@@ -156,7 +156,7 @@ fn report(
     Ok(Outcome::new()
         .text(text(&report))
         .field("summary", &summary)
-        .field("versions", &super::versions(loaded))
+        .field("versions", super::versions(loaded))
         .field("reads", &report)
         .diagnostics(diagnostics)
         .next(format!("fastgate run {target}")))

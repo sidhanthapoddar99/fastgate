@@ -37,7 +37,10 @@ fn a_config_written_for_an_older_release_than_this_reads_stops_until_migrated() 
 fn check_shows_what_the_config_was_written_for_and_what_this_fastgate_reads() {
     let this = product_version();
     let cases = [
-        (format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"), Some(OLDEST_CONFIG)),
+        (
+            format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"),
+            Some(OLDEST_CONFIG),
+        ),
         (String::new(), None),
     ];
     for (general, written) in cases {

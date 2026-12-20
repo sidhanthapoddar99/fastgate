@@ -164,7 +164,8 @@ fn min_version_stops_before_unknown_keys_and_checks_format_and_role() {
 
 #[test]
 fn a_config_written_for_a_release_older_than_the_oldest_read_stops_with_the_migrate_hint() {
-    let old = format!("[general]\nmin-version = \"0.4.1\"\n[future-section]\nunknown = 1\n{TARGET}");
+    let old =
+        format!("[general]\nmin-version = \"0.4.1\"\n[future-section]\nunknown = 1\n{TARGET}");
     let s = Setup::new(&[("fastgate.toml", &old)], &[]);
     let mut opts = s.options(&[], &[]);
     opts.running_version = Some("9.0.0".into());
@@ -181,12 +182,18 @@ fn a_config_written_for_a_release_older_than_the_oldest_read_stops_with_the_migr
     // A build that does not know its own version still knows what it reads.
     let err = s.load(&[], &[]).expect_err("no version, same floor");
     assert_eq!(err[0].code.id, "FG2060");
-    assert!(err[0].cause.contains("this fastgate reads configs from"), "{err:?}");
+    assert!(
+        err[0].cause.contains("this fastgate reads configs from"),
+        "{err:?}"
+    );
 }
 
 #[test]
 fn a_config_written_for_the_oldest_read_or_with_no_min_version_loads() {
-    for general in [format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"), String::new()] {
+    for general in [
+        format!("[general]\nmin-version = \"{OLDEST_CONFIG}\"\n"),
+        String::new(),
+    ] {
         let text = format!("{general}{TARGET}");
         let s = Setup::new(&[("fastgate.toml", &text)], &[]);
         let mut opts = s.options(&[], &[]);
