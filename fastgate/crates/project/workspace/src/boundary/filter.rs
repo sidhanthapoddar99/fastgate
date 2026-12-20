@@ -63,33 +63,59 @@ impl Patterns {
             })
     }
 
-    /// Whether a glob could match a path below the folder whose names are `folder`. A `*` stays
-    /// in one name, so each name of the folder must meet a name of the glob that is the same or
-    /// has a wildcard, unless the glob reaches any depth with `**` first. A brace may hold a `/`,
-    /// so a glob with one may match anywhere.
+    /// Whether a glob could match a path below the folder whose names are `folder`.
     fn holds_below(&self, folder: &[&str]) -> bool {
-        self.globs.iter().any(|glob| {
-            if glob.contains('{') {
-                return true;
-            }
-            let mut parts = glob.split('/');
-            for name in folder {
-                match parts.next() {
-                    None => return false,
-                    Some("**") => return true,
-                    Some(part) if part.contains(WILD) || part == *name => {}
-                    Some(_) => return false,
-                }
-            }
-            parts.next().is_some()
-        })
+        self.globs
+            .iter()
+            .any(|glob| matches!(reach(glob, folder), Reach::Any | Reach::Deeper))
     }
 
-    /// Reject a folder only if a literal prefix proves no descendant can match.
-    fn below(&self, folder: &str) -> bool {
-        self.prefixes
-            .iter()
-            .any(|prefix| prefix.starts_with(folder) || folder.starts_with(prefix))
+    /// Whether a plain glob could match a descendant of `folder`, which ends in `/` and has the
+    /// names `names`: its literal prefix allows it, and none of its literal names differs from the
+    /// folder's name at the same depth. A glob that ends above the folder keeps the prefix answer,
+    /// because a folder it matches may select what lies below.
+    fn below(&self, folder: &str, names: &[&str]) -> bool {
+        self.prefixes.iter().zip(&self.globs).any(|(prefix, glob)| {
+            (prefix.starts_with(folder) || folder.starts_with(prefix.as_str()))
+                && reach(glob, names) != Reach::Never
+        })
+    }
+}
+
+/// How far a glob could match along a folder's names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// A literal name differs from the folder's, so nothing at or below the folder matches.
+    Never,
+    /// The glob ends above the folder.
+    Above,
+    /// The glob ends at the folder itself.
+    At,
+    /// The glob has names left for what lies below.
+    Deeper,
+    /// The glob may match at any depth from here.
+    Any,
+}
+
+/// How far `glob` could match along `folder`. A `*`, `?` or class stays in one name, so it meets
+/// any one name, and `**` meets any depth. A brace may hold a `/` and a backslash escapes, so a glob
+/// with either may match anywhere.
+fn reach(glob: &str, folder: &[&str]) -> Reach {
+    if glob.contains(['{', '\\']) {
+        return Reach::Any;
+    }
+    let mut parts = glob.split('/');
+    for name in folder {
+        match parts.next() {
+            None => return Reach::Above,
+            Some("**") => return Reach::Any,
+            Some(part) if part.contains(WILD) || part == *name => {}
+            Some(_) => return Reach::Never,
+        }
+    }
+    match parts.next() {
+        None => Reach::At,
+        Some(_) => Reach::Deeper,
     }
 }
 
@@ -264,9 +290,10 @@ impl Scope {
         } else {
             format!("{}/", path.trim_end_matches('/'))
         };
+        let names = names(&folder);
         self.0.iter().any(|(paths, filter)| {
-            paths.below(&folder)
-                && (filter.include.below(&folder)
+            paths.below(&folder, &names)
+                && (filter.include.below(&folder, &names)
                     || project_rules && filter.fastignore.may_keep_below(path.as_ref()))
         })
     }
@@ -278,11 +305,17 @@ impl Scope {
             return true;
         }
         let folder = format!("{}/", path.trim_end_matches('/'));
+        let names = names(&folder);
         self.0.iter().any(|(paths, filter)| {
-            paths.below(&folder)
+            paths.below(&folder, &names)
                 && (!filter.skips_tree(path)
-                    || (filter.include.below(&folder)
+                    || (filter.include.below(&folder, &names)
                         || filter.fastignore.may_keep_below(path.as_ref())))
         })
     }
+}
+
+/// The names of a folder spelled with a trailing `/`, or none for the root.
+fn names(folder: &str) -> Vec<&str> {
+    folder.split('/').filter(|name| !name.is_empty()).collect()
 }
