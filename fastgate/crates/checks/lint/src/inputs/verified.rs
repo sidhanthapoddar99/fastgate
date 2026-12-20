@@ -9,6 +9,10 @@ pub fn open(path: &Path) -> io::Result<File> {
             "refused native input path",
         ));
     }
+    // The opener refuses every link, so the system's own ancestor links, such as `/bin` or macOS
+    // `/var`, which only root can change, are resolved first.
+    #[cfg(unix)]
+    let path = &fastgate_base::fs::inspect::system_resolved(path)?;
     let file = open_no_links(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -70,4 +74,50 @@ pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
         return Err(io::Error::other("native input changed while it was opened"));
     }
     Ok(file)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::open;
+    use std::path::{Path, PathBuf};
+
+    /// A file reached through a link the system put in `/`, such as `/bin` on Linux or `/var` on
+    /// macOS, opens: only root can change such a link. The file found by its real path is the same.
+    #[test]
+    fn a_file_behind_a_system_link_opens() {
+        let Some(through) = file_behind_a_root_link() else {
+            return;
+        };
+        let real = std::fs::canonicalize(&through).expect("real path");
+        let opened = open(&through).expect("open through the system link");
+        let expected = std::fs::File::open(&real).expect("open by its real path");
+        let id = |file: &std::fs::File| fastgate_base::fs::file::id_from_file(file).ok();
+        assert_eq!(id(&opened), id(&expected));
+    }
+
+    /// A link in a folder its user can write still stops the open.
+    #[test]
+    fn a_file_behind_a_users_link_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::create_dir(root.join("real")).expect("dir");
+        std::fs::write(root.join("real/f"), "x").expect("file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
+        assert!(open(&root.join("real/f")).is_ok());
+        assert!(open(&root.join("link/f")).is_err());
+    }
+
+    /// A regular file inside the first entry of `/` that is a link to a folder.
+    fn file_behind_a_root_link() -> Option<PathBuf> {
+        let links = std::fs::read_dir("/").ok()?.flatten();
+        links
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+            .find_map(|link| {
+                let inside = std::fs::read_dir(link.path()).ok()?.flatten();
+                let file = inside
+                    .into_iter()
+                    .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))?;
+                Some(Path::new("/").join(link.file_name()).join(file.file_name()))
+            })
+    }
 }

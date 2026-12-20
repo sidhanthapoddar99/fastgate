@@ -54,19 +54,28 @@ const MAX_LINKS: usize = 40;
 /// on Linux or `/var` and `/tmp` on macOS. Such a link leads to the same folder on every read, as
 /// a plain folder does. The last component is never followed.
 pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
+    walk(path).map(|walked| walked.entry)
+}
+
+/// `path` with each ancestor link that only the system can change replaced by where it leads, as
+/// [`absolute`] walks it, so an opener that refuses every link can open it. Any other link in an
+/// ancestor is an error. The last component is left as it is.
+pub fn system_resolved(path: &Path) -> io::Result<PathBuf> {
+    walk(path).map(|walked| walked.path)
+}
+
+/// An absolute path as [`absolute`] walks it.
+struct Walked {
+    /// The path with the system's ancestor links resolved, and the parts below a missing one.
+    path: PathBuf,
+    /// The last component, unfollowed, or none when a component is missing.
+    entry: Option<Metadata>,
+}
+
+fn walk(path: &Path) -> io::Result<Walked> {
     let (root, relative) = split_absolute(path)?;
-    if relative.as_os_str().is_empty() {
-        return symlink_metadata(root).map(Some);
-    }
     let mut at = root.to_path_buf();
-    let mut remaining = VecDeque::new();
-    for part in relative.components() {
-        match part {
-            Component::CurDir => {}
-            Component::Normal(name) => remaining.push_back(name.to_os_string()),
-            _ => return Err(io::Error::other("path escapes the project")),
-        }
-    }
+    let mut remaining = parts(relative)?;
     let mut links = 0;
     while let Some(part) = remaining.pop_front() {
         if part == ".." {
@@ -76,11 +85,14 @@ pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
         at.push(&part);
         let entry = match symlink_metadata(&at) {
             Ok(entry) => entry,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                at.extend(remaining.iter().filter(|part| *part != ".."));
+                return Ok(Walked::at(at, None));
+            }
             Err(e) => return Err(e),
         };
         if remaining.is_empty() {
-            return Ok(Some(entry));
+            return Ok(Walked::at(at, Some(entry)));
         }
         if entry.is_dir() {
             continue;
@@ -93,7 +105,31 @@ pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
         links += 1;
         follow(&mut at, &mut remaining)?;
     }
-    Err(io::Error::other("expected a path within the project"))
+    // The path had no parts, or its last was `..`: the folder reached is the entry.
+    let entry = symlink_metadata(&at)?;
+    Ok(Walked::at(at, Some(entry)))
+}
+
+impl Walked {
+    fn at(path: PathBuf, entry: Option<Metadata>) -> Self {
+        Self { path, entry }
+    }
+}
+
+/// The parts of an absolute path below its root, in order. Every part before a `..` is a folder
+/// or a system link already resolved when the walk reaches it, so `..` leaves the folder reached,
+/// as the kernel does.
+fn parts(relative: &Path) -> io::Result<VecDeque<OsString>> {
+    let mut parts = VecDeque::new();
+    for part in relative.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => parts.push_back(name.to_os_string()),
+            Component::ParentDir => parts.push_back("..".into()),
+            _ => return Err(io::Error::other("expected an absolute path")),
+        }
+    }
+    Ok(parts)
 }
 
 /// Replace the link `at` with the path it holds: `at` becomes the folder its target starts from,
@@ -337,6 +373,11 @@ mod tests {
         std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
         assert!(absolute(&root.join("real/f")).expect("plain").is_some());
         assert!(absolute(&root.join("link/f")).is_err());
+        assert!(absolute(&root.join("link/../real/f")).is_err());
+        let back = absolute(&root.join("real/../real/f")).expect("a parent step");
+        assert!(back.is_some_and(|entry| entry.is_file()));
+        let up = absolute(&root.join("real/..")).expect("ends on a parent step");
+        assert!(up.is_some_and(|entry| entry.is_dir()));
         std::os::unix::fs::symlink("real", root.join("relative")).expect("link");
         assert!(absolute(&root.join("relative/f")).is_err());
     }

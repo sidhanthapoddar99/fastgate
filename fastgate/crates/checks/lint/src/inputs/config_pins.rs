@@ -141,9 +141,13 @@ impl Pin {
 #[cfg(target_os = "linux")]
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
     safe(path).map_err(|_| Errno::INVAL)?;
+    // `NO_SYMLINKS` refuses every link, so the system's own ancestor links, such as `/bin`, which
+    // only root can change, are resolved first.
+    let path = fastgate_base::fs::inspect::system_resolved(path)
+        .map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::INVAL))?;
     openat2(
         CWD,
-        path,
+        &path,
         flags | OFlags::PATH | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
