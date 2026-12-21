@@ -147,6 +147,82 @@ test("the Latest release with a file for this system installs without listing th
   expect(done.out).toContain("installed fastgate 0.2.52");
 });
 
+// GitHub's answers for the releases in `from`: latest/download/<file> redirects to the release's own
+// address, which redirects to a store whose address names no version. `newest` says which release has
+// the Latest badge for each request, and `named` whether the first redirect tells its version.
+function github(from: string, newest: () => string, named = true) {
+  const stored: string[] = [], asked: string[] = [];
+  const server = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      asked.push(path);
+      const store = (file: string) => Response.redirect(`${server.url}store/${stored.push(file) - 1}?name=x`, 302);
+      const [, latest] = path.match(/^\/latest\/download\/(.+)$/) ?? [];
+      if (latest) {
+        const file = `download/v${newest()}/${latest}`;
+        return named ? Response.redirect(`${server.url}${file}`, 302) : store(file);
+      }
+      const [, id] = path.match(/^\/store\/(\d+)$/) ?? [];
+      return id ? new Response(Bun.file(join(from, stored[Number(id)]!))) : store(path.slice(1));
+    },
+  });
+  return { server, asked, url: `${server.url}`.replace(/\/$/, "") };
+}
+
+// The installer beside a server in this process, so it must not block it.
+async function installFrom(url: string, ...more: string[]) {
+  const to = await mkdtemp(join(fixture, "bin-"));
+  const child = Bun.spawn(["sh", "install.sh", "--from", url, "--to", to, "--yes", ...more],
+    { cwd: root, env: { ...process.env, GITHUB_TOKEN: "" }, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all(
+    [new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { code, out, err, to, files: await readdir(to) };
+}
+
+test("the newest release's version is read through GitHub's two redirects", async () => {
+  const from = await mkdtemp(join(fixture, "redirects-"));
+  await release(from, "0.2.52", [target]);
+  const { server, url } = github(from, () => "0.2.52");
+  const done = await installFrom(url).finally(() => server.stop(true));
+  expect(done.err).toBe("");
+  expect(done.out).toContain(`Installing fastgate 0.2.52 for ${family}`);
+  expect(done.out).toContain("installed fastgate 0.2.52");
+  expect(done.out).not.toContain("could not");
+});
+
+test("a newest release whose program is another version is refused, and nothing is installed", async () => {
+  const from = await mkdtemp(join(fixture, "other-program-"));
+  await release(from, "0.2.51", [target]);
+  await cp(join(from, "download", "v0.2.51"), join(from, "download", "v0.2.52"), { recursive: true });
+  const { server, url } = github(from, () => "0.2.52");
+  const done = await installFrom(url).finally(() => server.stop(true));
+  expect(done.code).toBe(1);
+  expect(done.err).toContain("the release holds fastgate 0.2.51, not 0.2.52");
+  expect(done.files).toEqual([]);
+});
+
+test("a newest release whose version cannot be read still installs, and says what it did not check", async () => {
+  const from = await mkdtemp(join(fixture, "unnamed-"));
+  await release(from, "0.2.52", [target]);
+  const { server, url } = github(from, () => "0.2.52", false);
+  const done = await installFrom(url).finally(() => server.stop(true));
+  expect(done.code).toBe(0);
+  expect(done.out).toContain("SHA-256 matches the release");
+  expect(done.out).toContain("could not read the newest release's version, so it was not checked against the program's");
+  expect(done.out).toContain("installed fastgate 0.2.52");
+});
+
+test("a release published during an install does not mix with the one it started on", async () => {
+  const from = await mkdtemp(join(fixture, "published-"));
+  for (const version of ["0.2.51", "0.2.52"]) await release(from, version, [target]);
+  let asked = 0;
+  const { server, url } = github(from, () => (asked++ ? "0.2.52" : "0.2.51"));
+  const done = await installFrom(url).finally(() => server.stop(true));
+  expect(done.err).toBe("");
+  expect(done.out).toContain("installed fastgate 0.2.51");
+});
+
 test("a Latest release without SHA256SUMS sends the installer to the list, not to an error", async () => {
   const from = join(fixture, "latest-nosums");
   await release(from, "0.2.52", [target]);
