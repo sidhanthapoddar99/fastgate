@@ -8,16 +8,17 @@ mod proof;
 mod shared;
 pub use cleanup::recover_resource;
 pub use fault::ResourceFault;
+pub(super) use fault::blocked;
+use fault::{append, diagnostic};
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
 mod warm;
 mod worker;
 use super::{
-    Request, StopReason, faulted,
+    Request, StopReason,
     target::{In, Leaf, Outcome},
 };
 use background::Server;
-use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_resources::{Journal, Owner};
 use worker::Worker;
 
@@ -83,43 +84,6 @@ pub trait ResourceGrant: Journal + Sync {
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
     }
-}
-
-/// The error `t` carries for `why`, without the secrets of the run, and its lines for the log.
-fn diagnostic(req: &Request<'_>, t: &In<'_>, why: ResourceFault) -> (Diagnostic, String) {
-    let secrets = super::run_redactor(req.config, req.filter);
-    let needs = t.run.resources.join(", ");
-    let error = why.hide(&secrets).error(&CANNOT_START, |why| {
-        format!("target {} needs resources {needs}: {why}", t.name)
-    });
-    let mut lines = format!("{error}\n");
-    for note in &error.notes {
-        lines.push_str(note);
-        lines.push('\n');
-    }
-    (error, lines)
-}
-
-pub(super) fn blocked(req: &Request<'_>, t: &In<'_>, why: ResourceFault) -> Leaf {
-    let (mut error, lines) = diagnostic(req, t, why);
-    let log = format!("{}.log", t.name);
-    // Nothing of the target ran, so no launcher made its log.
-    if let Err(why) = t.dir.replace(&log, lines.as_bytes()) {
-        error
-            .notes
-            .push(format!("the log could not be written: {why}"));
-    }
-    Leaf::blocked(faulted(t.name, t.dir.path().join(log), error))
-}
-
-/// Adds `lines` to the log of a target whose launcher is gone.
-fn append(log: &std::path::Path, lines: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)?;
-    file.write_all(lines.as_bytes())
 }
 
 pub(super) struct Workers {

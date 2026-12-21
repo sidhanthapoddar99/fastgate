@@ -1,7 +1,11 @@
 //! Why a resource could not serve its test, with the last lines of the command that failed. A
 //! command's output is kept only while it runs, and read only when it failed.
 use crate::process::redact::Redactor;
-use fastgate_diag::{Code, Diagnostic};
+use crate::session::{
+    Request, faulted, run_redactor,
+    target::{In, Leaf},
+};
+use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
 use fastgate_exec::process::capture::Sink;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -200,6 +204,48 @@ pub(super) fn last(bytes: &[u8], cut: bool, hide: &Redactor) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
+}
+
+/// The error `t` carries for `why`, without the secrets of the run, and its lines for the log.
+pub(super) fn diagnostic(
+    req: &Request<'_>,
+    t: &In<'_>,
+    why: ResourceFault,
+) -> (Diagnostic, String) {
+    let secrets = run_redactor(req.config, req.filter);
+    let needs = t.run.resources.join(", ");
+    let error = why.hide(&secrets).error(&CANNOT_START, |why| {
+        format!("target {} needs resources {needs}: {why}", t.name)
+    });
+    let mut lines = format!("{error}\n");
+    for note in &error.notes {
+        lines.push_str(note);
+        lines.push('\n');
+    }
+    (error, lines)
+}
+
+/// The answer of a target that never ran, with `why` in its log.
+pub(in crate::session) fn blocked(req: &Request<'_>, t: &In<'_>, why: ResourceFault) -> Leaf {
+    let (mut error, lines) = diagnostic(req, t, why);
+    let log = format!("{}.log", t.name);
+    // Nothing of the target ran, so no launcher made its log.
+    if let Err(why) = t.dir.replace(&log, lines.as_bytes()) {
+        error
+            .notes
+            .push(format!("the log could not be written: {why}"));
+    }
+    Leaf::blocked(faulted(t.name, t.dir.path().join(log), error))
+}
+
+/// Adds `lines` to the log of a target whose launcher is gone.
+pub(super) fn append(log: &Path, lines: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    file.write_all(lines.as_bytes())
 }
 
 #[cfg(test)]
