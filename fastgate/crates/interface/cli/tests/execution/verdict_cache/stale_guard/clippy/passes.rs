@@ -225,3 +225,73 @@ fn a_fresh_check_can_be_asked_for() {
     assert_eq!(exit, 0, "{doc}");
     assert!(doc["units"][0]["reused"].is_null(), "{doc}");
 }
+
+/// Cargo takes the lints, versions and features that a package inherits from the workspace the
+/// package belongs to, which can be another one than the project's.
+#[test]
+fn the_workspace_of_a_package_outside_the_checkout_counts() {
+    let away = tempfile::tempdir().unwrap();
+    let sample = workspace();
+    let root = sample.dir.path();
+    let folder = away.path().join("extra");
+    fs::create_dir_all(folder.join("src")).unwrap();
+    fs::write(
+        folder.join("src/lib.rs"),
+        "fn unused() {}\npub fn value() -> i32 { 3 }\n",
+    )
+    .unwrap();
+    let manifest = "[package]\nname = 'extra'\nversion = '0.1.0'\nedition = '2024'\n\
+                    [lints]\nworkspace = true\n";
+    fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+    let outer = |level: &str| {
+        let text = format!(
+            "[workspace]\nmembers = ['extra']\nresolver = '3'\n\
+             [workspace.lints.rust]\ndead_code = '{level}'\n"
+        );
+        fs::write(away.path().join("Cargo.toml"), text).unwrap();
+    };
+    outer("allow");
+    let leaf = fs::read_to_string(root.join("leaf/Cargo.toml")).unwrap();
+    let leaf = format!("{leaf}extra = {{ path = {folder:?} }}\n");
+    fs::write(root.join("leaf/Cargo.toml"), leaf).unwrap();
+    let uses = "pub fn check() -> i32 { mathlib::value() + extra::value() }\n";
+    fs::write(root.join("leaf/src/lib.rs"), uses).unwrap();
+    commit_workspace(root);
+    settled(&sample, &[], "a package of another workspace");
+    outer("deny");
+    let (exit, _, shown) = lint(&sample);
+    assert_eq!(exit, 1, "{shown}");
+}
+
+/// The typecheck rung takes the lint rung's pass, so what the build read must still stand when
+/// the rung's own commands have ended. Git names neither file.
+#[test]
+fn a_file_of_the_build_that_moves_during_the_typecheck_rung_withdraws_the_lent_pass() {
+    let away = tempfile::tempdir().unwrap();
+    let sample = workspace();
+    let root = sample.dir.path();
+    let outside = away.path().join("outside.in");
+    fs::write(root.join(".gitignore"), "/target\n/local.in\n/move.sh\n").unwrap();
+    let command = "\n[target.moves]\nrunner = 'command'\nrung = 'typecheck'\n\
+                   command = ['sh', 'move.sh']\ncache-inputs = 'never'\nboundary = 'sources'\n";
+    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
+    crate::common::write_test_project(root.join("fastgate.toml"), format!("{config}{command}"))
+        .unwrap();
+    for file in [root.join("local.in"), outside] {
+        fs::write(&file, "good\n").unwrap();
+        fs::write(root.join("move.sh"), "true\n").unwrap();
+        let reads = format!("std::fs::read_to_string({file:?}).unwrap() == \"good\\n\"");
+        let build = script(&format!("rerun-if-changed={}", file.display()), &reads);
+        fs::write(root.join("mathlib/build.rs"), build).unwrap();
+        commit(root, "the build reads a file that Git does not name");
+        let args = ["gate", "--all"];
+        let (exit, doc) = run_native_json_with(&sample, &args, &[]);
+        assert_eq!(exit, 0, "{doc:#}");
+        fs::write(root.join("move.sh"), format!("echo bad > {file:?}\n")).unwrap();
+        let (exit, doc) = run_native_json_with(&sample, &args, &[]);
+        let lent = &doc["rungs"][0]["details"]["units"][0]["reused"];
+        assert!(!lent.is_null(), "{doc:#}");
+        assert_eq!(exit, 3, "{file:?}: {doc:#}");
+        assert_eq!(doc["rungs"][1]["status"], "could-not-run", "{doc:#}");
+    }
+}

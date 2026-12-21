@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
+pub(in crate::commands::native_check) type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
 
 /// A check always runs in full.
 static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
@@ -53,8 +53,40 @@ pub(super) struct Answers<'g> {
     verdicts: verdict_cache::Run<'g>,
 }
 
-/// What became of each pass, and what a person must know of it.
-pub(super) type Settled = (Notes, Vec<Diagnostic>);
+/// What became of each pass, what a person must know of it, and which checks left a new one.
+#[derive(Default)]
+pub(super) struct Settled {
+    pub notes: Notes,
+    pub warnings: Vec<Diagnostic>,
+    pub stored: BTreeSet<String>,
+}
+
+/// Whether the store still answers each of the checks `names` from the files as they are now. It
+/// holds what a build read beyond the project's own files, which no look at the project shows. A
+/// pass that no longer stands is deleted.
+pub(in crate::commands::native_check) fn stand(
+    loaded: &Loaded,
+    jobs: &[Job<'_>],
+    observed: &Observation,
+    scope: Scoped<'_>,
+    repo: &Repo,
+    names: &BTreeSet<String>,
+) -> bool {
+    if names.is_empty() {
+        return true;
+    }
+    let mut jobs = jobs.to_vec();
+    jobs.retain(|job| names.contains(&job.unit.name));
+    let Some(ground) = Ground::of(loaded, &jobs, observed, scope, repo) else {
+        return false;
+    };
+    let asked = ground.checks.keys();
+    let asked = asked.map(|name| (name.clone(), ground.environment.clone(), Vec::new()));
+    ground.checks.len() == names.len()
+        && ground
+            .verdicts()
+            .is_some_and(|verdicts| verdicts.moved(asked.collect(), ground.began).is_empty())
+}
 
 impl<'a> Ground<'a> {
     /// `None` when no check of `jobs` may keep a pass, or when nothing can be looked up.
@@ -257,7 +289,11 @@ impl<'a> Ground<'a> {
             (name, checked)
         });
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
-        (finished.notes, finished.wrong)
+        Settled {
+            notes: finished.notes,
+            warnings: finished.wrong,
+            stored: finished.stored,
+        }
     }
 }
 
