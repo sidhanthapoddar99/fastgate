@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+Runs
+
+- The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
+
 ## 0.5.1
 
 Files compiled into a program
