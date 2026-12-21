@@ -60,8 +60,13 @@ impl Budget {
     }
 
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
+        self.fit_after(grant, 0)
+    }
+
+    pub(in crate::commands) fn fit_after(&self, grant: u64, minimum: u64) -> Result<u64> {
         if let Some((order, each)) = &self.order {
-            let available = (grant.saturating_sub(fastgate_queue::machine::runner_minimum_bytes())
+            // Keep at least the smallest cold runner accepted by the queue.
+            let available = (grant.saturating_sub(minimum.max(fastgate_queue::MIN_COLD_MEMORY))
                 / each) as usize;
             order.check(available).map_err(|why| fault(why).boxed())?;
             Ok(self.bytes.min((available as u64) * each))
@@ -72,7 +77,7 @@ impl Budget {
 
     pub(in crate::commands) fn runner(&self, grant: u64) -> Result<u64> {
         grant
-            .checked_sub(self.bytes)
+            .checked_sub(self.fit(grant)?)
             .filter(|n| *n > 0)
             .ok_or_else(|| fault("container resources leave no room for the runner").boxed())
     }
@@ -81,13 +86,14 @@ impl Budget {
         &self,
         request: &mut Request,
         queue: &Queue,
+        minimum: u64,
     ) -> std::result::Result<(), Failure> {
         if self.bytes == 0 {
             return Ok(());
         }
         let (_, ceiling) = queue.stable_capacity(request)?;
         if self.order.is_some() {
-            self.fit(ceiling)?;
+            self.fit_after(ceiling, minimum)?;
         } else {
             self.runner(ceiling)?;
         }

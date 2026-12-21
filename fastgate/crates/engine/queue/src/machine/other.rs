@@ -8,7 +8,7 @@ use std::time::Duration;
 use sysinfo::System;
 
 /// The queue uses bytes where there is no Linux memory controller.
-pub fn runner_minimum_bytes() -> u64 {
+pub(crate) fn runner_minimum_bytes() -> u64 {
     1
 }
 

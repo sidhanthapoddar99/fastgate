@@ -82,9 +82,16 @@ fn one_service_per_run_and_reuse_only_after_the_last_stop() {
 
 #[test]
 fn a_failed_shared_stop_withholds_every_dependent_pass() {
+    failed_stop(BOTH);
+}
+#[test]
+fn serial_stop_failure_keeps_both_passes_private() {
+    failed_stop(&["run", "a", "b", "--json", "--write-cap", "1073741824"]);
+}
+fn failed_stop(first: &[&str]) {
     service(|p, root, env| {
         fs::write(root.join("blocked"), "").unwrap();
-        let (doc, out) = p.json(BOTH, env);
+        let (doc, out) = p.json(first, env);
         assert_eq!(out.status.code(), Some(3), "{doc}");
         assert_eq!(doc["targets"].as_array().map(Vec::len), Some(2), "{doc}");
         assert_eq!(
@@ -110,6 +117,13 @@ fn a_failed_shared_stop_withholds_every_dependent_pass() {
 
 #[test]
 fn startup_cannot_hand_out_a_generation_after_an_input_edit() {
+    changed(BOTH);
+}
+#[test]
+fn single_client_cannot_use_changed_inputs() {
+    changed(&["run", "a", "--json"]);
+}
+fn changed(args: &[&str]) {
     let recipe = r#"inputs: [catalog]
 share: run
 start:
@@ -119,7 +133,7 @@ stop: []
     with_fixture(recipe, |p, log, env| {
         fs::write(p.dir.path().join("catalog"), "original").unwrap();
         common::commit(p.dir.path(), "catalog");
-        let (doc, out) = p.json(BOTH, env);
+        let (doc, out) = p.json(args, env);
         assert!(!out.status.success() && !log.exists(), "{doc}");
         assert!(doc.to_string().contains("generation changed"), "{doc}");
     });
@@ -220,3 +234,7 @@ fn a_short_waiter_expires_without_stopping_a_long_waiter() {
         assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), starts);
     });
 }
+
+mod admission;
+
+mod retirement;

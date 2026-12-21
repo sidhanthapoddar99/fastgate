@@ -6,6 +6,9 @@ use crate::store::Store;
 use fastgate_schedule::model::Growth;
 use fastgate_schedule::request::Request;
 
+/// Minimum useful cold allocation for a runner.
+pub const MIN_COLD_MEMORY: u64 = 256 << 20;
+
 /// What a run asks for before anything has measured it.
 const FIRST_MEMORY: u64 = 4 << 30;
 /// What each thread it is granted adds, once that is more than the first ask.
@@ -31,7 +34,7 @@ impl crate::Queue {
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .and_then(|mib| mib.checked_mul(1 << 20))
-            .filter(|bytes| *bytes >= 256 << 20)
+            .filter(|bytes| *bytes >= MIN_COLD_MEMORY)
     }
 
     /// Sizes a run nothing has measured: the least it starts with, at most `ceiling`, and the

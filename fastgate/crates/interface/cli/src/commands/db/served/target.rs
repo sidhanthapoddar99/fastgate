@@ -247,8 +247,9 @@ fn verified(
         .filter(|_| found && width > 0)
         .ok_or_else(|| refused("could not verify the worker database selection"))?;
     let containers = crate::commands::resources::funding::Budget::selected(loaded, selection)?;
-    let (max, bytes) = pool.split(containers.runner(lease.memory())?, lease.threads())?;
-    if lease.external_memory() != bytes + containers.bytes {
+    let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
+    let (max, bytes) = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
+    if work.resources != resources || lease.external_memory() != bytes + resources {
         return Err(refused(
             "the database servers are outside this run's reserved memory",
         ));

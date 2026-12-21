@@ -437,6 +437,10 @@ fn command_resource_schema_and_loader_agree() {
         ),
         (
             json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"share":"run"}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"share":"global"}),
             false,
         ),
         (

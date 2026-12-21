@@ -30,11 +30,43 @@ fn clients(jobs: &Requests) -> BTreeMap<String, usize> {
 
 impl Order {
     pub fn plan(mut pending: Requests, fixed: bool) -> Result<Self, String> {
-        let mut left = clients(&pending);
+        let left = clients(&pending);
         let parallel = pending
             .iter()
             .try_fold(left.len(), |sum, (_, claim)| sum.checked_add(claim.private))
             .ok_or("resource count overflow")?;
+        if fixed {
+            return Ok(Self::witness(pending, left, parallel, true));
+        }
+        let lower = pending
+            .iter()
+            .map(|(_, c)| c.shared.len() + c.private)
+            .max()
+            .unwrap_or_default();
+        let direct = Self::witness(pending.clone(), left.clone(), parallel, false);
+        if direct.slots == lower {
+            return Ok(direct);
+        }
+        // A client joining two services can pin both before a client
+        // needing private space runs. Try an end of the group first.
+        pending.sort_by_cached_key(|(_, claim)| {
+            let pinned = claim.shared.iter().filter(|name| left[*name] > 1).count();
+            (pinned, std::cmp::Reverse(claim.private))
+        });
+        let edge = Self::witness(pending, left, parallel, false);
+        Ok(if edge.slots < direct.slots {
+            edge
+        } else {
+            direct
+        })
+    }
+
+    fn witness(
+        mut pending: Requests,
+        mut left: BTreeMap<String, usize>,
+        parallel: usize,
+        fixed: bool,
+    ) -> Self {
         let mut live = BTreeMap::<String, String>::new();
         let mut result = Self {
             jobs: Vec::new(),
@@ -66,7 +98,7 @@ impl Order {
             }
             result.jobs.push(id);
         }
-        Ok(result)
+        result
     }
 
     pub fn check(&self, limit: usize) -> Result<(), String> {

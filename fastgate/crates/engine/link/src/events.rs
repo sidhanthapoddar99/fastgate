@@ -6,6 +6,7 @@
 //! arguments. The worker opens an [`EventSink`] on it. An empty line ends the stream, so a reader
 //! can tell a worker that finished from one that has not written yet on every link.
 
+pub mod request;
 #[cfg(target_os = "linux")]
 mod socket;
 mod tail_file;

@@ -589,7 +589,7 @@ fn targets(
         .job
         .and_then(|job| job.funding(&work.loaded.config, run.machine.gate_memory()));
     let running = crate::languages::Running {
-        shared: run.job.map(|j| &j.shared),
+        shared: run.job.and_then(|j| j.shared.as_ref()),
         fresh: run.fresh,
         only_go_source: work.picked.only_go_source,
         funding,

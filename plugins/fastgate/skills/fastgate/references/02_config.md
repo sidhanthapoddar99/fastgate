@@ -169,7 +169,7 @@ ready:
 stop: []
 ```
 
-Have the wait command verify the instance and write `CATALOG_URL=http://127.0.0.1:8050` with its actual port. Only targets that need to run borrow the service. Fastgate reserves its memory once and may group its consumers to fit the grant. A timed-out waiter leaves the service available to other clients when fail-fast is off. Cancelling the run stops all borrowers. The last release stops the service. A failed stop withholds every dependent pass. Each new run that needs the service starts a fresh instance, even with `cache: never`. Keep writable databases, shared login sessions and other mutable state private unless the service enforces isolation.
+Have the wait command verify the instance and write `CATALOG_URL=http://127.0.0.1:8050` with its actual port. Only targets that need to run borrow the service. Fastgate reserves its memory once and may group its consumers to fit the grant. A timed-out waiter leaves the service available to other clients when fail-fast is off. On hosts where the worker link cannot verify its peer, shared clients use a single serial owner. Cancelling the run stops all borrowers. The last release stops the service. A failed stop withholds every dependent pass. Each new run that needs the service starts a fresh instance, even with `cache: never`. Keep writable databases, shared login sessions and other mutable state private unless the service enforces isolation.
 
 Use `prepare` for expensive seed files that many workers need. This example builds a SQLite database from a checked-in SQL file. Give each worker its own writable database.
 

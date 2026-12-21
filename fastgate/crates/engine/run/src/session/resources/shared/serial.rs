@@ -19,13 +19,12 @@ impl Serial {
             return Ok(Default::default());
         };
         if req.part.is_some()
-            || loaded.project.resource.is_empty()
-            || req.targets.len() == 1
-                && loaded
-                    .config
-                    .graph
-                    .leaves(&req.targets[0])
-                    .is_none_or(|leaves| leaves.len() <= 1)
+            || grant.remote()
+            || !loaded
+                .project
+                .resource
+                .values()
+                .any(|s| s.value.share == fastgate_workspace::config::keys::resource::Share::Run)
         {
             return Ok(Default::default());
         }
@@ -53,7 +52,10 @@ impl Serial {
             return Err("cannot borrow a failed shared service".into());
         }
         let (loaded, grant) = req.languages.resources.ok_or("missing resource grant")?;
-        self.services.acquire(loaded, t.slice, grant, &id(t))
+        match self.services.claim(loaded, &id(t))? {
+            Some(request) => request.acquire(loaded, t.slice, grant),
+            None => Ok(Default::default()),
+        }
     }
 
     pub(in crate::session) fn finished(&mut self, req: &Request<'_>, t: &In<'_>, gone: bool) {

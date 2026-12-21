@@ -156,6 +156,21 @@ pub fn wait(
     wait_with(child, limits, started, out, err, kill, &mut spawn)
 }
 
+/// Drain lines while a sibling can ask for the workload to stop.
+pub fn wait_observed(
+    child: Producer,
+    limits: &Limits,
+    started: Instant,
+    out: &mut dyn FnMut(&str),
+    err: &mut dyn FnMut(&str),
+    kill: &mut dyn FnMut() -> bool,
+    observe: Option<&mut dyn FnMut() -> Observation>,
+) -> Result<Drained, MonitorFailed> {
+    monitor(
+        child, limits, started, out, err, kill, None, &mut spawn, None, observe,
+    )
+}
+
 /// Sees each piece of a bounded stream the moment it is read, so a caller can time what a tool
 /// printed, or act on its records, while it still runs.
 pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;

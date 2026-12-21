@@ -91,6 +91,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     // Private to the borrower. Hooks and recovery see only the base launch environment.
     exports: BTreeMap<String, String>,
+    loss: Vec<Arc<AtomicBool>>,
     pub(crate) resource_deadline: Option<Instant>,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
     work: Arc<work::Work>,
@@ -217,6 +218,7 @@ impl Launcher {
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
             exports: BTreeMap::new(),
+            loss: Vec::new(),
             resource_deadline: None,
             work: Arc::default(),
         }
@@ -224,7 +226,13 @@ impl Launcher {
 
     /// A supervised sibling stays up through the test. The caller proves
     /// the whole tree empty once every sibling has joined.
-    pub(crate) fn borrowing(mut self, exports: BTreeMap<String, String>, until: Instant) -> Self {
+    pub(crate) fn borrowing(
+        mut self,
+        exports: BTreeMap<String, String>,
+        until: Instant,
+        loss: Vec<Arc<AtomicBool>>,
+    ) -> Self {
+        self.loss = loss;
         self.hide(&exports);
         self.exports = exports;
         self.resource_deadline = Some(until);
@@ -513,8 +521,15 @@ impl Launcher {
             workload_exec
         };
         let bounded = matches!(&output, RunOutput::Bounded(..));
+        let mut loss = || {
+            if self.loss.iter().any(|flag| flag.load(Ordering::Acquire)) {
+                drain::Observation::Stop
+            } else {
+                drain::Observation::Waiting
+            }
+        };
         let drained = match output {
-            RunOutput::Lines { stdout, stderr } => drain::wait(
+            RunOutput::Lines { stdout, stderr } => drain::wait_observed(
                 producer,
                 &limits,
                 started,
@@ -528,6 +543,8 @@ impl Launcher {
                     stderr(line);
                 },
                 &mut kill,
+                (!self.loss.is_empty())
+                    .then_some(&mut loss as &mut dyn FnMut() -> drain::Observation),
             ),
             RunOutput::Bounded(output, beside) => {
                 let mut observe = beside.map(|beside| {
@@ -816,7 +833,7 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
         TextLog::new(file),
         None,
     )
-    .borrowing(env, Instant::now());
+    .borrowing(env, Instant::now(), Vec::new());
     assert!(
         launcher
             .bound_env(&[], None)

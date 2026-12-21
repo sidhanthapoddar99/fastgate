@@ -6,7 +6,7 @@ mod proof;
 mod shared;
 pub use cleanup::recover_resource;
 pub(super) use shared::Serial;
-pub use shared::{RunServices, SharedTicket, order as resource_order};
+pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
 mod worker;
 use super::{
     Request, StopReason, faulted,
@@ -24,6 +24,12 @@ use fastgate_workspace::config::RunKind;
 use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
+    fn request(&self, _: std::time::Duration) -> Result<(), String> {
+        Ok(())
+    }
+    fn remote(&self) -> bool {
+        false
+    }
     fn slots(&self) -> usize {
         0
     }
@@ -62,6 +68,7 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 }
 
 pub(super) struct Workers {
+    pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
     servers: Vec<Server>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
@@ -178,6 +185,7 @@ pub(super) fn prepare(
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers {
+        loss: Vec::new(),
         exports: Default::default(),
         held: Vec::new(),
         until,
@@ -185,6 +193,7 @@ pub(super) fn prepare(
         capture: Arc::new(capture),
         servers: Vec::new(),
     };
+    grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
     let batch = Batch {
         tickets: &tickets,
@@ -198,6 +207,9 @@ pub(super) fn prepare(
         faults.extend(workers.retire(Some(grant), true));
         return Err(faults.join(". "));
     }
+    workers
+        .loss
+        .extend(workers.servers.iter().map(|s| s.ended.clone()));
     Ok(Some(workers))
 }
 
@@ -225,6 +237,9 @@ impl Batch<'_> {
             if let Some(ticket) = self.grant.borrowed(name).or_else(|| self.tickets.get(name)) {
                 self.receive(ticket, name, verified, workers)?;
                 continue;
+            }
+            if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
+                return Err("missing shared resource ticket".into());
             }
             let intent = (!spec.supervised())
                 .then(|| {
@@ -255,6 +270,7 @@ impl Batch<'_> {
                 capture: &workers.capture,
                 until: self.until,
                 server_until: self.until,
+                cancelled: None,
                 dir: &dir,
             };
             worker.start(

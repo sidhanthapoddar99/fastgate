@@ -6,13 +6,15 @@ mod serial;
 use super::{Batch, Claimed, ResourceGrant, Session, Worker, Workers, cleanup};
 use crate::verdict_cache::SealedFile;
 use fastgate_workspace::config::Loaded;
-pub use pool::RunServices;
+pub use pool::{RunServices, SharedRequest};
 use serde::{Deserialize, Serialize};
 pub(in crate::session) use serial::Serial;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharedTicket {
+    #[serde(skip)]
+    loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
     folder: PathBuf,
     id: (u64, u64),
     seal: SealedFile,
@@ -38,8 +40,12 @@ impl Worker<'_> {
         };
         let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
         let env = crate::resource_command::environment();
-        let tools = self.tools(spec.commands(), &env, &vars)?;
-        names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
+        // A missing optional probe or a dynamic command may still run
+        // with the available inputs. The pass key keeps its stricter rule.
+        let tools = self.tools(spec.commands(), &env, &vars).ok();
+        if let Some(tools) = &tools {
+            names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
+        }
         names.push(
             self.file
                 .strip_prefix(self.root)
@@ -74,17 +80,20 @@ impl Batch<'_> {
             capture: &workers.capture,
             held: &mut workers.held,
             servers: &mut workers.servers,
+            cancelled: None,
             until: self.until,
             server_until: self.until,
         };
         let env = crate::resource_command::environment();
-        let identity = worker.answer(spec, verified, &env, &self.grant.probe_check()?)?;
-        if exports.name != name
+        let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
+        if verified.is_some_and(|v| Some(v) != identity.as_deref())
+            || exports.name != name
             || spec.share != fastgate_workspace::config::keys::resource::Share::Run
             || worker.generation(spec, identity.as_deref())? != exports.generation
         {
             return Err("shared resource generation changed before launch".into());
         }
+        workers.loss.extend(ticket.loss.iter().cloned());
         let bound = &mut workers.exports;
         for (key, value) in exports.values {
             if bound.keys().any(|k| k.eq_ignore_ascii_case(&key)) {
@@ -110,6 +119,7 @@ impl SharedService {
         parent: Option<&fastgate_exec::isolation::Unit>,
         (until, readiness): (Instant, std::time::Duration),
         order: usize,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Self, String> {
         let capture = Session::under(parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise a shared service")?;
@@ -121,6 +131,7 @@ impl SharedService {
             .map_err(|_| "cannot allocate private service scratch")?;
         let handoff = Claimed::claim(&folder.join("handoff"))?;
         let mut workers = Workers {
+            loss: Vec::new(),
             servers: Vec::new(),
             held: Vec::new(),
             folders: Vec::new(),
@@ -131,7 +142,7 @@ impl SharedService {
         let ready = Instant::now()
             .checked_add(readiness)
             .ok_or("readiness deadline overflow")?;
-        match workers.start_service(loaded, name, grant, &handoff, order, ready) {
+        match workers.start_service(loaded, name, grant, &handoff, order, (ready, cancel)) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
                 let mut faults = vec![why];
@@ -167,7 +178,7 @@ impl Workers {
         grant: &dyn ResourceGrant,
         handoff: &Claimed,
         order: usize,
-        ready: Instant,
+        (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, String> {
         let spec = &loaded.project.resource[name].value;
         let intent = (!spec.supervised())
@@ -185,6 +196,7 @@ impl Workers {
             capture: &self.capture,
             held: &mut self.held,
             servers: &mut self.servers,
+            cancelled: Some(cancel),
             until: ready,
             server_until: self.until,
         };
@@ -199,6 +211,7 @@ impl Workers {
         let bytes = serde_json::to_vec(&output).map_err(|_| "invalid shared service exports")?;
         let seal = SealedFile::write(handoff, "exports.json", &bytes)?;
         Ok(SharedTicket {
+            loss: self.servers.iter().map(|s| s.ended.clone()).collect(),
             folder: handoff.path().to_owned(),
             id: handoff.identity(),
             seal,

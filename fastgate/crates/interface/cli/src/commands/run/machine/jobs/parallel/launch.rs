@@ -22,9 +22,15 @@ pub(super) struct Launched {
     pub(super) verified_exec: bool,
 }
 
+pub(super) type Serve<'a> =
+    dyn Fn(fastgate_run::session::SharedRequest, fastgate_link::events::request::Reply) + Sync + 'a;
+
 /// What a worker run reports to: the run's events, and whether the run stopped it.
 pub(super) struct Watch<'a> {
-    pub(super) waiting: Option<std::time::Duration>,
+    pub(super) demand: Option<(
+        std::sync::Mutex<Option<super::services::Demand>>,
+        &'a Serve<'a>,
+    )>,
     pub(super) send: &'a mpsc::Sender<WorkerEvent>,
     pub(super) abort: &'a AtomicBool,
     pub(super) unretired: &'a std::cell::Cell<Option<String>>,
@@ -117,6 +123,15 @@ impl Driver<'_, '_> {
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);
+                    if let Some((demand, serve)) = &watch.demand {
+                        let mut pending = fastgate_base::sync::lock(demand);
+                        if let Some(reply) =
+                            pending.as_ref().and_then(|d| d.listener.accept(pid, tick))
+                            && let Some(d) = pending.take()
+                        {
+                            serve(d.request, reply);
+                        }
+                    }
                 }
             }
             // An interrupt stops the running workers too, so the run settles them as stopped.
@@ -132,7 +147,6 @@ impl Driver<'_, '_> {
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let limit = limit.saturating_sub(watch.waiting.unwrap_or_default());
         let run =
             self.capture
                 .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);

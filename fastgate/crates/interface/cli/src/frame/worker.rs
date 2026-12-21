@@ -24,6 +24,7 @@ pub(super) struct Handed<P> {
 /// selection, while the shared service budget covers only targets that still need to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
+    pub resources: u64,
     pub targets: Vec<String>,
     pub checkers: bool,
 }
@@ -62,9 +63,9 @@ pub(crate) enum WorkerPlan {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetJob {
-    /// Verified references only. The endpoint values stay in the owner's scratch.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub shared: std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>,
+    /// Only this worker can ask its owner to start the bound services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<fastgate_link::events::Endpoint>,
     /// The coordinator's result for the common recipe, carried inside the sealed job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared: Option<fastgate_run::session::Prepared>,

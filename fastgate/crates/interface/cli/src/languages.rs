@@ -51,8 +51,7 @@ static LINT: Rust = Rust::new();
 
 /// Only a worker starts targets. These settings control how they run, and no pass key reads them.
 pub(crate) struct Running<'a> {
-    pub(crate) shared:
-        Option<&'a std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>>,
+    pub(crate) shared: Option<&'a fastgate_link::events::Endpoint>,
     pub(crate) fresh: bool,
     pub(crate) only_go_source: bool,
     pub(crate) funding: Option<Funding>,

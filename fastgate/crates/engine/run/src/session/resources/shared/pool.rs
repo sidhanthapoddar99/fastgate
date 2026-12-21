@@ -4,16 +4,77 @@ use super::{
     order::{self, Claims},
 };
 use crate::session::ResourceGrant;
+use fastgate_base::sync::lock;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
 use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
+struct Slot {
+    name: String,
+    order: usize,
+    readiness: Duration,
+    cancel: AtomicBool,
+    service: Mutex<Option<Result<SharedService, String>>>,
+}
+
+pub struct SharedRequest {
+    slots: Vec<Arc<Slot>>,
+    lifetime: Duration,
+}
+
+impl SharedRequest {
+    /// Workers request services only after their own prerequisites and
+    /// cache decision. Hold just one startup lock at a time.
+    pub fn acquire(
+        self,
+        loaded: &Loaded,
+        parent: Option<&fastgate_exec::isolation::Unit>,
+        grant: &dyn ResourceGrant,
+    ) -> Result<BTreeMap<String, SharedTicket>, String> {
+        let mut tickets = BTreeMap::new();
+        for slot in self.slots {
+            let mut service = lock(&slot.service);
+            if slot.cancel.load(Ordering::Acquire) {
+                return Err("shared service was cancelled".into());
+            }
+            let result = service.get_or_insert_with(|| {
+                let until = Instant::now()
+                    .checked_add(self.lifetime)
+                    .ok_or("resource deadline overflow")?;
+                SharedService::start(
+                    loaded,
+                    &slot.name,
+                    grant,
+                    parent,
+                    (until, slot.readiness),
+                    slot.order,
+                    &slot.cancel,
+                )
+            });
+            let live = result.as_ref().map_err(Clone::clone)?;
+            if live.lost() {
+                return Err(format!(
+                    "shared resource {} exited before launch",
+                    slot.name
+                ));
+            }
+            tickets.insert(slot.name.clone(), live.ticket());
+        }
+        Ok(tickets)
+    }
+}
+
 #[derive(Default)]
 pub struct RunServices {
     claims: Option<Claims>,
-    live: Vec<(String, SharedService)>,
+    live: Vec<Arc<Slot>>,
     order: usize,
     lifetime: Duration,
     readiness: BTreeMap<String, Duration>,
@@ -79,55 +140,51 @@ impl RunServices {
             .is_none_or(|c| !c.includes(id) || allowed.contains(id))
     }
 
-    pub fn acquire(
-        &mut self,
-        loaded: &Loaded,
-        parent: Option<&fastgate_exec::isolation::Unit>,
-        grant: &dyn ResourceGrant,
-        id: &JobId,
-    ) -> Result<BTreeMap<String, SharedTicket>, String> {
-        let mut tickets = BTreeMap::new();
+    pub fn claim(&mut self, loaded: &Loaded, id: &JobId) -> Result<Option<SharedRequest>, String> {
         let Some(claims) = &mut self.claims else {
-            return Ok(tickets);
+            return Ok(None);
         };
         if !claims.includes(id) {
-            return Ok(tickets);
+            return Ok(None);
         }
         claims.begin(id)?;
-        let run = &loaded.config.runs[id.run_name()];
-        for name in &run.resources {
+        let mut slots = Vec::new();
+        for name in &loaded.config.runs[id.run_name()].resources {
             if loaded.project.resource[name].value.share != Share::Run {
                 continue;
             }
-            let service = match self.live.iter().position(|(key, _)| key == name) {
-                Some(i) => &self.live[i].1,
-                None => {
-                    let until = Instant::now()
-                        .checked_add(self.lifetime)
-                        .ok_or("resource deadline overflow")?;
-                    let service = SharedService::start(
-                        loaded,
-                        name,
-                        grant,
-                        parent,
-                        (until, self.readiness[name]),
-                        self.order,
-                    )?;
-                    self.order += 1;
-                    self.live.push((name.clone(), service));
-                    &self.live.last().expect("just acquired").1
-                }
-            };
-            if service.lost() {
-                return Err(format!("shared resource {name} exited before launch"));
+            if let Some(slot) = self.live.iter().find(|s| &s.name == name) {
+                slots.push(slot.clone());
+                continue;
             }
-            tickets.insert(name.clone(), service.ticket());
+            let slot = Arc::new(Slot {
+                name: name.clone(),
+                order: self.order,
+                readiness: self.readiness[name],
+                cancel: AtomicBool::new(false),
+                service: Mutex::default(),
+            });
+            self.order += 1;
+            self.live.push(slot.clone());
+            slots.push(slot);
         }
-        Ok(tickets)
+        Ok((!slots.is_empty()).then_some(SharedRequest {
+            slots,
+            lifetime: self.lifetime,
+        }))
     }
 
     pub fn lost(&self) -> bool {
-        self.live.iter().any(|(_, s)| s.lost())
+        self.live.iter().any(|slot| {
+            slot.service
+                .try_lock()
+                .is_ok_and(|state| matches!(&*state, Some(Ok(s)) if s.lost()))
+        })
+    }
+    pub fn cancel(&self) {
+        for slot in &self.live {
+            slot.cancel.store(true, Ordering::Release);
+        }
     }
 
     pub fn release(
@@ -156,12 +213,15 @@ impl RunServices {
     ) -> Result<(), String> {
         let mut failures = Vec::new();
         for index in (0..self.live.len()).rev() {
-            if !ready(&self.live[index].0) {
+            if !ready(&self.live[index].name) {
                 continue;
             }
-            let (name, service) = self.live.remove(index);
-            if let Err(why) = service.retire(grant, !self.uncertain) {
-                failures.push(format!("shared resource {name}: {why}"));
+            let slot = self.live.remove(index);
+            slot.cancel.store(true, Ordering::Release);
+            if let Some(Ok(service)) = lock(&slot.service).take()
+                && let Err(why) = service.retire(grant, !self.uncertain)
+            {
+                failures.push(format!("shared resource {}: {why}", slot.name));
             }
         }
         if failures.is_empty() {

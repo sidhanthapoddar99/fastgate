@@ -15,7 +15,9 @@ mod parts;
 mod per_file;
 mod resources;
 mod reuse;
-pub use resources::{ResourceGrant, RunServices, SharedTicket, recover_resource, resource_order};
+pub use resources::{
+    ResourceGrant, RunServices, SharedRequest, SharedTicket, recover_resource, resource_order,
+};
 pub(crate) mod search_path;
 mod steps;
 mod target;

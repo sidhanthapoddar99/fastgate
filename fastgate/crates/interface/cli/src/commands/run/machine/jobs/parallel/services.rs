@@ -1,8 +1,11 @@
 //! Register remaining jobs under the coordinator's lease before starting any service.
 use super::{Driver, Failure, Graph, JobId, RunId, fault};
 use crate::commands::resources::Grant;
-use fastgate_run::session::{RunServices, SharedTicket, graph::State};
-use std::collections::BTreeMap;
+use fastgate_link::events::{
+    Endpoint,
+    request::{Listener, Reply},
+};
+use fastgate_run::session::{ResourceGrant, RunServices, SharedRequest, graph::State};
 
 impl Driver<'_, '_> {
     pub(super) fn service_grant(&self) -> Grant<'_> {
@@ -23,17 +26,32 @@ impl Driver<'_, '_> {
         RunServices::new(self.work.loaded, jobs, self.service_grant().slots(), false).map_err(fault)
     }
 
-    pub(super) fn acquire(
+    pub(super) fn demand(
         &self,
         services: &mut RunServices,
         id: &JobId,
-    ) -> Result<BTreeMap<String, SharedTicket>, Failure> {
-        if !services.includes(id) {
-            return Ok(Default::default());
-        }
-        let parent = super::super::super::worker_unit(self.lease)?;
-        services
-            .acquire(self.work.loaded, parent.as_ref(), &self.service_grant(), id)
-            .map_err(fault)
+    ) -> Result<(Option<Endpoint>, Option<Demand>), Failure> {
+        let Some(request) = services.claim(self.work.loaded, id).map_err(fault)? else {
+            return Ok((None, None));
+        };
+        let (listener, endpoint) = Listener::new().map_err(super::output_fault)?;
+        Ok((Some(endpoint), Some(Demand { listener, request })))
     }
+
+    pub(super) fn serve(&self, request: SharedRequest, reply: Reply) {
+        let tickets = super::super::super::worker_unit(self.lease)
+            .map_err(|_| "cannot supervise shared service".to_owned())
+            .and_then(|parent| {
+                request.acquire(self.work.loaded, parent.as_ref(), &self.service_grant())
+            });
+        if let Ok(bytes) = serde_json::to_vec(&tickets) {
+            // The requester can have timed out or been cancelled while waiting.
+            let _ = reply.send(&bytes);
+        }
+    }
+}
+
+pub(super) struct Demand {
+    pub(super) listener: Listener,
+    pub(super) request: SharedRequest,
 }

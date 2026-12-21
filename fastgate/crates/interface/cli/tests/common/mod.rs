@@ -22,6 +22,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+/// The files of the passes stored in the fastgate home `home`.
+pub(crate) fn passes(home: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![home.join("cache")];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else if entry.file_name().to_string_lossy().starts_with("pass-") {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
 pub(crate) fn product_version() -> String {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"))
         .expect("the checkout product version")

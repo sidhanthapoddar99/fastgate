@@ -84,7 +84,7 @@ impl Pools {
             .saturating_add(if self.mixed { 2 * PROCESS } else { 0 })
     }
 
-    fn minimum(&self) -> fastgate_diag::Result<u64> {
+    pub(super) fn minimum(&self) -> fastgate_diag::Result<u64> {
         self.shard
             .checked_add(PROCESS)
             .and_then(|bytes| bytes.checked_mul(2))
@@ -120,8 +120,10 @@ pub(in crate::commands) fn require_room(
     request: &mut Request,
     queue: &fastgate_queue::Queue,
 ) -> Result<(), Failure> {
+    let mut reserve = 0;
     if let Some(pool) = pools(loaded, selection, checkers)? {
         let minimum = pool.minimum()?;
+        reserve = minimum;
         let (_, ceiling) = queue.stable_capacity(request)?;
         if minimum > ceiling {
             return Err(refused(format!(
@@ -140,7 +142,7 @@ pub(in crate::commands) fn require_room(
             growth.per_thread = growth.per_thread.saturating_add(pool.shard).min(ceiling);
         }
     }
-    Budget::selected(loaded, selection)?.require(request, queue)
+    Budget::selected(loaded, selection)?.require(request, queue, reserve)
 }
 
 pub(in crate::commands) fn reserve(
@@ -154,9 +156,11 @@ pub(in crate::commands) fn reserve(
         lease.reserve_external_memory(containers.fit(lease.memory())?)?;
         return Ok(None);
     };
-    let (_, bytes) = pool.split(containers.runner(lease.memory())?, lease.threads())?;
-    lease.reserve_external_memory(bytes + containers.bytes)?;
+    let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
+    let (_, bytes) = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
+    lease.reserve_external_memory(bytes + resources)?;
     Ok(Some(DatabaseWork {
+        resources,
         targets: selection.to_vec(),
         checkers,
     }))

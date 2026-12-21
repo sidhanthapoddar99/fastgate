@@ -25,6 +25,7 @@ mod records;
 pub mod scope;
 pub mod signals;
 mod sizing;
+pub use sizing::MIN_COLD_MEMORY;
 #[cfg(test)]
 mod stalls;
 pub mod steer;

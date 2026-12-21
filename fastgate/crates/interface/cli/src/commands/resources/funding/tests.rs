@@ -69,7 +69,7 @@ fn cancellation_while_starting_keeps_the_pending_peer() {
 }
 
 #[test]
-fn a_short_grant_always_leaves_a_page_for_the_runner() {
+fn a_short_grant_always_leaves_memory_for_the_runner() {
     let each = 1 << 30;
     let budget = Budget {
         bytes: 2 * each,
@@ -77,8 +77,45 @@ fn a_short_grant_always_leaves_a_page_for_the_runner() {
     };
     assert_eq!(
         budget
-            .fit(2 * each + fastgate_queue::machine::runner_minimum_bytes() - 1)
+            .fit(2 * each + fastgate_queue::MIN_COLD_MEMORY - 1)
             .unwrap(),
         each
     );
+}
+
+#[test]
+fn start_on_one_side_of_a_bridge_to_fit_two_slots() {
+    let jobs = vec![
+        (job("a"), claim(&["x", "y"], 0)),
+        (job("b"), claim(&["x"], 1)),
+        (job("c"), claim(&["y"], 1)),
+    ];
+    assert_eq!(Order::plan(jobs.clone(), true).unwrap().slots, 3);
+    assert_eq!(Order::plan(jobs, false).unwrap().slots, 2);
+}
+
+#[test]
+fn fund_a_useful_runner_before_another_service() {
+    let each = 1 << 30;
+    let budget = Budget {
+        bytes: 2 * each,
+        order: Some((Order::plan(fixture(), false).unwrap(), each)),
+    };
+    for grant in [2 * each + 4096, 2 * each + 4097] {
+        assert_eq!(budget.fit(grant).unwrap(), each);
+    }
+    assert_eq!(budget.runner(2 * each).unwrap(), each);
+    assert_eq!(budget.fit_after(6 * each, 5 * each).unwrap(), each);
+    assert!(budget.fit_after(6 * each - 1, 5 * each).is_err());
+    assert_eq!(budget.fit_after(7 * each, 5 * each).unwrap(), 2 * each);
+}
+
+#[test]
+fn a_chain_with_equal_width_consumers_can_begin_at_an_end() {
+    let jobs = vec![
+        (job("a"), claim(&["x", "y"], 0)),
+        (job("b"), claim(&["x", "w"], 0)),
+        (job("c"), claim(&["y", "z"], 0)),
+    ];
+    assert_eq!(Order::plan(jobs, false).unwrap().slots, 2);
 }

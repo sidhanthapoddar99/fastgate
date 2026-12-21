@@ -17,6 +17,7 @@ pub(super) struct Worker<'a> {
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
     pub(super) server_until: Instant,
+    pub(super) cancelled: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl Worker<'_> {
@@ -135,8 +136,14 @@ impl Worker<'_> {
         Ok(())
     }
 
+    fn interrupted(&self) -> bool {
+        self.cancelled
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+            || self.grant.cancelled()
+    }
+
     pub(super) fn remaining(&self) -> Result<std::time::Duration, String> {
-        if self.grant.cancelled() || self.servers.iter().any(Server::ended) {
+        if self.interrupted() || self.servers.iter().any(Server::ended) {
             return Err("resource startup interrupted".into());
         }
         self.until
@@ -156,7 +163,7 @@ impl Worker<'_> {
             None,
             check,
             &mut |_| {
-                self.grant.cancelled()
+                self.interrupted()
                     || Instant::now() >= self.until
                     || self.servers.iter().any(Server::ended)
             },

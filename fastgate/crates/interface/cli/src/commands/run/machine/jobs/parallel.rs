@@ -311,8 +311,8 @@ impl Driver<'_, '_> {
         let mut saved = None;
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
-        thread::scope(|scope| {
-            let (send, receive) = mpsc::channel();
+        let (send, receive) = mpsc::channel();
+        let result = thread::scope(|scope| {
             let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 if let Some(steps) = steps {
@@ -324,7 +324,7 @@ impl Driver<'_, '_> {
                         .spawn_scoped(scope, move || {
                             let unretired = std::cell::Cell::new(None);
                             let watch = launch::Watch {
-                                waiting: None,
+                                demand: None,
                                 send: &send,
                                 abort,
                                 unretired: &unretired,
@@ -368,25 +368,22 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
-                        let wave = Instant::now();
-                        self.start_ready(batch, logs, &mut evidence, |id, job| {
-                            let waiting = (!job.shared.is_empty()).then(|| wave.elapsed());
-                            if waiting.is_some_and(|d| {
-                                d >= self.work.loaded.config.runs[id.run_name()].timeout
-                            }) {
-                                let result = Settled::Unjudged(fault(
-                                    "shared resource readiness exceeded the target timeout",
-                                ));
-                                let _ = send.send(WorkerEvent::Finished(id, job.run, result, None));
-                                return Ok(());
-                            }
+                        self.start_ready(batch, logs, &mut evidence, |id, job, demand| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
+                                    let serve = |request, reply| {
+                                        scope.spawn(move || self.serve(request, reply));
+                                    };
                                     let watch = launch::Watch {
-                                        waiting,
+                                        demand: demand.map(|d| {
+                                            (
+                                                std::sync::Mutex::new(Some(d)),
+                                                &serve as &launch::Serve<'_>,
+                                            )
+                                        }),
                                         send: &send,
                                         abort,
                                         unretired: &unretired,
@@ -453,8 +450,23 @@ impl Driver<'_, '_> {
             if result.is_err() {
                 abort.store(true, Ordering::Release);
             }
+            // An error or a closed graph can leave an unstarted waiter.
+            // Wake any outstanding startup before joining its supervisor.
+            batch.services.cancel();
             result
-        })
+        });
+        if let Err(mut failure) = result {
+            // Threads sent proof of retirement while the scope joined them.
+            for event in receive.try_iter() {
+                if matches!(event, WorkerEvent::Finished(..))
+                    && let Err(why) = self.observe(batch, event)
+                {
+                    failure.0.extend(why.0);
+                }
+            }
+            return Err(failure);
+        }
+        Ok(())
     }
 
     fn start_ready(
@@ -462,7 +474,7 @@ impl Driver<'_, '_> {
         batch: &mut Batch,
         logs: LogDirectory,
         evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
-        mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
+        mut launch: impl FnMut(JobId, TargetJob, Option<services::Demand>) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let ready = self.widths(batch);
         let pools =
@@ -523,8 +535,9 @@ impl Driver<'_, '_> {
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let handoff = reused::accepts_handoff(config, id);
+                let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let job = TargetJob {
-                    shared: self.acquire(&mut batch.services, id)?,
+                    shared,
                     prepared: batch
                         .prepared
                         .as_ref()
@@ -571,7 +584,7 @@ impl Driver<'_, '_> {
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
                 batch.shares.insert(id.clone(), funded.clone());
-                let launched = launch(id.clone(), job);
+                let launched = launch(id.clone(), job, demand);
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
                     Err(_) => {
@@ -758,6 +771,9 @@ impl Driver<'_, '_> {
                 let gone = unretired.is_none();
                 batch.settle_share(&id, unretired)?;
                 let mut completion = result.completion();
+                if matches!(result, Settled::Expired(_)) && batch.services.includes(&id) {
+                    completion = Completion::Unjudged;
+                }
                 if batch.services.includes(&id)
                     && let Err(why) = batch.services.release(&self.service_grant(), &id, gone)
                 {
