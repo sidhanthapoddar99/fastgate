@@ -7,7 +7,9 @@ use super::{
 /// In particular, never replace the execution path, loader or test tool settings.
 pub fn worker_urls_name(name: &str) -> bool {
     let key = name.to_ascii_uppercase();
-    resource_output_name(name) && key != "DATABASE_URL" && !key.starts_with("PG")
+    resource_output_name(name)
+        && key != "DATABASE_URL"
+        && !["FG_", "PG"].iter().any(|prefix| key.starts_with(prefix))
 }
 
 /// Resource commands may provide a database connection of their own.
