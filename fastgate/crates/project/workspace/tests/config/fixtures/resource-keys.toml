@@ -12,6 +12,7 @@ resources = ["mail", "cache"]
 [resource.mail]
 inputs = ["fixtures/*.json"]
 share = "per-worker"
+copies = 1
 cache = "never"
 identity = { run = ["mail", "version"], env = { MODE = "test" } }
 start = [{ run = ["mail", "serve", "{port}"], env = { MODE = "test" }, background = true }]
