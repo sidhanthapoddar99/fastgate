@@ -34,13 +34,14 @@ impl Room {
     /// programs always hold some of the machine's memory, so the rest of it may never be free.
     pub(in crate::schedule) fn settled(&self, t: &Ticket) -> u64 {
         let asked = t.ask.memory;
-        let Some(growth) = t
-            .ask
-            .grow
-            .filter(|_| t.parent.is_none() && t.ask.shared_memory.is_empty())
-        else {
+        let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
         };
+        // A shared service must always fit in full beside its runner.
+        // Only a pool with an explicit process floor proves that at a lower grant.
+        if !t.ask.shared_memory.is_empty() && growth.min_memory <= t.ask.external_minimum() {
+            return asked;
+        }
         let free = u64::try_from(self.available_to(t));
         match free {
             Ok(free) if free >= asked - asked / 4 => asked.min(free).max(growth.min_memory),
