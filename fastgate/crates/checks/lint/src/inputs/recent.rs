@@ -47,11 +47,13 @@ pub(crate) struct Window {
     threads: usize,
     reader: Reader,
     left_out: LeftOut,
+    /// The physical path of the checkout, whose folders above were observed before any tool ran.
+    checkout: PathBuf,
 }
 
 #[cfg(target_os = "linux")]
 impl Window {
-    pub(crate) fn start(threads: usize, left_out: LeftOut) -> io::Result<Self> {
+    pub(crate) fn start(checkout: &Path, threads: usize, left_out: LeftOut) -> io::Result<Self> {
         let clock = ClockId::RealtimeCoarse;
         let now = clock_gettime(clock);
         let tick = clock_getres(clock);
@@ -64,10 +66,13 @@ impl Window {
             threads,
             reader: Reader::current()?,
             left_out,
+            checkout: fastgate_base::path::canonical(checkout)?,
         })
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+    /// Scans `roots`. `names` are the files outside the scan whose moved change time passed as a
+    /// link that another checkout made.
+    pub(crate) fn verify(&self, roots: &Roots, names: &[PathBuf]) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
@@ -90,7 +95,10 @@ impl Window {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
         }
-        let trees = tasks.clone();
+        for name in names {
+            scanner.resolve(name, 0)?;
+            scanner.excused.get_or_init(|| name.clone());
+        }
         // Open the first few levels once so a large project or package can occupy several lanes.
         for _ in 0..3 {
             let mut next = Vec::new();
@@ -105,7 +113,7 @@ impl Window {
         crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
-        scanner.settle(&trees)?;
+        scanner.settle()?;
         Ok(scanner.fifo.into_inner())
     }
 }
@@ -139,11 +147,11 @@ impl Scanner<'_> {
     }
 
     /// Refuses an excused file when a folder on the way to any input changed too, because one
-    /// install can link a file and swap the folder a link goes through. A folder above a scanned
-    /// tree does not count: other work changes it, and its identity is bound.
-    fn settle(&self, trees: &[PathBuf]) -> io::Result<()> {
+    /// install can link a file and swap a folder above it. A folder above the checkout does not
+    /// count: other work changes it, and its identity was bound before any tool ran.
+    fn settle(&self) -> io::Result<()> {
         let moved = self.moved.lock().map_err(|_| invalid())?;
-        let above = |folder: &PathBuf| trees.iter().any(|tree| tree.starts_with(folder));
+        let above = |folder: &PathBuf| self.window.checkout.starts_with(folder);
         match self.excused.get() {
             Some(file) if !moved.iter().all(above) => at(
                 file,

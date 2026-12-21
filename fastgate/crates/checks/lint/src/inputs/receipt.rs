@@ -129,8 +129,8 @@ impl FileReceipt {
     /// from sharing its invocation with another rung.
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
-            self.ancestors.verify(window)?;
-            return window.verify(&self.roots);
+            let names = self.ancestors.verify(window)?;
+            return window.verify(&self.roots, &names);
         }
         Ok(false)
     }
@@ -186,7 +186,7 @@ impl FileReceipts {
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
-        let window = Window::start(threads, left_out)?;
+        let window = Window::start(root, threads, left_out)?;
         roots.closed_scratch = closed_scratch();
         self.add(FileReceipt {
             roots,

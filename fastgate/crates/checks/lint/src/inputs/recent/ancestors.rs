@@ -65,7 +65,10 @@ impl Ancestors {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
+    /// Compares every folder and name. It gives the names whose moved change time the window
+    /// excused, so that the scan can ask more of the folders above them.
+    pub(crate) fn verify(&self, window: &Window) -> io::Result<Vec<PathBuf>> {
+        let mut excused = Vec::new();
         for (path, id) in &self.directories {
             if at(path, directory(path))? != *id {
                 return Err(changed("a native input ancestor changed during the check"));
@@ -78,6 +81,7 @@ impl Ancestors {
             {
                 now.entry.changed = before.entry.changed;
                 now.entry.excused = false;
+                excused.push(path.clone());
             }
             if now != *before {
                 return Err(changed(
@@ -85,7 +89,7 @@ impl Ancestors {
                 ));
             }
         }
-        Ok(())
+        Ok(excused)
     }
 
     pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
@@ -257,12 +261,13 @@ mod tests {
     use super::*;
     use crate::inputs::recent::Reader;
 
-    fn compare(ancestors: &Ancestors) -> io::Result<()> {
+    fn compare(ancestors: &Ancestors) -> io::Result<Vec<PathBuf>> {
         ancestors.verify(&Window {
             not_before: (i64::MAX, 0),
             threads: 1,
             reader: Reader::current()?,
             left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
         })
     }
 
@@ -332,10 +337,14 @@ mod tests {
             threads: 1,
             reader: Reader::current().unwrap(),
             left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
         };
         let written = name.metadata().unwrap().modified().unwrap();
         assert!(file::modified(&name.metadata().unwrap()) < window.not_before);
-        ancestors.verify(&window).unwrap();
+        assert_eq!(
+            ancestors.verify(&window).unwrap(),
+            std::slice::from_ref(&name)
+        );
 
         let set_mode = |mode| std::fs::set_permissions(&name, PermissionsExt::from_mode(mode));
         let mode = name.metadata().unwrap().permissions().mode();
@@ -363,6 +372,7 @@ mod tests {
             threads: 1,
             reader: Reader::current().unwrap(),
             left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
         };
         assert!(ancestors.verify(&later).is_err(), "no window excused it");
 
