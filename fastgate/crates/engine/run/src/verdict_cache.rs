@@ -132,6 +132,8 @@ pub struct Run<'a> {
     clean: BTreeMap<String, Clean>,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
+    /// The targets whose fresh pass this run stored.
+    stored: BTreeSet<String>,
     /// `Some` in shadow mode, which reuses nothing.
     shadow: Option<shadow::Ledger>,
     /// Which matching passes are run fresh to verify them.
@@ -251,6 +253,8 @@ pub struct Finished {
     /// that each run keeps from being stored.
     pub wrong: Vec<Diagnostic>,
     pub notes: Notes,
+    /// The targets whose fresh pass the run stored.
+    pub stored: BTreeSet<String>,
     pub shadow: BTreeMap<String, Shadow>,
     pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
     /// What a read audit found for each target it watched.
@@ -343,6 +347,7 @@ impl<'a> Run<'a> {
             leaves: Vec::new(),
             checked: BTreeMap::new(),
             clean: BTreeMap::new(),
+            stored: BTreeSet::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
@@ -657,6 +662,7 @@ impl<'a> Run<'a> {
             deferred: self.resources.deferred.take(),
             wrong: std::mem::take(&mut self.wrong),
             notes,
+            stored: std::mem::take(&mut self.stored),
             shadow,
             stale_shared_build,
             audits: Vec::new(),
@@ -799,7 +805,10 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => None,
         };
-        if let Some(extras) = &extras {
+        // Selection asks this list for test targets alone.
+        if let Some(extras) = &extras
+            && !self.checked.contains_key(&target.name)
+        {
             self.list_compiled(&target.name, &extras.named);
         }
         let key = match (&pending.grouped, target.build_mode) {
@@ -831,6 +840,7 @@ impl<'a> Run<'a> {
                 self.record_ignored(&target.name, key, &pending.before);
             }
             if saved.is_ok() {
+                self.stored.insert(target.name.clone());
                 self.keep_learned(&target.name, learned, &after);
                 if reused.is_none() {
                     self.tell_what_it_left(&target.name, &outputs);

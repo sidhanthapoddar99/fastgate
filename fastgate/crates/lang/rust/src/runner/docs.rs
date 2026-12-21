@@ -13,10 +13,9 @@ use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
-use fastgate_run::contract::{
-    CompiledInputs, Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd,
-};
+use fastgate_run::contract::{Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
 use fastgate_run::process::{Beside, Captured};

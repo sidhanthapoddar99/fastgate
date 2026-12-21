@@ -23,6 +23,7 @@ use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
 
 pub(super) use check::{Borrowed, Checked, SharedCheck, check};
+pub(super) use reuse::{Scoped, stand};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(

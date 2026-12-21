@@ -1069,6 +1069,7 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-reuse",
  "fastgate-store",
  "fastgate-workspace",
  "jsonc-parser",

@@ -12,6 +12,7 @@ use fastgate_lint::language::{Check, Language, Toolchain};
 use fastgate_lint::parse::Report;
 use fastgate_lint::run::{Ctx, invoke};
 use fastgate_lint::tool::{Argv, Exit};
+use fastgate_lint::tools::PassReads;
 use fastgate_workspace::check::{ClippyOptions, Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -172,6 +173,16 @@ impl Language for Rust<'_> {
         project_files: &[String],
     ) -> Result<(BTreeSet<String>, Vec<String>), String> {
         crate::inputs::clippy_inputs(unit, root, project_files)
+    }
+
+    fn pass_reads(&self, tool: Tool) -> Option<PassReads> {
+        (tool == Tool::Clippy).then_some(PassReads {
+            endings: &[],
+            names: &[],
+            node: false,
+            python: false,
+            own_files: true,
+        })
     }
 
     fn scopes_configs(&self, tool: Tool) -> bool {

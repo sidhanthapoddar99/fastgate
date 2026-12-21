@@ -72,6 +72,8 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
             ".ignore",
         ],
         node: false,
+        python: true,
+        own_files: false,
     })
 }
 

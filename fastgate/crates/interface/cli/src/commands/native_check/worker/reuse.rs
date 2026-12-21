@@ -11,6 +11,7 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::run::{Basis, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
+use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::{self, Check, Checked, Clean, Notes};
@@ -19,11 +20,11 @@ use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
 use fastgate_workspace::git::Repo;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
+pub(in crate::commands::native_check) type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
 
 /// A check always runs in full.
 static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
@@ -50,8 +51,40 @@ pub(super) struct Answers<'g> {
     verdicts: verdict_cache::Run<'g>,
 }
 
-/// What became of each pass, and what a person must know of it.
-pub(super) type Settled = (Notes, Vec<Diagnostic>);
+/// What became of each pass, what a person must know of it, and which checks left a new one.
+#[derive(Default)]
+pub(super) struct Settled {
+    pub notes: Notes,
+    pub warnings: Vec<Diagnostic>,
+    pub stored: BTreeSet<String>,
+}
+
+/// Whether the store still answers each of the checks `names` from the files as they are now. It
+/// holds what a build read beyond the project's own files, which no look at the project shows. A
+/// pass that no longer stands is deleted.
+pub(in crate::commands::native_check) fn stand(
+    loaded: &Loaded,
+    jobs: &[Job<'_>],
+    observed: &Observation,
+    scope: Scoped<'_>,
+    repo: &Repo,
+    names: &BTreeSet<String>,
+) -> bool {
+    if names.is_empty() {
+        return true;
+    }
+    let mut jobs = jobs.to_vec();
+    jobs.retain(|job| names.contains(&job.unit.name));
+    let Some(ground) = Ground::of(loaded, &jobs, observed, scope, repo) else {
+        return false;
+    };
+    let asked = ground.checks.keys();
+    let asked = asked.map(|name| (name.clone(), ground.environment.clone(), Vec::new()));
+    ground.checks.len() == names.len()
+        && ground
+            .verdicts()
+            .is_some_and(|verdicts| verdicts.moved(asked.collect(), ground.began).is_empty())
+}
 
 impl<'a> Ground<'a> {
     /// `None` when no check of `jobs` may keep a pass, or when nothing can be looked up.
@@ -147,7 +180,12 @@ impl<'a> Ground<'a> {
                 // Its absence counts too, so one that appears while ty checks keeps no pass.
                 basis.files.push(self.exclude.clone());
             }
-            let (run, check) = keyed(basis, job.unit.cwd(root));
+            let own_files = basis.reads.own_files.then(|| {
+                let prefix = Path::new(&self.repo.prefix);
+                let files = observed.baseline().units.get(name).into_iter().flatten();
+                files.map(|file| prefix.join(file)).collect()
+            });
+            let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
             self.loaded.config.runs.insert(name.clone(), run);
             self.checks.insert(name.clone(), check);
         }
@@ -227,9 +265,22 @@ impl<'a> Ground<'a> {
             return Settled::default();
         };
         let ran = ran.into_iter();
-        let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
+        let ran = ran.filter_map(|(name, mut checked)| {
+            let is_build = self.checks.get(&name)?.opens.within.is_some();
+            if let Some(clean) = checked.clean.as_mut().filter(|_| is_build) {
+                clean.built.get_or_insert_with(|| CompiledInputs {
+                    refusal: Some("the build did not say what it read".into()),
+                    ..CompiledInputs::default()
+                });
+            }
+            Some((name, checked))
+        });
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
-        (finished.notes, finished.wrong)
+        Settled {
+            notes: finished.notes,
+            warnings: finished.wrong,
+            stored: finished.stored,
+        }
     }
 }
 
@@ -242,7 +293,7 @@ fn environment() -> Option<BTreeMap<String, String>> {
 }
 
 /// The run that stands for a check in the config, and what its key holds beside that.
-fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
+fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Run, Check) {
     let Basis {
         words,
         files,
@@ -281,8 +332,8 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
             endings: reads.endings,
             names: reads.names,
             node: reads.node,
-            python: !reads.node,
-            within: None,
+            python: reads.python,
+            within: own_files,
         },
     };
     (run, check)
@@ -299,6 +350,7 @@ pub(super) fn checked(unit: &UnitResult) -> Checked {
     let clean = (status == TargetStatus::Passed).then(|| Clean {
         covered: unit.covered_paths().clone(),
         read: unit.input_witness().clone(),
+        built: None,
     });
     Checked { status, clean }
 }

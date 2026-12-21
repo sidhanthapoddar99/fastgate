@@ -186,6 +186,67 @@ mod tests {
         }
     }
 
+    /// Cargo looks for the workspace in every folder above a package, and takes the path of an
+    /// override in a config from the folder that holds its `.cargo`.
+    #[test]
+    fn clippy_watches_the_manifests_that_other_workspaces_and_overrides_bring_in() {
+        let place = tempfile::tempdir().unwrap();
+        let outer = place.path();
+        let write = |name: &str, body: &str| {
+            let path = outer.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        write(
+            "away/Cargo.toml",
+            "[workspace]\nmembers = ['extra']\n[workspace.dependencies]\nlow = { path = 'low' }\n",
+        );
+        write(
+            "away/extra/Cargo.toml",
+            "[package]\nname = 'extra'\n[dependencies]\nlow.workspace = true\n",
+        );
+        for name in ["away/low", "replaced", "project/patched", "project/swapped"] {
+            let text = format!("[package]\nname = '{}'\n", name.rsplit('/').next().unwrap());
+            write(&format!("{name}/Cargo.toml"), &text);
+        }
+        write(
+            "project/Cargo.toml",
+            "[workspace]\n[package]\nname = 'top'\n[dependencies]\nextra = { path = '../away/extra' }\n\
+             [replace]\n'replaced:0.1.0' = { path = '../replaced' }\n",
+        );
+        write(
+            "project/.cargo/config.toml",
+            "paths = ['swapped']\n[patch.crates-io]\npatched = { path = 'patched' }\n",
+        );
+        let unit = Unit {
+            name: "clippy".into(),
+            tool: Tool::Clippy,
+            root: String::new(),
+            paths: vec![".".into()],
+            args: Vec::new(),
+            version: "1.0".into(),
+            launcher: Vec::new(),
+            executable: None,
+            project_file: None,
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let root = outer.join("project");
+        let watched = watch(&unit, &root, &[]).unwrap();
+        for name in [
+            "away",
+            "away/extra",
+            "away/low",
+            "replaced",
+            "project/patched",
+            "project/swapped",
+        ] {
+            let manifest = outer.join(name).join("Cargo.toml");
+            let shown = fastgate_lint::inputs::configs::shown(&root, &manifest);
+            assert!(watched.contains(&shown), "{shown}: {watched:#?}");
+        }
+    }
+
     #[test]
     fn cargo_config_inputs_use_the_platform_home_and_prefer_cargo_home() {
         let tmp = tempfile::tempdir().unwrap();

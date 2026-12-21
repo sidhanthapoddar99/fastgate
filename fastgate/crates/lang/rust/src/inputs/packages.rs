@@ -16,24 +16,19 @@ pub(super) fn watch(
     let cwd = unit.cwd(root);
     let start = cwd.join("Cargo.toml");
     let mut manifests = BTreeSet::new();
-    let workspace = workspace(root, &start, &mut manifests)?.unwrap_or_else(|| start.clone());
+    let workspace = workspace(&start, &mut manifests)?.unwrap_or_else(|| start.clone());
     let workspace_dir = workspace.parent().expect("manifest belongs to a folder");
     let doc = document(&workspace)?.ok_or("missing Cargo workspace manifest")?;
     let mut pending = selected(unit, root, &start, &workspace, &doc, files)?;
-    let override_dirs = super::cargo::clippy_config_dirs(&cwd, workspace_dir, watched)?;
+    let additions = super::cargo::additions(&cwd, workspace_dir, watched)?;
     watched.extend(manifests);
     watched.extend([workspace.clone(), workspace.with_file_name("Cargo.lock")]);
-    for folder in override_dirs {
+    for folder in additions.clippy_dirs {
         clippy_config(&folder, watched)?;
     }
-    pending.extend(dependencies(
-        workspace_dir,
-        doc.get("patch")
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flatten()
-            .map(|(_, table)| table),
-    )?);
+    pending.extend(additions.overrides);
+    pending.extend(patches(workspace_dir, &doc)?);
+    pending.extend(dependencies(workspace_dir, doc.get("replace"))?);
     let mut seen = BTreeSet::new();
     while let Some(path) = pending.pop() {
         if !seen.insert(path.clone()) {
@@ -42,7 +37,7 @@ pub(super) fn watch(
         let folder = path.parent().expect("manifest belongs to a folder");
         let doc =
             document(&path)?.ok_or_else(|| format!("missing Cargo manifest {}", path.display()))?;
-        let workspace = workspace_document(root, &path, watched)?;
+        let workspace = workspace_document(&path, watched)?;
         let inherited = workspace.as_ref().and_then(|(dir, doc)| {
             Some((dir.as_path(), doc.get("workspace")?.get("dependencies")?))
         });
@@ -180,11 +175,10 @@ fn excluded(
 }
 
 fn workspace_document(
-    root: &Path,
     path: &Path,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<(PathBuf, toml::Value)>, String> {
-    let Some(workspace) = workspace(root, path, watched)? else {
+    let Some(workspace) = workspace(path, watched)? else {
         return Ok(None);
     };
     let doc = document(&workspace)?.ok_or("missing Cargo workspace manifest")?;
@@ -193,8 +187,9 @@ fn workspace_document(
     Ok(Some((directory, doc)))
 }
 
+/// The manifest of the workspace that the package at `path` belongs to. Cargo looks in every folder
+/// above it, also outside the checkout.
 pub(super) fn workspace(
-    root: &Path,
     path: &Path,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
@@ -213,11 +208,7 @@ pub(super) fn workspace(
         let folder = path.parent().expect("manifest belongs to a folder");
         return Ok(Some(relative(folder, explicit)?.join("Cargo.toml")));
     }
-    for parent in path
-        .ancestors()
-        .skip(2)
-        .take_while(|dir| dir.starts_with(root))
-    {
+    for parent in path.ancestors().skip(2) {
         let candidate = parent.join("Cargo.toml");
         watched.insert(candidate.clone());
         if let Some(doc) = document(&candidate)?
@@ -256,6 +247,12 @@ fn add_dependencies(
         }
     }
     Ok(())
+}
+
+/// The manifests that the `[patch]` tables of a manifest or a Cargo config put in place of others.
+pub(super) fn patches(base: &Path, doc: &toml::Value) -> Result<Vec<PathBuf>, String> {
+    let sources = doc.get("patch").and_then(toml::Value::as_table);
+    dependencies(base, sources.into_iter().flat_map(|table| table.values()))
 }
 
 fn dependencies<'a>(
