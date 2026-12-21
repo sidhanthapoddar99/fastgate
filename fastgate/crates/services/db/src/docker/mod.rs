@@ -7,11 +7,15 @@
 
 mod find;
 mod memory;
+mod remove;
 
 #[cfg(feature = "test-fixtures")]
 pub(crate) use find::list_with_label;
 pub(crate) use find::{Found, inspect, list};
 pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
+pub(crate) use remove::remove;
+#[cfg(feature = "test-fixtures")]
+pub(crate) use remove::remove_fixture;
 
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::path::Path;
@@ -260,46 +264,6 @@ pub(crate) fn wait_stopped(id: &str, time: std::time::Duration) {
     let mut command = Command::new("docker");
     command.args(["wait", id]);
     let _ = bounded(command, 4096, time);
-}
-
-/// Remove the container `id`, only when its labels name this home and `identity`, and prove it is
-/// gone. A container that is already gone is not an error.
-pub(crate) fn remove(id: &str, home_label: &str, identity: &str) -> fastgate_diag::Result<()> {
-    let Some(found) = inspect(id)? else {
-        return Ok(());
-    };
-    if found.home.as_deref() != Some(home_label) || found.identity.as_deref() != Some(identity) {
-        return Err(Diagnostic::error(
-            &code::DOCKER_FAILED,
-            format!(
-                "refused to remove container {id}: its labels do not name this home and server {identity}"
-            ),
-        ).boxed());
-    }
-    remove_owned(id)
-}
-
-#[cfg(feature = "test-fixtures")]
-pub(crate) fn remove_fixture(id: &str, token: &str) -> fastgate_diag::Result<()> {
-    let Some(found) = inspect(id)? else {
-        return Ok(());
-    };
-    if found.fixture.as_deref() != Some(token) {
-        return Err(Diagnostic::error(
-            &code::DOCKER_FAILED,
-            format!("refused to remove container {id}: its fixture label does not match"),
-        )
-        .boxed());
-    }
-    remove_owned(id)
-}
-
-fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
-    let out = docker(&["rm", "-f", "-v", id])?;
-    if inspect(id)?.is_some() {
-        return Err(failed(&format!("remove {id}"), &out));
-    }
-    Ok(())
 }
 
 /// The most a log read keeps of each stream, and the longest it may run.
