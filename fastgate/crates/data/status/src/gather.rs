@@ -16,12 +16,13 @@ mod insights;
 mod local;
 mod roots;
 mod stored_parts;
+mod window;
 
 pub use commands::Runs;
 
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, Disks, FORMAT, Listed,
-    NOT_READ, Part, Point, ProjectInsights, Remote, Status,
+    NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Status,
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
@@ -106,6 +107,7 @@ pub struct Gatherer {
     /// Whose newest commands the document lists, and how many: `[retention] listed-runs`.
     listed: Listed,
     activity: activity::Reader,
+    runs_window: window::Reader,
     disks: disks::Reader,
     local: local::Reader,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
@@ -165,6 +167,7 @@ impl Gatherer {
             insights: insights::Reader::default(),
             commands: commands::Reader::default(),
             activity: activity::Reader::default(),
+            runs_window: window::Reader::default(),
             disks: disks::Reader::default(),
             local: local::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
@@ -211,6 +214,12 @@ impl Gatherer {
     /// was read.
     pub fn want_activity(&mut self, wanted: bool) {
         self.activity.want(wanted);
+    }
+
+    /// The window of the list of runs a view shows: read at once when the ask changes, and again
+    /// when the store changes. `None` while no list of runs shows.
+    pub fn want_runs_window(&mut self, ask: Option<RunsAsk>) {
+        self.runs_window.want(ask);
     }
 
     /// The document now.
@@ -269,6 +278,7 @@ impl Gatherer {
             commands: Some(self.commands.part()),
             disks: Some(live.disks),
             activity: self.activity.part(),
+            runs_window: self.runs_window.part(),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
@@ -417,6 +427,7 @@ impl Gatherer {
         let (listed, times) = ((every, &self.listed), (now, at_ms));
         self.commands.refresh(home, stamp, times, listed);
         self.activity.refresh(home, stamp, (now, at_ms));
+        self.runs_window.refresh(home, stamp, (now, at_ms), every);
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);

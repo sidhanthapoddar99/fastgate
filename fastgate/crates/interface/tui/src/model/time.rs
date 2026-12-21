@@ -52,6 +52,22 @@ impl Time {
         u32::try_from(self.day(self.at_ms)? - self.day(ms)?).ok()
     }
 
+    /// When the day `days` before today began, so a time at or after it is in those days. Without
+    /// local time, that many whole days and today's before now.
+    pub(crate) fn since(&self, days: u32) -> i64 {
+        let back = || self.at_ms.saturating_sub((i64::from(days) + 1) * DAY_MS) + 1;
+        let Some(today) = self.day(self.at_ms) else {
+            return back();
+        };
+        let starts = (today - i64::from(days)) * DAY_MS;
+        // The local start less the offset in effect then, found from a first guess.
+        let offset = |ms: i64| self.local(ms).map(|local| local - ms);
+        let Some(first) = offset(starts) else {
+            return back();
+        };
+        starts - offset(starts - first).unwrap_or(first)
+    }
+
     /// `14:27`.
     pub(crate) fn clock(&self, ms: i64) -> Option<String> {
         let of_day = self.local(ms)?.rem_euclid(DAY_MS);
@@ -254,5 +270,24 @@ mod tests {
         for (day, text) in read {
             assert_eq!(utc.date(day * DAY_MS).as_deref(), Some(text));
         }
+    }
+
+    /// A run is in the range when it ended on or after `since`: the same as by its day's age.
+    #[test]
+    fn since_is_where_the_ages_of_a_range_begin() {
+        for time in [
+            india(),
+            berlin(AUTUMN + 3 * DAY_MS),
+            berlin(SPRING + 2 * DAY_MS),
+        ] {
+            for days in [0, 2, 3, 6, 29] {
+                let since = time.since(days);
+                let ages = (time.age(since), time.age(since - 1));
+                assert_eq!(ages, (Some(days), Some(days + 1)), "{days} days back");
+            }
+        }
+        let unknown = Time::new(Vec::new(), NOW);
+        let since = unknown.since(6);
+        assert!(NOW - since < 7 * DAY_MS && NOW - (since - 1) >= 7 * DAY_MS);
     }
 }

@@ -355,8 +355,11 @@ impl Run<'_> {
         self.answers.look_at(&base_files);
         for mut looked in built {
             self.warn_computed(&looked.pending.before.computed);
-            let digest = looked.pending.before.key().to_owned();
-            decided.snapshots.insert(looked.target.clone(), digest);
+            self.note_start(
+                &looked.target,
+                &looked.pending.before,
+                &mut decided.snapshots,
+            );
             let sampled = looked.pending.sampled.take();
             if sampled.is_some() {
                 decided.sampled.insert(looked.target.clone());
@@ -504,7 +507,9 @@ impl Run<'_> {
         let steps = around::steps(&self.loaded.config, above, run);
         let part = self.scoped.get(target);
         let effective_run = part.unwrap_or(run);
-        let own_action = action(self.loaded, (target, effective_run), &steps, Built::Alone)?;
+        let inherits = self.inherits(run, &steps)?;
+        let stepped = (&steps[..], &inherits);
+        let own_action = action(self.loaded, (target, effective_run), stepped, Built::Alone)?;
         let own_settings = settings(effective_run);
         let mut h = Sha256::new_with_prefix(b"fastgate-before-handoff-v1\0");
         feed_bytes(&mut h, target.as_bytes());

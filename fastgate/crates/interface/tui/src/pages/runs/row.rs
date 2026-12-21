@@ -28,10 +28,16 @@ pub(super) struct Row {
 }
 
 /// The listed commands of the project and the range, newest first.
-pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<(Item, Row)> {
-    let shown = c.runs.iter().enumerate();
+/// The rows of `runs`, those the scope shows when `filter`: the store already chose a window's.
+pub(super) fn rows(
+    cx: &Cx<'_>,
+    c: &Commands,
+    runs: &[CommandRun],
+    filter: bool,
+) -> Vec<(Item, Row)> {
+    let shown = runs.iter().enumerate();
     shown
-        .filter(|(_, run)| cx.shows_run(run) && run_in_range(cx, run))
+        .filter(|(_, run)| !filter || (cx.shows_run(run) && run_in_range(cx, run)))
         .map(|(at, run)| {
             let (name, written) = (run_name(run), run_written(run));
             let item = item(cx, run, &name, &written);
@@ -69,7 +75,6 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
         vals: vec![
             Val::Num(u64::try_from(run.started_ms).unwrap_or(0)),
             Val::Text(project.to_lowercase()),
-            Val::Text(name.to_lowercase()),
             Val::Num(run.whole_ms),
             if none {
                 Val::Missing

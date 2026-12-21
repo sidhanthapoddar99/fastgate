@@ -276,6 +276,9 @@ impl fastgate_tui::Source for Live {
     fn want_runs_of(&mut self, project: Option<String>) {
         self.0.want_runs_of(project);
     }
+    fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>) {
+        self.0.want_runs_window(ask);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

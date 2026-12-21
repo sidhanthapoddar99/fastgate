@@ -17,8 +17,8 @@ pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
 pub use read::{
-    Activity, Bucket, CommandDayRow, DayRow, DiskDay, Listing, MOST_BUCKETS, Passed, Place, Read,
-    Seen, StarterSums, Sums, Today, activity, read,
+    Activity, Anchor, Bucket, By, CommandDayRow, DayRow, DiskDay, Find, Listing, MOST_BUCKETS,
+    Passed, Place, Read, Seen, StarterSums, Sums, Today, Window, WindowAsk, activity, read, window,
 };
 pub use sums::spread;
 pub use write::{Ended, project_of, record_ended};

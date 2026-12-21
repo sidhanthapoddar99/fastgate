@@ -123,14 +123,15 @@ impl Picker {
         }
     }
 
-    /// The rows whose name holds every typed word.
+    /// The rows whose name or whole ID holds every typed word, because the name shows no ID.
     pub(crate) fn shown(&self) -> Vec<&ProjectRow> {
         let typed = self.typed.to_lowercase();
         let words: Vec<&str> = typed.split_whitespace().collect();
         self.rows
             .iter()
             .filter(|r| {
-                let name = r.name.to_lowercase();
+                let id = r.project.as_deref().unwrap_or_default();
+                let name = format!("{} {id}", r.name).to_lowercase();
                 words.iter().all(|w| name.contains(w))
             })
             .collect()

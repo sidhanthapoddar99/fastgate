@@ -78,7 +78,7 @@ impl Attempt {
         if self.marker.parent() == Some(results.folder.as_path()) {
             Ok(())
         } else {
-            Err(Unkeyable(
+            Err(Unkeyable::new(
                 "the attempt belongs to a different results cache".into(),
             ))
         }
@@ -289,7 +289,7 @@ fn checkout_id(root: &Path) -> String {
 fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
     let data = serde_json::to_vec(&receipt).map_err(unavailable)?;
     if data.len() > MAX_ENTRY {
-        return Err(Unkeyable(
+        return Err(Unkeyable::new(
             "the record of the pass exceeded the entry limit".into(),
         ));
     }
@@ -307,7 +307,7 @@ fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {
-    Unkeyable("the results cache is unavailable".into())
+    Unkeyable::new("the results cache is unavailable".into())
 }
 
 #[cfg(test)]

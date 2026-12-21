@@ -28,7 +28,7 @@ pub(crate) fn map_paths(
 pub(crate) fn text(path: PathBuf) -> Result<String, Unkeyable> {
     path.into_os_string()
         .into_string()
-        .map_err(|_| Unkeyable("an observed path is not UTF-8".into()))
+        .map_err(|_| Unkeyable::new("an observed path is not UTF-8".into()))
 }
 
 /// Every unit that `paths` reach through the model's rules, with the paths that reach it.
@@ -49,8 +49,9 @@ pub(crate) fn reached_by(
         outside: Vec::new(),
         untracked,
     };
-    let plan = fastgate_workspace::select::select_checks(compiled, &changes)
-        .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
+    let plan = fastgate_workspace::select::select_checks(compiled, &changes).map_err(|_| {
+        Unkeyable::new("the selection model could not map the unit's inputs".into())
+    })?;
     Ok(plan.reached)
 }
 

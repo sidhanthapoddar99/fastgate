@@ -139,31 +139,7 @@ fn whole_environment(
 fn connections_unseen(config: &Config, name: &str, run: &Run) -> bool {
     run.database.is_some()
         && matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_))
-        && !a_step_runs_before(config, name)
-}
-
-/// Whether a step runs before the target `name`: one it needs, or one a `parts` target that runs
-/// it, at any depth, needs. The same for every way the target is run, so its key is too.
-fn a_step_runs_before(config: &Config, name: &str) -> bool {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut next = vec![name];
-    while let Some(name) = next.pop() {
-        if !seen.insert(name) {
-            continue;
-        }
-        if config
-            .runs
-            .get(name)
-            .is_some_and(|run| !run.needs.is_empty())
-        {
-            return true;
-        }
-        let above = config.runs.iter().filter(|(_, run)| {
-            matches!(&run.kind, RunKind::Parts(parts) if parts.iter().any(|part| part == name))
-        });
-        next.extend(above.map(|(parent, _)| parent.as_str()));
-    }
-    false
+        && !config.graph.a_step_runs_before(name)
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the

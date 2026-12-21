@@ -395,8 +395,8 @@ fn prune(tx: &Transaction<'_>, today: &str) -> rusqlite::Result<()> {
     )?;
     tx.execute(
         "DELETE FROM failure_cause WHERE NOT EXISTS (
-           SELECT 1 FROM command_failure f JOIN command_run c ON c.id = f.command_id
-           WHERE f.cause_key = failure_cause.cause_key AND c.project = failure_cause.project)",
+           SELECT 1 FROM command_failure f
+           WHERE f.cause_key = failure_cause.cause_key AND f.project = failure_cause.project)",
         [],
     )?;
     Ok(())

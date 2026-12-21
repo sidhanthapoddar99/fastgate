@@ -217,7 +217,8 @@ fn child(
 }
 
 fn supervised_child(session: &mut Session) -> Result<std::process::ExitStatus, Failure> {
-    let executable = std::env::current_exe().map_err(|e| launch_failed(e.to_string()))?;
+    let executable =
+        fastgate_base::own_program::startable().map_err(|e| launch_failed(e.to_string()))?;
     let mut args = vec![executable.into_os_string()];
     args.extend(std::env::args_os().skip(1));
     let run_file = session.opened.run_file.clone();

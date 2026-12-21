@@ -11,6 +11,7 @@ mod story;
 mod timeline;
 mod tour;
 mod updates;
+mod window;
 
 pub(crate) use documents::{blank, busy, fresh, opened_run, sample, story};
 pub(crate) use screens::{committed, fits};

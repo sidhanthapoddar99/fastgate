@@ -116,6 +116,8 @@ pub(crate) enum Effect {
     ReadActivity(bool),
     /// The newest runs of the project the view shows, or of every project.
     ReadRunsOf(Option<String>),
+    /// The window of the list of runs the Runs page shows, or `None` when it does not show.
+    ReadRunsWindow(Option<fastgate_status::RunsAsk>),
     Quit,
     /// The newer fastgate in this program's place takes the terminal, in this process's stead.
     Restart,

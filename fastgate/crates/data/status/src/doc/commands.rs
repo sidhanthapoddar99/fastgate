@@ -239,7 +239,7 @@ pub struct CausePlace {
     /// When the same work last passed here, before or after the failure, and at which commit.
     pub passed_ms: Option<i64>,
     pub passed_commit: Option<String>,
-    /// How many times it came back here after a pass.
+    /// How many times it came back here after a pass, among its newest 20 failures here.
     pub came_back: u32,
     /// The folder is no longer there.
     pub gone: bool,

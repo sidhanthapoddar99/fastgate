@@ -1,12 +1,14 @@
 //! Reading the kept commands, causes, day totals and disk days, for a status document.
 
 mod activity;
-mod causes;
+pub(in crate::commands) mod causes;
 mod days;
 mod recent;
 mod targets;
+mod window;
 
 pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
+pub use window::{Anchor, By, Find, Window, WindowAsk, window};
 
 use super::disk::Last;
 use super::{Cause, Command, Measured, Parts};
@@ -234,7 +236,14 @@ fn read_rows(
         ahead,
         kept: all.saturating_sub(ahead),
         oldest_ms,
-        causes: causes::seen(conn, causes, today.ends_ms)?,
+        causes: causes::seen(
+            &causes::At {
+                conn,
+                before_ms: today.ends_ms,
+                placed: written >= SUMMARIES_SCHEMA,
+            },
+            causes,
+        )?,
         command_days: days::commands(conn, &mut ages, summed)?,
         days: targets::days(conn, &mut ages, summed)?,
         disks: days::disks(conn, &today.day)?,

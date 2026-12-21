@@ -9,7 +9,7 @@ use fastgate_workspace::{
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
     select::Pattern,
 };
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, path::Path, sync::Arc};
 
 /// Programs a command is likely to start without naming them. A system upgrade can replace one in
 /// its place, and then no other part of a command's key changes.
@@ -46,6 +46,49 @@ pub(super) fn steps<'a>(
     steps
 }
 
+/// What each step inherits, by step name: the value of each name that the target's own `env` sets
+/// and the step's own does not, as the step sees it. The target's own value hides these from the
+/// target's environment, so only the step's part of the key holds them.
+pub(super) type Inherits = BTreeMap<String, BTreeMap<String, Option<String>>>;
+
+/// The environment each step starts with, by step name, or why it cannot be read.
+pub(super) type StepEnvironments = BTreeMap<String, Result<Arc<BTreeMap<String, String>>, String>>;
+
+/// What each of `steps` inherits under the own `env` of `run`, from `environment`, which gives the
+/// environment a step starts with. A name the step's launch sets itself stays out, because the step
+/// never sees its inherited value. An error says why the environment cannot be read, and then the
+/// target has no key.
+pub(super) fn inherits<'s>(
+    run: &Run,
+    steps: &[(&'s str, &'s Step)],
+    mut environment: impl FnMut(&'s str, &'s Step) -> Result<Arc<BTreeMap<String, String>>, String>,
+) -> Result<Inherits, String> {
+    let mut inherits = Inherits::new();
+    if run.env.is_empty() {
+        return Ok(inherits);
+    }
+    let fold = |name: &String| fastgate_base::env::fold_name(name.clone());
+    for (name, step) in steps {
+        let own: Vec<String> = step.env.keys().map(fold).collect();
+        let hidden: Vec<String> = run
+            .env
+            .keys()
+            .map(fold)
+            .filter(|name| !own.contains(name) && !super::key::step_launch_sets(name))
+            .collect();
+        if hidden.is_empty() {
+            continue;
+        }
+        let env = environment(name, step)?;
+        let seen = hidden.into_iter().map(|name| {
+            let value = env.get(&name).cloned();
+            (name, value)
+        });
+        inherits.insert((*name).to_owned(), seen.collect());
+    }
+    Ok(inherits)
+}
+
 /// The programs `run` starts itself by name: its runner's and its `wrap`'s first word.
 pub(crate) fn started(run: &Run) -> Vec<String> {
     Beside::started(run).required
@@ -56,6 +99,10 @@ pub(crate) fn started(run: &Run) -> Vec<String> {
 pub(super) struct Beside {
     /// Programs the target starts itself, which must exist.
     pub required: Vec<String>,
+    /// The programs each step starts itself, by its place among the steps. Each is found as the
+    /// step finds it: with the target's own programs when the step starts in the target's
+    /// environment, else in the step's own.
+    pub stepped: Vec<Vec<String>>,
     /// Programs it may start.
     pub programs: &'static [&'static str],
     pub reads: Vec<Pattern>,
@@ -74,7 +121,7 @@ impl Beside {
     ) -> Result<Self, Unkeyable> {
         let mut beside = Self::started(run);
         for (name, step) in steps {
-            let refuse = |why: &str| Err(Unkeyable(format!("the step `{name}` {why}")));
+            let refuse = |why: &str| Err(Unkeyable::new(format!("the step `{name}` {why}")));
             if step.env.contains_key("PATH") {
                 return refuse("sets its own `PATH`");
             }
@@ -92,11 +139,20 @@ impl Beside {
             beside.made.extend(step.outputs.iter().map(placed));
             // A step runs from the project root, whatever folder its target runs in.
             let programs = step.wrap.first().into_iter().chain(step.argv.first());
-            beside
-                .required
-                .extend(programs.map(|name| from_root(loaded, name)));
+            let programs = programs.map(|name| from_root(loaded, name));
+            beside.stepped.push(programs.collect());
         }
         Ok(beside)
+    }
+
+    /// Adds the programs of each step that starts in the target's environment, the steps not
+    /// `apart`, to the target's own.
+    pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
+        for (index, programs) in self.stepped.iter().enumerate() {
+            if !apart.iter().any(|step| step.index == index) {
+                self.required.extend(programs.iter().cloned());
+            }
+        }
     }
 
     // A computed program uses a checkout listing without a boundary

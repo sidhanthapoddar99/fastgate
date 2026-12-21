@@ -67,7 +67,13 @@ fn previous_key(run: &Run<'_>, name: &str) -> VerdictKey {
     );
     let config = &run.loaded.config.runs[name];
     let keyed = KeyedRun {
-        action: &action(run.loaded, (name, config), &[], Built::Alone).unwrap(),
+        action: &action(
+            run.loaded,
+            (name, config),
+            (&[], &super::super::around::Inherits::new()),
+            Built::Alone,
+        )
+        .unwrap(),
         settings: &settings(config),
         environment: &written_environment(run.loaded, name, &pending.environment),
         configs: &run.configs,

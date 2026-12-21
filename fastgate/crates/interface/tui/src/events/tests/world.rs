@@ -33,6 +33,7 @@ impl Source for Stories {
     fn want_cases(&mut self, _: bool) {}
     fn want_activity(&mut self, _: bool) {}
     fn want_runs_of(&mut self, _: Option<String>) {}
+    fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
 #[derive(Default)]

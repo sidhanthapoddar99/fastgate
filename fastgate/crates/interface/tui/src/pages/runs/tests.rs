@@ -1,5 +1,6 @@
 mod truth;
 mod waited;
+mod windowed;
 
 use crate::testing::{Stage, blank, committed, fits, fresh, story};
 use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};

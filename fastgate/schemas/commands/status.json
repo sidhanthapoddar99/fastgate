@@ -266,7 +266,7 @@
               "last_ms": {"type": "integer"},
               "passed_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
               "passed_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-              "came_back": {"type": "integer", "minimum": 0},
+              "came_back": {"type": "integer", "minimum": 0, "description": "How many times it came back here after a pass, among its newest 20 failures here."},
               "gone": {"type": "boolean"}
             }
           }

@@ -10,6 +10,7 @@ mod insights;
 mod machine;
 mod project;
 mod queue;
+mod window;
 
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
@@ -27,6 +28,7 @@ pub use machine::{
 };
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use window::{RunWindow, RunsAnchor, RunsAsk, RunsBy};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -75,6 +77,10 @@ pub struct Status {
     /// not have it, and read as never asked.
     #[serde(default = "activity_absent", skip_serializing_if = "not_asked")]
     pub activity: Part<Activity>,
+    /// The window of the list of runs a live view asked for. `None` while none asks; never
+    /// written in a document.
+    #[serde(skip)]
+    pub runs_window: Option<Part<RunWindow>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,

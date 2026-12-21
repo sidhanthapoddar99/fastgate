@@ -132,9 +132,9 @@ impl Lane {
         stamps: &[InputStamp],
     ) -> Result<Self, Unkeyable> {
         let root = fastgate_base::path::canonical(request.root)
-            .map_err(|why| Unkeyable(format!("{}: {why}", request.root.display())))?;
+            .map_err(|why| Unkeyable::new(format!("{}: {why}", request.root.display())))?;
         let prefix = root.strip_prefix(top).map_err(|_| {
-            Unkeyable(format!(
+            Unkeyable::new(format!(
                 "project `{}` is outside the checkout",
                 root.display()
             ))
@@ -166,9 +166,9 @@ impl Lane {
         let refused = refused.find(|(path, _)| path.to_str().is_none_or(|name| !made(name, path)));
         if let Some((path, why)) = refused {
             if crate::files::ignored::visible_path(path, |_| false).is_none() {
-                return Err(Unkeyable("cannot scope a protected input".into()));
+                return Err(Unkeyable::new("cannot scope a protected input".into()));
             }
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "cannot scope `{}`: {why}",
                 path.display()
             )));
@@ -190,7 +190,7 @@ impl Lane {
                 None if fastgate_base::forbidden(path) => {}
                 None | Some(Kind::File) if !needs() => {}
                 None if self.stamped.contains(path) => {}
-                None => return Err(Unkeyable(format!("missing boundary input `{name}`"))),
+                None => return Err(Unkeyable::new(format!("missing boundary input `{name}`"))),
                 _ => kept.push(path.to_owned()),
             }
         }

@@ -456,6 +456,9 @@ pub(super) fn stale_shared_warning(
         SharedChange::Files => format!(
             "files changed while the run was going for {names}{changed}; the result is for the code before the change — {file_advice}"
         ),
+        SharedChange::Folders => format!(
+            "a name was made or removed while the run was going in a folder that {names} reads{changed}, though every file it reads stayed the same; the result stands, and no pass was stored — if a build makes that name, the next run stores the pass"
+        ),
         SharedChange::Compiler => format!(
             "the compiler changed while the run was going for {names}; the result is for the build before the change — run again"
         ),
@@ -682,11 +685,15 @@ fn run_targets(
         if job.sample {
             verdicts.sample_every_match();
         }
+        let name = job.part.as_ref().unwrap_or(&job.target);
         verdicts.set_coordinator_snapshot(
-            job.part.as_ref().unwrap_or(&job.target).clone(),
+            name.clone(),
             job.coordinator_snapshot.clone(),
             job.started_at,
         );
+        if let Some(folders) = &job.coordinator_folders {
+            verdicts.set_coordinator_folders(name, folders.clone());
+        }
         if let Some(metadata) = job
             .shared_metadata
             .as_ref()

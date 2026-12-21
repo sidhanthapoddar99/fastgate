@@ -5,7 +5,9 @@
 
 use super::{DAY, MINUTE, NOW, agent, command, measured, midnight, reader, store, unmeasured};
 use crate::commands::read::activity::activity;
-use crate::commands::{Cause, Command, Failed, Listing, Reused, read};
+use crate::commands::{
+    Anchor, By, Cause, Command, Failed, Find, Listing, Reused, WindowAsk, read, window,
+};
 use fastgate_base::starter::Starter;
 use std::time::{Duration, Instant};
 
@@ -102,25 +104,121 @@ fn store_speed() {
     let written = began.elapsed();
     drop(store);
     let file = std::fs::metadata(dir.path().join("store.sqlite")).map_or(0, |m| m.len());
+    eprintln!(
+        "{count} commands written in {written:?}, {:?} each; file {} MB",
+        written / u32::try_from(count).expect("small"),
+        file / 1_000_000
+    );
     let reader = reader(dir.path());
     let (activity, analytics) = seven(|| activity(&reader, NOW).expect("read").expect("kept"));
+    eprintln!(
+        "analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets",
+        activity.hours.len(),
+        activity.days.len()
+    );
     let (kept, commands) = seven(|| {
-        let read = read(&reader, NOW, (Listing::all(1_000), 50)).expect("read");
+        let read = read(&reader, NOW, (Listing::all(1_000), 0)).expect("read");
         read.expect("kept")
     });
     eprintln!(
-        "{count} commands written in {written:?}, {:?} each; file {} MB\n\
-         analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets\n\
-         commands read: {commands:?}; {} listed, {} causes, {} command days, {} target days",
-        written / u32::try_from(count).expect("small"),
-        file / 1_000_000,
-        activity.hours.len(),
-        activity.days.len(),
+        "commands read without causes: {commands:?}; {} listed, {} command days, {} target days",
         kept.commands.len(),
-        kept.causes.len(),
         kept.command_days.len(),
-        kept.days.len(),
+        kept.days.len()
     );
-    let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
-    assert_eq!(runs, u64::try_from(count).expect("small"));
+    // As many causes as the live view reads each time the store changes.
+    let (causes, read_causes) = seven(|| {
+        let read = read(&reader, NOW, (Listing::all(0), 100)).expect("read");
+        read.expect("kept")
+    });
+    eprintln!(
+        "commands read with 100 causes: {read_causes:?}; {} causes",
+        causes.causes.len()
+    );
+    windows(&reader);
+    // Past the most buckets a view is sent, the oldest days are left out of the activity.
+    if activity.days.len() < crate::commands::MOST_BUCKETS {
+        let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
+        assert_eq!(runs, u64::try_from(count).expect("small"));
+    }
+}
+
+/// The list of one project's runs of the last 30 days, read in windows.
+fn windows(reader: &crate::Reader) {
+    let mut ask = WindowAsk {
+        project: Some("p0".into()),
+        since_ms: NOW - 30 * DAY,
+        by: By::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: Anchor::Top,
+        around: 100,
+
+        narrowed: true,
+    };
+    let (top, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!(
+        "window from the top by start: {took:?}; {} of {}",
+        top.runs.len(),
+        top.total
+    );
+    let half = usize::try_from(top.total / 2).expect("small");
+    let mut middle = ask.clone();
+    middle.anchor = Anchor::Bottom;
+    let bottom = window(reader, NOW, &middle).expect("read").expect("kept");
+    middle.anchor = Anchor::Run(bottom.runs[0].id.clone());
+    let (_, took) = seven(|| window(reader, NOW, &middle).expect("read").expect("kept"));
+    eprintln!("window about a run near the bottom by start: {took:?}; {half} is half");
+    ask.by = By::Whole;
+    let (_, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!("window from the top by whole time: {took:?}");
+    ask.by = By::Started;
+    ask.find = vec![Find {
+        word: "t1".into(),
+        worktrees: Vec::new(),
+    }];
+    let (found, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!(
+        "window from the top finding t1: {took:?}; {} found",
+        found.total
+    );
+}
+
+/// Scrolls the whole list of a copy of a real store from the newest run to the oldest, a window
+/// at a time, as a person holding the down key asks: run it on purpose, in a release build, with
+/// `FG_SPEED_STORE` naming the folder that holds `store.sqlite`.
+#[test]
+#[ignore = "a measure, run on purpose on a copy of a store"]
+fn scroll_speed() {
+    let dir = std::path::PathBuf::from(std::env::var("FG_SPEED_STORE").expect("a store's folder"));
+    let reader = reader(&dir);
+    let now = i64::try_from(fastgate_base::time::now_ms()).expect("a time");
+    let mut ask = WindowAsk {
+        project: None,
+        since_ms: 0,
+        by: By::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: Anchor::Top,
+        around: 100,
+
+        narrowed: true,
+    };
+    let (mut windows, mut slowest, began) = (0, Duration::ZERO, Instant::now());
+    loop {
+        let asked = Instant::now();
+        let w = window(&reader, now, &ask).expect("read").expect("kept");
+        slowest = slowest.max(asked.elapsed());
+        windows += 1;
+        let read = usize::try_from(w.offset).expect("small") + w.runs.len();
+        if read >= usize::try_from(w.total).expect("small") {
+            eprintln!(
+                "{} runs scrolled in {windows} windows: {:?} in all, slowest {slowest:?}",
+                w.total,
+                began.elapsed()
+            );
+            break;
+        }
+        ask.anchor = Anchor::Run(w.runs.last().expect("a run").id.clone());
+    }
 }

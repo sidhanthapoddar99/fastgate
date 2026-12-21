@@ -6,6 +6,7 @@
 //! existing data after the migration. A build whose last known step is below that minimum refuses
 //! to open the store or start a write.
 
+mod full_runs;
 mod summaries;
 
 use super::open_error;
@@ -40,6 +41,7 @@ pub(crate) const MEANS_SCHEMA: u32 = 14;
 pub(crate) const OVERLAP_SCHEMA: u32 = 15;
 pub(crate) const SUMMARIES_SCHEMA: u32 = 16;
 pub(crate) const TRACKED_SCHEMA: u32 = 17;
+pub(crate) const FULL_RUNS_SCHEMA: u32 = 18;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -127,6 +129,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: TRACKED_SCHEMA,
         sql: TRACKED,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: FULL_RUNS_SCHEMA,
+        sql: full_runs::FULL_RUNS,
         oldest_usable: 4,
     },
 ];

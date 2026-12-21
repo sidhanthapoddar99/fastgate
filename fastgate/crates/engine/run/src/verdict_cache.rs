@@ -1,6 +1,7 @@
 //! The run's reused verdicts: an unchanged target of any runner answers from its last pass. No cache fault can replace the runner's judgment.
 
 mod answered;
+mod apart;
 mod around;
 mod boundary;
 mod cargo_advice;
@@ -99,6 +100,8 @@ pub struct Run<'a> {
     answers: tools::Answers,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
+    /// The environment each step starts with, by step name, read once per run.
+    step_environments: std::sync::Mutex<around::StepEnvironments>,
     reload: Reload<'a>,
     run_id: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
@@ -133,9 +136,14 @@ pub struct Run<'a> {
     drawn: BTreeSet<String>,
     /// Shared setup evidence is separate from the bounded diagnostic notes.
     revisions: Option<preparation::Revisions>,
+    /// The targets whose last look found no key by nature, such as a missing container image.
+    keyless: BTreeSet<String>,
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
+    /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
+    /// target whose folders alone moved names them.
+    start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
     /// older than it.
@@ -188,13 +196,21 @@ impl CheckoutIdentity {
 #[serde(rename_all = "snake_case")]
 pub enum SharedChange {
     Files,
+    /// Only the stamps of folders it reads moved: a name was made or removed in one, such as a
+    /// build folder, while every file it reads stayed the same.
+    Folders,
     Compiler,
     Both,
 }
 
 impl SharedChange {
     pub fn merge(self, other: Self) -> Self {
-        if self == other { self } else { Self::Both }
+        use SharedChange::*;
+        match (self, other) {
+            (one, two) if one == two => one,
+            (Files | Folders, Files | Folders) => Files,
+            _ => Both,
+        }
     }
 }
 
@@ -278,6 +294,7 @@ impl<'a> Run<'a> {
             languages: run.languages,
             answers: tools::Answers::new(keys),
             redactor: std::sync::OnceLock::new(),
+            step_environments: Default::default(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
@@ -301,8 +318,10 @@ impl<'a> Run<'a> {
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
             revisions: None,
+            keyless: BTreeSet::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
+            start_folders: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
@@ -695,7 +714,7 @@ impl<'a> Run<'a> {
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
             )));
         }
@@ -712,10 +731,12 @@ impl<'a> Run<'a> {
             )
         {
             if let Some(change) = change {
-                let (files, unnamed) = if change == SharedChange::Compiler {
-                    (Vec::new(), None)
-                } else {
-                    self.changed_files_since(&pending.before)
+                let (files, unnamed) = match change {
+                    SharedChange::Compiler => (Vec::new(), None),
+                    SharedChange::Folders => self.moved_folders(&target.name, &pending.before),
+                    SharedChange::Files | SharedChange::Both => {
+                        self.changed_files_since(&pending.before)
+                    }
                 };
                 let stale = StaleSharedBuild {
                     change,
@@ -736,7 +757,7 @@ impl<'a> Run<'a> {
                     &pending.launched,
                 ),
             )
-            .map_err(Unkeyable)?,
+            .map_err(Unkeyable::new)?,
             None => Vec::new(),
         };
         let key = match (&pending.grouped, target.build_mode) {
@@ -827,7 +848,7 @@ impl<'a> Run<'a> {
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));
         }
-        Unkeyable(text)
+        Unkeyable::new(text)
     }
 
     fn tell_what_it_writes(
@@ -880,6 +901,54 @@ impl<'a> Run<'a> {
             &fastgate_diag::codes::run::RUN_LEAVES_INPUT,
             shown,
         ));
+    }
+
+    /// The folders of declared reads whose stamp differs between the starting snapshot of
+    /// `target` and `before`, which only a name made or removed in them moves.
+    fn moved_folders(&self, target: &str, before: &Snapshot) -> (Vec<String>, Option<String>) {
+        let Some(start) = self.start_folders.get(target) else {
+            let why = "the starting snapshot sent no folder stamps";
+            return (Vec::new(), Some(why.into()));
+        };
+        let now = before.inputs().folder_stamp_rows();
+        let named: BTreeSet<&String> = start.keys().chain(now.keys()).collect();
+        let moved = named
+            .into_iter()
+            .filter(|folder| start.get(*folder) != now.get(*folder))
+            .map(PathBuf::from)
+            .collect();
+        // A read at the top of the checkout stamps the top itself, whose name is empty.
+        shown_changes(moved, |path| match path.as_os_str().is_empty() {
+            true => Some(".".to_owned()),
+            false => self.visible_ignored(path),
+        })
+    }
+
+    /// Notes the starting snapshot `before` of `target`: its key, which goes in `snapshots`, and
+    /// the first stamps of its folders, which a later look in this process never replaces.
+    fn note_start(
+        &mut self,
+        target: &str,
+        before: &Snapshot,
+        snapshots: &mut BTreeMap<String, String>,
+    ) {
+        snapshots.insert(target.to_owned(), before.key().to_owned());
+        let rows = || before.inputs().folder_stamp_rows();
+        self.start_folders
+            .entry(target.to_owned())
+            .or_insert_with(rows);
+    }
+
+    /// Takes the folder stamps of the starting snapshots this run took, by target, for the
+    /// workers that check them.
+    pub fn take_start_folders(&mut self) -> BTreeMap<String, BTreeMap<String, String>> {
+        std::mem::take(&mut self.start_folders)
+    }
+
+    /// Gives a worker the coordinator's folder stamps of `target`, which [`Self::moved_folders`]
+    /// compares with its own.
+    pub fn set_coordinator_folders(&mut self, target: &str, rows: BTreeMap<String, String>) {
+        self.start_folders.insert(target.to_owned(), rows);
     }
 
     /// Up to three paths of the key written after the run started, the ignored ones included,
@@ -1003,7 +1072,7 @@ impl Run<'_> {
         self.settled.remove(target);
         let why = "the shared preparation inputs could not be verified";
         self.refuse(target, why);
-        Err(Unkeyable(why.into()))
+        Err(Unkeyable::new(why.into()))
     }
 
     pub(crate) fn inspected(&self, target: &str) -> bool {

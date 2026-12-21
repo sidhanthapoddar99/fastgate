@@ -730,6 +730,7 @@ mod tests {
             before_handoff: None,
             baseline: Default::default(),
             snapshots: Default::default(),
+            start_folders: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             warnings: Vec::new(),
             started_at: None,

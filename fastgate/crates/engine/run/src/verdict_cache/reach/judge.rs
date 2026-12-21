@@ -81,7 +81,7 @@ impl Reader<'_> {
                         "`{option}`{place} sends `{program}` to another engine, whose images are not asked for"
                     ));
                 } else {
-                    self.found.engines.insert(engine);
+                    self.found.starts(line.entry, engine);
                 }
             }
         }
@@ -114,7 +114,7 @@ impl Reader<'_> {
             }
             explanations.push(explanation);
         }
-        Unkeyable(explanations.join("\n") + &self.found.data_note())
+        Unkeyable::new(explanations.join("\n") + &self.found.data_note())
     }
 }
 

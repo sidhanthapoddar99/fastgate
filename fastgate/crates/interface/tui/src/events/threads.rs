@@ -115,6 +115,7 @@ pub(super) fn documents(
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
                 Ask::RunsOf(project) => source.want_runs_of(project),
+                Ask::RunsWindow(ask) => source.want_runs_window(ask),
             }
         }
         if refresh {

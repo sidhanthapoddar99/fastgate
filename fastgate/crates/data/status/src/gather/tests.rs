@@ -247,3 +247,40 @@ fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_o
     assert_eq!(limit(Runs::Setting), 200);
     assert_eq!(limit(Runs::Exactly(100)), 100);
 }
+
+#[test]
+fn the_window_of_runs_is_read_at_once_when_asked_and_left_out_when_not() {
+    let home = tempfile::tempdir().expect("temp");
+    store_with(home.path(), &[("q1", "q"), ("p1", "p"), ("p2", "p")]);
+    let mut g = Gatherer::new(Setup {
+        home: Ok(home.path().to_owned()),
+        ..setup()
+    });
+    g.capabilities = Some(Vec::new());
+    assert_eq!(g.first().runs_window, None);
+    let ask = RunsAsk {
+        project: Some("p".into()),
+        since_ms: 0,
+        by: crate::doc::RunsBy::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: crate::doc::RunsAnchor::Run("p1".into()),
+        around: 0,
+
+        narrowed: true,
+    };
+    g.want_runs_window(Some(ask.clone()));
+    let status = g.first();
+    let window = status
+        .runs_window
+        .as_ref()
+        .and_then(Part::read)
+        .expect("read at once");
+    let ids: Vec<&str> = window.runs.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        (&window.asked, window.total, window.offset, ids),
+        (&ask, 2, 1, vec!["p1"])
+    );
+    g.want_runs_window(None);
+    assert_eq!(g.first().runs_window, None);
+}

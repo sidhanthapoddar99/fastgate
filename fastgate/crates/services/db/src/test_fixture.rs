@@ -34,6 +34,12 @@ pub(crate) fn startup_stage(stage: &str) {
     }
 }
 
+/// The server of `file`'s run, held as the run's admitted command holds it, from a test that is
+/// not in the run's queue scope.
+pub fn joined(file: &crate::RunFile) -> fastgate_diag::Result<crate::server::Server> {
+    crate::server::join(file)
+}
+
 pub struct Fixture {
     path: PathBuf,
     token: String,

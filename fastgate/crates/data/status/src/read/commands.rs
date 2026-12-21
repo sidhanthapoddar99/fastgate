@@ -99,7 +99,7 @@ fn gone(worktree: &str) -> bool {
     matches!(Path::new(worktree).try_exists(), Ok(false))
 }
 
-fn run(c: &kept::Command) -> CommandRun {
+pub(crate) fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
         project: c.project.clone(),

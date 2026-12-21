@@ -43,7 +43,8 @@ pub(super) fn failed_setup_returns_every_copy(root: &Path) {
 
 pub(super) fn registered_targets_share_small_servers(root: &Path) {
     let (_, mut db) = scenario(root);
-    db.server.max_connections = 10;
+    // A pool of 6 beside the five superuser slots.
+    db.server.max_connections = 11;
     let lease = common::admit(&db_dir(), root);
     let too_large = open_target(&db, &lease, Instant::now()).expect_err("16 do not fit in 6");
     assert_eq!(
@@ -174,7 +175,7 @@ pub(super) fn a_short_server_runs_fewer_cases_at_once(root: &Path) {
 /// it could not when the build's connections went uncounted.
 pub(super) fn a_template_build_holds_one_cases_room(root: &Path) {
     let (marks, mut first) = scenario(root);
-    first.server.max_connections = 10;
+    first.server.max_connections = 11;
     first.connections_per_case = 3;
     let mut second = first.clone();
     second
@@ -221,13 +222,13 @@ pub(super) fn a_template_build_holds_one_cases_room(root: &Path) {
 }
 
 /// A target that waits for room to build its template lets the build's turn go while it waits, so
-/// a sized session that holds the room it lacks can take the turn, build, and end. Ten connections
-/// leave six: a target with a case of two holds three, the waiting target's registration one, and
+/// a sized session that holds the room it lacks can take the turn, build, and end. Eleven connections
+/// leave six beside the superuser's five: a target with a case of two holds three, the waiting target's registration one, and
 /// the sized session the last two, so the waiting target finds no room for its build's four until
 /// the others end.
 pub(super) fn a_target_waiting_for_room_lets_the_build_turn_go(root: &Path) {
     let (_marks, mut waiting) = scenario(root);
-    waiting.server.max_connections = 10;
+    waiting.server.max_connections = 11;
     waiting.connections_per_case = 3;
     waiting.build_env.insert("FG_TURN".into(), "waiting".into());
     let mut busy = waiting.clone();

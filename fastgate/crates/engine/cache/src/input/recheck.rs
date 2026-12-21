@@ -109,7 +109,7 @@ pub(crate) fn verify_shared(
     let look = cell.get_or_init(|| {
         let path = root.join(&input.path);
         recheck_input_at(root, path, input.kind, Some(input), SystemTime::now())
-            .map_err(|error| Unkeyable(error.to_string()))
+            .map_err(|error| Unkeyable::new(error.to_string()))
     });
     match look {
         Ok(current) if current.digest == input.digest => Ok(()),
