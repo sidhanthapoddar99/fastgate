@@ -871,6 +871,11 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
             .0
             .contains(&("PRIVATE_FILE".into(), "one-use".into()))
     );
+    let mut broker = Copy::none(&launcher.launch_env());
+    broker.set.insert("DATABASE_URL".into(), "broker".into());
+    let (child, _) = launcher.bound_env(&[], Some(&broker));
+    assert!(child.contains(&("PRIVATE_FILE".into(), "one-use".into())));
+    assert!(child.contains(&("DATABASE_URL".into(), "broker".into())));
     let hooks = launcher.launch_env();
     assert!(!hooks.set.contains_key("PRIVATE_FILE"));
     let registration = hooks.recorded([]);

@@ -31,6 +31,7 @@ class Plugin:
         self.root, self.prefix = real(job["root"]) + os.sep, real(sys.prefix) + os.sep
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
+        self.batch, self.exact_filter = job.get("batch"), job.get("exact_filter")
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
@@ -66,9 +67,37 @@ class Plugin:
         return file not in self.others if self.mine is None else file in self.mine
 
     @pytest.hookimpl(tryfirst=True)
+    def pytest_configure(self, config):
+        # xdist reads this while constructing its controller in pytest_configure.
+        if self.batch and self.batch[0]:
+            if config.getoption("maxworkerrestart", None) not in (None, "0", 0):
+                raise pytest.UsageError("a resource batch cannot restart a worker")
+            config.option.maxworkerrestart = "0"
+
+    def check_batch(self, config):
+        workers, paths = self.batch
+        option = config.option
+        if (self.controller != bool(workers)
+                or (getattr(option, "numprocesses", None) or 0) != workers
+                or (getattr(option, "tx", None) or []) != ["popen"] * workers
+                or getattr(option, "px", None)
+                or getattr(option, "maxprocesses", None) is not None):
+            raise pytest.UsageError("the local worker count must match the resource batch")
+        if not workers:
+            return
+        # Inspect pytest's parsed options, including the project's and environment's addopts.
+        if (option.keyword or option.markexpr or option.deselect or option.collectonly
+                or getattr(option, "lf", False) or getattr(option, "stepwise", False)
+                or option.ignore or option.ignore_glob or any("::" in path for path in config.args)
+                or option.file_or_dir != paths):
+            raise pytest.UsageError("a resource batch requires the full test selection")
+
+    @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session):
         self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
         self.controller = self.plugins.hasplugin("dsession")
+        if self.batch:
+            self.check_batch(session.config)
         limit = session.config.getoption("maxfail", 0)
         if limit and not self.controller:
             # A failure may only miss a file of another process, so fastgate counts them, over all.
@@ -137,8 +166,9 @@ class Plugin:
             asked = {tuple(case) for case in self.cases}
             config.hook.pytest_deselected(items=[item for key, item in mine if key not in asked])
             mine = [(key, item) for key, item in mine if key in asked]
-            for file, name in sorted(asked - {key for key, _ in mine}):
-                self.send("fault", message="pytest found no case %s in %s" % (name, file))
+            if not self.exact_filter:
+                for file, name in sorted(asked - {key for key, _ in mine}):
+                    self.send("fault", message="pytest found no case %s in %s" % (name, file))
         if self.holds is not None:
             # The name a filter reads is all after the first space of an ID; it holds one of the texts.
             held = lambda name: any(text in name for text in self.holds)

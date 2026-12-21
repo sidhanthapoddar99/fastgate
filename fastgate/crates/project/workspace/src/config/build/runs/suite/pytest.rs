@@ -47,7 +47,24 @@ pub(super) fn tool(def: &TargetDef, faults: &mut Vec<Diagnostic>) -> SuiteTool {
             })
         }
     };
-    SuiteTool::Pytest { split, database }
+    let batch =
+        if !split && let Some(binding) = def.resources.as_ref().and_then(|list| list.first()) {
+            let width = batch_width(def).and_then(std::num::NonZeroU32::new);
+            if width.is_none() {
+                faults.push(binding.diagnostic(
+                    &codes::config::BAD_VALUE,
+                    "count the pytest controller and use at most one fixed local worker count",
+                ));
+            }
+            width
+        } else {
+            None
+        };
+    SuiteTool::Pytest {
+        split,
+        database,
+        batch,
+    }
 }
 
 fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
@@ -73,9 +90,9 @@ fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
     None
 }
 
-/// A fixed batch has one controller and one copy per local worker.
+/// Width including the controller. A fixed batch has one controller and one copy per local worker.
 /// Other ways to choose a worker count cannot prove that mapping.
-pub(in crate::config::build) fn pytest_workers(def: &TargetDef) -> Option<u32> {
+fn batch_width(def: &TargetDef) -> Option<u32> {
     let mut count = None;
     let mut words = def.args.iter().map(|arg| arg.value.as_str());
     while let Some(word) = words.next() {
@@ -84,10 +101,9 @@ pub(in crate::config::build) fn pytest_workers(def: &TargetDef) -> Option<u32> {
         }
         let value = if matches!(word, "-n" | "--numprocesses") {
             words.next()?
-        } else if let Some(value) = word
-            .strip_prefix("--numprocesses=")
-            .or_else(|| word.strip_prefix("-n"))
-        {
+        } else if let Some(value) = word.strip_prefix("--numprocesses=") {
+            value
+        } else if let Some(value) = word.strip_prefix("-n") {
             value.strip_prefix('=').unwrap_or(value)
         } else if ["--tx", "--px", "--maxprocesses"]
             .iter()
@@ -101,5 +117,5 @@ pub(in crate::config::build) fn pytest_workers(def: &TargetDef) -> Option<u32> {
             return None;
         }
     }
-    count
+    count.unwrap_or(0u32).checked_add(1)
 }

@@ -32,6 +32,7 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
     };
     let (file, name) = file_and_name(root, id);
     Job {
+        exact_filter: true,
         cases: Some(vec![(file.to_owned(), name.to_owned())]),
         ..Job::only(vec![file.to_owned()])
     }

@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
+pub(super) use suite::not_built;
 pub use suite::{Suite, SuiteTool, WorkerDatabase};
-pub(super) use suite::{not_built, pytest_workers};
 pub(crate) use suite::{runner_is_built, suite_owns_flag};
 
 /// What one target runs, and how.
@@ -109,7 +109,8 @@ impl RunKind {
                 | Self::Suite(Suite {
                     tool: SuiteTool::Pytest {
                         split: false,
-                        database: None
+                        database: None,
+                        ..
                     },
                     ..
                 })

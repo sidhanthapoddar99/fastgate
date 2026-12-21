@@ -68,6 +68,7 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         SuiteTool::Pytest {
             split: true,
             database: None,
+            batch: None,
         },
         SuiteTool::Vitest {
             runtime: Default::default(),
@@ -120,7 +121,8 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
         tool("runner = 'pytest'\nsplit = false"),
         SuiteTool::Pytest {
             split: false,
-            database: None
+            database: None,
+            batch: None,
         }
     );
     assert_eq!(

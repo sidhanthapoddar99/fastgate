@@ -17,6 +17,8 @@ def pytest_configure(config):
     assert not any(k in env for k in ("FASTGATE_MANIFEST","FASTGATE_COPY","BATCH_PATH","MAIL_TOKEN"))
     assert env["DATABASE_URL"]=="endpoint-0"
     assert env["WORKER_DATABASE_URLS"]=="endpoint-1 endpoint-2"
+    if role=="controller":
+        assert "PYTEST_XDIST_WORKER_COUNT" not in env and "PYTEST_XDIST_TESTRUNUID" not in env
     if role!="controller":
         env["DATABASE_URL"]=env["WORKER_DATABASE_URLS"].split()[int(role[2:])]
     with open(env["LOG"],"a") as log:
@@ -87,6 +89,9 @@ fn whole_pytest_receives_the_controller_and_ordered_worker_urls() {
             ("OLD_DATABASE_URL", "wrong"),
             ("PGOPTIONS", "wrong"),
             ("SECRET_DSN", "host=wrong"),
+            ("PYTEST_XDIST_WORKER", "gw0"),
+            ("PYTEST_XDIST_WORKER_COUNT", "7"),
+            ("PYTEST_XDIST_TESTRUNUID", "stale"),
         ]);
         let env = &inherited[..];
         let (doc, out) = p.json(RUN, env);
@@ -296,3 +301,5 @@ def test_other():
         assert_eq!(fs::read_to_string(log).unwrap(), "started");
     });
 }
+
+mod guard;

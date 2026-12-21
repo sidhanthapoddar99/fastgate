@@ -231,7 +231,7 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
-    let count = loaded.copy_width(&t.run.resources);
+    let count = loaded.copy_width(t.run);
     if count > 1
         && matches!(t.run.kind, RunKind::Suite(_))
         && (t.filter.is_some() || t.run.left_out().next().is_some())
@@ -461,6 +461,8 @@ fn resource_exports_cannot_override_broker_settings() {
     for key in ["DATABASE_URL", "pgservicefile", "db_path", "WORKER_URLS"] {
         assert!(broker_conflict(key, "other", &env, Some("worker_urls")));
     }
+    assert!(broker_conflict("OTHER", "host=elsewhere", &env, None));
+    assert!(broker_conflict("OTHER", "postgresql://outside", &env, None));
     assert!(!broker_conflict(
         "MAIL_PORT",
         "1234",

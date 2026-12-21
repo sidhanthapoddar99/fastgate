@@ -120,11 +120,7 @@ impl Runner for PytestRunner<'_> {
         }
         if let Some(mut stop) = tally.stop.take() {
             // Cases that a broken run lost cannot be told from those it left.
-            // An investigation would start another interpreter with
-            // state the failed process may have changed.
-            stop.remaining = stop
-                .remaining
-                .filter(|_| tally.faults.is_empty() && ctx.run.resources.is_empty());
+            stop.remaining = stop.remaining.filter(|_| tally.faults.is_empty());
             phase.advance(Move::Failure);
             phase.advance(Move::Drained);
             phase.advance(Move::Reconciled(stop));

@@ -220,7 +220,7 @@ def private_dir(worker_id):
     return Path(paths[index])
 ```
 
-Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. Fastgate stops before the first copy if the grant is too small. Keep worker settings out of pytest addopts and use one explicit local worker count. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
+Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. Fastgate stops before the first copy if the grant is too small. Use one explicit local worker count. Every private resource needs one copy per worker plus one for the controller. A read-only service with `share: run` can serve the whole batch. Keep selectors like `-k`, extra paths, pool limits and worker restarts out of both `args` and pytest addopts. Fastgate checks the effective settings before dispatch. It clears inherited xdist roles and disables worker replacement because a replacement has no clean copy. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
 
 The suite gets the published values after Python discovery. A resource publishing a database connection replaces inherited database settings, including libpq options. Keep the existing database controller and a resource pool on separate targets. A failed or interrupted pytest process ends its batch. Fastgate will not run more files against its changed state.
 

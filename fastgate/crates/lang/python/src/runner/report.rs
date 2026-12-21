@@ -18,14 +18,18 @@ fn native_database_retirement_fault_survives_an_empty_pytest_run() {
     assert_eq!(report.faults[0].cause, "cleanup failed");
 }
 
-pub(super) fn executed(target: &str, filter: Option<&Filter>, mut tally: Tally<'_>) -> Executed {
+pub(super) fn executed(target: &str, filter: Option<&Filter>, tally: Tally<'_>) -> Executed {
     let mut rows = tally.rows.iter();
     let failed = rows.any(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut));
     let inventory = match filter {
-        // A filter that takes no case is the one miss that another target's match may excuse, and
-        // the plugin's own word for it adds nothing.
-        Some(filter) if tally.rows.is_empty() && !tally.killed && tally.version.is_some() => {
-            tally.faults.clear();
+        // Only a completed collection can miss. A start event alone says
+        // nothing about an interpreter that died while configuring pytest.
+        Some(filter)
+            if tally.rows.is_empty()
+                && tally.faults.is_empty()
+                && !tally.killed
+                && tally.version.is_some() =>
+        {
             Listing::Missed(filter.missed(target))
         }
         _ => {
