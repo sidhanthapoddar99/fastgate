@@ -5,9 +5,17 @@ use crate::machine::units::group::ledger::{self, Ledger};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// The extension of a witness folder's name.
+const FOLDER: &str = "members";
+
 /// The folder beside a launch's acknowledgement where its witness lives.
 pub(crate) fn witness_dir(ack: &Path) -> PathBuf {
-    ack.with_extension("members")
+    ack.with_extension(FOLDER)
+}
+
+/// Whether an entry of the launch folder has the name of a witness folder.
+pub(crate) fn is_witness(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|ext| ext == FOLDER)
 }
 
 /// The file inside that folder which names the witnessed members.

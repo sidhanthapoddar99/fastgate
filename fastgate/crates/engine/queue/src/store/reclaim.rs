@@ -636,8 +636,8 @@ impl Store {
         fastgate_base::fs::flock::FileLock::try_exclusive(file).ok()
     }
 
-    /// Removes retired leases older than a week, the acknowledgements and logs of runs whose lease
-    /// is gone, and hidden files writers left behind. Every folder is opened through the folder
+    /// Removes retired leases older than a week, the acknowledgements, witnesses and logs of runs
+    /// whose lease is gone, and hidden files writers left behind. Every folder is opened through the folder
     /// above it, never through a link, and must be the folder the queue pinned when it opened, so
     /// nothing outside the queue is ever removed.
     fn prune(&self) {
@@ -675,6 +675,7 @@ impl Store {
         }
         if let Ok(fd) = open_pinned(Some(&root), Path::new("launch"), self.pinned("launch")) {
             let _ = prune_dir(&fd, false, &run_gone);
+            let _ = prune_witnesses(&fd, &run_gone);
         }
         let Ok(kept) = open_pinned(None, self.kept(), self.kept_pinned()) else {
             return;
@@ -766,6 +767,32 @@ fn prune_folders(dir: &Dir) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Removes the old witness folders in the launch folder `fd` whose run `may_go` says is gone. A
+/// starter that died before its run was known to have started leaves one that no lease names. Only
+/// a folder that holds plain files goes, and each is reached relative to the folder above it.
+fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<()> {
+    let old = |name: &String| {
+        fd.entry(name).is_ok_and(|entry| {
+            let mtime_ms = (entry.modified_secs as u64).saturating_mul(1000);
+            now_ms().saturating_sub(mtime_ms) > RETIRED_KEEP_MS
+        })
+    };
+    let names = fd.names()?.into_iter().filter(|name| {
+        crate::machine::witness::is_witness(name) && may_go(name.as_bytes()) && old(name)
+    });
+    for name in names.take(REMOVALS_PER_FOLDER) {
+        let Ok(folder) = open_pinned(Some(fd), Path::new(&name), None) else {
+            continue;
+        };
+        for file in folder.names()? {
+            let _ = folder.remove(&file);
+        }
+        drop(folder);
+        let _ = fd.remove_folder(&name);
+    }
+    Ok(())
+}
+
 /// Removes old files in the folder `fd`, each looked at and removed relative to it, so a link
 /// planted anywhere cannot point the prune outside the queue. With `keep_json`, only hidden
 /// leftovers go; otherwise a file goes when it is old and `may_go` allows it.
@@ -813,6 +840,43 @@ mod tests {
     fn old_file(path: &Path) {
         std::fs::write(path, b"{}").expect("write");
         age(path, RETIRED_KEEP_MS + 1_000);
+    }
+
+    /// A launcher makes its witness folder before its run is known to have started, so a starter
+    /// that dies there leaves one that no lease ever names.
+    #[test]
+    fn the_prune_removes_a_witness_folder_that_no_lease_names() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let folder = |run: &str, old: bool| {
+            let ack = store.dir("launch").join(format!("{run}+1.ack"));
+            let path = crate::machine::witness::witness_dir(&ack);
+            std::fs::create_dir(&path).expect("dir");
+            let file = crate::machine::witness::witness_file(&ack);
+            std::fs::write(&file, b"{}").expect("write");
+            if old {
+                let when = std::time::SystemTime::now()
+                    - std::time::Duration::from_millis(RETIRED_KEEP_MS + 1_000);
+                std::fs::File::open(&path)
+                    .and_then(|f| f.set_modified(when))
+                    .expect("aged");
+            }
+            path
+        };
+        let (orphan, young) = (folder("orphan", true), folder("young", false));
+        let live = folder("live", true);
+        std::fs::write(store.dir("leases").join("live.json"), b"{}").expect("lease");
+        let foreign = store.dir("launch").join("orphan+2.other");
+        std::fs::create_dir(&foreign).expect("dir");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).expect("dir");
+        std::fs::write(outside.join("precious"), b"x").expect("write");
+        let linked = store.dir("launch").join("orphan+3.members");
+        std::os::unix::fs::symlink(&outside, &linked).expect("link");
+        store.prune();
+        assert!(!orphan.exists(), "no lease names it and it is old");
+        assert!(young.exists() && live.exists() && foreign.exists());
+        assert!(outside.join("precious").exists(), "never through a link");
     }
 
     #[test]
