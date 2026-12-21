@@ -344,14 +344,35 @@ fn poll_receipt(
     ))
 }
 
-pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
+/// Why a receipt gives no answer.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unread {
+    /// The read did not end in time, which says nothing about the receipt.
+    Late(String),
+    Wrong(String),
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Late(why) | Self::Wrong(why)) = self;
+        f.write_str(why)
+    }
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Self {
+        Self::Wrong(why)
+    }
+}
+
+pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, Unread> {
     let Some(text) = read_receipt(path)? else {
         return Ok(false);
     };
     Ok(claimed_lines(path, seq, &text)?.is_some())
 }
 
-fn read_receipt(path: &Path) -> Result<Option<String>, String> {
+fn read_receipt(path: &Path) -> Result<Option<String>, Unread> {
     let owned = path.to_path_buf();
     #[cfg(test)]
     let stall = crate::stalls::take(crate::stalls::Point::StartupAckRead);
@@ -363,8 +384,27 @@ fn read_receipt(path: &Path) -> Result<Option<String>, String> {
     match text {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
+        Err(e) => {
+            let why = format!("{} cannot be read: {e}", path.display());
+            Err(match e.kind() {
+                std::io::ErrorKind::TimedOut => Unread::Late(why),
+                _ => Unread::Wrong(why),
+            })
+        }
     }
+}
+
+/// As [`read_ack`], for a run that has ended and has no answer but this one. A read that comes too
+/// late is asked again until `end`.
+pub(super) fn read_ack_until(path: &Path, seq: u64, end: Instant) -> Result<Option<Ack>, Unread> {
+    bounded_io::within(Some(end), || {
+        loop {
+            match read_ack(path, seq) {
+                Err(Unread::Late(_)) if Instant::now() < end => {}
+                read => return read,
+            }
+        }
+    })
 }
 
 fn claimed_lines<'a>(
@@ -418,7 +458,7 @@ fn parse_started(rest: &str) -> Option<(Start, Option<String>)> {
 }
 
 /// What the launcher at the given path wrote, or None when it has no start event yet.
-pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
+pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, Unread> {
     let Some(text) = read_receipt(path)? else {
         return Ok(None);
     };

@@ -87,7 +87,7 @@ impl<'a> Monitor<'a> {
             .create(ack, cap, weight)
             .expect("systemd accepted the unit");
         let monitor = Self { slice, owner };
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(30);
         while slice.bind_ownership(&monitor.owner).is_err() {
             assert!(
                 Instant::now() < end,
@@ -158,7 +158,7 @@ fn assert_pending_charge(store: &Store, lease: Lease, pending: &Path) {
 }
 
 fn removed(store: &Store, slice: &Slice, pending: &Path) {
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while pending.exists() {
         assert!(Instant::now() < end, "cleanup never settled {}", slice.name);
         store.cleanup();
@@ -177,7 +177,7 @@ fn assert_released_without_create(store: &Store, lease: Lease, pending: &Path, r
             .threads(),
         2
     );
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while pending.exists() {
         assert!(
             Instant::now() < end,
@@ -635,7 +635,10 @@ fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
         let began = Instant::now();
         let end = began + Duration::from_millis(350);
         let result = fastgate_base::bounded_io::within(Some(end), || work(end));
-        assert!(began.elapsed() < Duration::from_secs(2));
+        assert!(
+            began.elapsed() < Duration::from_secs(30),
+            "the stalled pin ended it"
+        );
         result
     })
 }

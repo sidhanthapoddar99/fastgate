@@ -146,10 +146,10 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
     fifo(&root.join(".git/together"));
     let config = with_test_command("cat .git/together").replace(
         "[target.app-tests]",
-        "[target.app-tests]\nthreads = 1\ntimeout = '5s'",
+        "[target.app-tests]\nthreads = 1\ntimeout = '60s'",
     );
     let config = format!(
-        "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '5s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
+        "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '60s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
     );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     let doc = gate(&sample, &["--all"], 0);

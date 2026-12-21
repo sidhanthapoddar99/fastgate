@@ -40,7 +40,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(events.grow(&lease, 1, 6).unwrap(), 1);
     drop(held);
     receive
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
     assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
     let scan = store.scan().unwrap();

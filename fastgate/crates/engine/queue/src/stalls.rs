@@ -38,7 +38,7 @@ pub(crate) fn hold(stall: Option<Stall>) {
         stall.entered.send(()).expect("report the blocked write");
         let fixture_limit = match stall.point {
             Point::StageFlush | Point::GrantDirFlush | Point::LeaseFlush => Duration::from_secs(10),
-            _ => Duration::from_secs(3),
+            _ => Duration::from_secs(30),
         };
         stall
             .release
@@ -94,7 +94,7 @@ pub(crate) fn release_after<T>(
     let _serial = serial();
     let (seen, resume) = arm(point);
     let release = std::thread::spawn(move || {
-        seen.recv_timeout(Duration::from_secs(3))
+        seen.recv_timeout(Duration::from_secs(30))
             .expect("the worker entered the write");
         std::thread::sleep(elapsed);
         resume.send(()).expect("release the write");

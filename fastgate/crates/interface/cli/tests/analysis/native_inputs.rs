@@ -154,6 +154,49 @@ boundary = 'lane-shared-tests'
     }
 }
 
+/// `tsc` names a generated file in Cargo's build folder, and `step` runs there during the check.
+fn while_tsc_reads_a_generated_file(step: &str) -> (Value, i32) {
+    let sample = fixture("");
+    let root = sample.dir.path();
+    let named = TSC
+        .replace(
+            "files() {",
+            "files() {\n    printf '%s/target/gen/types.ts\\n' \"$top\"",
+        )
+        .replace(
+            "echo check >>",
+            &format!("(cd \"$top/target\" && {step})\necho check >>"),
+        );
+    fs::write(root.join("app/tsc"), named).unwrap();
+    write(root, ".gitignore", "target/\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "read a generated file"]);
+    for (name, text) in [
+        (".rustc_info.json", "{}"),
+        ("debug/app.d", ""),
+        ("gen/types.ts", "export type Made = 1;\n"),
+    ] {
+        write(&root.join("target"), name, text);
+    }
+    let args = ["typecheck", "--changed", "HEAD~2", "app-types"];
+    let (report, output) = sample.json(&args);
+    (report, code(&output))
+}
+
+#[test]
+fn a_file_that_tsc_names_in_cargos_build_folder_still_stops_the_check_when_it_changes() {
+    let (report, exit) = while_tsc_reads_a_generated_file("echo > debug/app.d");
+    assert_eq!(exit, 0, "a build beside the check: {report}");
+    let edit = "echo 'export type Made = 2;' > gen/types.ts";
+    let (report, exit) = while_tsc_reads_a_generated_file(edit);
+    assert_eq!(exit, 3, "the generated file: {report}");
+    let text = report.to_string();
+    assert!(
+        text.contains("FG9013") && text.contains("target/gen/types.ts"),
+        "{report}"
+    );
+}
+
 const ROOT_VARIANTS: [(&str, &str); 3] = [
     ("leading-dot-types", "./app"),
     ("trailing-slash-types", "app/"),

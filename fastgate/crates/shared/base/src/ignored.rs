@@ -12,6 +12,9 @@ pub const CACHES: &[&str] = &[
     ".claude", ".codex", ".cursor", ".gemini", ".grok", ".playwright-mcp",
 ];
 
+/// The file Cargo writes at the top of its build folder: what it knows of the compiler.
+pub const CARGO_MARKER: &str = ".rustc_info.json";
+
 /// A folder counts by content up to these sizes, and by path, size and time above them.
 pub const READ_FILES: usize = 5_000;
 pub const READ_BYTES: u64 = 256 << 20;

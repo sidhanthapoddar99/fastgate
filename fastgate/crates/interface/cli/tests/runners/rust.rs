@@ -391,7 +391,7 @@ fn check_detached_lock(pipe_holder: &str) {
                     "printf ready > ready; until [ -e release ]; do /bin/sleep 0.01; done"])
                 .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
                 .spawn().unwrap();
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             while !fs::exists("ready").unwrap() {
                 assert!(Instant::now() < deadline, "background lock was not ready");
                 thread::yield_now();

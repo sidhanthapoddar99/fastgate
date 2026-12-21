@@ -123,8 +123,9 @@ pub const CANNOT_START: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "a runner's program could not be started",
     explain: "fastgate could not start the target's program, its `wrap` prefix, or the runner's tool, \
-named by the target's command or toolchain. Read the log and install the project's tools.",
-    next: Some("mise install"),
+named by the target's command or toolchain, or could not set up what the target needs to run. The cause \
+says which. Install a tool that is missing. Run again when the machine or systemd was too slow to answer.",
+    next: Some("fastgate last"),
 };
 
 pub const STEP_FAILED: Code = Code {

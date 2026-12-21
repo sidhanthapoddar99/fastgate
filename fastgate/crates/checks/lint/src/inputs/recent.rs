@@ -13,6 +13,7 @@ mod roots;
 #[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
+use left_out::Builds;
 pub use left_out::LeftOut;
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
@@ -28,7 +29,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::collections::{BTreeSet, HashSet};
 #[cfg(target_os = "linux")]
-use std::ffi::{CStr, OsStr};
+use std::ffi::OsStr;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
@@ -71,17 +72,23 @@ impl Window {
     }
 
     /// Scans `roots`. `names` are the files outside the scan whose moved change time passed as a
-    /// link that another checkout made.
-    pub(crate) fn verify(&self, roots: &Roots, names: &[PathBuf]) -> io::Result<bool> {
+    /// link that another checkout made, and `inputs` the files that the tools named, which count
+    /// also in a folder the scan passes by.
+    pub(crate) fn verify(
+        &self,
+        roots: &Roots,
+        names: &[PathBuf],
+        inputs: &[&Path],
+    ) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
-            closed_scratch: &roots.closed_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
             excused: OnceLock::new(),
             moved: Mutex::default(),
+            builds: Builds::default(),
         };
         let mut tasks = Vec::new();
         for tree in &roots.trees {
@@ -113,6 +120,7 @@ impl Window {
         crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
+        scanner.named(inputs)?;
         scanner.settle()?;
         Ok(scanner.fifo.into_inner())
     }
@@ -121,13 +129,13 @@ impl Window {
 #[cfg(target_os = "linux")]
 struct Scanner<'a> {
     window: &'a Window,
-    closed_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
     /// The first file whose moved change time passed as a link made elsewhere.
     excused: OnceLock<PathBuf>,
     /// The folders a path went through that changed during the check.
     moved: Mutex<BTreeSet<PathBuf>>,
+    builds: Builds,
 }
 
 #[cfg(target_os = "linux")]
@@ -159,6 +167,20 @@ impl Scanner<'_> {
             ),
             _ => Ok(()),
         }
+    }
+
+    /// Checks `inputs` in the build folders that the scan passed by.
+    fn named(&self, inputs: &[&Path]) -> io::Result<()> {
+        let named = self.window.left_out.named(inputs, &self.builds)?;
+        for step in &named.steps {
+            let meta = at(step, statat(CWD, step, AtFlags::SYMLINK_NOFOLLOW))?;
+            at(step, self.check_target(step, &meta))?;
+        }
+        let mut todo = Vec::new();
+        for input in named.inputs {
+            self.link(input, &mut todo)?;
+        }
+        todo.iter().try_for_each(|folder| self.walk(folder))
     }
 
     fn walk(&self, root: &Path) -> io::Result<()> {
@@ -200,17 +222,13 @@ impl Scanner<'_> {
             if self
                 .window
                 .left_out
-                .leaves_out(&child, kind == FileType::Directory)
+                .leaves_out(&child, kind == FileType::Directory, &self.builds)
             {
                 continue;
             }
             at(&child, self.check_file(&child, &meta))?;
             match kind {
-                FileType::Directory => {
-                    if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
-                        todo.push(child);
-                    }
-                }
+                FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
                 FileType::Fifo => self.fifo.store(true, Ordering::Relaxed),
@@ -218,34 +236,6 @@ impl Scanner<'_> {
             }
         }
         at(path, self.window.check(&at(path, fstat(&fd))?))
-    }
-
-    fn closed_scratch_dir(
-        &self,
-        path: &Path,
-        parent: &OwnedFd,
-        name: &CStr,
-        before: &Stat,
-    ) -> io::Result<bool> {
-        // A stale test fixture can leave a fully inaccessible directory in ignored build
-        // scratch. Explicit roots and symlink targets still go through the ordinary scanner.
-        if before.st_mode & 0o777 != 0
-            || !self
-                .closed_scratch
-                .iter()
-                .any(|root| path.starts_with(root))
-            || !matches!(open_directory(parent, name), Err(rustix::io::Errno::ACCESS))
-        {
-            return Ok(false);
-        }
-        let after = at(path, statat(parent, name, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(path, self.window.check(&after))?;
-        if (before.st_dev, before.st_ino, before.st_mode)
-            != (after.st_dev, after.st_ino, after.st_mode)
-        {
-            return Err(changed("a Cargo scratch directory changed during the scan"));
-        }
-        Ok(true)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {

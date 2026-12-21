@@ -106,14 +106,15 @@ fn unrelated_startup_does_not_charge_the_other_service() {
         .unwrap();
         let script = p.dir.path().join("boot.sh");
         let mut body = fs::read_to_string(&script).unwrap();
-        body.push_str("python3 -c 'import threading; threading.Event().wait(6)'\n");
+        // The other target runs while this service still starts, or neither goes on.
+        body.push_str("until [ -e \"$STATE/other-ran\" ]; do sleep 0.05; done\n");
         fs::write(script, body).unwrap();
+        let ran = format!("command=['touch','{}']", root.join("other-ran").display());
         target(p, |s| {
-            s.replace(
-                "[target.b]",
-                "[target.b]\nresources=['other']\ntimeout='4s'",
-            )
-            .replace("command=['sh','client.sh']", "command=['true']")
+            let (a, b) = s.split_once("[target.b]").unwrap();
+            let a = a.replace("command=['sh','client.sh']", "command=['true']");
+            let b = b.replace("command=['sh','client.sh']", &ran);
+            format!("{a}[target.b]\nresources=['other']{b}")
         });
         let (doc, out) = p.json(BOTH, env);
         assert!(

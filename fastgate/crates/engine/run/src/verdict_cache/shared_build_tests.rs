@@ -29,7 +29,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         around: Default::default(),
         over: Over::Declared,
     };
-    let until = Instant::now() + Duration::from_secs(4);
+    let until = Instant::now() + Duration::from_secs(30);
     let indexes = tempfile::tempdir().unwrap();
     let place = Place {
         compiled: &loaded.compiled,

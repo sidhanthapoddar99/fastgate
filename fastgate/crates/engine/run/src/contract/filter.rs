@@ -44,11 +44,22 @@ impl Filter {
     }
 
     /// The filter as the command line gives it, with each text shown by `show`, such as
-    /// `--filter a --filter b`.
+    /// `--filter a --filter b`. A text that starts with `-` joins its flag, because alone it would
+    /// read as a flag of its own.
     pub fn shown(&self, show: impl Fn(&str) -> String) -> String {
-        let each = self.texts().iter();
-        let each = each.map(|text| format!("{} {}", self.flag(), show(text)));
+        let each = self.texts().iter().map(|text| {
+            let join = if text.starts_with('-') { '=' } else { ' ' };
+            format!("{}{join}{}", self.flag(), show(text))
+        });
         each.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The same filter with each text changed by `change`.
+    pub fn with_texts(&self, change: impl Fn(&str) -> String) -> Self {
+        match self {
+            Self::Holds(texts) => Self::Holds(texts.iter().map(|text| change(text)).collect()),
+            Self::Case(id) => Self::Case(CaseId(change(&id.0))),
+        }
     }
 
     /// The error a runner gives when this filter takes none of `target`'s cases: the ordinary miss
