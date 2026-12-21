@@ -161,3 +161,29 @@ stop: []
         run(p, GC, env);
     });
 }
+
+#[test]
+fn forbidden_search_directories_do_not_reach_a_resource_or_its_cleanup() {
+    warm(SERVICE, |p, root, _, env| {
+        let helper = TOOL.replace(
+            "set -eu",
+            "set -eu\ncase $PATH in *forbidden-example*) exit 40;; esac",
+        );
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &helper,
+        );
+        common::commit(p.dir.path(), "verify resource path");
+        let mut clean = env.to_vec();
+        clean.push((
+            "PATH",
+            "/nonexistent/forbidden-example/.cswap/bin:/usr/bin:/bin",
+        ));
+        run(p, RUN, &clean);
+        run(p, RUN, &clean);
+        run(p, GC, &clean);
+        assert_eq!(entries(root, "build").len(), 1);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+    });
+}

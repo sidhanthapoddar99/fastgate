@@ -15,9 +15,28 @@ const PASS: &[&str] = &[
     "TZ",
 ];
 
+/// A shell and its evidence must search the same directories. Remove
+/// private entries from the inherited resource environment before either
+/// lookup. An empty search list must not become a search of the checkout.
+pub(crate) fn inherited_search() -> Option<String> {
+    let search = std::env::var("PATH").ok()?;
+    let mut parts = std::env::split_paths(&search)
+        .filter(|dir| !fastgate_base::forbidden(dir))
+        .peekable();
+    parts.peek()?;
+    std::env::join_paths(parts).ok()?.into_string().ok()
+}
+
 pub(crate) fn environment() -> BTreeMap<String, String> {
     PASS.iter()
-        .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+        .filter_map(|&k| {
+            let value = if k == "PATH" {
+                inherited_search()
+            } else {
+                std::env::var(k).ok()
+            };
+            value.map(|v| (k.to_owned(), v))
+        })
         .collect()
 }
 
@@ -84,6 +103,15 @@ pub(crate) fn identity(
     Ok(Some(value.to_owned()))
 }
 
+pub(crate) fn executable(
+    root: &Path,
+    search: &std::ffi::OsStr,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    fastgate_base::executable::candidates(root, search, name)
+        .find(|p| !fastgate_base::forbidden(p) && fastgate_base::executable::is_executable(p))
+}
+
 pub(crate) fn program(
     root: &Path,
     cmd: &ResourceCommand,
@@ -103,8 +131,9 @@ pub(crate) fn program(
         .as_ref()
         .or_else(|| env.get("PATH"))
         .ok_or("unknown command PATH")?;
-    let path = fastgate_base::executable::which(root, search.as_ref(), tool)
-        .ok_or_else(|| format!("could not locate resource command `{tool}`"))?;
+    let path = executable(root, search.as_ref(), tool).ok_or_else(|| {
+        format!("could not locate resource command `{tool}` on its permitted PATH")
+    })?;
     path.into_os_string()
         .into_string()
         .map_err(|_| "resource command path is not UTF-8".into())

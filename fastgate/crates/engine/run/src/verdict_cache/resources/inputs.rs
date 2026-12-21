@@ -166,9 +166,9 @@ impl Scripts {
             .env
             .get("PATH")
             .map(|s| std::ffi::OsString::from(&s.value))
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
-        if let Some(exe) = fastgate_base::executable::which(root, &path, command)
+            .or_else(|| crate::resource_command::inherited_search().map(Into::into));
+        if let Some(path) = path
+            && let Some(exe) = crate::resource_command::executable(root, &path, command)
             && let Some(file) = exe
                 .to_str()
                 .and_then(|s| fastgate_base::path::project_path(root, s))
