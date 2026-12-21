@@ -164,7 +164,18 @@ fn the_document_says_the_same(sample: &Sample, report: &Value) {
     assert_eq!(commands["causes"][0]["now"], "failing");
     assert_eq!(commands["causes"][0]["target"], "bad");
     assert_eq!(commands["days"][0]["failed"], 1);
-    assert_eq!(commands["days"][0]["whole_ms"][0], run["whole_ms"]);
+    // The day keeps its times as counts per bucket, each about 2 % wide and told as its middle.
+    let [time] = commands["days"][0]["whole"]
+        .as_array()
+        .expect("times")
+        .as_slice()
+    else {
+        panic!("one time: {commands:#}");
+    };
+    let whole = run["whole_ms"].as_u64().expect("a time");
+    assert_eq!(time["n"], 1);
+    let told = time["ms"].as_u64().expect("a time");
+    assert!(told.abs_diff(whole) <= whole / 50 + 1, "{told} for {whole}");
     let sum = |key: &str, of: &Value| -> u64 {
         let rows = of.as_array().expect("rows").iter();
         rows.filter_map(|row| row[key].as_u64()).sum()
