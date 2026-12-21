@@ -89,7 +89,7 @@ fn a_name_that_no_project_has_keeps_the_list_open() {
 }
 
 #[test]
-fn two_projects_of_one_name_show_a_piece_of_their_id() {
+fn two_projects_of_one_name_show_their_folders_and_no_piece_of_their_id() {
     let mut doc = story();
     if let Some(Part::Read(c)) = &mut doc.commands {
         for run in c
@@ -104,9 +104,16 @@ fn two_projects_of_one_name_show_a_piece_of_their_id() {
     s.press("2 p harbor space 99");
     assert_eq!(s.app().place(), crate::app::keys::Where::Typing);
     let screen = s.screen(120, 40);
-    assert!(screen.contains("99ff"), "{screen}");
+    assert!(screen.contains("harbor (docs-site)"), "{screen}");
+    assert!(!screen.contains("99ff"), "{screen}");
     s.press("enter");
     assert_eq!(listed(&mut s).len(), 1, "the filter uses the whole ID");
+    let screen = s.screen(120, 40);
+    assert!(screen.contains("harbor (docs-site)"), "the list: {screen}");
+    assert!(
+        screen.contains("harbor-99ff00112233"),
+        "the ID in Details: {screen}"
+    );
 }
 
 #[test]

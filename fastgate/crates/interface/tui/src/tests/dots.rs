@@ -1,4 +1,5 @@
-//! A project has one colour: the same dot on every page, after a sort, a find and a range.
+//! A project has one colour and one name: the same dot on every page, after a sort, a find and a
+//! range, and the same name, told apart by its folder from another of that name.
 
 use crate::pages::Page;
 use crate::testing::{Stage, story};
@@ -72,5 +73,62 @@ fn a_project_has_one_colour_on_every_page() {
             seen.contains_key(project),
             "{project} has a dot somewhere: {seen:?}"
         );
+    }
+}
+
+/// The story with notebook and lumen turned into two more clones of fastgate, in the folders a
+/// throwaway clone takes: three projects of one name.
+fn three_of_one_name() -> fastgate_status::Status {
+    let text = serde_json::to_string(&story()).expect("the story is a document");
+    let text = text
+        .replace("notebook-5e6f7a8b9c0d", "fastgate-ad62f7348788")
+        .replace(
+            "/home/dev/projects/notebook",
+            "/home/dev/.cache/fg-merge-diag-20261219/fastgate",
+        )
+        .replace("lumen-1f2e3d4c5b6a", "fastgate-566f31220f00")
+        .replace(
+            "/home/dev/projects/lumen",
+            "/tmp/fg-merge-diag-20261219/fastgate",
+        );
+    serde_json::from_str(&text).expect("still a document")
+}
+
+/// Every `fastgate-` on the screen starts a whole ID on the Details panel's `ID` line.
+fn ids_only_whole(screen: &str) -> Result<(), String> {
+    for line in screen.lines() {
+        for (at, _) in line.match_indices("fastgate-") {
+            let id: String = line[at + 9..].chars().take(12).collect();
+            let whole = id.len() == 12 && id.chars().all(|c| c.is_ascii_hexdigit());
+            if !whole || !line.contains("ID  ") {
+                return Err(line.to_owned());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_has_one_name_on_every_page_and_no_piece_of_an_id() {
+    let labels = [
+        "fastgate (projects)",
+        "fastgate (.cache/fg-merge-diag-20261219)",
+        "fastgate (tmp/fg-merge-diag-20261219)",
+    ];
+    let mut s = Stage::new(three_of_one_name());
+    let mut seen = BTreeMap::new();
+    // Now, Runs, Errors and Speed, then the list of projects.
+    for key in ["1", "2", "3", "4", "2 p"] {
+        s.press(key);
+        let screen = s.screen(220, 60);
+        for label in labels {
+            *seen.entry(label).or_insert(0) += usize::from(screen.contains(label));
+        }
+        if let Err(line) = ids_only_whole(&screen) {
+            panic!("{key}: a piece of an ID: {line}\n{screen}");
+        }
+    }
+    for label in labels {
+        assert!(seen.get(label).is_some_and(|n| *n > 0), "{label} is shown");
     }
 }

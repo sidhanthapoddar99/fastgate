@@ -26,8 +26,9 @@
  │       │ │ Ran on       this machine, dev-desktop                                               ▐
  │       │ │ System       Ubuntu 24.04.1 LTS · x86_64                                             ▐
  │       │ │ Time         2m 41s  no usual time yet                                               ▐
+ │       │ │ ID           harbor-3c1d2e4f5a6b                                                     ▐
  │       │ │ Reused       4 of 5                                                                  ▐
- │       │ │ ── Run it again ──────────────────────────────────────────────────── [copy] c copies ▐
+ │       │ │ ── Run it again ──────────────────────────────────────────────────── [copy] c copies │
  │       │ │ │ fastgate gate --all                                                                │
  │       │ │                                                                                      │
  │       │ │ ── Where the time went ─────────────────────────────────────────────── 2m 41s in all │
@@ -35,8 +36,7 @@
  │       │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s                │
  │       │ │ ▒ finished up 5s                                                                     │
  │       │ │                                                                                      │
- │       │ │ ── What it used ──────────────────────────────────────────────────────────────────── │
- ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
+ ╰───────╯ ╰───────────────────────────────────────────────────────── ↓ 14 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                ? explain  q quit
 === Runs at 150 by 45 ===
@@ -72,17 +72,17 @@
  │ Machine            │ │ Ran on       this machine, dev-desktop                                                                                    ▐
  │ Processor      72% │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                  ▐
  │ ━━━━━━━━━━╸━━╸──── │ │ Time         2m 41s  no usual time yet                                                                                    ▐
- │ 18.8/23.1/32       │ │ Reused       4 of 5                                                                                                       ▐
- │                    │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────── [copy] c copies ▐
- │ Memory         65% │ │ │ fastgate gate --all                                                                                                     ▐
- │ ━━━━━━━━━━━╸────── │ │                                                                                                                           │
- │ 18.6/41.3/64.0 GiB │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
- │                    │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
- │ Writes    212 MB/s │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                  │
- │                    │ │                                                                                                                           │
- │ fastgate slot-3    │ │ ── What it used ───────────────────────────────────────────────────────────────────────────────────────────────────────── │
- │ ○ this project     │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                                                          │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 12 below, J or the wheel ─╯
+ │ 18.8/23.1/32       │ │ ID           harbor-3c1d2e4f5a6b                                                                                          ▐
+ │                    │ │ Reused       4 of 5                                                                                                       ▐
+ │ Memory         65% │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────── [copy] c copies │
+ │ ━━━━━━━━━━━╸────── │ │ │ fastgate gate --all                                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                                           │
+ │                    │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
+ │ Writes    212 MB/s │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
+ │                    │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s   ▒ finished up 5s                                  │
+ │ fastgate slot-3    │ │                                                                                                                           │
+ │ ○ this project     │ │ ── What it used ───────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                                                  ? explain  q quit
 === Runs at 220 by 60 ===
@@ -101,17 +101,18 @@
  │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ Ran on       this machine, dev-desktop                                              │
  │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                            │
  │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Time         2m 41s  no usual time yet                                              │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ Reused       4 of 5                                                                 │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ │ fastgate gate --all                                                               │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │                                                                                     │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
- │ Help             ? │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ ▒ finished up 5s                                                                    │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │                                                                                     │
- │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
+ │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ ID           harbor-3c1d2e4f5a6b                                                    │
+ │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Reused       4 of 5                                                                 │
+ │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
+ │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ │ fastgate gate --all                                                               │
+ │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │                                                                                     │
+ │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
+ │ Help             ? │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
+ │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
+ │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ▒ finished up 5s                                                                    │
+ │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │                                                                                     │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
  │                    │ │                                                                                                         │ │ Idle         60% of the thread time it held, 32m 23s in all                         │
  │                    │ │                                                                                                         │ │ Memory       ━━━━━━━━━━──────────  6.9 GiB on average, 11.6 GiB at most of 24.0 GiB │
  │                    │ │                                                                                                         │ │ Written      8.4 GB to disk                                                         │
@@ -124,7 +125,6 @@
  │                    │ │                                                                                                         │ │ ✓ vector        reused, saved 1m 44s                                                │
  │                    │ │                                                                                                         │ │ ✓ db-migrations reused, saved 49s                                                   │
  │                    │ │                                                                                                         │ │ ✓ types         reused, saved 1m 00s                                                │
- │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
