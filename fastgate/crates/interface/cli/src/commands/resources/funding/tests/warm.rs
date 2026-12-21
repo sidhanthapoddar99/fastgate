@@ -1,0 +1,100 @@
+//! The queue takes complete batches across runs. Within a lease the
+//! coordinator may hand out only the batches that actually fit.
+use super::*;
+use fastgate_base::RunId;
+use fastgate_queue::{Probe, Store};
+use fastgate_run::session::RunServices;
+use fastgate_schedule::{Ask, Class, Limits, Machine, Wait};
+use fastgate_workspace::config::{Find, LoadOptions};
+use std::fs;
+
+fn fixture(share: &str, copies: u32, limit: u32) -> (tempfile::TempDir, Loaded, Queue) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("fastgate.toml"), "").unwrap();
+    fs::create_dir_all(root.join(".fastgate/boundaries")).unwrap();
+    fs::create_dir_all(root.join(".fastgate/resources")).unwrap();
+    fs::write(root.join(".fastgate/boundaries/api.toml"),
+        "paths=['**']\nresources=['store']\n[target.a]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.b]\nrunner='command'\nthreads=2\ncommand=['true']\n[target.c]\nrunner='command'\nthreads=2\ncommand=['true']").unwrap();
+    fs::write(root.join(".fastgate/resources/store.yaml"),
+        format!("inputs: []\nshare: {share}\ncopies: {copies}\nmax-copies: {limit}\nprepare: [{{run: ['true']}}]\nrelease: [{{run: ['true']}}]\nstart: [{{run: ['true']}}]\nready: [{{run: ['true']}}]\nstop: []")).unwrap();
+    let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    let mut queue = Queue::new(
+        Store::at(&root.join("queue")).unwrap(),
+        Limits::test_defaults(),
+    );
+    queue.scopes = false;
+    queue.probe = Probe::Fixed(Machine::fixed(16, 64 << 30, 64 << 30));
+    queue.cgroups.clear();
+    (dir, loaded, queue)
+}
+
+fn request(loaded: &Loaded, queue: &Queue, id: &str, names: &[&str]) -> Request {
+    let mut req = Request {
+        run: RunId::new(id).unwrap(),
+        worktree: loaded.root.clone(),
+        project: "p".into(),
+        target: "test".into(),
+        class: Class::Suite,
+        ask: Ask::resources(2, 1 << 30),
+        cap: Default::default(),
+        expected_ms: None,
+        memory_estimate: None,
+        pace: None,
+        checkout_cap: Default::default(),
+    };
+    let selected = names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    Budget::selected(loaded, &selected, None)
+        .unwrap()
+        .require(&mut req, queue, 0)
+        .unwrap();
+    req
+}
+
+#[test]
+fn warm_copy_places_are_atomic_across_runs() {
+    let (_dir, loaded, queue) = fixture("per-worker", 2, 3);
+    let ask = |name| {
+        queue.admit(
+            request(&loaded, &queue, name, &["a"]),
+            Wait::No,
+            &mut |_| {},
+        )
+    };
+    let lease = ask("one").unwrap();
+    let Err(why) = ask("two") else {
+        panic!("second run acquired a partial batch")
+    };
+    assert!(
+        why.cause.contains("resource:p:store") && why.cause.contains("1 is free"),
+        "{why:?}"
+    );
+    lease.release().unwrap();
+    ask("three").unwrap().release().unwrap();
+}
+
+#[test]
+fn warm_copy_capacity_is_whole_batches_within_one_run() {
+    let (_dir, loaded, queue) = fixture("per-worker", 2, 5);
+    let jobs = ["a", "b", "c"].map(job);
+    let mut session = RunServices::new(&loaded, jobs.clone().into_iter(), 6, false, None).unwrap();
+    assert_eq!(session.ready().len(), 2);
+    session.claim(&loaded, &jobs[0]).unwrap();
+    session.claim(&loaded, &jobs[1]).unwrap();
+    assert!(session.ready().is_empty());
+    assert!(session.claim(&loaded, &jobs[2]).is_err());
+    let ask = request(&loaded, &queue, "batch", &["a", "b", "c"]);
+    let slot = ask.ask.slots.values().next().unwrap();
+    assert_eq!((slot.count, slot.capacity, slot.per_thread), (4, 5, false));
+}
+
+#[test]
+fn warm_run_sharing_claims_only_one_copy_for_all_consumers() {
+    let (_dir, loaded, queue) = fixture("run", 1, 3);
+    let ask = request(&loaded, &queue, "all", &["a", "b", "c"]);
+    let slot = ask.ask.slots.values().next().expect("shared run copy");
+    assert_eq!((slot.count, slot.capacity, slot.per_thread), (1, 3, false));
+}

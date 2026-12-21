@@ -5,13 +5,15 @@ use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
 use fastgate_run::session::resource_order::{Order, requests};
-use fastgate_schedule::Request;
+use fastgate_schedule::{Request, model::Slot};
 use fastgate_workspace::config::Loaded;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     order: Option<(Order, u64)>,
+    pools: BTreeMap<String, Slot>,
 }
 
 impl Budget {
@@ -33,15 +35,50 @@ impl Budget {
                 .map(|leaf| leaf.id.clone())
         });
         let claims = requests(loaded, selected, filter);
-        if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+        let pools = Self::copy_slots(loaded, &claims);
+        let mut budget = if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
             let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
             let each = loaded.container_memory();
             let mut budget = Self::for_counts([order.parallel], each)?;
             budget.order = Some((order, each));
-            return Ok(budget);
+            budget
+        } else {
+            let counts = claims.into_iter().map(|(_, claim)| claim.private);
+            Self::for_counts(counts, loaded.container_memory())?
+        };
+        budget.pools = pools;
+        Ok(budget)
+    }
+
+    fn copy_slots(
+        loaded: &Loaded,
+        claims: &[(
+            fastgate_workspace::config::JobId,
+            fastgate_run::session::resource_order::Claim,
+        )],
+    ) -> BTreeMap<String, Slot> {
+        let mut pools = BTreeMap::<String, Slot>::new();
+        for (_, claim) in claims {
+            for name in claim.shared.iter().chain(claim.limited.keys()) {
+                let spec = &loaded.project.resource[name].value;
+                let Some(limit) = &spec.max_copies else {
+                    continue;
+                };
+                let slot = pools.entry(name.clone()).or_insert(Slot {
+                    capacity: limit.value.get(),
+                    count: 0,
+                    per_thread: false,
+                });
+                // A shared service uses one copy even with several clients.
+                let count = spec.copy_count();
+                if slot.count == 0
+                    || !claim.shared.contains(name) && slot.capacity - slot.count >= count
+                {
+                    slot.count += count;
+                }
+            }
         }
-        let counts = claims.into_iter().map(|(_, claim)| claim.private);
-        Self::for_counts(counts, loaded.container_memory())
+        pools
     }
 
     pub(super) fn for_counts(counts: impl IntoIterator<Item = usize>, each: u64) -> Result<Self> {
@@ -51,7 +88,10 @@ impl Budget {
         let bytes = count
             .and_then(|n| n.checked_mul(each))
             .ok_or_else(|| fault("container memory exceeds the supported range").boxed())?;
-        Ok(Self { bytes, order: None })
+        Ok(Self {
+            bytes,
+            ..Default::default()
+        })
     }
 
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
@@ -83,6 +123,12 @@ impl Budget {
         queue: &Queue,
         minimum: u64,
     ) -> std::result::Result<(), Failure> {
+        for (name, slot) in &self.pools {
+            let key = format!("resource:{}:{name}", request.project);
+            if request.ask.slots.insert(key, *slot).is_some() {
+                return Err(fault("duplicate resource slot request").into());
+            }
+        }
         if self.bytes == 0 {
             return Ok(());
         }

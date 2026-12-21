@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Claim {
     pub shared: BTreeSet<String>,
     pub private: usize,
+    /// Private batches of a named service that fit at once in this run.
+    pub limited: BTreeMap<String, u32>,
 }
 
 pub struct Order {
@@ -187,12 +189,29 @@ impl Claims {
         let mut live = self.live.clone();
         let mut private: usize = self.active.iter().map(|id| self.pending[id].private).sum();
         let mut jobs = Vec::new();
+        let mut batches = BTreeMap::<&str, u32>::new();
+        for id in &self.active {
+            for name in self.pending[id].limited.keys() {
+                *batches.entry(name).or_default() += 1;
+            }
+        }
         for id in &self.order {
             let Some(claim) = self.pending.get(id) else {
                 continue;
             };
             if self.active.contains(id) {
                 continue;
+            }
+            if claim
+                .limited
+                .iter()
+                .any(|(name, cap)| batches.get(name.as_str()).is_some_and(|n| n >= cap))
+            {
+                // Keep the memory order even when a service is at its limit.
+                break;
+            }
+            for name in claim.limited.keys() {
+                *batches.entry(name).or_default() += 1;
             }
             live.extend(claim.shared.iter().cloned());
             private += claim.private;
@@ -263,10 +282,16 @@ pub fn requests(
         }
         let mut claim = Claim::default();
         for name in names {
-            if loaded.project.resource[name].value.share == Share::Run {
+            let spec = &loaded.project.resource[name].value;
+            if spec.share == Share::Run {
                 claim.shared.insert(name.clone());
             } else {
-                claim.private += loaded.project.resource[name].value.copy_count() as usize;
+                claim.private += spec.copy_count() as usize;
+                if let Some(max) = &spec.max_copies {
+                    claim
+                        .limited
+                        .insert(name.clone(), max.value.get() / spec.copy_count());
+                }
             }
         }
         Some((id, claim))

@@ -103,7 +103,7 @@ impl RunServices {
             .project
             .resource
             .values()
-            .any(|s| s.value.share == Share::Run)
+            .any(|s| s.value.share == Share::Run || s.value.max_copies.is_some())
         {
             return Ok(Self::default());
         }
@@ -115,7 +115,10 @@ impl RunServices {
             }),
             filter,
         );
-        if !selected.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+        if !selected
+            .iter()
+            .any(|(_, claim)| !claim.shared.is_empty() || !claim.limited.is_empty())
+        {
             return Ok(Self::default());
         }
         let mut readiness = BTreeMap::new();
