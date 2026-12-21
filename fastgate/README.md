@@ -289,6 +289,8 @@ check decide how many threads it can take.
 
 zip 9.10.0 writes the one file `fastgate export` makes, with only its `deflate-flate2-zlib-rs` feature, so it deflates through zlib-rs, which is pure Rust, and every target builds without a C compiler; it brings no other method and no encryption. `fastgate-store` finds the Downloads folder beside the account's home, through the workspace's existing dirs-sys, which it now takes on every system: the XDG download folder on Linux and the Downloads known folder on Windows.
 
+The check for known vulnerabilities uses pep440_rs 0.7.3 to compare Python versions, whose order has epochs, release candidates and local parts, and cvss 3.0.0 to turn a record's CVSS vector into a severity, because most records give only the vector. jsonc-parser gives serde values for Bun's lockfile, and rusqlite binds unsigned numbers, each through one more feature.
+
 pulldown-cmark 0.13.6 parses Markdown for Rust doctests. Only code examples can invoke Rust file macros. The parser needs neither the command line nor the HTML renderer.
 
 The root `AGENTS.md` lists the stack. These are the crates added beyond that list, each with its reason. Every one is declared once in `[workspace.dependencies]`.

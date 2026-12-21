@@ -35,4 +35,5 @@ Each crate under `fastgate/crates/`, with its package and its one job. Update a 
 | `engine/remote` | `fastgate-remote` | placeholder with no code: running queued work on other hosts |
 | `interface/hooks` | `fastgate-hooks` | placeholder with no code: agent edit hooks, Git hooks and watch mode |
 | `interface/ci` | `fastgate-ci` | placeholder with no code: CI annotations, SARIF upload and the cache between CI runs |
+| `checks/vulnerabilities` | `fastgate-vulnerabilities` | keeps this machine's copy of OSV's lists of known vulnerabilities in the home, which only a refresh reads from the network; reads the exact versions in a project's lockfiles, one reader per format; matches them by the rules of each language's versions; and judges what it found by the project's settings, as the one report that every view shows |
 | `checks/review` | `fastgate-review` | placeholder with no code: model-based review checks |

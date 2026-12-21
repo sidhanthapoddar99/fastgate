@@ -175,6 +175,23 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
 
+## `fastgate vulnerabilities`
+
+`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
+
+```sh
+fastgate vulnerabilities                    # the findings by package, what is unknown, and how old the lists are
+fastgate vulnerabilities --all              # every record on its own, with notices and accepted ones
+fastgate vulnerabilities refresh            # reads the lists again now, and waits; the one part that uses the network
+fastgate vulnerabilities refresh --clear    # removes the lists from this machine
+fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one advisory
+```
+
+- Run `refresh` once on a new machine and in CI, because without a list every answer is unknown.
+- "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
+- Raise the package to the version after the arrow to end a finding, then run the project's tests. "Brought in by" names the package to raise when the project does not name this one itself.
+- `13_static-checks.md` § Known vulnerabilities says what the check does not see.
+
 ## Updating fastgate
 
 `fastgate update` installs the newest release in the place of the installed one. `--check` only says what there is, and a version, as in `fastgate update 0.3.2`, installs that one. On Windows it installs nothing yet and names the file to download. Run it only when the user asks. `01_install.md` § Update an installed fastgate has the rest.

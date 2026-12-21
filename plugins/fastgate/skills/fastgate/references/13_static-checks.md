@@ -16,8 +16,8 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | The repository's own contract: layout, settings, the brief | Repo lint, policy as code | a command unit on the check rung that runs the repository's own check script | the first commit |
 | Dead code, unused exports and dependencies | Dead-code detection | an opt-in command unit on the check rung | the first dead-code cleanup |
 | Security patterns in source | SAST | an opt-in command unit on the check rung | the first external user or deploy |
-| Known-vulnerable dependencies | SCA, vulnerability scanning | an opt-in command unit on the check rung, with `cache-inputs = "never"` | the same |
-| Committed secrets | Secret scanning | the same | the same |
+| Known-vulnerable dependencies | SCA, vulnerability scanning | `fastgate vulnerabilities`, which every project has without a unit (§ Known vulnerabilities) | the first commit |
+| Committed secrets | Secret scanning | an opt-in command unit on the check rung, with `cache-inputs = "never"` | the first external user or deploy |
 | Copy-pasted code | Clone detection | an opt-in command unit on the check rung | a refactor round |
 | Images and bundles build | Build verification | a command unit on the check rung | the first image or bundle |
 
@@ -26,6 +26,17 @@ Filled units to copy: `templates/apps-stack/` holds the dead-code, security, sec
 An opt-in unit runs only when named, as `fastgate run knip gitleaks`, so the gate stays fast on every change. Run the opt-in checks by name when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the default gate.
 
 Give a scanner whose answer depends on a database outside the repository `cache-inputs = "never"`: an advisory database changes without a commit, so a stored pass could hide a new advisory. A dead-code census and a clone count depend only on the files, so they keep their pass.
+
+## Known vulnerabilities
+
+`fastgate vulnerabilities` needs no unit and no tool: it reads the lockfiles itself (`03_commands.md` § `fastgate vulnerabilities`). Its lists are OSV's, the same records `cargo audit`, `npm audit` and `pip-audit` show, so add none of those beside it. Keep a project's own scanner unit only for what fastgate does not look at:
+
+- Go's standard library, because `go.mod` does not name the Go that builds. `govulncheck` sees it, and also says whether the code calls the function.
+- Packages from Git, a folder or a private registry, because no public list names them.
+- npm's history of malicious packages, which is off by default.
+- A manifest without a lockfile, and a lockfile fastgate cannot read, such as `bun.lockb` or `Pipfile.lock`. It calls these unknown, so the user can commit or convert the lockfile.
+
+It says that a version is affected, never that the project calls the vulnerable code. Read the advisory before you call a finding urgent.
 
 ## A project's own check
 

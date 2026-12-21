@@ -212,6 +212,30 @@ were saved for the named target.",
     next: Some("fastgate status"),
 };
 
+pub const VULNERABILITY_LISTS: Code = Code {
+    id: "FG5020",
+    exit: ExitClass::CouldNotRun,
+    title: "the lists of known vulnerabilities could not be used",
+    explain: "fastgate keeps a copy of OSV's public lists in `vulnerabilities/` in its home and \
+checks every project's lockfiles against it. The copy could not be opened, read or written, or it \
+does not name the advisory asked for; the cause says which. Nothing is known about the project's \
+packages then, and no gate with a `fail-on` passes. `fastgate vulnerabilities refresh` reads the \
+lists again; add `--clear` to start over when the copy itself is broken.",
+    next: Some("fastgate vulnerabilities refresh"),
+};
+
+pub const VULNERABILITIES_UNKNOWN: Code = Code {
+    id: "FG5021",
+    exit: ExitClass::CouldNotRun,
+    title: "not everything could be checked for known vulnerabilities",
+    explain: "A list of known vulnerabilities was never read on this machine or is too old, a \
+lockfile could not be read, a manifest names packages and has no lockfile, or a finding cannot be \
+judged. Nobody knows then whether the project is affected, so this never counts as a pass. Each \
+line names what settles it: read the lists with `fastgate vulnerabilities refresh`, repair or \
+commit the lockfile, leave the file out with `exclude`, or accept the advisory by its ID.",
+    next: Some("fastgate vulnerabilities"),
+};
+
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
     &RELATIVE_HOME,
@@ -232,4 +256,6 @@ pub const ALL: &[&Code] = &[
     &NOT_DURABLE,
     &TUI_SETTINGS,
     &TIMINGS_OMITTED,
+    &VULNERABILITY_LISTS,
+    &VULNERABILITIES_UNKNOWN,
 ];

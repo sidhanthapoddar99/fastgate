@@ -39,6 +39,7 @@ fastgate-lang-cmake = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "
 fastgate-lang-dotnet = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
 fastgate-lang-unity = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastgate-exec", "fastgate-run"]
 fastgate-slop = ["fastgate-diag", "fastgate-base", "fastgate-workspace"]
+fastgate-vulnerabilities = ["fastgate-base", "fastgate-store"]
 fastgate-review = ["fastgate-diag"]
 fastgate-remote = ["fastgate-diag"]
 fastgate-hooks = ["fastgate-diag"]

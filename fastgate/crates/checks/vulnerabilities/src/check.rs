@@ -1,0 +1,368 @@
+//! Checks a project: finds its lockfiles, matches every exact version against the lists, and keeps
+//! what it found by the lockfile's content.
+
+use crate::language::Language;
+use crate::list::{Detail, Kind, ListState, Table, Versions};
+use crate::lockfile::{self, Found, Lock, Package};
+use crate::severity::Severity;
+use crate::version::{Version, Within, later, same, within};
+use fastgate_base::fs::regular::{self, Refused};
+use fastgate_base::time::now_ms;
+use fastgate_store::Home;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+/// The longest lockfile read.
+const LONGEST: usize = 256 << 20;
+
+/// One package of a lockfile that an advisory names, with every record that says the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Match {
+    pub package: String,
+    pub version: String,
+    pub kind: Kind,
+    /// `None` when no source gives one.
+    pub severity: Option<Severity>,
+    /// The records' own IDs, then their other names, such as a CVE number.
+    pub ids: Vec<String>,
+    pub title: String,
+    /// The first version without the finding, when one is known.
+    pub fixed: Option<String>,
+    /// Only development needs the package, as far as the lockfile says.
+    pub development: bool,
+    /// The package the project names itself that brings this one in.
+    pub by: Option<String>,
+    /// False when the version could not be compared, so nobody knows whether it is affected.
+    pub certain: bool,
+}
+
+/// What one lockfile showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lockfile {
+    /// From the project's folder.
+    pub path: String,
+    pub language: Language,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Every package was looked up.
+    Read {
+        packages: usize,
+        /// Packages from Git, a folder or a registry of the project's own, which no list knows.
+        elsewhere: usize,
+        matches: Vec<Match>,
+    },
+    /// The list of its language was never read.
+    NoList,
+    /// Nothing is known about it, for this reason.
+    Unknown(String),
+}
+
+/// What a check of a project showed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub lockfiles: Vec<Lockfile>,
+    /// Manifests that name packages, with no lockfile that says which versions are installed.
+    pub without_lockfile: Vec<(String, Language)>,
+    /// Where the list of each language the project uses stands.
+    pub lists: Vec<(Language, ListState)>,
+    /// How many lockfiles are in folders of other people's code.
+    pub of_others: usize,
+    /// Lockfiles and manifests the project leaves out.
+    pub excluded: Vec<String>,
+}
+
+/// Checks the project at `root`, whose files are `files`, by their paths from it. A lockfile or a
+/// manifest that `excluded` names is only listed.
+pub fn check(
+    home: &Home,
+    root: &Path,
+    files: &[String],
+    excluded: impl Fn(&str) -> bool,
+) -> Result<Checked, String> {
+    let lockfile::Files {
+        lockfiles: found,
+        mut manifests,
+        of_others,
+    } = lockfile::find(files);
+    let mut left_out = Vec::new();
+    let mut keep = |path: &String| {
+        let excluded = excluded(path);
+        if excluded {
+            left_out.push(path.clone());
+        }
+        !excluded
+    };
+    // A lockfile that is left out still says where its manifest's packages are.
+    let (left, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|found| !keep(&found.path));
+    manifests.retain(|manifest| keep(&manifest.path));
+    if found.is_empty() && manifests.is_empty() {
+        return Ok(Checked {
+            excluded: left_out,
+            of_others,
+            ..Checked::default()
+        });
+    }
+    let mut table = Table::open(home)?;
+    let mut checked = Checked {
+        excluded: left_out,
+        of_others,
+        ..Checked::default()
+    };
+    let mut new = Vec::new();
+    for language in crate::used(&found) {
+        let state = table.state(language)?;
+        if state.is_none() {
+            new.push(language);
+        }
+        checked.lists.push((language, state.unwrap_or_default()));
+    }
+    if !new.is_empty() {
+        table.want(&new)?;
+    }
+    let mut covers: Vec<_> = left.iter().map(|found| (found, None)).collect();
+    let mut fresh = Vec::new();
+    for found in &found {
+        let state = checked
+            .lists
+            .iter()
+            .find(|(language, _)| *language == found.language);
+        let generation = state.map_or(0, |(_, state)| state.generation);
+        let read = match read_one(&table, root, found, generation) {
+            Ok(None) => continue,
+            Ok(Some(read)) => read,
+            Err(why) => {
+                covers.push((found, None));
+                checked.lockfiles.push(Lockfile {
+                    path: found.path.clone(),
+                    language: found.language,
+                    outcome: Outcome::Unknown(why),
+                });
+                continue;
+            }
+        };
+        covers.push((found, read.lock.members.clone()));
+        checked.lockfiles.push(Lockfile {
+            path: found.path.clone(),
+            language: found.language,
+            outcome: match read.matches.as_ref().filter(|_| generation > 0) {
+                None => Outcome::NoList,
+                Some(matches) => Outcome::Read {
+                    packages: read.lock.packages.len(),
+                    elsewhere: read.lock.elsewhere,
+                    matches: matches.clone(),
+                },
+            },
+        });
+        if read.fresh {
+            fresh.push((read, found.language, generation));
+        }
+    }
+    let keep: Vec<_> = (fresh.iter())
+        .filter_map(|(read, language, generation)| {
+            Some(crate::list::Keep {
+                key: &read.key,
+                language: *language,
+                lock: &read.lock,
+                generation: *generation,
+                matches: read.matches.as_deref()?,
+            })
+        })
+        .collect();
+    table.keep(&keep, now_ms());
+    for manifest in manifests {
+        let covered =
+            (covers.iter()).any(|(found, members)| manifest.covered_by(found, members.as_deref()));
+        if !covered && manifest.needs_packages(root) {
+            checked
+                .without_lockfile
+                .push((manifest.path, manifest.language));
+        }
+    }
+    Ok(checked)
+}
+
+/// One lockfile with its matches.
+struct Read {
+    key: String,
+    lock: Lock,
+    matches: Option<Vec<Match>>,
+    /// Not kept yet in this form.
+    fresh: bool,
+}
+
+/// `None` when the file is gone from the disk.
+fn read_one(
+    table: &Table,
+    root: &Path,
+    found: &Found,
+    generation: u64,
+) -> Result<Option<Read>, String> {
+    let bytes = match regular::read(&root.join(&found.path), LONGEST) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(Refused::NotRegular(_)) => return Err("it is not a regular file".to_owned()),
+        Err(Refused::TooLong) => return Err("it is too long".to_owned()),
+        Err(Refused::Failed(e)) => return Err(format!("it could not be read: {e}")),
+    };
+    let content = fastgate_base::hex::encode(Sha256::digest(&bytes));
+    let key = format!("{}-{}-{content}", found.format.id(), lockfile::READERS);
+    let (lock, matches) = match table.kept(&key, generation)? {
+        Some((lock, Some(matches))) => {
+            let matches = Some(matches);
+            return Ok(Some(Read {
+                key,
+                lock,
+                matches,
+                fresh: false,
+            }));
+        }
+        Some((lock, None)) => (lock, None),
+        None => {
+            let text = std::str::from_utf8(&bytes).map_err(|_| "it is not UTF-8")?;
+            (found.format.read(text)?, None)
+        }
+    };
+    let matches = match generation {
+        0 => matches,
+        _ => Some(self::matches(table, found.language, &lock)?),
+    };
+    Ok(Some(Read {
+        key,
+        lock,
+        matches,
+        fresh: true,
+    }))
+}
+
+/// Every finding about the packages of one lockfile.
+pub(crate) fn matches(
+    table: &Table,
+    language: Language,
+    lock: &Lock,
+) -> Result<Vec<Match>, String> {
+    let mut all = Vec::new();
+    for package in &lock.packages {
+        let name = language.name(&package.name);
+        let mut hits = Vec::new();
+        for (detail, versions) in table.about(language, &name)? {
+            if let Some(hit) = hit(language, package, detail, &versions) {
+                hits.push(hit);
+            }
+        }
+        for group in grouped(hits) {
+            all.push(one_finding(table, language, package, group)?);
+        }
+    }
+    Ok(all)
+}
+
+/// One advisory that is about a package's version, or may be.
+struct Hit {
+    detail: Detail,
+    fixed: Option<String>,
+    certain: bool,
+}
+
+fn hit(language: Language, package: &Package, detail: Detail, versions: &Versions) -> Option<Hit> {
+    let version = Version::read(language, &package.version);
+    let mut certain = true;
+    let found = |fixed| (fixed, true);
+    let single = versions.single.iter().any(|text| {
+        text == &package.version
+            || version
+                .as_ref()
+                .is_some_and(|version| same(language, version, text))
+    });
+    let mut affected = single.then(|| found(None));
+    for range in &versions.ranges {
+        let within = match &version {
+            Some(version) => within(language, version, range),
+            None => Within::Unknown,
+        };
+        match within {
+            Within::Yes(fixed) => {
+                affected = Some(found(fixed));
+                break;
+            }
+            Within::Unknown => certain = false,
+            Within::No => {}
+        }
+    }
+    let (fixed, certain) = match affected {
+        Some(affected) => affected,
+        None if certain => return None,
+        None => (None, false),
+    };
+    Some(Hit {
+        detail,
+        fixed,
+        certain,
+    })
+}
+
+/// Puts the records that share an ID or another name together.
+fn grouped(hits: Vec<Hit>) -> Vec<Vec<Hit>> {
+    let mut groups: Vec<Vec<Hit>> = Vec::new();
+    for hit in hits {
+        let names = |detail: &Detail| -> Vec<String> {
+            let aliases = detail.aliases.iter().cloned();
+            std::iter::once(detail.id.clone()).chain(aliases).collect()
+        };
+        let own = names(&hit.detail);
+        let shares = |group: &Vec<Hit>| {
+            group
+                .iter()
+                .any(|other| names(&other.detail).iter().any(|name| own.contains(name)))
+        };
+        let (same, others): (Vec<_>, Vec<_>) = groups.into_iter().partition(shares);
+        groups = others;
+        groups.push(same.into_iter().flatten().chain([hit]).collect());
+    }
+    groups
+}
+
+fn one_finding(
+    table: &Table,
+    language: Language,
+    package: &Package,
+    group: Vec<Hit>,
+) -> Result<Match, String> {
+    let mut ids: Vec<String> = group.iter().map(|hit| hit.detail.id.clone()).collect();
+    ids.sort();
+    let mut aliases: Vec<String> = (group.iter())
+        .flat_map(|hit| hit.detail.aliases.iter().cloned())
+        .filter(|alias| !ids.contains(alias))
+        .collect();
+    aliases.sort();
+    aliases.dedup();
+    let mut severity = group.iter().filter_map(|hit| hit.detail.severity).max();
+    if severity.is_none() {
+        for alias in &aliases {
+            severity = severity.max(table.severity(language, alias)?);
+        }
+    }
+    let kind = group.iter().map(|hit| hit.detail.kind).max();
+    let title = group
+        .iter()
+        .map(|hit| &hit.detail.title)
+        .find(|title| !title.is_empty());
+    Ok(Match {
+        package: package.name.clone(),
+        version: package.version.clone(),
+        kind: kind.unwrap_or(Kind::Vulnerability),
+        severity,
+        title: title.cloned().unwrap_or_default(),
+        certain: group.iter().any(|hit| hit.certain),
+        development: package.development,
+        by: package.by.clone(),
+        fixed: (group.into_iter().filter_map(|hit| hit.fixed)).reduce(|a, b| later(language, a, b)),
+        ids: ids.into_iter().chain(aliases).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

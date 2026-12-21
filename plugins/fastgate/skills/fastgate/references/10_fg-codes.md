@@ -94,6 +94,8 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
 | FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state |
 | FG4025 | A file or word in `cache.data-names` went away | Check the declaration against the script and remove stale names |
+| FG5020 | 3 | the lists of known vulnerabilities could not be used | Run `fastgate vulnerabilities refresh`. If the copy is broken, `fastgate vulnerabilities refresh --clear` removes it first |
+| FG5021 | 3 | not everything could be checked for known vulnerabilities | Each error names what settles it: a refresh, a lockfile to commit or repair, or an advisory to accept. Never report the project as safe while one is left |
 | FG6043 | A project driver selects the files | Use the native runner to reuse passes |
 | FG6044 | Extra Bun arguments can change the file selection | Remove `args` and use `bunfig` for a custom config |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
