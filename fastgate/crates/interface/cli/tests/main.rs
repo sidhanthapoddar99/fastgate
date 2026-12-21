@@ -9,6 +9,8 @@ mod common;
 mod execution;
 #[cfg(target_os = "linux")]
 mod golden;
+#[cfg(unix)]
+mod limits;
 #[cfg(target_os = "linux")]
 mod queue;
 #[cfg(target_os = "linux")]

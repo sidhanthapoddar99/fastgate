@@ -58,7 +58,7 @@ impl Place {
 
     fn run(&self, targets: &[&str], env: &[(&str, PathBuf)]) -> (Option<i32>, Value) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fastgate"));
-        crate::common::fixture_admission(&mut command);
+        crate::limits::fixture_admission(&mut command);
         let out = command
             .arg("run")
             .args(targets)

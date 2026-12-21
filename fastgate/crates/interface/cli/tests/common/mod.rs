@@ -97,12 +97,10 @@ pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
 /// Plan the fixture's shares against 16 threads, regardless of the CI worker's CPU count.
 pub(crate) const FIXED_QUEUE: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
 
-pub(crate) const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
+pub(crate) use crate::limits::{ADMISSION_TIMEOUT, LIGHT_JOBS, NATIVE_MEMORY, fixture_admission};
 /// Takes the portable worker link: the report in a temporary file and each worker's events in an
 /// append-only file, as on every platform but Linux.
 pub(crate) const PORTABLE_LINK: (&str, &str) = ("FG_TEST_LINK", "portable");
-pub(crate) const NATIVE_MEMORY: &str = "FG_TEST_NATIVE_MEMORY_MIB";
-pub(crate) const ADMISSION_TIMEOUT: &str = "FG_TEST_ADMISSION_TIMEOUT_MS";
 
 /// Headroom for the launcher and a small payload in tests of unrelated behavior.
 pub(crate) const EXEC_FIXTURE_MEMORY: &str = "32MiB";
@@ -405,14 +403,6 @@ fn command(home: &Path, runtime: &Path) -> Command {
         .envs(NO_NETWORK);
     fixture_admission(&mut cmd);
     cmd
-}
-
-/// A fixture admits its own tiny workload inside the test process's memory scope.
-pub(crate) fn fixture_admission(command: &mut Command) {
-    command
-        .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-        .env(NATIVE_MEMORY, "256")
-        .env(ADMISSION_TIMEOUT, "10000");
 }
 
 /// Scratch survives a change of login within one fixture and is private to that fixture.
