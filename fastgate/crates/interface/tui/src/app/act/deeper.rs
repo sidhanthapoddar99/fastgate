@@ -131,6 +131,25 @@ impl App {
         self.ask_log()
     }
 
+    /// The run the selected row came from, selected on the Runs page of every project. A run the
+    /// page does not list, such as one older than the days shown, is said, never stood in for by
+    /// another row.
+    pub(super) fn open_linked_run(&mut self) {
+        let found = self.cx().zip(self.shown.as_ref()).zip(self.selected());
+        let id = found.and_then(|((cx, shown), at)| shown.model.linked_run(&cx, at));
+        let Some(id) = id else {
+            self.say("This row has no run in the list.");
+            return;
+        };
+        let key = RowKey(format!("run:{id}"));
+        self.jump(Page::Runs, None, String::new(), Some(key.clone()));
+        self.remake_now();
+        let at = self.position().and_then(|at| self.shown.as_ref()?.item(at));
+        if at.is_none_or(|item| item.key != key) {
+            self.say("Its run is older than the days shown; t shows more.");
+        }
+    }
+
     pub(super) fn jump(
         &mut self,
         page: Page,

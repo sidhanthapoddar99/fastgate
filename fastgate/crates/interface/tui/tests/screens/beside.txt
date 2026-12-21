@@ -156,19 +156,19 @@
  │ 4     │ │ both in harbor    │ │ in 2 projects    │ │ was 9% ▲          │ │ 1 today             │
  │ 5     │ ╰───────────────────╯ ╰──────────────────╯ ╰───────────────────╯ ╰─────────────────────╯
  │ 6     │ ╭ Causes ────────────────────────────────────────────────── 12 of 15, all passing now ─╮
- │ 7     │ │ NOW           SINCE      CAUSE                         WHERE                    LAST │
- │       │ │▌✗ failing     new 14:24  timed out after 30s waiting…  ● harbor · web          14:24 │
- │ ·     │ │ ✗ failing     new 13:12  assertion: create returns 2…  ● harbor · api          14:02 │
- │ ·     │ │ ! not run     new 13:48  uv was not found on PATH      ● lumen · gate          13:48 │
- │       │ │ ~ sometimes   2 Dec      deadline passed while the q…  ● fastgate · fastgate   11:08 │
- │       │ │ ~ sometimes   9 Dec      could not bind 127.0.0.1:41…  ● lumen · unit            Thu │
- │ 8     │ │ ✓ passes now  11 Dec     assertion: rename returns 2…  ● harbor · api            Fri │
- │ 9 !1  │ │ ✓ passes now  11 Dec     unused variable: `grant`      ● fastgate · lint         Fri │
- │ ·     │ │ ✓ passes now  7 Dec      connection refused (os erro…  ● harbor · api            Fri │
- │ ·     │ │ ✓ passes now  11 Dec     assertion: left ["s"], righ…  ● fastgate · fastgate     Fri │
- │ ·     │ │ ✓ passes now  10 Dec     expected `u64`, found `u32`…  ● harbor · types          Thu │
- │       │ │ ✓ passes now  10 Dec     no space left on device · c…  ● docs-site · build       Thu │
- │ ?     │ │ ✓ passes now  9 Dec      snapshot differs: settings …  ● harbor · web            Wed │
+ │ 7     │ │ NOW           SINCE      KIND       TEST                WHERE                   LAST │
+ │       │ │▌✗ failing     new 14:24  failed     sidebar: keeps it…  ● harbor · web         14:24 │
+ │ ·     │ │ ✗ failing     new 13:12  assertion  create_returns_201  ● harbor · api         14:02 │
+ │ ·     │ │ ! not run     new 13:48  not run    uv was not found …  ● lumen · gate         13:48 │
+ │       │ │ ~ sometimes   2 Dec      failed     a_full_machine_wa…  ● fastgate             11:08 │
+ │       │ │ ~ sometimes   9 Dec      failed     binds_once          ● lumen · unit           Thu │
+ │ 8     │ │ ✓ passes now  11 Dec     assertion  rename_returns_200  ● harbor · api           Fri │
+ │ 9 !1  │ │ ✓ passes now  11 Dec     failed     unused variable: …  ● fastgate · lint        Fri │
+ │ ·     │ │ ✓ passes now  7 Dec      failed     reindex_while_rea…  ● harbor · api           Fri │
+ │ ·     │ │ ✓ passes now  11 Dec     assertion  a_prefix_matches_…  ● fastgate               Fri │
+ │ ·     │ │ ✓ passes now  10 Dec     failed     case                ● harbor · types         Thu │
+ │       │ │ ✓ passes now  10 Dec     failed     case                ● docs-site · build      Thu │
+ │ ?     │ │ ✓ passes now  9 Dec      failed     case                ● harbor · web           Wed │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────────────────────────╯
  │       │ ╭ Details ───────────────────────────────────────────────────────────────── ✗ failing ─╮
  │       │ │ Test      sidebar: keeps its width                                                   ▐
@@ -179,14 +179,14 @@
  │       │ │                                                                                      ▐
  │       │ │ Where     tests/sidebar.spec.ts:31:5 · web                                           ▐
  │       │ │                                                                                      ▐
- │       │ │ slot-3    failed 14:24, and no pass is kept                                          ▐
- │       │ │                                                                                      ▐
+ │       │ │ slot-3    failed 14:24, and no pass is kept                                          │
+ │       │ │                                                                                      │
  │       │ │ Met       once                                                                       │
  │       │ │                                                                                      │
  │       │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log             │
- ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 3 below, J or the wheel ─╯
+ ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range            ? explain  q quit
+ ↑↓ select  Enter open log  / find  c copy  o its run  p project  t range         ? explain  q quit
 === Errors at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -197,26 +197,26 @@
  │ Speed            4 │ │ both in harbor             │ │ in 2 projects             │ │ was 9% ▲                   │ │ 1 today                       │
  │ Disk             5 │ ╰────────────────────────────╯ ╰───────────────────────────╯ ╰────────────────────────────╯ ╰───────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────── ✗ failing ─╮
- │ Improve          7 │ │    SINCE      CAUSE                     WHERE               LAST │ │ Test      sidebar: keeps its width                   │
- │                    │ │▌✗  new 14:24  timed out after 30s wai…  ● harbor · web     14:24 │ │ Kind      failed                                     │
- │ Remote CI        · │ │ ✗  new 13:12  assertion: create retur…  ● harbor · api     14:02 │ │                                                      │
- │ Slop guard       · │ │ !  new 13:48  uv was not found on PATH  ● lumen · gate     13:48 │ │ ── Why ───────────────────────────────────────────── │
- │                    │ │ ~  2 Dec      deadline passed while t…  ● fastgate         11:08 │ │ │ timed out after 30s waiting for .sidebar           │
- │ Settings           │ │ ~  9 Dec      could not bind 127.0.0.…  ● lumen · unit       Thu │ │                                                      │
- │ In force         8 │ │ ✓  11 Dec     assertion: rename retur…  ● harbor · api       Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
- │ Global        !1 9 │ │ ✓  11 Dec     unused variable: `grant`  ● lint               Fri │ │                                                      │
- │ Project          · │ │ ✓  7 Dec      connection refused (os …  ● harbor · api       Fri │ │ slot-3    failed 14:24, and no pass is kept          │
- │ Project local    · │ │ ✓  11 Dec     assertion: left ["s"], …  ● fastgate           Fri │ │                                                      │
- │ Export           · │ │ ✓  10 Dec     expected `u64`, found `…  ● harbor · types     Thu │ │ Met       once                                       │
- │                    │ │ ✓  10 Dec     no space left on device…  ● build              Thu │ │                                                      │
- │ Help             ? │ │ ✓  9 Dec      snapshot differs: setti…  ● harbor · web       Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Integrations     · │ │ ✓  8 Dec      unresolved import `crat…  ● lint               Tue │ │                                                      │
- │                    │ │ ✓  8 Dec      the committed contract …  ● vector             Tue │ │ ── Run it again ──────────────────── [copy] c copies │
- │                    │ │ ✓  7 Dec      link target `10_setup.m…  ● rust               Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar:   │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE          LAST │ │ Test      sidebar: keeps its width                   │
+ │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │ │ Kind      failed                                     │
+ │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │                                                      │
+ │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ ── Why ───────────────────────────────────────────── │
+ │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar           │
+ │ Settings           │ │ ~  9 Dec      failed     binds_once          ● unit          Thu │ │                                                      │
+ │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
+ │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● lint          Fri │ │                                                      │
+ │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● api           Fri │ │ slot-3    failed 14:24, and no pass is kept          │
+ │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate      Fri │ │                                                      │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● types         Thu │ │ Met       once                                       │
+ │                    │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
+ │ Help             ? │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Integrations     · │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
+ │                    │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────── [copy] c copies │
+ │                    │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar:   │
  │                    │ │                                                                  │ │ │ keeps its width'                                   │
  │                    │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │                                                      │
+ │                    │ │                                                                  │ │ ── Open the run ───────────────────── [open] o opens │
+ │                    │ │                                                                  │ │ 14:24: harbor · web in slot-3                        │
  │ Machine            │ │                                                                  │ │                                                      │
  │ Processor      72% │ │                                                                  │ │                                                      │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │                                                      │
@@ -232,7 +232,7 @@
  │ ○ this project     │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                              ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                   ? explain  q quit
 === Errors at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -243,25 +243,25 @@
  │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ a day ▃▆▅▆▅▆▅ was 9% ▲                 │ │ came back after a pass                 │ │ 1 today                        │
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────── ✗ failing ─╮
- │ Improve          7 │ │ NOW           SINCE      CAUSE                     WHERE            FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
- │                    │ │▌✗ failing     new 14:24  timed out after 30s wai…  ● harbor · web   sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
- │ Remote CI        · │ │ ✗ failing     new 13:12  assertion: create retur…  ● harbor · api   projects.rs:118           4   14:02 │ │                                                                                     │
- │ Slop guard       · │ │ ! not run     new 13:48  uv was not found on PATH  ● lumen · gate   —                         1   13:48 │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
- │                    │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate       src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
- │ Settings           │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen · unit   —                         2     Thu │ │                                                                                     │
- │ In force         8 │ │ ✓ passes now  11 Dec     assertion: rename retur…  ● harbor · api   projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
- │ Global        !1 9 │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● lint           src/plan.rs:88            3     Fri │ │                                                                                     │
- │ Project          · │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor · api   —                         9     Fri │ │ slot-3    failed 14:24, and no pass is kept                                         │
- │ Project local    · │ │ ✓ passes now  11 Dec     assertion: left ["s"], …  ● fastgate       spelled.rs:144            2     Fri │ │                                                                                     │
- │ Export           · │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● types          —                         2     Thu │ │ Met       once                                                                      │
- │                    │ │ ✓ passes now  10 Dec     no space left on device…  ● build          —                         1     Thu │ │                                                                                     │
- │ Help             ? │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor · web   —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
- │ Integrations     · │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● lint           —                         1     Tue │ │                                                                                     │
- │                    │ │ ✓ passes now  8 Dec      the committed contract …  ● vector         contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │                    │ │ ✓ passes now  7 Dec      link target `10_setup.m…  ● rust           —                         1     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                 │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
+ │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web         sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
+ │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │                                                                                     │
+ │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate · fastgate  src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
+ │ Settings           │ │ ~  9 Dec      failed     binds_once          ● lumen · unit         —                         2     Thu │ │                                                                                     │
+ │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api         projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
+ │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint      src/plan.rs:88            3     Fri │ │                                                                                     │
+ │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api         —                         9     Fri │ │ slot-3    failed 14:24, and no pass is kept                                         │
+ │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │                                                                                     │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● harbor · types       —                         2     Thu │ │ Met       once                                                                      │
+ │                    │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
+ │ Help             ? │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
+ │ Integrations     · │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
+ │                    │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
+ │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                 │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
+ │                    │ │                                                                                                         │ │ 14:24: harbor · web in slot-3                                                       │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -293,7 +293,7 @@
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                                                                                                    ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                                                                                         ? explain  q quit
 === Speed at 100 by 40 ===
   ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Speed   What is slow, and is it getting slower?

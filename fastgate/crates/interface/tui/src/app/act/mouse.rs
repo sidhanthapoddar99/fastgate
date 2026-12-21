@@ -13,6 +13,7 @@ use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
+use crate::widgets::details::Button;
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -27,8 +28,8 @@ enum Asks {
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
-    /// The copy button of a command in the detail, which copies as `c` does.
-    Copy,
+    /// A button in the detail: copy, as `c` does, or open, as `o` does.
+    Button(Button),
     Wheel {
         menu: bool,
         by: i8,
@@ -54,7 +55,8 @@ impl App {
                 self.act(Act::Explain)
             }
             Some(Asks::Row(row)) => self.click_row(row),
-            Some(Asks::Copy) => self.act(Act::Copy),
+            Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
+            Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
             Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Chip(chip)) => self.chip(chip),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
@@ -136,26 +138,27 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) if frame.title.contains(at) => {
                 filter::tab_at(self, frame.title, at).map(Asks::Chip)
             }
-            MouseEventKind::Down(MouseButton::Left) if self.copy_at(at) => Some(Asks::Copy),
-            MouseEventKind::Down(MouseButton::Left) => self.row_at(at).map(Asks::Row),
+            MouseEventKind::Down(MouseButton::Left) => match self.button_at(at) {
+                Some(button) => Some(Asks::Button(button)),
+                None => self.row_at(at).map(Asks::Row),
+            },
             _ => None,
         }
     }
 
-    /// Whether `at` is on the copy button of the detail, on a page that shows its rows, or of an
-    /// opened run's box of failures.
-    fn copy_at(&self, at: Position) -> bool {
+    /// The button under `at`: of the detail, on a page that shows its rows, or of an opened
+    /// run's box of failures.
+    fn button_at(&self, at: Position) -> Option<Button> {
         if let Some(opened) = self.mode.opened() {
-            let Some(cx) = self.cx() else {
-                return false;
-            };
+            let cx = self.cx()?;
             let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
             let inner = panel::inner(plan.fault);
             let lines = crate::pages::opened::fault(&cx, opened, (inner.width, plan.short)).lines;
             return crate::widgets::details::on_button(inner, &lines, 0, at);
         }
         let open = matches!(self.mode, Mode::Menu | Mode::Page);
-        open && Laid::under(self, at).is_some_and(|laid| laid.copies_at(at))
+        let laid = Laid::under(self, at).filter(|_| open)?;
+        laid.button_at(at)
     }
 
     /// The listed row drawn at `at`, on a page that shows its rows.
