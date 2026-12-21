@@ -2,10 +2,10 @@
 //! never be read. The lock pins it until the borrower owns separate files.
 pub(super) mod files;
 mod pending;
+use super::super::remove_private as remove;
 use fastgate_base::fs::{
     claimed::Claimed,
     dir::Dir,
-    erase,
     flock::{self, FileLock},
 };
 use fastgate_store::Area;
@@ -20,6 +20,7 @@ pub(super) struct Slot {
     key: String,
     pending: Claimed,
     staged: std::cell::Cell<bool>,
+    pub(super) waited: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,9 +48,21 @@ impl Slot {
         let pending = Claimed::open_private(&pending)?;
         pending::sweep(&pending, &cache, key)?;
         let (root, file) = open(&path)?;
-        let lock = FileLock::exclusive_until(file, until, check, |_| {
-            "cannot acquire preparation lock before the deadline".to_owned()
-        })?;
+        let (lock, waited) = match file.try_lock() {
+            Ok(()) => (FileLock::from_locked(file), false),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                // Never wait on an already replaced folder. A contended
+                // handout also needs fresh evidence from the borrower.
+                Claimed::reopen_claim(&path, root.identity())?;
+                let lock = FileLock::exclusive_until(file, until, check, |_| {
+                    "cannot acquire preparation lock before the deadline".to_owned()
+                })?;
+                (lock, true)
+            }
+            Err(std::fs::TryLockError::Error(_)) => {
+                return Err("cannot claim preparation lock".into());
+            }
+        };
         Claimed::reopen_claim(&path, root.identity())?;
         pending::recover(&pending, &root, key)?;
         Ok(Self {
@@ -57,6 +70,7 @@ impl Slot {
             _lock: lock,
             pending,
             staged: Default::default(),
+            waited,
             key: key.to_owned(),
         })
     }
@@ -149,18 +163,6 @@ fn open(path: &Path) -> Result<(Claimed, std::fs::File), String> {
     let root = Claimed::reopen_claim(path, (id.device, id.inode))?;
     let file = flock::folder_lock_file(dir).map_err(|_| "cannot open preparation lock")?;
     Ok((root, file))
-}
-
-fn remove(folder: &Claimed) -> Result<(), String> {
-    let id = folder.identity();
-    let path = folder.path();
-    let result = if erase::CLAIMED_TREE {
-        erase::claimed(path, id)
-    } else {
-        Claimed::reopen_claim(path, id)?;
-        erase::whole(path)
-    };
-    result.map_err(|_| "cannot remove incomplete preparation".into())
 }
 
 #[cfg(test)]

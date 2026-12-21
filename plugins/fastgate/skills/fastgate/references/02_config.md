@@ -170,7 +170,7 @@ start:
 stop: []
 ```
 
-Run the `prepare` commands in order. Keep links out of the result. Write only ordinary files and directories under `{prepared}` (`$FASTGATE_PREPARED`). The only other placeholder available during preparation is `{identity}` when declared. Finish all commands before returning. Keep services, connections and per-worker values in `start`. A cached file cannot prove an outside object still exists.
+Run the `prepare` commands in order. Keep links out of the result. Write only ordinary files and directories under `{prepared}` (`$FASTGATE_PREPARED`). Fastgate keeps that directory private and writable. It preserves the permissions of the files and folders inside it. The only other placeholder available during preparation is `{identity}` when declared. Finish all commands before returning. Keep services, connections and per-worker values in `start`. A cached file cannot prove an outside object still exists.
 
 On a test miss, linked worktrees of the same project in one Git repository can reuse a completed seed when the recipe, inputs, tools, platform, environment and identity still match. Each worker gets an independent copy. Changing a copy cannot affect a later worker. A failed build, an empty tree or a missing optional identity cannot publish a seed. An unpinned fetch without an identity skips both caches, even if the fetch runs during startup or readiness. Use `cache: never` on the resource to bypass both caches. `run --no-cache` reruns tests and still allows prepared file reuse.
 

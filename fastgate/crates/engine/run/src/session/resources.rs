@@ -15,7 +15,7 @@ use fastgate_resources::{Journal, Owner};
 use worker::Worker;
 
 use crate::verdict_cache::Run;
-use fastgate_base::fs::claimed::Claimed;
+use fastgate_base::fs::{claimed::Claimed, erase};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
 use std::{sync::Arc, time::Instant};
@@ -55,10 +55,22 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 pub(super) struct Workers {
     servers: Vec<Server>,
     held: Vec<fastgate_resources::Entry>,
-    folders: Vec<tempfile::TempDir>,
+    folders: Vec<(tempfile::TempDir, Claimed)>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
+}
+
+fn remove_private(folder: &Claimed) -> Result<(), String> {
+    let id = folder.identity();
+    let path = folder.path();
+    let result = if erase::CLAIMED_TREE {
+        erase::claimed(path, id)
+    } else {
+        Claimed::reopen_claim(path, id)?;
+        erase::whole(path)
+    };
+    result.map_err(|_| "cannot remove the claimed private folder".into())
 }
 
 impl Workers {
@@ -87,8 +99,11 @@ impl Workers {
         } else if !self.held.is_empty() {
             faults.push("cleanup awaits verified borrower retirement".into());
         }
-        for dir in self.folders.into_iter().rev() {
-            if dir.close().is_err() {
+        for (dir, data) in self.folders.into_iter().rev() {
+            // Disarm recursive removal. Only the acquired data tree may
+            // be cleared. Leave a replaced or occupied parent for recovery.
+            let wrapper = dir.keep();
+            if remove_private(&data).is_err() || std::fs::remove_dir(wrapper).is_err() {
                 faults.push("could not remove private resource files".into());
             }
         }
@@ -188,7 +203,7 @@ impl Batch<'_> {
                         .producer()
                         .map_err(|_| "cannot claim resource scratch")?;
                     let dir = Claimed::claim(&folder.path().join("data"))?;
-                    workers.folders.push(folder);
+                    workers.folders.push((folder, dir.clone()));
                     dir
                 }
             };

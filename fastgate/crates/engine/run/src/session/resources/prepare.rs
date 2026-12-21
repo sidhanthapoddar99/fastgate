@@ -45,13 +45,18 @@ impl Worker<'_> {
             None => false,
         };
         let path = seed.path().to_str().ok_or("invalid prepared path")?;
-        if hit {
-            return Ok(Some(path.to_owned()));
+        if !hit {
+            self.build_seed(spec, env, identity, &seed, check)?;
         }
-        self.build_seed(spec, env, identity, path, check)?;
-        Claimed::reopen_claim(seed.path(), seed.identity())?;
         if let Some(slot) = cache {
-            let pending = slot.stage(&seed, || self.remaining().map(drop))?;
+            if hit && !slot.waited {
+                return Ok(Some(path.to_owned()));
+            }
+            let pending = if hit {
+                None
+            } else {
+                slot.stage(&seed, || self.remaining().map(drop))?
+            };
             if identity != self.answer(spec, None, env, check)?.as_deref()
                 || self.seed_key(spec, env, identity)? != key
             {
@@ -72,11 +77,18 @@ impl Worker<'_> {
         spec: &ResourceDef,
         env: &Env,
         identity: Option<&str>,
-        path: &str,
+        seed: &Claimed,
         check: &WorkCheck,
     ) -> Result<(), String> {
+        let root = fastgate_base::fs::dir::Dir::open_unlinked(seed.path())
+            .map_err(|_| "cannot pin preparation root")?;
+        let mode = root
+            .file()
+            .metadata()
+            .map_err(|_| "cannot inspect preparation root")?
+            .permissions();
         let vars = Bindings {
-            prepared: Some(path),
+            prepared: seed.path().to_str(),
             identity,
             ..Default::default()
         };
@@ -85,6 +97,20 @@ impl Worker<'_> {
             let child = command(self.root, cmd, &tool, env, &vars)?;
             self.execute(cmd, &child, &**check)?;
         }
+        // Keep the top directory private and writable, and preserve the
+        // builder's permissions below it on both cold and restored copies.
+        if root
+            .file()
+            .metadata()
+            .map_err(|_| "cannot check preparation root")?
+            .permissions()
+            != mode
+        {
+            root.file()
+                .set_permissions(mode)
+                .map_err(|_| "cannot restore preparation root mode")?;
+        }
+        Claimed::reopen_claim(seed.path(), seed.identity())?;
         Ok(())
     }
 

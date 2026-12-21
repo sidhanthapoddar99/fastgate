@@ -106,3 +106,120 @@ fn warm_seed_hit_needs_only_the_launch_probe() {
         assert_eq!(fs::read_to_string(state.join("probes")).unwrap(), "probe\n");
     });
 }
+
+#[test]
+fn a_contended_hit_confirms_the_borrowers_inputs_before_start() {
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    fixture(PREPARE, |p, state, env| {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("peer");
+        p.git(&["worktree", "add", "-q", "--detach", other.to_str().unwrap()]);
+        run(p, env);
+        let key = key_dir(p);
+        let owner = fs::File::open(&key).unwrap();
+        owner.lock().unwrap();
+        let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
+        inotify::add_watch(&fd, &key, WatchFlags::OPEN | WatchFlags::CLOSE_NOWRITE).unwrap();
+        let input =
+            inotify::add_watch(&fd, other.join("seed/one.txt"), WatchFlags::CLOSE_NOWRITE).unwrap();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                common::fastgate(
+                    &other,
+                    p.home.path(),
+                    &["run", "a", "--no-cache", "--json"],
+                    env,
+                )
+            });
+            let waited = wait_for_lock(fd, input);
+            fs::write(other.join("seed/one.txt"), "changed\n").unwrap();
+            owner.unlock().unwrap();
+            let result = worker.join().unwrap();
+            assert!(waited);
+            assert!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stdout)
+                        .contains("resource inputs or identity changed"),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            assert_eq!(
+                fs::read_to_string(state.join("results")).unwrap(),
+                "one\none\n"
+            );
+        });
+    });
+}
+
+#[test]
+fn populated_read_only_seeds_retire_after_both_build_and_restore() {
+    let recipe=PREPARE.replace("cat \"$FASTGATE_PREPARED/data\"",r#"test "$(stat -c %a "$FASTGATE_PREPARED/nested")" = 500 && cat "$FASTGATE_PREPARED/nested/data""#);
+    fixture(&recipe, |p, state, env| {
+        fs::write(p.dir.path().join("build.sh"),format!("{BUILD}\nmkdir \"$1/nested\"\ncp \"$1/data\" \"$1/nested/data\"\nchmod 500 \"$1/nested\"")).unwrap();
+        run(p, env);
+        assert_eq!(builds(state), 1);
+        let nested = published(&key_dir(p)).join("nested");
+        fs::set_permissions(nested, fs::Permissions::from_mode(0o700)).unwrap();
+    });
+}
+
+#[test]
+fn cold_and_restored_workers_get_the_same_private_root_mode() {
+    let recipe=PREPARE.replace("cat \"$FASTGATE_PREPARED/data\"",r#"stat -c %a "$FASTGATE_PREPARED" >> "$EVENTS.modes" && chmod 700 "$FASTGATE_PREPARED" && cat "$FASTGATE_PREPARED/data""#);
+    fixture(&recipe, |p, state, env| {
+        fs::write(
+            p.dir.path().join("build.sh"),
+            format!("{BUILD}\nchmod 500 \"$1\""),
+        )
+        .unwrap();
+        run(p, env);
+        assert_eq!(builds(state), 1);
+        assert_eq!(
+            fs::read_to_string(state.join("results.modes")).unwrap(),
+            "700\n700\n"
+        );
+    });
+}
+
+fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::fs::inotify;
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut buf = [std::mem::MaybeUninit::uninit(); 256];
+    let mut reader = inotify::Reader::new(&fd, &mut buf);
+    // The first close verifies the key folder on open. The
+    // second verifies its claim after the attempt found it locked.
+    let mut verified = 0;
+    let mut observed = false;
+    let mut walked = false;
+    while verified < 2 {
+        let event = match reader.next() {
+            Ok(event) => event,
+            Err(rustix::io::Errno::AGAIN) => {
+                let remaining = deadline
+                    .saturating_duration_since(Instant::now())
+                    .try_into()
+                    .unwrap();
+                if poll(&mut [PollFd::new(&fd, PollFlags::IN)], Some(&remaining)).unwrap() != 1 {
+                    return false;
+                }
+                continue;
+            }
+            Err(why) => panic!("{why}"),
+        };
+        if event.wd() == input {
+            observed = true;
+            verified = 0;
+        } else if event.file_name().is_some() {
+            // The queue may walk the cache for disk accounting.
+            walked = true;
+        } else if event.events().contains(inotify::ReadFlags::CLOSE_NOWRITE) {
+            if observed && !walked {
+                verified += 1;
+            }
+            walked = false;
+        }
+    }
+    true
+}
