@@ -160,3 +160,40 @@ fn a_test_failure_on_a_worker_still_names_the_case() {
         assert!(!doc.to_string().contains("resource worker gw"), "{doc}");
     });
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn dropping_a_collector_cannot_hide_the_only_failing_case() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(3, |p, _, log, env| {
+        suite(p, log, &python, "2", false);
+        let dir = p.dir.path();
+        common::write(
+            dir,
+            "test_api.py",
+            r#"import os,pathlib,unittest
+pathlib.Path(os.environ["LOG"]+".dispatched").touch()
+def test_ok(): pass
+class BillingChecks(unittest.TestCase):
+    def test_bad(self):
+        self.fail("red")
+"#,
+        );
+        common::commit(dir, "mixed pytest and unittest collection");
+        let mut settings = funded(env);
+        settings.push(("PYTEST_ADDOPTS", "-p no:unittest"));
+        let (doc, out) = p.json(RUN, &settings);
+        assert!(
+            !out.status.success() && doc.to_string().contains("resource batch"),
+            "{doc}"
+        );
+        let dispatched = log.with_extension("dispatched");
+        assert!(!dispatched.exists());
+        let (doc, out) = p.json(RUN, &funded(env));
+        assert_eq!(out.status.code(), Some(1), "{doc}");
+        assert!(
+            dispatched.exists() && doc.to_string().contains("BillingChecks::test_bad"),
+            "{doc}"
+        );
+    });
+}

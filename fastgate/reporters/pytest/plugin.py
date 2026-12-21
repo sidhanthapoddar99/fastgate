@@ -96,6 +96,8 @@ class Plugin:
             return
         # Inspect pytest's parsed options, including the project's and environment's addopts.
         # Keep the runner's cache directory and ordinary reporting options.
+        if not all(self.plugins.hasplugin(key) for key in ("python", "unittest", "doctest")):
+            raise pytest.UsageError("a resource batch requires the built-in pytest collectors")
         overrides = (value.partition("=")[0].strip() for value in option.override_ini)
         if (option.pyargs or option.noconftest or option.confcutdir or option.inifilename or option.rootdir
                 or not DISCOVERY.isdisjoint(overrides)):
