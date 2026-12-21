@@ -45,6 +45,20 @@ fn unset_fastgate_home_uses_home_and_creates_nothing() {
     assert!(!s.home.path().join(".fastgate").exists());
 }
 
+/// macOS reaches every temporary folder through a link.
+#[test]
+fn a_home_reached_through_a_link_keeps_a_runs_explanation() {
+    let s = crate::queue::sample();
+    let linked = s.home.path().join("linked");
+    std::os::unix::fs::symlink(s.home.path().join("fastgate"), &linked).expect("link");
+    let args = ["run", "--json"];
+    let out = crate::common::fixture::run(s.dir.path(), &linked, &args, &[]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a run document");
+    assert_eq!(doc["cases"]["not_run"], 0, "{doc:#}");
+    let said = doc["diagnostics"].to_string();
+    assert!(!said.contains("could not be kept"), "{said}");
+}
+
 #[test]
 fn a_newer_home_is_a_warning_in_status() {
     let s = Sample::new();
