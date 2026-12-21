@@ -112,3 +112,48 @@ fn a_link_to_one_does_not_open_it() {
     let files = fixture.look();
     assert_eq!(files.unopened(), names(&["settings"]));
 }
+
+/// A commit of a file inside the cone and two outside it, then a sparse checkout of the cone.
+fn sparse(outside: &[&str]) -> Fixture {
+    let files = [&["inside/a"][..], outside].concat();
+    let fixture = Fixture::new(&files);
+    git(
+        &fixture.root,
+        &["sparse-checkout", "set", "--cone", "inside"],
+    );
+    for path in outside {
+        assert!(
+            !fixture.root.join(path).exists(),
+            "{path} is outside the cone"
+        );
+    }
+    fixture
+}
+
+#[test]
+fn a_sparse_checkout_with_no_credential_file_outside_its_cone_looks_as_any_checkout() {
+    let fixture = sparse(&["outside/b"]);
+    let files = fixture.look();
+    assert_eq!(files.refused().count(), 0);
+    assert_eq!(files.unopened(), names(&[]));
+    assert!(files.file(Path::new("inside/a")).is_some());
+    assert_eq!(files.again(until()), Ok(()));
+    later();
+    assert_eq!(fixture.look().whole(), files.whole());
+}
+
+#[test]
+fn a_credential_file_outside_a_sparse_cone_but_on_disk_is_never_opened() {
+    let fixture = sparse(&["outside/.env"]);
+    fixture.write("outside/.env", "outside/.env");
+    let files = fixture.look();
+    assert_eq!(files.refused().count(), 0);
+    let env = files.file(Path::new("outside/.env")).expect("tracked");
+    assert_eq!(env.kind, Kind::Private);
+    assert_eq!(
+        files.unopened(),
+        names(&["outside/.env"]),
+        "kept by its size and time"
+    );
+    assert_eq!(files.again(until()), Ok(()));
+}

@@ -334,3 +334,31 @@ fn a_file_git_would_add_counts_in_a_folder_named_like_a_cache() {
     assert!(files.file(Path::new("coverage/b.txt")).is_some());
     assert!(files.file(Path::new("ignored/coverage/c.txt")).is_none());
 }
+
+#[test]
+fn the_first_look_takes_a_readers_listing_and_the_look_after_it_names_what_came_since() {
+    let fixture = Fixture::new(&["a"]);
+    let repo = Repo::open(&fixture.root).expect("a checkout");
+    assert_eq!(repo.first_candidates().expect("a listing"), ["a"]);
+    fixture.write("came-between", "x");
+    let files = fixture.confirmed();
+    let between = Path::new("came-between");
+    assert!(
+        files.file(between).is_none(),
+        "the look took the reader's listing"
+    );
+    assert_eq!(files.again(until()), changed(&["came-between"]));
+    assert!(
+        fixture.look().file(between).is_some(),
+        "the next look lists anew"
+    );
+}
+
+#[test]
+fn a_look_that_no_later_look_confirms_lists_anew() {
+    let fixture = Fixture::new(&["a"]);
+    let repo = Repo::open(&fixture.root).expect("a checkout");
+    assert_eq!(repo.first_candidates().expect("a listing"), ["a"]);
+    fixture.write("came-between", "x");
+    assert!(fixture.look().file(Path::new("came-between")).is_some());
+}

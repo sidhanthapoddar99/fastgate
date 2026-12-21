@@ -240,6 +240,7 @@ impl Run<'_> {
                     crate::verdict_cache::snapshot::until(),
                     &self.loaded.project,
                     leaves.iter().copied(),
+                    false,
                 )?;
                 Arc::clone(listing.files())
             }

@@ -68,7 +68,13 @@ fn scoped(root: &Path) -> Result<RunInputs, Unkeyable> {
 }
 
 fn boundary_look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
-    Listing::look_scoped(Arc::new(place(request)), deadline(), request.project, ["t"])
+    Listing::look_scoped(
+        Arc::new(place(request)),
+        deadline(),
+        request.project,
+        ["t"],
+        false,
+    )
 }
 
 #[test]
@@ -307,6 +313,7 @@ fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
         deadline(),
         &project.project,
         ["svc"],
+        false,
     )
     .unwrap();
     assert!(second.files().file(server).is_some());
