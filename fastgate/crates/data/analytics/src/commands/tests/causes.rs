@@ -47,7 +47,12 @@ fn newest(dir: &Path) -> (Seen, u64) {
             }),
         )
         .expect("count");
-    let seen = read::causes::seen(reader.connection(), 1, NOW).expect("causes");
+    let at = read::causes::At {
+        conn: reader.connection(),
+        before_ms: NOW,
+        placed: true,
+    };
+    let seen = read::causes::seen(&at, 1).expect("causes");
     let seen = seen.into_iter().next().expect("a cause");
     (seen, steps.load(Ordering::Relaxed))
 }
@@ -153,3 +158,26 @@ const COUNTED: u64 = 20;
 
 /// The pairs of failures whose came-backs a place counts: those among its newest 20.
 const NEWEST_PAIRS: u32 = 19;
+
+/// A store the build before wrote is read before this build's first write moves it on, causes
+/// and all, and says the same of them after.
+#[test]
+fn the_causes_of_a_store_the_build_before_wrote_are_read_before_and_after_it_moves_on() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut older = Store::open_at(&path, &MIGRATIONS[..15]).expect("the build before");
+    keep(&mut older, &on_t("fail 1", 1, Some("boom")));
+    keep(&mut older, &on_t("pass", 2, None));
+    keep(&mut older, &on_t("fail 2", 3, Some("boom")));
+    drop(older);
+    let causes = || {
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let read = read(&reader, NOW, (Listing::all(0), 10)).expect("read");
+        read.expect("kept").causes
+    };
+    let before = causes();
+    assert_eq!(before.len(), 1);
+    assert_eq!((before[0].commands, before[0].places[0].came_back), (2, 1));
+    drop(open(dir.path()));
+    assert_eq!(causes(), before);
+}

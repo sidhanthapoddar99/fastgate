@@ -236,7 +236,14 @@ fn read_rows(
         ahead,
         kept: all.saturating_sub(ahead),
         oldest_ms,
-        causes: causes::seen(conn, causes, today.ends_ms)?,
+        causes: causes::seen(
+            &causes::At {
+                conn,
+                before_ms: today.ends_ms,
+                placed: written >= SUMMARIES_SCHEMA,
+            },
+            causes,
+        )?,
         command_days: days::commands(conn, &mut ages, summed)?,
         days: targets::days(conn, &mut ages, summed)?,
         disks: days::disks(conn, &today.day)?,
