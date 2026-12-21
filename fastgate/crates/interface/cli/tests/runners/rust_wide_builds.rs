@@ -348,14 +348,20 @@ fn what_a_build_script_starts_has_the_builds_width_and_priority() {
 }
 
 /// The worker of `first` dies while its build script still runs. Nothing else of the run builds
-/// until that script is gone, and then the next build does.
+/// until that script is gone, and then the next build does. `second` starts only once the script
+/// runs, so `first` has the turn.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
     if guard_off() {
         return;
     }
-    let config = format!("[share]\ncpu = '8'\n{}{}", rust("first"), rust("second"));
+    let config = format!(
+        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
+         {}{}needs = ['wait']\n",
+        rust("first"),
+        rust("second")
+    );
     let sample = workspace(&config, &[("first", 0, 1), ("second", 2, 1)]);
     let root = sample.dir.path();
     let script = r#"fn main() {
@@ -365,7 +371,8 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
         let stat = read(worker, "stat");
         worker = stat.rsplit(") ").next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
     }
-    // `second` stands in line by now.
+    std::fs::write("../alive", "0").unwrap();
+    // `second` stands in line after this.
     std::thread::sleep(std::time::Duration::from_secs(2));
     std::process::Command::new("kill").args(["-9", &worker.to_string()]).status().unwrap();
     for _ in 0..200 {

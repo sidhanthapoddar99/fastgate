@@ -376,30 +376,18 @@ fn a_second_call_for_one_build_waits_for_its_turn() {
 }
 
 /// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
-/// once `c`'s case runs. `c` can start only on the thread `b` gave back, so the run passes only
+/// once `c` ran. `c`, a command that lends no slot, can start only on the thread `b` gave back, so the run passes only
 /// when a retired target's threads go back while another target still tests, not when the slowest
 /// one ends.
 #[test]
 fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
-    let rust = |name: &str| {
-        let package = alone(name);
-        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{package}']\nfeatures = ['x']\n")
-    };
-    let config = format!(
-        "[share]\ncpu = '2'\n{}[target.b]\nrunner = 'command'\ncommand = ['true']\n{}",
-        rust("a"),
-        rust("c"),
-    );
-    let sample = workspace(
-        &config,
-        &[
-            ("a", "#[test] fn a() { marks::mark_and_wait(\"a\", 2); }\n"),
-            ("c", "#[test] fn c() { marks::mark_and_wait(\"c\", 2); }\n"),
-        ],
-    );
-    for name in ["a", "c"] {
-        featured(&sample, name);
-    }
+    let config = "[share]\ncpu = '2'\n\
+                  [target.a]\nrunner = 'rust'\npackages = ['a']\n\
+                  [target.b]\nrunner = 'command'\ncommand = ['true']\n\
+                  [target.c]\nrunner = 'command'\n\
+                  command = ['sh', '-c', 'mkdir -p case-marks && touch case-marks/c']\n";
+    let case = "#[test] fn a() { marks::mark_and_wait(\"a\", 2); }\n";
+    let sample = workspace(config, &[("a", case)]);
     let tools = tempfile::tempdir().expect("tools");
     let path = compiles(tools.path());
     let (doc, exit) = run(&sample, &["a", "b", "c"], &path);
