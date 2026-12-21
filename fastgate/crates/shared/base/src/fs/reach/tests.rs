@@ -137,3 +137,57 @@ fn the_last_part_is_never_followed() {
     let entry = tree.reach("sys/f").and_then(|reached| reached.metadata());
     assert!(!entry.is_ok_and(|entry| entry.is_some_and(|entry| entry.is_file())));
 }
+
+/// Set in the child that runs [`a_deep_path_is_reached_under_a_low_descriptor_limit`] again.
+const UNDER_A_LOW_LIMIT: &str = "FG_REACH_UNDER_A_LOW_LIMIT";
+
+/// A path deeper than the process may hold handles is still reached, because the walk keeps the
+/// root and the folder reached, never one handle per folder. The case runs again in a child whose
+/// limit is 64 descriptors, so the limit binds no other test.
+#[test]
+fn a_deep_path_is_reached_under_a_low_descriptor_limit() {
+    if std::env::var_os(UNDER_A_LOW_LIMIT).is_none() {
+        let name = "fs::reach::tests::a_deep_path_is_reached_under_a_low_descriptor_limit";
+        let output = std::process::Command::new("sh")
+            .args([
+                "-c",
+                r#"ulimit -n 64 && exec "$0" --exact "$1" --test-threads 1"#,
+            ])
+            .arg(std::env::current_exe().expect("this test"))
+            .arg(name)
+            .env(UNDER_A_LOW_LIMIT, "1")
+            .output()
+            .expect("the case under a low limit");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}");
+        assert!(
+            said.contains("1 passed"),
+            "the case ran in the child: {said}"
+        );
+        return;
+    }
+    let tree = Tree::new();
+    let deep = ["d"; 100].join("/");
+    std::fs::create_dir_all(tree.root.join(&deep)).expect("deep folders");
+    std::fs::write(tree.root.join(&deep).join("f"), "x").expect("file");
+    assert_eq!(tree.read(&format!("{deep}/f")).expect("a deep file"), "x");
+    let back = format!("{deep}/{}real/f", "../".repeat(100));
+    assert_eq!(tree.read(&back).expect("back up to the root"), "x");
+}
+
+/// A folder its user may search but not list is walked, as the kernel walks it: a file below it
+/// is found and a missing one is absent.
+#[test]
+fn a_folder_that_may_be_searched_but_not_listed_is_walked() {
+    let tree = Tree::new();
+    tree.folder("search", 0o755);
+    std::fs::write(tree.root.join("search/f"), "x").expect("file");
+    tree.folder("search", 0o311);
+    let found = tree
+        .reach("search/f")
+        .and_then(|reached| reached.metadata());
+    let missing = tree.reach("search/none/f").map(|reached| reached.missing);
+    tree.folder("search", 0o755);
+    assert!(found.expect("found").is_some_and(|entry| entry.is_file()));
+    assert!(missing.expect("absent"));
+}

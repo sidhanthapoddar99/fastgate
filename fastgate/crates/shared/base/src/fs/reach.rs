@@ -20,10 +20,13 @@ use std::path::{Path, PathBuf};
 /// The most links a path may pass through, as the kernels allow.
 const MAX_LINKS: usize = 40;
 
-/// How a folder on the way is opened: only to look beneath it, where the system allows that.
+/// How a folder on the way is opened: only to look beneath it, so a folder its user may search but
+/// not list is walked as the kernel walks it. Linux has `O_PATH` and macOS `O_SEARCH`.
 #[cfg(target_os = "linux")]
 const FOLDER: OFlags = OFlags::PATH.union(OFlags::DIRECTORY);
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_vendor = "apple")]
+const FOLDER: OFlags = OFlags::from_bits_retain(libc::O_SEARCH.cast_unsigned());
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
 const FOLDER: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY);
 
 /// How the last part is opened to read its metadata: never followed, never blocking on a pipe.
@@ -90,12 +93,6 @@ impl Reached {
     }
 }
 
-/// A folder on the way, and whether every folder from the root down to it is trusted.
-struct Folder {
-    fd: OwnedFd,
-    trusted: bool,
-}
-
 /// Walks `relative` beneath `root`, the folder at `root_path`. An absolute link starts again at
 /// `root`, and `..` never leaves it. `trusted` says whether one folder lets only root write it.
 fn walk(
@@ -109,9 +106,9 @@ fn walk(
     while let Some(part) = remaining.pop_front() {
         match part.as_bytes() {
             b"." => {}
-            b".." => walk.up(),
+            b".." => walk.up()?,
             _ if remaining.is_empty() => return walk.reached(part, false),
-            _ => match step(&walk.top().fd, &part)? {
+            _ => match step(walk.folder(), &part)? {
                 Step::Folder(fd) => walk.enter(fd, &part)?,
                 Step::Missing => return walk.reached(part, true),
                 Step::Link => walk.follow(&part, &mut remaining)?,
@@ -122,44 +119,63 @@ fn walk(
     walk.reached(".".into(), false)
 }
 
+/// The walk holds two handles however deep the path: the root, where an absolute link starts
+/// again, and the folder reached. A step up opens `..` of the folder reached, as the kernel
+/// does, and the trust of every folder above is kept as a flag, not a handle.
 struct Walk<'a> {
-    /// The folders from the root down to the one reached; the root is never left.
-    folders: Vec<Folder>,
+    root: OwnedFd,
+    /// The folder reached below the root, or none at the root itself.
+    current: Option<OwnedFd>,
+    /// One flag per folder from the root down to the one reached: whether it and every folder
+    /// above it lets only root write it.
+    trusted: Vec<bool>,
     path: PathBuf,
     root_path: &'a Path,
     links: usize,
-    trusted: fn(&Stat) -> bool,
+    rule: fn(&Stat) -> bool,
 }
 
 impl<'a> Walk<'a> {
-    fn new(root: OwnedFd, root_path: &'a Path, trusted: fn(&Stat) -> bool) -> io::Result<Self> {
-        let folder = Folder {
-            trusted: trusted(&fstat(&root)?),
-            fd: root,
-        };
+    fn new(root: OwnedFd, root_path: &'a Path, rule: fn(&Stat) -> bool) -> io::Result<Self> {
         Ok(Self {
-            folders: vec![folder],
+            trusted: vec![rule(&fstat(&root)?)],
+            root,
+            current: None,
             path: root_path.to_path_buf(),
             root_path,
             links: 0,
-            trusted,
+            rule,
         })
     }
 
-    fn top(&self) -> &Folder {
-        self.folders.last().expect("the root stays")
+    fn folder(&self) -> &OwnedFd {
+        self.current.as_ref().unwrap_or(&self.root)
     }
 
-    fn up(&mut self) {
-        if self.folders.len() > 1 {
-            self.folders.pop();
-            self.path.pop();
+    fn trusted(&self) -> bool {
+        self.trusted.last().copied().unwrap_or(false)
+    }
+
+    fn up(&mut self) -> io::Result<()> {
+        if self.trusted.len() == 1 {
+            return Ok(());
         }
+        self.trusted.pop();
+        self.path.pop();
+        self.current = match self.trusted.len() {
+            1 => None,
+            _ => {
+                let flags = FOLDER | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                Some(openat(self.folder(), "..", flags, Mode::empty())?)
+            }
+        };
+        Ok(())
     }
 
     fn enter(&mut self, fd: OwnedFd, name: &OsStr) -> io::Result<()> {
-        let trusted = self.top().trusted && (self.trusted)(&fstat(&fd)?);
-        self.folders.push(Folder { fd, trusted });
+        let trusted = self.trusted() && (self.rule)(&fstat(&fd)?);
+        self.trusted.push(trusted);
+        self.current = Some(fd);
         self.path.push(name);
         Ok(())
     }
@@ -167,16 +183,17 @@ impl<'a> Walk<'a> {
     /// Puts the parts the link `name` holds before the ones still to walk. Only root can change
     /// the link when every folder down to it is trusted; any other link is refused.
     fn follow(&mut self, name: &OsStr, remaining: &mut VecDeque<OsString>) -> io::Result<()> {
-        if !self.top().trusted || self.links == MAX_LINKS {
+        if !self.trusted() || self.links == MAX_LINKS {
             return Err(io::Error::other(
                 "an ancestor is a link its user can change",
             ));
         }
         self.links += 1;
-        let target = readlinkat(&self.top().fd, name, Vec::new())?.into_bytes();
+        let target = readlinkat(self.folder(), name, Vec::new())?.into_bytes();
         let relative = match target.strip_prefix(b"/") {
             Some(absolute) => {
-                self.folders.truncate(1);
+                self.current = None;
+                self.trusted.truncate(1);
                 self.path = self.root_path.to_path_buf();
                 absolute
             }
@@ -188,7 +205,7 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    fn reached(mut self, name: OsString, missing: bool) -> io::Result<Reached> {
+    fn reached(self, name: OsString, missing: bool) -> io::Result<Reached> {
         // A followed link can lead to a private file, so the path reached is checked as asked.
         if crate::forbidden(&self.path) || crate::forbidden(Path::new(&name)) {
             return Err(io::Error::new(
@@ -196,7 +213,7 @@ impl<'a> Walk<'a> {
                 "a link leads to a private path",
             ));
         }
-        let folder = self.folders.pop().expect("the root stays").fd;
+        let folder = self.current.unwrap_or(self.root);
         Ok(Reached {
             folder,
             folder_path: self.path,
