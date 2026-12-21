@@ -27,6 +27,7 @@ mod rust_pool;
 mod rust_slots;
 mod rust_steps;
 mod rust_test_profile;
+mod rust_wide_builds;
 mod rust_workspace;
 mod shared_build_pass;
 mod skips;

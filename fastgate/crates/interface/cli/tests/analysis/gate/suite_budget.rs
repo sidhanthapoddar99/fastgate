@@ -93,6 +93,26 @@ fn a_native_rust_leaf_with_less_than_one_case_of_memory_refuses_to_run() {
     assert!(!root.join(".git/started-cargo").exists());
 }
 
+/// One case fits in the memory and one compiler job does not, so nothing may start: a job that
+/// no memory funds would run past the limit.
+#[test]
+fn a_native_rust_leaf_with_less_than_one_compiler_job_of_memory_refuses_to_build() {
+    if guard_off() {
+        return;
+    }
+    let sample = project("true", "");
+    let root = sample.dir.path();
+    fs::write(
+        root.join("build.rs"),
+        r#"fn main() { std::fs::write(".git/started-cargo", []).unwrap(); }"#,
+    )
+    .unwrap();
+    let out = gate_output(&sample, &["--test-target", "a-wide"], "1800MiB");
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(code(&out), 3, "{doc:#}");
+    assert!(!root.join(".git/started-cargo").exists());
+}
+
 /// The grant has four threads, and its memory funds two Rust cases at once. `first` holds three of
 /// the threads and ends at once, so the run lends them to `later`, but only as many as the memory
 /// funds cases for.

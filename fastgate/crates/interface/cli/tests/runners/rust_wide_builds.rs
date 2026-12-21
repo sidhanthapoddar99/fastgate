@@ -1,0 +1,212 @@
+//! A Cargo build takes the whole run's threads, whatever started beside it, and one build of a
+//! run goes at a time. The kernel shares the cores: a build's processes have a lower priority than
+//! the test cases. The fixtures count the jobs that really ran, from build scripts that log their
+//! spans, not the job count a build was started with.
+
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{FIXED_QUEUE, LIGHT_JOBS, Sample, fixture, guard_off, write};
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+/// The threads of the run's share.
+const SHARE: usize = 8;
+
+/// Appends a line to `$file` in the workspace: when it started, when it ended, its package, and its
+/// own priority (0 is normal, more is lower), around a sleep of `$millis`.
+const TIMED: &str = r#"
+fn timed(file: &str, millis: u64) {
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let start = now();
+    std::thread::sleep(std::time::Duration::from_millis(millis));
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let nice = stat.rsplit(") ").next().and_then(|rest| rest.split(' ').nth(16)).unwrap_or("0");
+    let line = format!("{start} {} {} {nice}\n", now(), env!("CARGO_PKG_NAME"));
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(file);
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
+}
+"#;
+
+/// One build script or case that ran.
+#[derive(Debug, Clone)]
+struct Span {
+    from: f64,
+    to: f64,
+    package: String,
+    nice: i32,
+}
+
+fn spans(root: &Path, file: &str) -> Vec<Span> {
+    let text = fs::read_to_string(root.join(file)).unwrap_or_default();
+    text.lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split(' ').collect();
+            Span {
+                from: words[0].parse().expect("a start"),
+                to: words[1].parse().expect("an end"),
+                package: words[2].to_owned(),
+                nice: words[3].parse().expect("a priority"),
+            }
+        })
+        .collect()
+}
+
+/// The most of `spans` that ran at once, counted at each one's start from `after` on.
+fn most(spans: &[Span], after: f64) -> usize {
+    let at = |moment: f64| {
+        let running = |span: &&Span| span.from <= moment && moment < span.to;
+        spans.iter().filter(running).count()
+    };
+    let starts = spans.iter().map(|span| span.from);
+    starts
+        .filter(|start| *start >= after)
+        .map(at)
+        .max()
+        .unwrap_or(0)
+}
+
+/// A workspace whose `targets`, each a package with `cases` cases of 300 ms, also depend on `slow`
+/// crates of their own, `<target>-s1` and on, whose build scripts hold a job for a second each.
+fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    write(root, "fastgate.toml", &crate::common::bounded(config));
+    let mut crates: Vec<(String, String, String)> = Vec::new();
+    for (name, slow, cases) in targets {
+        let slow: Vec<String> = (1..=*slow).map(|n| format!("{name}-s{n}")).collect();
+        let needs = slow
+            .iter()
+            .map(|s| format!("{s} = {{ path = '../{s}' }}\n"));
+        let needs = format!("[dependencies]\n{}", needs.collect::<String>());
+        let cases = (0..*cases)
+            .map(|n| format!("#[test]\nfn case{n}() {{ timed(\"case-times\", 300); }}\n"));
+        let source = format!("#![cfg(test)]\n{TIMED}{}", cases.collect::<String>());
+        crates.push(((*name).to_owned(), needs, source));
+        crates.extend(slow.into_iter().map(|s| (s, String::new(), String::new())));
+    }
+    let listed: Vec<_> = crates
+        .iter()
+        .map(|(name, extra, source)| (name.as_str(), extra.as_str(), source.as_str()))
+        .collect();
+    write_workspace(root, &listed);
+    let script = format!("{TIMED}\nfn main() {{ timed(\"build-times\", 1000); }}\n");
+    for (name, ..) in crates.iter().filter(|(name, ..)| name.contains("-s")) {
+        write(root, &format!("{name}/build.rs"), &script);
+    }
+    generate_lockfile(root);
+    sample
+}
+
+/// A Rust target of the package `name`, with its output in a folder of its own.
+fn rust(name: &str) -> String {
+    format!(
+        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\ntarget-dir = 'target-{name}'\n"
+    )
+}
+
+fn run(sample: &Sample, targets: &[&str]) -> Value {
+    let args = [&["run"], targets, &["--json", "--no-fail-fast"]].concat();
+    let home = sample.home.path().join("fastgate");
+    let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &[FIXED_QUEUE]);
+    assert_eq!(exit, 0, "{doc}");
+    doc
+}
+
+/// `peer` has half the threads until six build jobs ended. Once it is done nothing else can use
+/// the cores, so the build that started beside it runs on all of them.
+#[test]
+fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
+    let config = format!(
+        "[share]\ncpu = '8'\n{}[target.peer]\nrunner = 'command'\nthreads = 4\n\
+        command = ['sh', '-c', 'i=0; \
+        while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
+        sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
+        rust("big")
+    );
+    let sample = workspace(&config, &[("big", 30, 1)]);
+    let root = sample.dir.path();
+    run(&sample, &["big", "peer"]);
+    let jobs = spans(root, "build-times");
+    let ended = fs::read_to_string(root.join("peer-ended")).expect("peer ran");
+    let ended: f64 = ended.trim().parse().expect("a time");
+    let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
+    assert!(first < ended, "the build started beside peer: {jobs:?}");
+    assert_eq!(most(&jobs, ended), SHARE, "peer ended at {ended}: {jobs:?}");
+}
+
+/// `alpha` and `beta` write folders of their own, so no lock of Cargo's keeps them apart. The run
+/// still builds them one after the other, each on all of its threads, so the compilers never pass
+/// what one build was given.
+#[test]
+fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
+    let config = format!("[share]\ncpu = '8'\n{}{}", rust("alpha"), rust("beta"));
+    let sample = workspace(&config, &[("alpha", 16, 1), ("beta", 16, 1)]);
+    run(&sample, &["alpha", "beta"]);
+    let jobs = spans(sample.dir.path(), "build-times");
+    let of = |name: &str| -> Vec<Span> {
+        let own = jobs.iter().filter(|job| job.package.starts_with(name));
+        own.cloned().collect()
+    };
+    let (alpha, beta) = (of("alpha"), of("beta"));
+    assert_eq!((alpha.len(), beta.len()), (16, 16), "{jobs:?}");
+    let widths = (most(&alpha, 0.0), most(&beta, 0.0));
+    assert_eq!(widths, (SHARE, SHARE), "{jobs:?}");
+    assert_eq!(most(&jobs, 0.0), SHARE, "one build at a time: {jobs:?}");
+}
+
+/// 9 GiB fund four compiler jobs of 2 GiB, over every build of the run together.
+#[test]
+fn the_builds_of_a_gate_stay_within_the_jobs_its_memory_funds() {
+    if guard_off() {
+        return;
+    }
+    let sample = workspace(
+        &format!("{}{}", rust("alpha"), rust("beta")),
+        &[("alpha", 8, 1), ("beta", 8, 1)],
+    );
+    let root = sample.dir.path();
+    let limits = ["--max-threads", "8", "--max-memory", "9GiB"];
+    let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
+    let home = sample.home.path().join("fastgate");
+    let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, LIGHT_JOBS]);
+    assert_eq!(exit, 0, "{doc}");
+    let jobs = spans(root, "build-times");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (16, 4), "{jobs:?}");
+}
+
+/// `early` has nothing slow to build, and its cases run while `late` still builds.
+#[test]
+fn cases_that_are_built_run_while_another_build_goes_on() {
+    let config = format!("[share]\ncpu = '8'\n{}{}", rust("early"), rust("late"));
+    let sample = workspace(&config, &[("early", 0, 4), ("late", 48, 1)]);
+    let root = sample.dir.path();
+    run(&sample, &["early", "late"]);
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    let built = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
+    let early = cases.iter().filter(|case| case.package == "early");
+    assert!(
+        early.clone().count() == 4 && early.clone().all(|case| case.from < built),
+        "jobs until {built}: {jobs:?}, cases: {cases:?}"
+    );
+}
+
+/// Only what builds steps back. A case, and the binary Cargo built for it, keep their priority.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_has_a_lower_priority_than_the_cases() {
+    let config = format!("[share]\ncpu = '8'\n{}", rust("big"));
+    let sample = workspace(&config, &[("big", 2, 2)]);
+    let root = sample.dir.path();
+    let own = rustix::process::nice(0).expect("this test's own priority");
+    run(&sample, &["big"]);
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert!(
+        jobs.len() == 2 && jobs.iter().all(|job| job.nice > own),
+        "started from {own}: {jobs:?}"
+    );
+    assert!(
+        cases.len() == 2 && cases.iter().all(|case| case.nice == own),
+        "started from {own}: {cases:?}"
+    );
+}
