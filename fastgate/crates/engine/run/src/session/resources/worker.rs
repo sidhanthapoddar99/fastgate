@@ -83,6 +83,7 @@ impl Worker<'_> {
         vars: Bindings<'_>,
         bound: &mut BTreeMap<String, String>,
     ) -> Result<(), String> {
+        let mut step_env = env.clone();
         let steps = spec.start.value.iter().chain(&spec.ready);
         for (i, cmd) in steps.enumerate() {
             let file = format!("output-{i}");
@@ -92,8 +93,8 @@ impl Worker<'_> {
                 if !self.capture.can_overlap() {
                     return Err("background resources require independent process isolation".into());
                 }
-                let tool = program(self.root, cmd, env, &vars)?;
-                let child = command(self.root, cmd, &tool, env, &vars)?;
+                let tool = program(self.root, cmd, &step_env, &vars)?;
+                let child = command(self.root, cmd, &tool, &step_env, &vars)?;
                 self.servers.push(Server::start(
                     self.capture.clone(),
                     child,
@@ -107,15 +108,15 @@ impl Worker<'_> {
                 output: output.to_str(),
                 ..vars
             };
-            let tool = program(self.root, cmd, env, &vars)?;
-            let child = command(self.root, cmd, &tool, env, &vars)?;
+            let tool = program(self.root, cmd, &step_env, &vars)?;
+            let child = command(self.root, cmd, &tool, &step_env, &vars)?;
             self.execute(cmd, &child, &**check)?;
             let bytes = self
                 .dir
                 .read_bounded(&file, 64 * 1024)?
                 .ok_or("resource command removed its output")?;
             self.dir.remove(&file)?;
-            exports(&bytes, bound)?;
+            exports(&bytes, bound, &mut step_env)?;
         }
         Ok(())
     }
@@ -154,7 +155,11 @@ impl Worker<'_> {
     }
 }
 
-fn exports(bytes: &[u8], bound: &mut BTreeMap<String, String>) -> Result<(), String> {
+fn exports(
+    bytes: &[u8],
+    bound: &mut BTreeMap<String, String>,
+    step_env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "resource output must be UTF-8")?;
     for line in text.lines() {
         let (key, value) = line
@@ -167,6 +172,7 @@ fn exports(bytes: &[u8], bound: &mut BTreeMap<String, String>) -> Result<(), Str
             return Err("invalid, reserved or duplicate resource output".into());
         }
         bound.insert(key.into(), value.into());
+        step_env.insert(key.into(), value.into());
     }
     Ok(())
 }

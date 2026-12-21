@@ -133,11 +133,7 @@ fn command(
     let valid = |text: &str| !text.contains('\0') && bound.expand(text).is_ok();
     for (key, value) in &cmd.env {
         let name = key.to_ascii_uppercase();
-        if key.is_empty()
-            || key.contains(['=', '\0'])
-            || name.starts_with("FG_")
-            || name.starts_with("FASTGATE_")
-        {
+        if key.is_empty() || key.contains(['=', '\0']) || name.starts_with("FASTGATE_") {
             faults.push(value.diagnostic(&code::BAD_VALUE, "invalid or reserved command variable"));
         }
         if !valid(&value.value) {

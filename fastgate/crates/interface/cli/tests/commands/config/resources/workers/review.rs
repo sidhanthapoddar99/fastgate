@@ -249,3 +249,37 @@ fn resource_nontext_optional_probe_allows_only_unbound_fresh_runs() {
         });
     }
 }
+
+#[test]
+fn resource_step_exports_reach_later_commands_and_only_their_test() {
+    let recipe = r#"inputs: []
+identity:
+  run: [printf, release]
+start:
+  - run: [sh, -c, 'test -n "$FASTGATE_ID" && test "$FASTGATE_COPY" = 0 && test "$FASTGATE_IDENTITY" = release && test -n "$FASTGATE_PORT" && test -z "$FG_OUTPUT$FG_ID$FG_DIR" && echo "FIRST=hello" >> "$FASTGATE_ENV"']
+  - run: [sh, -c, 'test "$FIRST" = hello && echo "SECOND=world" >> "$FASTGATE_ENV"']
+ready:
+  - run: [sh, -c, 'test "$FIRST $SECOND" = "hello world" && touch "$FASTGATE_DIR/data" && printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=token\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
+stop: []
+"#;
+    with_fixture(recipe, |p, log, env| {
+        fs::write(
+            p.dir.path().join("client.sh"),
+            r#"set -e
+test "$FIRST $SECOND" = "hello world"
+test -f "$PRIVATE_FILE"
+test -z "$FASTGATE_ENV$FASTGATE_ID$FASTGATE_COPY" || exit 1
+echo ok >> "$LOG"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            p.dir.path().join(".fastgate/resources/second.yaml"),
+            "inputs: []\nstart: [{run: [sh, -c, 'test -z \"$FIRST$SECOND\"']}]\nstop: []",
+        )
+        .unwrap();
+        boundary(p, |s| s.replace("['web']", "['web','second']"));
+        let (doc, out) = p.json(&["run", "a", "--json"], env);
+        assert!(out.status.success() && log.exists(), "{doc}");
+    });
+}

@@ -21,7 +21,10 @@ pub enum ResourceCache {
     Never,
 }
 
-/// An argv vector and the variables visible to this command alone.
+/// An argument list and variables for this command. A worker receives FASTGATE_ID,
+/// FASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
+/// probe result. Write NAME=value lines to FASTGATE_ENV from a foreground start
+/// or ready step to supply later steps of this instance and the test.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

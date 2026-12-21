@@ -46,11 +46,12 @@ pub(crate) fn command(
         command.arg(vars.expand(arg)?);
     }
     for (k, v) in [
-        ("FG_ID", vars.id),
-        ("FG_DIR", vars.dir),
-        ("FG_PORT", vars.port),
-        ("FG_OUTPUT", vars.output),
-        ("FG_IDENTITY", vars.identity),
+        ("FASTGATE_ID", vars.id),
+        ("FASTGATE_COPY", vars.id.map(|_| "0")),
+        ("FASTGATE_DIR", vars.dir),
+        ("FASTGATE_PORT", vars.port),
+        ("FASTGATE_ENV", vars.output),
+        ("FASTGATE_IDENTITY", vars.identity),
     ] {
         if let Some(value) = v {
             command.env(k, value);

@@ -98,7 +98,7 @@
       "required": [
         "run"
       ],
-      "description": "An argv vector and the variables visible to this command alone."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     },
     "ResourceStart": {
       "type": "object",
@@ -126,7 +126,7 @@
       "required": [
         "run"
       ],
-      "description": "An argv vector and the variables visible to this command alone."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     },
     "ResourceCache": {
       "type": "string",

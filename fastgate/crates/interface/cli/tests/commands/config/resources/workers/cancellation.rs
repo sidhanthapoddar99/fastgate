@@ -12,17 +12,17 @@ fn fixture(p: &Project, during_ready: bool) -> TcpListener {
     } else {
         "true"
     };
-    let service=SERVER.replace("touch \"$FG_DIR/data\" && echo", r#"touch "$FG_DIR/data"; python3 -c "import signal; signal.pause()" & echo "$!" > "$FG_DIR/descendant"; echo"#)
+    let service=SERVER.replace("touch \"$FASTGATE_DIR/data\" && echo", r#"touch "$FASTGATE_DIR/data"; python3 -c "import signal; signal.pause()" & echo "$!" > "$FASTGATE_DIR/descendant"; echo"#)
         .replace(" && printf", &format!(" && {step} && printf"));
     fs::write(root.join(".fastgate/resources/team/web.yaml"), service).unwrap();
     fs::write(root.join("barrier.sh"),format!(r#"set -eu
-echo "$pid" > "$FG_DIR/server"
-python3 -c "import os,socket; s=socket.create_connection(('127.0.0.1',{port}),30); s.sendall(os.fsencode(os.environ['FG_DIR'])+b'\n'); assert s.recv(1)"
+echo "$pid" > "$FASTGATE_DIR/server"
+python3 -c "import os,socket; s=socket.create_connection(('127.0.0.1',{port}),30); s.sendall(os.fsencode(os.environ['FASTGATE_DIR'])+b'\n'); assert s.recv(1)"
 "#)).unwrap();
     let body = if during_ready {
         "true"
     } else {
-        r#"export FG_DIR=$(dirname "$PRIVATE_FILE")
+        r#"export FASTGATE_DIR=$(dirname "$PRIVATE_FILE")
 pid=$SERVICE_PID
 . ./barrier.sh"#
     };

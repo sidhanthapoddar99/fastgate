@@ -158,7 +158,7 @@ fn command_resource_rejects_bad_arguments_globs_and_environment() {
         ("'{port}'", "'{unknown}'"),
         ("'{port}'", "'{identity}'"),
         ("mail, serve", "'{dir}', serve"),
-        ("MODE", "FG_ID"),
+        ("MODE", "FASTGATE_ID"),
         ("MODE", "FASTGATE_HOME"),
         ("MODE", "bad=name"),
         ("run: [mail", "background: true\n    run: [mail"),

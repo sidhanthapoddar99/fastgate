@@ -16,7 +16,7 @@ fn project(service: &str, log: &Path) -> Project {
             "client.sh",
             r#"set -eu
 test -f "$PRIVATE_FILE"
-test -z "${FG_ID-}${ONLY_SETUP-}"
+test -z "${FASTGATE_ID-}${ONLY_SETUP-}"
 printf '%s\n' "$PRIVATE_FILE" >> "$LOG"
 echo "$PRIVATE_TOKEN"
 "#,
@@ -32,12 +32,12 @@ const PRIVATE: &str = r#"inputs: []
 identity:
   run: [printf, 'version-1']
 start:
-  - run: [sh, -c, 'test "$VERSION" = "version-1" && touch "$FG_DIR/data"']
+  - run: [sh, -c, 'test "$VERSION" = "version-1" && touch "$FASTGATE_DIR/data"']
     env:
       VERSION: "{identity}"
       ONLY_SETUP: hello
 ready:
-  - run: [sh, -c, 'printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=secret-resource-test\n" "$FG_DIR" > "$FG_OUTPUT"']
+  - run: [sh, -c, 'printf "PRIVATE_FILE=%s/data\nPRIVATE_TOKEN=secret-resource-test\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
 stop: []
 "#;
 
@@ -103,10 +103,10 @@ fn dynamic_placeholders_never_enter_shell_source() {
 const SERVER: &str = r#"inputs: []
 start:
   - run: [mkfifo, "{dir}/startup"]
-  - run: [sh, -c, 'touch "$FG_DIR/data" && echo "$$" > "$FG_DIR/startup" && exec python3 -c "import signal; signal.pause()"']
+  - run: [sh, -c, 'touch "$FASTGATE_DIR/data" && echo "$$" > "$FASTGATE_DIR/startup" && exec python3 -c "import signal; signal.pause()"']
     background: true
 ready:
-  - run: [sh, -c, 'read pid < "$FG_DIR/startup" && printf "SERVICE_PID=%s\nPRIVATE_FILE=%s/data\nPRIVATE_TOKEN=token\n" "$pid" "$FG_DIR" > "$FG_OUTPUT"']
+  - run: [sh, -c, 'read pid < "$FASTGATE_DIR/startup" && printf "SERVICE_PID=%s\nPRIVATE_FILE=%s/data\nPRIVATE_TOKEN=token\n" "$pid" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
 stop: []
 "#;
 

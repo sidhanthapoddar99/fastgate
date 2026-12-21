@@ -26,7 +26,7 @@ pub fn resource_output_name(name: &str) -> bool {
         && !is_locale_name(&key)
         && !PASS_ENV_RESERVED.contains(&key.as_str())
         && !matches!(key.as_str(), "VIRTUAL_ENV" | "BASH_ENV" | "ENV")
-        && ![PREFIX, "FG_", "GIT_", "LD_", "DYLD_", "PYTHON", "PYTEST_"]
+        && ![PREFIX, "GIT_", "LD_", "DYLD_", "PYTHON", "PYTEST_"]
             .iter()
             .any(|prefix| key.starts_with(prefix))
 }

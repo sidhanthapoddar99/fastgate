@@ -322,7 +322,7 @@ fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
 fn resource_compose_file_after_f_enters_the_key_even_when_inputs_omit_it() {
     for argv in [
         r#"['true', compose, -f, stack.yaml, up]"#,
-        r#"[sh, -c, 'docker compose -p "$FG_ID" -f stack.yaml up -d --wait']"#,
+        r#"[sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml up -d --wait']"#,
     ] {
         let c = recipe(&format!("inputs: []\nstart: [{{run: {argv}}}]\nstop: []"));
         c.write("stack.yaml", "services: {}\n");

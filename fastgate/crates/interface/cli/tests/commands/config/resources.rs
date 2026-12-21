@@ -216,7 +216,7 @@ fn resource_compose_files_following_f_warn_once_each_without_running_docker() {
 start:
   - run: [docker, compose, -p, "{id}", -f, stack.yaml, -f, override.yaml, up, -d, --wait]
 stop:
-  - run: [sh, -c, 'docker compose -p "$FG_ID" -f stack.yaml -f override.yaml down -v']
+  - run: [sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml -f override.yaml down -v']
 "#,
     )
     .unwrap();
