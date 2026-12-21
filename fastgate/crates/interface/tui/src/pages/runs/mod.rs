@@ -195,5 +195,10 @@ impl Runs {
     }
 }
 
+/// The cells inside its box the list needs to stand beside the detail.
+pub(super) fn least_list() -> u16 {
+    row::least()
+}
+
 #[cfg(test)]
 mod tests;

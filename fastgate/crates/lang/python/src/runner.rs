@@ -165,11 +165,13 @@ impl PytestRunner<'_> {
         tally: &mut Tally<'_>,
         workers: Option<&Workers>,
     ) -> fastgate_diag::Result<()> {
-        let (var, ask) = (
+        let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
+        let (var, ask, hidden) = (
             |name: &str| ctx.launcher.variable(name),
             |query: &ToolQuery| ask(ctx, query),
+            |name: &str| fastgate_run::language::hidden_program(ctx.root, cwd, &ctx.run.env, name),
         );
-        let search = Search::of(self.suite, ctx.run, ctx.root, &var, &ask);
+        let search = Search::of(self.suite, ctx.run, ctx.root, (&var, &ask, &hidden));
         let python = search.find().map_err(|why| missing(ctx, &why))?;
         let install = search.installs_pytest(&python);
         let bench = Bench::new(ctx, self.suite, python, workers)?;

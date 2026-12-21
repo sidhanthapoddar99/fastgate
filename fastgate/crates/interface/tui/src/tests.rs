@@ -2,7 +2,9 @@
 //! selection and the frame behave, whatever a page looks like.
 
 mod back;
+mod beside;
 mod copies;
+mod details;
 mod dots;
 mod filters;
 mod frame;

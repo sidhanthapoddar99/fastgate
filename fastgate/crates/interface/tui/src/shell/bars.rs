@@ -152,7 +152,7 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         // The project's pages name the project they set up.
         let project = match (app.page, &cx.facts.here) {
             (Page::Project | Page::Local, Some(id)) => {
-                format!("{} · ", cx.facts.names.full(id))
+                format!("{} · ", cx.facts.names.project(id))
             }
             _ => String::new(),
         };

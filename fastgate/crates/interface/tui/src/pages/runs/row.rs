@@ -85,9 +85,14 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
 /// Which columns the list has room for, from the most to the fewest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Set {
+    /// Every column, with the threads, the memory and the usual time.
     Wide,
     Full,
-    Small,
+    /// The core columns: when, the result, the names, the worktree, the time and its bar. The
+    /// detail says who started it, what it wrote and what it reused.
+    Core,
+    /// The core columns without the bar, which goes before any of them. The detail draws it.
+    Bare,
     /// The names, the result's sign and a time. What it leaves out, the detail says.
     Few,
 }
@@ -105,7 +110,7 @@ pub(super) fn set(cx: &Cx<'_>, old: bool) -> Set {
         return Set::Few;
     }
     let fits = |set| needs(&of(set, old), cx.list) <= cx.list;
-    let candidates = [Set::Wide, Set::Full, Set::Small];
+    let candidates = [Set::Wide, Set::Full, Set::Core, Set::Bare];
     let allowed = |set: &Set| *set != Set::Wide || cx.width == Width::Wide;
     candidates
         .into_iter()
@@ -128,6 +133,14 @@ fn needs(columns: &[Column], list: u16) -> u16 {
     fixed + gaps * crate::shell::layout::gap(list)
 }
 
+/// The cells inside its box the list needs for its core columns, bar included: the detail stands
+/// beside the list only where the list keeps them.
+pub(super) fn least() -> u16 {
+    let core = of(Set::Core, false);
+    // The gap between columns grows with the list, so ask again at the width first found.
+    needs(&core, needs(&core, 0))
+}
+
 pub(super) fn columns(cx: &Cx<'_>, old: bool) -> Vec<Column> {
     of(set(cx, old), old)
 }
@@ -142,16 +155,25 @@ fn of(set: Set, old: bool) -> Vec<Column> {
             Column::rest("What ran"),
             Column::right("Time ", 8),
         ],
-        Set::Small => vec![
-            Column::left("Started", 9),
-            Column::left("Result", 10),
-            Column::left("Project", 9),
-            Column::left("What ran", 9),
-            // One for the mark of a slow run.
-            Column::right("Time ", 8),
-            Column::rest(BARS[0]),
-            Column::right("Wrote", 8),
-        ],
+        Set::Core | Set::Bare => {
+            let bare = set == Set::Bare;
+            let mut columns = vec![
+                Column::left("Started", if old { 12 } else { 9 }),
+                Column::left("Result", 10),
+                Column::left("Project", 9),
+                match bare {
+                    true => Column::rest("What ran"),
+                    false => Column::left("What ran", 10),
+                },
+                Column::left("Worktree", 8),
+                // One for the mark of a slow run.
+                Column::right("Time ", 8),
+            ];
+            if !bare {
+                columns.push(Column::rest(BARS[0]));
+            }
+            columns
+        }
         Set::Full | Set::Wide => full(set == Set::Wide, old),
     }
 }
@@ -199,7 +221,7 @@ pub(super) fn cells(
         _ => say::moment(&cx.facts.time, run.started_ms),
     };
     // The widths are those of one set, and each set has its own number of columns.
-    let set = [Set::Wide, Set::Full, Set::Small, Set::Few]
+    let set = [Set::Wide, Set::Full, Set::Core, Set::Bare, Set::Few]
         .into_iter()
         .find(|s| of(*s, false).len() == widths.len())
         .unwrap_or(Set::Few);
@@ -217,22 +239,24 @@ pub(super) fn cells(
             whole(cx, row, run, set),
         ];
     }
-    let compact = set == Set::Small;
+    let core = matches!(set, Set::Core | Set::Bare);
     let mut cells = vec![
         text(started),
         result(cx, run),
         text(names.project(&run.project)),
         text(row.name.clone()),
+        text(names.worktree(&run.worktree)),
     ];
-    if !compact {
-        cells.push(text(names.worktree(&run.worktree)));
+    if !core {
         cells.push(starter::cell(t, &run.started_by));
     }
     cells.push(whole(cx, row, run, set));
-    let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
-    cells.push(went(cx, run, bar_cells));
-    cells.push(written(cx, row, run));
-    if !compact {
+    if set != Set::Bare {
+        let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
+        cells.push(went(cx, run, bar_cells));
+    }
+    if !core {
+        cells.push(written(cx, row, run));
         cells.push(reused(cx, run));
     }
     if set == Set::Wide {
@@ -277,22 +301,30 @@ fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, set: Set) -> Line<'static> {
     ])
 }
 
-/// What a narrow list leaves to the detail: how it ended, where its time went, what it wrote and
-/// what it reused.
-pub(super) fn told_beside(
+/// What the list's `set` leaves to the detail: how it ended, where its time went, what it wrote
+/// and what it reused. The full sets leave nothing.
+pub(super) fn told(
     cx: &Cx<'_>,
     row: &Row,
     run: &CommandRun,
-    width: u16,
+    (set, width): (Set, u16),
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let name = super::detail::NAME;
-    let cells = width.saturating_sub(name);
-    let bar = went(cx, run, cells);
-    let mut lines = vec![
-        label(t, "Result", name, result(cx, run).spans),
-        label(t, "Time went", name, bar.spans),
-    ];
+    if matches!(set, Set::Wide | Set::Full) {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    if set == Set::Few {
+        lines.push(label(t, "Result", name, result(cx, run).spans));
+    }
+    if set == Set::Core {
+        lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
+        lines.extend(told_reused(cx, run));
+        return lines;
+    }
+    let bar = went(cx, run, width.saturating_sub(name));
+    lines.push(label(t, "Time went", name, bar.spans));
     if run.parts.read().is_some() && silent(run).is_none() {
         lines.extend(
             legend(cx, width.saturating_sub(name))
@@ -305,7 +337,7 @@ pub(super) fn told_beside(
     lines
 }
 
-/// What the small set leaves to the detail: how many passes the run reused.
+/// How many passes the run reused, which only the full sets have a column for.
 pub(super) fn told_reused(cx: &Cx<'_>, run: &CommandRun) -> Vec<Line<'static>> {
     vec![label(
         cx.theme,

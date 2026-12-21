@@ -127,6 +127,19 @@ impl Page {
         }
     }
 
+    /// The cells inside its box the page's list needs for its core columns. The detail stands
+    /// beside the list only where the list keeps them, and goes under it where it does not.
+    /// Now, Disk, Improve and Analytics have a narrow form made to stand beside the detail, which
+    /// says what the form leaves out, so they need no more than a list beside it always has.
+    pub(crate) fn least_list(self) -> u16 {
+        match self {
+            Self::Runs => runs::least_list(),
+            Self::Errors => errors::least_list(),
+            Self::Speed => speed::least_list(),
+            _ => 0,
+        }
+    }
+
     /// The setup pages, which show settings, not what happened, so they have no days.
     pub(crate) fn is_setup(self) -> bool {
         matches!(
@@ -254,6 +267,11 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The run the row came from, which `o` and the detail's open button show on the Runs page.
+    /// `None` where a row has none, or its run is no longer listed.
+    fn linked_run(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
 }
@@ -480,7 +498,45 @@ pub(crate) struct Detail {
 }
 
 impl Detail {
-    pub(crate) fn new(
+    /// The box of the selected row: titled `Details` on every page, with the row's state in
+    /// `right`. What a page used to put in a title stands in its first lines.
+    pub(crate) fn details(right: Line<'static>, lines: Vec<Line<'static>>) -> Self {
+        Self {
+            title: Line::raw(crate::widgets::details::TITLE),
+            right,
+            lines,
+            hints: Vec::new(),
+        }
+    }
+
+    /// As [`Self::details`] for a row that the box names first, in bold, with `lines` under it in
+    /// the rows there are.
+    pub(crate) fn named(
+        cx: &Cx<'_>,
+        name: &str,
+        right: impl Into<String>,
+        lines: Vec<Line<'static>>,
+        room: Room,
+    ) -> Self {
+        let mut all = crate::widgets::details::lead(cx.theme, name, room.width);
+        all.extend(lines);
+        all.truncate(usize::from(room.rows));
+        Self::details(Line::from(cx.theme.span(Role::Dim, right)), all)
+    }
+
+    /// As [`Self::details`], with what the mouse reads in the lines.
+    pub(crate) fn said(right: Line<'static>, said: said::Said) -> Self {
+        Self {
+            hints: said.hints,
+            ..Self::details(right, said.lines)
+        }
+    }
+
+    /// A box with its own title: a pop-up over a setup page's row, or a box that sums up rather
+    /// than tells of a row, such as Analytics' "What stands out". The Details box beside or under
+    /// a list draws only its fixed title, so a page's detail for that box is made with
+    /// [`Self::details`], [`Self::named`] or [`Self::said`]; a test build stops on any other.
+    pub(crate) fn titled(
         cx: &Cx<'_>,
         title: impl Into<String>,
         right: impl Into<String>,

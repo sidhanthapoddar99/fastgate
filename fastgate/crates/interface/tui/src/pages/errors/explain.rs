@@ -36,6 +36,15 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         super::table::RUNS,
         "The kept runs that met it since it was first met, not only those of the time range.",
     ),
+    (
+        "Kind",
+        "How it failed, in a word: an assertion, a panic, an exit code, a time out, or failed when \
+         the run said no more.",
+    ),
+    (
+        "Test",
+        "The short name of the test it was met in. A cause of no test shows what went wrong, dim.",
+    ),
     ("Last", "When it was met last."),
     (
         "Failed runs",
@@ -58,7 +67,7 @@ pub(super) fn explain(cx: &Cx<'_>, row: &Row, capped: bool) -> Vec<(String, Stri
         (!row.cause.runs().1, super::table::RUNS, FLOOR),
         (
             say::cause::line(&row.cause.newest().cause).is_none(),
-            "Cause",
+            "Why",
             "The run kept no words for it. Its log may say more.",
         ),
         (capped, "The list", &cut),

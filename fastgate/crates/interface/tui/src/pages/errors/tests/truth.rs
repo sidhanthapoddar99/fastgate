@@ -1,9 +1,7 @@
 //! What the page must not claim: that something passes when nobody saw it, that a run was
 //! counted when it was not, and that a failure is settled by a run of other tests.
 
-use super::{
-    FULL, ROOMY, SMALL, WIDE, broken, changed, line, page, run_again, said, selected, told,
-};
+use super::{FULL, ROOMY, SMALL, WIDE, broken, changed, line, page, run_again, said, selected};
 use crate::testing::{blank, fresh, story};
 use fastgate_status::{CauseState, Commands};
 
@@ -14,7 +12,7 @@ fn what_was_not_kept_is_said() {
         (cause.log, cause.rerun, cause.case_count) = (None, None, 4);
         cause.cases.clear();
     });
-    let screen = page(doc, FULL, "");
+    let screen = page(doc, WIDE, "");
     line(&screen, "none was kept");
     line(&screen, "This cause kept no command.");
     line(&screen, "4 tests, without names");
@@ -28,24 +26,21 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
         c.causes[0].now = CauseState::Gone;
         c.causes[0].places[0].gone = true;
     });
-    let screen = page(doc, FULL, "");
+    let screen = page(doc, WIDE, "");
     selected(&screen, "–", "gone");
-    told(
+    line(
         &screen,
-        &["slot-3    failed 14:24, and the", "worktree is gone now"],
+        "slot-3    failed 14:24, and the worktree is gone now",
     );
     assert!(!screen.contains("pass"), "{screen}");
 }
 
 #[test]
 fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
-    for size in [SMALL, FULL, WIDE] {
+    // A short box keeps what failed, why and the command; the worktrees wait for room.
+    for size in [FULL, WIDE] {
         let screen = page(run_again(|_| ()), size, "down");
-        // Under a short list the sign alone says how it stands, so the detail keeps its rows.
-        match size == SMALL {
-            true => drop(line(&screen, "▌✗")),
-            false => selected(&screen, "✗", "failing"),
-        }
+        selected(&screen, "✗", "failing");
         let note = "Some tests passed since (14:07), but no full run has.";
         assert!(said(&screen).contains(note), "{screen}");
     }
@@ -68,14 +63,14 @@ fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
 #[test]
 fn the_row_names_the_file_with_as_many_folders_as_fit() {
     let full = page(story(), ROOMY, "");
-    let row = line(&full, "assertion: creat");
+    let row = line(&full, "create_returns_201");
     assert!(row.contains("  projects.rs:118  "), "{row}");
     // Its line gives way before its name.
     let row = line(&full, "● harbor · web");
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
-    let row = line(&full, "! not run");
+    let row = line(&full, "uv was not found");
     assert!(
-        row.contains("lumen · gate") && row.contains("  —  "),
+        row.contains("not run") && row.contains("lumen · gate") && row.contains("  —  "),
         "{row}"
     );
     // A crate's root file says nothing without its folder.
@@ -94,7 +89,7 @@ fn a_commit_finds_its_causes_in_the_form_that_git_prints() {
     for typed in [&whole[..7], &whole[..9], whole] {
         let screen = page(doc.clone(), FULL, &format!("/ {typed} enter"));
         selected(&screen, "✗", "failing");
-        line(&screen, "assertion: create returns 201");
+        assert!(said(&screen).contains("create returns 201"), "{screen}");
     }
 }
 

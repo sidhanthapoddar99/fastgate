@@ -15,11 +15,11 @@
  │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │ ·     │ │   the whole disk                    4,870 GB         —         — │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
- │ ·     │ │ Other days   Today 121 GB, 14 days 1,669 GB+                     │
+ │ ?     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB a day    │
+ │       │ │ Other days   Today 121 GB, 14 days 1,669 GB+                     │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
- │       │ │ By target    api 498 GB+, web 187 GB, 3 more, 217 GB together    │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  c copy  t range           ? explain  q quit
@@ -32,7 +32,7 @@
  │                    │ │ 182 GB                  │ │ 611 GB               │ │ 3% used           │ │ 213 GB           │
  │ Speed            4 │ │ 30% of the whole disk   │ │ since midnight       │ │ 63.1 TB written   │ │ 429 GB is free   │
  │▌Disk             5 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰───────────────────╯ ╰──────────────────╯
- │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
  │ Improve          7 │ │ WHO WROTE               7 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 902 GB in 7      │
  │                    │ │▌● harbor               902 GB+  6.3 GB+   148 GB │ │ days, at least 128 GB a day            │
  │ Remote CI        · │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
@@ -73,7 +73,7 @@
  │                    │ │ 182 GB                  │ │ 611 GB               │ │ at least 1,402 GB            │ │ 3% used                 │ │ 213 GB            │
  │ Speed            4 │ │ 30% of the whole disk   │ │ since midnight       │ │ 3 target runs not measured   │ │ 63.1 TB written, ever   │ │ 429 GB is free    │
  │▌Disk             5 │ ╰─────────────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯ ╰─────────────────────────╯ ╰───────────────────╯
- │ Analytics        6 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Selected ────────────────────────────────────────────────╮
+ │ Analytics        6 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────────────────────╮
  │ Improve          7 │ │ WHO WROTE              TODAY     7 DAYS    14 DAYS     A RUN   FOLDERS │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB  │
  │                    │ │▌● harbor              121 GB    902 GB+  1,669 GB+   6.3 GB+    148 GB │ │ a day                                                    │
  │ Remote CI        · │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
@@ -122,7 +122,7 @@
  │                    │ │ at least 9.6 GB            │ │ 611 GB           │ │ 3% used          │ │ 140 GB             │
  │ Speed            4 │ │ 1 target run not measured  │ │ since 05:30      │ │ 63.1 TB written  │ │ room unknown       │
  │▌Disk             5 │ ╰────────────────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰────────────────────╯
- │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
  │ Improve          7 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
  │                    │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
  │ Remote CI        · │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
@@ -221,11 +221,11 @@
  │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │ ·     │ │▌  the whole disk                    4,870 GB         —         — │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
- │ ·     │ │ Other days   Today 611 GB, 14 days 4,870 GB+                     │
+ │ ?     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ The whole disk took 4,870 GB in 7 days, 695 GB a day             │
+ │       │ │ Other days   Today 611 GB, 14 days 4,870 GB+                     │
  │       │ │ Everything that any program wrote to it, fastgate's runs         │
  │       │ │ included.                                                        │
- │       │ │ The disk     nvme2n1, XPG Gammix S70, 2,000 GB, 212 MB a second… │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  s sort  c copy  p project  t range        ? explain  q quit
@@ -246,11 +246,11 @@
  │ ·     │ │   everything else                  ~4,869 GB         —         — │
  │ ·     │ │   the whole disk                    4,870 GB         —         — │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
- │ ·     │ │ Other days   Today 12 MB, 14 days 166 MB+                        │
+ │ ?     │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │ ·     │ │ harbor wrote at least 90 MB in 7 days, at least 12 MB a day      │
+ │       │ │ Other days   Today 12 MB, 14 days 166 MB+                        │
  │       │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more, 117 GB    │
  │       │ │              together                                            │
- │       │ │ By target    api 49 MB+, web 18 MB, 3 more, 21 MB together       │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  c copy  t range           ? explain  q quit
@@ -263,24 +263,24 @@
  │                    │ │ 182 GB                     │ │ 611 GB              │ │ 3% used          │ │ 213 GB          │
  │ Speed            4 │ │ share unknown: older days  │ │ since Wed 19:00     │ │ 63.1 TB written  │ │ 429 GB is free  │
  │▌Disk             5 │ ╰────────────────────────────╯ ╰─────────────────────╯ ╰──────────────────╯ ╰─────────────────╯
- │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ harbor wrote 121 GB today ─────────────╮
- │ Improve          7 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ Other days   7 days 681 GB+, 14 days   │
- │                    │ │▌● harbor                121 GB   6.3 GB   148 GB │ │              1,448 GB+                 │
- │ Remote CI        · │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Slop guard       · │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
- │                    │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
- │ Settings           │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
- │ In force         8 │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │ Project          · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
- │ Project local    · │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
- │ Export           · │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
- │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
- │ Help             ? │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
- │ Integrations     · │ │                                                  │ │ Thu           0 GB      0 GB       —   │
- │                    │ │                                                  │ │ Fri           0 GB      0 GB       —   │
- │ Machine            │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
- │ Processor      72% │ │                                                  │ │                                        │
+ │ Analytics        6 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Details ───────────────────────────────╮
+ │ Improve          7 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ harbor wrote 121 GB today              │
+ │                    │ │▌● harbor                121 GB   6.3 GB   148 GB │ │ Other days   7 days 681 GB+, 14 days   │
+ │ Remote CI        · │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │              1,448 GB+                 │
+ │ Slop guard       · │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │                    │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Settings           │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │              together                  │
+ │ In force         8 │ ╰──────────────────────────────────────────────────╯ │ By target    4 more, 121 GB together   │
+ │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  3 more, 121 GB together   │
+ │ Project          · │ │   everything else      unknown        —        — │ │                                        │
+ │ Project local    · │ │   the whole disk        611 GB        —        — │ │ Day         harbor  fastgate    Disk   │
+ │ Export           · │ │                                                  │ │ Sun         136 GB    214 GB  702 GB   │
+ │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
+ │ Help             ? │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
+ │ Integrations     · │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
+ │                    │ │                                                  │ │ Thu           0 GB      0 GB       —   │
+ │ Machine            │ │                                                  │ │ Fri           0 GB      0 GB       —   │
+ │ Processor      72% │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │

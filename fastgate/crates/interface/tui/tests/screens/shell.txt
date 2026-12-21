@@ -22,7 +22,7 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  type to narrow  Enter use it  Esc keep what was on
+ ↑↓ select  type to narrow  Enter pick  Esc close
 === the help, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Help   How did each run go, and where did its time go?
@@ -98,19 +98,19 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ ·     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
- │ ·     │ │▌14:24      ✗   ● harbor    web                              58s  │
- │ 8     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ 9 !1  │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
- │ ·     │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
- │ ·     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
- │ ·     │ │                                                                  │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ Runs ───────────────────────── 4 of 5, the newest 16 are listed ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ ·     │ │▌14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ 8     │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s  │
+ │ 9 !1  │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
+ │ ·     │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
- │       │ │ Time         58s, no usual time yet                              │
- │       │ │ Why          timed out after 30s waiting for .sidebar            │
+ │ ?     │ │ Time         58s  no usual time yet                              │
+ │ ·     │ │ Why          timed out after 30s waiting for .sidebar            │
  │       │ │              tests/sidebar.spec.ts:31                            │
+ │       │ │ Project      harbor                                              │
+ │       │ │ Folder       ~/projects/harbor/.worktrees/slot-3                 │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: failed   5 of 16 match
  ↑↓ select  Enter open  c copy  t range  Esc clear find       ? explain  q quit
@@ -123,19 +123,19 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ──────────────────────── 6 of 16, the newest 16 are listed ─╮
- │ ·     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
- │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
- │ 8     │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ 9 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ Runs ──────────────────────── 4 of 16, the newest 16 are listed ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
+ │ 8     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ 9 !1  │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
+ │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │       │ │ Time         2m 41s, no usual time yet                           │
- │       │ │ Project      harbor                                              │
+ │ ?     │ │ Time         2m 41s  no usual time yet                           │
+ │ ·     │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │       │ │ Started      14:27, by Claude Code                               │
+ │       │ │ Ran on       this machine, dev-desktop                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
@@ -157,8 +157,8 @@
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ harbor · web in slot-2 is first in line ─────────────────────────╮
- │       │ │ started by Claude Code                                           │
+ │ ·     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
+ │       │ │ harbor · web in slot-2 is first in line                          │
  │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
  │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

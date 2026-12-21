@@ -60,12 +60,7 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
     };
     said.join(last);
     said.lines.truncate(usize::from(room.rows));
-    Detail {
-        title: Line::raw("Details"),
-        right: progress(cx, r),
-        lines: said.lines,
-        hints: said.hints,
-    }
+    Detail::said(progress(cx, r), said)
 }
 
 /// The targets of a run of more than one that says what each of them does.
@@ -83,7 +78,7 @@ fn names_of(targets: &[Target]) -> Vec<&str> {
 fn targets_first(
     cx: &Cx<'_>,
     targets: &[Target],
-    (facts, now): (Vec<Line<'static>>, Vec<Line<'static>>),
+    (facts, now): (which::Facts, Vec<Line<'static>>),
     room: Room,
 ) -> Vec<Line<'static>> {
     let listed = ran::doing(cx, targets, cx.now_ms, room.width).lines;
@@ -94,7 +89,7 @@ fn targets_first(
     now.into_iter()
         .take(used)
         .chain(lines)
-        .chain(facts)
+        .chain(facts.all())
         .collect()
 }
 

@@ -5,6 +5,11 @@ mod detail;
 mod explain;
 mod rows;
 mod table;
+/// The cells inside its box the list needs to stand beside the detail.
+pub(super) fn least_list() -> u16 {
+    table::least()
+}
+
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -16,7 +21,6 @@ use crate::theme::Role;
 use crate::widgets::wrapped;
 use ratatui::text::Line;
 use rows::Row;
-use std::path::PathBuf;
 use tiles::Sums;
 
 struct Speed {
@@ -83,20 +87,8 @@ impl PageModel for Speed {
         })
     }
 
-    /// In the worktree that ran it last, because the command looks up the project of its folder.
     fn copy(&self, _: &Cx<'_>, at: usize) -> Copied {
-        let row = &self.rows[at];
-        let Some(text) = detail::command(row) else {
-            return Copied::Nothing("A check has no tests to list.".into());
-        };
-        let last = row.last.as_ref();
-        Copied::Text {
-            text,
-            folder: last.map(|l| PathBuf::from(&l.worktree)),
-            note: last
-                .is_none()
-                .then(|| format!("Run it in a worktree of {}.", row.project)),
-        }
+        detail::copied(&self.rows[at])
     }
 
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {

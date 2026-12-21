@@ -89,6 +89,11 @@ pub(super) fn inherits<'s>(
     Ok(inherits)
 }
 
+/// The programs `run` starts itself by name: its runner's and its `wrap`'s first word.
+pub(crate) fn started(run: &Run) -> Vec<String> {
+    Beside::started(run).required
+}
+
 /// What one target's inputs hold beside its declaration.
 #[derive(Debug, Default)]
 pub(super) struct Beside {
@@ -114,8 +119,7 @@ impl Beside {
         steps: &[(&str, &Step)],
         declares: bool,
     ) -> Result<Self, Unkeyable> {
-        let mut beside = Self::runner(&run.kind);
-        beside.required.extend(run.wrap.first().cloned());
+        let mut beside = Self::started(run);
         for (name, step) in steps {
             let refuse = |why: &str| Err(Unkeyable(format!("the step `{name}` {why}")));
             if step.env.contains_key("PATH") {
@@ -173,6 +177,13 @@ impl Beside {
     }
 
     /// What the runner of `kind` starts and reads by itself.
+    /// `run`'s runner, with the program its `wrap` starts first.
+    fn started(run: &Run) -> Self {
+        let mut beside = Self::runner(&run.kind);
+        beside.required.extend(run.wrap.first().cloned());
+        beside
+    }
+
     fn runner(kind: &RunKind) -> Self {
         match kind {
             RunKind::Command { argv, .. } => Self {

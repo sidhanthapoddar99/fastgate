@@ -50,6 +50,41 @@ pub(super) fn run(
     env
 }
 
+/// One warning for the folders of fastgate's own `PATH` inside the checkout that every workload
+/// goes without, such as a virtual environment at `<project>/.env`. A folder outside it, such as
+/// a credential tool's own, is left out on purpose, so it goes unsaid.
+pub(super) fn hidden_warning(root: &Path) -> Option<Diagnostic> {
+    let search = std::env::var_os("PATH")?;
+    let said: Vec<String> = (search_path::hidden(root, &search).iter())
+        .filter(|folder| root.join(folder).starts_with(root))
+        .map(|folder| search_path::left_out(folder))
+        .collect();
+    (!said.is_empty()).then(|| {
+        let what = said.join("; ");
+        let rename = search_path::RENAME;
+        Diagnostic::warning(
+            &code::CANNOT_START,
+            format!("{what}. Programs there are not found. {rename}"),
+        )
+    })
+}
+
+/// Refuses a workload whose own `env` is `own` when tidying `PATH` changes which of `names` it
+/// starts from `cwd`, because quietly running another copy is a wrong environment.
+pub(super) fn refuse_hidden(
+    (root, cwd): (&Path, &Path),
+    own: &BTreeMap<String, String>,
+    names: impl IntoIterator<Item = impl AsRef<str>>,
+) -> fastgate_diag::Result<()> {
+    let mut refused = names
+        .into_iter()
+        .filter_map(|name| search_path::refused((root, cwd), own, name.as_ref()));
+    match refused.next() {
+        Some(why) => Err(Diagnostic::error(&code::CANNOT_START, why).boxed()),
+        None => Ok(()),
+    }
+}
+
 /// Sets the tidied `PATH` in `env`, from the one it holds or fastgate's own. A workload with no
 /// `PATH` at all still gets none.
 fn tidy_path(root: &Path, env: &mut BTreeMap<String, String>) -> Result<(), &'static str> {

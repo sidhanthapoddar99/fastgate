@@ -47,6 +47,20 @@ fn holds(columns: &[Column], room: u16) -> bool {
     fixed.sum::<u16>() + gaps <= room
 }
 
+/// The cells inside its box the list needs for its core columns: the names, the usual time, the
+/// week and the change. The split is a bar, which goes first. A target keeps 12 cells, which hold
+/// most targets' names whole. The detail stands beside the list only where the list keeps them.
+pub(super) fn least() -> u16 {
+    let core = [
+        Column::left("Project", 11),
+        Column::left("Target", 12),
+        Column::right("Usual", 6),
+        Column::left("7 days", 7),
+        Column::left("Change", 7),
+    ];
+    crate::shell::layout::needs(&core)
+}
+
 /// The names, the usual time, the week and the change in a sign and a time, and where there is
 /// room the split. The detail says the rest.
 fn short_columns(cx: &Cx<'_>) -> Vec<Column> {
@@ -205,7 +219,7 @@ pub(super) fn told_beside(cx: &Cx<'_>, row: &Row, (width, name): (u16, u16)) -> 
     lines
 }
 
-fn against(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
+pub(super) fn against(cx: &Cx<'_>, row: &Row, width: u16) -> Line<'static> {
     let t = cx.theme;
     let s = &row.speed;
     let moved = |sign: &str, by: u64, word: &str, pct: u32| {

@@ -164,9 +164,9 @@ fn a_finished_run_tells_its_time_its_use_and_then_its_targets() {
     in_order(
         &screen,
         &[
-            "Where the time went                                      2m 41s in all",
+            "── Where the time went ───────────────────────────────── 2m 41s in all",
             "· waited in line 12s",
-            "What it used",
+            "── What it used",
             "9.6 of 24 busy on average",
             "60% of the thread time it held",
             "6.9 GiB on average, 11.6 GiB at most",
@@ -236,9 +236,10 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
 fn the_bars_of_the_list_and_of_the_machine_say_what_they_show() {
     let mut runs = stage(story(), SIZE);
     runs.press("2");
+    // The first bar that starts with a wait, whichever row it is: its parts, each with its share.
     has(
         &over(&mut runs, "··░▓"),
-        &["In all", "Waited     12s, 7%", "Built      1m 28s, 55%"],
+        &["│ In all ", "│ Waited ", "│ Built ", "%    │"],
     );
     // A key takes the box away again.
     runs.press("c");

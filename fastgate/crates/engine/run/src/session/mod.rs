@@ -440,6 +440,7 @@ fn supervised(
         req.scratch.retain_for_recovery();
     }
     diagnostics.extend(req.languages.go_flags.take_warning());
+    diagnostics.extend(environment::hidden_warning(req.root));
     let width = share.width();
     drop(share);
     Ok(Report {

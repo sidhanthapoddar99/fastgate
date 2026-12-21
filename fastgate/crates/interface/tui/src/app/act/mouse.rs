@@ -13,6 +13,7 @@ use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
+use crate::widgets::details::Button;
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -27,6 +28,8 @@ enum Asks {
     Chip(Chip),
     /// A place among the listed rows.
     Row(usize),
+    /// A button in the detail: copy, as `c` does, or open, as `o` does.
+    Button(Button),
     Wheel {
         menu: bool,
         by: i8,
@@ -35,9 +38,15 @@ enum Asks {
 
 impl App {
     pub(crate) fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
-        // A field that takes text keeps the keys until Enter or Esc, and a small window shows
-        // nothing to click.
-        if matches!(self.place(), Where::Typing | Where::Small) {
+        // A small window shows nothing to click. The list of projects takes the mouse as its
+        // keys; another field that takes text keeps the keys until Enter or Esc.
+        if matches!(self.place(), Where::Small) {
+            return Vec::new();
+        }
+        if matches!(self.mode, Mode::Picking(_)) {
+            return self.picker_mouse(event);
+        }
+        if matches!(self.place(), Where::Typing) {
             return Vec::new();
         }
         if matches!(self.mode, Mode::Setting(_)) {
@@ -52,6 +61,8 @@ impl App {
                 self.act(Act::Explain)
             }
             Some(Asks::Row(row)) => self.click_row(row),
+            Some(Asks::Button(Button::Copy)) => self.act(Act::Copy),
+            Some(Asks::Button(Button::Open)) => self.act(Act::OpenRun),
             Some(Asks::ThisProject) => self.this_project(),
             Some(Asks::Chip(chip)) => self.chip(chip),
             Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
@@ -133,9 +144,27 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) if frame.title.contains(at) => {
                 filter::tab_at(self, frame.title, at).map(Asks::Chip)
             }
-            MouseEventKind::Down(MouseButton::Left) => self.row_at(at).map(Asks::Row),
+            MouseEventKind::Down(MouseButton::Left) => match self.button_at(at) {
+                Some(button) => Some(Asks::Button(button)),
+                None => self.row_at(at).map(Asks::Row),
+            },
             _ => None,
         }
+    }
+
+    /// The button under `at`: of the detail, on a page that shows its rows, or of an opened
+    /// run's box of failures.
+    fn button_at(&self, at: Position) -> Option<Button> {
+        if let Some(opened) = self.mode.opened() {
+            let cx = self.cx()?;
+            let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
+            let inner = panel::inner(plan.fault);
+            let lines = crate::pages::opened::fault(&cx, opened, (inner.width, plan.short)).lines;
+            return crate::widgets::details::on_button(inner, &lines, 0, at);
+        }
+        let open = matches!(self.mode, Mode::Menu | Mode::Page);
+        let laid = Laid::under(self, at).filter(|_| open)?;
+        laid.button_at(at)
     }
 
     /// The listed row drawn at `at`, on a page that shows its rows.
@@ -191,6 +220,40 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// The list of projects: a click on a row picks it as Enter does, a click outside its box
+    /// closes it as Esc does, and the wheel over the box moves the mark.
+    fn picker_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
+        let Mode::Picking(picker) = &self.mode else {
+            return Vec::new();
+        };
+        let at = Position::new(event.column, event.row);
+        let page = Frame::of(self.size).page;
+        let row = crate::shell::over::picker::row_at(picker, panel::inner(page), at);
+        let inside = page.contains(at);
+        match event.kind {
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if inside => {
+                let by = if event.kind == MouseEventKind::ScrollUp {
+                    -1
+                } else {
+                    1
+                };
+                self.shift(By::Rows(by));
+                Vec::new()
+            }
+            MouseEventKind::Down(MouseButton::Left) => match row {
+                Some(row) => {
+                    if let Mode::Picking(picker) = &mut self.mode {
+                        picker.at = row;
+                    }
+                    self.act(Act::Keep)
+                }
+                None if inside => Vec::new(),
+                None => self.act(Act::Back),
+            },
+            _ => Vec::new(),
+        }
     }
 
     /// Only the project the view was opened in, or all again. Outside a project, why not.
