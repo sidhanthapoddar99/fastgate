@@ -496,6 +496,7 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
         Page::Disk => (4, 16),
         Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
+        Page::Vulnerabilities => (5, 13),
         Page::Global | Page::Project | Page::Local | Page::InForce => (2, 4),
         Page::RemoteCi | Page::SlopGuard | Page::Integrations | Page::Export => (2, 4),
     };

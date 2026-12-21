@@ -99,6 +99,9 @@ pub trait Actions: Send + Sync + 'static {
     fn config_file(&self, path: &str) -> Result<String, String>;
     /// The coding agents fastgate's skill can be added to, and the commands that add it.
     fn integrations(&self) -> Vec<catalogue::Integration>;
+    /// Starts reading the lists of known vulnerabilities again beside the view, and does not wait
+    /// for them. The next documents say how far they came.
+    fn read_lists(&self) -> Result<(), String>;
     /// The version in use and the newest one known, after a look of its own when a day has passed
     /// and the person allows it.
     fn updates(&self) -> updates::Updates;

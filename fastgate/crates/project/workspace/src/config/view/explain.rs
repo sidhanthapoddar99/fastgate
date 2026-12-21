@@ -74,6 +74,16 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
     if PROJECT_ONLY_RUST_KEYS.contains(&dotted.as_str()) {
         files.retain(|f| *f == "fastgate.toml");
     }
+    if dotted == "vulnerabilities" || dotted.starts_with("vulnerabilities.") {
+        files.retain(|f| *f != crate::config::LOCAL_FILE);
+    }
+    // A table of the project and of the machine can hold other keys in each.
+    let mut keys: Vec<String> = first.keys.clone();
+    for key in found.iter().flat_map(|(_, f)| &f.keys) {
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
     if dotted == crate::config::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.")
     {
         files.push(crate::config::LOCAL_FILE);
@@ -85,7 +95,7 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
         allowed: first.allowed.clone(),
         default: first.default.clone(),
         pattern: first.pattern.clone(),
-        keys: first.keys.clone(),
+        keys,
         env: opt.map(|o| o.env),
         flag: opt.map(|o| o.flag),
         key: dotted,
@@ -207,30 +217,30 @@ fn kind(v: &Value, defs: Option<&Map<String, Value>>) -> String {
 }
 
 pub(in crate::config) fn allowed(v: &Value) -> Vec<Allowed> {
-    if let Some(Value::Array(values)) = v.get("enum") {
-        return values
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|s| Allowed {
-                value: s.into(),
+    let list = |v: &Value, key: &str| match v.get(key) {
+        Some(Value::Array(values)) => values.clone(),
+        _ => Vec::new(),
+    };
+    let plain = |v: &Value| {
+        let words = list(v, "enum").into_iter().filter_map(|value| {
+            Some(Allowed {
+                value: value.as_str()?.into(),
                 description: None,
             })
-            .collect();
-    }
-    v.get("oneOf")
-        .and_then(Value::as_array)
-        .map(|choices| {
-            choices
-                .iter()
-                .filter_map(|c| {
-                    Some(Allowed {
-                        value: c.get("const").map(word)?,
-                        description: c.get("description").and_then(Value::as_str).map(unwrap),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+        });
+        words.collect::<Vec<_>>()
+    };
+    // A choice is one value with its description, or a list of the values that have none.
+    let choices = list(v, "oneOf")
+        .into_iter()
+        .flat_map(|c| match c.get("const") {
+            Some(value) => vec![Allowed {
+                value: word(value),
+                description: c.get("description").and_then(Value::as_str).map(unwrap),
+            }],
+            None => plain(&c),
+        });
+    plain(v).into_iter().chain(choices).collect()
 }
 
 /// A constant as a person writes it after `--set`.
@@ -250,6 +260,22 @@ mod tests {
         assert_eq!((&*e.kind, e.default), ("one of", Some("auto".into())));
         let values: Vec<_> = e.allowed.iter().map(|a| &*a.value).collect();
         assert_eq!(values, ["auto", "true", "false"]);
+    }
+
+    #[test]
+    fn the_keys_for_vulnerabilities_name_their_files_and_words() {
+        let files = |key| explain(key).expect("known").files;
+        let whole = explain("vulnerabilities").expect("known");
+        assert_eq!(whole.files, ["fastgate.toml", "fastgate.toml (global)"]);
+        for key in ["fail-on", "accept", "refresh-days", "npm-malware"] {
+            assert!(whole.keys.iter().any(|k| k == key), "{key}");
+        }
+        assert_eq!(files("vulnerabilities.accept"), ["fastgate.toml"]);
+        let global = files("vulnerabilities.enabled");
+        assert_eq!(global, ["fastgate.toml (global)"]);
+        let words = explain("vulnerabilities.fail-on").expect("known").allowed;
+        let words: Vec<_> = words.iter().map(|a| a.value.as_str()).collect();
+        assert_eq!(words, ["none", "low", "medium", "high", "critical"]);
     }
 
     #[test]

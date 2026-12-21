@@ -17,3 +17,4 @@ mod rewrites;
 mod rust_overrides;
 mod set_overrides;
 mod suites;
+mod vulnerabilities;

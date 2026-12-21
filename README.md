@@ -237,9 +237,15 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 - **Containers and servers for a test.** Describe a container, a Compose stack or a local server once, as [plain commands in a file](plugins/fastgate/skills/fastgate/references/18_resources.md). fastgate starts a private copy for each test that must run and removes it afterwards. An unchanged test starts nothing.
 - **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). In the global config, `[retention] old-builds-after-days` sets the days (0 turns the cleanup off) and `old-builds-keep` the copies kept.
 
+## Known vulnerabilities, checked on your machine
+
+Every run and every gate compares the exact versions in your lockfiles with the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. There is nothing to set up, and it adds no visible time to an unchanged run. When it finds something, or could not check something, the answer ends with one line, and `fastgate vulnerabilities` gives each package, the version that fixes it and the advisory. A finding only warns, until the project sets `fail-on` under `[vulnerabilities]` in `fastgate.toml`. What could not be checked is called unknown, never safe.
+
+**What it downloads.** No package name, project name or path leaves your machine. fastgate copies whole lists from [OSV](https://osv.dev) (`osv-vulnerabilities.storage.googleapis.com`), only for the languages your projects use: 3 to 39 MB for each language the first time. After that it fetches what changed, at most once a day, in a process of its own after a run's answer, and never in CI. The global config turns the download off with `refresh-days = 0`, and the whole check with `enabled = false`, both under `[vulnerabilities]`. Not checked: Go's standard library, packages from Git or a private registry, and npm's long history of malicious packages, which `npm-malware = true` adds.
+
 ## One screen for the person watching over them
 
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve and Setup) show what every agent runs now, what failed and why, what is slow, and how much each agent tests.
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve, Vulnerabilities and Setup) show what every agent runs now, what failed and why, what is slow, how much each agent tests, and which projects have a package with a known vulnerability.
 
 **Now** shows every run on the machine, how far it is, and why one waits:
 

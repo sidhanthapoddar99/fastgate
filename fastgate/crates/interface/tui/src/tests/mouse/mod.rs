@@ -215,7 +215,7 @@ fn a_click_on_the_project_chip_opens_the_list_after_the_menu_opened_the_page() {
 }
 
 /// The pages with the filter line, by the words of their menu entry.
-const FILTERED: [(&str, Page); 7] = [
+const FILTERED: [(&str, Page); 8] = [
     ("Now", Page::Now),
     ("Runs", Page::Runs),
     ("Errors", Page::Errors),
@@ -223,6 +223,7 @@ const FILTERED: [(&str, Page); 7] = [
     ("Disk", Page::Disk),
     ("Analytics", Page::Analytics),
     ("Improve", Page::Improve),
+    ("Vulnerable", Page::Vulnerabilities),
 ];
 
 /// A new view on `page`, with the menu holding the keys: reached by a click on its entry, after

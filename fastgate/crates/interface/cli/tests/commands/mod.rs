@@ -18,5 +18,6 @@ mod skill_names;
 mod suggested;
 mod templates;
 mod update;
+mod vulnerabilities;
 mod worked_examples;
 mod worktree_history;

@@ -37,6 +37,7 @@ pub use build::settings::{
     TargetSetting, TargetSettingsReport, stores_verdict_pass,
 };
 pub use build::skips::{Skip, SkipEntry};
+pub use build::vulnerabilities::{Accepted, Vulnerabilities};
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;

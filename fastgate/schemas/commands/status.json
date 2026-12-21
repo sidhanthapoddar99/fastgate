@@ -704,6 +704,7 @@
         "insights": {
           "$ref": "#/$defs/part_insights"
         },
+        "vulnerabilities": {"$ref": "#/$defs/part_vulnerabilities"},
         "commands": {"$ref": "#/$defs/part_commands"},
         "disks": {"$ref": "#/$defs/part_disks"},
         "activity": {"$ref": "#/$defs/part_activity"},
@@ -1865,6 +1866,93 @@
           }
         }
       ]
+    },
+    "part_vulnerabilities": {
+      "description": "What the lists of known vulnerabilities say now of each project checked on this machine.",
+      "oneOf": [
+        {"$ref": "#/$defs/not_read"},
+        {
+          "type": "object",
+          "required": ["state", "projects", "lists", "refresh_days", "read_at_ms"],
+          "properties": {
+            "state": {"const": "read"},
+            "refresh_days": {"$ref": "#/$defs/count"},
+            "read_at_ms": {"$ref": "#/$defs/count"},
+            "lists": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["language", "refreshed_ms", "error"],
+                "properties": {
+                  "language": {"type": "string"},
+                  "refreshed_ms": {"type": ["integer", "null"], "minimum": 0},
+                  "error": {"type": ["string", "null"]}
+                }
+              }
+            },
+            "projects": {"type": "array", "items": {"$ref": "#/$defs/project_vulnerabilities"}}
+          }
+        }
+      ]
+    },
+    "severity": {"enum": ["low", "medium", "high", "critical", null]},
+    "project_vulnerabilities": {
+      "type": "object",
+      "required": ["project", "root", "checked_ms", "verdict", "fail_on", "findings", "unknown", "lockfiles", "packages", "excluded", "not_checked"],
+      "properties": {
+        "project": {"type": "string"},
+        "root": {"type": "string"},
+        "checked_ms": {"$ref": "#/$defs/count"},
+        "verdict": {"enum": ["passed", "red", "unknown"]},
+        "fail_on": {"$ref": "#/$defs/severity"},
+        "lockfiles": {"$ref": "#/$defs/count"},
+        "packages": {"$ref": "#/$defs/count"},
+        "excluded": {"type": "array", "items": {"type": "string"}},
+        "not_checked": {"type": "array", "items": {"type": "string"}},
+        "unknown": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "why", "settle"],
+            "properties": {
+              "path": {"type": ["string", "null"]},
+              "why": {"type": "string"},
+              "settle": {"type": "string"}
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["package", "version", "kind", "severity", "ids", "title", "fixed", "development", "by", "certain", "language", "lockfile", "red", "accepted"],
+            "properties": {
+              "package": {"type": "string"},
+              "version": {"type": "string"},
+              "kind": {"enum": ["notice", "vulnerability", "malware"]},
+              "severity": {"$ref": "#/$defs/severity"},
+              "ids": {"type": "array", "items": {"type": "string"}},
+              "title": {"type": "string"},
+              "fixed": {"type": ["string", "null"]},
+              "development": {"type": "boolean"},
+              "by": {"type": ["string", "null"]},
+              "certain": {"type": "boolean"},
+              "language": {"type": "string"},
+              "lockfile": {"type": "string"},
+              "red": {"type": "boolean"},
+              "accepted": {
+                "type": ["object", "null"],
+                "required": ["reason", "until", "over"],
+                "properties": {
+                  "reason": {"type": "string"},
+                  "until": {"type": "string"},
+                  "over": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "config_row": {
       "type": "object",

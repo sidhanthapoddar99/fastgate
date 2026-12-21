@@ -16,3 +16,4 @@ pub mod share_builds;
 pub mod skip;
 pub mod target;
 pub mod test_profile;
+pub mod vulnerabilities;

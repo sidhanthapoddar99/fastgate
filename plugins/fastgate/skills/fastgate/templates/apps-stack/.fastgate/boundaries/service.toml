@@ -79,18 +79,3 @@ rung = "check"
 cwd = "apps/api"
 command = [".venv/bin/bandit", "-q", "-r", "app"]
 selection = "opt-in"
-
-# Known-vulnerable dependencies. `pipefail` makes a failed `uv export` fail the unit, where a plain
-# pipe would hand pip-audit nothing and pass. The advisory database changes without a commit, so
-# the scan never keeps a pass.
-[target.api-audit]
-description = "The API's dependency advisories"
-runner = "command"
-rung = "check"
-cwd = "apps/api"
-command = [
-    "bash", "-o", "pipefail", "-c",
-    "uv export --no-hashes --quiet | .venv/bin/pip-audit --strict -r /dev/stdin",
-]
-cache-inputs = "never"
-selection = "opt-in"

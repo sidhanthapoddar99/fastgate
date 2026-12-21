@@ -44,6 +44,10 @@ impl Report {
         }
         report.hold("fastgate home (includes results cache)", home.clone());
         report.hold("results cache", Area::Cache.path(&home));
+        report.hold(
+            "lists of known vulnerabilities",
+            Area::Vulnerabilities.path(&home),
+        );
 
         let mut roots = BTreeSet::new();
         if let Ok(cwd) = std::env::current_dir() {

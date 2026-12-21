@@ -284,6 +284,9 @@ impl Driver for Terminal {
         if let Some(rungs) = gated.document.as_ref().map(gate::rungs) {
             self.say(&format!("gate: {rungs}"));
         }
+        if let Some(line) = gated.document.as_ref().and_then(gate::packages) {
+            self.say(&format!("gate: {line}"));
+        }
         if gated.verdict != GateVerdict::Passed {
             self.say(&format!(
                 "the gate's log: `fastgate last --failed` in {}",

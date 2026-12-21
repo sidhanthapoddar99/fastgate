@@ -27,7 +27,10 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
     let out = s.run(&["run", "t"]);
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     let text = stdout(&out);
-    let lines: Vec<&str> = text.lines().collect();
+    // A folder outside git also gets the package check's line, which says it could not look.
+    let lines: Vec<&str> = (text.lines())
+        .filter(|line| !line.starts_with("vulnerabilities: unknown, the project is not in a git"))
+        .collect();
     assert!(
         lines.len() <= 3,
         "a green run prints at most 3 lines:\n{text}"

@@ -329,7 +329,14 @@ exit: Some(0)
         ]
       }
     }
-  ]
+  ],
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  }
 }
 --- stderr
 
@@ -676,7 +683,14 @@ exit: Some(0)
         ]
       }
     }
-  ]
+  ],
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  }
 }
 --- stderr
 
@@ -1012,7 +1026,14 @@ exit: Some(1)
       "elapsed_ms": null,
       "details": null
     }
-  ]
+  ],
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  }
 }
 --- stderr
 

@@ -17,7 +17,7 @@ A `fastgate run` that started on fewer threads than its targets can use takes mo
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
 | `fastgate queue why <run>` | what a waiting run waits for, and behind which runs. A run that holds its grant but still waits at the resource check before it starts shows as waiting too, with its grant |
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
-| `fastgate tui` | the same as a live view |
+| `fastgate tui` | the same as a live view; its Vulnerabilities page shows every project's findings |
 
 - The wait counts against the target's `timeout`. A run that is still waiting then ends with FG8011 and exit 3, because nothing started.
 - fastgate starts no new work while a disk it writes to is almost full. Free some space then.

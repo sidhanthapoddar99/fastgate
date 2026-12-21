@@ -8,6 +8,7 @@
       "type": "object",
       "properties": {
         "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" } },
+        "vulnerabilities": { "$ref": "envelope.json#/$defs/packages" },
         "command": { "const": "gate" },
         "mode": { "enum": ["changed", "delta", "all", "test"] },
         "base_ref": { "type": ["string", "null"] },

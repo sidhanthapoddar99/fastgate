@@ -8,16 +8,16 @@
  │ 5     │ │                                                                  │
  │ 6     │ │ ▌  fastgate      this folder    121 runs    13 minutes ago       │
  │ 7     │ │    all projects                 338 runs                         │
- │ ·     │ │    harbor                       138 runs    5 minutes ago        │
+ │ · !2  │ │    harbor                       138 runs    5 minutes ago        │
  │ ·     │ │    notebook                      44 runs    37 minutes ago       │
- │ 8     │ │    lumen                         23 runs    44 minutes ago       │
- │ 9 !1  │ │    docs-site                     12 runs    52 minutes ago       │
+ │ ·     │ │    lumen                         23 runs    44 minutes ago       │
+ │ 8     │ │    docs-site                     12 runs    52 minutes ago       │
+ │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -33,16 +33,16 @@
  │ 5     │ │ Why it waited     needs 24.0 GiB, 8.1 GiB is free                │
  │ 6     │ │ Stopped runs      5 runs were stopped by someone. The key number │
  │ 7     │ │                   counts only runs that came to a result.        │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ · !2  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
- │ 8     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
- │ 9 !1  │ │ Enter      go into the page, also →                              │
- │ ·     │ │ 1 to 9     go to a page                                          │
+ │ ·     │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
+ │ 8     │ │ Enter      go into the page, also →                              │
+ │ 9 !1  │ │ 1 to 9     go to a page                                          │
  │ ·     │ │ ↑↓         select a row, also j and k                            │
  │ ·     │ │ PgUp PgDn  one screen up or down                                 │
- │▌?     │ │ Home End   the first or the last, also g and G                   │
- │ ·     │ │ J K        scroll the details, also the wheel over them          │
- │       │ │ Enter      open the selected row, if it has more to show         │
+ │ ·     │ │ Home End   the first or the last, also g and G                   │
+ │▌?     │ │ J K        scroll the details, also the wheel over them          │
+ │ ·     │ │ Enter      open the selected row, if it has more to show         │
  │       │ │ Esc        undo the last thing, else back to the menu. It never  │
  │       │ │            quits                                                 │
  ╰───────╯ │ /          find in the table                                     │
@@ -59,7 +59,7 @@
  │ Disk             5 │ │                   to a result.                                                              │
  │ Analytics        6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          7 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │                    │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │ Vulnerable    !2 · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
  │ Remote CI        · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
  │ Slop guard       · │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
  │                    │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
@@ -99,16 +99,16 @@
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
  │ 7     │ ╭ Runs ─────────────────────────────────────────────────── 4 of 5 ─╮
- │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ · !2  │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
  │ ·     │ │▌14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ 8     │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s  │
- │ 9 !1  │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
- │ ·     │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
+ │ ·     │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s  │
+ │ 8     │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s  │
+ │ 9 !1  │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
- │ ?     │ │ Time         58s  no usual time yet                              │
- │ ·     │ │ Why          timed out after 30s waiting for .sidebar            │
- │       │ │              tests/sidebar.spec.ts:31                            │
+ │ ·     │ │ Time         58s  no usual time yet                              │
+ │ ?     │ │ Why          timed out after 30s waiting for .sidebar            │
+ │ ·     │ │              tests/sidebar.spec.ts:31                            │
  │       │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-3                 │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -124,16 +124,16 @@
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
  │ 7     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
- │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ · !2  │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
  │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
- │ 8     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ 9 !1  │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
- │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
+ │ ·     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ 8     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
+ │ 9 !1  │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │ ?     │ │ Time         2m 41s  no usual time yet                           │
- │ ·     │ │ Project      harbor                                              │
- │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │ ·     │ │ Time         2m 41s  no usual time yet                           │
+ │ ?     │ │ Project      harbor                                              │
+ │ ·     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  │       │ │ Started      14:27, by Claude Code                               │
  │       │ │ Ran on       this machine, dev-desktop                           │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
@@ -149,16 +149,16 @@
  │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
  │ 6     │ ╰─────────────╯ ╰─────────────╯ ╰──────────────╯ ╰─────────────────╯
  │ 7     │ ╭ Waiting ─────────────────────────────────────────────────────────╮
- │ ·     │ │                                   WHY IT WAITS          EARLIEST │
+ │ · !2  │ │                                   WHY IT WAITS          EARLIEST │
  │ ·     │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
- │ 8     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
- │ 9 !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
+ │ ·     │ │ ○  ● fastgate   fastgate  slot-1  12s for threads     in ~2m 36s │
+ │ 8     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 9 !1  │ ╭ Last finished ───────────────────────────────────────── 1 of 10 ─╮
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │ ✓  ● harbor     gate            slot-2  ● Claude  2m 41s   14:29 │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
- │       │ │ harbor · web in slot-2 is first in line                          │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ Details ─────────────────────────────────────── ○ first in line ─╮
+ │ ·     │ │ harbor · web in slot-2 is first in line                          │
  │       │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget… │
  │       │ │ Held by      api in slot-3  24.0 GiB  ~28s left, and 2 more      │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -176,6 +176,7 @@
  │ 7     │
  │ ·     │
  │ ·     │
+ │ ·     │
  │ 8     │
  │ 9     │
  │ ·     │
@@ -183,7 +184,6 @@
  │ ·     │
  │ ?     │
  │ ·     │
- │       │
  │       │
  │       │
  ╰───────╯

@@ -87,7 +87,7 @@ mod tests {
                 "why"
             ]
         );
-        assert_eq!(conditional, ["config", "status"]);
+        assert_eq!(conditional, ["config", "status", "vulnerabilities"]);
         assert_eq!(
             anywhere,
             [

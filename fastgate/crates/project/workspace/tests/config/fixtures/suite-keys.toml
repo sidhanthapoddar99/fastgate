@@ -78,3 +78,14 @@ boundary = "tools"
 runner = "unity"
 executable = "/opt/unity/Editor/Unity"
 mode = "play"
+
+[vulnerabilities]
+fail-on = "high"
+exclude = ["examples/**"]
+development = false
+
+[[vulnerabilities.accept]]
+id = "GHSA-xvch-5gv4-984h"
+package = "minimist"
+reason = "only the build script reads it"
+until = "2099-01-01"

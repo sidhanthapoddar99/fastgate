@@ -40,6 +40,8 @@ pub(crate) enum Msg {
         status: String,
         saved: Result<String, String>,
     },
+    /// Why the lists of known vulnerabilities are not being read again.
+    ListsNotAsked(String),
     /// What setup offers on this machine.
     Offered(Result<Vec<crate::setup::Choice>, String>),
     /// The agents fastgate's skill can be added to.
@@ -110,6 +112,8 @@ pub(crate) enum Effect {
         key: String,
         status: String,
     },
+    /// The lists of known vulnerabilities, over the network.
+    ReadLists,
     Refresh,
     /// The case lists are read only while a page shows them.
     ReadCases(bool),

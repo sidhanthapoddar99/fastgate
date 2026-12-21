@@ -131,6 +131,11 @@ impl fastgate_tui::Actions for Local {
         installs.into_iter().map(integration).collect()
     }
 
+    fn read_lists(&self) -> Result<(), String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        crate::commands::vulnerabilities::read_lists(located)
+    }
+
     fn updates(&self) -> Updates {
         match &self.located {
             Ok(located) => crate::commands::update::known(&located.path),

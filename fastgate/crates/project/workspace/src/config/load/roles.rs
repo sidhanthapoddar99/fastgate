@@ -19,6 +19,9 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "retention.old-builds-after-days",
     "retention.old-builds-keep",
     "retention.listed-runs",
+    "vulnerabilities.enabled",
+    "vulnerabilities.refresh-days",
+    "vulnerabilities.npm-malware",
     "db",
     "resources",
 ];
@@ -32,6 +35,14 @@ pub(in crate::config) const PROJECT_ONLY_RUST_KEYS: &[&str] = &[
     "rust.lint.no-deps",
     "rust.typecheck.all-targets",
     "rust.typecheck.no-deps",
+];
+
+/// The keys of `[vulnerabilities]` that say what a project's gate does.
+const PROJECT_ONLY_VULNERABILITY_KEYS: &[&str] = &[
+    "vulnerabilities.fail-on",
+    "vulnerabilities.exclude",
+    "vulnerabilities.development",
+    "vulnerabilities.accept",
 ];
 
 /// Refuses keys that `kind` is not allowed to set, removing them from `tree` and recording
@@ -52,7 +63,8 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     match kind {
         LayerKind::Env | LayerKind::Flags => return,
         LayerKind::Global | LayerKind::Reserve => {
-            for key in PROJECT_KEYS.iter().filter(|k| !GLOBAL_KEYS.contains(k)) {
+            let project = PROJECT_KEYS.iter().filter(|k| !GLOBAL_KEYS.contains(k));
+            for key in project.chain(PROJECT_ONLY_VULNERABILITY_KEYS) {
                 let both = matches!(*key, "share" | "config-dir");
                 refuse(key, if both { &shared } else { PROJECT_FILE });
             }
@@ -76,17 +88,22 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     if matches!(kind, LayerKind::Extra | LayerKind::Local) {
         refuse("ignore", FASTIGNORE);
-        // A waiver lets a change pass unchecked, so it comes only from the files the project
-        // commits, never from one person's file that a merge does not see.
-        refuse(
-            "gate.without-paths",
-            &format!("{PROJECT_FILE} or a file it includes"),
-        );
+        refuse_waivers(&mut refuse);
     }
     if *kind != LayerKind::Include {
         for key in PROJECT_ONLY_RUST_KEYS {
             refuse(key, PROJECT_FILE);
         }
+    }
+}
+
+/// Refuses what lets a change or a known vulnerability pass unchecked. It comes only from the files
+/// the project commits, never from one person's file that a merge does not see.
+fn refuse_waivers(mut refuse: impl FnMut(&str, &str)) {
+    let committed = format!("{PROJECT_FILE} or a file it includes");
+    refuse("gate.without-paths", &committed);
+    for key in PROJECT_ONLY_VULNERABILITY_KEYS {
+        refuse(key, &committed);
     }
 }
 

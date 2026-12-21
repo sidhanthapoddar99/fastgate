@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate vulnerabilities --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "vulnerabilities": {
+          "type": "object",
+          "required": [
+            "verdict",
+            "fail_on",
+            "findings",
+            "unknown",
+            "lockfiles",
+            "lists",
+            "excluded",
+            "not_checked"
+          ],
+          "properties": {
+            "verdict": {
+              "enum": [
+                "passed",
+                "red",
+                "unknown"
+              ],
+              "description": "passed: everything was checked and no finding is red; findings may still be there. red: a finding is as bad as the project's fail-on or worse. unknown: something could not be checked, so nobody knows. red wins over unknown."
+            },
+            "fail_on": {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical",
+                null
+              ],
+              "description": "The least severity that makes a gate red. null: none does."
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "package",
+                  "version",
+                  "kind",
+                  "severity",
+                  "ids",
+                  "title",
+                  "fixed",
+                  "development",
+                  "by",
+                  "certain",
+                  "language",
+                  "lockfile",
+                  "red"
+                ],
+                "properties": {
+                  "package": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "notice",
+                      "vulnerability",
+                      "malware"
+                    ],
+                    "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a gate red. malware: the package was published to do harm."
+                  },
+                  "severity": {
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical",
+                      null
+                    ],
+                    "description": "null: no source gives one."
+                  },
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The records' own IDs, then their other names. https://osv.dev/vulnerability/<the first ID> is the finding's page."
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "fixed": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The first version without the finding, when one is known."
+                  },
+                  "development": {
+                    "type": "boolean",
+                    "description": "Only development needs the package. false where the lockfile does not say."
+                  },
+                  "by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The package the project names itself that brings this one in, or null where the lockfile does not say."
+                  },
+                  "certain": {
+                    "type": "boolean",
+                    "description": "false: the version cannot be compared, so nobody knows whether it is affected."
+                  },
+                  "language": {
+                    "enum": [
+                      "rust",
+                      "npm",
+                      "python",
+                      "go",
+                      "dotnet"
+                    ]
+                  },
+                  "lockfile": {
+                    "type": "string"
+                  },
+                  "red": {
+                    "type": "boolean",
+                    "description": "It is as bad as the project's fail-on or worse, and not accepted."
+                  },
+                  "accepted": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "reason",
+                      "until"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "package": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "until": {
+                        "type": "string",
+                        "description": "The day from which the finding counts again."
+                      },
+                      "over": {
+                        "type": "boolean",
+                        "description": "That day has come, so the finding counts again."
+                      }
+                    }
+                  }
+                }
+              },
+              "description": "The worst first."
+            },
+            "unknown": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "about",
+                  "path",
+                  "language",
+                  "why",
+                  "settle"
+                ],
+                "properties": {
+                  "about": {
+                    "enum": [
+                      "off",
+                      "everything",
+                      "list",
+                      "lockfile",
+                      "manifest",
+                      "finding"
+                    ],
+                    "description": "off: this machine checks no project. everything: the check itself could not run. list: a language's list is missing or old. lockfile: it could not be read. manifest: it has no lockfile. finding: nobody can judge it."
+                  },
+                  "path": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The file it is about; null for a list, for off and for everything."
+                  },
+                  "language": {
+                    "enum": [
+                      "rust",
+                      "npm",
+                      "python",
+                      "go",
+                      "dotnet",
+                      null
+                    ]
+                  },
+                  "why": {
+                    "type": "string"
+                  },
+                  "settle": {
+                    "type": "string",
+                    "description": "What settles it."
+                  }
+                }
+              }
+            },
+            "lockfiles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "language",
+                  "packages"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "enum": [
+                      "rust",
+                      "npm",
+                      "python",
+                      "go",
+                      "dotnet"
+                    ]
+                  },
+                  "packages": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "description": "The lockfiles that were read."
+            },
+            "lists": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "language",
+                  "refreshed_ms",
+                  "error"
+                ],
+                "properties": {
+                  "language": {
+                    "enum": [
+                      "rust",
+                      "npm",
+                      "python",
+                      "go",
+                      "dotnet"
+                    ]
+                  },
+                  "refreshed_ms": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "description": "When the list was last as its source had it. null: never."
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Why the last refresh failed."
+                  }
+                }
+              }
+            },
+            "excluded": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Lockfiles and manifests the project leaves out."
+            },
+            "not_checked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What no check looked at, each in a few words."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

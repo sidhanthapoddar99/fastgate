@@ -41,6 +41,7 @@ const GROUPS: [(Option<&str>, &[Entry]); 5] = [
             Entry::Page(Page::Disk),
             Entry::Page(Page::Analytics),
             Entry::Page(Page::Improve),
+            Entry::Page(Page::Vulnerabilities),
         ],
     ),
     (
@@ -308,6 +309,7 @@ pub(crate) fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
             ("●", count, Role::Info)
         }
         Page::Errors => ("✗", cx.failing(), Role::Bad),
+        Page::Vulnerabilities => ("!", crate::pages::vulnerable(cx), Role::Bad),
         Page::Global => {
             let off = |c: &&Capability| c.state == Switch::Off;
             let count = cx.doc.capabilities.iter().filter(off).count();

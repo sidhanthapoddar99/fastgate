@@ -115,6 +115,9 @@ impl Report {
             document["exact"] = json!(exact);
         }
         document["rungs"] = json!(rungs);
+        if let Some(packages) = self.packages_document() {
+            document["vulnerabilities"] = packages.clone();
+        }
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {
             document["rungs_without_unit"] = json!(without_unit);
@@ -140,6 +143,9 @@ impl Report {
                 }
                 _ => text.push_str(&rung.text),
             }
+        }
+        if let Some(line) = self.packages_line() {
+            let _ = writeln!(text, "{line}");
         }
         let verdict = match exit {
             0 => "passed",

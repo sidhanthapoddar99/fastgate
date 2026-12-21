@@ -160,6 +160,10 @@ exit: Some(0)
       ],
       "read_at_ms": <live>
     },
+    "vulnerabilities": {
+      "state": "none",
+      "why": "no project's packages were checked yet: `fastgate run` and `fastgate vulnerabilities` check them"
+    },
     "commands": {
       "state": "read",
       "runs": [
@@ -915,6 +919,36 @@ exit: Some(0)
         {
           "key": "test.fail-fast",
           "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.development",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.enabled",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.fail-on",
+          "value": "none",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.npm-malware",
+          "value": "false",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.refresh-days",
+          "value": "1",
           "source": "built-in default",
           "overrides": 0
         },

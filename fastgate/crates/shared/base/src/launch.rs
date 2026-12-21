@@ -13,6 +13,25 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     return locked(|| command.spawn());
 }
 
+/// Starts a program that outlives this one: it has no input, its output goes nowhere, and nobody
+/// waits for it. On Windows it gets no console and a low priority here, because a program there
+/// cannot leave its starter's console by itself; elsewhere the program does both when it starts.
+pub fn detached(command: &mut Command) -> io::Result<()> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED: u32 = 0x0000_0008;
+        const OWN_GROUP: u32 = 0x0000_0200;
+        const BELOW_NORMAL: u32 = 0x0000_4000;
+        command.creation_flags(DETACHED | OWN_GROUP | BELOW_NORMAL);
+    }
+    spawn(command).map(drop)
+}
+
 /// Capture stdout and stderr. The helper has no input.
 pub fn output(command: &mut Command) -> io::Result<Output> {
     crate::trace::observe_command(command);

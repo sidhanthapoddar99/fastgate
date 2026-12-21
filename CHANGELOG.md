@@ -2,11 +2,21 @@
 
 ## 0.5.2
 
+Known vulnerabilities
+
+- Every run and every gate now checks the exact versions in the project's lockfiles against the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. It needs no setting. The answer ends with one line when a package has a finding, or when something could not be checked. A finding only warns.
+- `fastgate vulnerabilities`, short `fastgate vulns`, gives each package, the version that fixes it, the advisory and the lockfile. `refresh` reads the lists again now, and `show` says what they know of one advisory.
+- No package name leaves the machine. fastgate copies whole lists from OSV, for the languages your projects use: 3 to 39 MB for each the first time, then what changed, once a day, after a run's answer. In the global config, `refresh-days = 0` under `[vulnerabilities]` stops the downloads and `enabled = false` the whole check.
+- A project turns findings into a red gate with `fail-on = "high"`, or another severity, under `[vulnerabilities]` in `fastgate.toml`. Such a gate also exits 3 while something is unknown. `exclude` leaves lockfiles out, and `[[vulnerabilities.accept]]` accepts one advisory, with a reason, until a date.
+- CI never downloads a list by itself. A project with `fail-on` needs a step with `fastgate vulnerabilities refresh` before its gate there.
+- The live view has a page for it, Vulnerabilities: every project with its worst finding, and `u` reads the lists again.
+- Not checked: Go's standard library, packages from Git or a private registry, and npm's history of malicious packages, which `npm-malware = true` in the global config adds.
+
 Rust builds
 
 - A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
 - Builds run at a low priority, so the tests beside them keep their speed.
-- A build and the Rust and pytest cases beside it share the run's memory, in `fastgate run` as in a gate, and what does not fit waits. Before, a run could start more compiler jobs and cases than its memory holds.
+- A build and the Rust and pytest cases beside it share the run's memory, in `fastgate run` as in a gate, and what does not fit waits. A build leaves room for one case. Before, a run could start more compiler jobs and cases than its memory holds.
 - The time a target waits for another target's build no longer counts toward its `timeout`.
 - A Rust target whose build is done starts its tests on the first of its threads that is free. Before, one long test of another target on one of them held up the whole target.
 
@@ -21,6 +31,7 @@ Runs
 Lint and type checks
 
 - **An unchanged Clippy unit answers from its last pass and starts no Cargo**, on the lint and the typecheck rung and in every worktree. The pass ends with an edit to anything the build read: a file of its packages or of a local package below them, a file that `include_str!` or a build script takes from elsewhere, `clippy.toml`, a feature, a variable that a build script names, or the toolchain. A new file anywhere in the checkout ends it too.
+- **An unchanged rustfmt unit answers from its last pass** in a gate that checks its full scope. The pass ends with an edit to one of its `.rs` files, a rustfmt config, an edition or the toolchain.
 - `fastgate lint` takes `--no-cache`, as `fastgate typecheck` does.
 - A `fastgate run` that builds Rust no longer stops a lint or type check of the same checkout with FG9013. The check now passes by Cargo's build folder, when Git ignores all of it and tracks nothing in it. A file in there that a tool names as its input still counts. A check that reads one without naming it does not notice a change to it; `!/target/` in `.fastignore` has the folder watched as before.
 

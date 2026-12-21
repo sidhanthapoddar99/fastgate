@@ -236,6 +236,10 @@ pub(crate) fn report_text(doc: &Value) -> String {
             out.push('\n');
         }
     }
+    if let Some(line) = doc["vulnerabilities"]["line"].as_str() {
+        out.push_str(line);
+        out.push('\n');
+    }
     if doc["next_action"].is_object() {
         out.push_str(&super::agent::next_line(doc));
         out.push('\n');

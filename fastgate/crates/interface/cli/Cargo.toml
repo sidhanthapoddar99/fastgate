@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [features]
 default = ["bundled-sqlite", "schema"]
-bundled-sqlite = ["fastgate-analytics/bundled-sqlite"]
+bundled-sqlite = ["fastgate-analytics/bundled-sqlite", "fastgate-vulnerabilities/bundled-sqlite"]
 # `fastgate config schema` and `config explain`, which read the JSON Schemas the config types
 # generate. A build without it answers both with an error.
 schema = ["fastgate-workspace/schema"]
@@ -51,6 +51,7 @@ fastgate-slop.workspace = true
 fastgate-status.workspace = true
 fastgate-tui.workspace = true
 fastgate-update.workspace = true
+fastgate-vulnerabilities.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -75,6 +76,7 @@ fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-sample", "test-scratch"] }
 # A test build never uses the account's own home.
 fastgate-store = { workspace = true, features = ["test-home"] }
+fastgate-vulnerabilities = { workspace = true, features = ["test-lists"] }
 jsonschema.workspace = true
 regex.workspace = true
 serde_json.workspace = true

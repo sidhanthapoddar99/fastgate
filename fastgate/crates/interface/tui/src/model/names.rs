@@ -191,6 +191,11 @@ impl Found {
                 self.project(&p.project);
             }
         }
+        if let Some(v) = doc.vulnerabilities.as_ref().and_then(Part::read) {
+            for p in &v.projects {
+                self.worktree(&p.root, &p.project);
+            }
+        }
     }
 
     /// From what runs now and what was measured.

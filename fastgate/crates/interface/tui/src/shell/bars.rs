@@ -169,7 +169,7 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     }
     let said = match (app.page, stale(cx)) {
         (Page::Now, Some(old)) => Some(t.span(Role::Warn, format!("read {} ago", fmt::took(old)))),
-        (Page::Now | Page::Analytics, _) => None,
+        (Page::Now | Page::Analytics | Page::Vulnerabilities, _) => None,
         (Page::RemoteCi | Page::SlopGuard, _) => Some(t.span(Role::Dim, "coming soon")),
         (Page::Improve, _) => since(cx, Range::Week).map(|s| t.span(Role::Dim, s)),
         _ => since(cx, cx.scope.range).map(|s| t.span(Role::Dim, s)),

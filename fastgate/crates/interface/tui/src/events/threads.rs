@@ -179,6 +179,10 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 path,
             },
             Work::ReadIntegrations => Msg::Integrations(actions.integrations()),
+            Work::ReadLists => match actions.read_lists() {
+                Ok(()) => continue,
+                Err(why) => Msg::ListsNotAsked(why),
+            },
             Work::SaveSetting { layer, key, change } => Msg::SettingSaved {
                 saved: actions.save_setting(layer, &key, change),
                 layer,

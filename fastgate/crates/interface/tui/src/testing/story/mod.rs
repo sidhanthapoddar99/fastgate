@@ -6,6 +6,7 @@ mod activity;
 mod causes;
 mod days;
 mod live;
+mod packages;
 mod runs;
 mod settings;
 mod speed;
@@ -110,6 +111,7 @@ pub(super) fn status() -> Status {
         insights: Some(Part::Read(speed::insights())),
         commands: Some(Part::Read(commands())),
         disks: Some(Part::Read(live::disks())),
+        vulnerabilities: Some(Part::Read(packages::vulnerabilities())),
         config: Part::Read(settings::config()),
         capabilities: settings::abilities(),
         remote: fastgate_status::Remote::none_configured(),

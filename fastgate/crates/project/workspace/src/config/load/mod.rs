@@ -752,7 +752,8 @@ fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
         };
         let under =
             key == fk || key.starts_with(&format!("{fk}.")) || key.starts_with(&format!("{fk}["));
-        let joined = key.starts_with("rule[") || key.starts_with("skip[");
+        let joined = ["rule[", "skip[", "vulnerabilities.accept["];
+        let joined = joined.iter().any(|list| key.starts_with(list));
         under && (!joined || f.file == at.file)
     })
 }

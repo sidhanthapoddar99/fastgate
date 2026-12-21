@@ -11,6 +11,7 @@ mod exact;
 mod follow_ups;
 mod git_target;
 pub(crate) mod merge;
+mod packages;
 mod review;
 mod suite_budget;
 mod test_start;

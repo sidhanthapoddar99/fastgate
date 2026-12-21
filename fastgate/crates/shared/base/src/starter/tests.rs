@@ -121,6 +121,13 @@ fn without_an_agent_it_is_ci_a_person_or_a_script() {
 }
 
 #[test]
+fn a_ci_server_is_known_by_its_own_variable_too() {
+    let named = |name: &str, value: &'static str| named_ci(|n| (n == name).then_some(value));
+    assert!(named("CI", "true") && named("JENKINS_URL", "https://ci.example.com/"));
+    assert!(!named("CI", "false") && !named("CI", "") && !named("HOME", "true"));
+}
+
+#[test]
 fn evidence_that_conflicts_or_stays_unread_leaves_it_unknown() {
     let both = [CLAUDE, &[("CODEX_THREAD_ID", "t")]].concat();
     assert_eq!(who(&[], &both, Typed::AtPrompt), Starter::Unknown);

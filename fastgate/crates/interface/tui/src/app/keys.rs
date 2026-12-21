@@ -284,6 +284,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "u",
+        "Vulnerabilities: read the lists again from the internet",
+        &[(Char('u'), Act::ReadLists)],
+    ),
+    key(
+        PAGE,
         "m",
         "Analytics: count runs, tests run, time or processor hours",
         &[(Char('m'), Act::Measure)],

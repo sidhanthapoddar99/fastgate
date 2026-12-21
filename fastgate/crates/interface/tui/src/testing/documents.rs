@@ -36,6 +36,7 @@ pub(crate) fn blank() -> Status {
     doc.timings = locked();
     doc.analytics = locked();
     doc.insights = Some(locked());
+    doc.vulnerabilities = Some(locked());
     doc.commands = Some(locked());
     doc.disks = Some(locked());
     doc.config = locked();
@@ -106,6 +107,11 @@ pub(crate) fn fresh() -> Status {
         projects: Vec::new(),
         read_at_ms,
     }));
+    doc.vulnerabilities = Some(Part::None {
+        why: "no project's packages were checked yet: `fastgate run` and `fastgate \
+              vulnerabilities` check them"
+            .into(),
+    });
     if let Some(Part::Read(disks)) = &mut doc.disks {
         for disk in &mut disks.disks {
             disk.days.clear();
