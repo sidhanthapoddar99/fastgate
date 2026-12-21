@@ -75,6 +75,10 @@ pub trait Actions: Send + Sync + 'static {
     fn about(&self, key: &str) -> Result<String, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
+    /// Sets the status of one of `project`'s tracked suggestions, by its key, to `status`
+    /// (`not-started`, `in-progress`, `fixed` or `dropped`), as a person chose it. It gives back
+    /// the suggestion's short id.
+    fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String>;
     /// Every choice `fastgate setup` offers on this machine, each on what is saved now.
     fn setup_choices(&self) -> Result<Vec<setup::Choice>, String>;
     /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files

@@ -42,6 +42,7 @@ pub(crate) fn ask(cx: &Cx<'_>, sort: usize, find: &str) -> RunsAsk {
         find: words(cx, find),
         anchor: RunsAnchor::Top,
         around: AROUND,
+        narrowed: cx.scope.narrowed,
     }
 }
 

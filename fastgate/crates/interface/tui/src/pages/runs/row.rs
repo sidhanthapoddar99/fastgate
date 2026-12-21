@@ -37,7 +37,7 @@ pub(super) fn rows(
 ) -> Vec<(Item, Row)> {
     let shown = runs.iter().enumerate();
     shown
-        .filter(|(_, run)| !filter || (cx.shows(&run.project) && run_in_range(cx, run)))
+        .filter(|(_, run)| !filter || (cx.shows_run(run) && run_in_range(cx, run)))
         .map(|(at, run)| {
             let (name, written) = (run_name(run), run_written(run));
             let item = item(cx, run, &name, &written);

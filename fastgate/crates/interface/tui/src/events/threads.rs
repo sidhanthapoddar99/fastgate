@@ -155,6 +155,14 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
     for work in todo {
         let done = match work {
             Work::Save(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
+            Work::Mark {
+                project,
+                key,
+                status,
+            } => Msg::Marked {
+                saved: actions.set_suggestion(&project, &key, &status),
+                status,
+            },
             Work::About(key) => Msg::About {
                 read: actions.about(&key),
                 key,

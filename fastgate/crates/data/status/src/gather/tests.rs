@@ -266,6 +266,8 @@ fn the_window_of_runs_is_read_at_once_when_asked_and_left_out_when_not() {
         find: Vec::new(),
         anchor: crate::doc::RunsAnchor::Run("p1".into()),
         around: 0,
+
+        narrowed: true,
     };
     g.want_runs_window(Some(ask.clone()));
     let status = g.first();

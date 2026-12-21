@@ -27,6 +27,8 @@ pub struct WindowAsk {
     pub anchor: Anchor,
     /// How many runs to read on each side of the anchor.
     pub around: usize,
+    /// Whether runs given `--filter` or `--case` are in the list.
+    pub narrowed: bool,
 }
 
 /// What the runs are ordered by. Runs that tie stand newest first, then by ID.
@@ -132,8 +134,17 @@ impl Bounds<'_> {
         };
         format!(
             "{project} AND c.started_ms >= ?3 AND c.started_ms < ?4
-             AND c.started_ms + c.whole_ns / 1000000 >= ?2"
+             AND c.started_ms + c.whole_ns / 1000000 >= ?2{}",
+            self.full()
         )
+    }
+
+    /// Of `command_run c`: without narrowed runs, those given `--filter` or `--case`, unless asked.
+    fn full(&self) -> &'static str {
+        match self.ask.narrowed {
+            true => "",
+            false => " AND c.filter IS NULL",
+        }
     }
 
     /// The whole runs with these IDs, in this order.

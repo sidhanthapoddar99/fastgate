@@ -186,12 +186,25 @@
         "branch": { "type": ["string", "null"], "description": "Null outside Git and at a detached HEAD." }
       }
     },
+    "tracked_suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms"],
+      "properties": {
+        "key": {"type": "string", "minLength": 1, "description": "The detector, the unit and the subject, which name one suggestion across refreshes."},
+        "id": {"type": "string", "pattern": "^[0-9a-f]{8}$", "description": "The key's short form, which fastgate improve set takes."},
+        "status": {"enum": ["not-started", "in-progress", "fixed", "dropped", "not-addressed"], "description": "not-addressed: a person set fixed and a gate found the suggestion since."},
+        "seen": {"type": "integer", "minimum": 0, "description": "How many gate refreshes held it."},
+        "first_ms": {"type": "integer", "minimum": 0},
+        "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,
       "required": ["code", "target", "kind", "subject", "evidence", "message", "next", "strength"],
       "properties": {
-        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917"]},
+        "code": {"enum": ["FG6910", "FG6911", "FG6912", "FG6913", "FG6914", "FG6915", "FG6916", "FG6917", "FG6918"]},
         "target": {"type": "string", "minLength": 1},
         "kind": {"enum": ["test", "lint", "typecheck", "gate"]},
         "subject": {"type": ["string", "null"]},

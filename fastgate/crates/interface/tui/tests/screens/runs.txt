@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs   How did each run go, and where did its time go?
  │ 1 ●3  │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
@@ -27,7 +27,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
  │                    │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
  │ Speed            4 │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
@@ -68,7 +68,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
  │                    │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
  │ Speed            4 │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
@@ -117,7 +117,7 @@
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?
  │ Now           ●3 1 │
- │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Last run ───────────────────────────╮ ╭ Runs ──────────────────────╮ ╭ Usual whole time ────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ────────────────╮
  │                    │ │ ✓ 2m 41s, harbor gate               │ │ 338, 87% passed            │ │ 1m 48s                       │ │ at least 1,402 GB            │ │ 6h 40m                             │
  │ Speed            4 │ │ in slot-2, 2 minutes ago            │ │ ✗ 41  ! 3  – 5             │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
@@ -164,7 +164,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Runs   How did each run go, and where did its time go?
  │ 1 ?   │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │ 3 ?   │ ╭ Last run ────╮ ╭ Runs ──────╮ ╭ Usual time ────╮ ╭ Written ──────╮
  │ 4     │ │ unknown      │ │ unknown    │ │ unknown        │ │ unknown       │
  │ 5     │ │              │ │            │ │                │ │               │
@@ -189,7 +189,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Runs   How did each run go, and where did its time go?
  │ 1     │
- │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │▌2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │ 3     │ ╭ Last run ────╮ ╭ Runs ────╮ ╭ Usual time ─────╮ ╭ Written ───────╮
  │ 4     │ │ none         │ │ none     │ │ —               │ │ none           │
  │ 5     │ │ none kept    │ │          │ │ needs 3 runs    │ │ none ran       │

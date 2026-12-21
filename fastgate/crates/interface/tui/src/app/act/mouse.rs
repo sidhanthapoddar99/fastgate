@@ -214,6 +214,7 @@ impl App {
         match chip {
             Chip::Days(days) => self.set_days(days),
             Chip::Project => return self.act(Act::Project),
+            Chip::Narrowed => return self.act(Act::Narrowed),
             Chip::Tab(tab) => {
                 let by = tab_steps(self.scope.look.tab, tab);
                 return self.act(Act::Tab(by));

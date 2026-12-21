@@ -5,6 +5,7 @@ mod catalogue;
 mod deeper;
 mod export;
 mod file;
+mod mark;
 mod mouse;
 mod moves;
 mod setting;
@@ -41,6 +42,10 @@ pub(crate) enum Act {
     Sort(i8),
     Project,
     Range,
+    /// Show or hide the runs given `--filter` or `--case`.
+    Narrowed,
+    /// Move the selected suggestion's status on.
+    Mark,
     Copy,
     /// The run the selected row came from, on the Runs page.
     OpenRun,
@@ -121,6 +126,8 @@ impl App {
             Act::Sort(by) => self.sort(by),
             Act::Project => self.pick(),
             Act::Range => self.range(),
+            Act::Narrowed => self.narrowed(),
+            Act::Mark => return self.mark(),
             Act::Copy => return self.copy(),
             Act::OpenRun => {
                 self.open_linked_run();
@@ -251,6 +258,24 @@ impl App {
             return;
         };
         self.set_days(days[(at + 1) % days.len()]);
+    }
+
+    /// Shows or hides narrowed runs on every page with the filter line.
+    fn narrowed(&mut self) {
+        if !filter::has_line(self.page) || self.page.is_setup() {
+            self.say("This page has no runs to hide.");
+            return;
+        }
+        self.scope.narrowed = !self.scope.narrowed;
+        if let Some(held) = &mut self.held {
+            std::mem::take(&mut held.facts.aside).give(&mut held.doc);
+            held.facts.aside = crate::model::aside::Aside::take(&mut held.doc, self.scope.narrowed);
+        }
+        self.say(match self.scope.narrowed {
+            true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
+            false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
+        });
+        self.need = Need::Person;
     }
 
     /// The days every page counts. Analytics alone has 92 days; the other pages keep the days

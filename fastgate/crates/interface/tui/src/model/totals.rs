@@ -60,6 +60,9 @@ pub(crate) struct Scope {
     pub(crate) range: Range,
     /// How Analytics is looked at.
     pub(crate) look: super::look::Look,
+    /// Runs given `--filter` or `--case` are shown. They are hidden at first, because an agent
+    /// makes many and each tells little of how the project goes.
+    pub(crate) narrowed: bool,
 }
 
 /// How commands went.

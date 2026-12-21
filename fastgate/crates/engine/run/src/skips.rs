@@ -137,7 +137,7 @@ mod tests {
         let run = run(&["a one", "a two"]);
         let case = Filter::Case(CaseId("a one".into()));
         assert_eq!(left_out(&run, Some(&case)), [CaseId("a two".into())]);
-        let text = Filter::Holds("one".into());
+        let text = Filter::Holds(vec!["one".into()]);
         assert_eq!(left_out(&run, Some(&text)).len(), 2);
     }
 }

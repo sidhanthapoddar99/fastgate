@@ -63,6 +63,12 @@ enum Work {
         key: String,
         change: crate::catalogue::Change,
     },
+    /// One tracked suggestion of a project, by its key, to a status a person chose.
+    Mark {
+        project: String,
+        key: String,
+        status: String,
+    },
 }
 
 /// The ways from the screen's thread to the others.
@@ -134,6 +140,18 @@ impl Links {
                 self.saving += 1;
                 drop(self.work.send(Work::SaveSetting { layer, key, change }));
             }
+            Effect::Mark {
+                project,
+                key,
+                status,
+            } => {
+                self.saving += 1;
+                drop(self.work.send(Work::Mark {
+                    project,
+                    key,
+                    status,
+                }));
+            }
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
@@ -167,7 +185,10 @@ impl Links {
             Mail::Said(msg) => {
                 if matches!(
                     msg,
-                    Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }
+                    Msg::ThemeSaved(_)
+                        | Msg::SetupSaved { .. }
+                        | Msg::SettingSaved { .. }
+                        | Msg::Marked { .. }
                 ) {
                     self.saving = self.saving.saturating_sub(1);
                 }

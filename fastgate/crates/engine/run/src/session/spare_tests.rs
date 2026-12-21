@@ -97,3 +97,26 @@ fn a_run_exits_with_its_worst_target_and_excuses_only_a_clean_miss() {
 fn an_empty_target_aggregate_without_a_no_work_reason_cannot_pass() {
     assert_eq!(exit_of(&[]), 3);
 }
+
+#[test]
+fn a_run_that_stopped_early_names_no_text_its_targets_left_over() {
+    let filter = Filter::holds(vec!["foo".into(), "bar".into()]).expect("two texts");
+    let mut ran = TargetReport::unmeasured("a", TargetStatus::Failed, PathBuf::from("a.log"), "-");
+    ran.unmatched = vec!["bar".into()];
+    let mut report = super::Report {
+        targets: vec![ran],
+        ..super::Report::default()
+    };
+    let named = report.missed_texts(&filter, str::to_owned);
+    assert_eq!(named.len(), 1, "{named:?}");
+    report.stopped = Some(Stopped {
+        target: "a".into(),
+        target_completion: TargetCompletion::Stopped,
+        first_case: None,
+        neighbourhood: Vec::new(),
+        not_run: None,
+        untouched_targets: vec!["b".into()],
+        untouched_parts: Vec::new(),
+    });
+    assert!(report.missed_texts(&filter, str::to_owned).is_empty());
+}

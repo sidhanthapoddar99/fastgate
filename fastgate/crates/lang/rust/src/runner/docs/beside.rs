@@ -71,7 +71,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             own: 1,
             funded: Some(1),
         };
-        let step = step(self.settings, self.planned, None, one);
+        let step = step(self.settings, self.planned, &[], one);
         let begun = self.begin(&call, &step, beside);
         if begun.is_none() && !(beside.stop)() {
             // The next run would meet the same trouble, so it waits for a new record.

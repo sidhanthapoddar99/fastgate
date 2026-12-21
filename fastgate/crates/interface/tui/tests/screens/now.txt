@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Now   What is running, and why is something waiting?
  │▌1 ●3  │
- │ 2     │  Right now    p  all projects ▾
+ │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
  │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 4     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
@@ -27,7 +27,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
  │▌Now           ●3 1 │
- │ Runs             2 │  Right now    p  all projects ▾
+ │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Running ───────────╮ ╭ Waiting ─────────────╮ ╭ Today ──────────╮ ╭ Saved today ────────────╮
  │                    │ │ 3 runs             │ │ 2 runs               │ │ 49 runs         │ │ 57m 06s                 │
  │ Speed            4 │ │ ! 1 over its time  │ │ earliest start ~28s  │ │ ✓ 43  ✗ 5  ! 1  │ │ by 70 passes reused     │
@@ -68,7 +68,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
  │▌Now           ●3 1 │
- │ Runs             2 │  Right now    p  all projects ▾
+ │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Running ─────────────────────╮ ╭ Waiting ───────────────────────╮ ╭ Today ────────────────────╮ ╭ Saved today ──────────────────────╮
  │                    │ │ 3 runs                       │ │ 2 runs                         │ │ 49 runs                   │ │ 57m 06s                           │
  │ Speed            4 │ │ ! 1 over its time            │ │ earliest start ~28s            │ │ ✓ 43  ✗ 5  ! 1            │ │ by 70 passes reused               │
@@ -117,7 +117,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
  │▌Now           ●3 1 │
- │ Runs             2 │  Right now    p  all projects ▾
+ │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Running ───────────╮ ╭ Waiting ─────────────╮ ╭ Today ──────────╮ ╭ Saved today ────────────╮
  │                    │ │ 3 runs             │ │ 2 runs               │ │ 49 runs         │ │ 57m 06s                 │
  │ Speed            4 │ │ ! 1 over its time  │ │ earliest start ~28s  │ │ ✓ 43  ✗ 5  ! 1  │ │ by 70 passes reused     │
@@ -158,7 +158,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Now   What is running, and why is something waiting?
  │▌1 ●3  │
- │ 2     │  Right now    p  all projects ▾
+ │ 2     │  Right now    p  all projects ▾   n  narrowed none hidden
  │ 3 ✗2  │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ───────╮ ╭ Saved today ────╮
  │ 4     │ │ 3 runs      │ │ 2 runs      │ │ 49 runs      │ │ 57m 06s         │
  │ 5     │ │ ! 1 over    │ │ in ~28s     │ │ 43 passed    │ │ 70 reused       │
@@ -183,7 +183,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
  │▌Now              1 │
- │ Runs             2 │  Right now    p  all projects ▾
+ │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Running ───────╮ ╭ Waiting ───────╮ ╭ Today ───────────────╮ ╭ Saved today ─────────────────╮
  │                    │ │ none           │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
  │ Speed            4 │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
@@ -224,7 +224,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Now   What is running, and why is something waiting?
  │▌Now           ●2 1 │
- │ Runs             2 │  Right now    p  all projects ▾
+ │ Runs             2 │  Right now    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Running ──────╮ ╭ Waiting ─────────────╮ ╭ Today ──────────────╮ ╭ Saved today ─────────────╮
  │                    │ │ 2 runs        │ │ 1 run                │ │ 49 runs             │ │ 57m 06s                  │
  │ Speed            4 │ │               │ │ first waits 48s      │ │ ✓ 43  ✗ 5  ! 1      │ │ by 70 passes reused      │
@@ -265,7 +265,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Now   What is running, and why is something waiting?
  │▌1 ?   │
- │ 2     │  Right now    p  all projects ▾
+ │ 2     │  Right now    p  all projects ▾   n  narrowed hidden
  │ 3 ?   │ ╭ Running ────╮ ╭ Waiting ────╮ ╭ Today ─────╮ ╭ Saved today ──────╮
  │ 4     │ │ unknown     │ │ unknown     │ │ unknown    │ │ unknown           │
  │ 5     │ │             │ │             │ │            │ │                   │
@@ -290,7 +290,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Now   What is running, and why is something waiting?
  │▌1     │
- │ 2     │  Right now    p  all projects ▾
+ │ 2     │  Right now    p  all projects ▾   n  narrowed hidden
  │ 3     │ ╭ Running ╮ ╭ Waiting ─╮ ╭ Today ───────────╮ ╭ Saved today ───────╮
  │ 4     │ │ none    │ │ none     │ │ none             │ │ none               │
  │ 5     │ │         │ │          │ │ no run ended yet │ │ nothing was reused │

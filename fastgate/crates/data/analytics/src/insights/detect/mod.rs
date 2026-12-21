@@ -2,6 +2,7 @@
 
 mod shape;
 mod signals;
+mod split;
 
 use super::MemorySample;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ const TREND: &str = "FG6914";
 const VARIANCE: &str = "FG6915";
 const LOGS: &str = "FG6916";
 const MEMORY: &str = "FG6917";
+const SPLIT: &str = "FG6918";
 
 /// Identifies the kind of measured unit, even when two rungs use the same name.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -82,8 +84,10 @@ pub(crate) fn detect(input: &Input) -> Vec<Insight> {
     for target in &input.targets {
         shape::detect(target, &mut found);
         signals::detect(target, &mut found);
+        found.extend(split::detect(target));
     }
     found.extend(shape::imbalance(&input.gates));
+    split::fold(&mut found);
     found.sort_by(|a, b| a.identity().cmp(&b.identity()));
     found
 }
@@ -99,7 +103,7 @@ impl Insight {
     ) -> Self {
         let (target, kind) = unit;
         let args = match (code, kind) {
-            (CONCENTRATION | IMBALANCE, _) => vec!["fastgate", "plan", "--json"],
+            (CONCENTRATION | IMBALANCE | SPLIT, _) => vec!["fastgate", "plan", "--json"],
             (LONG_POLE | LONG_TAIL | TREND | VARIANCE, UnitKind::Test) => {
                 vec!["fastgate", "times", "--slowest", "20", "--", target]
             }

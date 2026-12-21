@@ -3,6 +3,7 @@
 mod cache;
 mod detect;
 mod source;
+pub mod track;
 
 pub use crate::timings::insights::CurrentRun;
 pub use detect::{Insight, UnitKind};
@@ -142,6 +143,19 @@ pub fn preview(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>>
         suggestions,
         new_or_worse: Vec::new(),
     }))
+}
+
+/// Sets the status of one of `project`'s suggestions in the home's store, as a person chose it.
+/// `None` when no suggestion has the id given.
+pub fn set_status(
+    home: &Home,
+    project: &ProjectId,
+    named: track::Named<'_>,
+    status: track::Status,
+) -> fastgate_diag::Result<Option<track::Tracked>> {
+    let mut store = crate::store::Store::open(home)?;
+    let now = fastgate_base::time::now_ms();
+    track::set_in(&mut store, project.as_str(), named, status, now)
 }
 
 /// Read one saved snapshot without opening the timing store or writing anything.

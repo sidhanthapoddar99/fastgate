@@ -30,7 +30,9 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
     let names = &cx.facts.names;
     let tree = names.worktree(&f.path);
     let project = f.project.as_deref().map(|id| names.project(id));
-    let place = project.map_or_else(|| tree.clone(), |project| format!("{project}, {tree}"));
+    let place = project
+        .as_ref()
+        .map_or_else(|| tree.clone(), |project| format!("{project}, {tree}"));
     let unit = Unit {
         project: f.project.clone().unwrap_or_default(),
         kind: "folder".into(),
@@ -63,5 +65,11 @@ fn one(cx: &Cx<'_>, f: &Folder, idle: Idle, bytes: u64) -> Suggestion {
         )
     };
     made.unit = None;
+    made.project = project;
+    made.test = tree;
+    made.seen = Some(match idle.exact {
+        true => format!("unused {}", idle.short()),
+        false => format!("unused in {}", idle.kept()),
+    });
     made
 }

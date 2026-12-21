@@ -97,5 +97,6 @@ fn store_ask(ask: &RunsAsk) -> WindowAsk {
             RunsAnchor::Run(id) => Anchor::Run(id.clone()),
         },
         around: ask.around,
+        narrowed: ask.narrowed,
     }
 }

@@ -1,6 +1,6 @@
 //! When each rule speaks, and its sums.
 
-use super::{HARBOR, ROOMY, all_stored, at, commands, config, reusing, rows, said, set};
+use super::{HARBOR, ROOMY, WIDEST, all_stored, at, commands, config, reusing, rows, said, set};
 use crate::model::speed::{Change, speed_rows};
 use crate::model::totals::Range;
 use crate::testing::story;
@@ -14,14 +14,14 @@ fn reuses(doc: &Status) -> bool {
 
 #[test]
 fn the_sums_are_those_of_the_week() {
-    let screen = at(&reusing(), "7", ROOMY);
+    let screen = at(&reusing(), "7", WIDEST);
     let rows = rows(&screen);
     assert!(
         rows[0].contains(REUSE) && rows[0].contains("~8m 36s"),
         "{screen}"
     );
     assert!(rows[0].contains("~18 GB"), "{screen}");
-    assert!(rows[0].ends_with("fair"), "{screen}");
+    assert!(rows[0].contains(" fair "), "{screen}");
     assert!(rows[1].contains("41s slower") && rows[1].contains("~5m 16s"));
     assert!(rows[2].contains("25s slower") && rows[2].contains("~2m 16s"));
     assert!(rows[3].contains("31 GB once"));
@@ -123,7 +123,7 @@ fn speed_and_this_page_name_the_same_slower_targets() {
     let slower: Vec<&str> = slower.map(|r| r.target.as_str()).collect();
     assert_eq!(here.len(), slower.len(), "{here:?} {slower:?}");
     for target in slower {
-        assert!(here.iter().any(|row| row.contains(&format!("· {target}"))));
+        assert!(here.iter().any(|row| row.contains(&format!(" {target} "))));
     }
 }
 
@@ -143,7 +143,7 @@ fn a_target_is_not_named_twice_for_one_slowdown() {
 fn a_long_test_without_its_two_times_has_no_saving() {
     let mut doc = story();
     all_stored(&mut doc).for_each(|found| found.evidence.clear());
-    let screen = at(&doc, "7", ROOMY);
+    let screen = at(&doc, "7", WIDEST);
     let split = rows(&screen).into_iter().find(|r| r.contains("Split"));
     let split = split.expect("the row");
     assert!(

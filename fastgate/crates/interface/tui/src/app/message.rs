@@ -35,6 +35,11 @@ pub(crate) enum Msg {
         read: Result<String, String>,
     },
     ThemeSaved(Result<String, String>),
+    /// What came of setting a suggestion's status: its short id, or why it was not set.
+    Marked {
+        status: String,
+        saved: Result<String, String>,
+    },
     /// What setup offers on this machine.
     Offered(Result<Vec<crate::setup::Choice>, String>),
     /// The agents fastgate's skill can be added to.
@@ -98,6 +103,12 @@ pub(crate) enum Effect {
         layer: crate::catalogue::Layer,
         key: String,
         change: crate::catalogue::Change,
+    },
+    /// One tracked suggestion of a project, by its key, to a status a person chose.
+    Mark {
+        project: String,
+        key: String,
+        status: String,
     },
     Refresh,
     /// The case lists are read only while a page shows them.

@@ -135,6 +135,10 @@ fn one(week: &Week<'_>, config: &ConfigView, r: &SpeedRow, rate: f64) -> Suggest
             "Without the line any edit runs the target again. With it, a file that the target \
              reads but does not declare can change, and the old pass would still count.",
         )),
+        seen: Some(format!(
+            "{} · none reused",
+            fmt::count(r.whole_runs as u64, "full run", "full runs")
+        )),
         ..Suggestion::new("reuse", &unit, place, change)
     }
 }

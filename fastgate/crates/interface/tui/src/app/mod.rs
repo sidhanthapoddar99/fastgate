@@ -109,6 +109,7 @@ impl App {
                 project: None,
                 range: Range::Week,
                 look: Default::default(),
+                narrowed: false,
             },
             pages: Default::default(),
             trail: Vec::new(),
@@ -159,6 +160,7 @@ impl App {
             Msg::Log { ticket, read } => self.log(ticket, read),
             Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
+            Msg::Marked { status, saved } => effects = self.marked(&status, saved),
             Msg::Offered(read) => self.offered_read(read),
             Msg::Catalogue(read) => self.catalogue_read(read),
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
@@ -223,8 +225,10 @@ impl App {
         }
         clean::document(&mut doc);
         let abouts = self.held.take().map(|held| held.facts.abouts);
+        let mut facts = Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref());
+        facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
-            facts: Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref()),
+            facts,
             doc,
             came_ms: self.clock.steady_ms,
         });

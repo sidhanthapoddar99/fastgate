@@ -272,6 +272,11 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The status the row's suggestion takes next on `x`, or why it has none. Only Improve's
+    /// stored suggestions have one.
+    fn mark(&self, _cx: &Cx<'_>, _at: usize) -> Result<Mark, String> {
+        Err("This page has no statuses to set.".into())
+    }
     /// The run the row came from, which `o` and the detail's open button show on the Runs page.
     /// `None` where a row has none, or its run is no longer listed.
     fn linked_run(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
@@ -279,6 +284,15 @@ pub(crate) trait PageModel {
     }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
+}
+
+/// A status to set on one project's tracked suggestion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub(crate) project: String,
+    pub(crate) key: String,
+    /// As the program takes it, such as `in-progress`.
+    pub(crate) status: &'static str,
 }
 
 /// A row's identity. It starts with its kind, such as `run:`, so two kinds never meet.

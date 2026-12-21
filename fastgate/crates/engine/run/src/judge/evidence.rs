@@ -14,6 +14,9 @@ pub struct Evidence {
     pub target: String,
     /// The cases selected after the name filter, or why they are not known.
     pub selection: Listing,
+    /// The texts of a filter of several that took none of the cases listed, which another target
+    /// of the run may still take. Empty when the cases are not known.
+    pub unmatched: Vec<String>,
     /// How the run step ended; `None` when it never started.
     pub end: Option<RunEnd>,
     pub tool: ToolObservation,
@@ -55,6 +58,7 @@ impl Evidence {
         Self {
             target: target.to_owned(),
             selection,
+            unmatched: Vec::new(),
             end,
             tool: ToolObservation::NotApplicable,
             tool_required: false,

@@ -64,7 +64,7 @@ fn best(cx: &Cx<'_>, rows: &[Suggestion], _: &Week<'_>, room: usize) -> Told {
             format!("and {} of writes", gb(bytes)),
             format!("+{} writes", gb(bytes)),
         ],
-        None => vec![s.place.clone(), super::cells::place(s, 0)],
+        None => vec![s.place.clone(), s.test.clone()],
     };
     (Line::raw(value), Line::raw(say::fitting(&texts, room)))
 }

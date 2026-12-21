@@ -153,6 +153,8 @@ fn windows(reader: &crate::Reader) {
         find: Vec::new(),
         anchor: Anchor::Top,
         around: 100,
+
+        narrowed: true,
     };
     let (top, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
     eprintln!(
@@ -199,6 +201,8 @@ fn scroll_speed() {
         find: Vec::new(),
         anchor: Anchor::Top,
         around: 100,
+
+        narrowed: true,
     };
     let (mut windows, mut slowest, began) = (0, Duration::ZERO, Instant::now());
     loop {

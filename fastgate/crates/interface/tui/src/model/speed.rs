@@ -155,12 +155,34 @@ fn gather(g: &mut Gathered, d: &TargetDay, range: Range) {
         g.before.add(&d.full);
         g.totals_before.add(d);
     }
-    if let Some(day) = 6usize
-        .checked_sub(d.age as usize)
-        .and_then(|i| g.week.get_mut(i))
-    {
+    put_day(&mut g.week, d);
+}
+
+/// The day's whole passes into its place among `days`, the oldest first and today last.
+fn put_day(days: &mut [Spread], d: &TargetDay) {
+    let place = days.len().checked_sub(1 + d.age as usize);
+    if let Some(day) = place.and_then(|i| days.get_mut(i)) {
         day.add(&d.full);
     }
+}
+
+/// Each day's middle time of a whole pass, the oldest first. `None`: no whole pass that day.
+fn middles<const N: usize>(days: [Spread; N]) -> [Option<u64>; N] {
+    days.map(|day| day.rank(50))
+}
+
+/// One target's middle time of a whole pass on each of the last `N` days, the oldest first, as
+/// Speed's strip draws its week.
+pub(crate) fn daily<const N: usize>(
+    c: &Commands,
+    (project, kind, target): (&str, &str, &str),
+) -> [Option<u64>; N] {
+    let mut days: [Spread; N] = std::array::from_fn(|_| Spread::default());
+    let same = |d: &&TargetDay| d.project == project && d.kind == kind && d.target == target;
+    for d in c.targets.iter().filter(same) {
+        put_day(&mut days, d);
+    }
+    middles(days)
 }
 
 fn row(project: &str, kind: &str, target: &str, g: Gathered) -> SpeedRow {
@@ -174,7 +196,7 @@ fn row(project: &str, kind: &str, target: &str, g: Gathered) -> SpeedRow {
         slow: spread_slow(&g.now),
         before,
         change: change(usual, before),
-        week: g.week.map(|day| day.rank(50)),
+        week: middles(g.week),
         totals: g.totals,
         totals_before: g.totals_before,
     }

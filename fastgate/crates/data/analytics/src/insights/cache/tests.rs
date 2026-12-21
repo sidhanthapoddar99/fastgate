@@ -97,4 +97,68 @@ fn history_without_rung_provenance_is_never_used_for_a_native_trend() {
         .collect();
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].kind, UnitKind::Lint);
+    let followed = track::read(&reader(&home), project.as_str()).unwrap();
+    let held = followed
+        .iter()
+        .find(|entry| entry.key == track::key(matched[0]))
+        .expect("the store follows the suggestion the refresh held");
+    assert!(held.seen >= 1 && held.last_seen_ms.is_some(), "{held:?}");
+    assert_eq!(held.status, track::Status::NotStarted);
+}
+
+fn reader(home: &Home) -> crate::Reader {
+    crate::Reader::open(&home.path(Area::Store), crate::store::MIGRATIONS).unwrap()
+}
+
+#[test]
+fn a_status_a_person_sets_is_kept_in_the_store_across_refreshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::fixture(dir.path());
+    let a = ProjectId::explicit("a").unwrap();
+    let deadline = || Instant::now() + std::time::Duration::from_secs(2);
+    let fixed = track::Status::Fixed;
+    let key = track::Named::Key("improve:unused:a");
+    // A person may set a status before any gate stored a suggestion.
+    let set = crate::insights::set_status(&home, &a, key, fixed)
+        .unwrap()
+        .expect("a key may be new");
+    let unknown = track::Named::Id("00000000");
+    assert!(
+        crate::insights::set_status(&home, &a, unknown, fixed)
+            .unwrap()
+            .is_none()
+    );
+    assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());
+    assert!(refresh(&home, &a, Observation::default(), deadline()).is_some());
+    assert_eq!(
+        track::read(&reader(&home), a.as_str()).unwrap(),
+        std::slice::from_ref(&set)
+    );
+    let all = track::read_all(&reader(&home)).unwrap();
+    assert_eq!(all, [("a".to_owned(), vec![set])]);
+    let snapshot = fs::read_to_string(project_directory(&home, &a).unwrap().join(SNAPSHOT));
+    assert!(
+        !snapshot.unwrap().contains("improve:unused"),
+        "the file holds no status"
+    );
+}
+
+/// The table is one additive step: the build before it still opens, reads and writes the store,
+/// and a store written before it follows no suggestion.
+#[test]
+fn the_build_before_the_suggestion_table_still_uses_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::fixture(dir.path());
+    let path = home.path(Area::Store);
+    let before = &crate::store::MIGRATIONS[..crate::store::MIGRATIONS.len() - 1];
+    drop(crate::Store::open_at(&path, before).unwrap());
+    let old = crate::Reader::open(&path, crate::store::MIGRATIONS).unwrap();
+    assert!(track::read_all(&old).unwrap().is_empty());
+    let a = ProjectId::explicit("a").unwrap();
+    let key = track::Named::Key("improve:unused:a");
+    crate::insights::set_status(&home, &a, key, track::Status::Dropped)
+        .unwrap()
+        .expect("set");
+    let mut older = crate::Store::open_at(&path, before).expect("the older build opens it");
+    older.batch(|_| Ok(())).expect("the older build writes it");
 }

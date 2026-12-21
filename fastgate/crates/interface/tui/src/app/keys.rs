@@ -261,6 +261,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "n",
+        "show or hide narrowed runs, those given --filter or --case",
+        &[(Char('n'), Act::Narrowed)],
+    ),
+    key(
+        PAGE,
         "Tab",
         "Analytics: the next tab, and Shift+Tab the one before, also v and V",
         &[
@@ -269,6 +275,12 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('v'), Act::Tab(1)),
             (Char('V'), Act::Tab(-1)),
         ],
+    ),
+    key(
+        PAGE,
+        "x",
+        "Improve: set the suggestion's status: in progress, fixed, dropped, open again",
+        &[(Char('x'), Act::Mark)],
     ),
     key(
         PAGE,

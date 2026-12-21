@@ -88,7 +88,8 @@ fn count(
     };
     let sql = format!(
         "SELECT count(*) FROM command_run c
-         WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4{extra}"
+         WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4{}{extra}",
+        bounds.full()
     );
     let args: Vec<&dyn ToSql> = bounds
         .base

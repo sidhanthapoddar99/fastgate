@@ -636,6 +636,51 @@ fn a_filter_over_several_targets_errs_only_when_no_target_has_the_case() {
 }
 
 #[test]
+fn several_filters_run_the_cases_of_each_and_a_text_no_target_takes_is_an_error() {
+    let s = Sample::new();
+    let path = s.dir.path().join("three.toml");
+    let text = "[target.alpha]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+                [target.beta]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
+                [target.gamma]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    crate::common::write_project(&path, text).expect("write");
+    let config = path.to_str().expect("UTF-8");
+    let run = |texts: &[&str]| {
+        let mut args = vec!["run", "--config", config];
+        texts
+            .iter()
+            .for_each(|text| args.extend(["--filter", text]));
+        s.json(&args)
+    };
+    let (doc, out) = run(&["alpha", "beta"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(
+        doc["cases"]["passed"], 2,
+        "both texts' cases ran in one run: {doc}"
+    );
+    let (doc, out) = run(&["alpha"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "one text runs as before: {doc}");
+    let (doc, out) = run(&["alpha", "nowhere"]);
+    assert_eq!(
+        code(&out),
+        2,
+        "a text that took no case stops the run: {doc}"
+    );
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    let said = doc["diagnostics"].to_string();
+    assert!(
+        said.contains("FG6030") && said.contains("`nowhere`"),
+        "{doc}"
+    );
+    assert!(
+        !said.contains("`alpha` matches"),
+        "only the text no target took is named: {doc}"
+    );
+    let (doc, out) = run(&["nowhere", "never"]);
+    assert_eq!(code(&out), 2, "{doc}");
+}
+
+#[test]
 fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
     use std::os::unix::ffi::OsStrExt;
     let s = Sample::new();

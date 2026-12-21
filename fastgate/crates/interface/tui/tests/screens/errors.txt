@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │▌3 ✗2  │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 41, 12%      │ │ ! 3 runs        │
  │ 5     │ │ in 1 project │ │ 2 projects │ │ was 9% ▲     │ │ 1 today         │
@@ -27,7 +27,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
@@ -68,7 +68,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ──────────────╮ ╭ Failed runs ───────────────╮ ╭ Sometimes fails ───────────╮ ╭ Could not run ─────╮
  │                    │ │ ✗ 2 causes         │ │ 3 causes                │ │ 41 of 338, 12%             │ │ 2 tests                    │ │ ! 3 runs           │
  │ Speed            4 │ │ both in harbor     │ │ in harbor and lumen     │ │ a day ▃▆▅▆▅▆▅ was 9% ▲     │ │ came back after a pass     │ │ 1 today            │
@@ -117,7 +117,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗3 3 │ ╭ Failing now ───────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ────────╮
  │                    │ │ ✗ 3 causes         │ │ 4 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs              │
  │ Speed            4 │ │ all in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today               │
@@ -158,7 +158,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
@@ -199,7 +199,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │▌3 ?   │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ unknown      │ │ unknown    │ │ unknown      │ │ unknown         │
  │ 5     │ │              │ │            │ │              │ │                 │
@@ -224,7 +224,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since when?
  │ 1     │
- │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days     p  all projects ▾   n
  │▌3     │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
  │ 4     │ │ —            │ │ —          │ │ —            │ │ —               │
  │ 5     │ │              │ │            │ │              │ │                 │
@@ -249,7 +249,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Errors   What fails, how often, and since …  counting since 29 Nov
  │ 1 ●3  │
- │ 2     │  t  Today   7 days  [30 days]    p  all projects ▾
+ │ 2     │  t  Today   7 days  [30 days]    p  all projects ▾   n
  │▌3 ✗2  │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ───────╮ ╭ Could no… ╮
  │ 4     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 68, 11%            │ │ ! 4 runs  │
  │ 5     │ │ in 1 project │ │ 2 projects │ │ not counted before │ │ 1 today   │
@@ -274,7 +274,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?                         counting since 29 Nov
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ────────╮ ╭ Failed runs ───────────╮ ╭ Could not run ──────╮
  │                    │ │ ✗ 2 causes         │ │ 3 causes          │ │ 68 of 645, 11%         │ │ ! 4 runs            │
  │ Speed            4 │ │ both in harbor     │ │ in 2 projects     │ │ not counted before     │ │ 1 today             │
@@ -315,7 +315,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?                                                                 counting since 29 Nov
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ──────────────╮ ╭ Failed runs ───────────╮ ╭ Sometimes fails ───────────╮ ╭ Could not run ─────────╮
  │                    │ │ ✗ 2 causes         │ │ 3 causes                │ │ 68 of 645, 11%         │ │ 2 tests                    │ │ ! 4 runs               │
  │ Speed            4 │ │ both in harbor     │ │ in harbor and lumen     │ │ not counted before     │ │ came back after a pass     │ │ 1 today                │
@@ -364,7 +364,7 @@
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?                                                                                                                             counting since 29 Nov
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────────────────╮ ╭ New today ──────────────────────────╮ ╭ Failed runs ───────────────────────╮ ╭ Sometimes fails ───────────────────────╮ ╭ Could not run ─────────────────────╮
  │                    │ │ ✗ 2 causes                     │ │ 3 causes                            │ │ 68 of 645, 11%                     │ │ 2 tests                                │ │ ! 4 runs                           │
  │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ not counted before                 │ │ came back after a pass                 │ │ 1 today                            │
@@ -413,7 +413,7 @@
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────────────────╮ ╭ New today ──────────────────────────╮ ╭ Failed runs ───────────────────────────╮ ╭ Sometimes fails ───────────────────────╮ ╭ Could not run ─────────────────╮
  │                    │ │ ✗ 2 causes                     │ │ 3 causes                            │ │ 41 of 338, 12%                         │ │ 2 tests                                │ │ ! 3 runs                       │
  │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ a day ▃▆▅▆▅▆▅ was 9% ▲                 │ │ came back after a pass                 │ │ 1 today                        │
@@ -462,7 +462,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days     p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
@@ -503,7 +503,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?                         counting since 29 Nov
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾
+ │ Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
  │▌Errors        ✗2 3 │ ╭ Failing now ───────╮ ╭ New today ────────╮ ╭ Failed runs ───────────╮ ╭ Could not run ──────╮
  │                    │ │ ✗ 2 causes         │ │ 3 causes          │ │ 68 of 645, 11%         │ │ ! 4 runs            │
  │ Speed            4 │ │ both in harbor     │ │ in 2 projects     │ │ not counted before     │ │ 1 today             │

@@ -22,9 +22,9 @@ const GUESSED_PER_BYTE: f64 = 0.01;
 /// The job of a run of some cases.
 pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
     let id = match filter {
-        Filter::Holds(text) => {
+        Filter::Holds(texts) => {
             return Job {
-                holds: Some(text.clone()),
+                holds: Some(texts.clone()),
                 ..Job::default()
             };
         }

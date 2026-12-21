@@ -211,6 +211,11 @@ impl Stage {
                         self.send(Msg::Export(answer));
                     }
                 }
+                Effect::Mark {
+                    project,
+                    key,
+                    status,
+                } => self.mark(project, key, status),
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));
@@ -218,6 +223,32 @@ impl Stage {
                 _ => {}
             }
             self.did.push(effect);
+        }
+    }
+
+    /// As the program sets a status: the store's row changes, and the next document carries it.
+    fn mark(&mut self, project: &str, key: &str, status: &str) {
+        let mut doc = self.whole.clone().expect("a document");
+        let Some(fastgate_status::Part::Read(stored)) = &mut doc.insights else {
+            return self.send(Msg::Marked {
+                status: status.to_owned(),
+                saved: Err("the suggestions were not read".into()),
+            });
+        };
+        let mut all = stored.projects.iter_mut().filter(|p| p.project == project);
+        let found = all.find_map(|p| p.tracked.iter_mut().find(|t| t.key == key));
+        let saved = found.map(|tracked| {
+            tracked.status = status.to_owned();
+            tracked.id.clone()
+        });
+        let saved = saved.ok_or_else(|| "fastgate no longer tracks this suggestion".to_owned());
+        let done = saved.is_ok();
+        self.send(Msg::Marked {
+            status: status.to_owned(),
+            saved,
+        });
+        if done {
+            self.document(doc);
         }
     }
 

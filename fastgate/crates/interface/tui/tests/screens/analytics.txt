@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮    [Summary]  Runs   Machine   Agents   Activity
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │ 5     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -27,7 +27,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮    [Summary]  Runs   Machine   Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
  │ Speed            4 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
@@ -68,7 +68,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮    [Summary]  Runs   Machine   Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
  │ Speed            4 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
@@ -117,7 +117,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮     Summary  [Runs]  Machine   Agents   Activity
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │ 5     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -142,7 +142,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
  │ Speed            4 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
@@ -183,7 +183,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
  │ Speed            4 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
@@ -232,7 +232,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮     Summary   Runs  [Machine]  Agents   Activity
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │ 5     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -257,7 +257,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary   Runs  [Machine]  Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
  │ Speed            4 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
@@ -298,7 +298,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary   Runs  [Machine]  Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
  │ Speed            4 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
@@ -347,7 +347,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮     Summary   Runs   Machine  [Agents]  Activity
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Runs ───╮ ╭ Tests run ───╮ ╭ Time spent ───╮ ╭ Threads busy ─────╮
  │ 4     │ │ 2,063   │ │ 1,355,792    │ │ 67h 33m       │ │ 4.3 of 32         │
  │ 5     │ │ ▲ 21    │ │ ▲ 14,033     │ │ ▲ 1h 30m      │ │ 292.0 h           │
@@ -372,7 +372,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary   Runs   Machine  [Agents]  Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ────╮ ╭ Tests run ────╮ ╭ Time spent ────╮ ╭ Threads busy ────╮ ╭ Saved by reuse ──────╮
  │                    │ │ 2,063    │ │ 1,355,792     │ │ 67h 33m        │ │ 4.3 of 32        │ │ 8h 29m               │
  │ Speed            4 │ │ ▲ 21     │ │ ▲ 14,033      │ │ ▲ 1h 30m       │ │ 292.0 h          │ │ 764 passes           │
@@ -413,7 +413,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary   Runs   Machine  [Agents]  Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ──────────╮ ╭ Time spent ──────────╮ ╭ Threads busy ─────────────────╮ ╭ Saved by reuse ───────────────╮
  │                    │ │ 2,063          │ │ 1,355,792           │ │ 67h 33m              │ │ 4.3 of 32                     │ │ 8h 29m                        │
  │ Speed            4 │ │ ▲ 21           │ │ ▲ 14,033            │ │ ▲ 1h 30m             │ │ 292.0 h of processor          │ │ by 764 passes reused          │
@@ -462,7 +462,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary   Runs   Machine   Agents  [Activity]
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today   7 days   30 days  [92 days]    p  all projects ▾
+ │ Runs             2 │  t  Today   7 days   30 days  [92 days]    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
  │                    │ │ 4,105          │ │ 2,697,551      │ │ 133h 36m       │ │ 4.4 of 32     │ │ 16h 44m          │
  │ Speed            4 │ │ no days before │ │ no days before │ │ no days before │ │ 582.4 h       │ │ 1,507 passes     │
@@ -503,7 +503,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Activity
  │ Now           ●3 1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Runs ──────────╮ ╭ Tests run ─────╮ ╭ Time spent ────╮ ╭ Threads busy ─╮ ╭ Saved by reuse ──╮
  │                    │ │ 82             │ │ 57,023         │ │ 2h 34m         │ │ 4.1 of 32     │ │ 20m 40s          │
  │ Speed            4 │ │ no days before │ │ no days before │ │ no days before │ │ 10.6 h        │ │ 31 passes        │
@@ -544,7 +544,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮    [Summary]  Runs   Machine   Agents   Activity
  │ 1 ●3  │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ✗2  │ ╭ Runs ───────╮ ╭ Tests run ──╮ ╭ Time spent ─╮ ╭ Threads busy ────╮
  │ 4     │ │ 82          │ │ 57,023      │ │ 2h 34m      │ │ 4.1 of 32        │
  │ 5     │ │ none before │ │ none before │ │ none before │ │ 10.6 h           │
@@ -569,7 +569,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮    [Summary]  Runs   Machine   Agents   Activity
  │ 1 ?   │
- │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ 2     │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n
  │ 3 ?   │ ╭ Who runs tests ──────────────────────────────────────────────────╮
  │ 4     │ │ The sums could not be read: the store is locked.                 │
  │ 5     │ │                                                                  │
@@ -594,7 +594,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮     Summary  [Runs]  Machine   Agents   Activity
  │ Now              1 │
- │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾
+ │ Runs             2 │  t  Today  [7 days]  30 days   92 days     p  all projects ▾   n  narrowed hidden
  │ Errors           3 │ ╭ Each one ───────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ No run is kept yet. Every `fastgate run` adds to these numbers.                             │
  │ Speed            4 │ │                                                                                             │

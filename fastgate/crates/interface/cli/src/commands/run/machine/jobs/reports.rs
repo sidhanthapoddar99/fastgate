@@ -351,11 +351,12 @@ impl<'a> Reports<'a> {
     pub(super) fn finish(
         mut self,
         dir: &Path,
-        warnings: Vec<Diagnostic>,
+        mut warnings: Vec<Diagnostic>,
         (steps, said): (Vec<Value>, Said),
         stop: Option<(&str, StopReason)>,
         overlap: &overlap::Found,
     ) -> Result<Outcome, Failure> {
+        warnings.extend(self.missed_texts());
         self.normalize_filter_misses()?;
         drop_repeated(&mut self.packets)?;
         for packet in &mut self.packets {
@@ -397,6 +398,34 @@ impl<'a> Reports<'a> {
             run_document: Some(doc),
             ..Printed::new(exit, String::new(), diagnostics)
         }))
+    }
+
+    /// The error of each text of a filter of several that no target took. A target that gave no
+    /// evidence, or did not run, learnt nothing of its cases, so it excuses every text.
+    fn missed_texts(&self) -> Vec<Diagnostic> {
+        let Some(filter) = self.work.filter else {
+            return Vec::new();
+        };
+        let judged = |packet: &&Packet| packet.has_target() && packet.worker.evidence.is_some();
+        let leaves: Vec<&Packet> = self.packets.iter().filter(judged).collect();
+        let named = |packet: &&Packet, target: &str| {
+            packet.worker.document["targets"][0]["name"].as_str() == Some(target)
+        };
+        let every = (self.work.picked.targets.iter())
+            .all(|target| leaves.iter().any(|packet| named(packet, target)));
+        if !every {
+            return Vec::new();
+        }
+        let leaves = leaves.into_iter().map(|packet| {
+            let unmatched = packet
+                .worker
+                .evidence
+                .as_ref()
+                .map(|e| e.unmatched.as_slice());
+            (packet.filter_missed(), unmatched.unwrap_or_default())
+        });
+        let show = fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));
+        filter.missed_everywhere(leaves, |text| show.apply(text))
     }
 
     fn normalize_filter_misses(&mut self) -> Result<(), Failure> {
@@ -524,8 +553,13 @@ impl<'a> Reports<'a> {
         if let Some(filter) = self.work.filter {
             let redactor =
                 fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));
-            if redactor.apply(filter.text()) == filter.text() {
-                rerun.push_str(&format!(" {} {}", filter.flag(), quote(filter.text())));
+            // A text with a secret in it cannot be given again, so the rerun runs every case.
+            if filter
+                .texts()
+                .iter()
+                .all(|text| redactor.apply(text) == *text)
+            {
+                rerun.push_str(&format!(" {}", filter.shown(quote)));
             }
         }
         with_targets(rerun, targets)

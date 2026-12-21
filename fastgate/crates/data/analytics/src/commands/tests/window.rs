@@ -51,6 +51,7 @@ fn ask(by: By, largest_first: bool, find: &[&str], anchor: Anchor, around: usize
             .collect(),
         anchor,
         around,
+        narrowed: true,
     }
 }
 
@@ -182,6 +183,34 @@ fn a_run_that_ended_in_the_range_is_listed_and_counted_though_it_started_before(
     }
 }
 
+/// Without narrowed runs, those given `--filter` or `--case`, the list leaves them out of its
+/// rows and its counts, by either path and in every order.
+#[test]
+fn a_list_without_narrowed_runs_leaves_them_out_of_its_rows_and_counts() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    for n in 0..6_i64 {
+        let mut run = run_at(&format!("r{n}"), "p", n, 60, Some(1));
+        run.filter = (n % 2 == 1).then(|| "--filter fmt".into());
+        keep(&mut store, &run);
+    }
+    for by in [By::Started, By::Whole] {
+        for find in [&[][..], &["p"][..]] {
+            let mut full = ask(by, true, find, Anchor::Top, 100);
+            full.narrowed = false;
+            let w = read_window(dir.path(), &full);
+            let mut listed = ids(&w);
+            listed.sort();
+            assert_eq!(
+                (w.total, w.all, listed),
+                (3, 3, vec!["r0".to_owned(), "r2".into(), "r4".into()])
+            );
+            let every = read_window(dir.path(), &ask(by, true, find, Anchor::Top, 100));
+            assert_eq!((every.total, every.all), (6, 6));
+        }
+    }
+}
+
 /// A word is found in what a row shows: a target, the result, the starter, or a worktree the view
 /// names by a word the store does not keep.
 #[test]
@@ -222,4 +251,35 @@ fn find_looks_in_targets_results_starters_and_the_worktrees_a_word_names() {
     a.find.clear();
     let w = read_window(dir.path(), &a);
     assert_eq!((w.total, w.all), (40, 40));
+}
+
+/// Narrowed runs are hidden at first, so the list of full runs counts them along an index of full
+/// runs only, of every project or of one, without reading a single kept command.
+#[test]
+fn the_full_runs_are_counted_along_their_own_index() {
+    let dir = tempfile::tempdir().expect("temp");
+    store(dir.path());
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    for (project, index) in [
+        ("?1 IS NULL", "command_run_full_by_start"),
+        ("c.project = ?1", "command_run_full_by_project"),
+    ] {
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT count(*) FROM command_run c
+             WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4 AND c.filter IS NULL"
+        );
+        let mut plan = reader.connection().prepare(&sql).expect("plan");
+        let unbound = vec![None::<String>; plan.parameter_count()];
+        let steps: Vec<String> = plan
+            .query_map(rusqlite::params_from_iter(unbound), |row| row.get(3))
+            .expect("steps")
+            .collect::<Result<_, _>>()
+            .expect("steps");
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.contains(&format!("USING COVERING INDEX {index}"))),
+            "{project}: {steps:?}"
+        );
+    }
 }

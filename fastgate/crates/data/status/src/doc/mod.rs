@@ -22,7 +22,7 @@ pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
-pub use insights::{Insight, InsightProject, ProjectInsights, UnitKind};
+pub use insights::{Insight, InsightProject, ProjectInsights, Tracked, UnitKind};
 pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
 };

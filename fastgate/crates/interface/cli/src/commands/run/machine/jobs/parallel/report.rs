@@ -253,6 +253,7 @@ fn render(
             format!("target `{target}`: no part matches the requested case"),
         ));
     }
+    let unmatched = merged.left_over(driver.work.filter);
     let log_name = format!("{target}.log");
     let log = if batch.checkpoint() {
         None
@@ -338,10 +339,7 @@ fn render(
         filter: driver
             .work
             .filter
-            .map(|filter| {
-                fastgate_run::session::run_redactor(&driver.work.loaded.config, Some(filter))
-                    .apply(filter.text())
-            })
+            .map(|filter| fastgate_run::session::kept_filter(&driver.work.loaded.config, filter))
             .or_else(|| {
                 names
                     .iter()
@@ -377,6 +375,7 @@ fn render(
             evidence: Some(crate::frame::worker::JobEvidence {
                 reason: cause,
                 filter_missed,
+                unmatched,
                 cases: Vec::new(),
                 stale_shared_build: None,
                 prepared: None,
@@ -477,9 +476,22 @@ struct Merge {
     unmeasured: bool,
     /// The `phases` of each part that ran, `null` for one that reported none.
     phases: Vec<Value>,
+    /// The texts of a filter of several that each judged part left over.
+    unmatched: Vec<Vec<String>>,
 }
 
 impl Merge {
+    /// The texts of a filter of several that no part of the target took. A text one part took is
+    /// not left over by the target, and a part that did not run could have taken any text, so a
+    /// target with such a part leaves nothing over.
+    fn left_over(&self, filter: Option<&fastgate_run::contract::Filter>) -> Vec<String> {
+        if self.incomplete || !self.untouched.is_empty() {
+            return Vec::new();
+        }
+        let parts = self.unmatched.iter().map(|left| (false, left.as_slice()));
+        filter.map_or_else(Vec::new, |f| f.left_over_everywhere(parts))
+    }
+
     fn add(
         &mut self,
         name: &str,
@@ -552,6 +564,7 @@ impl Merge {
         if missed {
             return Ok(row);
         }
+        self.unmatched.push(evidence.unmatched);
         if packet.exit == 3 && evidence.filter_missed {
             row["status"] = json!("unjudged");
             row["reason"] = json!("could_not_run");
@@ -652,6 +665,7 @@ mod tests {
                 evidence: Some(crate::frame::worker::JobEvidence {
                     reason: None,
                     filter_missed: missed,
+                    unmatched: Vec::new(),
                     cases: Vec::new(),
                     stale_shared_build: None,
                     prepared: None,
@@ -946,6 +960,36 @@ mod tests {
                 "{ended:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_part_that_did_not_run_excuses_every_text_its_siblings_left_over() {
+        let filter = fastgate_run::contract::Filter::holds(vec!["foo".into(), "bar".into()])
+            .expect("two texts");
+        let ran = || Merge {
+            unmatched: vec![vec!["bar".to_owned()]],
+            ..Merge::default()
+        };
+        assert_eq!(ran().left_over(Some(&filter)), ["bar"]);
+        let mut warnings = Vec::new();
+        let mut stopped = ran();
+        let gone = Settled::Stopped("the run stopped first".into());
+        stopped
+            .add(
+                "b",
+                Some(gone),
+                true,
+                Some(StopReason::CaseFailure),
+                &mut warnings,
+            )
+            .unwrap();
+        assert!(stopped.incomplete || !stopped.untouched.is_empty());
+        assert!(stopped.left_over(Some(&filter)).is_empty());
+        let untouched = Merge {
+            untouched: vec!["b".into()],
+            ..ran()
+        };
+        assert!(untouched.left_over(Some(&filter)).is_empty());
     }
 
     #[test]

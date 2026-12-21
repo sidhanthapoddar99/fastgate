@@ -18,6 +18,8 @@ pub struct RunsAsk {
     pub anchor: RunsAnchor,
     /// How many runs to read on each side of the anchor.
     pub around: usize,
+    /// Whether runs given `--filter` or `--case` are in the list.
+    pub narrowed: bool,
 }
 
 /// What the runs are ordered by. Runs that tie stand newest first.

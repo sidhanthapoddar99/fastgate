@@ -23,6 +23,7 @@ fn earlier(cx: &Cx<'_>, project: &str, label: &str) -> Enter {
         project: Some(project.to_owned()),
         range: cx.scope.range,
         look: cx.scope.look,
+        narrowed: cx.scope.narrowed,
     };
     // The page itself says which rows it would have, so the two cannot disagree.
     let (there, _) = runs::model(&Cx {
