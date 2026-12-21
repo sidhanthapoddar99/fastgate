@@ -16,7 +16,8 @@ use crate::sharing::{
 pub(crate) use deps::paths;
 use errors::Printed;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::{CompiledInputs, Executed, Listing, RunCtx};
+use fastgate_reuse::compiled::CompiledInputs;
+use fastgate_run::contract::{Executed, Listing, RunCtx};
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

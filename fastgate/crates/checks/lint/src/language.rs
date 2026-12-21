@@ -7,6 +7,7 @@ use crate::inputs::Paths;
 use crate::parse::Report;
 use crate::run::{Ctx, Scope, Watch, invoke};
 use crate::tool::{Argv, Exit};
+use crate::tools::PassReads;
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_exec::process::capture::Output;
@@ -69,6 +70,11 @@ pub trait Language: Sync {
         root: &Path,
         project_files: &[String],
     ) -> Result<(BTreeSet<String>, Vec<String>), String>;
+
+    /// What a pass of the tool reads. `None` for a tool whose passes are not kept.
+    fn pass_reads(&self, _tool: Tool) -> Option<PassReads> {
+        None
+    }
 
     /// Whether the tool's own check decides which files a changed config reaches, so a changed
     /// config does not widen a partial check to the whole unit.

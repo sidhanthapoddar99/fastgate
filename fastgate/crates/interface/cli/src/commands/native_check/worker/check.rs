@@ -8,6 +8,7 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
+use fastgate_lint::run::BuildReads;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
@@ -142,6 +143,7 @@ pub(in crate::commands::native_check) fn check(
         ))
     })?;
     let work_check = lease.capture_check(serial);
+    let build_reads = BuildReads::default();
     let ctx = check_context(
         loaded,
         pick,
@@ -153,6 +155,7 @@ pub(in crate::commands::native_check) fn check(
             inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
             before_child: Some(&work_check),
+            build_reads: Some(&build_reads),
             ..Control::default()
         },
     );
@@ -208,9 +211,15 @@ pub(in crate::commands::native_check) fn check(
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
     let held = observed.receipts.check(verify);
     held.map_err(|why| super::super::scan_failed(&why, loaded))??;
-    let proved = fresh
-        .iter()
-        .map(|unit| (unit.name().to_owned(), retained.checked(unit)));
+    let proved = fresh.iter().map(|unit| {
+        let mut proved = retained.checked(unit);
+        if let Some(clean) = &mut proved.clean {
+            // One build answered for a twin too.
+            let ran = twins.get(unit.name()).copied().unwrap_or(unit.name());
+            clean.built = build_reads.of(ran);
+        }
+        (unit.name().to_owned(), proved)
+    });
     let settled = settle(answers, proved.collect());
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);

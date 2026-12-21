@@ -5,7 +5,7 @@
 use super::{checked_args, launch};
 use crate::run::{Control, Ctx};
 use crate::tools::{self, PassReads};
-use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{ClippyOptions, Unit};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -63,8 +63,10 @@ fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> 
         // In the words below.
         project_file: _,
         args,
-        // Only Clippy has these.
-        clippy: _,
+        clippy: ClippyOptions {
+            all_targets,
+            no_deps,
+        },
         incremental,
     } = unit;
     let ctx = Ctx {
@@ -81,6 +83,8 @@ fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> 
         tool.name(),
         version,
         if *incremental { "incremental" } else { "" },
+        if *all_targets { "all-targets" } else { "" },
+        if *no_deps { "no-deps" } else { "" },
     ];
     words.extend(settings.map(str::to_owned));
     // A thread limit changes no finding, so it is in no key.

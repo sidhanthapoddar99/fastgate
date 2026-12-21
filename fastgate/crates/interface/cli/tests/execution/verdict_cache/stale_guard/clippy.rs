@@ -77,12 +77,17 @@ fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
 }
 
 fn run_native_json(sample: &Sample, args: &[&str]) -> (i32, Value) {
+    run_native_json_with(sample, args, &[])
+}
+
+fn run_native_json_with(sample: &Sample, args: &[&str], given: &[(&str, &str)]) -> (i32, Value) {
     let rustup = host_rustup_home();
-    let env = [
+    let mut env = vec![
         common::LIGHT_JOBS,
         ("RUSTUP_HOME", rustup.as_str()),
         ("CARGO_BUILD_JOBS", "2"),
     ];
+    env.extend(given);
     let mut full: Vec<&str> = args.to_vec();
     full.push("--json");
     let out = sample.run_env(&full, &env);
@@ -199,7 +204,15 @@ fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_
 
     // Restore clean code, run once to record, then repeat restored-mtime break and check text output.
     fs::write(root.join("mathlib/src/lib.rs"), clean_math).unwrap();
-    let (rc3, _) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    // Its pass would answer without Cargo, whose folder then holds nothing stale.
+    let args = [
+        "typecheck",
+        "rust-types",
+        "--changed",
+        "HEAD~1",
+        "--no-cache",
+    ];
+    let (rc3, _) = run_native_json(&sample, &args);
     assert_eq!(rc3, 0);
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
     let (rc4, text) = run_native_text(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);

@@ -1,6 +1,6 @@
 //! A Clippy unit whose last pass answers it, and the edits that must take that answer away.
 
-use super::{clippy_workspace, run_native_json};
+use super::{clippy_workspace, commit_workspace, run_native_json_with};
 use crate::common::{Sample, commit};
 use serde_json::Value;
 use std::fs;
@@ -61,9 +61,24 @@ fn workspace() -> Sample {
 
 /// The exit code of a check, its one unit, and what to show when a proof fails.
 fn lint(sample: &Sample) -> (i32, Value, String) {
-    let (exit, doc) = run_native_json(sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    lint_with(sample, &[])
+}
+
+fn lint_with(sample: &Sample, env: &[(&str, &str)]) -> (i32, Value, String) {
+    let args = ["lint", "clippy", "--changed", "HEAD~1"];
+    let (exit, doc) = run_native_json_with(sample, &args, env);
     let shown = format!("{} {}", doc["units"][0], doc["diagnostics"]);
     (exit, doc["units"][0].clone(), shown)
+}
+
+/// Checks twice, and the second time the last pass answers.
+#[track_caller]
+fn settled(sample: &Sample, env: &[(&str, &str)], why: &str) {
+    let (exit, _, shown) = lint_with(sample, env);
+    assert_eq!(exit, 0, "{why}: {shown}");
+    let (exit, unit, shown) = lint_with(sample, env);
+    assert_eq!(exit, 0, "{why}: {shown}");
+    assert!(!unit["reused"].is_null(), "{why}: {shown}");
 }
 
 #[test]
@@ -95,5 +110,69 @@ fn an_edit_to_anything_the_build_read_takes_a_clippy_pass_away() {
         fs::write(root.join(file), good).unwrap();
         let (exit, _, shown) = lint(&sample);
         assert_eq!(exit, 0, "{file} restored: {shown}");
+    }
+}
+
+/// A build script that fails unless `check` holds, and says what it reads.
+fn script(says: &str, check: &str) -> String {
+    format!("fn main() {{\n    println!(\"cargo::{says}\");\n    assert!({check});\n}}\n")
+}
+
+#[test]
+fn an_ignored_file_and_a_variable_that_the_build_reads_count_too() {
+    let sample = workspace();
+    let root = sample.dir.path();
+    fs::write(root.join(".gitignore"), "/target\n/local.in\n").unwrap();
+    fs::write(root.join("local.in"), "good\n").unwrap();
+    let reads = "std::fs::read_to_string(\"../local.in\").unwrap() == \"good\\n\"";
+    let build = script("rerun-if-changed=../local.in", reads);
+    fs::write(root.join("mathlib/build.rs"), build).unwrap();
+    commit(root, "the build reads an ignored file");
+    settled(&sample, &[], "an ignored file");
+    fs::write(root.join("local.in"), "bad!\n").unwrap();
+    let (exit, _, shown) = lint(&sample);
+    assert_eq!(exit, 1, "{shown}");
+
+    let reads = "std::env::var_os(\"FLAVOUR\").is_none()";
+    let build = script("rerun-if-env-changed=FLAVOUR", reads);
+    fs::write(root.join("mathlib/build.rs"), build).unwrap();
+    commit(root, "the build reads a variable");
+    settled(&sample, &[], "a variable");
+    let (exit, _, shown) = lint_with(&sample, &[("FLAVOUR", "sour")]);
+    assert_eq!(exit, 1, "{shown}");
+}
+
+/// Cargo's answer about a workspace leaves out a local package that is no member of it.
+#[test]
+fn a_local_package_outside_the_workspace_counts_wherever_it_lies() {
+    let away = tempfile::tempdir().unwrap();
+    for inside in [true, false] {
+        let sample = workspace();
+        let root = sample.dir.path();
+        let folder = match inside {
+            true => root.join("vendor/extra"),
+            false => away.path().join("extra"),
+        };
+        let source = folder.join("src/lib.rs");
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(&source, "pub fn value() -> i32 { 3 }\n").unwrap();
+        let manifest = "[package]\nname = 'extra'\nversion = '0.1.0'\nedition = '2024'\n";
+        fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+        let leaf = fs::read_to_string(root.join("leaf/Cargo.toml")).unwrap();
+        let leaf = format!("{leaf}extra = {{ path = {folder:?} }}\n");
+        fs::write(root.join("leaf/Cargo.toml"), leaf).unwrap();
+        let uses = "pub fn check() -> i32 { mathlib::value() + extra::value() }\n";
+        fs::write(root.join("leaf/src/lib.rs"), uses).unwrap();
+        let members = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("{members}exclude = ['vendor']\n"),
+        )
+        .unwrap();
+        commit_workspace(root);
+        settled(&sample, &[], "a package outside the workspace");
+        fs::write(&source, "pub fn value() -> u32 { 3 }\n").unwrap();
+        let (exit, _, shown) = lint(&sample);
+        assert_eq!(exit, 1, "in the checkout: {inside}: {shown}");
     }
 }

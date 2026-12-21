@@ -2,6 +2,7 @@
 
 mod basis;
 mod build_dir;
+mod build_reads;
 pub mod by_file;
 pub mod invoke;
 pub(crate) mod launch;
@@ -38,6 +39,7 @@ pub struct Ctx<'a> {
 pub use basis::{Basis, basis};
 pub use build_dir::{BuildDirFault, build_dir};
 pub(crate) use build_dir::{located, unique, unit_folder};
+pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::{ReportBudget, ReportLimits};
 
@@ -59,6 +61,8 @@ pub struct Control<'a> {
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Native-only files discovered after the command baseline, held through publication.
     pub receipts: Option<&'a inputs::receipt::FileReceipts>,
+    /// Where a tool that is a build says what it read, when a pass may rest on it.
+    pub build_reads: Option<&'a BuildReads>,
 }
 
 /// Both identities and per-unit membership must agree through command publication.

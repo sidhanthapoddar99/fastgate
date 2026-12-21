@@ -125,7 +125,7 @@ pub struct TargetReport {
     /// What the stale-build guard emptied and rebuilt, when it fired.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
-    pub compiled_inputs: Option<crate::contract::CompiledInputs>,
+    pub compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
     /// From this run's grant to dispatch, including setup. Outside the target's wall time.
     pub in_run_queue_ms: Option<u64>,
     /// How long the target's process waited, while the target ran, for a place among the test

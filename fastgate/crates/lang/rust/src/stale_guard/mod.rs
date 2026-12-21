@@ -20,7 +20,7 @@ use crate::metadata::lint::Metadata as LintMetadata;
 use crate::metadata::runner::Metadata;
 use crate::toolchain::CompilerStamp;
 use discover::{FirstParty, Member, Snapshot};
-use fastgate_run::contract::CompiledInputs;
+use fastgate_reuse::compiled::CompiledInputs;
 use inputs::{LiveCache, VerifyOutcome, walk::Outputs};
 use locate::{Kind, UnitLocation};
 use messages::{FirstPartyMessage, RustcInfoSnap};
@@ -141,7 +141,7 @@ impl Session {
             dependencies: &p.dependencies,
         });
         let root = &metadata.workspace_root;
-        Self::over(root, listed, (target_dir, target_dir), "", false)
+        Self::over(root, listed, (target_dir, target_dir), "", true)
     }
 
     fn over<'a>(

@@ -799,7 +799,10 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => None,
         };
-        if let Some(extras) = &extras {
+        // Selection asks this list for test targets alone.
+        if let Some(extras) = &extras
+            && !self.checked.contains_key(&target.name)
+        {
             self.list_compiled(&target.name, &extras.named);
         }
         let key = match (&pending.grouped, target.build_mode) {

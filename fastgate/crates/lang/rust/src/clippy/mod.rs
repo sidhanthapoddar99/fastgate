@@ -167,6 +167,10 @@ fn guarded_clippy(
     }
     guard.record();
     drop(retry_lock);
+    if let Some(reads) = ctx.control.build_reads {
+        let read = guard.observed_inputs();
+        reads.keep(unit, read.into_compiled_inputs(&BTreeSet::new()));
+    }
     let report = guard.report(ctx.root);
     Ok((out, report))
 }

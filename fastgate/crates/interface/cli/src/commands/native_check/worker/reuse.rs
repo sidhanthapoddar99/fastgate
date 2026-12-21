@@ -11,6 +11,7 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::run::{Basis, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
+use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::{self, Check, Checked, Clean, Notes};
@@ -19,8 +20,8 @@ use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
 use fastgate_workspace::git::Repo;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 type Scoped<'a> = (&'a Lease, &'a Home, &'a ProjectId);
@@ -147,7 +148,12 @@ impl<'a> Ground<'a> {
                 // Its absence counts too, so one that appears while ty checks keeps no pass.
                 basis.files.push(self.exclude.clone());
             }
-            let (run, check) = keyed(basis, job.unit.cwd(root));
+            let own_files = basis.reads.own_files.then(|| {
+                let prefix = Path::new(&self.repo.prefix);
+                let files = observed.baseline().units.get(name).into_iter().flatten();
+                files.map(|file| prefix.join(file)).collect()
+            });
+            let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
             self.loaded.config.runs.insert(name.clone(), run);
             self.checks.insert(name.clone(), check);
         }
@@ -227,7 +233,16 @@ impl<'a> Ground<'a> {
             return Settled::default();
         };
         let ran = ran.into_iter();
-        let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
+        let ran = ran.filter_map(|(name, mut checked)| {
+            let is_build = self.checks.get(&name)?.opens.within.is_some();
+            if let Some(clean) = checked.clean.as_mut().filter(|_| is_build) {
+                clean.built.get_or_insert_with(|| CompiledInputs {
+                    refusal: Some("the build did not say what it read".into()),
+                    ..CompiledInputs::default()
+                });
+            }
+            Some((name, checked))
+        });
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
         (finished.notes, finished.wrong)
     }
@@ -242,7 +257,7 @@ fn environment() -> Option<BTreeMap<String, String>> {
 }
 
 /// The run that stands for a check in the config, and what its key holds beside that.
-fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
+fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Run, Check) {
     let Basis {
         words,
         files,
@@ -281,8 +296,8 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
             endings: reads.endings,
             names: reads.names,
             node: reads.node,
-            python: !reads.node,
-            within: None,
+            python: reads.python,
+            within: own_files,
         },
     };
     (run, check)
@@ -299,6 +314,7 @@ pub(super) fn checked(unit: &UnitResult) -> Checked {
     let clean = (status == TargetStatus::Passed).then(|| Clean {
         covered: unit.covered_paths().clone(),
         read: unit.input_witness().clone(),
+        built: None,
     });
     Checked { status, clean }
 }
