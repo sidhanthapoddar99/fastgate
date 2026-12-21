@@ -244,6 +244,13 @@ pub(crate) fn preparation_inputs(
     spec: &ResourceDef,
     vars: &Bindings<'_>,
 ) -> (Vec<PathBuf>, bool) {
+    // A live generation retains the same named files used by each
+    // copy's stop plan, including literal arguments of start and ready.
+    if spec.release.is_some() {
+        let mut inputs = Inputs::new(root, spec);
+        inputs.expanded(root, spec, vars);
+        return (inputs.names(), inputs.moving);
+    }
     let mut inputs = Inputs::default();
     inputs.include(root, spec.generation_commands(), vars);
     let names = inputs.names();

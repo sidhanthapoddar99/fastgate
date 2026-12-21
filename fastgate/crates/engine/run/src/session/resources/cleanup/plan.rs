@@ -276,6 +276,19 @@ impl Plan {
         proof::fingerprint(root, names, until, copy.map(|path| (path, durable)))
     }
 
+    /// A changed checkout or a damaged retained tree must fail while
+    /// the copy is still a staging claim, before any external effect.
+    pub(super) fn verify_generation(&self, generation: &Claimed) -> Result<(), String> {
+        let source = Claimed::open_private(&generation.path().join("release"))?;
+        if self.digest(source.path(), None)? != self.inputs {
+            return Err(CHANGED.into());
+        }
+        for step in &self.steps {
+            step.replay(&self.root, source.path())?;
+        }
+        Ok(())
+    }
+
     pub(super) fn commands(
         &self,
         dir: &Claimed,

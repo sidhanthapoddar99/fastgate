@@ -186,6 +186,11 @@ impl<'a> Intent<'a> {
             vars,
             self.entry.kept.is_some().then_some(&self.parent),
         )?;
+        if let Some(pin) = &self.entry.pin {
+            plan.verify_generation(
+                &pin.prepared_folder(&Area::Resources.path(self.grant.home()))?,
+            )?;
+        }
         let bytes = serde_json::to_vec(&plan).map_err(|_| "cannot encode stop plan")?;
         if bytes.len() > MAX {
             return Err("resource stop plan is too large".into());

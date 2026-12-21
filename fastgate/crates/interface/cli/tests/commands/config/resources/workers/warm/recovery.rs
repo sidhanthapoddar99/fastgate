@@ -131,6 +131,14 @@ fn warm_copy_stop_keeps_a_checkout_tool_found_only_on_path() {
         fs::set_permissions(dir.join("bin/retire"), fs::Permissions::from_mode(0o700)).unwrap();
         common::commit(dir, "stop through a project PATH entry");
         run(p, RUN, env);
+        fs::write(
+            dir.join("bin/retire"),
+            "#!/bin/sh\n# second version\nexec sh .fastgate/resources/scripts/service.sh stop\n",
+        )
+        .unwrap();
+        common::commit(dir, "change only the copy stop executable");
+        run(p, RUN, env);
+        assert_eq!(entries(root, "build").len(), 2);
         assert_eq!(entries(root, "stop"), entries(root, "build"));
         run(p, GC, env);
     });
@@ -161,5 +169,43 @@ fn a_changed_generation_snapshot_cannot_supply_the_copy_stop() {
         fs::write(file, original).unwrap();
         run(p, GC, env);
         assert_eq!(entries(root, "stop"), entries(root, "build"));
+    });
+}
+
+#[test]
+fn warm_copy_rejects_an_unusable_snapshot_before_start() {
+    warm(SERVICE, |p, root, _, env| {
+        run(p, RUN, env);
+        let id = entries(root, "build").pop().unwrap();
+        let snapshot = p
+            .home
+            .path()
+            .join(".fastgate/resources")
+            .join(id)
+            .join("release/seed.txt");
+        fs::write(&snapshot, "changed\n").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            !out.status.success() && doc.to_string().contains("stop inputs or program changed"),
+            "{doc}"
+        );
+        assert_eq!(entries(root, "start").len(), 1);
+        assert_eq!(queue(env).registered_services().unwrap().len(), 1);
+        fs::write(snapshot, "one\n").unwrap();
+        run(p, GC, env);
+    });
+}
+
+#[test]
+fn warm_copy_rebuilds_when_only_an_implicit_start_file_changes() {
+    let recipe = SERVICE.replace("start:\n", "start:\n  - run: [cat, start.txt]\n");
+    warm(&recipe, |p, root, _, env| {
+        for text in ["first", "second"] {
+            common::write(p.dir.path(), "start.txt", text);
+            common::commit(p.dir.path(), text);
+            run(p, RUN, env);
+        }
+        assert_eq!(entries(root, "build").len(), 2);
+        run(p, GC, env);
     });
 }
