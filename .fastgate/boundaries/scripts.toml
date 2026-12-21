@@ -1,0 +1,16 @@
+# The repository's own scripts: the bench harness, the release checks and ctl's source checks. Their
+# Bun tests read the scripts and the release workflow, so an edit to either runs them again, and a
+# change to a script can no longer leave its test failing unseen. Paths count from the repository's
+# root.
+paths = [
+    "scripts/**",
+    ".github/workflows/**",
+]
+
+# `--no-env-file`, because Bun loads the root `.env` by default and the tests must neither read the
+# repository's settings nor depend on them.
+[target.script-tests]
+description = "The Bun tests of scripts/: bench, release and source checks"
+runner = "bun"
+paths = ["scripts/tests"]
+args = ["--no-env-file"]
