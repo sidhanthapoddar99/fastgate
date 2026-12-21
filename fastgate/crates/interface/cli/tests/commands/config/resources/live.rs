@@ -137,9 +137,9 @@ def stop():
         assert inspect(cid)==volume
         docker('stop','-t','2',cid)
         docker('rm',cid)
-        if (log.parent/'interrupt').exists():
-            event('volume pending')
-            raise RuntimeError('interrupted after removal')
+    if (log.parent/'interrupt').exists():
+        event('volume pending')
+        raise RuntimeError('interrupted after removal')
     if docker('volume','ls','-q','--filter','name=^'+volume+'$'):
         docker('volume','rm',volume)
     event('gone '+cid+' '+volume)
@@ -319,6 +319,20 @@ fn lost_create_reply_and_interrupted_volume_retirement_reconcile_by_exact_id() {
             before.contains("reply lost ") && before.contains("volume pending"),
             "{before}"
         );
+        let volume = before
+            .lines()
+            .find_map(|s| s.strip_prefix("made "))
+            .unwrap()
+            .split_once(' ')
+            .unwrap()
+            .1;
+        let held = docker()
+            .args(["volume", "inspect", volume])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        let (status, _) = p.json(&["resources", "status", "--json"], env);
         fs::remove_file(dir.join("interrupt")).unwrap();
         let (gc, out) = p.json(&["resources", "gc", "--json"], env);
         assert!(
@@ -327,5 +341,10 @@ fn lost_create_reply_and_interrupted_volume_retirement_reconcile_by_exact_id() {
             fs::read_to_string(events)
         );
         retired(events, 1);
+        assert!(
+            held && status["resources"][0]["state"] == "retained",
+            "{status}"
+        );
+        assert_eq!(gc["resources"][0]["state"], "retired", "{gc}");
     });
 }

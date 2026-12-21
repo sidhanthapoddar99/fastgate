@@ -62,7 +62,13 @@ impl Inputs {
             let Some(at) = cmd.run.source.location(&cmd.run.key) else {
                 continue;
             };
-            for word in cmd.run.value.iter().skip(1).filter(|s| s.contains('{')) {
+            for word in cmd
+                .run
+                .value
+                .iter()
+                .skip(1)
+                .filter(|s| s.contains(['{', '}']))
+            {
                 if let Ok(word) = vars.expand(word) {
                     self.name(root, &word, &at);
                 }

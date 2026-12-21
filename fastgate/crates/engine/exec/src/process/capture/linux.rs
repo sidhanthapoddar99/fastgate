@@ -76,7 +76,28 @@ impl Session {
         self.slice.as_ref().map(|slice| slice.dir.as_path())
     }
 
-    /// Persist a verified cleanup slice before handing a stop command its gate.
+    /// Apply the retained grant through the pinned slice and verify the hard limit.
+    pub fn cap_recovery(&self, bytes: u64) -> Result<(), String> {
+        use rustix::fs::{Mode, OFlags, openat};
+        use std::io::Write;
+        let slice = self.slice.as_ref().ok_or("missing recovery scope")?;
+        let pin = slice.pin().ok_or("missing recovery scope ownership")?;
+        if bytes == 0 {
+            return Err("empty recovery memory allowance".into());
+        }
+        let fd = openat(
+            pin.as_ref(),
+            "memory.max",
+            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|why| why.to_string())?;
+        std::fs::File::from(fd)
+            .write_all(bytes.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+        crate::isolation::systemd::lease::verify_memory_cap(&slice.dir, bytes).map(|_| ())
+    }
+
     pub fn recovery_scope(&self) -> Result<String, String> {
         let slice = self
             .slice

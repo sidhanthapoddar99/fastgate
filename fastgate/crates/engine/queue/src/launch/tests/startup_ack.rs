@@ -376,3 +376,27 @@ fn external_service_receipt_needs_a_completed_flush_before_authorizing_create() 
             .contains("test/intent")
     );
 }
+
+#[test]
+fn external_service_later_launch_replacement_also_flushes_its_receipts() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, _) = planned(root.path());
+    let owner = lease.registration();
+    let mut record = store.registered_launch(&owner).unwrap();
+    let guard = store.admission().unwrap();
+    record.external_services.insert("test/intent".into());
+    store.write_launch(&guard, lease.run(), &record).unwrap();
+    record.remaining_threads = Some(1);
+    let (result, resume) = stalls::with(stalls::Point::StageFlush, || {
+        store.write_launch(&guard, lease.run(), &record)
+    });
+    resume.release();
+    assert!(result.is_err());
+    assert!(
+        store
+            .registered_launch(&owner)
+            .unwrap()
+            .external_services
+            .contains("test/intent")
+    );
+}

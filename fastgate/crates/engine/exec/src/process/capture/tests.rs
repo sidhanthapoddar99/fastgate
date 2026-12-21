@@ -421,3 +421,13 @@ fn a_fault_after_the_tree_is_shown_gone_keeps_the_proof() {
         );
     }
 }
+
+#[test]
+fn resource_recovery_scope_is_capped_and_refuses_an_unprovable_limit() {
+    let bytes = 128 << 20;
+    let session = Session::new().unwrap();
+    assert!(session.cap_recovery(0).is_err());
+    session.cap_recovery(bytes).unwrap();
+    let root = session.capture_root().unwrap();
+    assert!(crate::isolation::systemd::lease::verify_memory_cap(root, bytes).is_ok());
+}

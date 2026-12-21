@@ -67,6 +67,7 @@ impl<'a> Intent<'a> {
             folder: parent.identity(),
             data: data.identity(),
             order,
+            runner_memory: grant.runner_memory()?,
             cleanup_scope: None,
             retried: false,
             phase: Phase::Staging,
@@ -94,9 +95,6 @@ impl<'a> Intent<'a> {
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
     ) -> Result<Entry, String> {
-        lock(&self.parent)?
-            .shared_with_child(|| ())
-            .map_err(|_| "external cleanup needs an inheritable ownership lock")?;
         let plan = Plan::pin(self.loaded, &self.entry.name, dir, env, vars)?;
         let bytes = serde_json::to_vec(&plan).map_err(|_| "cannot encode stop plan")?;
         if bytes.len() > MAX {
@@ -161,6 +159,11 @@ pub fn recover_resource(
         );
     }
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
+    if let Some(stop) = &entry.stop
+        && matches!(stop.phase, Phase::Ready { .. })
+    {
+        capture.cap_recovery(stop.runner_memory)?;
+    }
     close(home, entry, journal, &capture, Some(automatic), |key| {
         Ok(check(key))
     })
@@ -252,7 +255,13 @@ fn execute(
     let mut failed = false;
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
     for cmd in plan.commands(parent, &copy) {
-        let cmd = cmd?;
+        let cmd = match cmd {
+            Ok(cmd) => cmd,
+            Err(why) => {
+                let _ = erase::claimed(copy.path(), copy.identity());
+                return Err(why);
+            }
+        };
         let left = until
             .checked_duration_since(Instant::now())
             .ok_or("resource stop timed out")?;
@@ -265,8 +274,8 @@ fn execute(
             failed = true;
         }
     }
-    erase::claimed(copy.path(), copy.identity()).map_err(|_| "cannot retire stop snapshot")?;
     if failed {
+        let _ = erase::claimed(copy.path(), copy.identity());
         return Err(
             "resource stop failed. Check ownership and retry with fastgate resources gc".into(),
         );
@@ -295,6 +304,7 @@ fn resource_staging_crash_only_erases_the_claimed_private_files() {
         folder: parent.identity(),
         data: data.identity(),
         order: 0,
+        runner_memory: 128 << 20,
         cleanup_scope: None,
         retried: false,
         phase: Phase::Staging,

@@ -118,3 +118,52 @@ os.execl("/bin/sh","sh","stop.sh")
         );
     });
 }
+
+#[test]
+fn collectors_serialize_the_entire_registration_in_reverse_order() {
+    fixture(|p, path, env| {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        fs::write(path.join("blocked"), "").unwrap();
+        let second = format!(
+            r#"inputs: []
+start:
+  - run: ['true']
+stop:
+  - run: [sh, -c, 'test ! -f "$STORE/blocked" && python3 -c "import socket; assert socket.create_connection((\"127.0.0.1\",{}),30).recv(1)"']
+    env:
+      STORE: '{}'
+"#,
+            addr.port(),
+            path.display()
+        );
+        fs::write(p.dir.path().join(".fastgate/resources/second.yaml"), second).unwrap();
+        let api = p.dir.path().join(".fastgate/boundaries/api.toml");
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("['store']", "['store','second']"),
+        )
+        .unwrap();
+        common::commit(p.dir.path(), "two recovery calls");
+        assert!(!p.run(RUN, env).status.success());
+        fs::remove_file(path.join("blocked")).unwrap();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                let result = p.json(GC, env);
+                let _ = TcpStream::connect(addr);
+                result
+            });
+            let (mut peer, _) = socket.accept().unwrap();
+            let _second = p.json(GC, env);
+            let remains = path.join("owner").exists();
+            let _ = peer.write_all(b"x");
+            let (doc, out) = first.join().unwrap();
+            assert!(
+                remains && out.status.success() && !path.join("owner").exists(),
+                "{doc}"
+            );
+        });
+    });
+}

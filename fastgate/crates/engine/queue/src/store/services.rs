@@ -137,6 +137,41 @@ impl Store {
         Ok(abandoned)
     }
 
+    /// Reclaim the abandoned owner's existing lease lock for the complete
+    /// ordered batch. A concurrent collector or a live starter wins outright.
+    pub fn claim_service_recovery(
+        &self,
+        owner: &Registration,
+    ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
+        use fastgate_base::fs::{file, record_lock::RecordLock, regular};
+        let path = self.lease_path(&owner.run);
+        let _guard = self.admission()?;
+        let Some(handle) =
+            regular::open(&path).map_err(|_| unknown(&owner.run, "cannot open cleanup lease"))?
+        else {
+            return Ok(None);
+        };
+        let held = match RecordLock::try_exclusive(handle, &path) {
+            Ok(held) => held,
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(_) => return Err(unknown(&owner.run, "cannot claim cleanup lease")),
+        };
+        if !file::id_from_file(held.file())
+            .and_then(|id| file::id_at(&path).map(|f| f == id))
+            .unwrap_or(false)
+            || self
+                .read_lease(&path)?
+                .is_none_or(|l| l.ticket.registration() != *owner)
+        {
+            return Err(unknown(&owner.run, "cleanup lease changed"));
+        }
+        let launch = self.service_launch(owner)?;
+        if self.launch_presence(&launch) != Presence::Absent {
+            return Ok(None);
+        }
+        Ok(Some((held, launch.external_services)))
+    }
+
     /// The starter died before removing its empty slice. Stop only its verified
     /// activation outside admission, then prove the same grant is still abandoned.
     fn retire_service_slice(

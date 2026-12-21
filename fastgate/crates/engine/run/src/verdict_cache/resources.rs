@@ -169,20 +169,16 @@ impl Run<'_> {
         let root = &self.loaded.root;
         let env = environment();
         let identity = self.observe_identity(spec, &env)?;
-        let mut files = if let Some(id) = identity.as_deref() {
-            let mut expanded = inputs.clone();
-            expanded.expanded(
-                root,
-                spec,
-                &Bindings {
-                    identity: Some(id),
-                    ..Default::default()
-                },
-            );
-            expanded.files(root)?
-        } else {
-            inputs.files(root)?
-        };
+        let mut expanded = inputs.clone();
+        expanded.expanded(
+            root,
+            spec,
+            &Bindings {
+                identity: identity.as_deref(),
+                ..Default::default()
+            },
+        );
+        let mut files = expanded.files(root)?;
         let programs = self.resource_tools(spec, &env, identity.as_deref())?;
         files.extend(programs.iter().map(PathBuf::from));
         let state = (

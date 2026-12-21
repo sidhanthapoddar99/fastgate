@@ -78,6 +78,9 @@ impl ResourceGrant for Grant<'_> {
     fn home(&self) -> &std::path::Path {
         self.home.root()
     }
+    fn runner_memory(&self) -> Result<u64, String> {
+        Ok(self.lease()?.runner_memory())
+    }
     fn probe_check(&self) -> Result<fastgate_run::machine::WorkCheck, String> {
         let lease = self.lease.ok_or("resource inspection needs admission")?;
         Ok(std::sync::Arc::new(lease.capture_check(true)))

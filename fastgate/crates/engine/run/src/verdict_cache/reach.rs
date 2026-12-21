@@ -18,7 +18,7 @@ pub(crate) fn shell_source(words: &[String]) -> Option<&str> {
 }
 
 /// Use the same shell parser for literal resource arguments as for target commands.
-pub(super) fn resource_calls(argv: &[String]) -> Vec<Vec<String>> {
+pub(crate) fn resource_calls(argv: &[String]) -> Vec<Vec<String>> {
     let program = argv::program(argv);
     if let argv::Action::Shell(body) = argv::action(program) {
         let parsed = shell::parse(body);

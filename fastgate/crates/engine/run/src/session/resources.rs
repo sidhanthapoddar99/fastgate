@@ -21,6 +21,7 @@ use std::{sync::Arc, time::Instant};
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
     fn home(&self) -> &std::path::Path;
+    fn runner_memory(&self) -> Result<u64, String>;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
     fn cancelled(&self) -> bool;
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {

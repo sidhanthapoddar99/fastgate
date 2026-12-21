@@ -386,6 +386,11 @@ impl Store {
         run: &RunId,
         record: &LaunchRecord,
     ) -> fastgate_diag::Result<()> {
+        if !record.external_services.is_empty() {
+            let stage = self.stage_launch(run, record, staged::deadline())?;
+            stage.check_parent(self.pinned("leases"))?;
+            return stage.install()?.sync();
+        }
         let (path, bytes) = self.launch_update(run, record)?;
         let tmp = self.dir("leases").join(format!(".launch-{run}"));
         std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;

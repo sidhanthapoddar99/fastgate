@@ -33,7 +33,7 @@ struct Step {
     tool: String,
     args: Vec<String>,
     env: BTreeMap<String, String>,
-    chain: BTreeMap<PathBuf, inspect::Identity>,
+    chain: BTreeMap<PathBuf, Option<inspect::Identity>>,
 }
 
 impl Step {
@@ -41,29 +41,66 @@ impl Step {
         root: &Path,
         tool: &str,
         env: &BTreeMap<String, String>,
-    ) -> Result<BTreeMap<PathBuf, inspect::Identity>, String> {
+    ) -> Result<BTreeMap<PathBuf, Option<inspect::Identity>>, String> {
         let search = env.get("PATH").ok_or(CHANGED)?;
+        let mut first = true;
         let chain =
             declared::interpreter_chain(tool, Instant::now() + Duration::from_secs(10), |name| {
+                if !first && Path::new(name).starts_with(root) {
+                    return Err(fastgate_cache::Unkeyable::new(
+                        "absolute checkout interpreter".into(),
+                    ));
+                }
+                first = false;
                 declared::program(root, search.as_ref(), name, &|_, _| {
-                    Err("use a pinned executable for cleanup".into())
+                    Err("use a fixed cleanup tool".into())
                 })
             })
             .map_err(
-                |_| "cannot pin stop executable or interpreter. Use a fixed executable path",
+                |_| "cannot reproduce the stop program or interpreter from a private snapshot",
             )?;
         chain
             .into_iter()
-            // Checkout executables are verified by content, then launched
-            // from the same private copy that was hashed.
-            .filter(|path| !path.starts_with(root))
             .map(|path| {
                 let real = fastgate_base::path::resolve_guarded(&path).ok_or(CHANGED)?;
+                if let Ok(relative) = path.strip_prefix(root) {
+                    if real != path {
+                        return Err(CHANGED.into());
+                    }
+                    return Ok((relative.to_owned(), None));
+                }
+                if real.starts_with(root) {
+                    return Err(CHANGED.into());
+                }
                 let file = regular::open(&real).map_err(|_| CHANGED)?.ok_or(CHANGED)?;
                 let stamp = inspect::Identity::from_file(&file).map_err(|_| CHANGED)?;
-                Ok((real, stamp))
+                Ok((real, Some(stamp)))
             })
             .collect()
+    }
+
+    fn check_operands(root: &Path, tool: &str, args: &[String], dir: &Path) -> Result<(), String> {
+        let mut words = vec![tool.to_owned()];
+        words.extend_from_slice(args);
+        for arg in crate::verdict_cache::resource_calls(&words)
+            .iter()
+            .flatten()
+            .chain(args)
+        {
+            if arg == tool {
+                continue;
+            }
+            let value = arg.split_once('=').map_or(arg.as_str(), |(_, v)| v);
+            let path = Path::new(value);
+            if path
+                .components()
+                .any(|p| p == std::path::Component::ParentDir)
+                || path.is_absolute() && !path.starts_with(root) && !path.starts_with(dir)
+            {
+                return Err("stop must use scripts and inputs inside the project".into());
+            }
+        }
+        Ok(())
     }
 
     fn pin(root: &Path, tool: String, cmd: Command) -> Result<Self, String> {
@@ -71,17 +108,6 @@ impl Step {
             .get_args()
             .map(|arg| arg.to_str().map(str::to_owned).ok_or(CHANGED))
             .collect::<Result<_, _>>()?;
-        for arg in &args {
-            let value = arg.split_once('=').map_or(arg.as_str(), |(_, v)| v);
-            let path = Path::new(value);
-            if path
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-                || path.is_absolute() && !path.starts_with(root) && path.is_file()
-            {
-                return Err("stop must use a script inside the project".into());
-            }
-        }
         let mut env = BTreeMap::new();
         for (name, value) in cmd.get_envs() {
             if let Some(value) = value {
@@ -91,6 +117,8 @@ impl Step {
                 );
             }
         }
+        let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
+        Self::check_operands(root, &tool, &args, Path::new(dir))?;
         let chain = Self::chain(root, &tool, &env)?;
         Ok(Self {
             tool,
@@ -101,19 +129,37 @@ impl Step {
     }
 
     fn replay(&self, root: &Path, snapshot: &Path) -> Result<Command, String> {
-        if Self::chain(root, &self.tool, &self.env)? != self.chain {
+        let relocate = |path: &Path| match path.strip_prefix(root) {
+            Ok(relative) => snapshot.join(relative),
+            Err(_) => path.to_owned(),
+        };
+        let tool = relocate(Path::new(&self.tool));
+        let mut env = self.env.clone();
+        let search = env.get_mut("PATH").ok_or(CHANGED)?;
+        let parts = std::env::split_paths(search).map(|p| relocate(&p));
+        *search = std::env::join_paths(parts)
+            .map_err(|_| CHANGED)?
+            .into_string()
+            .map_err(|_| CHANGED)?;
+        if Self::chain(snapshot, tool.to_str().ok_or(CHANGED)?, &env)? != self.chain {
             return Err(CHANGED.into());
         }
-        let project = root.to_str().ok_or(CHANGED)?;
-        let private = snapshot.to_str().ok_or(CHANGED)?;
-        let mut cmd = Command::new(self.tool.replace(project, private));
+        let mut cmd = Command::new(tool);
         for (k, _) in std::env::vars_os() {
             cmd.env_remove(k);
         }
-        cmd.current_dir(snapshot)
-            .args(self.args.iter().map(|s| s.replace(project, private)));
-        for (key, value) in &self.env {
-            cmd.env(key, value.replace(project, private));
+        cmd.current_dir(snapshot).envs(env);
+        for arg in &self.args {
+            let (flag, value) = arg
+                .split_once('=')
+                .filter(|(k, _)| k.starts_with('-'))
+                .map_or(("", arg.as_str()), |(k, v)| (&arg[..k.len() + 1], v));
+            let path = Path::new(value);
+            if let Ok(relative) = path.strip_prefix(root) {
+                cmd.arg(format!("{flag}{}", snapshot.join(relative).display()));
+            } else {
+                cmd.arg(arg);
+            }
         }
         Ok(cmd)
     }
@@ -147,12 +193,11 @@ impl Plan {
             return Err("missing resource stop command".into());
         }
         let mut names = crate::verdict_cache::resource_names(root, spec, vars);
-        names.extend(steps.iter().filter_map(|step| {
-            Path::new(&step.tool)
-                .strip_prefix(root)
-                .ok()
-                .map(Path::to_owned)
-        }));
+        names.extend(
+            steps
+                .iter()
+                .flat_map(|step| step.chain.keys().filter(|p| p.is_relative()).cloned()),
+        );
         names.push(
             loaded
                 .resource_path(name)

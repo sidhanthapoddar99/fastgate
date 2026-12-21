@@ -65,7 +65,13 @@ impl Report {
                 store,
                 registration: &registration,
             };
-            self.inspect(root, &retired, keys, gc);
+            if gc {
+                if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
+                    self.inspect(root, &retired, current, true);
+                }
+            } else {
+                self.inspect(root, &retired, keys, false);
+            }
         }
         Ok(())
     }

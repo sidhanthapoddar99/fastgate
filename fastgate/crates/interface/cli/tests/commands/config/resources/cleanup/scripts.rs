@@ -101,3 +101,125 @@ fn changing_a_script_after_verification_never_executes_its_replacement() {
         });
     });
 }
+
+#[test]
+fn stop_preserves_an_endpoint_whose_name_starts_with_the_project_path() {
+    fixture(|p, path, env| {
+        let checkout = p.dir.path();
+        let other = tempfile::Builder::new()
+            .prefix(&format!(
+                "{}-state-",
+                checkout.file_name().unwrap().to_str().unwrap()
+            ))
+            .tempdir_in(checkout.parent().unwrap())
+            .unwrap();
+        change(p, |s| {
+            s.replace(path.to_str().unwrap(), other.path().to_str().unwrap())
+        });
+        fs::write(p.dir.path().join("client.sh"), "exit 0").unwrap();
+        common::commit(p.dir.path(), "sibling state");
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            out.status.success() && !other.path().join("owner").exists(),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+fn stop_copies_the_interpreter_chosen_by_env_instead_of_finding_a_decoy() {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(|p, path, env| {
+        let bin = p.dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let write = |file: &Path, body: &str| {
+            fs::write(file, body).unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write(&path.join("retire-tool"), "#!/bin/sh\nexit 0\n");
+        write(
+            &bin.join("retire-tool"),
+            "#!/bin/sh\nexec /bin/sh stop.sh\n",
+        );
+        write(&p.dir.path().join("retire"), "#!/usr/bin/env retire-tool\n");
+        change(p, |s| {
+            s.replace(
+                "[sh, stop.sh]\n    env:",
+                &format!(
+                    "[./retire]\n    env:\n      PATH: 'bin:{}:/usr/bin:/bin'",
+                    path.display()
+                ),
+            )
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+fn unreproducible_absolute_checkout_shebang_stops_before_create() {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(|p, path, env| {
+        let script = p.dir.path().join("retire");
+        let runner = p.dir.path().join("interpreter");
+        fs::write(&script, format!("#!{}\n", runner.display())).unwrap();
+        fs::write(&runner, "#!/bin/sh\nexit 0\n").unwrap();
+        for name in [script, runner] {
+            fs::set_permissions(name, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        change(p, |s| s.replace("[sh, stop.sh]", "[./retire]"));
+        assert!(!p.run(RUN, env).status.success() && !path.join("owner").exists());
+    });
+}
+
+#[test]
+fn missing_or_shell_wrapped_absolute_scripts_are_rejected_before_create() {
+    for shell in [true, false] {
+        fixture(|p, path, env| {
+            let file = path.join("outside.sh");
+            let cmd = if shell {
+                fs::write(&file, "exit 0").unwrap();
+                format!("[sh, -c, 'exec sh {}']", file.display())
+            } else {
+                format!("[sh, '{}']", file.display())
+            };
+            change(p, |s| s.replace("[sh, stop.sh]", &cmd));
+            assert!(!p.run(RUN, env).status.success() && !path.join("owner").exists());
+        });
+    }
+}
+
+#[test]
+fn escaped_braces_in_stop_name_invalidate_a_warm_pass() {
+    fixture(|p, _, env| {
+        let file = p.dir.path().join("stop-{blue}.sh");
+        fs::rename(p.dir.path().join("stop.sh"), &file).unwrap();
+        change(p, |s| {
+            s.replace("start.sh, stop.sh", "start.sh")
+                .replace("[sh, stop.sh]", "[sh, 'stop-{{blue}}.sh']")
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(out.status.success(), "{doc}");
+        common::assert_reused(&p.json(RUN, env).0, &["leaf"]);
+        fs::write(&file, "exit 1").unwrap();
+        assert!(!p.run(RUN, env).status.success());
+    });
+}
+
+#[test]
+fn successful_stop_is_recorded_before_local_snapshot_cleanup() {
+    fixture(|p, path, env| {
+        change(p, |s| {
+            s.replace("[sh, stop.sh]",r#"[sh, -c, 'echo attempt >> "$STORE/attempts" && sh stop.sh && mv "$PWD" "$PWD.old"']"#)
+        });
+        let _ = p.run(RUN, env);
+        assert!(p.run(GC, env).status.success());
+        assert_eq!(
+            fs::read_to_string(path.join("attempts")).unwrap(),
+            "attempt\n"
+        );
+    });
+}

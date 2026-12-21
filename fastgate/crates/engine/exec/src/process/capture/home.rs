@@ -27,6 +27,10 @@ impl Session {
         true
     }
 
+    pub fn cap_recovery(&self, _bytes: u64) -> Result<(), String> {
+        Err("cannot cap a foreign recovery scope".into())
+    }
+
     pub fn recovery_scope(&self) -> Result<String, String> {
         Err("cleanup requires an independently recoverable scope".into())
     }
