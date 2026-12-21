@@ -261,7 +261,7 @@ pub(super) fn sized_runs_reserve_capacity_until_cleanup(root: &Path) {
 
 pub(super) fn unsized_copies_reserve_capacity_before_opening_connections(root: &Path) {
     let mut db = database(root, &home().marks());
-    db.server.max_connections = 12;
+    db.server.max_connections = 13;
     let session = common::open(&home().db_dir(), &db).unwrap();
     let run = &session.opened.run_file;
     let gate = std::sync::Barrier::new(2);

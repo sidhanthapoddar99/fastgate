@@ -885,7 +885,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "Minutes a server may sit unused before `fastgate db gc` stops it. At least 1.",
+          "description": "Minutes a shared server may sit with no run holding it before it stops itself. At least 1.",
           "default": 30
         }
       },

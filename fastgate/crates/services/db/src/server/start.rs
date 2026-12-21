@@ -23,17 +23,25 @@ pub(super) fn start(
     dir: &Path,
     identity: &Identity,
     image_id: &str,
-    spec: &Spec,
+    (spec, idle): (&Spec, Duration),
     funding: Option<&fastgate_queue::Lease>,
 ) -> fastgate_diag::Result<()> {
-    start_with_setup(db_dir, dir, identity, image_id, spec, funding, set_up)
+    // Each server's containers have names of their own, so a home made again at the same path
+    // starts its server beside the one the old home left, which stops itself once idle.
+    let generation =
+        wire::random_hex(4).map_err(|e| state_error(dir, "given a server generation", &e))?;
+    start_with_setup(
+        (db_dir, dir),
+        (identity, image_id, &generation),
+        spec,
+        funding,
+        |shard, password| set_up(shard, password, idle),
+    )
 }
 
 fn start_with_setup(
-    db_dir: &Path,
-    dir: &Path,
-    identity: &Identity,
-    image_id: &str,
+    (db_dir, dir): (&Path, &Path),
+    (identity, image_id, generation): (&Identity, &str, &str),
     spec: &Spec,
     funding: Option<&fastgate_queue::Lease>,
     setup: impl Fn(&Shard, &str) -> fastgate_diag::Result<()>,
@@ -53,7 +61,13 @@ fn start_with_setup(
         dedicated: funding.is_some(),
     };
     let outcome = (|| {
-        start_shards(db_dir, &tag, spec, &password, &mut record, funding)?;
+        start_shards(
+            (db_dir, &tag, generation),
+            spec,
+            &password,
+            &mut record,
+            funding,
+        )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage(
             "waiting for PostgreSQL to answer and initializing the broker",
@@ -63,6 +77,7 @@ fn start_with_setup(
             wait_ready(shard, &password, deadline)?;
             setup(shard, &password)?;
         }
+        crate::owners::watch(&record, &password)?;
         let json = serde_json::to_vec_pretty(&record).expect("a record serialises");
         write_private(&dir.join("server.json"), &json)
     })();
@@ -85,8 +100,7 @@ fn roll_back(record: &Record, tag: &str, error: &mut Diagnostic) {
 }
 
 fn start_shards(
-    db_dir: &Path,
-    tag: &str,
+    (db_dir, tag, generation): (&Path, &str, &str),
     spec: &Spec,
     password: &str,
     record: &mut Record,
@@ -100,7 +114,7 @@ fn start_shards(
     for index in 0..spec.shards {
         check_running()?;
         let name = format!(
-            "{}{tag}-{}-{index}",
+            "{}{tag}-{}-{index}-{generation}",
             ident::CONTAINER_PREFIX,
             record.identity
         );
@@ -142,21 +156,29 @@ fn remove_old(
         }
         super::Found::Ready(..) => return Err(super::held_degraded(identity)),
     };
-    let old: Vec<_> = docker::list(tag)?
-        .into_iter()
-        .filter(|found| found.identity == identity.as_str())
-        .collect();
-    for found in &old {
-        let safe = verified
-            && recorded.as_ref().is_some_and(|record| {
-                record
-                    .shards
-                    .iter()
-                    .any(|shard| shard.container_id == found.id)
-            });
-        if !safe && docker::inspect(&found.id)?.is_some_and(|state| !state.never_started) {
-            return Err(super::held_degraded(identity));
+    let in_record = |id: &str| {
+        recorded
+            .as_ref()
+            .is_some_and(|record| record.shards.iter().any(|shard| shard.container_id == id))
+    };
+    let mut old = Vec::new();
+    for found in docker::list(tag)? {
+        if found.identity != identity.as_str() {
+            continue;
         }
+        let started = docker::inspect(&found.id)?.is_some_and(|state| !state.never_started);
+        if in_record(&found.id) {
+            // A recorded shard goes only once proved empty; one that ran and could not be proved
+            // may still hold a run's copies.
+            if !verified && started {
+                return Err(super::held_degraded(identity));
+            }
+        } else if found.running {
+            // Another server of this home, whose record went with an earlier home at this path.
+            // Its containers have other names, and it stops itself once no run holds it.
+            continue;
+        }
+        old.push(found);
     }
     for found in old {
         docker::remove(&found.id, tag, identity.as_str())?;
@@ -164,13 +186,18 @@ fn remove_old(
     Ok(())
 }
 
-/// The broker's records and the roles cases sign in as, on a new shard.
-fn set_up(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
+/// The broker's records, the owners' row with the server's first `idle` time, and the roles cases
+/// and holders sign in as, on a new shard.
+fn set_up(shard: &Shard, password: &str, idle: Duration) -> fastgate_diag::Result<()> {
     let mut conn = management(shard.port, password)
         .map_err(|e| sql_error("set up the broker's records", &e))?;
     crate::template::mark_bootstrap(&mut conn, password)?;
     conn.execute(crate::records::SCHEMA)
         .map_err(|e| sql_error("set up the broker's records", &e))?;
+    conn.execute(&crate::owners::schema_sql(idle))
+        .map_err(|e| sql_error("set up the server's owners", &e))?;
+    conn.execute(&crate::owners::holder_sql(password))
+        .map_err(|e| sql_error("set up the role runs hold the server with", &e))?;
     conn.execute(&crate::roles::server_setup_sql(password))
         .map_err(|e| {
             sql_error(

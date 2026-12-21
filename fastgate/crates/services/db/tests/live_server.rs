@@ -54,7 +54,6 @@ fn the_server_is_found_only_as_recorded_and_only_its_own_containers_go() {
     a_port_docker_does_not_map_to_the_record_is_never_reached(&dir, &first);
     a_stray_goes_and_a_held_server_stays(&dir);
     a_record_in_another_format_is_left_alone(&dir, &identity);
-    a_container_holding_our_name_is_left_alone(&dir, &identity);
 }
 
 fn data_lives_on_its_own_tmpfs(s: &server::Server) {
@@ -179,31 +178,6 @@ fn a_record_in_another_format_is_left_alone(dir: &std::path::Path, identity: &st
     assert_eq!(report.errors.len(), report.not_collected.len());
     assert!(docker(&["inspect", &container]).0, "its container stays");
     std::fs::write(&path, saved).expect("restore");
-}
-
-/// With no server running, a container the broker did not make takes the name its first shard
-/// would get. The start fails with NAME_TAKEN and leaves that container alone.
-fn a_container_holding_our_name_is_left_alone(dir: &std::path::Path, identity: &str) {
-    let report = common::collect(dir, Stop::Unheld).expect("stopped");
-    assert_eq!(report.stopped_servers, vec![identity.to_owned()]);
-    let name = format!(
-        "{}{}-{identity}-0",
-        ident::CONTAINER_PREFIX,
-        server::home_tag(dir)
-    );
-    let (ok, foreign) = docker(&[
-        "create",
-        "--name",
-        &name,
-        "--label",
-        &common::fixture_label(),
-        IMAGE,
-    ]);
-    assert!(ok, "a foreign container");
-    let refused = server::ensure(dir, &spec()).expect_err("the name is taken");
-    let kept = docker(&["inspect", &foreign]).0;
-    assert_eq!(refused.code.id, "FG7018", "{}", refused.cause);
-    assert!(kept, "the foreign container was left alone");
 }
 
 fn server_folder(dir: &std::path::Path) -> PathBuf {
