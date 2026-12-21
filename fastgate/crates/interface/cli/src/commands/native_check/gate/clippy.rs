@@ -6,7 +6,7 @@ use super::super::{
     coverage::lends,
     pick::Pick,
     probe::Observation,
-    worker::{Borrowed, SharedCheck},
+    worker::{self, Borrowed, Scoped, SharedCheck},
 };
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::{Scope, inputs::receipt::FileReceipt};
@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::commands) struct SharedClippy<'a> {
     lint: &'a Pick,
+    scope: Scoped<'a>,
     aliases: BTreeMap<&'a str, &'a str>,
     /// The lint units whose pass also answers for the typecheck rung.
     providers: BTreeSet<&'a str>,
@@ -30,16 +31,19 @@ pub(in crate::commands) struct SharedClippy<'a> {
 /// What the lint rung proved, bound to the inputs it saw.
 struct Evidence {
     binding: String,
-    /// The receipt of the files the fresh units read. `None` when only stored passes, which the
-    /// lint rung confirmed again after its own work, answered.
+    /// The receipt of the files the fresh units read. `None` when only stored passes answered.
     live: Option<FileReceipt>,
     units: Vec<UnitResult>,
+    /// Those of `units` whose pass the store holds. It alone knows every file that their builds
+    /// read, such as one that Git ignores or a package outside the checkout.
+    stored: BTreeSet<String>,
 }
 
 impl<'a> SharedClippy<'a> {
     pub(in crate::commands) fn new(
         loaded: &'a Loaded,
         [lint, types]: &'a [Pick; 2],
+        scope: Scoped<'a>,
     ) -> Option<Self> {
         let aliases = aliases(loaded, lint, types);
         let providers: BTreeSet<_> = lint
@@ -50,6 +54,7 @@ impl<'a> SharedClippy<'a> {
             .collect();
         (!aliases.is_empty() || !providers.is_empty()).then_some(Self {
             lint,
+            scope,
             aliases,
             providers,
             evidence: None,
@@ -58,13 +63,12 @@ impl<'a> SharedClippy<'a> {
     }
 
     /// Keeps the lint rung's passes that a later rung may take: fresh ones only with a live
-    /// receipt, and stored ones that the rung confirmed after its work.
+    /// receipt, and stored ones, which each [`Self::confirm`] asks the store for again.
     pub(super) fn remember(
         &mut self,
         binding: String,
         live: FileReceipt,
-        fresh: Vec<UnitResult>,
-        answered: Vec<UnitResult>,
+        (fresh, answered, mut stored): (Vec<UnitResult>, Vec<UnitResult>, BTreeSet<String>),
     ) {
         let windowed = live.has_window();
         let fresh = fresh.into_iter().filter(|_| windowed);
@@ -81,10 +85,12 @@ impl<'a> SharedClippy<'a> {
             })
             .collect();
         if !units.is_empty() {
+            stored.retain(|name| units.iter().any(|unit| unit.name() == name));
             self.evidence = Some(Evidence {
                 binding,
                 live: windowed.then_some(live),
                 units,
+                stored,
             });
         }
     }
@@ -95,7 +101,8 @@ impl<'a> SharedClippy<'a> {
     }
 
     /// Whether the evidence still stands: the lint selection and every input it bound are as they
-    /// were, and the fresh units' receipt still verifies. Each call observes the files again.
+    /// were, the fresh units' receipt still verifies, and the store still answers each pass it
+    /// holds. Each call observes the files again.
     pub(in crate::commands) fn confirm(
         &self,
         reference: &str,
@@ -105,12 +112,16 @@ impl<'a> SharedClippy<'a> {
         let Some(evidence) = &self.evidence else {
             return false;
         };
-        let current = Observation::take(loaded, repo, self.lint, true)
-            .and_then(|observed| observed.binding(loaded, self.lint, reference));
-        current.is_ok_and(|binding| binding == evidence.binding)
+        let Ok(observed) = Observation::take(loaded, repo, self.lint, true) else {
+            return false;
+        };
+        let binding = observed.binding(loaded, self.lint, reference);
+        let jobs = self.lint.jobs(loaded);
+        binding.is_ok_and(|binding| binding == evidence.binding)
             && evidence.live.as_ref().is_none_or(|live| {
                 live.verify().is_ok() && live.window_has_fifo().is_ok_and(|fifo| !fifo)
             })
+            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
     }
 
     /// What the typecheck rung takes from the lint rung: each exact twin's result, once its

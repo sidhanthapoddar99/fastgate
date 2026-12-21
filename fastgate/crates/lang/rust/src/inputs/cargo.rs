@@ -128,12 +128,22 @@ fn entry(item: &toml::Value) -> Result<(&str, bool), String> {
     Ok((name, optional))
 }
 
-pub(super) fn clippy_config_dirs(
+/// What the Cargo configs add to the files that Clippy reads.
+#[derive(Default)]
+pub(super) struct Additions {
+    /// The folders that `CLIPPY_CONF_DIR` names.
+    pub clippy_dirs: BTreeSet<PathBuf>,
+    /// The manifests that `[patch]` and `paths` put in place of a dependency.
+    pub overrides: Vec<PathBuf>,
+}
+
+pub(super) fn additions(
     cwd: &Path,
     workspace: &Path,
     configs: &BTreeSet<PathBuf>,
-) -> Result<BTreeSet<PathBuf>, String> {
-    let mut dirs = BTreeSet::new();
+) -> Result<Additions, String> {
+    let mut found = Additions::default();
+    let dirs = &mut found.clippy_dirs;
     if let Some(value) = std::env::var_os("CLIPPY_CONF_DIR") {
         let name = value.to_str().ok_or("CLIPPY_CONF_DIR is not UTF-8")?;
         dirs.extend([relative(cwd, name)?, relative(workspace, name)?]);
@@ -151,6 +161,12 @@ pub(super) fn clippy_config_dirs(
         let Some(doc) = document(config)? else {
             continue;
         };
+        // Cargo takes a path in a config from the folder that holds its `.cargo`.
+        let base = config
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("Cargo config has no parent")?;
+        found.overrides.extend(overrides(base, &doc)?);
         let Some(env) = doc.get("env").and_then(|env| env.get("CLIPPY_CONF_DIR")) else {
             continue;
         };
@@ -159,16 +175,24 @@ pub(super) fn clippy_config_dirs(
             .or_else(|| env.get("value").and_then(toml::Value::as_str))
             .ok_or("Cargo's CLIPPY_CONF_DIR must name a directory")?;
         if env.get("relative").and_then(toml::Value::as_bool) == Some(true) {
-            let base = config
-                .parent()
-                .and_then(Path::parent)
-                .ok_or("Cargo config has no parent")?;
             dirs.insert(relative(base, value)?);
         } else {
             dirs.extend([relative(cwd, value)?, relative(workspace, value)?]);
         }
     }
-    Ok(dirs)
+    Ok(found)
+}
+
+/// The manifests of the local packages that a config whose paths start at `base` puts in place of
+/// others.
+fn overrides(base: &Path, config: &toml::Value) -> Result<Vec<PathBuf>, String> {
+    let mut manifests = super::packages::patches(base, config)?;
+    let folders = config.get("paths").and_then(toml::Value::as_array);
+    for folder in folders.into_iter().flatten() {
+        let folder = folder.as_str().ok_or("Cargo's `paths` must name folders")?;
+        manifests.push(relative(base, folder)?.join("Cargo.toml"));
+    }
+    Ok(manifests)
 }
 
 #[cfg(test)]

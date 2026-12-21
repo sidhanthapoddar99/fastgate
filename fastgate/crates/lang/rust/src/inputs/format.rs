@@ -57,7 +57,7 @@ fn watch_folder(
     })?;
     if let Some(path) = nearest
         && manifests.insert(path.clone())
-        && let Some(workspace) = packages::workspace(root, &path, watched)?
+        && let Some(workspace) = packages::workspace(&path, watched)?
     {
         watched.insert(workspace);
     }
