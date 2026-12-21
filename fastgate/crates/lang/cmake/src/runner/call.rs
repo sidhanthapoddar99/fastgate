@@ -123,7 +123,8 @@ impl CmakeRunner<'_> {
             self.ready(place, two.path(), second.0, second.1)?,
         ];
         let exits = ready.each_ref().map(|ready| ready.folder.path().join(EXIT));
-        let fastgate = std::env::current_exe().map_err(|why| fault(ctx, &why.to_string()))?;
+        let fastgate =
+            fastgate_base::own_program::startable().map_err(|why| fault(ctx, &why.to_string()))?;
         let mut argv = vec![fastgate.display().to_string(), LANES.to_owned()];
         argv.extend(lanes::words(&[
             (&exits[0], &ready[0].argv),

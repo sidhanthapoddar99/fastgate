@@ -1,7 +1,8 @@
 //! This program's own file: where it is, whether another file took its place since this process
-//! started, and how to start the program at that place in this process's stead. An install puts
-//! a new program in place with a rename, so a process that runs for long, such as the live view,
-//! can outlive its file.
+//! started, how to start the program at that place in this process's stead, and how to start this
+//! very program again although its file is gone. An install puts a new program in place with a
+//! rename, and a build relinks it, so a process that runs for long, such as a run or the live
+//! view, can outlive its file.
 
 use std::ffi::OsString;
 use std::io;
@@ -24,6 +25,20 @@ pub struct Own {
 /// Where this program's file is, and whether it was replaced since this process started.
 pub fn own() -> io::Result<Own> {
     std::env::current_exe().map(|read| placed(read, cfg!(target_os = "linux")))
+}
+
+/// A path that starts the file this process runs, here or in a program this one hands it to,
+/// such as a launcher or a build tool. An install or a build may put another file at the
+/// program's place, or none, while a run goes on. Linux then reaches this process's own file at
+/// `/proc/<pid>/exe` for as long as this process lives; the place stays the path while it holds
+/// the file, so the process keeps its usual name. Elsewhere the place is all there is.
+pub fn startable() -> io::Result<PathBuf> {
+    let own = own()?;
+    Ok(if own.replaced {
+        PathBuf::from(format!("/proc/{}/exe", std::process::id()))
+    } else {
+        own.path
+    })
 }
 
 /// `read` as the system gave it. `marks`: the system names a gone file `<path> (deleted)`, as Linux
@@ -172,6 +187,42 @@ mod tests {
         std::fs::write(&new, "new").expect("a file");
         std::fs::rename(&new, &place).expect("in place");
         assert_ne!(stamp(&place).expect("a stamp"), before);
+    }
+
+    /// Set in a copy of this test program that removes its own file and then starts itself.
+    #[cfg(target_os = "linux")]
+    const GONE_COPY: &str = "FG_OWN_PROGRAM_GONE_COPY";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_whose_file_was_replaced_still_starts_itself() {
+        let name = "own_program::tests::a_program_whose_file_was_replaced_still_starts_itself";
+        if std::env::var_os(GONE_COPY).is_some() {
+            let own = std::env::current_exe().expect("this program");
+            std::fs::remove_file(&own).expect("remove this program's file");
+            let path = startable().expect("a path that starts this program");
+            let started = Command::new(&path)
+                .args(["--list", "--exact", name])
+                .output();
+            let started = started.unwrap_or_else(|why| panic!("start {}: {why}", path.display()));
+            assert!(started.status.success(), "{started:?}");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a folder");
+        let copy = dir.path().join("fastgate");
+        std::fs::copy(std::env::current_exe().expect("this program"), &copy).expect("a copy");
+        let ran = Command::new(&copy)
+            .args(["--exact", name, "--nocapture"])
+            .env(GONE_COPY, "1")
+            .output()
+            .expect("run the copy");
+        let text = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            ran.status.success(),
+            "{text}{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert!(text.contains("1 passed"), "the copy ran the test: {text}");
     }
 
     #[test]

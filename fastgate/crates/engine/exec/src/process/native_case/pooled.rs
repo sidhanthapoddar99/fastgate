@@ -35,7 +35,7 @@ struct Supervisor {
 impl Supervisor {
     fn start() -> io::Result<Self> {
         let (control, theirs) = UnixStream::pair()?;
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = Command::new(fastgate_base::own_program::startable()?);
         command
             .arg(WORKER)
             .stdin(Stdio::from(OwnedFd::from(theirs)))
