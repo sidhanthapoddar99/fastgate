@@ -98,7 +98,7 @@ impl Run<'_> {
             let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
             let which = super::around::which(&self.answers, root, (&effective, &launched));
             let search = declared::search(&effective);
-            let tool = program(root, cmd, env)?;
+            let tool = program(root, cmd, env, &vars)?;
             paths.insert(PathBuf::from(&tool));
             let chain = declared::interpreter_chain(&tool, until, |name| {
                 declared::program(root, &search, name, &|manager, tool| {
@@ -140,14 +140,21 @@ impl Run<'_> {
                 let probe = command(
                     root,
                     cmd,
-                    &program(root, cmd, env)?,
+                    &program(root, cmd, env, &Bindings::default())?,
                     env,
                     &Bindings::default(),
                 )?;
-                let capture = fastgate_exec::process::capture::Session::under(None, |_| Ok(()))
-                    .map_err(|_| "cannot supervise resource identity")?;
-                identity(&probe, &capture, std::time::Duration::from_secs(10), None)?
-                    .ok_or_else(|| "resource identity must return one nonempty line".to_string())
+                let check = grant.probe_check()?;
+                let capture =
+                    fastgate_exec::process::capture::Session::under(None, |p| grant.scratch(p))
+                        .map_err(|_| "cannot supervise resource identity")?;
+                identity(
+                    &probe,
+                    &capture,
+                    std::time::Duration::from_secs(10),
+                    &*check,
+                )?
+                .ok_or_else(|| "resource identity must return one nonempty line".to_string())
             })
             .transpose()
     }

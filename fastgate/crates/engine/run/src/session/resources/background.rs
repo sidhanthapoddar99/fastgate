@@ -63,9 +63,12 @@ impl Server {
         self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    pub(super) fn close(&mut self) -> Result<(), String> {
-        let expired = Instant::now() >= self.until;
+    pub(super) fn request_stop(&self) {
         self.stopping.store(true, Ordering::Release);
+    }
+
+    pub(super) fn join(&mut self, retired_at: Instant) -> Result<(), String> {
+        let expired = retired_at >= self.until;
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
@@ -82,7 +85,8 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.close();
+        self.request_stop();
+        let _ = self.join(Instant::now());
     }
 }
 
@@ -97,5 +101,43 @@ fn expiry_before_borrower_retirement_is_not_an_owner_stop() {
     let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
     let (_send, wait) = mpsc::channel::<()>();
     let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
-    assert!(server.close().is_err());
+    server.request_stop();
+    assert!(server.join(Instant::now()).is_err());
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn resource_stops_are_requested_before_either_join() {
+    use std::time::Duration;
+    let capture = Arc::new(Session::new().unwrap());
+    let until = Instant::now() + Duration::from_secs(1);
+    let first = Arc::new(AtomicBool::new(false));
+    let slow = first.clone();
+    let fake = |wait: bool, stopping: Arc<AtomicBool>| {
+        let signal = slow.clone();
+        Server {
+            stopping,
+            until,
+            thread: Some(thread::spawn(move || {
+                if wait {
+                    let (_tx, rx) = mpsc::channel::<()>();
+                    let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
+                    assert!(signal.load(Ordering::Acquire));
+                }
+                ObservedRun {
+                    retired: Retired::Proved,
+                    exit: Ok(ObservedExit::Stopped),
+                    wall: None,
+                }
+            })),
+        }
+    };
+    let workers = super::Workers {
+        servers: vec![fake(false, first), fake(true, Arc::default())],
+        folders: vec![],
+        exports: Default::default(),
+        until,
+        capture,
+    };
+    assert!(workers.retire().is_empty());
 }

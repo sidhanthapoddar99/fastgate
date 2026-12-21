@@ -188,3 +188,64 @@ fn only_the_resource_path_selects_its_script_interpreter() {
         });
     }
 }
+
+#[test]
+fn resource_dynamic_path_does_not_key_the_ambient_interpreter() {
+    use std::os::unix::fs::PermissionsExt;
+    let one = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let exec = |path: &Path, body: &str| {
+        fs::write(path, body).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let chosen = one.path().join("seed-tool");
+    exec(&chosen, "#!/bin/sh\nexit 0\n");
+    exec(&other.path().join("seed-tool"), "#!/bin/sh\nexit 0\n");
+    let recipe = PRIVATE.replace(
+        "start:\n",
+        &format!(
+            "start:\n  - run: [./seed]\n    env:\n      PATH: '{}:/usr/bin:/bin:{{dir}}'\n",
+            one.path().display()
+        ),
+    );
+    with_fixture(&recipe, |p, _, env| {
+        exec(&p.dir.path().join("seed"), "#!/usr/bin/env seed-tool\n");
+        common::commit(p.dir.path(), "dynamic search");
+        let mut env = env.to_vec();
+        let decoy = format!(
+            "{}:{}",
+            other.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        env.push(("PATH", &decoy));
+        let run = ["run", "a", "--json"];
+        let (doc, out) = p.json(&run, &env);
+        assert!(out.status.success(), "{doc}");
+        exec(&chosen, "#!/bin/sh\nexit 9\n");
+        let (doc, out) = p.json(&run, &env);
+        assert!(!out.status.success(), "{doc}");
+    });
+}
+
+#[test]
+fn resource_nontext_optional_probe_allows_only_unbound_fresh_runs() {
+    for required in [false, true] {
+        let recipe = PRIVATE.replace("printf, 'version-1'", r"printf, '\377'");
+        let recipe = if required {
+            recipe
+        } else {
+            recipe.replace("{identity}", "version-1")
+        };
+        with_fixture(&recipe, |p, log, env| {
+            for _ in 0..2 {
+                let (doc, out) = p.json(&["run", "a", "--json"], env);
+                assert_eq!(out.status.success(), !required, "{doc}");
+            }
+            if required {
+                assert!(!log.exists())
+            } else {
+                assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2);
+            }
+        });
+    }
+}

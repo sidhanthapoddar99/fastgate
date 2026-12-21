@@ -105,7 +105,7 @@ fn inline_shell_file_and_later_named_argument_are_covered() {
     assert_eq!(reused(&c, "add", || {}), ["plain"]);
 }
 
-struct Granted;
+struct Granted(Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>);
 impl fastgate_resources::Journal for Granted {
     fn change(&self, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
         panic!("lookup started a service")
@@ -114,6 +114,31 @@ impl fastgate_resources::Journal for Granted {
 impl crate::session::ResourceGrant for Granted {
     fn owner(&self, _: &str) -> Result<fastgate_resources::Owner, String> {
         panic!("lookup requested a lease")
+    }
+    fn scratch(&self, dir: &std::path::Path) -> Result<(), String> {
+        assert!(dir.is_dir());
+        if let Some(events) = &self.0 {
+            events.fetch_or(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    }
+    fn probe_check(&self) -> Result<crate::machine::WorkCheck, String> {
+        let deny = self.0.clone();
+        Ok(std::sync::Arc::new(move |phase, _, allow| {
+            if let Some(events) = &deny {
+                if phase == fastgate_exec::process::owned::WorkPhase::Preflight {
+                    events.fetch_or(2, std::sync::atomic::Ordering::SeqCst);
+                    return allow();
+                }
+                events.fetch_or(4, std::sync::atomic::Ordering::SeqCst);
+                return Err(fastgate_diag::Diagnostic::error(
+                    &fastgate_diag::codes::run::CANNOT_START,
+                    "refused at handoff",
+                )
+                .boxed());
+            }
+            allow()
+        }))
     }
     fn cancelled(&self) -> bool {
         false
@@ -132,7 +157,7 @@ fn admitted_resource_identity_is_observed_once_per_round_and_rechecked() {
     let lang = StubRust::default();
     let languages = Languages::new()
         .with(&lang)
-        .with_resources(&c.loaded, &Granted);
+        .with_resources(&c.loaded, &Granted(None));
     let dir = c.claim("initial");
     let mut run = c.run(&c.home, &dir, &languages);
     run.decide_all(&c.asked(&c.names));
@@ -269,4 +294,26 @@ fn confirming_an_unrelated_hit_keeps_the_miss_launch_evidence() {
     assert!(result.reused.contains_key("plain"));
     assert!(run.pending.contains_key("mail"));
     assert_eq!(run.launch_identity("mail", "inbox"), Ok(None));
+}
+
+#[test]
+fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
+    let mut c = fixture();
+    let marker = c.dir.path().join("touched");
+    c.write(".fastgate/resources/team/inbox.yaml",&format!("inputs: []\nidentity:\n  run: [sh, -c, 'touch {} && echo release']\nstart: [{{run: ['true']}}]\nstop: []",marker.display()));
+    super::super::tests::committed_checkout(&c.loaded.root);
+    c.loaded = load(&c.loaded.options).unwrap();
+    let lang = StubRust::default();
+    let events = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
+    let grant = Granted(Some(events.clone()));
+    let languages = Languages::new()
+        .with(&lang)
+        .with_resources(&c.loaded, &grant);
+    let dir = c.claim("denied");
+    let mut run = c.run(&c.home, &dir, &languages);
+    run.decide_all(&c.asked(&c.names));
+    let done = run.finish(&passing_report(&c.names), Ok(()));
+    assert_eq!(events.load(std::sync::atomic::Ordering::SeqCst), 7);
+    assert!(!marker.exists());
+    assert!(!done.notes["mail"].why.contains("was stored"));
 }

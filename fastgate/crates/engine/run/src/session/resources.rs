@@ -18,6 +18,7 @@ use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
+    fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
     fn cancelled(&self) -> bool;
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
         Ok(())
@@ -54,8 +55,12 @@ pub(super) struct Workers {
 impl Workers {
     fn retire(mut self) -> Vec<String> {
         let mut faults = Vec::new();
+        let retired_at = Instant::now();
+        for server in &self.servers {
+            server.request_stop();
+        }
         for server in self.servers.iter_mut().rev() {
-            if let Err(why) = server.close() {
+            if let Err(why) = server.join(retired_at) {
                 faults.push(why);
             }
         }
@@ -204,17 +209,41 @@ impl Batch<'_> {
                 .get(t.name)
                 .and_then(|def| def.value.worker_urls_env.as_ref());
             if workers.exports.iter().any(|(key, value)| {
-                fastgate_base::env::leads_to_database(&key.to_ascii_uppercase(), value)
-                    || database
-                        .value
-                        .env
-                        .keys()
-                        .any(|k| key.eq_ignore_ascii_case(k))
-                    || urls.is_some_and(|k| key.eq_ignore_ascii_case(&k.value))
+                broker_conflict(
+                    key,
+                    value,
+                    &database.value.env,
+                    urls.map(|v| v.value.as_str()),
+                )
             }) {
                 return Err("resource output collides with a database binding".into());
             }
         }
         Ok(())
     }
+}
+
+fn broker_conflict(
+    key: &str,
+    value: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    urls: Option<&str>,
+) -> bool {
+    fastgate_base::env::leads_to_database(&key.to_ascii_uppercase(), value)
+        || env.keys().any(|k| key.eq_ignore_ascii_case(k))
+        || urls.is_some_and(|k| key.eq_ignore_ascii_case(k))
+}
+
+#[test]
+fn resource_exports_cannot_override_broker_settings() {
+    let env = [("DB_PATH".into(), "owned".into())].into();
+    for key in ["DATABASE_URL", "pgservicefile", "db_path", "WORKER_URLS"] {
+        assert!(broker_conflict(key, "other", &env, Some("worker_urls")));
+    }
+    assert!(!broker_conflict(
+        "MAIL_PORT",
+        "1234",
+        &env,
+        Some("worker_urls")
+    ));
 }

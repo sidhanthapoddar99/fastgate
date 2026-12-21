@@ -63,12 +63,14 @@ pub(crate) fn identity(
     command: &std::process::Command,
     session: &fastgate_exec::process::capture::Session,
     remaining: std::time::Duration,
-    check: Option<fastgate_exec::process::capture::WorkCheck<'_>>,
+    check: fastgate_exec::process::capture::WorkCheck<'_>,
 ) -> Result<Option<String>, String> {
     let limit = remaining.min(std::time::Duration::from_secs(10));
-    let out = session
-        .run_checked(command, limit, 16384usize, check)
-        .map_err(|_| "resource identity failed or exceeded its limit")?;
+    let out = match session.run_checked(command, limit, 16384usize, Some(check)) {
+        Ok(out) => out,
+        Err(fastgate_exec::process::capture::Failed::InvalidText) => return Ok(None),
+        Err(_) => return Err("resource identity failed or exceeded its limit".into()),
+    };
     let value = out
         .stdout
         .strip_suffix("\r\n")
@@ -84,12 +86,19 @@ pub(crate) fn program(
     root: &Path,
     cmd: &ResourceCommand,
     env: &BTreeMap<String, String>,
+    vars: &Bindings<'_>,
 ) -> Result<String, String> {
     let tool = &cmd.run.value[0];
     let search = cmd
         .env
         .get("PATH")
-        .map(|v| &v.value)
+        .map(|v| {
+            vars.expand(&v.value)
+                .map_err(|_| "resource PATH depends on instance values")
+        })
+        .transpose()?;
+    let search = search
+        .as_ref()
         .or_else(|| env.get("PATH"))
         .ok_or("unknown command PATH")?;
     let path = fastgate_base::executable::which(root, search.as_ref(), tool)

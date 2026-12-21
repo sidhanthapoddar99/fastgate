@@ -37,6 +37,8 @@ pub enum Failed {
     Refused(Box<Diagnostic>),
     Timeout(Duration),
     Incomplete(String),
+    /// Output decoding follows successful retirement and completion checks.
+    InvalidText,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -84,7 +86,7 @@ fn text(bytes: Option<Vec<u8>>) -> Result<String, Failed> {
     String::from_utf8(
         bytes.ok_or_else(|| Failed::Incomplete("a tool stream did not reach EOF".into()))?,
     )
-    .map_err(|_| Failed::Incomplete("tool output was not UTF-8".into()))
+    .map_err(|_| Failed::InvalidText)
 }
 
 fn verify_completion(

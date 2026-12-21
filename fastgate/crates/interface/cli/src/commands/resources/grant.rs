@@ -75,8 +75,15 @@ impl ResourceGrant for Grant<'_> {
             registration.seq,
         ))
     }
+    fn probe_check(&self) -> Result<fastgate_run::machine::WorkCheck, String> {
+        let lease = self.lease.ok_or("resource inspection needs admission")?;
+        Ok(std::sync::Arc::new(lease.capture_check(true)))
+    }
     fn scratch(&self, path: &std::path::Path) -> Result<(), String> {
-        self.lease()?.register_scratch(path).map_err(|d| d.cause)
+        self.lease
+            .ok_or("unadmitted resource capture")?
+            .register_scratch(path)
+            .map_err(|d| d.cause)
     }
     fn cancelled(&self) -> bool {
         self.cancel

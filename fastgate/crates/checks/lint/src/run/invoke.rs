@@ -310,6 +310,10 @@ fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {
                 limit.as_secs()
             ),
         ),
+        Failed::InvalidText => error(
+            &code::TOOL_OUTPUT,
+            format!("{}: {tool} output was not UTF-8", unit.name),
+        ),
         Failed::Incomplete(why) => error(
             &code::TOOL_OUTPUT,
             format!("{}: {tool}'s output was not all read: {why}", unit.name),

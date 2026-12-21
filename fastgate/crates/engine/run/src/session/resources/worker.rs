@@ -63,10 +63,10 @@ impl Worker<'_> {
             (None, Some(probe)) => {
                 // A probe can be optional evidence. A command binding its
                 // answer still fails expansion before it can start.
-                match program(self.root, probe, env) {
+                match program(self.root, probe, env, &Bindings::default()) {
                     Ok(tool) => {
                         let cmd = command(self.root, probe, &tool, env, &Bindings::default())?;
-                        identity(&cmd, self.capture, self.remaining()?, Some(&**check))?
+                        identity(&cmd, self.capture, self.remaining()?, &**check)?
                     }
                     Err(_) => None,
                 }
@@ -85,7 +85,6 @@ impl Worker<'_> {
     ) -> Result<(), String> {
         let steps = spec.start.value.iter().chain(&spec.ready);
         for (i, cmd) in steps.enumerate() {
-            let tool = program(self.root, cmd, env)?;
             let file = format!("output-{i}");
             let output = self.dir.path().join(&file);
             if cmd.background.as_ref().is_some_and(|b| b.value) {
@@ -93,6 +92,7 @@ impl Worker<'_> {
                 if !self.capture.can_overlap() {
                     return Err("background resources require independent process isolation".into());
                 }
+                let tool = program(self.root, cmd, env, &vars)?;
                 let child = command(self.root, cmd, &tool, env, &vars)?;
                 self.servers.push(Server::start(
                     self.capture.clone(),
@@ -107,6 +107,7 @@ impl Worker<'_> {
                 output: output.to_str(),
                 ..vars
             };
+            let tool = program(self.root, cmd, env, &vars)?;
             let child = command(self.root, cmd, &tool, env, &vars)?;
             self.execute(cmd, &child, &**check)?;
             let bytes = self
