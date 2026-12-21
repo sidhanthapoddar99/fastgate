@@ -269,6 +269,15 @@ impl RunInputs {
         self.whole.as_ref()?.folder_stamps()
     }
 
+    /// Each folder of a declared read with the digest of its stamp, which
+    /// [`Self::folder_stamps`] joins. Empty with no such folder.
+    pub fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
+        self.whole
+            .as_ref()
+            .map(Whole::folder_stamp_rows)
+            .unwrap_or_default()
+    }
+
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {

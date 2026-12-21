@@ -138,6 +138,9 @@ pub struct Run<'a> {
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
+    /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
+    /// target whose folders alone moved names them.
+    start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
     /// older than it.
@@ -190,13 +193,21 @@ impl CheckoutIdentity {
 #[serde(rename_all = "snake_case")]
 pub enum SharedChange {
     Files,
+    /// Only the stamps of folders it reads moved: a name was made or removed in one, such as a
+    /// build folder, while every file it reads stayed the same.
+    Folders,
     Compiler,
     Both,
 }
 
 impl SharedChange {
     pub fn merge(self, other: Self) -> Self {
-        if self == other { self } else { Self::Both }
+        use SharedChange::*;
+        match (self, other) {
+            (one, two) if one == two => one,
+            (Files | Folders, Files | Folders) => Files,
+            _ => Both,
+        }
     }
 }
 
@@ -306,6 +317,7 @@ impl<'a> Run<'a> {
             keyless: BTreeSet::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
+            start_folders: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
@@ -715,10 +727,12 @@ impl<'a> Run<'a> {
             )
         {
             if let Some(change) = change {
-                let (files, unnamed) = if change == SharedChange::Compiler {
-                    (Vec::new(), None)
-                } else {
-                    self.changed_files_since(&pending.before)
+                let (files, unnamed) = match change {
+                    SharedChange::Compiler => (Vec::new(), None),
+                    SharedChange::Folders => self.moved_folders(&target.name, &pending.before),
+                    SharedChange::Files | SharedChange::Both => {
+                        self.changed_files_since(&pending.before)
+                    }
                 };
                 let stale = StaleSharedBuild {
                     change,
@@ -887,6 +901,50 @@ impl<'a> Run<'a> {
 
     /// Up to three paths of the key written after the run started, the ignored ones included,
     /// or why none is named.
+    /// The folders of declared reads whose stamp differs between the starting snapshot of
+    /// `target` and `before`, which only a name made or removed in them moves.
+    fn moved_folders(&self, target: &str, before: &Snapshot) -> (Vec<String>, Option<String>) {
+        let Some(start) = self.start_folders.get(target) else {
+            let why = "the starting snapshot sent no folder stamps";
+            return (Vec::new(), Some(why.into()));
+        };
+        let now = before.inputs().folder_stamp_rows();
+        let named: BTreeSet<&String> = start.keys().chain(now.keys()).collect();
+        let moved = named
+            .into_iter()
+            .filter(|folder| start.get(*folder) != now.get(*folder))
+            .map(PathBuf::from)
+            .collect();
+        shown_changes(moved, |path| self.visible_ignored(path))
+    }
+
+    /// Notes the starting snapshot `before` of `target`: its key, which goes in `snapshots`, and
+    /// the first stamps of its folders, which a later look in this process never replaces.
+    fn note_start(
+        &mut self,
+        target: &str,
+        before: &Snapshot,
+        snapshots: &mut BTreeMap<String, String>,
+    ) {
+        snapshots.insert(target.to_owned(), before.key().to_owned());
+        let rows = || before.inputs().folder_stamp_rows();
+        self.start_folders
+            .entry(target.to_owned())
+            .or_insert_with(rows);
+    }
+
+    /// Takes the folder stamps of the starting snapshots this run took, by target, for the
+    /// workers that check them.
+    pub fn take_start_folders(&mut self) -> BTreeMap<String, BTreeMap<String, String>> {
+        std::mem::take(&mut self.start_folders)
+    }
+
+    /// Gives a worker the coordinator's folder stamps of `target`, which [`Self::moved_folders`]
+    /// compares with its own.
+    pub fn set_coordinator_folders(&mut self, target: &str, rows: BTreeMap<String, String>) {
+        self.start_folders.insert(target.to_owned(), rows);
+    }
+
     fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
         let Some(boundary) = self.run_started else {
             let why = "the worker was not told when the run started";

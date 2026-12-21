@@ -350,6 +350,12 @@ impl Whole {
         self.ignored.folder_stamps()
     }
 
+    /// Each folder of a declared read with the digest of its stamp, which
+    /// [`Self::folder_stamps`] joins.
+    pub(super) fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
+        self.ignored.folder_stamp_rows()
+    }
+
     /// Feeds what [`Whole::verify_unchanged`] compares into `hash`, but the stamps of the folders
     /// of declared reads, which [`Whole::folder_stamps`] gives.
     pub(super) fn feed_state(&self, hash: &mut Sha256) {

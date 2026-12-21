@@ -247,7 +247,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
-                digests.insert(job.target, before.key().to_owned());
+                self.note_start(&job.target, &before, &mut digests);
             }
         }
         digests
@@ -543,7 +543,7 @@ impl<'a> Run<'a> {
         };
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
-        snapshots.insert(target.clone(), before.key().to_owned());
+        self.note_start(&target, &before, snapshots);
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,

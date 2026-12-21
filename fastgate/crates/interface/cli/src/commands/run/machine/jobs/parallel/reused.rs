@@ -76,6 +76,7 @@ impl Driver<'_, '_> {
                     let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
                         batch.snapshots.extend(verdicts.part_snapshots(asked));
+                        batch.start_folders.extend(verdicts.take_start_folders());
                         verdicts.add_preparation(&mut batch.baseline);
                     }
                     Ok(())
@@ -154,6 +155,7 @@ impl Driver<'_, '_> {
         let decided = verdicts.decide_leaves(asked, &multiple);
         batch.sampled = decided.sampled;
         batch.snapshots.extend(decided.snapshots);
+        batch.start_folders.extend(verdicts.take_start_folders());
         verdicts.add_preparation(&mut batch.baseline);
         let reports = self.ready_reports(planned, dir, &mut verdicts, decided.reused);
         for (id, _) in &reports {

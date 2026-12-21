@@ -156,15 +156,23 @@ pub(super) fn shared_build_check(
     // The borrowed build ran between the two looks, so the folders' stamps count: a file made
     // and removed in that time shows only there, and the build may have read it.
     let mut parts = expected.split(':');
-    let (files_changed, toolchain_changed) = match (parts.next(), parts.next(), parts.next()) {
-        (Some(_), Some(exp_toolchain), Some(exp_strict)) => (
-            exp_strict != before.strict_inputs_digest(),
-            exp_toolchain != before.toolchain_digest() || compiler_changed,
-        ),
-        _ => (expected != before.key(), compiler_changed),
-    };
+    let inputs = before.key().split(':').next();
+    let (files_changed, toolchain_changed, folders_only) =
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(exp_inputs), Some(exp_toolchain), Some(exp_strict)) => (
+                exp_strict != before.strict_inputs_digest(),
+                exp_toolchain != before.toolchain_digest() || compiler_changed,
+                // The strict part adds only the folders' stamps to the files.
+                Some(exp_inputs) == inputs,
+            ),
+            _ => (expected != before.key(), compiler_changed, false),
+        };
     match (files_changed, toolchain_changed) {
         (false, false) => None,
+        (true, false) if folders_only => Some((
+            "a name was made or removed in a folder it reads while the run was going and it used another target's build, so its pass was not stored",
+            Some(SharedChange::Folders),
+        )),
         (true, false) => Some((
             "its files changed while the run was going and it used another target's build, so its pass was not stored",
             Some(SharedChange::Files),
