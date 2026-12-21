@@ -1406,7 +1406,7 @@
           "items": {
             "type": "string"
           },
-          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
+          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"systemd-run\", \"--user\", \"--scope\", \"-p\", \"MemoryMax=8G\", \"--\"]`.",
           "minItems": 1,
           "prefixItems": [
             {
@@ -2133,7 +2133,7 @@
           "items": {
             "type": "string"
           },
-          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
+          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"systemd-run\", \"--user\", \"--scope\", \"-p\", \"MemoryMax=8G\", \"--\"]`.",
           "minItems": 1,
           "prefixItems": [
             {

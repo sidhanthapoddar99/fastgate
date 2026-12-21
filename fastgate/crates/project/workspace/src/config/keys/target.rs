@@ -284,7 +284,7 @@ definitions! {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<UnityMode>,
     /// A command prefix every child of this target runs under, such as a memory guard:
-    /// `["scripts/common/memory-scope.sh", "--"]`.
+    /// `["systemd-run", "--user", "--scope", "-p", "MemoryMax=8G", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,

@@ -352,8 +352,7 @@ const RUST_WORKSPACE: &[(&str, &str)] = &[
 ];
 
 const STARTER: &[(&str, &str)] = &[
-    ("ctl", "#!/usr/bin/env bash\nexec scripts/run.sh \"$@\"\n"),
-    ("scripts/run.sh", "#!/usr/bin/env bash\n"),
+    ("scripts/check.sh", "#!/usr/bin/env bash\n"),
     ("AGENTS.md", "# brief\n"),
     ("README.md", "# shop\n"),
     (".gitignore", ".env\n"),
@@ -383,8 +382,7 @@ const BUN_WEB: &[(&str, &str)] = &[
 ];
 
 const APPS_STACK: &[(&str, &str)] = &[
-    ("ctl", "#!/usr/bin/env bash\nexec scripts/run.sh \"$@\"\n"),
-    ("scripts/run.sh", "#!/usr/bin/env bash\n"),
+    ("scripts/check.sh", "#!/usr/bin/env bash\n"),
     (".mise.toml", "[tools]\n"),
     ("knip.json", "{}\n"),
     (

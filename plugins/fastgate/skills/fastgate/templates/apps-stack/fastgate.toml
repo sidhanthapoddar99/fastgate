@@ -1,7 +1,7 @@
 # A product of several apps under apps/, with one PostgreSQL schema, a shared frontend package and
-# the repository's own `ctl check`. It also holds the optional checks a stage close-out runs by
+# the repository's own check script. It also holds the optional checks a stage close-out runs by
 # name: dead code, security scans, property tests, benchmarks and copy-paste. The tree:
-#   ctl, scripts/                    the repository's command; `ctl check` proves the layout
+#   scripts/                         the repository's scripts; scripts/check.sh proves the layout
 #   .mise.toml                       pins every tool, so each worktree checks with the same versions,
 #                                    sqlx-cli included
 #   knip.json                        the dead-code census of the TypeScript apps, at the root

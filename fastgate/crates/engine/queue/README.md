@@ -45,4 +45,4 @@ The `test-queue` feature keeps a test build's queue in the fixture runtime and t
 
 Unit tests sit beside the code, such as `src/launch/tests/`, `src/store/memory/tests.rs` and `src/scope/tests.rs`, which checks how launch records and orphan recovery read a lease slice that systemd replaced or restarted. The integration tests in `tests/` run on Linux only, with real cgroups, process groups and launcher receipts: `bounds.rs`, `budget.rs`, `liveness.rs`, and `processes/`, where the test binary starts itself again as several worktrees' runs.
 
-Run them with `fastgate run machine` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-queue`.
+Run them with `fastgate run machine` from the repo root, or by hand from `fastgate` with `cargo test -p fastgate-queue` under the repository's memory guard, which `AGENTS.md` names.

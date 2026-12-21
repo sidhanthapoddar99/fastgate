@@ -31,5 +31,5 @@ Its tests also turn on the `test-scratch` feature of `fastgate-exec` and use `te
 Unit tests sit beside the code: the waiting place in `src/wait/tests.rs`, the rest in each module. `tests/fixtures/status.json` is an older document that must still read and write. Run them with `fastgate run status` from the repo root, or from `fastgate`:
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test -p fastgate-status
+cargo test -p fastgate-status   # under the repository's memory guard, which AGENTS.md names
 ```
