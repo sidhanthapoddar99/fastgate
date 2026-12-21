@@ -103,10 +103,7 @@ mod tests {
         suites.end("a", Some("no proof")).expect("it is noted");
         assert_eq!(suites.begin("b", 1, GIB), Ok(false));
         assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
-        let why = worker
-            .suite("c", 1, GIB)
-            .err()
-            .expect("another worker stops");
+        let why = worker.suite("c", 1, GIB).expect_err("another worker stops");
         assert!(why.contains("no proof"), "{why}");
     }
 }
