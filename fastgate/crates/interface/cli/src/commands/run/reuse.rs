@@ -23,7 +23,7 @@ pub(super) fn args() -> [Arg; 4] {
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target fresh, also an unchanged one, which otherwise answers from its last pass"),
+            .help("Run every target fresh, also an unchanged one, which otherwise answers from its last pass. It saves no pass, so the next run answers only from passes saved before"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)

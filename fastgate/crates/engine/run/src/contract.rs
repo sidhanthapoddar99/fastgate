@@ -359,6 +359,10 @@ pub struct CompiledInputs {
     /// can see these reads. They never enter this target's input digest.
     #[serde(skip)]
     pub peer_files: Vec<PathBuf>,
+    /// Those of `files` that the build tool watches only because a build script named none. An edit
+    /// to one builds again, but nothing says that the build read it.
+    #[serde(default)]
+    pub by_default: BTreeSet<PathBuf>,
     /// The folders Cargo writes the build into (`target_dir`, `build_dir`).
     pub output_dirs: BTreeSet<PathBuf>,
     /// Why no pass may rest on this build, when what it read is not known in full.
@@ -371,6 +375,12 @@ impl CompiledInputs {
     /// Adds what another part of the same build read. One path with two contents means that it
     /// changed between the two, so no pass may rest on them.
     pub fn merge(&mut self, other: Self) {
+        let named = |read: &Self, path: &PathBuf| {
+            read.files.contains_key(path) && !read.by_default.contains(path)
+        };
+        let unnamed = self.by_default.iter().filter(|path| !named(&other, path));
+        let theirs = other.by_default.iter().filter(|path| !named(self, path));
+        self.by_default = unnamed.chain(theirs).cloned().collect();
         if self.refusal.is_none() {
             self.refusal = other.refusal;
         }

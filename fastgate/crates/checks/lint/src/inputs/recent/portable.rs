@@ -17,7 +17,7 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    pub(crate) fn start(_: usize, left_out: LeftOut) -> io::Result<Self> {
+    pub(crate) fn start(_: &Path, _: usize, left_out: LeftOut) -> io::Result<Self> {
         Ok(Self {
             started: SystemTime::now(),
             left_out,
@@ -39,7 +39,7 @@ impl Window {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+    pub(crate) fn verify(&self, roots: &Roots, _: &[PathBuf]) -> io::Result<bool> {
         let mut scan = Scan {
             window: self,
             seen: HashSet::new(),

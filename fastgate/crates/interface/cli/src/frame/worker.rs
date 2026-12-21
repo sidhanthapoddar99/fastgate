@@ -12,12 +12,50 @@ use std::io;
 
 /// What a command hands each worker it starts.
 #[derive(Serialize, Deserialize)]
-pub(super) struct Handed<P> {
+struct Handed<P> {
     #[serde(flatten)]
-    pub plan: P,
+    plan: P,
     /// The files that the command a person started writes its own output to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub own_output: Vec<FileId>,
+    own_output: Vec<FileId>,
+}
+
+/// The file that hands a worker its plan, which only this account can read. The command line names
+/// it and never holds the plan itself, because a plan grows with the project, such as by a stamp of
+/// each folder a target reads, and every system limits how long a command line may be. The file is
+/// with the queue's own, because a run's temporary folder is one its tests can fill and are
+/// measured by. It is removed when this drops.
+pub(super) struct PlanFile(tempfile::TempPath);
+
+impl PlanFile {
+    pub(super) fn write(
+        lease: &fastgate_queue::Lease,
+        plan: &WorkerPlan,
+        own_output: &[FileId],
+    ) -> io::Result<Self> {
+        let (folder, prefix) = lease.handover();
+        let file = tempfile::Builder::new()
+            .prefix(&prefix)
+            .suffix(".plan")
+            .tempfile_in(std::path::absolute(folder)?)?;
+        let mut writer = io::BufWriter::new(file);
+        let own_output = own_output.to_vec();
+        serde_json::to_writer(&mut writer, &Handed { plan, own_output })?;
+        let file = writer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)?;
+        Ok(Self(file.into_temp_path()))
+    }
+
+    pub(super) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+/// In the worker: the plan in the file at `path`, and the files of the command's own output.
+pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<FileId>)> {
+    let handed: Handed<WorkerPlan> = serde_json::from_slice(&std::fs::read(path)?)?;
+    Ok((handed.plan, handed.own_output))
 }
 
 /// What the queue charged for database workers. The report and reuse keys retain the full

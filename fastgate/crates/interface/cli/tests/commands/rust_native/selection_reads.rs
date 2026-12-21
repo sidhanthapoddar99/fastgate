@@ -13,9 +13,11 @@ fn gate_reads(fail: bool) -> usize {
     fs::write(root.join("src/child.rs"), "pub fn child() { /* edit */ }\n").unwrap();
     let log = sample.home.path().join("metadata-calls");
     let exit = if fail { "exit 1" } else { ":" };
+    // A worker's command line names the file that holds its plan.
     let shim = format!(
         "if [ \"$1\" = metadata ]; then\n\
-         tr '\\0' ' ' < /proc/$PPID/cmdline | grep -q '\"worker\":\"gate\"' && echo gate >> {log:?}\n\
+         plan=$(tr '\\0' '\\n' < /proc/$PPID/cmdline | sed -n '/^__run$/{{n;p;q;}}')\n\
+         [ -n \"$plan\" ] && grep -q '\"worker\":\"gate\"' \"$plan\" && echo gate >> {log:?}\n\
          {exit}\nfi"
     );
     let path = fixture::cargo_shim(sample.home.path(), &shim);

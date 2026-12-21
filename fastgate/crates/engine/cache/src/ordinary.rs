@@ -33,7 +33,9 @@ pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
-pub use verdict_notes::{PreparationChange, PreparationOutcome, Unverified, ignored, learned};
+pub use verdict_notes::{
+    PreparationChange, PreparationOutcome, Unverified, compiled, ignored, learned,
+};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

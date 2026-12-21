@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.1
+
+Files compiled into a program
+
+- An edit to a file that a build compiled in, such as a page a Rust crate takes with `include_str!`, now selects the target that compiled it, also when no boundary owns the file or `docs = "exclude"` leaves it out. Before, `--changed` and `--delta` ran no test for such an edit. In `plan --json` the reason's kind is `compiled-in`.
+- fastgate learns these names from the compiler's own report, for Rust and CMake, so nothing is scanned. The list starts with a target's first fresh build under 0.5.1, and all worktrees of a project share it.
+- A machine that never built the target, such as a CI runner, has no such list. The new warning FG2063 names each such file, once in a run and in every `fastgate check`. Add the file to the target's `reads` to select it everywhere.
+
+Large projects
+
+- A target that reads very many folders no longer stops with FG8011, "Argument list too long". A worker now gets its plan in a private file instead of on its command line.
+- `fastgate merge` no longer stops with FG3004 when a merge changes thousands of files.
+- `fastgate plan` prints the whole command that lists every target, where it shows only some of them.
+
+Lint and type checks
+
+- On Linux, a package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check, and so does an install that also changes a folder a link leads through. An edit in place that also puts the file's old write time back can go unseen on a linked file.
+- FG9013 names the file that changed.
+- The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
+
 ## 0.5.0
 
 A test can now have a database, a container, a Compose stack or a server of its own. You describe it once, as plain commands in a file. fastgate starts it only for a test that must run, and removes it afterwards.

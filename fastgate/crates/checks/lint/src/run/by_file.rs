@@ -10,7 +10,8 @@ use fastgate_diag::findings::result::{
 };
 use fastgate_workspace::check::Unit;
 
-const ARGV_BYTES: usize = 96 * 1024;
+/// The most bytes of paths in one call. Windows holds a whole command line in 32 KiB.
+const ARGV_BYTES: usize = if cfg!(windows) { 24 << 10 } else { 96 << 10 };
 
 pub fn run(
     unit: &Unit,

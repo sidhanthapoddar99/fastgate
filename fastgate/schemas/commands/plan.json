@@ -218,6 +218,7 @@
             "ignored-moved",
             "ignored-linked",
             "ignored-reach",
+            "compiled-in",
             "tracked-link-changed",
             "hidden-index-entry",
             "cargo-graph",

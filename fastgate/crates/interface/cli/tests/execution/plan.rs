@@ -328,7 +328,9 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
         "{said}"
     );
     assert!(
-        said.contains("Suite 7\n  and 2 more (--json lists every one)\n"),
+        said.contains(
+            "Suite 7\n  and 2 more; `fastgate plan --json` lists every one under `opt_in`\n"
+        ),
         "{said}"
     );
 

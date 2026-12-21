@@ -153,6 +153,8 @@ pub enum Unseen {
     Linked,
     /// The pass counts every listed file in the target's reach, and the changed path is there.
     Reach,
+    /// A build of the target read the changed path, which its boundaries and reads leave out.
+    Compiled,
 }
 
 /// A path or input label with no earlier state and the targets that consume it.

@@ -206,10 +206,10 @@ fn start(
     let plan = crate::frame::WorkerPlan::Native {
         binding: binding.to_owned(),
     };
-    let args = crate::frame::worker_args(&plan).map_err(report_fault)?;
+    let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease.run_to_end(
-        &args,
+        &worker.words,
         StartWait::For(wait),
         (Role::Command, &interrupt),
         |cmd| {

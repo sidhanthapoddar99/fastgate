@@ -35,7 +35,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::{
-    Mutex,
+    Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -47,11 +47,13 @@ pub(crate) struct Window {
     threads: usize,
     reader: Reader,
     left_out: LeftOut,
+    /// The physical path of the checkout, whose folders above were observed before any tool ran.
+    checkout: PathBuf,
 }
 
 #[cfg(target_os = "linux")]
 impl Window {
-    pub(crate) fn start(threads: usize, left_out: LeftOut) -> io::Result<Self> {
+    pub(crate) fn start(checkout: &Path, threads: usize, left_out: LeftOut) -> io::Result<Self> {
         let clock = ClockId::RealtimeCoarse;
         let now = clock_gettime(clock);
         let tick = clock_getres(clock);
@@ -64,10 +66,13 @@ impl Window {
             threads,
             reader: Reader::current()?,
             left_out,
+            checkout: fastgate_base::path::canonical(checkout)?,
         })
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+    /// Scans `roots`. `names` are the files outside the scan whose moved change time passed as a
+    /// link that another checkout made.
+    pub(crate) fn verify(&self, roots: &Roots, names: &[PathBuf]) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
@@ -75,6 +80,8 @@ impl Window {
             closed_scratch: &roots.closed_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
+            excused: OnceLock::new(),
+            moved: Mutex::default(),
         };
         let mut tasks = Vec::new();
         for tree in &roots.trees {
@@ -83,10 +90,14 @@ impl Window {
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
             let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
-            at(&entry, self.check(&meta))?;
+            at(&entry, scanner.check_target(&entry, &meta))?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
+        }
+        for name in names {
+            scanner.resolve(name, 0)?;
+            scanner.excused.get_or_init(|| name.clone());
         }
         // Open the first few levels once so a large project or package can occupy several lanes.
         for _ in 0..3 {
@@ -102,6 +113,7 @@ impl Window {
         crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
+        scanner.settle()?;
         Ok(scanner.fifo.into_inner())
     }
 }
@@ -112,10 +124,43 @@ struct Scanner<'a> {
     closed_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
+    /// The first file whose moved change time passed as a link made elsewhere.
+    excused: OnceLock<PathBuf>,
+    /// The folders a path went through that changed during the check.
+    moved: Mutex<BTreeSet<PathBuf>>,
 }
 
 #[cfg(target_os = "linux")]
 impl Scanner<'_> {
+    fn check_file(&self, path: &Path, meta: &Stat) -> io::Result<()> {
+        self.window.check_file(meta, || {
+            self.excused.get_or_init(|| path.to_owned());
+            true
+        })
+    }
+
+    /// A file the scan did not find by listing its folder, so nothing else looks at that folder.
+    fn check_target(&self, path: &Path, meta: &Stat) -> io::Result<()> {
+        self.window
+            .check_file(meta, || self.window.folder_held(path))?;
+        self.check_file(path, meta)
+    }
+
+    /// Refuses an excused file when a folder on the way to any input changed too, because one
+    /// install can link a file and swap a folder above it. A folder above the checkout does not
+    /// count: other work changes it, and its identity was bound before any tool ran.
+    fn settle(&self) -> io::Result<()> {
+        let moved = self.moved.lock().map_err(|_| invalid())?;
+        let above = |folder: &PathBuf| self.window.checkout.starts_with(folder);
+        match self.excused.get() {
+            Some(file) if !moved.iter().all(above) => at(
+                file,
+                Err(changed("a native input changed during the check")),
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn walk(&self, root: &Path) -> io::Result<()> {
         let mut todo = vec![root.to_owned()];
         while let Some(path) = todo.pop() {
@@ -159,7 +204,7 @@ impl Scanner<'_> {
             {
                 continue;
             }
-            at(&child, self.window.check(&meta))?;
+            at(&child, self.check_file(&child, &meta))?;
             match kind {
                 FileType::Directory => {
                     if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
@@ -208,7 +253,7 @@ impl Scanner<'_> {
             return Ok(());
         };
         let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(&target, self.window.check(&meta))?;
+        at(&target, self.check_target(&target, &meta))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -236,7 +281,14 @@ impl Scanner<'_> {
                         Err(rustix::io::Errno::NOENT) => return Ok(None),
                         Err(error) => return Err(error.into()),
                     };
-                    if FileType::from_raw_mode(meta.st_mode) == FileType::Symlink {
+                    let kind = FileType::from_raw_mode(meta.st_mode);
+                    if kind == FileType::Directory
+                        && unchanged(&meta, self.window.not_before).is_err()
+                    {
+                        let mut moved = self.moved.lock().map_err(|_| invalid())?;
+                        moved.insert(resolved.clone());
+                    }
+                    if kind == FileType::Symlink {
                         self.window.check(&meta)?;
                         let target = resolved.read_link()?;
                         let now = statat(CWD, &resolved, AtFlags::SYMLINK_NOFOLLOW)?;
@@ -275,6 +327,34 @@ impl Window {
         unchanged(meta, self.not_before)?;
         self.reader.check(meta)
     }
+
+    /// Whether the folder that `path` lies in did not change, so the name leads to the same file.
+    fn folder_held(&self, path: &Path) -> bool {
+        let folder = path
+            .parent()
+            .and_then(|at| statat(CWD, at, AtFlags::empty()).ok());
+        folder.is_some_and(|folder| self.check(&folder).is_ok())
+    }
+
+    /// Checks an input, where a link that another checkout made to a file is no change. A package
+    /// manager links one stored file into every checkout, and each link moves the file's change
+    /// time while its bytes stay. So a moved change time alone passes on a regular file that has
+    /// other names, when `held` says that its path still leads to the same file.
+    ///
+    /// Two changes to such a file slip through, because the window knows its start and no earlier
+    /// state: bytes written in place during the check by a writer that then puts the old write
+    /// time back, and a new mode, owner or access list that leaves the file readable. An ordinary
+    /// edit moves the write time. A receipt of the inputs a check names still compares their size,
+    /// mode and owner.
+    fn check_file(&self, meta: &Stat, held: impl FnOnce() -> bool) -> io::Result<()> {
+        let linked = FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
+            && meta.st_nlink > 1
+            && (meta.st_mtime, meta.st_mtime_nsec as i64) < self.not_before;
+        match unchanged(meta, self.not_before) {
+            Err(why) if !(linked && held()) => Err(why),
+            _ => self.reader.check(meta),
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -308,7 +388,7 @@ pub(super) fn changed(message: &'static str) -> io::Error {
 
 /// `result` with `path` in its error, which keeps its kind, so a change still reads as one. An
 /// error that already names a path keeps it, because that one is nearer the cause.
-fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
+pub(super) fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
     result.map_err(|why| {
         let why = why.into();
         if why.get_ref().is_some_and(|inner| inner.is::<At>()) {

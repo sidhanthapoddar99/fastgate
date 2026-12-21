@@ -50,7 +50,7 @@ fn command() -> Command {
             Arg::new("no-cache")
                 .long("no-cache")
                 .action(ArgAction::SetTrue)
-                .help("Run every unit fresh, also an unchanged one, and use no answer from mypy's cache"),
+                .help("Run every unit fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
         )
 }
 
