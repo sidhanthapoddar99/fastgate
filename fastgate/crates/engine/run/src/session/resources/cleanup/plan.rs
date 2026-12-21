@@ -54,6 +54,9 @@ impl Step {
             )?;
         chain
             .into_iter()
+            // Checkout executables are verified by content, then launched
+            // from the same private copy that was hashed.
+            .filter(|path| !path.starts_with(root))
             .map(|path| {
                 let real = fastgate_base::path::resolve_guarded(&path).ok_or(CHANGED)?;
                 let file = regular::open(&real).map_err(|_| CHANGED)?.ok_or(CHANGED)?;
@@ -64,10 +67,21 @@ impl Step {
     }
 
     fn pin(root: &Path, tool: String, cmd: Command) -> Result<Self, String> {
-        let args = cmd
+        let args: Vec<String> = cmd
             .get_args()
             .map(|arg| arg.to_str().map(str::to_owned).ok_or(CHANGED))
             .collect::<Result<_, _>>()?;
+        for arg in &args {
+            let value = arg.split_once('=').map_or(arg.as_str(), |(_, v)| v);
+            let path = Path::new(value);
+            if path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+                || path.is_absolute() && !path.starts_with(root) && path.is_file()
+            {
+                return Err("stop must use a script inside the project".into());
+            }
+        }
         let mut env = BTreeMap::new();
         for (name, value) in cmd.get_envs() {
             if let Some(value) = value {
@@ -86,15 +100,21 @@ impl Step {
         })
     }
 
-    fn replay(&self, root: &Path) -> Result<Command, String> {
+    fn replay(&self, root: &Path, snapshot: &Path) -> Result<Command, String> {
         if Self::chain(root, &self.tool, &self.env)? != self.chain {
             return Err(CHANGED.into());
         }
-        let mut cmd = Command::new(&self.tool);
+        let project = root.to_str().ok_or(CHANGED)?;
+        let private = snapshot.to_str().ok_or(CHANGED)?;
+        let mut cmd = Command::new(self.tool.replace(project, private));
         for (k, _) in std::env::vars_os() {
             cmd.env_remove(k);
         }
-        cmd.current_dir(root).args(&self.args).envs(&self.env);
+        cmd.current_dir(snapshot)
+            .args(self.args.iter().map(|s| s.replace(project, private)));
+        for (key, value) in &self.env {
+            cmd.env(key, value.replace(project, private));
+        }
         Ok(cmd)
     }
 }
@@ -126,7 +146,13 @@ impl Plan {
         if steps.is_empty() {
             return Err("missing resource stop command".into());
         }
-        let mut names = crate::verdict_cache::resource_names(root, spec);
+        let mut names = crate::verdict_cache::resource_names(root, spec, vars);
+        names.extend(steps.iter().filter_map(|step| {
+            Path::new(&step.tool)
+                .strip_prefix(root)
+                .ok()
+                .map(Path::to_owned)
+        }));
         names.push(
             loaded
                 .resource_path(name)
@@ -143,11 +169,11 @@ impl Plan {
             inputs: String::new(),
             steps,
         };
-        plan.inputs = plan.digest()?;
+        plan.inputs = plan.digest(root, None)?;
         Ok(plan)
     }
 
-    fn digest(&self) -> Result<String, String> {
+    fn digest(&self, root: &Path, copy: Option<&Path>) -> Result<String, String> {
         if checkout(&self.root)? != self.checkout {
             return Err(CHANGED.into());
         }
@@ -157,25 +183,40 @@ impl Plan {
             .map(|glob| Pattern::in_file(glob.clone(), &self.root))
             .collect();
         let until = Instant::now() + Duration::from_secs(10);
-        let mut names =
-            declared::explicit_inputs(&self.root, &patterns, until).map_err(|_| CHANGED)?;
+        let mut names = declared::explicit_inputs(root, &patterns, until).map_err(|_| CHANGED)?;
         names.extend(self.names.iter().cloned());
-        fingerprint(&self.root, names, until)
+        fingerprint(root, names, until, copy)
     }
 
-    pub(super) fn commands(&self, dir: &Claimed) -> impl Iterator<Item = Result<Command, String>> {
-        self.steps.iter().map(move |step| {
+    pub(super) fn commands(
+        &self,
+        dir: &Claimed,
+        snapshot: &Claimed,
+    ) -> impl Iterator<Item = Result<Command, String>> {
+        self.steps.iter().enumerate().map(move |(index, step)| {
             Claimed::reopen_claim(&dir.path().join("data"), self.data)?;
-            // Even an earlier stop step may have replaced a later script.
-            if self.digest()? != self.inputs {
+            Claimed::reopen_claim(snapshot.path(), snapshot.identity())?;
+            // Reconstruct exactly the checkout files being verified. After
+            // this point a changed checkout cannot supply the actual script.
+            let digest = if index == 0 {
+                self.digest(&self.root, Some(snapshot.path()))?
+            } else {
+                self.digest(snapshot.path(), None)?
+            };
+            if digest != self.inputs {
                 return Err(CHANGED.into());
             }
-            step.replay(&self.root)
+            step.replay(&self.root, snapshot.path())
         })
     }
 }
 
-fn fingerprint(root: &Path, names: BTreeSet<PathBuf>, until: Instant) -> Result<String, String> {
+fn fingerprint(
+    root: &Path,
+    names: BTreeSet<PathBuf>,
+    until: Instant,
+    copy: Option<&Path>,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     for name in names {
         if Instant::now() >= until || fastgate_base::forbidden(&name) {
@@ -190,6 +231,16 @@ fn fingerprint(root: &Path, names: BTreeSet<PathBuf>, until: Instant) -> Result<
         let bytes = regular::read(&root.join(&name), 64 * 1024 * 1024)
             .map_err(|_| CHANGED)?
             .ok_or(CHANGED)?;
+        if let Some(dir) = copy {
+            let dest = dir.join(&name);
+            std::fs::create_dir_all(dest.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
+            let mut file = std::fs::File::create_new(&dest).map_err(|_| CHANGED)?;
+            use std::io::Write;
+            file.write_all(&bytes)
+                .and_then(|_| file.set_permissions(meta.permissions()))
+                .map_err(|_| CHANGED)?;
+        }
+        hash.update(fastgate_base::fs::file::attributes(&meta).to_le_bytes());
         let path = name.as_os_str().as_encoded_bytes();
         hash.update((path.len() as u64).to_le_bytes());
         hash.update(path);

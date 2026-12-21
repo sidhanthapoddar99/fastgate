@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone)]
 pub(super) struct Inputs {
     pub reads: Vec<Pattern>,
     named: BTreeMap<PathBuf, Location>,
@@ -49,6 +50,24 @@ impl Inputs {
             }
         }
         this
+    }
+
+    pub(super) fn expanded(
+        &mut self,
+        root: &Path,
+        spec: &ResourceDef,
+        vars: &fastgate_workspace::config::keys::resource::Bindings<'_>,
+    ) {
+        for cmd in spec.commands() {
+            let Some(at) = cmd.run.source.location(&cmd.run.key) else {
+                continue;
+            };
+            for word in cmd.run.value.iter().skip(1).filter(|s| s.contains('{')) {
+                if let Ok(word) = vars.expand(word) {
+                    self.name(root, &word, &at);
+                }
+            }
+        }
     }
 
     fn name(&mut self, root: &Path, word: &str, at: &Location) {

@@ -167,9 +167,22 @@ impl Run<'_> {
             return Err("moving external input has no identity".into());
         }
         let root = &self.loaded.root;
-        let mut files = inputs.files(root)?;
         let env = environment();
         let identity = self.observe_identity(spec, &env)?;
+        let mut files = if let Some(id) = identity.as_deref() {
+            let mut expanded = inputs.clone();
+            expanded.expanded(
+                root,
+                spec,
+                &Bindings {
+                    identity: Some(id),
+                    ..Default::default()
+                },
+            );
+            expanded.files(root)?
+        } else {
+            inputs.files(root)?
+        };
         let programs = self.resource_tools(spec, &env, identity.as_deref())?;
         files.extend(programs.iter().map(PathBuf::from));
         let state = (
@@ -193,8 +206,14 @@ impl Run<'_> {
     }
 }
 
-pub(crate) fn resource_names(root: &std::path::Path, spec: &ResourceDef) -> Vec<PathBuf> {
-    Inputs::new(root, spec).names()
+pub(crate) fn resource_names(
+    root: &std::path::Path,
+    spec: &ResourceDef,
+    vars: &Bindings<'_>,
+) -> Vec<PathBuf> {
+    let mut inputs = Inputs::new(root, spec);
+    inputs.expanded(root, spec, vars);
+    inputs.names()
 }
 
 impl Batch {

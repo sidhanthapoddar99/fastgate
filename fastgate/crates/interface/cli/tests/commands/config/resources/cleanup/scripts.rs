@@ -1,0 +1,103 @@
+use super::*;
+
+#[test]
+fn expanded_cleanup_operand_is_pinned_for_pass_and_recovery() {
+    fixture(|p, path, env| {
+        let script = p.dir.path().join("stop-blue.sh");
+        fs::rename(p.dir.path().join("stop.sh"), &script).unwrap();
+        let original = fs::read(&script).unwrap();
+        change(p, |s| {
+            s.replace("start.sh, stop.sh", "start.sh")
+                .replace("start:\n", "identity: {run: [printf, blue]}\nstart:\n")
+                .replace("[sh, stop.sh]", "[sh, 'stop-{identity}.sh']")
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(out.status.success(), "{doc}");
+        fs::write(&script, [original.clone(), b"\n# change".to_vec()].concat()).unwrap();
+        fs::write(path.join("blocked"), "").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            !out.status.success() && path.join("owner").exists(),
+            "{doc}"
+        );
+        fs::write(&script, r#"touch "$STORE/unauthorized""#).unwrap();
+        assert!(!p.run(GC, env).status.success() && !path.join("unauthorized").exists());
+    });
+}
+
+#[test]
+fn an_external_cleanup_script_cannot_be_substituted() {
+    fixture(|p, path, env| {
+        let script = path.join("outside.sh");
+        fs::write(&script, "exit 1").unwrap();
+        change(p, |s| {
+            s.replace("[sh, stop.sh]", &format!("[sh, '{}']", script.display()))
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(!out.status.success(), "{doc}");
+        fs::write(&script, r#"touch "$STORE/unauthorized""#).unwrap();
+        let _ = p.run(GC, env);
+        assert!(!path.join("unauthorized").exists() && !path.join("owner").exists());
+    });
+}
+
+#[test]
+fn identical_direct_script_restores_the_cleanup_authority() {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(|p, path, env| {
+        let script = p.dir.path().join("stop.sh");
+        let original = format!("#!/bin/sh\n{}", fs::read_to_string(&script).unwrap());
+        fs::write(&script, &original).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        change(p, |s| s.replace("[sh, stop.sh]", "[./stop.sh]"));
+        fs::write(path.join("blocked"), "").unwrap();
+        assert!(!p.run(RUN, env).status.success() && path.join("owner").exists());
+        fs::remove_file(path.join("blocked")).unwrap();
+        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        assert!(!p.run(GC, env).status.success());
+        fs::write(&script, original).unwrap();
+        let (gc, out) = p.json(GC, env);
+        assert!(out.status.success() && !path.join("owner").exists(), "{gc}");
+    });
+}
+
+#[test]
+fn changing_a_script_after_verification_never_executes_its_replacement() {
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    fixture(|p, path, env| {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = socket.local_addr().unwrap();
+        let barrier = format!(
+            "import socket\ns=socket.create_connection(('127.0.0.1',{}),30)\nassert s.recv(1)\n",
+            addr.port()
+        );
+        fs::write(p.dir.path().join("barrier.py"), barrier).unwrap();
+        change(p, |s| {
+            s.replace("start.sh, stop.sh", "start.sh, stop.sh, barrier.py")
+                .replace(
+                    "[sh, stop.sh]",
+                    "[sh, -c, 'python3 barrier.py && exec sh stop.sh']",
+                )
+        });
+        std::thread::scope(|scope| {
+            let collect = scope.spawn(|| {
+                let result = p.run(RUN, env);
+                let _ = TcpStream::connect(addr);
+                result
+            });
+            let (mut connection, _) = socket.accept().unwrap();
+            fs::write(
+                p.dir.path().join("stop.sh"),
+                r#"touch "$STORE/unauthorized""#,
+            )
+            .unwrap();
+            connection.write_all(b"x").unwrap();
+            let result = collect.join().unwrap();
+            assert!(
+                !path.join("unauthorized").exists() && !path.join("owner").exists(),
+                "{result:?}"
+            );
+        });
+    });
+}

@@ -199,7 +199,8 @@ fn execute(
     let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
     let until = Instant::now() + Duration::from_secs(60);
     let mut failed = false;
-    for cmd in plan.commands(parent) {
+    let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
+    for cmd in plan.commands(parent, &copy) {
         let cmd = cmd?;
         let left = until
             .checked_duration_since(Instant::now())
@@ -211,6 +212,7 @@ fn execute(
             failed = true;
         }
     }
+    erase::claimed(copy.path(), copy.identity()).map_err(|_| "cannot retire stop snapshot")?;
     if failed {
         return Err(
             "resource stop failed. Check ownership and retry with fastgate resources gc".into(),
