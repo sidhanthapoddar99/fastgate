@@ -3,8 +3,8 @@
 use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::folder;
-use crate::frame::usage_error::quote;
 use crate::runview::overlap;
+use crate::runview::stopped::{again, with_targets};
 use fastgate_analytics::timings::CaseRow;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
@@ -549,20 +549,10 @@ impl<'a> Reports<'a> {
     }
 
     fn rerun_stopped(&self, targets: &[String]) -> String {
-        let mut rerun = format!("{} --no-fail-fast", folder::command(self.work.rerun));
-        if let Some(filter) = self.work.filter {
-            let redactor =
-                fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));
-            // A text with a secret in it cannot be given again, so the rerun runs every case.
-            if filter
-                .texts()
-                .iter()
-                .all(|text| redactor.apply(text) == *text)
-            {
-                rerun.push_str(&format!(" {}", filter.shown(quote)));
-            }
-        }
-        with_targets(rerun, targets)
+        let filter = self.work.filter;
+        let filter =
+            filter.map(|f| fastgate_run::session::kept_filter(&self.work.loaded.config, f));
+        again(&folder::command(self.work.rerun), filter.as_ref(), targets)
     }
 }
 
@@ -585,14 +575,6 @@ pub(super) fn counts(packets: &[Packet]) -> Result<Value, Failure> {
         totals.insert(name.into(), json!(total));
     }
     Ok(Value::Object(totals))
-}
-
-fn with_targets(mut command: String, targets: &[String]) -> String {
-    use std::fmt::Write;
-    for target in targets {
-        let _ = write!(command, " {}", quote(target));
-    }
-    command
 }
 
 /// Drops each diagnostic a worker repeats word for word from an earlier one, from its list and from

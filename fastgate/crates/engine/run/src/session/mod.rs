@@ -324,8 +324,8 @@ pub enum NoWork {
 pub struct Report {
     pub no_work: Option<NoWork>,
     pub targets: Vec<TargetReport>,
-    /// The filter as given, such as `--filter lease`, when the run kept only some cases.
-    pub filter: Option<String>,
+    /// The filter as [`kept_filter`] gives it, when the run kept only some cases.
+    pub filter: Option<Filter>,
     pub steps: Vec<StepReport>,
     pub width: u32,
     /// The queue that granted the share, or `none` when no target was run.
@@ -574,10 +574,10 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     }
 }
 
-/// The filter as records keep it: each text after its flag, without the secrets the run knows.
-pub fn kept_filter(config: &Config, f: &Filter) -> String {
+/// The filter as records keep it: without the secrets the run knows.
+pub fn kept_filter(config: &Config, f: &Filter) -> Filter {
     let redactor = run_redactor(config, Some(f));
-    f.shown(|text| redactor.apply(text))
+    f.with_texts(|text| redactor.apply(text))
 }
 
 /// The run's slice with swap off, or with the guard off this process's own group, after making
