@@ -270,26 +270,23 @@ fn clippy_for_a_target_the_toolchain_lacks_could_not_run() {
     );
 }
 
-/// A crate with a finding in its build script and one in code that no test build has.
-const HIDDEN: [(&str, &str); 2] = [
-    (
-        "mathlib/build.rs",
-        "fn main() { assert!(std::env::args().count() + 0 > 0); }\n",
-    ),
-    (
-        "mathlib/src/lib.rs",
-        "#[cfg(not(test))]\npub fn same(x: i32) -> bool { x == x }\npub fn value() -> i32 { 3 }\n",
-    ),
-];
+/// A finding in a build script, which every sample has.
+const BUILD_SCRIPT: &str = "fn main() { assert!(std::env::args().count() + 0 > 0); }\n";
+/// A finding in code that no test build holds. The first is a warning, so the crate still builds and
+/// Cargo repeats it later. Clippy denies the second, so the crate's build fails.
+const WARNED: (&str, &str) = ("clippy::needless_return", "i32 { return x; }");
+const DENIED: (&str, &str) = ("clippy::eq_op", "bool { x == x }");
 
 /// A workspace with a profile override for one of its crates, and one lint unit at its root for
 /// each of `selections`, each a list of Clippy arguments.
-fn units_at_one_root(all_targets: bool, selections: [&str; 2]) -> Sample {
+fn units_at_one_root(all_targets: bool, body: &str, selections: [&str; 2]) -> Sample {
     let sample = clippy_workspace("", "pub fn check() -> i32 { mathlib::value() }\n");
     let root = sample.dir.path();
-    for (file, text) in HIDDEN {
-        fs::write(root.join(file), text).unwrap();
-    }
+    let library = format!(
+        "#[cfg(not(test))]\npub fn same(x: i32) -> {body}\npub fn value() -> i32 {{ 3 }}\n"
+    );
+    fs::write(root.join("mathlib/build.rs"), BUILD_SCRIPT).unwrap();
+    fs::write(root.join("mathlib/src/lib.rs"), library).unwrap();
     let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
     let profile = "\n[profile.dev.package.mathlib]\nopt-level = 1\n";
     fs::write(root.join("Cargo.toml"), manifest + profile).unwrap();
@@ -323,25 +320,23 @@ fn lints(doc: &Value) -> Vec<(&str, BTreeSet<&str>)> {
 #[test]
 fn a_finding_shows_in_its_own_unit_alone_whichever_unit_builds_the_crate_first() {
     let (of_leaf, of_math) = ("\"--package=leaf\"", "\"--package=mathlib\"");
-    let clean = ("passed", BTreeSet::new());
-    let found = (
-        "failed",
-        BTreeSet::from(["clippy::eq_op", "clippy::identity_op"]),
-    );
-    for (all_targets, selections, expected) in [
-        (true, [of_leaf, of_math], [&clean, &found]),
-        (false, [of_leaf, of_math], [&clean, &found]),
-        (true, [of_leaf, ""], [&clean, &found]),
-        (false, [of_leaf, ""], [&clean, &found]),
-        (true, [of_math, of_leaf], [&found, &clean]),
+    for (all_targets, (rule, body), selections, math_at) in [
+        (true, WARNED, [of_leaf, of_math], 1),
+        (false, WARNED, [of_leaf, of_math], 1),
+        (true, WARNED, [of_leaf, ""], 1),
+        (false, WARNED, [of_leaf, ""], 1),
+        (false, DENIED, [of_leaf, of_math], 1),
+        (true, DENIED, [of_math, of_leaf], 0),
     ] {
-        let sample = units_at_one_root(all_targets, selections);
+        let mut expected = [("passed", BTreeSet::new()), ("passed", BTreeSet::new())];
+        expected[math_at] = ("failed", BTreeSet::from([rule, "clippy::identity_op"]));
+        let sample = units_at_one_root(all_targets, body, selections);
         // The second run finds every crate built.
         for _ in 0..2 {
             let (rc, doc) = run_native_json(&sample, &["lint", "--changed", "HEAD~1"]);
-            let case = format!("all-targets {all_targets}, {selections:?}: {doc}");
+            let case = format!("all-targets {all_targets}, {rule}, {selections:?}: {doc}");
             assert_eq!(rc, 1, "{case}");
-            assert_eq!(lints(&doc), expected.map(Clone::clone), "{case}");
+            assert_eq!(lints(&doc), expected, "{case}");
         }
     }
 }
