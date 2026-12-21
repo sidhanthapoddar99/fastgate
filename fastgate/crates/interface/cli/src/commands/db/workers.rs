@@ -126,10 +126,6 @@ pub(super) fn pools(
     }))
 }
 
-pub(super) fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
-    Diagnostic::error(&code::BAD_STATE, cause).boxed()
-}
-
 /// The least the pools need is more than the run may have.
 fn no_room(cause: impl Into<String>) -> Box<Diagnostic> {
     Diagnostic::error(&code::NO_WORKER_ROOM, cause).boxed()
