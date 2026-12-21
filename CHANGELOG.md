@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.5
+
+**Before you update.** These changes can change what a run shows or how you work, though none stops a run that passed on 0.4.4:
+
+- The live view hides narrowed runs, those given `--filter` or `--case`, at first: their rows and their part of every page's sums. The chip after the project chip says how many it hides, and `n` or a click on it shows them. A failure a narrowed run met stays on Errors either way, and a usual time counts full runs only either way.
+- The run store takes two new steps, 16 and 17: summaries kept with each command, which the first command after the update fills from the kept runs once, and a table of suggestions with their status. A 0.4.4 build on the same machine still writes to it, and a 0.4.5 view counts its commands. The new columns and indexes add about 8% to the file: at 20,000 runs a day for the 92 kept days, about 1.84 million commands, it measured 744 MB.
+- `--filter` repeats: `--filter a --filter b` runs the cases whose name holds either text, in one run. Batch the texts you check into one run instead of one run per text. Repeat the flag, never a comma list, because a comma can be part of a test's name. A text no target of the run takes stops it with FG6030 and exit 2, after the other texts' cases ran.
+- The skill's `starter` and `apps-stack` templates run the project's own check command, `scripts/check.sh` in the example, and name no `ctl`. Point `command` in a copied `repo.toml` at the command your repository uses.
+- `[retention] listed-runs` now sets how many of the newest runs each live view document carries for the other pages, such as Now and Disk. The Runs page lists every kept run.
+
+Analytics at scale
+
+- Analytics read summaries kept as each command lands, so a read costs the buckets it shows, not the kept runs. At 1.84 million commands the Analytics page reads in about 334 ms and the commands with their causes in about 253 ms, where the causes read alone had taken more than 14 minutes.
+- The Runs page lists every kept run of the range and project it shows, read from the store in windows of about 200 runs around the rows on screen. Sorts and finds go over every run, and a key press never waits for the store. "What ran" is no longer a sort.
+- Usual and slow times on Speed, Runs and Improve, and the gaps on Analytics, read from log-scale buckets, 32 per doubling, so a median reads back within about 1% and the view writes `~` or "about" beside it. The gap between a session's runs is now about its median.
+- A narrowed run no longer moves the full runs' gap, streak to green or repeat on Analytics.
+- A view of 0.4.5 opened on a store 0.4.4 wrote reads Analytics and the causes from the kept rows until 0.4.5's first command, instead of showing nothing.
+
+Suggestions you can follow
+
+- FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups, naming the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it.
+- `fastgate improve` lists each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it and what to change. `fastgate improve set <id> <status>` saves `not-started`, `in-progress`, `fixed` or `dropped` in the store, so a crash or an older fastgate never loses it. fastgate calls a suggestion fixed by itself after 10 gate refreshes in a row miss it, never over a person's `fixed` or `dropped`; one a person fixed that a gate still finds reads `not-addressed`. `fastgate status --machine --json` carries them under `insights.projects[].tracked`.
+- The live view's Improve page lists the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. `x` moves a stored suggestion's status, and Details draw the target's last 30 days.
+
+Code and skill
+
+- fastgate's code, schemas and skill name no `ctl`, project-setup template or its scripts, even as examples. The `wrap` key's example is a `systemd-run` memory scope.
+
 ## 0.4.4
 
 **Before you update.** These changes can stop, fail or rerun a run that passed on 0.4.3:
