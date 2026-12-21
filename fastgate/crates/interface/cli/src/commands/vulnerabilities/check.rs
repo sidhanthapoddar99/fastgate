@@ -5,7 +5,7 @@ use super::{fault, text};
 use crate::frame::spec::Failure;
 use crate::runview::project_id_of;
 use fastgate_base::time::now_ms;
-use fastgate_store::Home;
+use fastgate_store::{Home, ProjectId};
 use fastgate_vulnerabilities::{About, Accept, Every, Language, Policy, Report, Severity, Verdict};
 use fastgate_workspace::config::keys::vulnerabilities::GlobalVulnerabilitiesSection;
 use fastgate_workspace::config::{Loaded, Vulnerabilities, load_global};
@@ -20,6 +20,8 @@ pub(crate) struct Project {
     root: PathBuf,
     /// The ID the project gives itself.
     id: Option<String>,
+    /// The ID a run or a gate already worked out, so the check asks git nothing more.
+    known: Option<String>,
     rules: Vulnerabilities,
 }
 
@@ -36,11 +38,12 @@ pub(crate) struct Judged {
 }
 
 impl Project {
-    pub(crate) fn of(home: &Home, loaded: &Loaded) -> Self {
+    pub(crate) fn of(home: &Home, loaded: &Loaded, known: Option<&ProjectId>) -> Self {
         Self {
             home: home.clone(),
             root: loaded.root.clone(),
             id: loaded.config.project_id.clone(),
+            known: known.map(|id| id.as_str().to_owned()),
             rules: loaded.config.vulnerabilities.clone(),
         }
     }
@@ -59,7 +62,21 @@ impl Project {
                     .to_owned(),
             ));
         }
-        let repo = Repo::open_kept(&self.root)?;
+        let repo = match Repo::open_kept(&self.root) {
+            Ok(repo) => repo,
+            // Only git says which lockfiles are the project's and which are someone else's, such
+            // as those in an installed package's folder.
+            Err(error) if error.code.id == fastgate_diag::codes::git::NOT_A_REPO.id => {
+                return Ok(Report::nothing(
+                    &policy,
+                    About::Everything,
+                    "the project is not in a git checkout, which says what its lockfiles are"
+                        .to_owned(),
+                    "check it in a git checkout".to_owned(),
+                ));
+            }
+            Err(error) => return Err(error.into()),
+        };
         let listed;
         let files = match files {
             Some(files) => files,
@@ -74,6 +91,9 @@ impl Project {
         let checked = fastgate_vulnerabilities::check(&self.home, &self.root, files, excluded);
         let (checked, now) = (checked.map_err(fault)?, now_ms());
         let name = || {
+            if let Some(known) = &self.known {
+                return Some(known.clone());
+            }
             let id = project_id_of(self.id.as_deref(), || Ok(repo.common_dir()?)).ok()?;
             Some(id.as_str().to_owned())
         };

@@ -207,7 +207,7 @@ fn fault(why: impl Into<String>) -> Failure {
 fn check(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
     let home = Home::open(&fastgate_store::locate()?)?;
-    let report = Project::of(&home, &loaded).report(None)?;
+    let report = Project::of(&home, &loaded, None).report(None)?;
     let now = fastgate_base::time::now_ms();
     let mut outcome = Outcome::new()
         .text(text::report(&report, m.get_flag("all"), now))

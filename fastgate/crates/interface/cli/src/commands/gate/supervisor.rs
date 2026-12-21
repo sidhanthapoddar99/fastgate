@@ -206,6 +206,7 @@ fn supervise(
     report.packages = Some(crate::commands::vulnerabilities::Project::of(
         &home,
         &inputs.loaded,
+        Some(&project),
     ));
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
     warnings.extend(crate::commands::cache::record_limit(

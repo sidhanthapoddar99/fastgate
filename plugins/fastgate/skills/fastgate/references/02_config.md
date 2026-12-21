@@ -200,6 +200,15 @@ until = 2027-03-01                       # it counts again from this day
 - `development = false` trusts the lockfile. Cargo, Go, NuGet, yarn and `requirements.txt` do not say what only development needs, so there every finding counts.
 - No personal file sets these keys, so everybody's gate gives the same answer.
 
+To make a project's gate stop at findings, take these steps in this order, because the gate exits 3 while anything is unknown:
+
+1. Run `fastgate vulnerabilities refresh`, then `fastgate vulnerabilities`. Read every finding and every line under "Not known".
+2. Raise the packages that have a fix, and run the project's tests. Commit the lockfile that a manifest misses, or list the manifest in `exclude` when nothing there is installed.
+3. For each finding that stays, ask the user whether to accept it, and until when.
+4. Add `fail-on`, set `min-version = "0.5.2"` under `[general]`, and run `fastgate vulnerabilities` again. It must exit 0.
+5. Add the refresh to CI before the gate, and keep the lists between jobs (`09_wiring.md` § In CI). Update every CI runner and machine to 0.5.2 first, because an older fastgate stops at the new section.
+6. Remove the project's own `cargo audit`, `npm audit`, `bun audit` or `pip-audit` unit, because it asks the same lists and sends the package names out. `13_static-checks.md` § Known vulnerabilities says when to keep a scanner.
+
 The machine's owner sets how the lists are kept, in the global config:
 
 ```toml

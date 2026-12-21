@@ -2,6 +2,16 @@
 
 ## 0.5.2
 
+Known vulnerabilities
+
+- Every run and every gate now checks the exact versions in the project's lockfiles against the public lists of known vulnerabilities, for Rust, npm, Bun, pnpm, yarn, Python, Go and .NET. It needs no setting. The answer ends with one line when a package has a finding, or when something could not be checked. A finding only warns.
+- `fastgate vulnerabilities`, short `fastgate vulns`, gives each package, the version that fixes it, the advisory and the lockfile. `refresh` reads the lists again now, and `show` says what they know of one advisory.
+- No package name leaves the machine. fastgate copies whole lists from OSV, for the languages your projects use: 3 to 39 MB for each the first time, then what changed, once a day, after a run's answer. In the global config, `refresh-days = 0` under `[vulnerabilities]` stops the downloads and `enabled = false` the whole check.
+- A project turns findings into a red gate with `fail-on = "high"`, or another severity, under `[vulnerabilities]` in `fastgate.toml`. Such a gate also exits 3 while something is unknown. `exclude` leaves lockfiles out, and `[[vulnerabilities.accept]]` accepts one advisory, with a reason, until a date.
+- CI never downloads a list by itself. A project with `fail-on` needs a step with `fastgate vulnerabilities refresh` before its gate there.
+- The live view has a page for it, Vulnerabilities: every project with its worst finding, and `u` reads the lists again.
+- Not checked: Go's standard library, packages from Git or a private registry, and npm's history of malicious packages, which `npm-malware = true` in the global config adds.
+
 Queue
 
 - A run whose waiting time ends while it reads the queue's files now says that its time ran out, with FG8011 and the reason it waited. Before, it could say that a queue file could not be read, FG8002. The exit is still 3.

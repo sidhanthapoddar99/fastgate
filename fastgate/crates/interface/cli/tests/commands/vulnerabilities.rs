@@ -154,6 +154,20 @@ fn the_live_views_refresh_reads_a_list_that_is_not_due() {
 }
 
 #[test]
+fn a_project_outside_git_is_unknown_in_plain_words() {
+    let sample = Sample::without_repo("");
+    sample.write("Cargo.lock", LOCK);
+    let (doc, out) = sample.json(COMMAND);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let why = doc["vulnerabilities"]["unknown"][0]["why"].as_str();
+    assert_eq!(
+        why,
+        Some("the project is not in a git checkout, which says what its lockfiles are"),
+        "{doc:#}"
+    );
+}
+
+#[test]
 fn a_development_build_without_an_address_reads_no_list() {
     let (sample, _osv, _) = project();
     let out = sample.run(&["vulnerabilities", "refresh"]);

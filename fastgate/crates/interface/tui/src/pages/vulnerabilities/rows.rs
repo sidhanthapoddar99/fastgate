@@ -7,7 +7,7 @@ use fastgate_status::{
 };
 
 pub(super) enum Row {
-    Project(Project),
+    Project(Box<Project>),
     Finding(Box<KnownVulnerability>),
     Unknown(NotKnown),
 }
@@ -117,7 +117,10 @@ pub(super) fn of(cx: &Cx<'_>, all: &Vulnerabilities) -> Vec<Row> {
     if cx.scope.project.is_none() {
         let mut projects: Vec<_> = all.projects.iter().map(|p| Project::of(cx, p)).collect();
         projects.sort_by_cached_key(Project::order);
-        return projects.into_iter().map(Row::Project).collect();
+        return projects
+            .into_iter()
+            .map(|p| Row::Project(Box::new(p)))
+            .collect();
     }
     let Some(one) = one(cx, all) else {
         return Vec::new();

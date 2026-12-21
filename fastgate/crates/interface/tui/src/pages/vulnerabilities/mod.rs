@@ -18,7 +18,7 @@ use crate::theme::Role;
 use crate::widgets::wrapped;
 use fastgate_status::Vulnerabilities;
 use ratatui::text::Line;
-use rows::{Project, Row};
+use rows::Row;
 
 struct Shown {
     rows: Vec<Row>,
@@ -262,9 +262,9 @@ impl PageModel for Shown {
     /// A project's own findings.
     fn enter(&self, _: &Cx<'_>, at: Option<usize>) -> Enter {
         match at.map(|at| &self.rows[at]) {
-            Some(Row::Project(Project { id, .. })) => Enter::Go {
+            Some(Row::Project(project)) => Enter::Go {
                 page: Page::Vulnerabilities,
-                project: Some(id.clone()),
+                project: Some(project.id.clone()),
                 find: String::new(),
                 row: None,
             },

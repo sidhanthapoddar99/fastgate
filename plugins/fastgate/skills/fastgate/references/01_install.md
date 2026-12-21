@@ -104,6 +104,10 @@ A known limit of 0.4.4: when a step starts its containers through a helper that 
 - Set `[general] min-version = "0.5.0"` when you add the first resource file, so an older fastgate stops and names the version it lacks.
 - `fastgate resources status` lists the services fastgate still holds, and `fastgate resources gc` cleans up what a killed run left (`03_commands.md` § Inspect external resources). Databases of `[database.<name>]` still use `fastgate db gc`.
 
+## After an update to 0.5.2
+
+0.5.2 checks every project's lockfiles for known vulnerabilities, with no setting and without failing anything. The first runs say `vulnerabilities: unknown` until the lists are here; the download starts by itself after a run's answer, or at once with `fastgate vulnerabilities refresh`. When the user wants a finding to stop the gate, follow the steps in `02_config.md` § Known vulnerabilities.
+
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
