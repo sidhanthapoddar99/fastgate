@@ -251,6 +251,8 @@ pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     lines.extend(cache_information(doc));
     lines.extend(crate::runview::faults::lines(doc, noted));
     lines.extend(not_run_line(doc));
+    let packages = doc["vulnerabilities"]["line"].as_str();
+    lines.extend(packages.map(str::to_owned));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
     let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());

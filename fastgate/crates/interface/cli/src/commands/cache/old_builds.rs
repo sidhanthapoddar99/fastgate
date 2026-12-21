@@ -53,6 +53,7 @@ impl AfterAnswer {
     /// Cleans each folder that was not cleaned today, and says on stderr what went, unless `quiet`.
     /// Whatever goes wrong here is for the next time, because the answer is out.
     pub(crate) fn clean(self, quiet: bool) {
+        crate::commands::vulnerabilities::start_refresh(&self.home);
         let _ =
             fastgate_cache::maintenance::trim_passes(&self.home, &self.project, self.pass_limit);
         if self.runs.is_empty() {

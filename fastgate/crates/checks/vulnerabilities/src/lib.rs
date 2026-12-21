@@ -18,7 +18,7 @@ pub use language::Language;
 pub use list::{
     Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, refresh,
 };
-pub use report::{Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
+pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;
 
 /// The languages of the lockfiles among `files`.

@@ -2,7 +2,7 @@
 //! the lists are.
 
 use fastgate_diag::{Diagnostic, codes::home::VULNERABILITIES_UNKNOWN};
-use fastgate_vulnerabilities::{Detail, Finding, Kind, Refreshed, Report, Severity, Table};
+use fastgate_vulnerabilities::{About, Detail, Finding, Kind, Refreshed, Report, Severity, Table};
 use std::fmt::Write as _;
 
 /// The IDs named on one line before the rest is only counted.
@@ -88,6 +88,56 @@ pub(super) fn report(report: &Report, all: bool, now: u64) -> String {
         );
     }
     out
+}
+
+/// The one line at the end of a run and a gate, or nothing. A manifest without a lockfile, and a
+/// machine that checks nothing, are in it only for a project whose gate they stop.
+pub(super) fn line(report: &Report) -> Option<String> {
+    let mut said = Vec::new();
+    let mut listed = report.open().next().is_some();
+    if listed {
+        let red: Vec<&Finding> = report.open().filter(|finding| finding.red).collect();
+        let mut found = findings(report);
+        if let ([first, more @ ..], Some(least)) = (&red[..], report.fail_on) {
+            let _ = write!(found, "; red from {least} on: {}", brief(first));
+            if !more.is_empty() {
+                let _ = write!(found, " and {} more", more.len());
+            }
+        }
+        said.push(found);
+    }
+    let stops = report.fail_on.is_some();
+    let mut unknown = (report.unknown.iter())
+        .filter(|unknown| stops || matches!(unknown.about, About::List | About::Lockfile));
+    if let Some(first) = unknown.next() {
+        let place = first.path.as_ref().map(|path| format!("{path}: "));
+        let place = place.unwrap_or_default();
+        let mut one = format!("unknown, {place}{}: {}", first.why, first.settle);
+        let more = unknown.count();
+        if more > 0 {
+            let _ = write!(one, "; {} more could not be checked", count(more, "thing"));
+            listed = true;
+        }
+        said.push(one);
+    }
+    if said.is_empty() {
+        return None;
+    }
+    let list = if listed {
+        ". `fastgate vulnerabilities` lists them"
+    } else {
+        ""
+    };
+    let line = format!("vulnerabilities: {}{list}", said.join("; "));
+    Some(crate::runview::verdict::single_line(&line).to_string())
+}
+
+/// `web 1.2.0 (GHSA-web1) → 1.2.3`.
+fn brief(finding: &Finding) -> String {
+    let found = &finding.found;
+    let id = found.ids.first().map(String::as_str).unwrap_or_default();
+    let fix = fix(&[finding]);
+    format!("{} {} ({id}){fix}", found.package, found.version)
 }
 
 /// What could not be checked, as the errors that stop a pass.

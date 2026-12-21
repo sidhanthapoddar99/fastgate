@@ -144,3 +144,70 @@ fn a_development_build_without_an_address_reads_no_list() {
         stderr(&out)
     );
 }
+
+#[test]
+fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
+    let sample = Sample::command_without_repo();
+    sample.write("Cargo.lock", LOCK);
+    fastgate_base::test_git::git(sample.dir.path(), &["init", "-q"]);
+    let osv = Osv::new();
+    let web = record("GHSA-web1", Language::Rust, "web", "1.2.3", 1);
+    osv.put(Language::Rust, web);
+    let address = osv.serve();
+    let run = || {
+        sample.json_env(
+            &["run"],
+            &[("FASTGATE_ADVISORIES", &address), ("no_proxy", "127.0.0.1")],
+        )
+    };
+    let slow = osv.hold();
+    // The run is over while the server still answers nothing.
+    let (doc, out) = run();
+    assert_eq!(code(&out), 0, "a run keeps its own exit: {doc:#}");
+    conforms(&sample, &["run"], &doc);
+    let said = &doc["vulnerabilities"];
+    assert_eq!(said["verdict"], "unknown", "{said}");
+    let line = said["line"].as_str().expect("a line");
+    assert!(
+        line.contains("`fastgate vulnerabilities refresh`"),
+        "{line}"
+    );
+    osv.wait_until_asked();
+    drop(slow);
+
+    // The refresh outlived the run: its turn ends once the list is here.
+    let turn = sample
+        .home
+        .path()
+        .join("fastgate/vulnerabilities/refresh.lock");
+    let turn = std::fs::File::options()
+        .write(true)
+        .open(turn)
+        .expect("its lock");
+    turn.lock().expect("its end");
+    drop(turn);
+    osv.asked();
+    let (doc, out) = run();
+    assert_eq!(code(&out), 0);
+    let line = "vulnerabilities: 1 finding: 1 high. `fastgate vulnerabilities` lists them";
+    assert_eq!(doc["vulnerabilities"]["line"], line);
+    assert_eq!(doc["vulnerabilities"]["findings"], json!({ "high": 1 }));
+    let text = stdout(&sample.run(&["run"]));
+    assert_eq!(text.matches(line).count(), 1, "{text}");
+}
+
+#[test]
+fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
+    let (sample, osv, address) = project();
+    let global = sample.home.path().join("fastgate/fastgate.toml");
+    let text = std::fs::read_to_string(&global).unwrap_or_default();
+    let off = format!("{text}\n[vulnerabilities]\nenabled = false\n");
+    std::fs::write(global, off).expect("written");
+    let (doc, out) = sample.json(COMMAND);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    conforms(&sample, COMMAND, &doc);
+    assert_eq!(doc["vulnerabilities"]["unknown"][0]["about"], "everything");
+    let quiet = refresh(&sample, &address, &["--if-due"]);
+    assert_eq!(code(&quiet), 0, "{}", stderr(&quiet));
+    assert!(osv.asked().is_empty());
+}

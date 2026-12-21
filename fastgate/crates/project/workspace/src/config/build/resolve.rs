@@ -54,6 +54,8 @@ pub struct Config {
     pub gate_without_paths: super::gate::WithoutPaths,
     /// `[merge]`: where `fastgate merge` lands branches and the commands around it.
     pub merge: Merge,
+    /// `[vulnerabilities]`: what a gate does with a known vulnerability.
+    pub vulnerabilities: super::vulnerabilities::Vulnerabilities,
     /// Everything selection needs.
     pub model: std::sync::Arc<Model>,
     /// What each target runs, by target name.
@@ -293,6 +295,8 @@ pub fn resolve(
     super::resources::check(file, &mut faults);
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);
+    let vulnerabilities =
+        super::vulnerabilities::resolve(&file.vulnerabilities, today, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     let gate_without = super::gate::without(&file.gate.without, &model, &mut faults);
     let gate_without_paths =
@@ -316,6 +320,7 @@ pub fn resolve(
             gate_without,
             gate_without_paths,
             merge: Merge::of(&file.merge),
+            vulnerabilities,
             model: model.into(),
             fresh_results,
             graph: RunGraph::compile(&runs),

@@ -141,6 +141,11 @@ pub(super) fn rungs(document: &Value) -> String {
     each.join(", ")
 }
 
+/// The gate's line about the project's packages, when it has one.
+pub(super) fn packages(document: &Value) -> Option<&str> {
+    document["vulnerabilities"]["line"].as_str()
+}
+
 /// Refuses a receipt unless it is a passing `gate --all` of `commit` in the project at `root`.
 fn receipt(document: Option<&Value>, root: &Path, commit: &str) -> Result<(), String> {
     let doc = document.ok_or("the gate printed no report")?;

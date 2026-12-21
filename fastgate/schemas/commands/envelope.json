@@ -214,6 +214,24 @@
         "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."}
       }
     },
+    "packages": {
+      "type": "object",
+      "description": "What the lists on this machine say of the project's packages, in short; `fastgate vulnerabilities --json` has every finding.",
+      "additionalProperties": false,
+      "required": ["verdict", "fail_on", "findings", "unknown", "line"],
+      "properties": {
+        "verdict": {"enum": ["passed", "red", "unknown"], "description": "red makes a gate exit 1. unknown makes it exit 3 when the project sets `fail-on`. Neither changes the exit of a run, or of a gate that only runs tests."},
+        "fail_on": {"enum": ["low", "medium", "high", "critical", null]},
+        "findings": {
+          "type": "object",
+          "description": "How many open findings there are of each severity. One without any is absent.",
+          "propertyNames": {"enum": ["low", "medium", "high", "critical", "unknown"]},
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        },
+        "unknown": {"type": "integer", "minimum": 0, "description": "How many things could not be checked."},
+        "line": {"type": ["string", "null"], "description": "The line a person reads, or null when there is nothing to say."}
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,

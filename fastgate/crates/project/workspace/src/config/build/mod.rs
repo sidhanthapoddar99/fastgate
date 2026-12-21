@@ -21,3 +21,4 @@ pub mod runs;
 pub mod settings;
 pub(in crate::config) mod skips;
 mod values;
+pub mod vulnerabilities;

@@ -23,7 +23,7 @@ impl Severity {
     }
 
     /// The severity a source gives in a word. GitHub says "moderate" for medium.
-    pub(crate) fn named(word: &str) -> Option<Self> {
+    pub fn named(word: &str) -> Option<Self> {
         match word.to_ascii_lowercase().as_str() {
             "low" => Some(Self::Low),
             "medium" | "moderate" => Some(Self::Medium),

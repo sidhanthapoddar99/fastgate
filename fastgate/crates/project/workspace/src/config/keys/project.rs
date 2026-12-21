@@ -68,6 +68,9 @@ pub struct ProjectFile {
     /// Where `fastgate merge` lands branches, and the project's commands around it.
     #[serde(default)]
     pub merge: super::merge::MergeSection,
+    /// What this project does with a known vulnerability in its packages.
+    #[serde(default)]
+    pub vulnerabilities: super::vulnerabilities::VulnerabilitiesSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -207,6 +210,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "typecheck",
     "gate",
     "merge",
+    "vulnerabilities",
     "selection",
     "cache",
     "retention",

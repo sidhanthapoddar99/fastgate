@@ -74,10 +74,27 @@ pub struct Finding {
     pub accepted: Option<Accept>,
 }
 
+/// What stopped a part of the check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum About {
+    /// This machine or the project as a whole, so nothing was checked.
+    Everything,
+    /// The list of a language is missing or old.
+    List,
+    /// A lockfile that could not be read.
+    Lockfile,
+    /// A manifest with no lockfile.
+    Manifest,
+    /// A finding that nobody can judge.
+    Finding,
+}
+
 /// Something that could not be checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unknown {
-    /// The file it is about, or `None` for a list.
+    pub about: About,
+    /// The file it is about, or `None` for a list and for everything.
     pub path: Option<String>,
     pub language: Option<Language>,
     pub why: String,
@@ -137,6 +154,7 @@ impl Report {
                 // The list's own line says it.
                 Outcome::NoList => {}
                 Outcome::Unknown(why) => unknown.push(Unknown {
+                    about: About::Lockfile,
                     settle: format!("repair it, or leave `{path}` out with `exclude`"),
                     path: Some(path),
                     language: Some(language),
@@ -158,6 +176,7 @@ impl Report {
         }
         for (path, language) in checked.without_lockfile {
             unknown.push(Unknown {
+                about: About::Manifest,
                 settle: format!("commit its lockfile, or leave `{path}` out with `exclude`"),
                 path: Some(path),
                 language: Some(language),
@@ -192,6 +211,20 @@ impl Report {
             excluded: checked.excluded,
             not_checked,
         }
+    }
+
+    /// The answer when the check could not begin, for the reason `why`.
+    pub fn nothing(policy: &Policy, why: String, settle: String) -> Self {
+        let mut report = Self::new(Checked::default(), policy, 0);
+        report.verdict = Verdict::Unknown;
+        report.unknown.push(Unknown {
+            about: About::Everything,
+            path: None,
+            language: None,
+            why,
+            settle,
+        });
+        report
     }
 
     /// The findings that count: neither accepted nor only a notice.
@@ -277,6 +310,7 @@ fn undecided(finding: &Finding, policy: &Policy) -> Option<Unknown> {
     };
     let id = found.ids.first()?;
     counts(finding, policy).then(|| Unknown {
+        about: About::Finding,
         path: Some(finding.lockfile.clone()),
         language: Some(finding.language),
         why: format!("{} {} has {id}, and {why}", found.package, found.version),
@@ -300,6 +334,7 @@ fn lists_unknown(checked: &Checked, policy: &Policy, now: u64) -> Vec<Unknown> {
             Some(_) => continue,
         };
         unknown.push(Unknown {
+            about: About::List,
             path: None,
             language: Some(*language),
             why,

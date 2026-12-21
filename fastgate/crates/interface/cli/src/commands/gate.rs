@@ -161,6 +161,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         Ok(warnings) => (report, warnings),
         Err(fault) => (report.refused(fault), Vec::new()),
     };
+    report.judge_packages(None);
     let costs = report.costs(ctx.admission.evidence());
     crate::runview::record::settle(None, costs, report.exit());
     Ok(report.publish(ctx.json, warnings))

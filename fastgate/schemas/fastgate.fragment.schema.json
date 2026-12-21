@@ -54,6 +54,14 @@
       "description": "Where `fastgate merge` lands branches, and the project's commands around it.",
       "default": {}
     },
+    "vulnerabilities": {
+      "$ref": "#/$defs/VulnerabilitiesSection",
+      "description": "What this project does with a known vulnerability in its packages.",
+      "default": {
+        "fail-on": "none",
+        "development": true
+      }
+    },
     "selection": {
       "$ref": "#/$defs/SelectionSection",
       "description": "How changed paths are found.",
@@ -386,6 +394,87 @@
         }
       },
       "description": "`[merge]`: where branches land and the project's own commands around a landing."
+    },
+    "VulnerabilitiesSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fail-on": {
+          "$ref": "#/$defs/FailOn",
+          "description": "The least severity that makes a gate red. A gate then also stops at anything that could\nnot be checked, such as a list this machine never read. Without it a finding only warns.",
+          "default": "none"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Lockfiles, and manifests without a lockfile, to leave out: globs relative to the project\nroot, such as `examples/**`. Each one left out is counted and shown."
+        },
+        "development": {
+          "type": "boolean",
+          "description": "Whether a finding that only development needs can make a gate red. It is shown either way.",
+          "default": true
+        },
+        "accept": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AcceptDef"
+          },
+          "description": "Findings the project accepts until a day it names."
+        }
+      },
+      "description": "`[vulnerabilities]` of a project. Only the files the project commits set it, so everybody's\ngate gives the same answer."
+    },
+    "FailOn": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "none",
+          "description": "No finding makes a gate red."
+        }
+      ],
+      "description": "The least severity that makes a gate red."
+    },
+    "AcceptDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Any ID of the finding, such as `GHSA-xvch-5gv4-984h` or `CVE-2021-44906`.",
+          "minLength": 1
+        },
+        "package": {
+          "type": "string",
+          "description": "The one package it is accepted for. Without it, every package the advisory names.",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the project may use the version for now.",
+          "minLength": 1
+        },
+        "until": {
+          "$ref": "#/$defs/EndDate",
+          "description": "The day from which the finding counts again, such as `2027-03-01`. The day begins at 00:00\nUTC on every machine."
+        }
+      },
+      "description": "`[[vulnerabilities.accept]]`: one advisory that never makes a gate red until a day the project\nnames. It stays visible, with the reason and the day."
+    },
+    "EndDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     },
     "SelectionSection": {
       "type": "object",
@@ -2520,11 +2609,6 @@
         "until"
       ],
       "description": "One case the project leaves out until a day it names. Every run that would have run the case\nsays so, with the reason and the day."
-    },
-    "EndDate": {
-      "type": "string",
-      "format": "date",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     }
   },
   "title": "fastgate.toml part",

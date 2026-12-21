@@ -343,6 +343,7 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
         live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
         if ctx.run_worker.is_none() {
+            live.packages(super::vulnerabilities::Project::of(s.home, s.loaded));
             live.daily(super::update::daily::start(live.draws(), s.home.root()));
         }
         live.remember(runview::explain::Retention::new(

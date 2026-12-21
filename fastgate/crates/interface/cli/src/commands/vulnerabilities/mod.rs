@@ -2,15 +2,19 @@
 //! lists on this machine. Only `refresh` asks the network.
 
 mod check;
+mod daily;
 mod text;
 
+pub(crate) use check::{Judged, Project};
+pub(crate) use daily::start_refresh;
+
 use super::load_args::{CONFIG_VARS, load_args};
-use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Exit, Failure, Group, Outcome, Project, Spec};
+use crate::frame::spec::{self, Ctx, Doc, EnvVar, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::version::EMBEDDED;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::Home;
-use fastgate_vulnerabilities::{Every, Language, Report, Source, Table, Verdict, When};
+use fastgate_vulnerabilities::{About, Language, Report, Source, Table, Verdict, When};
 use serde_json::json;
 
 const ADVISORIES_VAR: EnvVar = EnvVar {
@@ -41,7 +45,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
 pub(crate) const SPEC: Spec = Spec {
     name: "vulnerabilities",
     group: Group::Lint,
-    project: Project::When(|args| args.subcommand().is_none()),
+    project: spec::Project::When(|args| args.subcommand().is_none()),
     command,
     run,
     docs: &[
@@ -138,6 +142,13 @@ fn command() -> Command {
                         .long("clear")
                         .action(ArgAction::SetTrue)
                         .help("Remove the lists from this machine, and read nothing"),
+                )
+                .arg(
+                    Arg::new(daily::FLAG)
+                        .long(daily::FLAG)
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("clear")
+                        .hide(true),
                 ),
         )
         .subcommand(
@@ -154,6 +165,7 @@ fn command() -> Command {
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
+        Some(("refresh", m)) if m.get_flag(daily::FLAG) => daily::refresh(),
         Some(("refresh", m)) => refresh(m.get_flag("clear")),
         Some(("show", m)) => show(m.get_one::<String>("id").expect("required")),
         _ => check(ctx, m),
@@ -171,7 +183,7 @@ fn fault(why: impl Into<String>) -> Failure {
 fn check(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
     let home = Home::open(&fastgate_store::locate()?)?;
-    let report = check::project(&home, &loaded)?;
+    let report = Project::of(&home, &loaded).report(None)?;
     let now = fastgate_base::time::now_ms();
     let mut outcome = Outcome::new()
         .text(text::report(&report, m.get_flag("all"), now))
@@ -189,7 +201,7 @@ fn check(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// Whether a list itself is missing or old, which a refresh settles.
 fn stale(report: &Report) -> bool {
-    report.unknown.iter().any(|unknown| unknown.path.is_none())
+    (report.unknown.iter()).any(|unknown| unknown.about == About::List)
 }
 
 fn refresh(clear: bool) -> Result<Outcome, Failure> {
@@ -208,7 +220,8 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
     let source = Source::of_this_process(EMBEDDED).map_err(fault)?;
     // The project here may use a language no project used before.
     let here = std::env::current_dir().map_or_else(|_| Vec::new(), |here| check::languages(&here));
-    let done = fastgate_vulnerabilities::refresh(&home, &source, &here, false, When::Now);
+    let malware = check::machine(&home)?.npm_malware;
+    let done = fastgate_vulnerabilities::refresh(&home, &source, &here, malware, When::Now);
     let done = done.map_err(fault)?;
     let table = Table::open(&home).map_err(fault)?;
     let failed = done.iter().any(|one| one.outcome.is_err());
@@ -265,6 +278,3 @@ fn show(id: &str) -> Result<Outcome, Failure> {
         .text(text::shown(&found))
         .field("advisories", advisories))
 }
-
-/// How often this machine reads the lists again.
-const EVERY: Every = Every(1);

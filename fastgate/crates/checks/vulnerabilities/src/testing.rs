@@ -8,13 +8,18 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 /// The records of every list, by language and ID, and what was asked for.
 #[derive(Debug, Clone, Default)]
 pub struct Osv {
     state: Arc<Mutex<State>>,
+    /// Told of every file that is asked for.
+    calls: Arc<Condvar>,
+    /// Nothing is answered while a test holds this.
+    slow: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +76,21 @@ impl Osv {
     /// The files asked for since the last look.
     pub fn asked(&self) -> Vec<String> {
         self.with(|state| std::mem::take(&mut state.asked))
+    }
+
+    /// Lets every question wait until the guard is gone.
+    pub fn hold(&self) -> MutexGuard<'_, ()> {
+        self.slow.lock().expect("no test panicked with it")
+    }
+
+    /// Waits until somebody asks for a file.
+    pub fn wait_until_asked(&self) {
+        let state = self.state.lock().expect("no test panicked with it");
+        let none = |state: &mut State| state.asked.is_empty();
+        let (_state, late) = (self.calls)
+            .wait_timeout_while(state, Duration::from_secs(60), none)
+            .expect("no test panicked with it");
+        assert!(!late.timed_out(), "nobody asked for a list");
     }
 
     /// The zip of one language, its entries in the order of their names.
@@ -154,6 +174,8 @@ impl Osv {
             .trim_start_matches('/')
             .to_owned();
         self.with(|state| state.asked.push(path.clone()));
+        self.calls.notify_all();
+        drop(self.hold());
         let (mut status, mut body) = self.file(&path).unwrap_or((404, Vec::new()));
         let etag = format!(
             "\"{:x}\"",

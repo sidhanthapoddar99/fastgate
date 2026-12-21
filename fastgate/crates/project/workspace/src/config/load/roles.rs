@@ -19,6 +19,9 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "retention.old-builds-after-days",
     "retention.old-builds-keep",
     "retention.listed-runs",
+    "vulnerabilities.enabled",
+    "vulnerabilities.refresh-days",
+    "vulnerabilities.npm-malware",
     "db",
     "resources",
 ];
@@ -32,6 +35,14 @@ pub(in crate::config) const PROJECT_ONLY_RUST_KEYS: &[&str] = &[
     "rust.lint.no-deps",
     "rust.typecheck.all-targets",
     "rust.typecheck.no-deps",
+];
+
+/// The keys of `[vulnerabilities]` that say what a project's gate does.
+const PROJECT_ONLY_VULNERABILITY_KEYS: &[&str] = &[
+    "vulnerabilities.fail-on",
+    "vulnerabilities.exclude",
+    "vulnerabilities.development",
+    "vulnerabilities.accept",
 ];
 
 /// Refuses keys that `kind` is not allowed to set, removing them from `tree` and recording
@@ -56,6 +67,9 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
                 let both = matches!(*key, "share" | "config-dir");
                 refuse(key, if both { &shared } else { PROJECT_FILE });
             }
+            for key in PROJECT_ONLY_VULNERABILITY_KEYS {
+                refuse(key, PROJECT_FILE);
+            }
         }
         _ => {
             for key in GLOBAL_ONLY_KEYS.iter().chain(MACHINE_KEYS) {
@@ -76,6 +90,10 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     if matches!(kind, LayerKind::Extra | LayerKind::Local) {
         refuse("ignore", FASTIGNORE);
+        // One person's file must not let a finding through that everybody else's gate stops at.
+        for key in PROJECT_ONLY_VULNERABILITY_KEYS {
+            refuse(key, &format!("{PROJECT_FILE} or a file it includes"));
+        }
         // A waiver lets a change pass unchecked, so it comes only from the files the project
         // commits, never from one person's file that a merge does not see.
         refuse(

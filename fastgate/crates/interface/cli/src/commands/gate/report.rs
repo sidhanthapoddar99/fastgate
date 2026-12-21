@@ -17,6 +17,7 @@ mod costs;
 mod insights;
 mod publish;
 mod timing;
+mod vulnerabilities;
 
 pub(super) use publish::Kept;
 
@@ -113,6 +114,11 @@ pub(super) struct Report {
     /// Where the gate's log and report are kept, once it has an ID.
     #[serde(skip)]
     pub(super) kept: Option<Kept>,
+    /// What a check of the project's packages needs, once the gate knows its project.
+    #[serde(skip)]
+    pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
+    #[serde(skip)]
+    judged: Option<crate::commands::vulnerabilities::Judged>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -298,6 +304,8 @@ impl Report {
             lost_stages: None,
             origin: None,
             kept: None,
+            packages: None,
+            judged: None,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -332,6 +340,11 @@ impl Report {
     }
 
     pub(super) fn exit(&self) -> u8 {
+        self.with_packages(self.ladder_exit())
+    }
+
+    /// The exit by the rungs alone.
+    fn ladder_exit(&self) -> u8 {
         if let Some(exit) = self.failure {
             // A later refusal cannot erase a verified red rung and allow a replay.
             return if exit == 3 && self.rungs.iter().any(|row| row.status == Status::Failed) {
