@@ -408,7 +408,7 @@ fn command(home: &Path, runtime: &Path) -> Command {
 }
 
 /// A fixture admits its own tiny workload inside the test process's memory scope.
-fn fixture_admission(command: &mut Command) {
+pub(crate) fn fixture_admission(command: &mut Command) {
     command
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
         .env(NATIVE_MEMORY, "256")
