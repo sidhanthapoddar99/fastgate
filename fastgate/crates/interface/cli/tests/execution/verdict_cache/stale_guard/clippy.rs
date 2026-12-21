@@ -12,7 +12,7 @@ use crate::common::{self, Sample};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const CLIPPY_CONFIG: &str = r#"
 [share]
@@ -81,6 +81,15 @@ fn run_native_json(sample: &Sample, args: &[&str]) -> (i32, Value) {
 }
 
 fn run_native_json_with(sample: &Sample, args: &[&str], given: &[(&str, &str)]) -> (i32, Value) {
+    run_native_json_in(sample, sample.dir.path(), args, given)
+}
+
+fn run_native_json_in(
+    sample: &Sample,
+    folder: &Path,
+    args: &[&str],
+    given: &[(&str, &str)],
+) -> (i32, Value) {
     let rustup = host_rustup_home();
     let mut env = vec![
         common::LIGHT_JOBS,
@@ -90,7 +99,7 @@ fn run_native_json_with(sample: &Sample, args: &[&str], given: &[(&str, &str)]) 
     env.extend(given);
     let mut full: Vec<&str> = args.to_vec();
     full.push("--json");
-    let out = sample.run_env(&full, &env);
+    let out = sample.run_in(folder, &full, &env);
     let code = common::code(&out);
     let stdout = common::stdout(&out);
     let doc: Value = serde_json::from_str(&stdout).unwrap_or_else(|why| {

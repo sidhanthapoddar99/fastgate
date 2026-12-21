@@ -61,7 +61,8 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
-| a native lint or format unit, and a native Clippy unit | no, it runs each time |
+| a native Clippy unit | yes, from 0.5.2 (§ Typecheck and Clippy units) |
+| another native lint or format unit | no, it runs each time |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
@@ -376,7 +377,7 @@ fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when 
 
 Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
-## Typecheck units
+## Typecheck and Clippy units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
@@ -390,6 +391,15 @@ A `tsc`, `mypy` or `ty` unit keeps its pass when it ran over its full scope and 
 - the tool, the unit's settings and every variable.
 
 The unit stores no pass when the tool read a file that does not count, such as one outside the checkout, in a cache, in Cargo's `target` or under a `.fastignore` exclusion. `cache.why` names the file. A path in `tsconfig.json`, `mypy_path` or `PYTHONPATH` that leads out of the checkout does that on every run.
+
+From 0.5.2 a Clippy unit keeps its pass too, under the same conditions, and starts no Cargo while nothing changed. `fastgate lint --no-cache` runs it fresh. These count for it:
+
+- every file of the packages it builds and of the local packages they depend on, whatever its kind;
+- what the build read beside them: a file that `include_str!`, `#[path]` or a build script takes from elsewhere, an ignored file, a variable that a build script names, and a local package outside the workspace;
+- `clippy.toml`, the Cargo manifests, the lock file, the toolchain, the unit's settings and every variable;
+- the name of every other file in the checkout, as for `tsc`, so a new file of any kind makes the unit run.
+
+Trap: Cargo knows what a build script reads only from its `cargo::rerun-if-changed` and `cargo::rerun-if-env-changed` lines. A script that names one file and reads another keeps a pass that the other file cannot end, and Cargo itself would not run it again either. Name each file, or give the unit `cache-inputs = "never"`.
 
 For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ignore = true` leaves nothing out.
 
@@ -506,7 +516,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 | Not shared | Why |
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
-| Native lint, format and Clippy results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
+| Native lint and format results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
 | CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |

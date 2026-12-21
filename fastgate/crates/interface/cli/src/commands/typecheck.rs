@@ -3,7 +3,7 @@
 use super::load_args::CONFIG_VARS;
 use super::native_check::{self, Kind};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use clap::{Arg, ArgAction, ArgMatches, Command};
+use clap::{ArgMatches, Command};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "typecheck",
@@ -45,13 +45,7 @@ pub(crate) const SPEC: Spec = Spec {
 fn command() -> Command {
     native_check::command(Kind::Typecheck)
         .about("Typecheck affected units under a machine lease")
-        .long_about("Select units from changes since the merge base of the given ref and HEAD, including staged and working tree edits. Each selected checker runs its full unit under the machine budget. A tsc, mypy or ty unit is answered from its last pass while nothing it can read changed.")
-        .arg(
-            Arg::new("no-cache")
-                .long("no-cache")
-                .action(ArgAction::SetTrue)
-                .help("Run every unit fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
-        )
+        .long_about("Select units from changes since the merge base of the given ref and HEAD, including staged and working tree edits. Each selected checker runs its full unit under the machine budget. A tsc, mypy, ty or Clippy unit is answered from its last pass while nothing it can read changed.")
 }
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

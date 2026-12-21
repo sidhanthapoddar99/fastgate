@@ -1,7 +1,7 @@
 //! A Clippy unit whose last pass answers it, and the edits that must take that answer away.
 
-use super::{clippy_workspace, commit_workspace, run_native_json_with};
-use crate::common::{Sample, commit};
+use super::{clippy_workspace, commit_workspace, run_native_json_in, run_native_json_with};
+use crate::common::{Sample, commit, git};
 use serde_json::Value;
 use std::fs;
 
@@ -192,4 +192,36 @@ fn a_module_that_a_build_script_takes_from_outside_its_package_counts() {
     fs::write(root.join("shared.rs"), "pub const GOOD: bool = false;\n").unwrap();
     let (exit, _, shown) = lint(&sample);
     assert_eq!(exit, 1, "{shown}");
+}
+
+#[test]
+fn a_pass_answers_in_another_worktree_until_a_file_there_differs() {
+    let sample = workspace();
+    // The sample keeps its own settings there, which no other worktree has.
+    fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).unwrap();
+    settled(&sample, &[], "the first worktree");
+    let beside = tempfile::tempdir().unwrap();
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().unwrap();
+    git(
+        sample.dir.path(),
+        &["worktree", "add", "-q", "--detach", path],
+    );
+    let args = ["lint", "clippy", "--changed", "HEAD~1"];
+    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(!doc["units"][0]["reused"].is_null(), "{doc}");
+    fs::write(tree.join("shared.in"), "bad\n").unwrap();
+    let (exit, doc) = run_native_json_in(&sample, &tree, &args, &[]);
+    assert_eq!(exit, 1, "{doc}");
+}
+
+#[test]
+fn a_fresh_check_can_be_asked_for() {
+    let sample = workspace();
+    settled(&sample, &[], "a pass");
+    let args = ["lint", "clippy", "--changed", "HEAD~1", "--no-cache"];
+    let (exit, doc) = run_native_json_with(&sample, &args, &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(doc["units"][0]["reused"].is_null(), "{doc}");
 }
