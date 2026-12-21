@@ -370,8 +370,8 @@ fi
     );
 }
 
-/// Passes settled before any worker starts hold no threads, so the remaining builds share the
-/// whole lease side by side and never exceed it.
+/// Passes settled before any worker starts hold no threads, and the remaining builds take turns, so
+/// each gets the whole lease and together they never exceed it.
 #[test]
 fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() {
     let sample = workspace_with_zeta();
@@ -419,14 +419,10 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
         .collect();
     assert_eq!(jobs.len(), 2, "alpha and zeta both built:\n{log}");
     assert!(
-        jobs.iter().all(|&j| j < 3),
-        "reused members held no threads for alpha:\n{log}"
+        jobs.iter().all(|&j| j == 3),
+        "each build had the whole lease:\n{log}"
     );
-    assert_eq!(
-        peak_jobs(&log),
-        3,
-        "alpha and zeta together used the whole 3-thread lease and no more:\n{log}"
-    );
+    assert_eq!(peak_jobs(&log), 3, "alpha and zeta built in turn:\n{log}");
 }
 
 #[test]

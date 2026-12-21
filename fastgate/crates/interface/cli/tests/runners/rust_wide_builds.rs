@@ -205,6 +205,38 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
 }
 
+/// Everything grows at once: each compiler job fills 1.1 GiB of its 2 and each case 0.8 of its
+/// 1.5, on threads for eight of each. The run's hard limit holds less than three of them, so it
+/// passes only when what does not fit waits.
+#[cfg(target_os = "linux")]
+#[test]
+fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
+    if guard_off() {
+        return;
+    }
+    const FILL: &str = "fn fill(mib: usize) {
+    let held = std::hint::black_box(vec![1u8; mib << 20]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    drop(held);
+}
+";
+    let sample = workspace(
+        &format!("{}{}", rust("early"), rust("late")),
+        &[("early", 2, 0), ("late", 4, 0)],
+    );
+    let root = sample.dir.path();
+    for (name, slow) in [("early", 2), ("late", 4)] {
+        let cases = (0..8).map(|n| format!("#[test] fn case{n}() {{ fill(820); }}\n"));
+        let source = format!("#![cfg(test)]\n{FILL}{}", cases.collect::<String>());
+        write(root, &format!("{name}/src/lib.rs"), &source);
+        for n in 1..=slow {
+            let script = format!("{FILL}fn main() {{ fill(1126); }}\n");
+            write(root, &format!("{name}-s{n}/build.rs"), &script);
+        }
+    }
+    gate(&sample, "4GiB");
+}
+
 /// The build of `long` takes longer than `short` may take in all. Waiting for its turn is not a
 /// part of `short`'s own time.
 #[test]

@@ -338,28 +338,66 @@ fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
     in_turns(&spans, &shown);
 }
 
-/// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
-/// once `c`'s case runs. `c` can start only on the thread `b` gave back, so the run passes only
-/// when a retired target's threads go back while another target still
-/// tests, not when the slowest one ends.
+/// `a`'s source changed while its time did not, so its target asks Cargo a second time. `c` builds
+/// in between, and the second call of `a` waits for its turn like any other build.
 #[test]
-fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
-    let mut config = "[share]\ncpu = '2'\n".to_owned();
-    for name in ["a", "b", "c"] {
+fn a_second_call_for_one_build_waits_for_its_turn() {
+    let mut config = "[share]\ncpu = '8'\n".to_owned();
+    for name in ["a", "c"] {
         config.push_str(&format!(
-            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nfeatures = ['x']\n",
+            "[target.{name}]\nrunner = 'rust'\npackages = ['{}']\nthreads = 8\nfeatures = ['x']\n",
             alone(name)
         ));
     }
     let sample = workspace(
         &config,
+        &[("a", "#[test] fn a() {}\n"), ("c", "#[test] fn c() {}\n")],
+    );
+    featured(&sample, "a");
+    featured_and_slow(&sample, "c");
+    let tools = tempfile::tempdir().expect("tools");
+    let path = compiles(tools.path());
+    let (doc, exit) = run(&sample, &["a"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    let source = sample.dir.path().join("a/src/lib.rs");
+    let built = fs::metadata(&source).and_then(|data| data.modified());
+    fs::write(&source, "#[test] fn b() {}\n").expect("an edit");
+    let file = fs::File::options().write(true).open(&source);
+    let file = file.expect("the source");
+    file.set_modified(built.expect("a time")).expect("its time");
+    fs::write(tools.path().join("compiles"), "").expect("a new log");
+
+    let (doc, exit) = run(&sample, &["a", "c"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    let (spans, shown) = recorded(&sample, tools.path());
+    let of_a = |span: &&Span| span.kind == "build" && span.packages == ["a"];
+    assert!(spans.iter().filter(of_a).count() > 1, "{shown}");
+    in_turns(&spans, &shown);
+}
+
+/// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
+/// once `c`'s case runs. `c` can start only on the thread `b` gave back, so the run passes only
+/// when a retired target's threads go back while another target still tests, not when the slowest
+/// one ends.
+#[test]
+fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
+    let rust = |name: &str| {
+        let package = alone(name);
+        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{package}']\nfeatures = ['x']\n")
+    };
+    let config = format!(
+        "[share]\ncpu = '2'\n{}[target.b]\nrunner = 'command'\ncommand = ['true']\n{}",
+        rust("a"),
+        rust("c"),
+    );
+    let sample = workspace(
+        &config,
         &[
             ("a", "#[test] fn a() { marks::mark_and_wait(\"a\", 2); }\n"),
-            ("b", "#[test] fn b() {}\n"),
             ("c", "#[test] fn c() { marks::mark_and_wait(\"c\", 2); }\n"),
         ],
     );
-    for name in ["a", "b", "c"] {
+    for name in ["a", "c"] {
         featured(&sample, name);
     }
     let tools = tempfile::tempdir().expect("tools");
