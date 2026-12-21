@@ -5,7 +5,7 @@ fn example() -> Project {
         ("fastgate.toml", ""),
         (
             ".fastgate/resources/mail.yaml",
-            "kind: container\nimage: 'mail:1'\nport: 8025\nhealth: {tcp: true}\nenv: {MAIL: '{endpoint}'}",
+            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
         ),
         (
             ".fastgate/boundaries/api.toml",
@@ -37,7 +37,8 @@ fn resource_schema_matches_the_loader_and_rejects_other_schema_flags() {
     let out = p.run(&["config", "schema", "--resource"], &[]);
     assert!(out.status.success(), "{}", stderr(&out));
     let schema: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(schema["properties"]["image"].is_object());
+    assert!(schema["properties"]["start"].is_object());
+    assert!(schema["properties"].get("kind").is_none());
     for flag in ["--boundary", "--fragment", "--global"] {
         assert_eq!(
             p.run(&["config", "schema", "--resource", flag], &[])
@@ -80,7 +81,7 @@ fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
     let p = example();
     let source = p.dir.path().join(".fastgate/resources/mail.yaml");
     let mut text = std::fs::read_to_string(&source).unwrap();
-    text.push_str("\ncontainer-env: {API_TOKEN: 'hidden-fixture-token'}\n");
+    text.push_str("\nready: [{run: [check], env: {API_TOKEN: 'hidden-fixture-token'}}]\n");
     std::fs::write(source, text).unwrap();
     let (doc, out) = p.json(&["config", "show", "--effective", "--json"], &[]);
     assert!(out.status.success() && !doc.to_string().contains("hidden-fixture-token"));
@@ -163,5 +164,19 @@ fn resource_status_and_repeat_gc_need_no_project_or_engine_for_an_empty_home() {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-mod live;
+#[test]
+fn a_superseded_container_declaration_cannot_create_a_service() {
+    let service = "kind: container\nimage: mail:1\nport: 8080\nhealth: {tcp: true}";
+    let p = Project::new(&[
+        ("fastgate.toml", ""),
+        (".fastgate/resources/team/web.yaml", service),
+        (
+            ".fastgate/boundaries/api.toml",
+            "paths=['**']\nresources=['web']\n[target.a]\nrunner='command'\ncommand=['touch','ran']",
+        ),
+    ]);
+    let out = p.run(&["run", "a"], &[]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("web.yaml"), "{}", stderr(&out));
+    assert!(!p.dir.path().join("ran").exists());
+}

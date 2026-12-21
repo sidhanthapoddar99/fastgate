@@ -347,7 +347,7 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
         ".fastgate/boundaries/fixture.toml",
         "paths=['unrelated/**']\n[target.t]\nrunner='command'\ncommand=['true']",
     );
-    let service = "kind: container\nimage: mail:1\nport: 80\nhealth: {tcp: true}";
+    let service = "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []";
     common::write(root, "fastgate.toml", "");
     common::write(root, mail, service);
     common::write(
@@ -377,7 +377,7 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
         }
     };
     selected();
-    common::write(root, mail, &service.replace("mail:1", "mail:2"));
+    common::write(root, mail, &service.replace("serve", "listen"));
     selected();
     let api = root.join(".fastgate/boundaries/api.toml");
     let before = fs::read_to_string(&api).unwrap();

@@ -10,17 +10,15 @@ command = ["pytest"]
 resources = ["mail", "cache"]
 
 [resource.mail]
-kind = "container"
-image = "mail:1"
-port = 8025
-health = { http = "/ready", timeout = "15s" }
-command = ["mail", "serve"]
-container-env = { MODE = "test" }
-env = { MAIL_API = "http://{endpoint}" }
+inputs = ["fixtures/*.json"]
+share = "per-worker"
+cache = "never"
+identity = { run = ["mail", "version"], env = { MODE = "test" } }
+start = [{ run = ["mail", "serve", "{port}"], env = { MODE = "test" }, background = true }]
+ready = [{ run = ["mail", "wait"], env = { MODE = "test" } }]
+stop = [{ run = ["mail", "stop", "{id}"], env = { MODE = "test" } }]
 
 [resource.cache]
-kind = "container"
-image = "cache:1"
-port = 6379
-health = { tcp = true }
-env = { CACHE = "{host}:{port}" }
+inputs = []
+start = [{ run = ["mkdir", "{dir}/data"] }]
+stop = []

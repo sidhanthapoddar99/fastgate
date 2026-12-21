@@ -265,7 +265,7 @@ fn unavailable_resources_stop_gate_selection_before_reuse() {
         fs::create_dir(folder.join("resources")).unwrap();
         fs::write(
             folder.join("resources/mail.yaml"),
-            "kind: container\nimage: 'mail:1'\nport: 8025\nhealth: {tcp: true}",
+            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
         )
         .unwrap();
         fs::write(

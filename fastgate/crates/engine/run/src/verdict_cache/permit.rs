@@ -240,7 +240,7 @@ mod resource_replay {
         );
         put(
             ".fastgate/resources/mail.yaml",
-            "kind: container\nimage: 'mail:1'\nport: 80\nhealth: {tcp: true}",
+            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
         );
         put(
             ".fastgate/boundaries/api.toml",

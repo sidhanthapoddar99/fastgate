@@ -150,7 +150,12 @@ fn remove_resources(v: &mut Value) {
                 props.shift_remove("resources");
             }
         }
-        defs.retain(|key, _| !matches!(key.as_str(), "ResourceDef" | "Health" | "Kind"));
+        defs.retain(|name, _| {
+            !matches!(
+                name.as_str(),
+                "ResourceDef" | "ResourceCommand" | "ResourceStart" | "ResourceCache" | "Share"
+            )
+        });
     }
 }
 

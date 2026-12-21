@@ -6,57 +6,65 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Share {
+    #[default]
+    PerWorker,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Container,
+pub enum ResourceCache {
+    Never,
 }
 
-/// One self-contained service. The file stem gives its name.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ResourceDef {
-    pub kind: Kind,
-    /// Prebuilt image reference.
-    #[cfg_attr(feature = "schema", schemars(extend("pattern" = "^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")))]
-    pub image: Sourced<String>,
-    /// TCP port inside the container. Docker assigns the host port.
-    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 65535)))]
-    pub port: Sourced<u16>,
-    pub health: Sourced<Health>,
-    /// Replace the image command, retaining its entrypoint.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
-    pub command: Option<Sourced<Vec<String>>>,
-    /// Literal environment inside the container.
-    #[serde(default)]
-    pub container_env: BTreeMap<String, Sourced<String>>,
-    /// Test variables. Only {host}, {port} and {endpoint} expand.
-    #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = {
-        "type": "string", "pattern": r"^([^{}]|\{(host|port|endpoint)\})*$"
-    })))]
-    pub env: BTreeMap<String, Sourced<String>>,
-}
-
-/// Exactly one readiness probe on the published port.
+/// An argv vector and the variables visible to this command alone.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "schema", schemars(extend("oneOf" = [{"required":["tcp"]},{"required":["http"]}])))]
-pub struct Health {
+pub struct ResourceCommand {
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub run: Sourced<Vec<String>>,
+    #[serde(default)]
+    pub env: BTreeMap<String, Sourced<String>>,
+    /// Only the last start command can remain under supervision during the test.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(extend("const" = true)))]
-    pub tcp: Option<bool>,
+    pub background: Option<Sourced<bool>>,
+}
+
+/// One named test resource. Every binding takes its name from the file stem.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ResourceDef {
+    /// All project-relative file inputs. An explicit empty list names none.
+    pub inputs: Vec<Sourced<String>>,
+    #[serde(default)]
+    pub share: Share,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(extend("pattern" = r"^/($|[^/#\\\s][^#\\\s]*$)")))]
-    pub http: Option<String>,
-    /// Defaults to 30s, bounded by the run deadline.
+    pub cache: Option<ResourceCache>,
+    /// Read-only command identifying an immutable external dependency.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1), regex(pattern = fastgate_base::duration::PATTERN)))]
-    pub timeout: Option<Sourced<String>>,
+    pub identity: Option<ResourceCommand>,
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub start: Sourced<Vec<ResourceCommand>>,
+    #[serde(default)]
+    pub ready: Vec<ResourceCommand>,
+    /// An explicit empty list leaves only supervisor-owned state to retire.
+    pub stop: Vec<ResourceCommand>,
+}
+
+impl ResourceDef {
+    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+        self.identity
+            .iter()
+            .chain(&self.start.value)
+            .chain(&self.ready)
+            .chain(&self.stop)
+    }
 }
 
 /// Machine-wide cap, separate from the image and the consumer's environment.

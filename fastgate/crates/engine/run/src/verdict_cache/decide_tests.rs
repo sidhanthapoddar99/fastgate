@@ -231,7 +231,6 @@ impl Checkout {
             reload,
         )
         .expect("verdict cache run");
-        run.resources.client = Some(self.dir.path().join("bin/docker"));
         run.checks = super::check::Checks::Drawn;
         run
     }

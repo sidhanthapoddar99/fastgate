@@ -110,23 +110,24 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-Use a named resource when a command test needs a self-contained service. The first adapter runs on Linux with a local Docker socket and a queue grant that can fund containers. One invocation of `runner = "command"` gets one private container per named service. This includes commands that write JUnit and command leaves inside `parts`. Native and per-file runners stop before launch if they name a resource. Use `resources = []` on leaves that need none. Configuration checks work without Docker.
+A boundary can name the resources its tests need. This build validates command recipes and reports their bindings. A selected test that needs one stops before launch and pass lookup while the execution support is being built. Keep existing database suites on `[database.<name>]`.
 
-This example assumes a prebuilt `orders-mail:test` image with a `mail serve` command that listens on port 8025 and returns HTTP 200 from `/ready`. The project’s tests read `MAIL_API`.
+This example assumes a project has a mail server with a wait command. It reads fixture files, runs under supervision and needs no separate cleanup command.
 
 ```yaml
 # .fastgate/resources/orders/mail.yaml
-kind: container
-image: orders-mail:test
-port: 8025
-health:
-  http: /ready
-  timeout: 20s
-command: [mail, serve]
-container-env:
-  MODE: test
-env:
-  MAIL_API: "http://{endpoint}"
+inputs: [bin/mail, "fixtures/mail/*.json"]
+share: per-worker
+identity:
+  run: [bin/mail, version]
+start:
+  - run: [bin/mail, serve, --dir, "{dir}", --port, "{port}"]
+    env:
+      MODE: test
+    background: true
+ready:
+  - run: [bin/mail, wait, --port, "{port}", --write, "{output}"]
+stop: []
 ```
 
 ```toml
@@ -147,12 +148,10 @@ resources = []
 - Put one YAML 1.2 mapping in each regular `.yaml` file under `.fastgate/resources/`. Subfolders group files. The name comes from the filename alone, so `orders/mail.yaml` supplies `mail`. Use a unique name across all folders, even when ignoring case. Start with a letter or digit. Letters, digits, underscores and hyphens are allowed. Links, includes and local overrides are refused.
 - Quote globs that start with `*`, such as `'*.sql'`, because YAML reads a leading star as an alias. Plain `on` and `no` are strings. Quote `"true"` or `"123"` when a string is required. Fastgate reports anchors, aliases, duplicate keys and unknown keys at the file and line.
 - A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
-- The only `kind` is `container`. Give a prebuilt `image` and one internal TCP `port` from 1 to 65535. The service must be self-contained. If its answer depends on a live upstream, use `cache-inputs = "never"` on the consumer because an image ID cannot describe that upstream.
-- Choose one `health` probe, either `http` with a local path for a 2xx GET without redirects or `tcp: true` for a connection. The default `timeout` is 30 seconds within the run deadline.
-- Optional `command` replaces the image command and keeps the entrypoint. `container-env` holds literal nonsecret service variables. `env` sets test variables. Only `{host}`, `{port}` and `{endpoint}` expand there. The endpoint is always loopback host and assigned port without a scheme. Avoid reserved names and collisions with another resource, database or target.
+- Declare all file dependencies under `inputs`, using checkout-relative globs. Write `inputs: []` only if the commands read no project files. An optional read-only `identity` command describes an outside dependency. Use `cache: never` if its result cannot be pinned.
+- Each `run` is a nonempty argument list. Its `env` belongs to that command. Reserve `FG_` and `FASTGATE_` for fastgate. Use literal program names. Arguments and variable values can refer to `{id}`, `{dir}`, `{port}`, `{output}` and the result of a declared identity command, `{identity}`. Escape literal braces by doubling them. The identity command itself cannot use instance values.
+- Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Supply ordered `stop` commands for external cleanup. Write `stop: []` only for supervised children and private files. Only `share: per-worker` is available here.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
-
-Commit the files. Run `fastgate run api` twice. A matching full pass needs no new container. `fastgate run api --no-cache` starts a fresh one. Docker publishes a private port on 127.0.0.1. Test setup steps receive no service variables. Keep preparation inside the command if it needs the service. Fastgate uses the local image ID and can pull a missing image on a miss. Update a local tag yourself when you want a newer build.
 
 The global `[resources]` table sets the memory limit for each private container. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
 

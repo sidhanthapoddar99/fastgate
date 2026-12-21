@@ -1,7 +1,8 @@
 use super::*;
 
 const MAIL: &str = ".fastgate/resources/mail.yaml";
-const SERVICE: &str = "kind: container\nimage: mail:1\nport: 8025\nhealth: {tcp: true}\nenv: {MAIL: 'http://{endpoint}'}\n";
+const SERVICE: &str =
+    "inputs: []\nstart:\n  - run: [mail, serve, '{port}']\n    env: {MODE: 'test'}\nstop: []\n";
 const BOUND: &str = "paths = ['api/**']\nresources = ['mail']\n";
 
 #[test]
@@ -148,32 +149,19 @@ fn unknown_and_duplicate_resources_name_the_source() {
 }
 
 #[test]
-fn binding_collisions_show_both_sites() {
-    let why = refused(&[
-        (MAIL, SERVICE),
-        (API, &format!("{}env={{MAIL='override'}}", api(BOUND))),
-    ]);
-    assert!(
-        why.iter().any(|e| e.3.contains("MAIL")
-            && format!("{e:?}").contains("api.toml")
-            && format!("{e:?}").contains("mail.yaml")),
-        "{why:?}"
-    );
-}
-
-#[test]
-fn container_fields_reject_bad_ports_probes_placeholders_and_reserved_names() {
+fn command_resource_rejects_bad_arguments_globs_and_environment() {
     for (before, after) in [
-        ("8025", "0"),
-        ("8025", "65536"),
-        ("tcp: true", "tcp: false"),
-        ("tcp: true", "http: 'bad'"),
-        ("tcp: true", "tcp: true, http: '/'"),
-        ("tcp: true", "tcp: true, timeout: '0s'"),
-        ("endpoint", "url"),
-        ("MAIL", "PATH"),
-        ("container", "compose"),
-        ("mail:1", "--bad"),
+        ("inputs: []", "inputs: ['../escape']"),
+        ("inputs: []", "inputs: ['[']"),
+        ("[mail, serve, '{port}']", "[]"),
+        ("[mail, serve, '{port}']", "['']"),
+        ("'{port}'", "'{unknown}'"),
+        ("'{port}'", "'{identity}'"),
+        ("mail, serve", "'{dir}', serve"),
+        ("MODE", "FG_ID"),
+        ("MODE", "FASTGATE_HOME"),
+        ("MODE", "bad=name"),
+        ("run: [mail", "background: true\n    run: [mail"),
     ] {
         let why = refused(&[(MAIL, &SERVICE.replace(before, after)), (API, &api(BOUND))]);
         assert!(why.iter().any(|e| e.1 == MAIL), "{after} {why:?}");
@@ -188,21 +176,15 @@ fn resource_files_count_toward_config_trust() {
     assert!(loaded.keyed_configs().any(|p| p == &path));
     let stable = || loaded.unchanged(std::time::Instant::now() + std::time::Duration::from_secs(5));
     assert!(stable());
-    std::fs::write(path, SERVICE.replace("mail:1", "mail:2")).unwrap();
+    std::fs::write(path, SERVICE.replace("serve", "check")).unwrap();
     assert!(!stable());
 }
 
 #[test]
-fn database_env_and_resource_env_must_be_distinct() {
-    let database = "[database.orders]\nimage='postgres:18'\nschemas=['app']\nbuild-template=['true']\nenv={MAIL='{url}'}";
+fn command_environment_is_private_to_the_step() {
+    let database = "[database.orders]\nimage='postgres:18'\nschemas=['app']\ninputs=['fastgate.toml']\nbuild-template=['true']\nenv={MODE='{url}'}";
     let text = format!("{}database='orders'", api(BOUND));
-    let errors = refused(&[(MAIL, SERVICE), ("fastgate.toml", database), (API, &text)]);
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.3.contains("MAIL") && e.3.contains("fastgate.toml")),
-        "{errors:?}"
-    );
+    loads(&[(MAIL, SERVICE), ("fastgate.toml", database), (API, &text)]);
 }
 
 #[test]
@@ -226,34 +208,44 @@ fn one_missing_boundary_resource_gives_one_diagnostic() {
 }
 
 const NESTED: &str = ".fastgate/resources/clients/dev/mail.yaml";
-const YAML: &str = "kind: container\nimage: mail:1\nport: 8025\nhealth:\n  tcp: true\n";
+const YAML: &str = "inputs: []\nstart: [{run: [serve]}]\nstop: []\n";
 
 #[test]
 fn yaml_resources_use_the_stem_and_preserve_yaml12_strings_and_locations() {
-    let service =
-        format!("{YAML}container-env:\n  SEND: no\n  MODE: on\ncommand: [serve, '*.sql']\n");
+    let service = format!(
+        "{YAML}identity:\n  run: [identify, '*.sql']\n  env:\n    SEND: no\n    MODE: on\n"
+    );
     let loaded = loads(&[(NESTED, &service), (API, &api(BOUND))]);
-    let def = &loaded.project.resource["mail"].value;
-    assert_eq!(def.container_env["SEND"].value, "no");
-    assert_eq!(def.container_env["MODE"].value, "on");
-    assert_eq!(def.command.as_ref().unwrap().value[1], "*.sql");
-    assert_eq!(def.image.source.file(), Some(Path::new(NESTED)));
-    assert_eq!(def.image.source.location("").unwrap().line, Some(2));
+    let run = loaded
+        .tree
+        .at(&["resource", "mail", "identity", "run"])
+        .unwrap();
+    assert_eq!(run.to_json(), serde_json::json!(["identify", "*.sql"]));
+    assert_eq!(
+        loaded
+            .tree
+            .at(&["resource", "mail", "identity", "env"])
+            .unwrap()
+            .to_json(),
+        serde_json::json!({"SEND":"no","MODE":"on"})
+    );
+    assert_eq!(run.source.file(), Some(Path::new(NESTED)));
+    assert_eq!(run.source.location("").unwrap().line, Some(5));
 }
 
 #[test]
 fn yaml_diagnostics_name_the_file_and_line_and_explain_bare_globs() {
     for (body, line, word) in [
-        ("health: &h {tcp: true}", 4, "anchor"),
-        ("health: *other", 4, "alias"),
-        ("health:\n  tcp: true\n  typo: no", 6, "typo"),
-        ("health: {tcp: true}\nextra: on", 5, "extra"),
-        ("health: {tcp: true}\ncommand:\n  - *.sql", 6, "quote"),
-        ("health: {tcp: true}\ncommand: [**/sql/*]", 5, "quote"),
-        ("health: {tcp: true}\nenv:\n  X: &anchor foo", 6, "anchor"),
-        ("health: {tcp: true}\nport: 80", 5, "port"),
+        ("ready: &h [{run: [serve]}]", 4, "anchor"),
+        ("ready: *other", 4, "alias"),
+        ("identity:\n  run: [serve]\n  typo: no", 6, "typo"),
+        ("extra: on", 4, "extra"),
+        ("identity:\n  run:\n    - *.sql", 6, "quote"),
+        ("identity: {run: [**/sql/*]}", 4, "quote"),
+        ("identity:\n  env:\n    X: &anchor foo", 6, "anchor"),
+        ("stop: []", 4, "stop"),
     ] {
-        let text = format!("kind: container\nimage: mail:1\nport: 8025\n{body}\n");
+        let text = format!("{YAML}{body}\n");
         let faults = refused(&[(NESTED, &text), (API, &api(BOUND))]);
         assert!(
             faults.iter().any(|(_, file, at, why)| file == NESTED
@@ -282,7 +274,7 @@ fn yaml_resources_reject_duplicate_stems_multiple_documents_and_non_yaml_files()
     for text in [
         format!("{YAML}---\n{YAML}"),
         "[]".into(),
-        format!("{YAML}command: [true, 1]"),
+        format!("{YAML}ready: [{{run: [true, 1]}}]"),
     ] {
         assert!(
             refused(&[(NESTED, &text), (API, &api(BOUND))])
@@ -290,4 +282,54 @@ fn yaml_resources_reject_duplicate_stems_multiple_documents_and_non_yaml_files()
                 .any(|(_, file, _, _)| file == NESTED)
         );
     }
+}
+
+#[test]
+fn command_resource_lists_inputs_and_stops_explicitly() {
+    let text = "inputs: []\nshare: per-worker\ncache: never\nidentity: {run: [tool, version]}\nstart:\n  - run: [tool, serve, '{port}']\n    background: true\nready:\n  - run: [tool, wait, '{id}']\nstop: []\n";
+    let loaded = loads(&[(NESTED, text), (API, &api(BOUND))]);
+    assert!(
+        loaded
+            .tree
+            .at(&["resource", "mail", "identity", "run"])
+            .is_some()
+    );
+    for missing in ["inputs: []\n", "stop: []\n"] {
+        let errors = refused(&[(NESTED, &text.replace(missing, "")), (API, &api(BOUND))]);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.1 == NESTED && e.3.contains(missing.split(':').next().unwrap())),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn command_resource_refuses_old_fields_and_unavailable_phases() {
+    let text = "inputs: []\nstart: [{run: [tool]}]\nstop: []\n";
+    for extra in [
+        "kind: container",
+        "image: name",
+        "share: run",
+        "prepare: []",
+        "postgres: {}",
+        "depends_on: []",
+        "identity: {run: []}",
+        "ready: [{run: [probe], background: true}]",
+    ] {
+        let errors = refused(&[(NESTED, &format!("{text}{extra}\n")), (API, &api(BOUND))]);
+        assert!(
+            errors.iter().any(|e| e.1 == NESTED && e.2 == Some(4)),
+            "{extra} {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_literal_identity_brace_needs_no_probe() {
+    loads(&[
+        (MAIL, &SERVICE.replace("{port}", "{{identity}}")),
+        (API, &api(BOUND)),
+    ]);
 }

@@ -407,31 +407,44 @@ fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
 }
 
 #[test]
-fn container_resource_schema_and_loader_agree() {
+fn command_resource_schema_and_loader_agree() {
     use serde_json::json;
     let validator = jsonschema::validator_for(&schema::resource()).expect("resource schema");
-    for (probe, allowed) in [
-        (json!({"health":{"tcp":true}}), true),
-        (json!({"health":{"http":"/ready","timeout":"5s"}}), true),
-        (json!({"health":{"tcp":false}}), false),
-        (json!({"health":{"tcp":true,"http":"/ready"}}), false),
-        (json!({"health":{"http":"//example.test"}}), false),
-        (json!({"health":{"http":"/bad path"}}), false),
-        (json!({"health":{"tcp":true,"timeout":"0s"}}), false),
+    for (document, allowed) in [
         (
-            json!({"health":{"tcp":true},"env":{"URL":"{wrong}"}}),
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":["one"],"share":"per-worker","start":[{"run":["serve"],"background":true}],"ready":[{"run":["probe"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[{"run":["halt"],"background":true}]}),
             false,
         ),
-        (json!({"health":{"tcp":true},"command":[]}), false),
-        (json!({"health":{"tcp":true},"extra":true}), false),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"],"background":true}],"stop":[]}),
+            false,
+        ),
+        (json!({"start":[{"run":["serve"]}],"stop":[]}), false),
+        (json!({"inputs":[],"start":[{"run":["serve"]}]}), false),
+        (json!({"inputs":[],"start":[],"stop":[]}), false),
+        (json!({"inputs":[],"start":[{"run":[]}],"stop":[]}), false),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"kind":"container"}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"share":"run"}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"identity":{"run":["tool"],"extra":2}}),
+            false,
+        ),
     ] {
-        let mut document = json!({"kind":"container","image":"mail:1","port":8025});
-        document
-            .as_object_mut()
-            .unwrap()
-            .extend(probe.as_object().unwrap().clone());
         assert_eq!(validator.is_valid(&document), allowed, "{document}");
-        // JSON flow mappings are valid YAML 1.2. Both readers see the same data.
         let text = document.to_string();
         assert_eq!(
             loads(&[
@@ -441,5 +454,12 @@ fn container_resource_schema_and_loader_agree() {
             allowed,
             "{text}"
         );
+    }
+}
+
+#[test]
+fn resource_commands_only_appear_in_owned_schemas() {
+    for schema in [schema::fragment(), schema::boundary(), schema::project()] {
+        assert!(schema["$defs"].get("ResourceCommand").is_none());
     }
 }
