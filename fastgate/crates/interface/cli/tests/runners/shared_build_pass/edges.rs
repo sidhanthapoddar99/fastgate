@@ -60,7 +60,9 @@ fn reads_data() {{
         write(root, "trailer/build.rs", build);
     });
 
-    let (doc, exit) = checkout.run(&names);
+    // Two cases start beside a build of one job, so the run needs memory for them.
+    let memory = [crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY];
+    let (doc, exit) = checkout.run_env(&names, &memory);
     let edited = "target/.fastgate-stream-edit-done";
     assert!(
         checkout.sample.dir.path().join(edited).exists(),
@@ -75,7 +77,7 @@ fn reads_data() {{
     // Both leaf and leaf2 started before trailer edited data.txt, so their own before != after
     // refuses storage without emitting FG6034.
     super::assert_no_stale_warning(&doc);
-    let (again, code) = checkout.run(&names);
+    let (again, code) = checkout.run_env(&names, &memory);
     assert_eq!(
         code, 1,
         "follow-up run must fail and never reuse a false pass: {again}"
