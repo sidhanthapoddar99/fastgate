@@ -56,9 +56,15 @@ fn exact(words: &[&str]) -> Option<(String, String)> {
     let need = need.split(';').next()?;
     let (name, version) = need.split_once("==")?;
     let version = version.trim_start_matches('=');
-    let name = name.split('[').next()?;
     let plain = |text: &str, more: &[char]| {
         !text.is_empty() && (text.chars()).all(|c| c.is_ascii_alphanumeric() || more.contains(&c))
+    };
+    let name = match name.split_once('[') {
+        None => name,
+        Some((name, extras)) => {
+            let extras = extras.strip_suffix(']')?;
+            plain(extras, &['-', '_', '.', ',']).then_some(name)?
+        }
     };
     (plain(name, &['-', '_', '.']) && plain(version, &['.', '+', '!', '-', '_']))
         .then(|| (name.to_owned(), version.to_owned()))
@@ -75,21 +81,19 @@ enum Meaning {
 /// one that is not found that way is missing here.
 fn meaning(line: &str) -> Result<Meaning, String> {
     let option = line.strip_prefix('-').unwrap_or(line);
-    let (option, file) = match option.split_once([' ', '=']) {
-        Some((option, file)) => (option, file.trim()),
-        // `-rother.txt`
-        None if !option.starts_with('-') && option.len() > 1 && option.is_char_boundary(1) => {
-            option.split_at(1)
-        }
-        None => (option, ""),
+    let (option, file) = match option.starts_with('-') {
+        true => option.split_once([' ', '=']).unwrap_or((option, "")),
+        // `-r other.txt`, and `-rother.txt` as well.
+        false => option.split_at_checked(1).unwrap_or((option, "")),
     };
+    let file = file.trim();
     match option {
         "r" | "-requirement" | "c" | "-constraint" => {}
         // The project itself installs nothing that a list could name.
         "e" | "-editable" if file.contains("://") => return Ok(Meaning::Package),
         _ => return Ok(Meaning::Nothing),
     }
-    let mut folders: Vec<&str> = file.split('/').collect();
+    let mut folders: Vec<&str> = file.split(['/', '\\']).collect();
     let name = folders.pop().unwrap_or(file);
     let here = !file.contains("://")
         && !(folders.iter()).any(|part| matches!(*part, "" | ".." | "vendor" | "node_modules"));
@@ -110,7 +114,7 @@ mod tests {
              web[fast]==1.0 ; python_version >= '3.12'  # via app\n\
              deep==2.0 \\\n    --hash=sha256:aa \\\n    --hash=sha256:bb\n\
              Spaced == 3.0\nexact===4.0\nfork @ git+https://example.com/fork@abc\n-e .\n\
-             -e git+https://example.com/more#egg=more\ntabs==5.0\t# via app\n\
+             -e git+https://example.com/more#egg=more\n-egit+https://example.com/most#egg=most\ntabs==5.0\t# via app\n\
              more==6.0 \\\n\t--hash=sha256:cc\nset==7.0 -C key=value\n",
         )
         .expect("reads");
@@ -128,7 +132,7 @@ mod tests {
             ("set", "7.0"),
         ];
         assert_eq!(seen, expected);
-        assert_eq!(lock.elsewhere, 2);
+        assert_eq!(lock.elsewhere, 3);
     }
 
     #[test]
@@ -144,6 +148,8 @@ mod tests {
             "-r ../requirements.txt",
             "-r https://example.com/requirements.txt",
             "-cbase.txt",
+            "-r requirements\\..\\requirements.txt",
+            "web[fast]>=1.0,==2.0",
         ] {
             assert!(read(line).is_err(), "{line}");
         }

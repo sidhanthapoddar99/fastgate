@@ -46,9 +46,13 @@ pub enum FailOn {
     /// No finding makes a gate red.
     #[default]
     None,
+    /// Every finding that has a severity.
     Low,
+    /// Medium, high and critical ones.
     Medium,
+    /// High and critical ones.
     High,
+    /// Only critical ones.
     Critical,
 }
 

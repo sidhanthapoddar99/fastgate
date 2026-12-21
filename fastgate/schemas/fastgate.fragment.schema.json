@@ -430,17 +430,28 @@
       "oneOf": [
         {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
-          ]
+          "const": "none",
+          "description": "No finding makes a gate red."
         },
         {
           "type": "string",
-          "const": "none",
-          "description": "No finding makes a gate red."
+          "const": "low",
+          "description": "Every finding that has a severity."
+        },
+        {
+          "type": "string",
+          "const": "medium",
+          "description": "Medium, high and critical ones."
+        },
+        {
+          "type": "string",
+          "const": "high",
+          "description": "High and critical ones."
+        },
+        {
+          "type": "string",
+          "const": "critical",
+          "description": "Only critical ones."
         }
       ],
       "description": "The least severity that makes a gate red."
@@ -469,6 +480,11 @@
           "description": "The day from which the finding counts again, such as `2027-03-01`. The day begins at 00:00\nUTC on every machine."
         }
       },
+      "required": [
+        "id",
+        "reason",
+        "until"
+      ],
       "description": "`[[vulnerabilities.accept]]`: one advisory that never makes a gate red until a day the project\nnames. It stays visible, with the reason and the day."
     },
     "EndDate": {

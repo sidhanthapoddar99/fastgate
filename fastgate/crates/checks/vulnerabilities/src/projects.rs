@@ -158,9 +158,9 @@ fn again(table: &Table, lists: &[(Language, ListState)], file: File) -> Result<L
             Some(kept) => {
                 let matches = match kept.matches {
                     Some(matches) => matches,
-                    None => check::matches(table, language, &kept.lock)?,
+                    None => check::matches(table, language, &table.packages(&key)?)?,
                 };
-                (Some(key), Outcome::of(&kept.lock, matches))
+                (Some(key), Outcome::of(&kept.summary, matches))
             }
         },
     };

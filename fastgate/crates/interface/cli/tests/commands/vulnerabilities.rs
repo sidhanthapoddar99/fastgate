@@ -200,6 +200,20 @@ fn a_run_ends_with_one_line_while_a_slow_refresh_goes_on() {
     assert_eq!(doc["vulnerabilities"]["findings"], json!({ "high": 1 }));
     let text = stdout(&sample.run(&["run"]));
     assert_eq!(text.matches(line).count(), 1, "{text}");
+    let last = stdout(&sample.run(&["last"]));
+    assert!(last.contains(line), "{last}");
+
+    // A table that cannot be read is said, also where no finding would make a gate red.
+    let folder = sample.home.path().join("fastgate/vulnerabilities");
+    for file in std::fs::read_dir(&folder).expect("its folder").flatten() {
+        if file.file_name().to_string_lossy().contains(".sqlite") {
+            std::fs::write(file.path(), "no table").expect("broken");
+        }
+    }
+    let (doc, out) = run();
+    assert_eq!(code(&out), 0);
+    assert_eq!(doc["vulnerabilities"]["verdict"], "unknown", "{doc:#}");
+    assert!(doc["vulnerabilities"]["line"].is_string(), "{doc:#}");
 }
 
 #[test]
@@ -212,7 +226,7 @@ fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     let (doc, out) = sample.json(COMMAND);
     assert_eq!(code(&out), 3, "{doc:#}");
     conforms(&sample, COMMAND, &doc);
-    assert_eq!(doc["vulnerabilities"]["unknown"][0]["about"], "everything");
+    assert_eq!(doc["vulnerabilities"]["unknown"][0]["about"], "off");
     let quiet = refresh(&sample, &address, &["--if-due"]);
     assert_eq!(code(&quiet), 0, "{}", stderr(&quiet));
     assert!(osv.asked().is_empty());

@@ -6,7 +6,7 @@ use crate::frame::spec::Failure;
 use crate::runview::project_id_of;
 use fastgate_base::time::now_ms;
 use fastgate_store::Home;
-use fastgate_vulnerabilities::{Accept, Every, Language, Policy, Report, Severity, Verdict};
+use fastgate_vulnerabilities::{About, Accept, Every, Language, Policy, Report, Severity, Verdict};
 use fastgate_workspace::config::keys::vulnerabilities::GlobalVulnerabilitiesSection;
 use fastgate_workspace::config::{Loaded, Vulnerabilities, load_global};
 use fastgate_workspace::git::Repo;
@@ -53,6 +53,7 @@ impl Project {
         if !machine.enabled {
             return Ok(Report::nothing(
                 &policy,
+                About::Off,
                 "this machine checks no project".to_owned(),
                 "set `enabled = true` under `[vulnerabilities]` in fastgate's global config"
                     .to_owned(),
@@ -87,6 +88,7 @@ impl Project {
             let why = failure.0.first().map(|fault| fault.cause.clone());
             Report::nothing(
                 &self.policy(Every(1)),
+                About::Everything,
                 why.unwrap_or_else(|| "the check failed".to_owned()),
                 "`fastgate vulnerabilities` says more".to_owned(),
             )

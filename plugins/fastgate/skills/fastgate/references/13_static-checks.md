@@ -21,11 +21,11 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Copy-pasted code | Clone detection | an opt-in command unit on the check rung | a refactor round |
 | Images and bundles build | Build verification | a command unit on the check rung | the first image or bundle |
 
-Filled units to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks as opt-in units (knip, deptry with `ruff check --select F401,F841`, bandit, pip-audit, `bun audit`, `cargo audit`, gitleaks and jscpd), and `templates/bun-web/` holds a build check (`app-build`). Copy the ones the project needs, and pin each one's tool in the project's tool file when its check joins, not before, because an unused pin is one more version to keep current. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs on the lint rung.
+Filled units to copy: `templates/apps-stack/` holds the dead-code, security, secret and copy-paste checks as opt-in units (knip, deptry with `ruff check --select F401,F841`, bandit, gitleaks and jscpd), and `templates/bun-web/` holds a build check (`app-build`). Copy the ones the project needs, and pin each one's tool in the project's tool file when its check joins, not before, because an unused pin is one more version to keep current. More fit the same shape: `govulncheck ./...` for Go, `staticcheck` for unused Go code (U1000), and `cargo udeps --workspace --all-targets` for Rust when the project pins a nightly toolchain for it. Clippy's `dead_code` already runs on the lint rung.
 
 An opt-in unit runs only when named, as `fastgate run knip gitleaks`, so the gate stays fast on every change. Run the opt-in checks by name when a stage closes, or when a change touched their subject, such as a new dependency. A check that reports zero on every run is one people stop reading, so keep the slow and rarely useful ones out of the default gate.
 
-Give a scanner whose answer depends on a database outside the repository `cache-inputs = "never"`: an advisory database changes without a commit, so a stored pass could hide a new advisory. A dead-code census and a clone count depend only on the files, so they keep their pass.
+Give a scanner of your own whose answer depends on a database outside the repository, such as `govulncheck`, `cache-inputs = "never"`: an advisory database changes without a commit, so a stored pass could hide a new advisory. A dead-code census and a clone count depend only on the files, so they keep their pass.
 
 ## Known vulnerabilities
 

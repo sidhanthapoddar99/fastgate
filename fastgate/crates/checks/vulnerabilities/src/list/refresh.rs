@@ -23,9 +23,10 @@ const WHOLE_MS: u64 = 30 * DAY_MS;
 /// The bytes of a zip's end that say where its directory is.
 const END: u32 = 1 << 10;
 
-/// The longest a refresh by itself may take, and the most memory it may map.
+/// The longest a refresh by itself may take, and the most memory it may map. Only Linux counts what
+/// a program maps in a way that says something about its memory.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 const MOST_MEMORY: u64 = 2 << 30;
 
 /// How often the lists are read again, in days.
@@ -90,7 +91,7 @@ pub fn refresh(
     };
     let mut table = Table::open(home)?;
     table.want(languages)?;
-    let mut done = Vec::new();
+    let mut due_now = Vec::new();
     for language in table.languages()? {
         let state = table.state(language)?.unwrap_or_default();
         let read = match when {
@@ -101,9 +102,15 @@ pub fn refresh(
             }
             When::Due(every) => due(every, language, Some(&state), malware),
         };
-        if !read {
-            continue;
+        if read {
+            due_now.push((language, state));
         }
+    }
+    // Noted before the first byte: one that is killed must not start again after every run.
+    let languages: Vec<Language> = due_now.iter().map(|(language, _)| *language).collect();
+    table.began(&languages, now_ms())?;
+    let mut done = Vec::new();
+    for (language, state) in due_now {
         let outcome = one(&mut table, source, language, &state, malware);
         if let Err(why) = &outcome {
             table.failed(language, now_ms(), why)?;
@@ -129,9 +136,10 @@ pub fn due(every: Every, language: Language, state: Option<&ListState>, malware:
     let other = |state: &ListState| {
         state.refreshed_ms.is_some() && state.malware != takes_malware(language, malware)
     };
-    // A list that was never refreshed is due for its age, so only the last try counts.
+    // A list read with the other setting is due whatever its age. Only a failed try waits.
     let asked = state.filter(|state| other(state)).map(|state| ListState {
         refreshed_ms: None,
+        tried_ms: state.tried_ms.filter(|_| state.error.is_some()),
         ..state.clone()
     });
     every.due(asked.as_ref().or(state), now)
@@ -289,8 +297,10 @@ fn order(source: &Source, file: &str, known: Option<&str>) -> Result<Order, Stri
     if directory.status != 206 || directory.etag.as_ref() != Some(&etag) {
         return Ok(Order::Unknown);
     }
-    let read = archive::malware_comes_last(&mut directory.body, size);
-    match read.map_err(|e| format!("{}: {e}", source.name()))? {
+    let last = archive::malware_comes_last(&mut directory.body, size);
+    let last = last.map_err(|e| format!("{}: {e}", source.name()))?;
+    directory.body.finish()?;
+    match last {
         true => Ok(Order::MalwareLast(etag)),
         false => Ok(Order::Unknown),
     }
@@ -301,9 +311,13 @@ fn order(source: &Source, file: &str, known: Option<&str>) -> Result<Order, Stri
 pub fn confine() {
     #[cfg(unix)]
     {
-        use rustix::process::{Resource, Rlimit, nice, setrlimit, setsid};
+        use rustix::process::{nice, setsid};
         let _ = setsid();
         let _ = nice(19);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::process::{Resource, Rlimit, setrlimit};
         let most = Some(MOST_MEMORY);
         let limit = Rlimit {
             current: most,

@@ -180,6 +180,15 @@ fn a_changed_setting_for_malware_is_due_at_once() {
     let due = |language, state, malware| due(Every(1), language, Some(&state), malware);
     assert!(!due(Npm, state(false), false) && due(Npm, state(false), true));
     assert!(due(Npm, state(true), false));
+    let just_now = ListState {
+        refreshed_ms: Some(now_ms()),
+        tried_ms: Some(now_ms()),
+        ..state(false)
+    };
+    assert!(
+        due(Npm, just_now, true),
+        "also when it was read a moment ago"
+    );
     assert!(!due(Rust, state(true), false), "it always has them");
 }
 
@@ -226,4 +235,20 @@ fn a_list_is_due_after_its_days_and_a_failed_try_waits_an_hour() {
     assert!(!daily.too_old(0, day(7)) && daily.too_old(0, day(7) + 1));
     assert!(!Every(10).too_old(0, day(20)) && Every(10).too_old(0, day(20) + 1));
     assert!(Every(0).too_old(0, day(8)));
+}
+
+#[test]
+fn a_refresh_that_was_killed_waits_like_one_that_failed() {
+    let (_keep, home) = home();
+    want(&home, Npm);
+    let mut table = Table::open(&home).expect("a table");
+    table.began(&[Npm], now_ms()).expect("noted");
+    let state = state(&home, Npm);
+    assert!(state.error.is_some() && !due(Every(1), Npm, Some(&state), false));
+    // Neither does a changed setting start it again at once.
+    let state = ListState {
+        refreshed_ms: Some(1),
+        ..state
+    };
+    assert!(!due(Every(1), Npm, Some(&state), true));
 }

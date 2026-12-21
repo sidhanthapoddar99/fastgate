@@ -4,10 +4,12 @@
 use super::Report;
 
 impl Report {
-    /// Checks the project's packages, always after the rungs: a stored pass says nothing about a
-    /// list that changed since. `files` are the project's files when the caller knows them.
-    pub(in crate::commands::gate) fn judge_packages(&mut self, files: Option<&[String]>) {
-        self.judged = (self.packages.take()).map(|packages| packages.judge(files));
+    /// Checks the project's packages after the rungs of a gate that ran: a stored pass says nothing
+    /// about a list that changed since. An interrupted gate has its answer already.
+    pub(in crate::commands::gate) fn judge_packages(&mut self) {
+        if !self.was_interrupted() {
+            self.judged = (self.packages.take()).map(|packages| packages.judge(None));
+        }
     }
 
     /// Tests alone answer for the tests alone.

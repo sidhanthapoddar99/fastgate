@@ -151,6 +151,8 @@ impl Stream {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
         let packages = self.live.lock().packages.take();
+        // Nobody waits for more after an interrupt.
+        let packages = packages.filter(|_| printed.exit != 130);
         let packages = packages.and_then(|check| check.join().ok());
         if let Some(judged) = &packages
             && doc["command"] == "run"

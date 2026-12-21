@@ -50,7 +50,24 @@ pub(crate) struct Lock {
     pub(crate) members: Option<Vec<String>>,
 }
 
+/// What an answer says of a lockfile beside its findings. It is kept on its own, because a check
+/// whose findings are kept needs no more and the packages of a large project are long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Summary {
+    pub(crate) packages: usize,
+    pub(crate) elsewhere: usize,
+    pub(crate) members: Option<Vec<String>>,
+}
+
 impl Lock {
+    pub(crate) fn summary(&self) -> Summary {
+        Summary {
+            packages: self.packages.len(),
+            elsewhere: self.elsewhere,
+            members: self.members.clone(),
+        }
+    }
+
     /// Each version of a package once, by the spelling `name` gives it. Production wins.
     pub(crate) fn once(mut self, name: impl Fn(&str) -> String) -> Self {
         let mut seen: HashMap<(String, String), usize> = HashMap::new();

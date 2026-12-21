@@ -229,6 +229,9 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
     let located = fastgate_store::locate()?;
     if clear {
         let home = Home::existing(&located)?;
+        let warnings = home
+            .as_ref()
+            .map_or_else(Vec::new, |home| home.warnings().to_vec());
         let home = home.map(|home| (Table::size(&home), home));
         let bytes = home.as_ref().map_or(0, |(bytes, _)| *bytes);
         if let Some((1.., home)) = &home {
@@ -239,6 +242,7 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
                 "Removed the lists of known vulnerabilities, {}.\n",
                 fastgate_base::format::bytes(bytes)
             ))
+            .diagnostics(warnings)
             .field("cleared_bytes", bytes)
             .field("lists", json!([])));
     }

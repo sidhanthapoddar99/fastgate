@@ -110,8 +110,9 @@ pub(super) fn line(report: &Report) -> Option<String> {
         said.push(found);
     }
     let stops = report.fail_on.is_some();
-    let mut unknown = (report.unknown.iter())
-        .filter(|unknown| stops || matches!(unknown.about, About::List | About::Lockfile));
+    let mut unknown = (report.unknown.iter()).filter(|unknown| {
+        stops || !matches!(unknown.about, About::Off | About::Manifest | About::Finding)
+    });
     if let Some(first) = unknown.next() {
         let place = first.path.as_ref().map(|path| format!("{path}: "));
         let place = place.unwrap_or_default();

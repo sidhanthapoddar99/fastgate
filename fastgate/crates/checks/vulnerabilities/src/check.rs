@@ -3,7 +3,7 @@
 
 use crate::language::Language;
 use crate::list::{Detail, Kind, ListState, Table, Versions};
-use crate::lockfile::{self, Found, Lock, Package};
+use crate::lockfile::{self, Found, Lock, Package, Summary};
 use crate::severity::Severity;
 use crate::version::{Version, Within, later, same, within};
 use fastgate_base::fs::regular::{self, Refused};
@@ -66,9 +66,9 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub(crate) fn of(lock: &Lock, matches: Vec<Match>) -> Self {
+    pub(crate) fn of(lock: &Summary, matches: Vec<Match>) -> Self {
         Self::Read {
-            packages: lock.packages.len(),
+            packages: lock.packages,
             elsewhere: lock.elsewhere,
             matches,
         }
@@ -161,37 +161,39 @@ pub fn check(
                 continue;
             }
         };
-        covers.push((found, read.lock.members.clone()));
+        covers.push((found, read.summary.members.clone()));
         checked.lockfiles.push(Lockfile {
             path: found.path.clone(),
             language: found.language,
             key: Some(read.key.clone()),
             outcome: match read.matches.as_ref().filter(|_| generation > 0) {
                 None => Outcome::NoList,
-                Some(matches) => Outcome::of(&read.lock, matches.clone()),
+                Some(matches) => Outcome::of(&read.summary, matches.clone()),
             },
         });
         match read.used_ms {
-            None => fresh.push((read, found.language, generation)),
             Some(at) if now.saturating_sub(at) > DAY_MS => used.push(read.key),
             Some(_) => {}
+            None => fresh.push((read, found.language, generation)),
         }
     }
     table.release()?;
     if !new.is_empty() {
-        table.want(&new)?;
+        table.meets(&new);
     }
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
     table.used(&used, now);
     // Before a list was ever read there is nothing to match, and the refresh that brings it
     // matches what is kept here.
     let keep: Vec<_> = (fresh.iter())
-        .map(|(read, language, generation)| crate::list::Keep {
-            key: &read.key,
-            language: *language,
-            lock: &read.lock,
-            generation: *generation,
-            matches: read.matches.as_deref().unwrap_or_default(),
+        .filter_map(|(read, language, generation)| {
+            Some(crate::list::Keep {
+                key: &read.key,
+                language: *language,
+                lock: read.lock.as_ref()?,
+                generation: *generation,
+                matches: read.matches.as_deref().unwrap_or_default(),
+            })
         })
         .collect();
     table.keep(&keep, now);
@@ -210,7 +212,9 @@ pub fn check(
 /// One lockfile with its matches.
 struct Read {
     key: String,
-    lock: Lock,
+    summary: Summary,
+    /// `None` when all that is asked of it is kept.
+    lock: Option<Lock>,
     matches: Option<Vec<Match>>,
     /// When a check last used what is kept. `None`: it is not kept yet in this form.
     used_ms: Option<u64>,
@@ -236,12 +240,13 @@ fn read_one(
         Some(kept) if kept.matches.is_some() => {
             return Ok(Some(Read {
                 key,
-                lock: kept.lock,
+                summary: kept.summary,
+                lock: None,
                 matches: kept.matches,
                 used_ms: Some(kept.used_ms),
             }));
         }
-        Some(kept) => kept.lock,
+        Some(_) => table.packages(&key)?,
         // It may not be text at all.
         None if found.format == lockfile::Format::Unread => found.format.read("")?,
         None => {
@@ -256,7 +261,8 @@ fn read_one(
     };
     Ok(Some(Read {
         key,
-        lock,
+        summary: lock.summary(),
+        lock: Some(lock),
         matches,
         used_ms: None,
     }))

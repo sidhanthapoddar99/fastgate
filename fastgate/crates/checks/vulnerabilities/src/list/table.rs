@@ -5,7 +5,7 @@ use super::changes::moment;
 use super::record::{Advisory, Affected, Kind, Versions};
 use crate::check::Match;
 use crate::language::Language;
-use crate::lockfile::Lock;
+use crate::lockfile::{Lock, Summary};
 use crate::severity::Severity;
 use fastgate_store::{Area, Home};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS affected_name ON affected (language, name);
 CREATE INDEX IF NOT EXISTS affected_advisory ON affected (advisory);
 CREATE TABLE IF NOT EXISTS lockfile (
     key TEXT PRIMARY KEY,
-    language TEXT NOT NULL, packages TEXT NOT NULL,
+    language TEXT NOT NULL, summary TEXT NOT NULL, packages TEXT NOT NULL,
     generation INTEGER NOT NULL, matches TEXT NOT NULL,
     used_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
@@ -179,10 +179,21 @@ impl Table {
 
     /// Notes that a project here uses these languages, so a refresh reads their lists.
     pub(crate) fn want(&mut self, languages: &[Language]) -> Result<(), String> {
+        self.write(|tx| wanted(tx, languages))
+    }
+
+    /// As [`Table::want`] for a check, which leaves it to the next one while a refresh writes.
+    pub(crate) fn meets(&mut self, languages: &[Language]) {
+        self.try_write(|tx| wanted(tx, languages));
+    }
+
+    /// Notes that a refresh of these lists began, so one that never ends counts as a failed try.
+    pub(crate) fn began(&mut self, languages: &[Language], now: u64) -> Result<(), String> {
         self.write(|tx| {
             for language in languages {
-                let sql = "INSERT OR IGNORE INTO list (language) VALUES (?1)";
-                tx.execute(sql, [language.id()])?;
+                let sql = "UPDATE list SET tried_ms = ?2, error = ?3 WHERE language = ?1";
+                let why = "it began and has not ended";
+                tx.execute(sql, params![language.id(), now, why])?;
             }
             Ok(())
         })
@@ -349,14 +360,21 @@ impl Table {
                 false => None,
             };
             Ok(Kept {
-                lock: json(&row.get::<_, String>(0)?)?,
+                summary: json(&row.get::<_, String>(0)?)?,
                 matches,
                 used_ms: row.get(3)?,
             })
         };
-        let sql = "SELECT packages, generation, matches, used_ms FROM lockfile WHERE key = ?1";
+        let sql = "SELECT summary, generation, matches, used_ms FROM lockfile WHERE key = ?1";
         let kept = self.conn.query_row(sql, [key], read).optional();
         kept.map_err(unread)
+    }
+
+    /// The packages of the kept lockfile of this key, which only a match needs.
+    pub(crate) fn packages(&self, key: &str) -> Result<Lock, String> {
+        let sql = "SELECT packages FROM lockfile WHERE key = ?1";
+        let read = |row: &Row<'_>| json(&row.get::<_, String>(0)?);
+        self.conn.query_row(sql, [key], read).map_err(unread)
     }
 
     /// Notes that the lockfiles of these keys are still in use, once a day.
@@ -425,10 +443,11 @@ impl Table {
         self.try_write(|tx| {
             for kept in lockfiles {
                 tx.execute(
-                    "INSERT OR REPLACE INTO lockfile VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT OR REPLACE INTO lockfile VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         kept.key,
                         kept.language.id(),
+                        text(&kept.lock.summary())?,
                         text(kept.lock)?,
                         kept.generation,
                         text(kept.matches)?,
@@ -488,7 +507,7 @@ impl Table {
 
 /// What a check kept of a lockfile.
 pub(crate) struct Kept {
-    pub(crate) lock: Lock,
+    pub(crate) summary: Summary,
     /// `None` when the list changed since.
     pub(crate) matches: Option<Vec<Match>>,
     pub(crate) used_ms: u64,
@@ -501,6 +520,14 @@ pub(crate) struct Keep<'a> {
     pub(crate) lock: &'a Lock,
     pub(crate) generation: u64,
     pub(crate) matches: &'a [Match],
+}
+
+fn wanted(tx: &Transaction<'_>, languages: &[Language]) -> Sql<()> {
+    for language in languages {
+        let sql = "INSERT OR IGNORE INTO list (language) VALUES (?1)";
+        tx.execute(sql, [language.id()])?;
+    }
+    Ok(())
 }
 
 fn insert(tx: &Transaction<'_>, language: Language, advisories: &[Advisory]) -> Sql<()> {

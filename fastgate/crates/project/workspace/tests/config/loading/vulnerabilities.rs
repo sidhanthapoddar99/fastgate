@@ -78,3 +78,34 @@ fn the_machines_keys_have_their_defaults_and_their_range() {
         faults[0].cause
     );
 }
+
+#[test]
+fn each_accepted_advisory_has_its_own_faults_in_its_own_file() {
+    let bad = |id: &str| ACCEPT.replace("\"r\"", "1").replace("CVE-1", id);
+    let main = format!(
+        "[general]\ninclude = [\"part.toml\"]\n{}{}{TARGET}",
+        bad("CVE-1"),
+        bad("CVE-2")
+    );
+    let s = Setup::new(
+        &[("fastgate.toml", &main), ("part.toml", &bad("CVE-3"))],
+        &[],
+    );
+    let faults = s
+        .load(&[], &[])
+        .expect_err("three reasons that are no text");
+    let mut places: Vec<_> = (faults.iter())
+        .filter_map(|fault| fault.location.as_ref())
+        .map(|at| {
+            let file = at.file.file_name().expect("a name").to_string_lossy();
+            format!("{file} {}", at.key.as_deref().unwrap_or_default())
+        })
+        .collect();
+    places.sort();
+    let expected = [
+        "fastgate.toml vulnerabilities.accept[0].reason",
+        "fastgate.toml vulnerabilities.accept[1].reason",
+        "part.toml vulnerabilities.accept[0].reason",
+    ];
+    assert_eq!(places, expected, "{faults:#?}");
+}

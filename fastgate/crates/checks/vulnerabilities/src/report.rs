@@ -80,7 +80,9 @@ pub struct Finding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum About {
-    /// This machine or the project as a whole, so nothing was checked.
+    /// This machine checks no project.
+    Off,
+    /// The check itself could not run, so nothing was checked.
     Everything,
     /// The list of a language is missing or old.
     List,
@@ -221,11 +223,11 @@ impl Report {
     }
 
     /// The answer when the check could not begin, for the reason `why`.
-    pub fn nothing(policy: &Policy, why: String, settle: String) -> Self {
+    pub fn nothing(policy: &Policy, about: About, why: String, settle: String) -> Self {
         let mut report = Self::new(Checked::default(), policy, 0);
         report.verdict = Verdict::Unknown;
         report.unknown.push(Unknown {
-            about: About::Everything,
+            about,
             path: None,
             language: None,
             why,

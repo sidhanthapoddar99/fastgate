@@ -160,6 +160,10 @@ exit: Some(0)
       ],
       "read_at_ms": <live>
     },
+    "vulnerabilities": {
+      "state": "none",
+      "why": "no project's packages were checked yet: `fastgate run` and `fastgate vulnerabilities` check them"
+    },
     "commands": {
       "state": "read",
       "runs": [

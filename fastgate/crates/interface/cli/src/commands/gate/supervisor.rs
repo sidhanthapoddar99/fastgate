@@ -60,6 +60,8 @@ pub(super) fn run(
     };
     let mut warnings = supervise(ctx, args, mode, &locked, report)?;
     warnings.extend(local);
+    // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
+    report.judge_packages();
     report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
     Ok(warnings)
 }

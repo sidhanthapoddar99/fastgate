@@ -19,6 +19,7 @@ pub(super) fn read(text: &str) -> Result<Lock, String> {
                 block = None;
                 continue;
             }
+            ([_, "()"], None) | ([_, "(", ")"], None) => continue,
             ([verb, "("], None) => {
                 block = Some(*verb);
                 continue;
@@ -179,7 +180,7 @@ replace (
     fn a_line_is_read_as_go_reads_it() {
         let lock = read(
             "\u{feff}module \"example.com/app\"\ngo 1.24rc1\nrequire `example.com/a` v1.0.0//indirect\n\
-             require example.com/b v1.0.0\nreplace example.com/b => \"../my dir\"\n",
+             require example.com/b v1.0.0\nrequire ()\nexclude ( )\nreplace example.com/b => \"../my dir\"\n",
         );
         let lock = lock.expect("reads");
         assert_eq!(lock.packages.len(), 1);

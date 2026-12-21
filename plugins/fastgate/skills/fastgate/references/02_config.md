@@ -80,6 +80,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | Keys and values it adds |
 |---|---|
+| 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]` |
 | 0.5.0 | `resources` on a boundary or a target, and the files in `.fastgate/resources/` |
 | 0.4.3 | `[gate.without-paths]` |
 | 0.4.2 | root and nested `.fastignore` files, `runner = "bun-check"` and `[typescript.typecheck] checker` |
@@ -194,7 +195,7 @@ until = 2027-03-01                       # it counts again from this day
 
 - With `fail-on`, a gate exits 1 for a finding as bad or worse, also when every check answered from its last pass. `fastgate run`, and a gate of tests alone, keep their own exit and only show the line.
 - With `fail-on`, a gate also exits 3 for anything that could not be checked: a list never read on this machine, a lockfile that cannot be read, a manifest without a lockfile, or a finding without a severity. Each has a way out: a refresh, a commit, `exclude`, or `accept`.
-- A CI machine is new each time and never reads a list by itself, so its first gate exits 3 until a step before it runs `fastgate vulnerabilities refresh`.
+- A CI machine is new each time and never reads a list by itself, so its first gate exits 3 until a step before it runs `fastgate vulnerabilities refresh` (`09_wiring.md` § In CI).
 - Ask the user before you accept a finding or widen `exclude`, because both hide a risk that is theirs. An accepted finding stays in the output with its reason and its day. Without a reason or a day it is an error.
 - `development = false` trusts the lockfile. Cargo, Go, NuGet, yarn and `requirements.txt` do not say what only development needs, so there every finding counts.
 - No personal file sets these keys, so everybody's gate gives the same answer.

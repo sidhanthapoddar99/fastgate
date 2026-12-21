@@ -70,9 +70,15 @@ pub(crate) const SPEC: Spec = Spec {
         related: &["lint", "typecheck", "run", "check"],
         exit_codes: &[
             (0, "all requested checks passed"),
-            (1, "a rung failed and stopped the ladder"),
+            (
+                1,
+                "a rung failed and stopped the ladder, or a package has a vulnerability that `[vulnerabilities] fail-on` calls red",
+            ),
             (2, "the command line is invalid"),
-            (3, "one or more required checks could not run"),
+            (
+                3,
+                "one or more required checks could not run, or with `fail-on` a package could not be checked",
+            ),
             (130, "the ladder was interrupted"),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/gate.json")),
@@ -161,7 +167,6 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         Ok(warnings) => (report, warnings),
         Err(fault) => (report.refused(fault), Vec::new()),
     };
-    report.judge_packages(None);
     let costs = report.costs(ctx.admission.evidence());
     crate::runview::record::settle(None, costs, report.exit());
     Ok(report.publish(ctx.json, warnings))

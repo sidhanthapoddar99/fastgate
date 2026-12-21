@@ -193,13 +193,15 @@ fn machine_part(name: &str, section: &mut Json) -> bool {
     !keys.is_empty()
 }
 
-/// The same key in lower layers. Rules and skipped cases are entries, not settings: one layer's rule `[2]` is not
+/// The same key in lower layers. Rules, skipped cases and accepted findings are entries, not settings: one layer's rule `[2]` is not
 /// another's, so they have no shadows.
 fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
     let Some(Step::Key(section)) = path.first() else {
         return Vec::new();
     };
-    if section == "rule" || section == "skip" {
+    let accepted = section == "vulnerabilities"
+        && matches!(path.get(1), Some(Step::Key(key)) if key == "accept");
+    if section == "rule" || section == "skip" || accepted {
         return Vec::new();
     }
     let shared = section == "reserve"

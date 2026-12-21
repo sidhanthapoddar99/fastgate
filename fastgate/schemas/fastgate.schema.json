@@ -1609,17 +1609,28 @@
       "oneOf": [
         {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
-          ]
+          "const": "none",
+          "description": "No finding makes a gate red."
         },
         {
           "type": "string",
-          "const": "none",
-          "description": "No finding makes a gate red."
+          "const": "low",
+          "description": "Every finding that has a severity."
+        },
+        {
+          "type": "string",
+          "const": "medium",
+          "description": "Medium, high and critical ones."
+        },
+        {
+          "type": "string",
+          "const": "high",
+          "description": "High and critical ones."
+        },
+        {
+          "type": "string",
+          "const": "critical",
+          "description": "Only critical ones."
         }
       ],
       "description": "The least severity that makes a gate red."

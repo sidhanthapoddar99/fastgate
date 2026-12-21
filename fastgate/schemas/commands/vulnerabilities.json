@@ -177,20 +177,21 @@
                 "properties": {
                   "about": {
                     "enum": [
+                      "off",
                       "everything",
                       "list",
                       "lockfile",
                       "manifest",
                       "finding"
                     ],
-                    "description": "everything: nothing was checked. list: a language's list is missing or old. manifest: it has no lockfile. finding: nobody can judge it."
+                    "description": "off: this machine checks no project. everything: the check itself could not run. list: a language's list is missing or old. lockfile: it could not be read. manifest: it has no lockfile. finding: nobody can judge it."
                   },
                   "path": {
                     "type": [
                       "string",
                       "null"
                     ],
-                    "description": "The file it is about; null for a list and for everything."
+                    "description": "The file it is about; null for a list, for off and for everything."
                   },
                   "language": {
                     "enum": [

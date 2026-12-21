@@ -15,17 +15,12 @@ pub(super) const FLAG: &str = "if-due";
 /// Starts it when a list that a project here uses is due. Never in CI, where the machine is gone
 /// before the next run, and never inside another run, whose clean-up would wait for it or end it.
 pub(crate) fn start_refresh(home: &Home) {
-    let ci = std::env::var("CI").ok();
-    if !may_start(ci.as_deref(), std::env::var_os(LEASE_ENV).is_some()) || !due(home) {
+    let inside_a_run = std::env::var_os(LEASE_ENV).is_some();
+    if inside_a_run || fastgate_base::starter::in_ci() || !due(home) {
         return;
     }
     // A refresh that cannot start is tried again after the next answer.
-    let _ = start();
-}
-
-/// `ci` is the variable itself, because an agent in CI counts as an agent.
-fn may_start(ci: Option<&str>, inside_a_run: bool) -> bool {
-    matches!(ci, None | Some("" | "0" | "false")) && !inside_a_run
+    let _ = start(home);
 }
 
 /// Whether the network may be asked now, and has something to say. The cheap answers come first.
@@ -36,6 +31,9 @@ fn due(home: &Home) -> bool {
     let Ok(machine) = check::machine(home) else {
         return false;
     };
+    if !machine.enabled || machine.refresh_days == 0 {
+        return false;
+    }
     let every = Every(machine.refresh_days);
     let malware = machine.npm_malware;
     let Ok(table) = Table::open(home) else {
@@ -45,16 +43,14 @@ fn due(home: &Home) -> bool {
         let state = table.state(language).ok().flatten();
         fastgate_vulnerabilities::due(every, language, state.as_ref(), malware)
     };
-    machine.enabled && (table.languages().unwrap_or_default().into_iter()).any(is_due)
+    (table.languages().unwrap_or_default().into_iter()).any(is_due)
 }
 
-fn start() -> std::io::Result<()> {
+fn start(home: &Home) -> std::io::Result<()> {
     let mut command = Command::new(fastgate_base::own_program::startable()?);
     command.args(["vulnerabilities", "refresh", "--if-due"]);
     // Its folder would else keep a removed worktree busy.
-    if let Ok(home) = fastgate_store::locate() {
-        command.current_dir(home.path);
-    }
+    command.current_dir(home.root());
     fastgate_base::launch::detached(&mut command)
 }
 
@@ -75,12 +71,6 @@ pub(super) fn refresh() -> Result<Outcome, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn neither_ci_nor_a_run_starts_a_refresh() {
-        assert!(may_start(None, false) && may_start(Some("false"), false));
-        assert!(!may_start(Some("true"), false) && !may_start(None, true));
-    }
 
     #[test]
     fn nothing_is_due_on_a_machine_no_project_used_a_list_on() {

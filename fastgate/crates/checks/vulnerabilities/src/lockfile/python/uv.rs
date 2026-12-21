@@ -4,6 +4,7 @@ use crate::lockfile::Lock;
 use crate::lockfile::graph::{From, Graph, Names};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -48,14 +49,18 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
     let (mut graph, mut names) = (Graph::default(), Names::default());
     let mut members = Vec::new();
     for entry in &file.package {
-        for folder in ["editable", "virtual", "directory"] {
-            let folder = entry.source.get(folder).and_then(toml::Value::as_str);
-            members.extend(folder.map(crate::lockfile::member));
-        }
-        let is = |kind: &str| entry.source.contains_key(kind);
-        let from = if is("registry") {
+        let folder = ["editable", "virtual", "directory"]
+            .iter()
+            .find_map(|kind| {
+                let folder = entry.source.get(*kind)?.as_str()?;
+                // A folder outside the lockfile's own is another project's.
+                let outside = Path::new(folder).is_absolute() || folder.starts_with("..");
+                (!outside).then(|| crate::lockfile::member(folder))
+            });
+        let from = if entry.source.contains_key("registry") {
             From::Registry
-        } else if is("editable") || is("virtual") || is("directory") {
+        } else if let Some(folder) = folder {
+            members.push(folder);
             From::Project
         } else {
             From::Elsewhere
@@ -121,6 +126,11 @@ version = "0.1"
 source = { git = "https://example.com/fork#abc" }
 
 [[package]]
+name = "beside"
+version = "0.1"
+source = { directory = "../beside" }
+
+[[package]]
 name = "test"
 version = "1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -144,7 +154,7 @@ fast = [{ name = "deep" }]
             ("web", false, Some("web")),
         ];
         assert_eq!(seen, expected);
-        assert_eq!(lock.elsewhere, 1);
+        assert_eq!(lock.elsewhere, 2);
         assert_eq!(lock.members, Some(vec![String::new()]));
         assert!(read("version = 2").is_err());
     }

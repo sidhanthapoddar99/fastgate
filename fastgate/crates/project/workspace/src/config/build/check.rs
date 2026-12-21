@@ -47,9 +47,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "gate" => check_fields::<crate::config::keys::gate::GateSection>(node, name, &sink),
             "merge" => check_fields::<crate::config::keys::merge::MergeSection>(node, name, &sink),
-            "vulnerabilities" => check_fields::<
-                crate::config::keys::vulnerabilities::VulnerabilitiesSection,
-            >(node, name, &sink),
+            "vulnerabilities" => vulnerabilities(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
@@ -476,6 +474,15 @@ fn per_file_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         && let Err(why) = file_matcher(&globs.value)
     {
         faults.push(globs.diagnostic(&codes::config::BAD_VALUE, why));
+    }
+}
+
+/// Each accepted finding is checked on its own, so one with a fault hides no other.
+fn vulnerabilities(node: &Node, key: &str, sink: &Sink) {
+    use crate::config::keys::vulnerabilities::{AcceptDef, VulnerabilitiesSection};
+    check_fields_except::<VulnerabilitiesSection>(node, key, &["accept"], sink);
+    if let Some(accept) = node.at(&["accept"]) {
+        each_element::<AcceptDef>(accept, &join_key(key, "accept"), sink);
     }
 }
 

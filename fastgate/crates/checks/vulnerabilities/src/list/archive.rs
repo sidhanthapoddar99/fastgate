@@ -85,27 +85,71 @@ pub(crate) fn directory(end: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Whether every malware record comes after every other one, by a zip's whole directory of `size`
-/// bytes. The zip holds its entries in the order of that directory.
+/// bytes. It says so only where the zip holds its entries in the order of that directory.
 pub(crate) fn malware_comes_last(directory: &mut impl Read, size: u32) -> std::io::Result<bool> {
     const ENTRY: &[u8] = b"PK\x01\x02";
     let (mut left, mut harmful) = (u64::from(size), false);
+    let mut before = None;
     while left > 0 {
         let mut head = [0; 46];
         directory.read_exact(&mut head)?;
         let long = |at: usize| u64::from(u16::from_le_bytes([head[at], head[at + 1]]));
         let (name, rest) = (long(28), long(30) + long(32));
-        if !head.starts_with(ENTRY) {
+        let place = u32::from_le_bytes([head[42], head[43], head[44], head[45]]);
+        // One at the largest number has its place elsewhere, so it says nothing here.
+        let in_order = before.is_none_or(|before| before < place) && place != u32::MAX;
+        if !head.starts_with(ENTRY) || !in_order {
             return Ok(false);
         }
-        let mut text = Vec::new();
-        directory.by_ref().take(name).read_to_end(&mut text)?;
-        std::io::copy(&mut directory.by_ref().take(rest), &mut std::io::sink())?;
+        before = Some(place);
+        let mut text = vec![0; usize::try_from(name).unwrap_or_default()];
+        directory.read_exact(&mut text)?;
+        let skipped = std::io::copy(&mut directory.by_ref().take(rest), &mut std::io::sink())?;
+        let Some(after) = left.checked_sub(head.len() as u64 + name + rest) else {
+            return Ok(false);
+        };
+        if skipped != rest {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
         let one = text.starts_with(MALWARE.as_bytes());
         if harmful && !one {
             return Ok(false);
         }
         harmful |= one;
-        left = left.saturating_sub(head.len() as u64 + name + rest);
+        left = after;
     }
     Ok(harmful)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory entry of a file that starts at `place`.
+    fn entry(name: &str, place: u32) -> Vec<u8> {
+        let mut entry = vec![0; 46];
+        entry[..4].copy_from_slice(b"PK\x01\x02");
+        entry[28] = u8::try_from(name.len()).expect("a short name");
+        entry[42..].copy_from_slice(&place.to_le_bytes());
+        entry.extend(name.bytes());
+        entry
+    }
+
+    #[test]
+    fn malware_comes_last_only_where_the_files_lie_in_the_directorys_order() {
+        let last = |entries: &[Vec<u8>], more: usize| {
+            let bytes = entries.concat();
+            let size = u32::try_from(bytes.len() + more).expect("a small zip");
+            malware_comes_last(&mut &bytes[..], size)
+        };
+        let (known, harmful) = (entry("GHSA-1.json", 0), entry("MAL-1.json", 90));
+        assert!(last(&[known.clone(), harmful.clone()], 0).expect("read"));
+        assert!(!last(&[harmful.clone(), known.clone()], 0).expect("read"));
+        // The directory names the malware last, and its file lies first.
+        let after = entry("GHSA-1.json", 200);
+        assert!(!last(&[after, harmful.clone()], 0).expect("read"));
+        let elsewhere = entry("MAL-1.json", u32::MAX);
+        assert!(!last(&[known.clone(), elsewhere], 0).expect("read"));
+        assert!(last(&[known, harmful], 9).is_err(), "it ended early");
+    }
 }

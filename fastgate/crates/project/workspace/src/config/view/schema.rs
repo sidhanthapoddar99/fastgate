@@ -188,6 +188,7 @@ fn part_of(mut v: Value) -> Value {
         for (name, def) in defs.iter_mut() {
             if name != "RuleDef"
                 && name != "SkipDef"
+                && name != "AcceptDef"
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");

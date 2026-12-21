@@ -325,6 +325,10 @@ impl Report {
         )]);
     }
 
+    fn was_interrupted(&self) -> bool {
+        self.ladder_exit() == 130
+    }
+
     pub(super) fn interrupt_worker(&mut self) {
         self.interrupted();
         let rungs = self.requested_rungs();
