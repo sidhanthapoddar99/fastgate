@@ -74,6 +74,7 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
         node: false,
         python: true,
         own_files: false,
+        builds: false,
     })
 }
 
