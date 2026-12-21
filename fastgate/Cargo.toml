@@ -113,7 +113,7 @@ saphyr = { version = "0.4.1", default-features = false }
 saphyr-parser = "0.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 # Objects keep their insertion order, so JSON output lists keys in the order the code writes them.
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha1 = "=0.11.0"
 sha2 = "0.11.2"
 signal-hook = "=0.3.18"
