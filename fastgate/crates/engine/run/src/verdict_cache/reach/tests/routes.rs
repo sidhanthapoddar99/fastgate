@@ -32,15 +32,15 @@ fn diagnostic_proof_depends_on_the_caller_even_with_a_warm_parse() {
     )
     .unwrap();
     let sources = Default::default();
+    let env = Default::default();
     let run = |scripts: &[&str]| {
         reach(
             &sources,
             &files,
-            &Default::default(),
             false,
             scripts
                 .iter()
-                .map(|file| (dir.path().into(), vec!["sh".into(), file.to_string()])),
+                .map(|file| (dir.path().into(), vec!["sh".into(), file.to_string()], &env)),
             |_| {},
             None,
         )
@@ -145,9 +145,8 @@ fn startup_files_and_inherited_functions_do_not_prove_a_builtin() {
         let why = reach(
             &sources,
             &files,
-            &env,
             false,
-            [(dir.path().into(), args)],
+            [(dir.path().into(), args, &env)],
             |_| {},
             None,
         )

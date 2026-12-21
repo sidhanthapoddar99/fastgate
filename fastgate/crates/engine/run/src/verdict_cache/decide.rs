@@ -483,20 +483,8 @@ impl<'a> Run<'a> {
         run: &TargetRun,
         steps: &[(&str, &Step)],
     ) -> Option<around::Inherits> {
-        let mut read = self
-            .step_environments
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (config, root) = (&self.loaded.config, &self.loaded.root);
-        around::inherits(run, steps, |name, step| {
-            read.entry(name.to_owned())
-                .or_insert_with(|| {
-                    crate::session::inherited((config, self.languages), root, &step.env)
-                        .map(Arc::new)
-                })
-                .clone()
-        })
-        .ok()
+        let reader = self.reader();
+        around::inherits(run, steps, |name, step| reader.step_environment(name, step)).ok()
     }
 
     /// Where every key of the run is made: the checkout, the repository's shared Git directory and

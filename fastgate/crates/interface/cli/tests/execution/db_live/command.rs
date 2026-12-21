@@ -152,13 +152,7 @@ fn a_parent_step_reads_the_connection(masked: bool) {
         command.env("PGSERVICE", service).output().unwrap()
     };
     assert_json_exit(&run("first"), 0);
-    let out = run("second");
-    assert_ne!(
-        out.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
+    crate::common::assert_step_blocked(&run("second"), "check", "suite");
     project.assert_nothing_left();
 }
 

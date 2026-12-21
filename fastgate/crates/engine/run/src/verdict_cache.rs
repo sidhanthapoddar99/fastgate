@@ -1,6 +1,7 @@
 //! The run's reused verdicts: an unchanged target of any runner answers from its last pass. No cache fault can replace the runner's judgment.
 
 mod answered;
+mod apart;
 mod around;
 mod boundary;
 mod cargo_advice;

@@ -46,9 +46,8 @@ fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Rea
     reach(
         &Default::default(),
         &files,
-        &env,
         images,
-        [(files.root().join(cwd), argv)],
+        [(files.root().join(cwd), argv, &env)],
         |_| {},
         None,
     )

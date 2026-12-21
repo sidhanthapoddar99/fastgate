@@ -145,7 +145,9 @@ struct Visit {
 struct Reader<'a> {
     files: &'a Files,
     sources: &'a Sources,
-    env: &'a BTreeMap<String, String>,
+    /// The environment each command starts with, by its place among the commands. A line reads
+    /// the one of the command it came from.
+    envs: Vec<&'a BTreeMap<String, String>>,
     /// The target names the images of its containers, so a command may start them.
     containers: bool,
     queue: Vec<Line>,
@@ -157,20 +159,20 @@ struct Reader<'a> {
     callers: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// What `commands`, each with the folder it runs in, reach in the checkout of `files`. `Err` for a
+/// What `commands`, each with the folder it runs in and the environment it starts with, reach in
+/// the checkout of `files`. `Err` for a
 /// command whose pass says nothing about the files: one that chooses its own tests, or one that
 /// asks a program with a state of its own. One that starts containers is such a program, unless
 /// `containers` says that the target names their images.
-pub(super) fn reach(
-    sources: &Sources,
-    files: &Files,
-    env: &BTreeMap<String, String>,
+pub(super) fn reach<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a Files,
     containers: bool,
-    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
     uses_go: impl Fn(usize),
     preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
-    let reader = walk(sources, files, env, containers, commands);
+    let reader = walk(sources, files, containers, commands);
     reader.uses_go.iter().copied().for_each(uses_go);
     if !reader.reasons.is_empty() {
         let why = reader.explain();
@@ -184,17 +186,16 @@ pub(super) fn reach(
     Ok(reader.found)
 }
 
-fn walk<'a>(
+fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a Files,
-    env: &'a BTreeMap<String, String>,
     containers: bool,
-    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
     let mut reader = Reader {
         sources,
         files,
-        env,
+        envs: Vec::new(),
         containers,
         queue: Vec::new(),
         seen: BTreeMap::new(),
@@ -203,7 +204,8 @@ fn walk<'a>(
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
-    for (entry, (folder, argv)) in commands.into_iter().enumerate() {
+    for (entry, (folder, argv, env)) in commands.into_iter().enumerate() {
+        reader.envs.push(env);
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
         let terminal = proof::direct(&argv, env);
         reader.enqueue(Line {
@@ -299,7 +301,7 @@ impl Reader<'_> {
             self.found.words.extend(line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
-                    *word = expand(word, self.env);
+                    *word = expand(word, self.envs[line.entry]);
                 }
             }
         }
@@ -314,7 +316,7 @@ impl Reader<'_> {
         }
         let expanded;
         let source = if body.starts_with('$') && !body.contains(char::is_whitespace) {
-            expanded = expand(body, self.env);
+            expanded = expand(body, self.envs[line.entry]);
             if expanded.is_empty() {
                 self.uncertain(line, 1);
             }
@@ -355,7 +357,7 @@ impl Reader<'_> {
     ) {
         let words = words
             .into_iter()
-            .flat_map(|w| split(&expand(w, self.env)).collect::<Vec<_>>())
+            .flat_map(|w| split(&expand(w, self.envs[parent.entry])).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         if !words.is_empty() {
             self.queue.push(Line {

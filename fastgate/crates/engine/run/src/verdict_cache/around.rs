@@ -55,9 +55,9 @@ pub(super) type Inherits = BTreeMap<String, BTreeMap<String, Option<String>>>;
 pub(super) type StepEnvironments = BTreeMap<String, Result<Arc<BTreeMap<String, String>>, String>>;
 
 /// What each of `steps` inherits under the own `env` of `run`, from `environment`, which gives the
-/// environment a step starts with. A name of the run's lease differs between two runs of the same
-/// files, so it stays out, as it does from every key. An error says why the environment cannot be
-/// read, and then the target has no key.
+/// environment a step starts with. A name the step's launch sets itself stays out, because the step
+/// never sees its inherited value. An error says why the environment cannot be read, and then the
+/// target has no key.
 pub(super) fn inherits<'s>(
     run: &Run,
     steps: &[(&'s str, &'s Step)],
@@ -74,7 +74,7 @@ pub(super) fn inherits<'s>(
             .env
             .keys()
             .map(fold)
-            .filter(|name| !own.contains(name) && !super::key::env_is_unkeyed(name, &step.env))
+            .filter(|name| !own.contains(name) && !super::key::step_launch_sets(name))
             .collect();
         if hidden.is_empty() {
             continue;
@@ -94,6 +94,10 @@ pub(super) fn inherits<'s>(
 pub(super) struct Beside {
     /// Programs the target starts itself, which must exist.
     pub required: Vec<String>,
+    /// The programs each step starts itself, by its place among the steps. Each is found as the
+    /// step finds it: with the target's own programs when the step starts in the target's
+    /// environment, else in the step's own.
+    pub stepped: Vec<Vec<String>>,
     /// Programs it may start.
     pub programs: &'static [&'static str],
     pub reads: Vec<Pattern>,
@@ -131,11 +135,20 @@ impl Beside {
             beside.made.extend(step.outputs.iter().map(placed));
             // A step runs from the project root, whatever folder its target runs in.
             let programs = step.wrap.first().into_iter().chain(step.argv.first());
-            beside
-                .required
-                .extend(programs.map(|name| from_root(loaded, name)));
+            let programs = programs.map(|name| from_root(loaded, name));
+            beside.stepped.push(programs.collect());
         }
         Ok(beside)
+    }
+
+    /// Adds the programs of each step that starts in the target's environment, the steps not
+    /// `apart`, to the target's own.
+    pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
+        for (index, programs) in self.stepped.iter().enumerate() {
+            if !apart.iter().any(|step| step.index == index) {
+                self.required.extend(programs.iter().cloned());
+            }
+        }
     }
 
     // A computed program uses a checkout listing without a boundary
