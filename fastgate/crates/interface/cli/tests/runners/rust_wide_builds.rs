@@ -493,7 +493,8 @@ fn main() {
 "##;
 
 /// Asking a test program for its cases starts that program, so it takes a case's memory, also once
-/// its target's own build is over and another one could use all the memory.
+/// its target's own build is over and another one could use all the memory. In 8 GiB a build of
+/// three jobs leaves room for one listing, so the two listings of `lists` beside it would not fit.
 #[test]
 fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
     if guard_off() {
@@ -519,14 +520,14 @@ fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
         "lists/tests/cases.rs",
         &format!("{TIMED}{LISTS_SLOWLY}"),
     );
-    gate(&sample, "9GiB");
+    gate(&sample, "8GiB");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
     assert!(
         cases.iter().any(|case| case.package == "lists"),
         "{cases:?}"
     );
     let most = most_held(&jobs, &cases);
-    assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
+    assert!(most <= 8.0, "{most} GiB of 8: {jobs:?}, {cases:?}");
 }
 
 /// The build script of `stuck` never ends, so its target runs out of time while the cases of `many`
@@ -557,6 +558,10 @@ fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
     let home = sample.home.path().join("fastgate");
     let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, LIGHT_JOBS]);
     assert_ne!(exit, 0, "{doc}");
+    assert!(
+        doc.to_string().contains("`stuck`"),
+        "its stop names it: {doc}"
+    );
     assert_eq!(spans(root, "case-times").len(), 40, "{doc}");
 }
 
