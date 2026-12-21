@@ -84,6 +84,16 @@ Three database gaps of 0.4.3 are gone in 0.4.4, so update rather than work aroun
 
 A known limit of 0.4.4: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
+## After an update to 0.4.5
+
+0.4.5 reads every config 0.4.4 reads and stops no run that passed on 0.4.4. What changes how you work:
+
+- `--filter` repeats. Batch the texts you check into one run, `fastgate run <target> --filter a --filter b`, rather than one run per text, because each run pays its own start, build check and queue wait. Repeat the flag, never a comma list. A text no target of the run takes still stops it with FG6030 and exit 2 (`03_commands.md` § `fastgate run`).
+- The live view hides narrowed runs, those given `--filter` or `--case`, at first. `n` or the chip after the project chip shows them.
+- `fastgate improve` lists the suggestions the gates found, followed over time. Set one `in-progress` with `fastgate improve set <id> in-progress` when you start on it and `fixed` once your change is in, so the next agent sees where it stands (`07_flaky-and-slow.md`).
+- The run store takes steps 16 and 17. The first command after the update fills its summaries from the kept runs once, and the file grows by about 8%. A 0.4.4 on the same machine keeps writing to it.
+- The `starter` and `apps-stack` templates run the project's own check command, `scripts/check.sh` in the example. A config copied from an older template keeps its own command; nothing needs changing.
+
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

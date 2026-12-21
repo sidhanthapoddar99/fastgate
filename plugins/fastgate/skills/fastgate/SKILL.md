@@ -58,6 +58,8 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
+Upgrading to 0.4.5? Nothing stops, but batch the texts you check with a repeated `--filter`, the live view hides narrowed runs until `n`, and `fastgate improve` follows each suggestion's status (`references/01_install.md` § After an update to 0.4.5).
+
 Upgrading to 0.4.4? No migration is needed, but a target whose only Podman use is in a step needs Docker to answer for its `container-images`, a `**` read no longer counts `__pycache__`, a reserved database schema stops the load with FG2013, and a shared database server stops itself when idle (`references/01_install.md` § After an update to 0.4.4).
 
 Upgrading to 0.4.3? A project whose `min-version` is below 0.4.2 stops with FG2060 until `fastgate config migrate` runs, and each database case holds 16 connections on every machine unless `connections-per-case` raises it. Two known limits can stop consumers of shared steps with FG6025 (`references/01_install.md` § After an update to 0.4.3).
