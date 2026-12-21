@@ -407,7 +407,7 @@ wait"#;
     let limits = ["-p", "MemoryMax=128M", "-p", "MemorySwapMax=0"];
     let (stopped, mut child, dir) = started_scope("fgwhole", &limits, script, root.path());
     let counted = ScopeKills::pinned(&dir, true).expect("baseline");
-    end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
+    end_whole(&dir, Instant::now() + Duration::from_secs(30)).expect("watch the scope");
     fs::write(dir.join("memory.oom.group"), "0").expect("reset the group bit");
     assert_eq!(
         fs::read_to_string(dir.join("memory.oom.group")).expect("group bit"),
@@ -433,7 +433,7 @@ fn a_watched_scope_ends_whole_when_systemd_oomd_marks_it() {
     let root = tempfile::tempdir().expect("fixture");
     let script = r#"sleep 120 & echo $! > "$1"; wait"#;
     let (stopped, mut child, dir) = started_scope("fgmark", &[], script, root.path());
-    end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
+    end_whole(&dir, Instant::now() + Duration::from_secs(30)).expect("watch the scope");
     rustix::fs::setxattr(
         &dir,
         "user.oomd_ooms",

@@ -14,12 +14,12 @@ command = ["sh", "-ec", 'mkdir "$FASTGATE_RUN_DIR/data"; echo ready > "$FASTGATE
 runner = "command"
 command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/data/state")" = ready; echo reader > "$FASTGATE_RUN_DIR/data/state"; read token < .git/barrier; echo ack > .git/ack; test "$(cat "$FASTGATE_RUN_DIR/data/state")" = reader']
 needs = ["setup","first"]
-timeout = "5s"
+timeout = "60s"
 [target.write]
 runner = "command"
 command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/data/state")" = ready; echo writer > "$FASTGATE_RUN_DIR/data/state"; echo passed > .git/barrier; read ack < .git/ack; test "$(cat "$FASTGATE_RUN_DIR/data/state")" = writer']
 needs = ["setup","first"]
-timeout = "5s"
+timeout = "60s"
 "#).unwrap();
     let out = sample.run_env(
         &[

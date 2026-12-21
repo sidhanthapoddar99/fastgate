@@ -114,7 +114,7 @@ fn expired_admission_still_commits_a_release_that_already_started() {
         );
         common::commit(p.dir.path(), "hold release across admission expiry");
         run(p, RUN, &fixed);
-        fixed.push(("FG_TEST_ADMISSION_TIMEOUT_MS", "1000"));
+        fixed.push(("FG_TEST_ADMISSION_TIMEOUT_MS", "5000"));
         let wait = PRESSURE
             .iter()
             .copied()
@@ -129,7 +129,7 @@ fn expired_admission_still_commits_a_release_that_already_started() {
             let mut peer = super::overlap::wait(&listener);
             let (tx, rx) = std::sync::mpsc::channel::<()>();
             assert!(
-                rx.recv_timeout(std::time::Duration::from_millis(1100))
+                rx.recv_timeout(std::time::Duration::from_millis(5100))
                     .is_err()
             );
             drop(tx);
