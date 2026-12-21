@@ -12,38 +12,26 @@ pub(super) struct Suites {
     /// `None` until the run's memory is known, just before its first target starts.
     turns: Option<Turns>,
     held: BTreeMap<JobId, Held>,
-    /// What the shared steps hold while they run.
-    steps: Option<Held>,
 }
 
 impl Suites {
     /// The run in folder `dir` may take `memory` bytes, or has no limit of its own.
     pub(super) fn open(&mut self, dir: &Claimed, memory: Option<u64>) -> Result<(), String> {
-        self.turns = Some(Turns::make(dir, memory)?);
+        self.turns = Some(Turns::open(dir, memory)?);
         Ok(())
     }
 
-    fn take(&self, threads: u32) -> Result<Option<Held>, String> {
-        match &self.turns {
-            Some(turns) => turns.suite(threads),
-            None => Err("a target cannot start before the run's memory is known".into()),
+    /// Takes `bytes` for the suite `id`, or all the run has when that is less. `false` while they
+    /// are not free.
+    pub(super) fn begin(&mut self, id: &JobId, bytes: u64) -> Result<bool, String> {
+        let Some(turns) = &self.turns else {
+            return Err("a target cannot start before the run's memory is known".into());
+        };
+        // A runner whose processes have no known size is held by the run's hard limit alone.
+        if bytes == 0 {
+            return Ok(true);
         }
-    }
-
-    /// Takes the memory of the shared steps, which start before anything else does.
-    pub(super) fn begin_steps(&mut self, threads: u32) -> Result<(), String> {
-        self.steps = self.take(threads)?;
-        self.publish()
-    }
-
-    pub(super) fn end_steps(&mut self) -> Result<(), String> {
-        self.steps = None;
-        self.publish()
-    }
-
-    /// Takes the memory of the suite `id` on `threads` threads. `false` while it is not free.
-    pub(super) fn begin(&mut self, id: &JobId, threads: u32) -> Result<bool, String> {
-        let Some(held) = self.take(threads)? else {
+        let Some(held) = turns.suite(bytes)? else {
             return Ok(false);
         };
         self.held.insert(id.clone(), held);
@@ -65,7 +53,7 @@ impl Suites {
 
     fn publish(&self) -> Result<(), String> {
         match &self.turns {
-            Some(turns) => turns.suites(self.held.values().chain(&self.steps)),
+            Some(turns) => turns.suites(self.held.values()),
             None => Ok(()),
         }
     }

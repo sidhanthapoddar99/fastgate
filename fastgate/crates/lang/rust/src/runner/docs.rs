@@ -409,7 +409,7 @@ fn run_doc_once(
 ) -> fastgate_diag::Result<Captured> {
     let environment = &super::cargo::asking_only(environment);
     let cap = deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since(super::clock::now())
         .filter(|cap| !cap.is_zero())
         .ok_or_else(|| {
             call.problem(

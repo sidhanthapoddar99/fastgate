@@ -143,6 +143,11 @@ impl Reserved {
     }
 
     /// The memory limit of a gate's grant, which caps the compiler jobs any build may run.
+    /// The threads this process may use.
+    pub(super) fn width(&self) -> u32 {
+        self.width
+    }
+
     pub(super) fn gate_memory(&self) -> Option<u64> {
         self.gate_memory
     }

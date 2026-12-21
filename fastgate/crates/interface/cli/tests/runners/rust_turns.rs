@@ -1,8 +1,6 @@
-//! A run's Rust targets start side by side, each capped by its `threads`, and every Cargo build
-//! among those that write one output folder runs alone, on the threads no other target of the
-//! folder uses, so compiler jobs and test cases together never pass the run's width. A capped
-//! target that nobody funds starts on no less than half its cap, and a target that is done gives its threads
-//! back while another still tests.
+//! A run's Rust targets start side by side, each capped by its `threads`, and the Cargo calls among
+//! them take turns: a build on every thread of the run, a doctest pass on its target's own. A
+//! target that is done gives its threads back while another still tests.
 
 use super::rust_group::run;
 use super::rust_pool::{log, workspace};
@@ -114,39 +112,19 @@ fn spans(compiles: &str, cases: &str) -> Vec<Span> {
     spans
 }
 
-/// The most threads the spans used at once: compiler jobs and running cases together. A case that
-/// started while the Cargo call that builds its own package already ran is left out of that
-/// call's moments: the run starts a test binary's cases as soon as Cargo links it, so they overlap
-/// the end of the build that linked them by design. Every other case counts, above all the cases
-/// of a target that runs them while another target builds.
-fn peak(spans: &[Span]) -> u32 {
-    spans
-        .iter()
-        .map(|at| {
-            let running = |span: &&Span| span.from <= at.from && at.from < span.to;
-            let call = spans
-                .iter()
-                .filter(running)
-                .find(|span| span.kind != "case");
-            let streamed = |case: &Span| {
-                call.is_some_and(|call| {
-                    call.from <= case.from
-                        && !case.packages.is_empty()
-                        && case
-                            .packages
-                            .iter()
-                            .all(|package| call.packages.contains(package))
-                })
-            };
-            spans
-                .iter()
-                .filter(running)
-                .filter(|span| span.kind != "case" || !streamed(span))
-                .map(|span| span.threads)
-                .sum()
-        })
-        .max()
-        .unwrap_or(0)
+/// Checks that no two Cargo calls of the run overlapped, and that every build had all its threads.
+fn in_turns(spans: &[Span], shown: &str) {
+    let mut calls: Vec<&Span> = spans.iter().filter(|span| span.kind != "case").collect();
+    calls.sort_by(|a, b| a.from.total_cmp(&b.from));
+    for pair in calls.windows(2) {
+        let kinds = (&pair[0].kind, &pair[1].kind);
+        assert!(pair[0].to <= pair[1].from, "{kinds:?} overlapped:\n{shown}");
+    }
+    let builds = jobs_of(spans, "build");
+    assert!(
+        builds.iter().all(|jobs| *jobs == SHARE),
+        "{builds:?}:\n{shown}"
+    );
 }
 
 /// The compiler jobs of each recorded call of `kind`, in the order the calls started.
@@ -193,13 +171,10 @@ fn featured_and_slow(sample: &crate::common::Sample, name: &str) {
 
 /// Each target allows itself the whole 8-thread share. Each case ends only once three cases run at
 /// once, so the run passes only when the targets run side by side. `alpha` and `beta` build as one
-/// group, `gamma` and `delta` each alone with their features, all into one output folder. The
-/// first build takes every thread, because every other target waits for it, and each later build
-/// only the threads that no running case uses, so compiler jobs and cases together stay within
-/// the share. The group member that does not build waits for the other's early case, so only
+/// group, `gamma` and `delta` each alone with their features. The group member that does not build waits for the other's early case, so only
 /// three of the four can be sure to meet.
 #[test]
-fn rust_targets_capped_at_the_whole_share_run_side_by_side_within_its_threads() {
+fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     let sources: Vec<(&str, String)> = ["alpha", "beta", "gamma", "delta"]
         .into_iter()
         .map(|name| {
@@ -250,23 +225,15 @@ fn rust_targets_capped_at_the_whole_share_run_side_by_side_within_its_threads() 
     );
     let builds = jobs_of(&spans, "build");
     assert_eq!(builds.len(), 3, "one group build and two alone:\n{shown}");
-    assert_eq!(
-        builds[0], SHARE,
-        "the first build on every thread, as each other target waits:\n{shown}"
-    );
-    let peak = peak(&spans);
-    assert!(
-        peak <= SHARE,
-        "{peak} compiler jobs and cases at once on a {SHARE}-thread share:\n{shown}"
-    );
+    in_turns(&spans, &shown);
 }
 
 /// Three targets with no `threads` start on one thread each, beside each other. Each builds alone
 /// into the shared output folder and runs its doctests, and every one of those Cargo calls runs
-/// by itself: rustdoc compiles each doctest, so a doctest pass waits for the folder's builds as a
-/// build does. The first build gets every thread, and no call takes threads a case uses.
+/// by itself: rustdoc compiles each doctest, so a doctest pass waits for the run's builds as a
+/// build does.
 #[test]
-fn builds_and_doctest_passes_of_one_output_folder_run_one_at_a_time_within_the_share() {
+fn builds_and_doctest_passes_run_one_at_a_time() {
     let documented = "/// ```\n/// assert_eq!(1 + 1, 2);\n/// ```\npub fn documented() {}\n";
     let sources: Vec<(&str, String)> = ["alpha", "beta", "gamma"]
         .into_iter()
@@ -298,93 +265,12 @@ fn builds_and_doctest_passes_of_one_output_folder_run_one_at_a_time_within_the_s
         3,
         "a doctest pass each:\n{shown}"
     );
-    let mut calls: Vec<&Span> = spans.iter().filter(|span| span.kind != "case").collect();
-    calls.sort_by(|a, b| a.from.total_cmp(&b.from));
-    assert_eq!(
-        calls[0].threads, SHARE,
-        "the first build on every thread:\n{shown}"
-    );
-    for pair in calls.windows(2) {
-        assert!(
-            pair[0].to <= pair[1].from,
-            "a {} and a {} of one output folder overlapped:\n{shown}",
-            pair[0].kind,
-            pair[1].kind
-        );
-    }
-    let peak = peak(&spans);
-    assert!(
-        peak <= SHARE,
-        "{peak} compiler jobs and cases at once on a {SHARE}-thread share:\n{shown}"
-    );
+    in_turns(&spans, &shown);
 }
 
-/// Two targets that differ in one variable which cannot choose Cargo's output folder never share a
-/// build, because a build script may read it. They still write one folder, so the target that waits
-/// lends its threads to the build that runs first.
+/// Two parts of one target build in turn, as two targets do.
 #[test]
-fn targets_that_differ_in_an_unrelated_variable_fund_each_others_builds() {
-    let sample = workspace(
-        "[share]\ncpu = '8'\n\
-         [target.alpha]\nrunner = 'rust'\npackages = ['alpha']\n\
-         [target.beta]\nrunner = 'rust'\npackages = ['beta']\nenv = { TEST_BIND = '0' }\n",
-        &[
-            ("alpha", &timed_case("alpha", "")),
-            ("beta", &timed_case("beta", "")),
-        ],
-    );
-    featured_and_slow(&sample, "alpha");
-    featured_and_slow(&sample, "beta");
-    let tools = tempfile::tempdir().expect("tools");
-    let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let (spans, shown) = recorded(&sample, tools.path());
-    let builds = jobs_of(&spans, "build");
-    assert_eq!(builds.len(), 2, "a build each:\n{shown}");
-    assert_eq!(builds[0], SHARE, "on both targets' threads:\n{shown}");
-    let peak = peak(&spans);
-    assert!(
-        peak <= SHARE,
-        "{peak} compiler jobs and cases at once on a {SHARE}-thread share:\n{shown}"
-    );
-}
-
-/// A capped Rust target that no other target funds builds on its own width, so among command
-/// targets it waits for half its cap rather than start on the one thread they leave, and takes
-/// all of it once they end.
-#[test]
-fn a_capped_target_nobody_funds_builds_on_at_least_half_its_cap() {
-    let mut config = "[share]\ncpu = '8'\n\
-                      [target.zz]\nrunner = 'rust'\npackages = ['zz']\nthreads = 8\nfeatures = ['x']\n"
-        .to_owned();
-    let commands = ["a1", "a2", "a3", "a4", "a5", "a6", "a7"];
-    for name in commands {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = 'command'\ncommand = ['true']\n"
-        ));
-    }
-    let sample = workspace(&config, &[("zz", "#[test] fn zz() {}\n")]);
-    featured(&sample, "zz");
-    let tools = tempfile::tempdir().expect("tools");
-    let path = compiles(tools.path());
-    let mut selected = vec!["zz"];
-    selected.extend(commands);
-    let (doc, exit) = run(&sample, &selected, &path);
-    assert_eq!(exit, 0, "{doc}");
-    let (spans, shown) = recorded(&sample, tools.path());
-    let builds = jobs_of(&spans, "build");
-    assert!(
-        builds.len() == 1 && (SHARE.div_ceil(2)..=SHARE).contains(&builds[0]),
-        "zz built on at least half its cap, not on the one thread the commands left:\n{shown}"
-    );
-}
-
-/// Two parts of one target that write one output folder fund each other's builds, as two targets
-/// do: they start side by side though each may use the whole share, and the first build takes
-/// every thread, because the other part waits for it.
-#[test]
-fn two_parts_capped_at_the_whole_share_fund_each_others_builds_within_it() {
+fn two_parts_capped_at_the_whole_share_build_in_turn() {
     let mut config = "[share]\ncpu = '8'\n\
                       [target.suite]\nrunner = 'parts'\nparts = ['p1', 'p2']\n"
         .to_owned();
@@ -409,18 +295,15 @@ fn two_parts_capped_at_the_whole_share_fund_each_others_builds_within_it() {
     let (doc, exit) = run(&sample, &["suite"], &path);
     assert_eq!(exit, 0, "{doc}");
     let (spans, shown) = recorded(&sample, tools.path());
-    let builds = jobs_of(&spans, "build");
-    assert_eq!((builds.len(), builds[0]), (2, SHARE), "{shown}");
-    let peak = peak(&spans);
-    assert!(peak <= SHARE, "{peak} threads at once:\n{shown}");
+    assert_eq!(jobs_of(&spans, "build").len(), 2, "{shown}");
+    in_turns(&spans, &shown);
 }
 
 /// Two parts of one group, 4 threads each on an 8-thread share, whose group's kinds would give
 /// `alpha` an integration test it does not run, so the group builds in one call per set of kinds.
-/// Their output folder funds both calls and runs them one at a time, so the two together never
-/// take more than the share.
+/// The two calls take turns.
 #[test]
-fn a_group_split_by_its_kinds_builds_its_calls_within_the_share() {
+fn a_group_split_by_its_kinds_builds_its_calls_in_turn() {
     let sample = workspace(
         "[share]\ncpu = '8'\n\
          [target.suite]\nrunner = 'parts'\nparts = ['alpha', 'beta']\n\
@@ -452,13 +335,12 @@ fn a_group_split_by_its_kinds_builds_its_calls_within_the_share() {
         [["a".to_owned()], ["b".to_owned()]],
         "one call per set of kinds:\n{shown}"
     );
-    let peak = peak(&spans);
-    assert!(peak <= SHARE, "{peak} threads at once:\n{shown}");
+    in_turns(&spans, &shown);
 }
 
 /// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
 /// once `c`'s case runs. `c` can start only on the thread `b` gave back, so the run passes only
-/// when a retired target's threads go back while another target of its output folder still
+/// when a retired target's threads go back while another target still
 /// tests, not when the slowest one ends.
 #[test]
 fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
@@ -491,61 +373,4 @@ fn a_target_that_is_done_gives_its_threads_back_while_another_still_tests() {
     for name in ["a", "b", "c"] {
         assert_eq!(target(&doc, name)["cases"]["passed"], 1, "{doc}");
     }
-}
-
-/// `alpha` and `beta` run the same step and build as one group, as wide as both their threads, and
-/// `gamma` tests all the while. The member that waits for the group's build lends `gamma` none of
-/// its threads, because the build uses them. `gamma` runs another step, so the run starts all three
-/// side by side.
-#[test]
-fn a_target_whose_threads_fund_its_groups_build_after_a_step_lends_none_of_them() {
-    let body = "std::thread::sleep(std::time::Duration::from_millis(200));";
-    let cases: String = (0..12)
-        .map(|n| format!("mod m{n} {{ {} }}\n", timed_case("gamma", body)))
-        .collect();
-    let rust = |name: &str, more: &str| {
-        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\n{more}\n")
-    };
-    let config = format!(
-        "[share]\ncpu = '8'\n[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}{}",
-        rust("alpha", "needs = ['one']"),
-        rust("beta", "needs = ['one']"),
-        rust("gamma", "needs = ['two']\ntarget-dir = 'target-gamma'")
-    );
-    let sample = workspace(
-        &config,
-        &[
-            ("alpha", "#[test] fn alpha() {}\n"),
-            ("beta", "#[test] fn beta() {}\n"),
-            ("gamma", cases.as_str()),
-        ],
-    );
-    // The group's build ends once three of `gamma`'s cases have.
-    fs::write(
-        sample.dir.path().join("alpha/build.rs"),
-        r#"fn main() {
-    let times = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-times");
-    let ended = || std::fs::read_to_string(&times).map_or(0, |times| times.lines().count());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while ended() < 3 && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#,
-    )
-    .expect("build script");
-    let tools = tempfile::tempdir().expect("tools");
-    let path = compiles(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let (spans, shown) = recorded(&sample, tools.path());
-    assert!(
-        jobs_of(&spans, "build").contains(&(SHARE - 1)),
-        "the group builds on both its members' threads:\n{shown}"
-    );
-    let peak = peak(&spans);
-    assert!(
-        peak <= SHARE,
-        "{peak} compiler jobs and cases at once on a {SHARE}-thread share:\n{shown}"
-    );
 }

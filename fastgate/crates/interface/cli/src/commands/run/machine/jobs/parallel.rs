@@ -324,7 +324,6 @@ impl Driver<'_, '_> {
                         })
                         .map_err(output_fault)?;
                     batch.preparing = Some(width);
-                    batch.suites.begin_steps(width).map_err(fault)?;
                 }
                 loop {
                     for event in receive.try_iter() {
@@ -455,10 +454,13 @@ impl Driver<'_, '_> {
         let mut ready = self.widths(batch);
         let mut waits = Vec::new();
         for (id, threads) in &ready {
+            let run = &config.runs[id.run_name()];
             // A Rust target takes the memory of its build and of each case itself.
-            if !borrows_slots(&config.runs[id.run_name()].kind)
-                && !batch.suites.begin(id, *threads).map_err(fault)?
-            {
+            if borrows_slots(&run.kind) {
+                continue;
+            }
+            let bytes = crate::languages::case_bytes(run).saturating_mul((*threads).into());
+            if !batch.suites.begin(id, bytes).map_err(fault)? {
                 waits.push(id.clone());
             }
         }
@@ -683,7 +685,6 @@ impl Driver<'_, '_> {
             WorkerEvent::Capacity => batch.capacity_changed = true,
             WorkerEvent::Prepared(done) => {
                 batch.preparing = None;
-                batch.suites.end_steps().map_err(fault)?;
                 let ((mut prepared, reports, said), revisions) = (*done)?;
                 if let Some(note) = &mut prepared.seal.change
                     && !batch.spans.is_empty()
@@ -733,6 +734,8 @@ impl Driver<'_, '_> {
                 }
                 let gone = unretired.is_none();
                 batch.settle_share(&id, unretired)?;
+                let settled = batch.suites.end(&id, run.as_str(), gone);
+                settled.map_err(fault)?;
                 let mut completion = result.completion();
                 if matches!(result, Settled::Expired(_)) && batch.services.includes(&id) {
                     completion = Completion::Unjudged;

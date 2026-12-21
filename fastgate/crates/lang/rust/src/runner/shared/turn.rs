@@ -108,7 +108,7 @@ pub(in crate::runner) fn fund(
         clock::wait(TICK);
         remaining(ctx, deadline)
     };
-    let turns = Turns::find(ctx.invocation_folder, funding.memory).map_err(refused)?;
+    let turns = Turns::open(ctx.invocation_folder, funding.memory).map_err(refused)?;
     let line = turns.wait(funding.place).map_err(refused)?;
     let turn = loop {
         if let Some(turn) = line.take(&funding.member).map_err(refused)? {

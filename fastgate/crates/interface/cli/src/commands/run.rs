@@ -584,9 +584,17 @@ fn targets(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<TargetResults, Failure> {
     let work = &run.work;
+    let memory = run.machine.gate_memory();
+    // Without a coordinator the targets run one at a time, each with the whole run.
+    let alone = || fastgate_lang_rust::jobs::Funding {
+        member: work.run_id.to_owned(),
+        width: run.machine.width(),
+        place: 0,
+        memory,
+    };
     let funding = run
         .job
-        .and_then(|job| job.funding(run.machine.gate_memory()));
+        .map_or_else(|| Some(alone()), |job| job.funding(memory));
     let running = crate::languages::Running {
         shared: run.job.and_then(|j| j.shared.as_ref()),
         fresh: run.fresh,

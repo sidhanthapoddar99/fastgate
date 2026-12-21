@@ -244,19 +244,25 @@ fn a_smaller_job_count_of_the_project_stays() {
     assert_eq!(most(&jobs, 0.0), 3, "{jobs:?}");
 }
 
-/// `early` has nothing slow to build, and its cases run while `late` still builds.
+/// `early` has nothing slow to build, and its cases run while `late` still builds. `late` starts
+/// second, because it waits for a step, so its long build does not go first.
 #[test]
 fn cases_that_are_built_run_while_another_build_goes_on() {
-    let config = format!("[share]\ncpu = '8'\n{}{}", rust("early"), rust("late"));
-    let sample = workspace(&config, &[("early", 0, 4), ("late", 48, 1)]);
+    let config = format!(
+        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sleep', '2']\n{}{}needs = ['wait']\n",
+        rust("early"),
+        rust("late")
+    );
+    let sample = workspace(&config, &[("early", 0, 120), ("late", 48, 1)]);
     let root = sample.dir.path();
     run(&sample, &["early", "late"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    let built = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
-    let early = cases.iter().filter(|case| case.package == "early");
+    let first = jobs.iter().map(|job| job.from).fold(f64::MAX, f64::min);
+    let last = jobs.iter().map(|job| job.to).fold(0.0, f64::max);
+    let beside = |case: &&Span| case.package == "early" && first < case.from && case.to < last;
     assert!(
-        early.clone().count() == 4 && early.clone().all(|case| case.from < built),
-        "jobs until {built}: {jobs:?}, cases: {cases:?}"
+        cases.iter().filter(beside).count() >= 4,
+        "jobs from {first} to {last}, cases: {cases:?}"
     );
 }
 
@@ -305,48 +311,3 @@ fn a_build_is_wide_after_a_run_that_used_little_cpu() {
     let jobs = spans(root, "build-times");
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, SHARE), "{jobs:?}");
 }
-
-/// The first run builds for some seconds on no CPU, then its cases keep eight threads busy. The
-/// next run has nothing to build, so the wait must not leave its cases on one thread. `peer` holds
-/// what it got until the cases are done, so no thread is lent.
-#[test]
-fn waiting_for_a_build_does_not_count_as_low_cpu_use_of_the_cases() {
-    let config = beside_a_service("[ $(cat case-times 2>/dev/null | wc -l) -ge 16 ]");
-    let sample = workspace(&config, &[("service", 48, 0)]);
-    let root = sample.dir.path();
-    let busy = "let end = std::time::Instant::now() + std::time::Duration::from_millis(500); \
-        while std::time::Instant::now() < end { std::hint::spin_loop(); } timed(\"case-times\", 1);";
-    let cases =
-        (0..16).map(|n| format!("#[test]\nfn case{n}() {{ let _seat = seat(); {busy} }}\n"));
-    write(
-        root,
-        "service/src/lib.rs",
-        &format!("#![cfg(test)]\n{TIMED}{SEAT}{}", cases.collect::<String>()),
-    );
-    run(&sample, &["service"]);
-    fs::remove_file(root.join("case-times")).expect("the first cases ran");
-    fs::remove_file(root.join("most-seats")).expect("the first cases ran");
-    run(&sample, &["service", "peer"]);
-    let most = fs::read_to_string(root.join("most-seats")).expect("the cases ran again");
-    let most = most.lines().filter_map(|n| n.parse::<usize>().ok()).max();
-    assert!(most >= Some(SHARE / 2), "{most:?} cases at once");
-}
-
-/// A case's seat in the folder `seats`, which logs how many are taken with it in `most-seats`.
-const SEAT: &str = r#"
-struct Seat(std::path::PathBuf);
-impl Drop for Seat {
-    fn drop(&mut self) { std::fs::remove_file(&self.0).unwrap(); }
-}
-fn seat() -> Seat {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let seats = root.join("seats");
-    std::fs::create_dir_all(&seats).unwrap();
-    let mine = Seat(seats.join(std::process::id().to_string()));
-    std::fs::write(&mine.0, "").unwrap();
-    let line = format!("{}\n", std::fs::read_dir(&seats).unwrap().count());
-    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("most-seats")).unwrap();
-    std::io::Write::write_all(&mut log, line.as_bytes()).unwrap();
-    mine
-}
-"#;

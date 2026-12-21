@@ -97,6 +97,19 @@ pub(crate) fn of_project<T>(
     use_languages(&languages)
 }
 
+/// The memory one process of the target's tests is charged, or 0 for a runner whose processes have
+/// no known size.
+pub(crate) fn case_bytes(target: &fastgate_workspace::config::Run) -> u64 {
+    let none = || {
+        let why = "a charge is read from no folder";
+        Err(fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::NOT_RUN, why).boxed())
+    };
+    let (go, python) = (Go::new(&none, &none, false), Python::new(&none));
+    let (web, cmake) = (Web::new(&none, false), Cmake::new(&none));
+    let languages = run(&go, &python, &web, &cmake, &LINT);
+    languages.case_memory(target).map_or(0, |case| case.bytes)
+}
+
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds
 /// the run's project's shared Go build cache, `python` where its test times are kept, `web` its
 /// Jest cache, `cmake` its folder of CMake builds, and `rust` how widely a Rust group build may run.

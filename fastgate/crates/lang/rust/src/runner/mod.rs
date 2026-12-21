@@ -240,7 +240,7 @@ impl RustRunner<'_> {
             .as_ref()
             .filter(|funding| funding.memory.is_some());
         let turns = turns
-            .map(|funding| crate::builds::turn::Turns::find(ctx.invocation_folder, funding.memory))
+            .map(|funding| crate::builds::turn::Turns::open(ctx.invocation_folder, funding.memory))
             .transpose()
             .map_err(|why| incomplete(ctx, why))?;
         let member =

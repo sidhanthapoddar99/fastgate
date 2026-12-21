@@ -5,7 +5,7 @@ const GIB: u64 = 1 << 30;
 fn turns(memory: Option<u64>) -> (tempfile::TempDir, Turns) {
     let dir = tempfile::tempdir().expect("a run folder");
     let run = Folder::claim(&dir.path().join("run")).expect("claimed");
-    let turns = Turns::make(&run, memory).expect("made");
+    let turns = Turns::open(&run, memory).expect("made");
     (dir, turns)
 }
 
@@ -64,15 +64,18 @@ fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
 #[test]
 fn a_build_takes_the_jobs_that_fit_beside_the_suites() {
     let (_dir, turns) = turns(Some(16 * GIB));
-    let suite = turns.suite(4).unwrap().expect("6 GiB are free");
+    let suite = turns.suite(6 * GIB).unwrap().expect("6 GiB are free");
     turns.suites([&suite].into_iter()).unwrap();
     let mut build = turns.collect().unwrap().unwrap();
     assert_eq!(build.ready(8).unwrap(), Some(5));
     drop(build);
-    let all = turns.suite(100).unwrap();
+    let all = turns.suite(100 * GIB).unwrap();
     assert!(all.is_none(), "a suite that wants everything waits");
     drop(suite);
-    let all = turns.suite(100).unwrap().expect("and gets all there is");
+    let all = turns
+        .suite(100 * GIB)
+        .unwrap()
+        .expect("and gets all there is");
     turns.suites([&all].into_iter()).unwrap();
     let mut build = turns.collect().unwrap().unwrap();
     assert_eq!(build.ready(8).unwrap(), None, "a build waits for the suite");

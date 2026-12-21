@@ -4,7 +4,8 @@
 //! the run's builds go one at a time. The kernel shares the cores: a build has a lower priority
 //! than the test cases beside it. What cannot be shared is memory. A run with a memory limit cuts
 //! it into units, and everything that runs beside a build holds units: a build for each of its
-//! compiler jobs, a case for itself, and a suite of another runner for each of its threads.
+//! compiler jobs, a case for itself, and a suite of another runner what its language charges
+//! for its processes.
 //!
 //! The folder holds:
 //! - `turn`: locked by the worker whose build runs.
@@ -25,6 +26,7 @@ use std::path::PathBuf;
 
 const FOLDER: &str = ".rust-build-turn";
 const WAITS: &str = "waits-";
+const UNENDED: &str = "the processes of an earlier build could not be shown to have ended";
 /// The largest size that both a case and a compiler job are a whole number of.
 const UNIT: u64 = 512 << 20;
 const CASE: u32 = (CASE_BYTES / UNIT) as u32;
@@ -66,22 +68,12 @@ fn free(path: &std::path::Path) -> Result<Option<FileLock>, String> {
 }
 
 impl Turns {
-    /// Makes the files of the run in folder `run`, whose work may take `memory` bytes.
-    pub fn make(run: &Folder, memory: Option<u64>) -> Result<Self, String> {
-        let folder = super::child(run, FOLDER)?;
-        Ok(Self::at(folder.path().to_owned(), memory))
-    }
-
-    /// The files the run's coordinator made in folder `run`.
-    pub(crate) fn find(run: &Folder, memory: Option<u64>) -> Result<Self, String> {
-        let path = run.path().join(FOLDER);
-        let folder = Folder::open_private(&path)?;
-        Ok(Self::at(folder.path().to_owned(), memory))
-    }
-
-    fn at(folder: PathBuf, memory: Option<u64>) -> Self {
+    /// The files of the run in folder `run`, whose work may take `memory` bytes. The first to open
+    /// them makes them.
+    pub fn open(run: &Folder, memory: Option<u64>) -> Result<Self, String> {
+        let folder = super::child(run, FOLDER)?.path().to_owned();
         let units = memory.map(|bytes| u32::try_from(bytes / UNIT).unwrap_or(u32::MAX));
-        Self { folder, units }
+        Ok(Self { folder, units })
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -116,11 +108,16 @@ impl Turns {
     }
 
     fn take(&self, member: &str) -> Result<Option<Turn>, String> {
+        self.usable()?;
+        let owner = self.file("owner");
+        // One target builds one thing at a time, so it kept this turn itself, because it could not
+        // show that build ended.
+        if std::fs::read_to_string(&owner).is_ok_and(|name| name == member) {
+            return Err(UNENDED.into());
+        }
         let Some(lock) = free(&self.file("turn"))? else {
             return Ok(None);
         };
-        self.usable()?;
-        let owner = self.file("owner");
         // Its worker is gone, and the coordinator has not yet shown its compilers gone too.
         if owner.exists() {
             return Ok(None);
@@ -131,9 +128,7 @@ impl Turns {
 
     fn usable(&self) -> Result<(), String> {
         if self.file("lost").exists() {
-            return Err(
-                "the processes of an earlier build could not be shown to have ended".into(),
-            );
+            return Err(UNENDED.into());
         }
         Ok(())
     }
@@ -175,11 +170,11 @@ impl Turns {
         self.whole(if job { JOB } else { CASE })
     }
 
-    /// The memory of a suite on `threads` threads, or `None` while it is not free. A suite that
-    /// asks for more than the run has takes all of it.
-    pub fn suite(&self, threads: u32) -> Result<Option<Held>, String> {
-        let most = self.units.unwrap_or(0);
-        self.whole(threads.saturating_mul(CASE).min(most))
+    /// The memory of a suite charged `bytes`, or `None` while it is not free. A suite that asks for
+    /// more than the run has takes all of it.
+    pub fn suite(&self, bytes: u64) -> Result<Option<Held>, String> {
+        let units = u32::try_from(bytes.div_ceil(UNIT)).unwrap_or(u32::MAX);
+        self.whole(units.min(self.units.unwrap_or(0)))
     }
 
     /// Exactly `count` units, or none.
