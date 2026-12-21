@@ -5,6 +5,7 @@ use crate::probe::READS;
 use crate::{Probe, Queue, Store};
 use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
+use fastgate_diag::codes::queue as code;
 use fastgate_schedule::Wait;
 use fastgate_schedule::model::{Kept, Limits, Machine};
 use std::cell::Cell;
@@ -142,4 +143,41 @@ fn a_run_that_cannot_wait_until_it_is_starved_is_planned_without_its_pace() {
     assert!(published(within(3_600)));
     assert!(!published(within(60)));
     assert!(!published(Wait::No));
+}
+
+/// The waiter's deadline also cuts a read of the queue's files short. The answer names the
+/// deadline then, while a real fault of the files keeps its own code.
+#[test]
+fn a_deadline_that_cuts_a_read_short_is_no_fault_of_the_files() {
+    let dir = tempfile::tempdir().expect("temp");
+    let store = Store::at(&dir.path().join("queue")).expect("store");
+    let run = RunId::new("late").expect("id");
+    let now = Instant::now();
+    let read = || {
+        fastgate_base::bounded_io::within(Some(now), || store.scan())
+            .map(|_| ())
+            .expect_err("no time to read")
+    };
+    let answer = |fault, end: Instant, why| {
+        super::late(fault, super::WaitFor(Wait::Until(end), None), &run, why)
+    };
+    assert_eq!(read().code.id, code::QUEUE_IO.id, "what the store says");
+    let fault = answer(read(), now, None);
+    assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+    assert!(
+        fault.cause.contains("the admission deadline expired"),
+        "{fault:?}"
+    );
+    let fault = answer(read(), now, Some("it needs 2 threads"));
+    assert!(fault.cause.contains("it needs 2 threads"), "{fault:?}");
+
+    let early = answer(read(), now + Duration::from_secs(60), None);
+    assert_eq!(
+        early.code.id,
+        code::QUEUE_IO.id,
+        "the waiter still had time"
+    );
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let real = answer(crate::store::io(dir.path(), "read", &denied), now, None);
+    assert_eq!(real.code.id, code::QUEUE_IO.id, "a real fault");
 }

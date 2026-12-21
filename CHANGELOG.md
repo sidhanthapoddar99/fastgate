@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+Queue
+
+- A run whose waiting time ends while it reads the queue's files now says that its time ran out, with FG8011 and the reason it waited. Before, it could say that a queue file could not be read, FG8002. The exit is still 3.
+
 ## 0.5.1
 
 Files compiled into a program
