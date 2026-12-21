@@ -9,10 +9,6 @@ pub fn open(path: &Path) -> io::Result<File> {
             "refused native input path",
         ));
     }
-    // The opener refuses every link, so the system's own ancestor links, such as `/bin` or macOS
-    // `/var`, which only root can change, are resolved first.
-    #[cfg(unix)]
-    let path = &fastgate_base::fs::inspect::system_resolved(path)?;
     let file = open_no_links(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -24,40 +20,11 @@ pub fn open(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(target_os = "linux")]
+/// Opens the file from the folder that holds it, reached one folder at a time: a link the system
+/// owns, such as `/bin` or macOS `/var`, is followed, and any other link is refused.
+#[cfg(unix)]
 pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
-    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
-    Ok(File::from(openat2(
-        CWD,
-        path,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    )?))
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-    use std::path::Component;
-
-    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "invalid native input path");
-    let mut components = path.components().peekable();
-    let Some(root @ Component::RootDir) = components.next() else {
-        return Err(invalid());
-    };
-    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut directory = open(root.as_os_str(), flags | OFlags::DIRECTORY, Mode::empty())?;
-    while let Some(component) = components.next() {
-        let Component::Normal(name) = component else {
-            return Err(invalid());
-        };
-        if components.peek().is_none() {
-            return Ok(File::from(openat(&directory, name, flags, Mode::empty())?));
-        }
-        directory = openat(&directory, name, flags | OFlags::DIRECTORY, Mode::empty())?;
-    }
-    Err(invalid())
+    fastgate_base::fs::reach::reach(path)?.read()
 }
 
 #[cfg(windows)]
@@ -116,7 +83,18 @@ pub(crate) mod tests {
         assert!(open(&root.join("link/f")).is_err());
     }
 
-    /// A regular file, never a link, inside the first entry of `/` that is a link to a folder. macOS
+    /// A trailing `/.` asks for a folder, so a file there is not opened.
+    #[test]
+    fn a_trailing_dot_after_a_file_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::write(root.join("f"), "x").expect("file");
+        let mut path = root.join("f").into_os_string();
+        path.push("/.");
+        assert!(open(Path::new(&path)).is_err());
+    }
+
+    /// A regular file it can read, never a link, inside the first entry of `/` that is a link to a folder. macOS
     /// always has one (`/var` and `/etc`), and so does a Linux with a merged `/usr` (`/bin`). A
     /// system without one says so, because the case cannot be checked there.
     pub(crate) fn file_behind_a_root_link() -> Option<PathBuf> {
@@ -127,11 +105,14 @@ pub(crate) mod tests {
                 let inside = std::fs::read_dir(link.path()).ok()?.flatten();
                 let file = inside
                     .into_iter()
-                    .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))?;
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                    .find(|entry| std::fs::File::open(entry.path()).is_ok())?;
                 Some(Path::new("/").join(link.file_name()).join(file.file_name()))
             });
         if found.is_none() {
-            assert!(!cfg!(target_os = "macos"), "macOS links /var and /etc in /");
+            if cfg!(target_os = "macos") {
+                panic!("macOS links /var and /etc in /");
+            }
             eprintln!("no link in / leads to a folder that holds a file: not checked here");
         }
         found

@@ -1,11 +1,9 @@
 //! Check inputs have plain directory ancestors and a regular file at the last component.
 
 use super::file::{self, FileId};
-use std::collections::VecDeque;
-use std::ffi::OsString;
 use std::fs::{File, Metadata, symlink_metadata};
 use std::io::{self, ErrorKind};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 /// Inspects a project-relative path without following any component that is a link.
 /// A missing component is the absence of the input. All other failures name the requested path.
@@ -46,124 +44,26 @@ pub fn split_absolute(path: &Path) -> io::Result<(&Path, &Path)> {
     Ok((root, relative))
 }
 
-/// The most links an absolute path may pass through, as the kernels allow.
-const MAX_LINKS: usize = 40;
-
-/// Inspect an absolute path without following a link in an ancestor, except one that only the
-/// system can change: a link in a folder that root owns and no one else may write, such as `/bin`
-/// on Linux or `/var` and `/tmp` on macOS. Such a link leads to the same folder on every read, as
-/// a plain folder does. The last component is never followed.
+/// Inspect an absolute path without following a link in an ancestor its user can change. On Unix a
+/// link only root can change, such as `/bin` on Linux or `/var` on macOS, is followed, because it
+/// leads to the same folder on every read, as a plain folder does. The last part is never followed.
+#[cfg(unix)]
 pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
-    walk(path).map(|walked| walked.entry)
+    let reached = super::reach::reach(path)?;
+    if reached.missing {
+        return Ok(None);
+    }
+    reached.metadata()
 }
 
-/// `path` with each ancestor link that only the system can change replaced by where it leads, as
-/// [`absolute`] walks it, so an opener that refuses every link can open it. Any other link in an
-/// ancestor is an error. The last component is left as it is.
-pub fn system_resolved(path: &Path) -> io::Result<PathBuf> {
-    walk(path).map(|walked| walked.path)
-}
-
-/// An absolute path as [`absolute`] walks it.
-struct Walked {
-    /// The path with the system's ancestor links resolved, and the parts below a missing one.
-    path: PathBuf,
-    /// The last component, unfollowed, or none when a component is missing.
-    entry: Option<Metadata>,
-}
-
-fn walk(path: &Path) -> io::Result<Walked> {
+/// Inspect an absolute path without following a link in an ancestor.
+#[cfg(not(unix))]
+pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
     let (root, relative) = split_absolute(path)?;
-    let mut at = root.to_path_buf();
-    let mut remaining = parts(relative)?;
-    let mut links = 0;
-    while let Some(part) = remaining.pop_front() {
-        if part == ".." {
-            at.pop();
-            continue;
-        }
-        at.push(&part);
-        let entry = match symlink_metadata(&at) {
-            Ok(entry) => entry,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                at.extend(remaining.iter().filter(|part| *part != ".."));
-                return Ok(Walked::at(at, None));
-            }
-            Err(e) => return Err(e),
-        };
-        if remaining.is_empty() {
-            return Ok(Walked::at(at, Some(entry)));
-        }
-        if entry.is_dir() {
-            continue;
-        }
-        if !entry.is_symlink() || links == MAX_LINKS || !fixed_by_the_system(&at)? {
-            return Err(io::Error::other(
-                "an ancestor is a link or is not a directory",
-            ));
-        }
-        links += 1;
-        follow(&mut at, &mut remaining)?;
+    if relative.as_os_str().is_empty() {
+        return symlink_metadata(root).map(Some);
     }
-    // The path had no parts, or its last was `..`: the folder reached is the entry.
-    let entry = symlink_metadata(&at)?;
-    Ok(Walked::at(at, Some(entry)))
-}
-
-impl Walked {
-    fn at(path: PathBuf, entry: Option<Metadata>) -> Self {
-        Self { path, entry }
-    }
-}
-
-/// The parts of an absolute path below its root, in order. Every part before a `..` is a folder
-/// or a system link already resolved when the walk reaches it, so `..` leaves the folder reached,
-/// as the kernel does.
-fn parts(relative: &Path) -> io::Result<VecDeque<OsString>> {
-    let mut parts = VecDeque::new();
-    for part in relative.components() {
-        match part {
-            Component::CurDir => {}
-            Component::Normal(name) => parts.push_back(name.to_os_string()),
-            Component::ParentDir => parts.push_back("..".into()),
-            _ => return Err(io::Error::other("expected an absolute path")),
-        }
-    }
-    Ok(parts)
-}
-
-/// Replace the link `at` with the path it holds: `at` becomes the folder its target starts from,
-/// and the target's parts go before the parts still to walk, each checked as they are.
-fn follow(at: &mut PathBuf, remaining: &mut VecDeque<OsString>) -> io::Result<()> {
-    let target = std::fs::read_link(&*at)?;
-    at.pop();
-    if target.is_absolute() {
-        *at = split_absolute(&target)?.0.to_path_buf();
-    }
-    for part in target.components().rev() {
-        match part {
-            Component::Normal(name) => remaining.push_front(name.to_os_string()),
-            Component::ParentDir => remaining.push_front("..".into()),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Whether only root can replace the link `at`: its folder, already reached without an unfixed
-/// link, belongs to root and grants no one else write. A Windows link is never taken as fixed.
-fn fixed_by_the_system(at: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let folder = symlink_metadata(at.parent().unwrap_or(at))?;
-        Ok(folder.is_dir() && folder.uid() == 0 && folder.mode() & 0o022 == 0)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = at;
-        Ok(false)
-    }
+    metadata(root, relative)
 }
 
 /// Refuses every existing input that is a link, directory, pipe, socket, or device.
@@ -349,7 +249,6 @@ mod tests {
         let Some(through) = file_behind_a_root_link() else {
             return;
         };
-        assert!(fixed_by_the_system(through.parent().expect("its link")).expect("its folder"));
         let found = absolute(&through).expect("through a system link");
         let found = found.expect("present");
         assert!(found.is_file(), "{}", through.display());
@@ -374,7 +273,8 @@ mod tests {
         std::fs::create_dir(root.join("real")).expect("dir");
         std::fs::write(root.join("real/f"), "x").expect("file");
         std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
-        assert!(!fixed_by_the_system(&root.join("link")).expect("its folder"));
+        use std::os::unix::fs::MetadataExt;
+        assert_ne!(std::fs::metadata(&root).expect("temp").mode() & 0o022, 0);
         assert!(absolute(&root.join("real/f")).expect("plain").is_some());
         assert!(absolute(&root.join("link/f")).is_err());
         assert!(absolute(&root.join("link/../real/f")).is_err());
@@ -386,7 +286,7 @@ mod tests {
         assert!(absolute(&root.join("relative/f")).is_err());
     }
 
-    /// A regular file, never a link, inside the first entry of `/` that is a link to a folder. macOS
+    /// A regular file it can read, never a link, inside the first entry of `/` that is a link to a folder. macOS
     /// always has one (`/var` and `/etc`), and so does a Linux with a merged `/usr` (`/bin`). A
     /// system without one says so, because the case cannot be checked there.
     #[cfg(unix)]
@@ -398,14 +298,30 @@ mod tests {
                 let inside = std::fs::read_dir(link.path()).ok()?.flatten();
                 let file = inside
                     .into_iter()
-                    .find(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))?;
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                    .find(|entry| std::fs::File::open(entry.path()).is_ok())?;
                 Some(Path::new("/").join(link.file_name()).join(file.file_name()))
             });
         if found.is_none() {
-            assert!(!cfg!(target_os = "macos"), "macOS links /var and /etc in /");
+            if cfg!(target_os = "macos") {
+                panic!("macOS links /var and /etc in /");
+            }
             eprintln!("no link in / leads to a folder that holds a file: not checked here");
         }
         found
+    }
+
+    /// A trailing `/.` or `/` asks for a folder, as the kernel reads a path, so a file there is
+    /// refused rather than read.
+    #[test]
+    fn a_trailing_dot_or_slash_after_a_file_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::write(dir.path().join("f"), "x").expect("file");
+        for suffix in ["/.", "/"] {
+            let mut path = dir.path().join("f").into_os_string();
+            path.push(suffix);
+            assert!(absolute(Path::new(&path)).is_err(), "{path:?}");
+        }
     }
 
     #[test]
