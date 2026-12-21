@@ -784,7 +784,8 @@ fn prune_witnesses(fd: &Dir, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<
         let Ok(folder) = open_pinned(Some(fd), Path::new(&name), None) else {
             continue;
         };
-        for file in folder.names()? {
+        // One that cannot be listed keeps its files, and the others still go.
+        for file in folder.names().unwrap_or_default() {
             let _ = folder.remove(&file);
         }
         drop(folder);
