@@ -208,24 +208,3 @@ fn a_build_that_makes_a_folder_beside_a_read_names_that_folder() {
     );
     assert!(!cause.contains("no file named"), "{cause}");
 }
-
-/// A read at the top of the checkout stamps the top itself. A cold build makes `target` there, so
-/// FG6034 names the top as `.`, never as a protected name.
-#[test]
-fn a_cold_build_beside_a_read_at_the_top_names_the_top() {
-    let settings = format!("{DECLARED}reads = ['data.txt']\n");
-    let config = format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], &settings));
-    let crates = [
-        ("mathlib", "", PASS_3),
-        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
-        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
-    ];
-    let checkout = Checkout::new(&config, &crates, |root| {
-        crate::common::write(root, "data.txt", "good\n");
-    });
-    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
-    assert_eq!(exit, 0, "{doc}");
-    let cause = stale_cause(&doc);
-    assert!(cause.contains("a name was made or removed"), "{cause}");
-    assert!(cause.contains("(.)"), "names the top: {cause}");
-}

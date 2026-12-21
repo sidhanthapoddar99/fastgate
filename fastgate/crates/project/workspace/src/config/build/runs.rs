@@ -100,6 +100,18 @@ pub enum RunKind {
 }
 
 impl RunKind {
+    /// Native cases and files are selected after listing. Each launch needs a fresh binding.
+    pub fn case_resources(&self) -> bool {
+        matches!(
+            self,
+            Self::PerFile(_)
+                | Self::Rust(RustTest {
+                    doc_only: false,
+                    ..
+                })
+        )
+    }
+
     /// One resource batch can live through a single test invocation.
     /// The existing database controller owns a separate worker pool.
     pub fn whole_resource_launch(&self) -> bool {

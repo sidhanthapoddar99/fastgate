@@ -13,7 +13,7 @@ pub(crate) mod go_flags;
 pub mod graph;
 mod parts;
 mod per_file;
-mod resources;
+pub(crate) mod resources;
 mod reuse;
 pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,

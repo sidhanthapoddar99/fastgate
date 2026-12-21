@@ -225,3 +225,74 @@ fn record(folder: &Path) -> Option<std::path::PathBuf> {
         }
     })
 }
+
+#[test]
+fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
+    let publish = "  - run: [sh, -c, 'echo CASE_TOKEN=secret-resource-test > \"$FASTGATE_ENV\"']\n";
+    let fail = "  - run: [sh, -c, 'echo \"gave secret-resource-test\"; echo \"copy $FASTGATE_CASE unavailable\" >&2; exit 1']\n";
+    for step in ["ready", "stop"] {
+        let mut recipe = PRIVATE.replace("start:\n", &format!("start:\n{publish}"));
+        recipe = if step == "ready" {
+            recipe.replace("ready:\n", &format!("ready:\n{fail}"))
+        } else {
+            recipe.replace("stop: []\n", &format!("stop:\n{fail}"))
+        };
+        with_fixture(&recipe, |p, _, env| {
+            common::write(
+                p.dir.path(),
+                ".fastgate/boundaries/api.toml",
+                &format!(
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    native::FILES
+                ),
+            );
+            common::write(p.dir.path(), "cases/one.txt", "one");
+            common::write(p.dir.path(), "client.sh", "test -f \"$PRIVATE_FILE\"\n");
+            common::commit(p.dir.path(), "one failing resource per file");
+            let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
+            assert!(!out.status.success());
+            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+            let screen = p.run(&["run", "a", "--no-cache"], env);
+            for text in [
+                doc["diagnostics"].to_string(),
+                log,
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&screen.stdout),
+                    stderr(&screen)
+                ),
+            ] {
+                assert!(
+                    text.contains("copy cases/one.txt unavailable"),
+                    "{step}: {text}"
+                );
+                assert!(!text.contains("secret-resource-test"), "{step}: {text}");
+            }
+        });
+    }
+}
+
+#[test]
+fn an_early_private_server_exit_is_logged_once_for_the_case() {
+    let start = NOISY.replace("    env", "    background: true\n    env");
+    let ready = "ready:\n  - run: [python3, -c, 'import signal; signal.pause()']\n";
+    with_noise(
+        &format!("inputs: []\nstart:\n{start}{ready}stop: []\n"),
+        |p, _, env| {
+            common::write(
+                p.dir.path(),
+                ".fastgate/boundaries/api.toml",
+                &format!(
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    native::FILES
+                ),
+            );
+            common::write(p.dir.path(), "cases/one.txt", "one");
+            common::commit(p.dir.path(), "server exits during private setup");
+            let (doc, out) = p.json(&["run", "a", "--json"], env);
+            assert!(!out.status.success());
+            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+            assert_eq!(log.matches("the cause: port in use").count(), 1, "{log}");
+        },
+    );
+}

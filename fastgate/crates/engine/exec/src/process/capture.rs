@@ -24,9 +24,36 @@ pub(super) use home::stop_scopes;
 #[cfg(target_os = "linux")]
 pub use linux::Session;
 #[cfg(target_os = "linux")]
+mod retained;
+#[cfg(target_os = "linux")]
+pub use retained::ServerScope;
+#[cfg(target_os = "linux")]
+pub(crate) use retained::only_servers;
+
+#[cfg(not(target_os = "linux"))]
+pub struct ServerScope;
+
+#[cfg(not(target_os = "linux"))]
+impl Session {
+    pub fn retain_server(&self, _: &fastgate_base::process::Identity) -> Option<ServerScope> {
+        Some(ServerScope)
+    }
+}
+#[cfg(target_os = "linux")]
 pub(super) use linux::stop_scopes;
 #[cfg(all(test, target_os = "linux"))]
 use linux::*;
+
+/// Only the location is shared by case workers. The parent retains
+/// exclusive ownership of its retirement callback.
+#[derive(Clone, Copy)]
+pub struct Parent<'a>(Option<Option<&'a std::path::Path>>);
+
+impl<'a> From<Option<&'a crate::isolation::Unit>> for Parent<'a> {
+    fn from(unit: Option<&'a crate::isolation::Unit>) -> Self {
+        Self(unit.map(crate::isolation::Unit::dir))
+    }
+}
 
 /// How long a capture gives the command's descendants to retire after it exits.
 pub const GRACE: Duration = Duration::from_secs(2);

@@ -94,11 +94,8 @@ impl Store {
         {
             return Ok(());
         }
-        let archived = self.dir("retired").join(format!("{run}.json"));
         if matches!(self.lease_liveness(active), Liveness::Gone)
-            && self
-                .read_lease(&archived)?
-                .is_some_and(|lease| lease.ticket.registration() == witness.registration)
+            && self.archived_registration(&witness.registration)?
         {
             return Ok(());
         }
@@ -106,6 +103,15 @@ impl Store {
             run,
             "the retained tree has not been proved retired",
         ))
+    }
+
+    pub(super) fn archived_registration(&self, registration: &Registration) -> Result<bool> {
+        let archived = self
+            .dir("retired")
+            .join(format!("{}.json", registration.run));
+        Ok(self
+            .read_lease(&archived)?
+            .is_some_and(|lease| lease.ticket.registration() == *registration))
     }
 
     pub(super) fn retain_retirement(&self, active: &Path) -> Result<()> {

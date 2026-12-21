@@ -5,9 +5,6 @@ use super::{Finished, Outcome, Request, pipes};
 use crate::isolation::darwin::group::Group;
 use crate::isolation::stop::StopStep;
 use crate::process::owned;
-use nix::errno::Errno;
-use nix::sys::signal::{self, Signal};
-use nix::unistd::Pid;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -33,41 +30,53 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .checked_add(request.cap)
         .and_then(|end| end.checked_add(request.grace + super::CLEANUP))
         .ok_or_else(|| io::Error::other("case deadline overflow"))?;
-    let mut supervisor = super::supervisor_command(&request, &report)?;
+    let supervisor = super::supervisor_command(&request, &report)?;
+    run_supervisor(supervisor, &report, limit, request.max_output, request.stop)
+}
+
+fn run_supervisor(
+    mut supervisor: Command,
+    report: &Path,
+    limit: Instant,
+    max_output: usize,
+    requested: Option<&dyn Fn() -> bool>,
+) -> io::Result<Finished> {
     let mut child = fastgate_base::launch::locked(|| supervisor.spawn())?;
     let _control = child
         .stdin
         .take()
         .expect("the supervisor has a control pipe");
-    let pid = Pid::from_raw(child.id() as i32);
+    let stop = |child: &mut std::process::Child| {
+        super::transport::stop_supervisor(child, super::CLEANUP, report, owned::block_launches)
+    };
     let pipes = pipes::output_pipes(
         child.stdout.take().expect("case stdout is a pipe"),
         child.stderr.take().expect("case stderr is a pipe"),
-        request.max_output,
+        max_output,
     );
     let (stdout, stderr) = match pipes {
         Ok(pipes) => pipes,
         Err(error) => {
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(error);
         }
     };
     let exit = loop {
         if owned::stopping() {
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(io::ErrorKind::Interrupted.into());
         }
-        if request.stop.is_some_and(|stop| stop()) {
-            stop_supervisor(&mut child, pid)?;
+        if requested.is_some_and(|stop| stop()) {
+            stop(&mut child)?;
             return Err(super::stopped());
         }
-        if let Some(exit) = child.try_wait()? {
+        if let Some(exit) = child.try_wait().inspect_err(|_| owned::block_launches())? {
             break exit;
         }
         if Instant::now() >= limit {
             // Ask the helper to retire its own group before it exits.
             owned::block_launches();
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(io::Error::other(
                 "case supervisor exceeded the retirement deadline",
             ));
@@ -80,7 +89,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         let stderr = pipes::finish(stderr, Instant::now() + super::CLEANUP).unwrap_or_default();
         return Err(super::supervisor_failed(exit, &stderr));
     }
-    let outcome = super::report::read(&report).inspect_err(|_| owned::block_launches())?;
+    let outcome = super::report::read(report).inspect_err(|_| owned::block_launches())?;
     if outcome.survivors {
         owned::block_launches();
     }
@@ -88,21 +97,6 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let stdout = pipes::finish(stdout, read_until)?;
     let stderr = pipes::finish(stderr, read_until)?;
     Ok(super::finished(outcome, stdout, stderr))
-}
-
-fn stop_supervisor(child: &mut std::process::Child, pid: Pid) -> io::Result<()> {
-    match signal::kill(pid, Signal::SIGTERM) {
-        Ok(()) | Err(Errno::ESRCH) => {}
-        Err(error) => return Err(error.into()),
-    }
-    let limit = Instant::now() + super::CLEANUP;
-    while child.try_wait()?.is_none() {
-        if Instant::now() >= limit {
-            return Err(io::Error::other("the case supervisor did not retire"));
-        }
-        std::thread::sleep(TICK);
-    }
-    Ok(())
 }
 
 pub(super) fn supervise(
@@ -127,19 +121,20 @@ pub(super) fn supervise(
         Ok(false) => !drain(&mut group, Instant::now() + grace, &interrupted)?,
         Ok(true) | Err(_) => true,
     };
-    // Read the exit before the group is retired, because retiring it reaps the leader.
-    let mut status = group.try_wait()?;
     let survivors = if needs_stop {
         group.stop(StopStep::Hard).map_err(io::Error::other)?;
-        status = status.or(group.try_wait()?);
         group.retire(Instant::now() + super::CLEANUP)?.is_err()
     } else {
         false
     };
-    let raw_status = status
+    // Retirement records the final leader status, including a leader
+    // still running when the stop signal was sent.
+    let raw_status = group
+        .try_wait()?
         .ok_or_else(|| io::Error::other("the case has no verified exit status"))?
         .into_raw();
-    let timed_out = ended?;
+    let timed_out =
+        super::transport::timed_out(ended, interrupted.load(Ordering::Acquire), survivors)?;
     let (cpu, peak) = super::unix_usage();
     Ok(Outcome {
         raw_status,
@@ -184,4 +179,51 @@ fn drain(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<b
 
 fn interrupted(flag: &AtomicBool) -> io::Result<bool> {
     Ok(flag.load(Ordering::Relaxed) || !super::parent_present()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_requested_native_stop_allows_the_next_case() {
+        const CHILD: &str = "FG_TEST_DARWIN_CASE_REPORT";
+        if let Some(path) = std::env::var_os(CHILD) {
+            let argv = [
+                path,
+                "15000000000".into(),
+                "100000000".into(),
+                "0".into(),
+                "sh".into(),
+                "-c".into(),
+                std::env::var_os("FG_TEST_DARWIN_CASE_SCRIPT").unwrap(),
+            ];
+            super::super::supervise(argv.into_iter()).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let report = dir.path().join("report");
+        let ready = || dir.path().join("ready").exists();
+        let run = |script: &str, stop: Option<&dyn Fn() -> bool>| {
+            assert!(!owned::launches_blocked());
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.current_dir(dir.path())
+                .args(["--exact", "process::native_case::unix::tests::a_requested_native_stop_allows_the_next_case"])
+                .env(CHILD,&report).env("FG_TEST_DARWIN_CASE_SCRIPT",script)
+                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+            run_supervisor(
+                cmd,
+                &report,
+                Instant::now() + Duration::from_secs(25),
+                65536,
+                stop,
+            )
+        };
+        let stopped = run(
+            "touch ready && exec python3 -c 'import signal;signal.pause()'",
+            Some(&ready),
+        );
+        assert_eq!(stopped.err().unwrap().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(run("exit 0", None).unwrap().exit, Some(0));
+    }
 }

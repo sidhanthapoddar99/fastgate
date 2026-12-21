@@ -113,18 +113,29 @@ impl GenerationGuard for Held<'_> {
         self: Box<Self>,
         until: std::time::Instant,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), fastgate_run::session::ResourceFault> {
         let prefix = self
             .initial()
             .ok_or("generation unavailable")?
             .copy_prefix();
         let lease = self.grant.lease()?;
         let all = Entry::pin_prefix(&self.owner.home, "");
+        let root = self
+            .grant
+            .home
+            .root()
+            .to_str()
+            .ok_or("unknown resource home")?;
         drop(self);
         lease.store().wait_for_service_return(
             &lease.registration(),
             (&all, &prefix),
             until,
+            &|owner| {
+                super::super::recovery::return_copies(lease.store(), root, &prefix, owner, || {
+                    cancelled() || std::time::Instant::now() >= until
+                })
+            },
             cancelled,
         )
     }

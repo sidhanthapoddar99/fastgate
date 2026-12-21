@@ -1,0 +1,53 @@
+//! Only a native test, never a listing or build, may borrow a private case.
+use super::Cases;
+use crate::{contract::RunCtx, process::NativeCase};
+use fastgate_exec::process::native_case::Finished;
+use std::{sync::atomic::Ordering, time::Instant};
+
+impl RunCtx<'_> {
+    /// Fallback captures require exclusive ownership of the runner's children.
+    pub fn exclusive_case_setup(&self) -> bool {
+        self.cases
+            .is_some_and(|cases| !cases.deferred.is_empty() && !cases.capture.can_overlap())
+    }
+
+    /// The number of private rows funded for concurrent cases of this target.
+    pub fn resource_case_limit(&self) -> u32 {
+        if self.exclusive_case_setup() {
+            1
+        } else {
+            self.cases.map_or(u32::MAX, Cases::width)
+        }
+    }
+
+    /// Only the final case process receives the endpoints. Its launcher and
+    /// siblings remain unchanged, including during a second look at a failure.
+    pub fn run_native(&self, label: &str, case: NativeCase<'_>) -> fastgate_diag::Result<Finished> {
+        let Some(cases) = self.cases else {
+            return self.launcher.native_case(case);
+        };
+        let mut instance = cases.open(label, self.launcher)?;
+        let workers = instance.active();
+        let exports = std::mem::take(&mut workers.exports);
+        let (outputs, connections) = self.launcher.resource_env(exports);
+        let mut extra = case.extra_env.to_vec();
+        extra.extend(outputs);
+        let stop = || {
+            case.stop.is_some_and(|f| f())
+                || workers.loss.iter().any(|flag| flag.load(Ordering::Acquire))
+        };
+        let cap = case
+            .cap
+            .min(workers.until.saturating_duration_since(Instant::now()));
+        let result = self.launcher.native_case(NativeCase {
+            extra_env: &extra,
+            copy: case.copy.or(connections.as_ref()),
+            cap,
+            stop: Some(&stop),
+            pooled: case.pooled && !self.exclusive_case_setup(),
+            ..case
+        });
+        instance.close(result.as_ref().is_ok_and(|done| !done.survivors));
+        result
+    }
+}
