@@ -4,16 +4,30 @@ use super::*;
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_late_worker_crash_retires_the_batch_and_the_next_run_starts_fresh() {
+    late_loss(
+        "def pytest_sessionfinish(session):\n    if os.environ.get('PYTEST_XDIST_WORKER')=='gw0': os._exit(11)",
+    );
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_worker_can_report_failure_even_after_its_last_green_case() {
+    late_loss(
+        r#"import pytest
+@pytest.hookimpl(wrapper=True)
+def pytest_runtestloop(session):
+    yield
+    if os.environ.get("PYTEST_XDIST_WORKER")=="gw0":
+        raise session.Failed("private state check failed")
+"#,
+    );
+}
+
+fn late_loss(hook: &str) {
     let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
     fixture(3, |p, root, log, env| {
         suite(p, log, &python, "2", false);
-        common::write(
-            p.dir.path(),
-            "conftest.py",
-            &format!(
-                "{HOOK}\ndef pytest_sessionfinish(session):\n    if os.environ.get('PYTEST_XDIST_WORKER')=='gw0': os._exit(11)\n"
-            ),
-        );
+        common::write(p.dir.path(), "conftest.py", &format!("{HOOK}\n{hook}\n"));
         common::commit(p.dir.path(), "late worker loss");
         for n in 1..=2 {
             let (doc, out) = p.json(RUN, &funded(env));
@@ -37,7 +51,7 @@ fn discovery(option: &str) {
         common::write(
             p.dir.path(),
             "test_api.py",
-            "def test_order(): pass\ndef test_bad(): assert False\n",
+            "import pathlib\npathlib.Path('dispatched').touch()\ndef test_order(): pass\ndef test_bad(): assert False\n",
         );
         common::commit(p.dir.path(), "must discover both cases");
         let mut env = funded(env);
@@ -47,6 +61,7 @@ fn discovery(option: &str) {
             !out.status.success() && doc.to_string().contains("resource batch"),
             "{option} {doc}"
         );
+        assert!(!p.dir.path().join("dispatched").exists());
         assert!(!fs::read_to_string(log).unwrap_or_default().contains("gw"));
     });
 }
@@ -95,4 +110,53 @@ fn looponfail_never_opens_a_second_interpreter_on_a_copy() {
             );
         });
     }
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn pyargs_cannot_replace_a_test_folder_with_an_importable_package() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(3, |p, _, log, env| {
+        suite(p, log, &python, "2", false);
+        let dir = p.dir.path();
+        let api = dir.join(".fastgate/boundaries/api.toml");
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("paths=['test_api.py']", "paths=['tests']"),
+        )
+        .unwrap();
+        common::write(dir, "pytest.ini", "[pytest]\npythonpath = alt\n");
+        common::write(dir, "tests/test_bad.py", "def test_bad(): assert False\n");
+        common::write(dir, "alt/tests/__init__.py", "");
+        common::write(dir, "alt/tests/test_green.py", "def test_ok(): pass\n");
+        common::commit(dir, "two possible paths");
+        let mut settings = funded(env);
+        settings.push(("PYTEST_ADDOPTS", "--pyargs"));
+        let (doc, out) = p.json(RUN, &settings);
+        assert!(
+            !out.status.success() && doc.to_string().contains("resource batch"),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_test_failure_on_a_worker_still_names_the_case() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(3, |p, _, log, env| {
+        suite(p, log, &python, "2", false);
+        common::write(
+            p.dir.path(),
+            "test_api.py",
+            "def test_wrong(): assert False\ndef test_ok(): pass\n",
+        );
+        common::commit(p.dir.path(), "ordinary test failure");
+        let (doc, out) = p.json(RUN, &funded(env));
+        assert_eq!(out.status.code(), Some(1), "{doc}");
+        assert!(doc.to_string().contains("test_api.py test_wrong"), "{doc}");
+        assert!(!doc.to_string().contains("resource worker gw"), "{doc}");
+    });
 }

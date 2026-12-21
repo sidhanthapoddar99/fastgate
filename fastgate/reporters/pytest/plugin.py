@@ -46,7 +46,7 @@ class Plugin:
         self.left, self.spent, self.uses = {}, {}, {}
         self.collected, self.file, self.session_fixtures = False, None, set()
         # Per item: how often its setup began, and its function. A retry by any plugin counts here.
-        self.runs = {}
+        self.runs, self.failed_workers = {}, set()
         version, root = pytest.__version__, real(job["root"])
         self.send("start", v=1, tool="pytest", version=version, root=root)
 
@@ -97,7 +97,7 @@ class Plugin:
         # Inspect pytest's parsed options, including the project's and environment's addopts.
         # Keep the runner's cache directory and ordinary reporting options.
         overrides = (value.partition("=")[0].strip() for value in option.override_ini)
-        if (option.noconftest or option.confcutdir or option.inifilename or option.rootdir
+        if (option.pyargs or option.noconftest or option.confcutdir or option.inifilename or option.rootdir
                 or not DISCOVERY.isdisjoint(overrides)):
             raise pytest.UsageError("a resource batch requires the project's discovery and binding hooks")
         if (option.keyword or option.markexpr or option.deselect or option.collectonly
@@ -231,8 +231,14 @@ class Plugin:
     def pytest_testnodedown(self, node, error):
         # A worker may die after its last green case. With no pending item,
         # xdist has no test to fail and can still exit successfully.
-        if self.batch and error is not None:
-            self.send("fault", message="resource worker %s did not finish" % node.gateway.id)
+        if not self.batch:
+            return
+        status = getattr(node, "workeroutput", {}).get("exitstatus")
+        explained = status == pytest.ExitCode.TESTS_FAILED and node in self.failed_workers
+        if error is not None or (status != pytest.ExitCode.OK and not explained):
+            self.send("fault", message="resource worker %s did not finish cleanly (exit %s)" % (
+                node.gateway.id, status,
+            ))
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, ids):
@@ -304,6 +310,8 @@ class Plugin:
             faulthandler.dump_traceback_later(self.cap, exit=True, file=self.stderr)
 
     def pytest_runtest_logreport(self, report):
+        if self.batch and self.controller and report.failed:
+            self.failed_workers.add(getattr(report, "node", None))
         if report.nodeid not in self.open:
             self.pytest_runtest_logstart(report.nodeid)
         case = self.open[report.nodeid]
