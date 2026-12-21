@@ -4,6 +4,8 @@
 //! read and removed while the commands run shows nowhere else. In a new checkout the first build
 //! makes its own folder, which moves the stamp of the folder it is in, and every target that reads
 //! something there would lose its pass. So the run makes the folder itself and then looks again.
+//! Where no target holds the stamp of a folder that would move, the build makes its own folder and
+//! the run looks once.
 //! Every name made after that look still counts, so nothing that a command does is let through.
 
 use super::Run;
@@ -45,23 +47,25 @@ impl Run<'_> {
     /// looks at all of them again, so what they start from holds the new folders. Only a run asks
     /// this, and only until its first command: later the build makes its own folder, as it would
     /// have, so one that never starts moves no stamp of a target that ran before it. It costs
-    /// nothing when no folder is missing.
+    /// nothing when no folder is missing, or when none would move a stamp that a target holds.
     pub(super) fn make_build_folders(&mut self, asked: &Asked, decided: &mut Decided) {
         let mut unbuilt = std::mem::take(&mut self.unbuilt);
         if !self.makes_build_folders {
             return;
         }
+        let run = asked.iter().map(|(target, _)| target);
+        let run = run.filter(|target| !decided.reused.contains_key(*target));
+        let missing: Vec<PathBuf> = run.flat_map(|t| unbuilt.remove(t)).flatten().collect();
+        // One folder that must be made can change what the next look stamps, so make them all.
+        if !missing.iter().any(|folder| self.moves_a_stamp(folder)) {
+            return;
+        }
         let mut made = false;
-        for (target, _) in asked {
-            if decided.reused.contains_key(target) {
-                continue;
-            }
-            for folder in unbuilt.remove(target).unwrap_or_default() {
-                // A folder made just now can be what a link on this path waited for, so ask again
-                // where the path leads. The build itself says why a folder cannot be made.
-                made |= resolved(&folder).is_some_and(|now| now == folder)
-                    && std::fs::create_dir_all(folder).is_ok();
-            }
+        for folder in missing {
+            // A folder made just now can be what a link on this path waited for, so ask again
+            // where the path leads. The build itself says why a folder cannot be made.
+            made |= resolved(&folder).is_some_and(|now| now == folder)
+                && std::fs::create_dir_all(folder).is_ok();
         }
         if !made {
             return;
@@ -80,6 +84,26 @@ impl Run<'_> {
                 self.start_from(&job.target, now, &mut decided.snapshots);
             }
         }
+    }
+
+    /// Whether making the missing `folder` moves a folder stamp that a target's look holds, for its
+    /// pass or for the proof of its steps. Only the nearest folder that is there gains a name.
+    fn moves_a_stamp(&self, folder: &Path) -> bool {
+        let Some(files) = &self.files else {
+            return true;
+        };
+        let parent = folder.ancestors().skip(1).find(|above| above.is_dir());
+        let parent = parent.and_then(|parent| parent.strip_prefix(files.root()).ok());
+        let Some((parent, name)) = parent.and_then(|p| Some((p, fastgate_base::path::slashes(p)?)))
+        else {
+            return true;
+        };
+        let mut held = self.start_folders.values();
+        let mut proofs = self
+            .revisions
+            .iter()
+            .flat_map(|rows| rows.values().flatten());
+        held.any(|rows| rows.contains_key(&name)) || proofs.any(|row| row.paths.observes(parent))
     }
 
     /// The starting snapshot of each of `asked`, taken once their build folders are there. Nothing

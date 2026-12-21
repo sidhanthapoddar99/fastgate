@@ -9,7 +9,7 @@ use std::ffi::OsString;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "wrap-db",
-    group: Group::Setup,
+    group: Group::Rare,
     project: crate::frame::spec::Project::Anywhere,
     command,
     run,

@@ -79,6 +79,29 @@ fn an_input_that_moved_before_the_second_look_stores_no_pass() {
     assert!(!why.contains("a verified pass was stored"), "{why}");
 }
 
+/// A new folder moves the stamp of the folder it is in and of no other. When no target holds that
+/// one, the build can make its own, and a second look would tell nothing new.
+#[test]
+fn a_build_folder_beside_no_read_costs_no_second_look() {
+    let c = checkout();
+    let root = &c.loaded.root;
+    for (folder, looks) in [("t/out", 1), ("out", 2)] {
+        // The stub counts its calls only when it names a package to panic in.
+        let lang = StubRust {
+            panic_pkg: Some("t"),
+            ..building(root.join(folder))
+        };
+        let (dir, languages) = (
+            c.claim(looks.to_string().as_str()),
+            Languages::new().with(&lang),
+        );
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.decide_leaves(asked(&c), &BTreeSet::new());
+        assert_eq!(lang.calls.load(Ordering::SeqCst), looks, "{folder}");
+        assert_eq!(root.join(folder).exists(), looks == 2, "{folder}");
+    }
+}
+
 /// Runs a build that names each of `named` in turn, and checks that none is made. `outside` is a
 /// folder beside the checkout.
 fn assert_left_to_the_build(c: &Checkout, outside: &Path, named: Vec<std::path::PathBuf>) {
