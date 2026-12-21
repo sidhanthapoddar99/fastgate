@@ -2,6 +2,7 @@ use super::*;
 
 fn at(ms: u64, busy: u64, total: u64) -> Reading {
     Reading {
+        since_ms: None,
         boot_ms: ms,
         ticks: CpuTicks {
             busy,
@@ -31,6 +32,7 @@ fn the_newest_reading_a_window_old_is_the_reference() {
 
 fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
     Reading {
+        since_ms: None,
         boot_ms: ms,
         ticks: CpuTicks {
             busy,
@@ -604,6 +606,27 @@ fn lease_credit_covers_only_the_inner_interval() {
     assert_eq!(lease_rate(&from, &to, "run"), None);
 }
 
+/// A pause between the clock and the ticks of a reading stretches the machine's window but not the
+/// time between the two clock readings. The lease's rate covers the whole window, so its work is
+/// never credited twice over and outside work stays in sight.
+#[test]
+fn a_pause_inside_a_reading_gives_a_lease_no_extra_credit() {
+    let used = |from: &mut Reading, to: &mut Reading| {
+        from.after.insert("run".into(), 0);
+        to.before.insert("run".into(), 8_000_000);
+    };
+    // The machine's ticks span 9.0 to 11.0 seconds, and the first clock came a second late.
+    let (mut from, mut to) = (at(10_000, 0, 0), at(11_000, 2_400, 6_400));
+    from.since_ms = Some(9_000);
+    to.since_ms = Some(11_000);
+    used(&mut from, &mut to);
+    assert_eq!(lease_rate(&from, &to, "run"), Some(4.0));
+
+    let taken = reading(&[]).expect("a reading").0;
+    let since = taken.since_ms.expect("the clock before the ticks");
+    assert!(since <= taken.boot_ms, "{taken:?}");
+}
+
 /// A lease granted inside the window counts from zero. One that is older and has no first reading
 /// may have used any of its CPU before the window, so it gets no rate.
 #[test]
@@ -786,6 +809,7 @@ mod machine_counters {
         ticks.busy = ticks.busy.saturating_sub(25);
         let now_ms = crate::clock::boot_ms();
         let older = Reading {
+            since_ms: None,
             boot_ms: now_ms.saturating_sub(500),
             ticks,
             before: BTreeMap::new(),
@@ -819,6 +843,7 @@ mod machine_counters {
         let admission = store.admission().expect("admission");
         let boot = crate::store::boot_id().expect("boot");
         let stale = Reading {
+            since_ms: None,
             boot_ms: crate::clock::boot_ms().saturating_sub(KEEP_MS + 16_000),
             ticks: machine::cpu_ticks().expect("ticks"),
             before: BTreeMap::new(),

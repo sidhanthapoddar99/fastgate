@@ -462,3 +462,5 @@ stop: [{run: [drop, "{generation}"]}]
         assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
     }
 }
+
+mod ranges;

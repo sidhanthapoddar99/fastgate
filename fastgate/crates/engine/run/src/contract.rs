@@ -66,6 +66,8 @@ pub struct RunCtx<'a> {
     pub left_out: &'a [CaseId],
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
+    /// Private copies chosen at admission, including the controller of a ranged pool.
+    pub pool_copies: Option<u32>,
     /// The histories of cases in their runner's case IDs.
     pub case_order: &'a [CasePriority],
     /// The files the run's change holds, relative to `root`, empty for a run over no change. A

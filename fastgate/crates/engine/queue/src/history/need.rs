@@ -10,9 +10,23 @@ impl WorkloadHistory {
     /// because cache fills any cap and would raise every ask to the most a run may have.
     pub fn needs(&self) -> Option<u64> {
         let stopped = self.peaks.stopped_at.map(|cap| cap.saturating_mul(2));
-        let used = self.peaks.runs.iter().filter_map(|sample| sample.used);
-        let peak = used.max().map(|peak| round_mib(with_headroom(peak)));
+        let peak = self.observed().map(|peak| round_mib(with_headroom(peak)));
         stopped.max(peak)
+    }
+
+    /// Highest measured process use, before forecast padding and stop estimates.
+    pub fn observed(&self) -> Option<u64> {
+        self.peaks
+            .runs
+            .iter()
+            .filter_map(|sample| sample.used)
+            .max()
+    }
+
+    /// The cap that stopped the processes excludes any independently
+    /// funded servers. The next request will charge those servers again.
+    pub fn record_runner_stop(&self, lease: &crate::Lease) -> fastgate_diag::Result<()> {
+        self.record_stop(lease.runner_memory())
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,

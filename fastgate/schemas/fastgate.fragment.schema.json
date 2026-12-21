@@ -2248,6 +2248,36 @@
       },
       "description": "One check fastgate can run. Its boundary supplies any settings left out here."
     },
+    "Copies": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 2
+            },
+            "max": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 2
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ]
+        }
+      ],
+      "description": "A whole-suite pytest pool may leave its width to admission."
+    },
     "DatabaseDef": {
       "type": "object",
       "additionalProperties": false,

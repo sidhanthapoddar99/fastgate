@@ -30,6 +30,13 @@ fn external_memory_is_carved_once_before_worker_handoff() {
     lease.reserve_external_memory(EXTERNAL).unwrap();
     assert!(lease.reserve_external_memory(1).is_err());
     assert_eq!(lease.runner_memory(), total - EXTERNAL);
+    let history = || {
+        store
+            .workload_history("p", "pool", fastgate_schedule::Class::Suite)
+            .unwrap()
+    };
+    history().record_runner_stop(&lease).unwrap();
+    assert_eq!(history().needs(), Some(2 * (total - EXTERNAL)));
     assert_eq!(store.scan().unwrap().leases[0].lease.grant.memory, total);
     let worker = [
         std::env::current_exe().unwrap().into_os_string(),

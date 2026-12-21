@@ -63,9 +63,33 @@ pub(super) fn read_plan(path: &std::path::Path) -> io::Result<(WorkerPlan, Vec<F
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
     pub resources: u64,
+    /// Measured runner requirement and the amount kept for processes
+    /// after sizing every controller and worker, respectively.
+    pub runner: u64,
+    pub protected: u64,
+    /// Byte charge includes every use of an opt-in part, even when its
+    /// count is the same under multiple parents.
+    pub pool_bytes: u64,
+    /// The complete private batches funded by the root grant, by test leaf.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub copies: std::collections::BTreeMap<String, u32>,
     pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,
+}
+
+impl DatabaseWork {
+    pub(crate) fn ordinary_slots(&self, cost: u64, total: usize) -> Option<usize> {
+        let charged = usize::try_from(self.pool_bytes / cost).ok()?;
+        let named = self
+            .copies
+            .values()
+            .try_fold(0usize, |n, count| n.checked_add(*count as usize))?;
+        if named > charged || !self.pool_bytes.is_multiple_of(cost) {
+            return None;
+        }
+        total.checked_sub(charged)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,6 +354,7 @@ impl Recipe {
                 &loaded.tree,
                 &loaded.config,
                 loaded.shares(),
+                (!loaded.project.resource.is_empty()).then(|| loaded.container_memory()),
                 limits,
                 rust_scopes,
             )

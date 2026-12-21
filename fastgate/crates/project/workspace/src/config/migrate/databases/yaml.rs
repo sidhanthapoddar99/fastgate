@@ -1,6 +1,6 @@
 //! A recipe as a YAML file, each step on a line of its own below its comments.
 
-use super::recipe::{IDENTITY, Recipe, Step};
+use super::recipe::{Copies, IDENTITY, Recipe, Step};
 
 pub(super) fn write(recipe: &Recipe) -> String {
     let mut out = String::new();
@@ -19,9 +19,12 @@ pub(super) fn write(recipe: &Recipe) -> String {
     if !recipe.prepare.is_empty() {
         out.push('\n');
     }
-    if let Some((above, key, count)) = &recipe.copies {
+    if let Some((above, copies)) = &recipe.copies {
         comments(&mut out, "", above);
-        out.push_str(&format!("{key}: {count}\n"));
+        out.push_str(&match copies {
+            Copies::AtMost(count) => format!("max-copies: {count}\n"),
+            Copies::Batch { max } => format!("copies: {{ min: 2, max: {max} }}\n"),
+        });
     }
     steps(&mut out, "start", &recipe.start);
     steps(&mut out, "ready", &recipe.ready);

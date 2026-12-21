@@ -18,6 +18,7 @@ struct Starter<'a> {
     home: &'a Home,
     queue: &'a Queue,
     work: &'a Work<'a>,
+    runner: u64,
 }
 
 type BuildLane = Option<Result<Held, String>>;
@@ -39,7 +40,8 @@ pub(super) fn run(
 ) -> Result<Outcome, Failure> {
     let graph = launch_graph(work, &mut warnings)?;
     let queue = scoped_queue(ctx, queue, work, graph.is_some())?;
-    let starter = Starter {
+    let mut starter = Starter {
+        runner: 0,
         ctx,
         home,
         work,
@@ -82,7 +84,7 @@ fn scoped_queue(
 
 impl Starter<'_> {
     fn size(
-        &self,
+        &mut self,
         graph: Option<Graph<RunId>>,
         warnings: &mut Vec<Diagnostic>,
     ) -> Result<(Request, Role, Option<WorkloadHistory>), Failure> {
@@ -97,11 +99,12 @@ impl Starter<'_> {
         }
         let role = launch_role(work, graph);
         let history = forecast::load(queue, work, &mut request)?;
-        crate::commands::db::workers::require_room(
+        self.runner = crate::commands::db::workers::require_room(
             work.loaded,
             &work.picked.targets,
             work.filter,
             false,
+            history.as_ref(),
             &mut request,
             queue,
         )?;
@@ -230,6 +233,7 @@ impl Starter<'_> {
                 &work.picked.targets,
                 work.filter,
                 false,
+                self.runner,
                 &mut grant.lease,
             )?,
             coordinator: None,
@@ -301,7 +305,7 @@ impl Starter<'_> {
             &grant.asked,
             history.as_ref(),
             &finished.0,
-            grant.lease.memory(),
+            &grant.lease,
         );
         let settled = finish(
             self.ctx,

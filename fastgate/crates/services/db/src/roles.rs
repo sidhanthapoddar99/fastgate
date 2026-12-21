@@ -86,7 +86,10 @@ pub(crate) fn grant_copy(
         // A CREATEDB role must be unable to assign ownership of its databases to a shared role.
         (
             "CREATEDB",
-            format!("GRANT SET ON PARAMETER {CASE_PARAMETERS} TO {n};"),
+            format!(
+                "GRANT SET ON PARAMETER {CASE_PARAMETERS} TO {n}; {}",
+                signal_sql(&copy.name)
+            ),
         )
     } else {
         ("NOCREATEDB", format!("GRANT {} TO {n};", q(OWNER)))
@@ -104,6 +107,20 @@ pub(crate) fn grant_copy(
         mark = literal(marker),
         limit = connection_limit(options.limit),
     ))
+}
+
+/// Lets the login `name` end another role's session, as `DROP DATABASE … WITH (FORCE)` must when
+/// PostgreSQL's own cleanup works in a database the login made. From version 16 on the login cannot
+/// act as the shared role, so it cannot give its databases to it.
+fn signal_sql(name: &str) -> String {
+    format!(
+        "DO $signal$ BEGIN
+           EXECUTE format('GRANT pg_signal_backend TO %I', {})
+             || CASE WHEN current_setting('server_version_num')::int >= 160000
+                  THEN ' WITH INHERIT TRUE, SET FALSE' ELSE '' END;
+         END $signal$;",
+        literal(name)
+    )
 }
 
 pub(crate) fn connection_limit(limit: Option<u32>) -> String {

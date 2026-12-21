@@ -64,6 +64,7 @@ fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     ticket.ask.grow = Some(model::Growth {
         per_thread: 2 * GIB,
         most: 16 * GIB,
+        ..Default::default()
     });
     let mut launch = LaunchRecord::for_ticket(&ticket);
     let mut lease = model::Lease::fixture(ticket, 1);

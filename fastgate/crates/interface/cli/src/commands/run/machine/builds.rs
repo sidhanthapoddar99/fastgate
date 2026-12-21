@@ -121,7 +121,7 @@ pub(super) fn place(
         _ if super::is_gate(lease) => Some("a gate waits for no build lane".into()),
         _ => Some("a run inside another run waits for no build lane".into()),
     };
-    match claim(lease, plan.is_some(), home, &loaded.config, targets) {
+    match claim(lease, plan, home, &loaded.config, targets) {
         Ok(cache) => {
             let (path, growth) = (cache.directory().to_owned(), cache.growth());
             (BuildFolder::Ram { path, growth }, Some(cache))
@@ -137,19 +137,25 @@ pub(super) fn place(
 /// `worker` says whether this process runs in a lease of the run's own.
 fn claim(
     lease: &Lease,
-    worker: bool,
+    plan: Option<&WorkerPlan>,
     home: &Path,
     config: &Config,
     targets: &[String],
 ) -> Result<Cache, String> {
-    if !worker || lease.is_child_allocation() || lease.is_explicit_share() {
+    if plan.is_none() || lease.is_child_allocation() || lease.is_explicit_share() {
         return Err("checkout builds preserve memory in the enclosing grant".into());
     }
     if !super::super::targets_use_cargo(config, targets) {
         return Err("this run has no guarded native Cargo target".into());
     }
     let budget = ram_budget(home)?;
-    lease.ram_builds(budget, spare(lease.runner_memory(), super::is_gate(lease))?)
+    let protected = plan
+        .and_then(WorkerPlan::databases)
+        .map_or(0, |db| db.protected);
+    lease.ram_builds(
+        budget,
+        spare(lease.runner_memory(), super::is_gate(lease), protected)?,
+    )
 }
 
 /// The RAM the machine's owner gave to build folders, or why there is none.
@@ -170,8 +176,12 @@ fn ram_budget(home: &Path) -> Result<u64, String> {
 
 /// What a grant can spare for build files. They are charged to it, so half stays with the
 /// compilers and the tests, and a gate, which sizes its tests by its grant, keeps room for one.
-fn spare(grant: u64, gate: bool) -> Result<u64, String> {
-    let kept = if gate { CASE_BYTES } else { 0 };
+fn spare(grant: u64, gate: bool, protected: u64) -> Result<u64, String> {
+    let kept = if gate {
+        protected.max(CASE_BYTES)
+    } else {
+        protected
+    };
     let spare = (grant / 2).min(grant.saturating_sub(kept));
     if spare < LEAST {
         return Err("the grant has no memory to spare for a RAM build folder".into());
@@ -193,11 +203,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cold_ram_build_cannot_spend_the_mixed_pool_allowance() {
+        let gib = 1 << 30;
+        assert!(spare(11 * gib, true, 11 * gib).is_err());
+    }
+
+    #[test]
     fn a_gate_keeps_room_for_a_test_beside_its_build_files() {
         let gib = 1 << 30;
-        assert_eq!(spare(8 * gib, true), Ok(4 * gib));
-        assert_eq!(spare(2 * gib, true), Ok(gib / 2));
-        assert!(spare(CASE_BYTES, true).is_err());
-        assert_eq!(spare(CASE_BYTES, false), Ok(CASE_BYTES / 2));
+        assert_eq!(spare(8 * gib, true, 0), Ok(4 * gib));
+        assert_eq!(spare(2 * gib, true, 0), Ok(gib / 2));
+        assert!(spare(CASE_BYTES, true, 0).is_err());
+        assert_eq!(spare(CASE_BYTES, false, 0), Ok(CASE_BYTES / 2));
     }
 }

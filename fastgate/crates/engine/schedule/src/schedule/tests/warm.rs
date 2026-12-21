@@ -143,3 +143,41 @@ fn warm_allowances_with_distinct_sizes_are_independent_of_scan_order() {
         assert_eq!(granted(&run(&m, &owners, jobs)), [("c".into(), 1)]);
     }
 }
+
+#[test]
+fn a_pool_may_settle_padding_beside_a_fully_funded_catalog() {
+    use crate::model::{Growth, Limits};
+    use fastgate_base::amount::Amount;
+    let catalog = 13 * GIB / 4;
+    let mut limits = Limits::test_defaults();
+    limits.reserve_memory = Some(Amount::Count(2 * GIB));
+    limits.memory_floor = Amount::Count(2 * GIB);
+    let machine = Machine::fixed(8, 16 * GIB, 63 * GIB / 4);
+    let budget = limits.budget(&machine).unwrap();
+    let mut owner = Ticket::fixture("catalog", 0, catalog);
+    owner.ask.shared_memory.insert("catalog".into(), catalog);
+    let mut held = live(owner, 0);
+    // A kept service has no separate process in a runner slice.
+    held.memory_now = None;
+    for active in [&[][..], std::slice::from_ref(&held)] {
+        let request = |minimum| {
+            let mut t = Ticket::fixture("pool", 1, 14 * GIB);
+            t.ask.shared_memory.insert("catalog".into(), catalog);
+            t.ask.grow = Some(Growth {
+                min_memory: minimum,
+                most: 14 * GIB,
+                per_thread: 4 * GIB,
+                ..Default::default()
+            });
+            plan(&budget, &machine, active, &keeping(&budget, vec![t]), 1000)
+        };
+        // An ordinary shared ticket has no proof that the runner fits with less.
+        assert!(granted(&request(0)).is_empty());
+        assert!(granted(&request(catalog)).is_empty());
+        let result = request(3 * catalog + 7 * GIB / 2);
+        let Verdict::Granted { memory, .. } = result.entries[0].1 else {
+            panic!("{result:?}")
+        };
+        assert_eq!(memory, 55 * GIB / 4);
+    }
+}

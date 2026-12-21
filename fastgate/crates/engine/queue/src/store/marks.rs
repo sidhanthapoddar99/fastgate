@@ -87,10 +87,16 @@ impl Store {
         Ok(runs)
     }
 
-    /// Removes cancel marks whose registered runs have left the queue.
+    /// Removes cancel marks whose registered runs have left the queue, and those of an earlier
+    /// boot, which nothing reads.
     pub(crate) fn forget_cancels(&self, present: &BTreeSet<RunId>) -> fastgate_diag::Result<()> {
-        for run in self.cancels()?.difference(present) {
-            self.clear_cancel(run)?;
+        for path in list(&self.dir("cancel"))? {
+            let Some(run) = super::run_of(&path) else {
+                continue;
+            };
+            if !present.contains(&run) || !current_mark(&path)? {
+                remove(&path)?;
+            }
         }
         Ok(())
     }
@@ -121,4 +127,33 @@ fn current_mark(path: &std::path::Path) -> fastgate_diag::Result<bool> {
         return Ok(false);
     };
     placed.on_this_boot()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing reads a mark from before the last start, so the clean-up takes it, also when a run
+    /// of that name waits now. A mark of a waiting run from this boot stays.
+    #[test]
+    fn a_mark_of_an_earlier_boot_is_removed() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let run = |name: &str| RunId::new(name).expect("run");
+        let (gone, waits, asked) = (run("gone"), run("waits"), run("asked"));
+        for name in [&gone, &waits, &asked] {
+            store.cancel(name).expect("mark");
+        }
+        for name in [&gone, &waits] {
+            let path = store.cancel_path(name);
+            let mut mark: Placed = read(&path).expect("read").expect("mark");
+            mark.boot_id = "an-earlier-boot".into();
+            std::fs::write(&path, serde_json::to_vec(&mark).expect("json")).expect("write");
+        }
+        let present = BTreeSet::from([waits.clone(), asked.clone()]);
+        store.forget_cancels(&present).expect("forget");
+        assert!(!store.cancel_path(&gone).exists());
+        assert!(!store.cancel_path(&waits).exists());
+        assert!(store.cancel_path(&asked).exists());
+    }
 }
