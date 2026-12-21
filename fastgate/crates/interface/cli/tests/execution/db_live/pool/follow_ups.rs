@@ -142,11 +142,13 @@ wait_for finish
         run.management(1)
             .unwrap()
             .query(&format!(
-                "SELECT rolcreatedb FROM pg_roles WHERE rolname = {}",
+                "SELECT rolcreatedb, pg_has_role(rolname, 'pg_signal_backend', 'member')
+                 FROM pg_roles WHERE rolname = {}",
                 fastgate_db::wire::literal(name)
             ))
             .unwrap(),
-        vec![vec![Some("t".into())]],
+        vec![vec![Some("t".into()), Some("t".into())]],
+        "it may drop its own databases while PostgreSQL's cleanup works in them"
     );
     session.release("case-release");
     session.wait_for("case-done");

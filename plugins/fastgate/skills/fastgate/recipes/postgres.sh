@@ -334,6 +334,10 @@ SELECT format('ALTER ROLE %I CONNECTION LIMIT %s', '$name', current_setting('max
 SQL
   [ -z "$creates" ] || cat <<SQL
 GRANT SET ON PARAMETER session_replication_role, deadlock_timeout, track_functions TO "$name";
+-- PostgreSQL's own cleanup may work in a database this login made, and DROP DATABASE WITH (FORCE)
+-- must end it. From version 16 on the login cannot give its databases to the shared role.
+SELECT 'GRANT pg_signal_backend TO "$name"' || CASE WHEN current_setting('server_version_num')::int >= 160000
+  THEN ' WITH INHERIT TRUE, SET FALSE' ELSE '' END \\gexec
 \\connect "$name"
 REASSIGN OWNED BY tests TO "$name";
 SQL
