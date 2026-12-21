@@ -60,8 +60,9 @@ Fixed
 Known limits
 
 - Resources work for `command` targets, native `rust` cases and `pytest` targets with `split = false`. Another target that names one stops with FG6024, and so does a Rust target with only doctests. Keep `[database.<name>]` or a step for those.
-<!-- macos-resources: until that branch lands, macOS refuses every resource. Then say: files and background servers work on macOS, and Windows and Linux without systemd refuse all. Also check 210c, the recovery after a killed run. Remove this comment before the release commit. -->
-- A `stop` command and a server kept between runs need Linux with systemd. On macOS and Windows, use files or a server that fastgate runs beside the test (`background: true`), with `stop: []`. On Linux without systemd, use files only.
+<!-- resources-210c: check the recovery after a killed run once it lands. Remove this comment before the release commit. -->
+- On macOS, resources work with files and with a server that fastgate runs beside the test (`background: true`), with `stop: []`. A `stop` command and a server kept between runs need Linux with systemd. Windows and Linux without systemd refuse every resource.
+- On macOS a copy has no memory limit of its own, and a run killed with `kill -9` leaves its private folders behind.
 - fastgate cannot see which files a command opens. A file missing from `inputs` can change while an old pass still stands.
 - fastgate reserves memory for each copy (`container-memory`, 1 GiB unless you change it) but cannot limit what Docker runs. Give the container a limit of its own.
 - Copies start one after another, so several database servers for one pytest suite start more slowly than with `[database.<name>]`.
