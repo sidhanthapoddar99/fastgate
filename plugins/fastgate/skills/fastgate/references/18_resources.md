@@ -302,7 +302,7 @@ A tag such as `redis:8` names another image after the next pull. `docker compose
 - `identity` prints the ID of every image in the stack (`docker.sh images`), so a new image reruns the tests.
 - `up --no-build --pull never` starts only images that are on the machine.
 
-A machine without the image then stops with FG6024: "unknown or unavailable resource placeholder" for `docker.yaml`, or "resource command failed" at the line of `up` for a stack. Pull the images once and run again. An image that the stack builds has no fixed ID before the build: drop `--no-build` and `identity`, list the Dockerfile and its whole context in `inputs`, and set `cache: never`, because its base image and its downloads can move too.
+A machine without the image then stops with FG6024, at the `identity` command for `docker.yaml` or at the line of `up` for a stack, with Docker's own words below it. Pull the images once and run again. An image that the stack builds has no fixed ID before the build: drop `--no-build` and `identity`, list the Dockerfile and its whole context in `inputs`, and set `cache: never`, because its base image and its downloads can move too.
 
 ## PostgreSQL
 
@@ -318,8 +318,10 @@ A machine without the image then stops with FG6024: "unknown or unavailable reso
 | What you see | Do |
 |---|---|
 | "this launch is not yet supported" | use a `command` target without `per-file`, an unsplit `pytest` target or the existing database broker |
-| "unknown or unavailable resource placeholder" | `identity` gave no single line. Run its command yourself: usually the image is not pulled or the tool is missing |
-| "resource command failed at" a file and line | fastgate does not show what the command printed, so run it yourself with an ID of your own. The usual causes are a missing image or tool, and a variable that a resource command does not inherit |
+| "resource command failed at" a file and line | read the lines below it: the last 15 that the command printed, also in the target's log. The usual causes are a missing image or tool, and a variable that a resource command does not inherit. A command that printed nothing shows none, so let your scripts say why they fail |
+| "the background resource at" a file and line "exited early" | the same, for a server under `background: true` |
+| "the identity command at" a file and line "gave no single line" | usually the image is not pulled or the tool is missing. The lines below it say which |
+| "what the command printed is not shown" | a later run or `fastgate resources gc` ran a `stop` or `release`, and no longer knows the secrets this resource published. Run the command yourself |
 | "stop must use scripts and inputs inside the project" | an absolute path in `stop`. Use a relative path or `{dir}` |
 | the target never reuses its pass | `fastgate why <target>` names the reason. See § Inputs and identity |
 | a test sees another test's data | the resource has `share: run`, or a Compose volume has a fixed name |

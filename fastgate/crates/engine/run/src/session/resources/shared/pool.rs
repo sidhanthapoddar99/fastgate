@@ -3,7 +3,7 @@ use super::{
     SharedService, SharedTicket,
     order::{self, Claims},
 };
-use crate::session::ResourceGrant;
+use crate::session::{ResourceFault, ResourceGrant};
 use fastgate_base::sync::lock;
 use std::sync::{
     Arc, Mutex,
@@ -21,7 +21,7 @@ struct Slot {
     order: AtomicUsize,
     readiness: Duration,
     cancel: AtomicBool,
-    service: Mutex<Option<Result<SharedService, String>>>,
+    service: Mutex<Option<Result<SharedService, ResourceFault>>>,
 }
 
 #[derive(Clone)]
@@ -43,7 +43,7 @@ impl SharedRequest {
         loaded: &Loaded,
         parent: Option<&fastgate_exec::isolation::Unit>,
         grant: &dyn ResourceGrant,
-    ) -> Result<BTreeMap<String, SharedTicket>, String> {
+    ) -> Result<BTreeMap<String, SharedTicket>, ResourceFault> {
         let mut tickets = BTreeMap::new();
         for slot in self.slots {
             let mut service = lock(&slot.service);
@@ -70,10 +70,9 @@ impl SharedRequest {
             });
             let live = result.as_ref().map_err(Clone::clone)?;
             if live.lost() {
-                return Err(format!(
-                    "shared resource {} exited before launch",
-                    slot.name
-                ));
+                return Err(live
+                    .lost_fault()
+                    .within(|why| format!("shared resource {}: {why}", slot.name)));
             }
             tickets.insert(slot.name.clone(), live.ticket());
         }
@@ -209,7 +208,7 @@ impl RunServices {
         grant: &dyn ResourceGrant,
         id: &JobId,
         gone: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let Some(claims) = &mut self.claims else {
             return Ok(());
         };
@@ -223,7 +222,7 @@ impl RunServices {
         self.retire(grant, |name| last.contains(name))
     }
 
-    pub fn close(&mut self, grant: &dyn ResourceGrant, safe: bool) -> Result<(), String> {
+    pub fn close(&mut self, grant: &dyn ResourceGrant, safe: bool) -> Result<(), ResourceFault> {
         self.uncertain |= !safe;
         self.retire(grant, |_| true)
     }
@@ -232,7 +231,7 @@ impl RunServices {
         &mut self,
         grant: &dyn ResourceGrant,
         ready: impl Fn(&String) -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let mut failures = Vec::new();
         let mut closing = Vec::new();
         for index in (0..self.live.len()).rev() {
@@ -256,14 +255,10 @@ impl RunServices {
         acquired.sort_unstable_by_key(|(order, ..)| std::cmp::Reverse(*order));
         for (_, name, service) in acquired {
             if let Err(why) = service.retire(grant, !self.uncertain) {
-                failures.push(format!("shared resource {name}: {why}"));
+                failures.push(why.within(|why| format!("shared resource {name}: {why}")));
             }
         }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join(". "))
-        }
+        ResourceFault::any(failures)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Build file seeds privately. Only a fully copied generation with current
 //! inputs and identity can be published for the next worker.
 mod cache;
-use super::{proof, worker::Worker};
+use super::{ResourceFault, proof, worker::Worker};
 use crate::{
     machine::WorkCheck,
     resource_command::{command, private_area, program},
@@ -22,7 +22,7 @@ impl Worker<'_> {
         identity: Option<&str>,
         check: &WorkCheck,
         evidence: &std::cell::OnceCell<Option<String>>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>, ResourceFault> {
         if spec.prepare.is_empty() {
             return Ok(None);
         }
@@ -33,13 +33,13 @@ impl Worker<'_> {
             .as_deref()
             .map(|k| {
                 cache::Slot::lock(self.grant.home(), k, self.until, || {
-                    self.remaining().map(drop)
+                    self.proceed().map(drop)
                 })
             })
             .transpose()?;
         self.remaining()?;
         let hit = match &cache {
-            Some(slot) => slot.restore(&mut seed, || self.remaining().map(drop))?,
+            Some(slot) => slot.restore(&mut seed, || self.proceed().map(drop))?,
             None => false,
         };
         let path = seed.path().to_str().ok_or("invalid prepared path")?;
@@ -53,7 +53,7 @@ impl Worker<'_> {
             let pending = if hit {
                 None
             } else {
-                slot.stage(&seed, || self.remaining().map(drop))?
+                slot.stage(&seed, || self.proceed().map(drop))?
             };
             if identity != self.answer(spec, None, env, check)?.as_deref()
                 || &self.seed_key(spec, env, identity)? != key
@@ -65,7 +65,7 @@ impl Worker<'_> {
                 slot.publish(seal)?;
             }
         } else {
-            cache::files::transfer("", &seed, None, || self.remaining().map(drop))?;
+            cache::files::transfer("", &seed, None, || self.proceed().map(drop))?;
         }
         Ok(Some(path.to_owned()))
     }
@@ -77,7 +77,7 @@ impl Worker<'_> {
         identity: Option<&str>,
         seed: &Claimed,
         check: &WorkCheck,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let root = fastgate_base::fs::dir::Dir::open_unlinked(seed.path())
             .map_err(|_| "cannot pin preparation root")?;
         let mode = root
