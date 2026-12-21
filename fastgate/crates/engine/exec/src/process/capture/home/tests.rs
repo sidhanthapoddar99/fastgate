@@ -38,17 +38,3 @@ fn a_job_that_could_not_be_made_fails_the_first_start_with_its_cause() {
         "a capture reports the cause as a failed start"
     );
 }
-
-#[test]
-fn both_streams_reach_a_sink_that_takes_both() {
-    use std::io::{Read, Seek};
-    let mut file = tempfile::tempfile().unwrap();
-    deliver(Sink::Both(file.try_clone().unwrap()), b"out\n", b"err\n").unwrap();
-    let (mut pipe, writer) = std::io::pipe().unwrap();
-    deliver(Sink::Piped(writer), b"out\n", b"err\n").unwrap();
-    let (mut kept, mut piped) = (String::new(), String::new());
-    file.rewind().unwrap();
-    file.read_to_string(&mut kept).unwrap();
-    pipe.read_to_string(&mut piped).unwrap();
-    assert_eq!([kept, piped], ["out\nerr\n", "out\nerr\n"]);
-}

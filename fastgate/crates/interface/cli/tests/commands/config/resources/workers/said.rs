@@ -9,12 +9,13 @@ if [ -n "${FASTGATE_ENV-}" ]; then
     echo "found found-in-the-output-file"
 fi
 echo "url postgres://app:url-password@db/x"
+bare=${1#*app:}
+echo "bare ${bare%@db*}"
 echo "the cause: port in use" >&2
 exit 3
 "#;
 
-const NOISY: &str =
-    "  - run: [sh, .fastgate/resources/scripts/noisy.sh]\n    env: {API_TOKEN: hidden-token-1}\n";
+const NOISY: &str = "  - run: [sh, .fastgate/resources/scripts/noisy.sh, 'redis://app:argument-password@db']\n    env: {API_TOKEN: hidden-token-1}\n";
 
 const QUIET: &str = "  - run: ['true']\n";
 
@@ -33,7 +34,12 @@ fn reason(text: &str) {
         text.contains("line-39.") && !text.contains("line-3."),
         "{text}"
     );
-    for secret in ["hidden-token-1", "found-in-the-output", "url-password"] {
+    for secret in [
+        "hidden-token-1",
+        "found-in-the-output",
+        "url-password",
+        "argument-password",
+    ] {
         assert!(!text.contains(secret), "{secret} in {text}");
     }
 }
@@ -191,4 +197,31 @@ stop: []
         );
         assert!(!text.contains("exited early"), "{text}");
     });
+}
+
+/// A run that is killed while a command writes its values leaves the file behind, and nobody
+/// recorded whether a secret was among them.
+#[test]
+fn a_collection_after_a_killed_start_leaves_the_output_out() {
+    let recipe = format!("inputs: []\nstart:\n{QUIET}stop:\n{NOISY}");
+    with_noise(&recipe, |p, _, env| {
+        assert!(!p.run(&["run", "a", "--no-cache"], env).status.success());
+        let plan = record(p.home.path()).expect("the stop is still owed");
+        fs::write(plan.with_file_name("data").join("output-0"), "A=b\n").unwrap();
+        let (doc, out) = p.json(&["resources", "gc", "--json"], env);
+        assert!(!out.status.success(), "{doc:#}");
+        let text = doc["diagnostics"].to_string();
+        assert!(text.contains("may hold a secret"), "{text}");
+        assert!(!text.contains("the cause: port in use"), "{text}");
+    });
+}
+
+fn record(folder: &Path) -> Option<std::path::PathBuf> {
+    fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        match entry.file_type().ok()?.is_dir() {
+            true => record(&path),
+            false => (entry.file_name() == "stop.json").then_some(path),
+        }
+    })
 }

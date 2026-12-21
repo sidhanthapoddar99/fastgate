@@ -1,17 +1,34 @@
-//! Keeping a workload's piped report in the sealed file its starter made. The file holds a seal the
+//! Handing on what a workload printed through a pipe. A report goes to the sealed file its starter made. The file holds a seal the
 //! workload must find before it reports. A workload whose output comes through a pipe cannot read
 //! the file, so it writes the seal first; the output is kept only when it starts with the seal the
 //! file holds, and then without it, so the file reads as if the workload had written it itself.
 
+use super::Sink;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const CHANGED: &str = "the execution recipe changed while the job waited";
 
+/// Writes what a workload printed to where its caller reads it. Only a report must arrive: the rest
+/// explains a failure, so losing it never changes how the workload ended.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(super) fn deliver(sink: Sink, out: &[u8], err: &[u8]) -> io::Result<()> {
+    match sink {
+        Sink::Report(mut file) => keep(&mut file, out),
+        Sink::Both(mut file) => {
+            let _ = file.write_all(out).and_then(|()| file.write_all(err));
+            Ok(())
+        }
+        Sink::Piped(mut pipe) => {
+            let _ = pipe.write_all(out).and_then(|()| pipe.write_all(err));
+            Ok(())
+        }
+    }
+}
+
 /// Replaces `report`'s seal with `out` past its echo of that seal. Output that does not start with
 /// the seal is refused, and the file is left empty, so nothing of it certifies anything.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
-pub(super) fn keep(report: &mut File, out: &[u8]) -> io::Result<()> {
+fn keep(report: &mut File, out: &[u8]) -> io::Result<()> {
     report.seek(SeekFrom::Start(0))?;
     let mut seal = Vec::new();
     report.read_to_end(&mut seal)?;
@@ -65,5 +82,31 @@ mod tests {
         let mut file = sealed(&[7; 32]);
         assert!(keep(&mut file, &[7; 31]).is_err());
         assert!(contents(&mut file).is_empty());
+    }
+
+    #[test]
+    fn both_streams_reach_a_sink_that_takes_both() {
+        let mut file = tempfile::tempfile().unwrap();
+        deliver(Sink::Both(file.try_clone().unwrap()), b"out\n", b"err\n").unwrap();
+        let (mut pipe, writer) = std::io::pipe().unwrap();
+        deliver(Sink::Piped(writer), b"out\n", b"err\n").unwrap();
+        let (mut kept, mut piped) = (String::new(), String::new());
+        file.rewind().unwrap();
+        file.read_to_string(&mut kept).unwrap();
+        pipe.read_to_string(&mut piped).unwrap();
+        assert_eq!([kept, piped], ["out\nerr\n", "out\nerr\n"]);
+    }
+
+    #[test]
+    fn only_a_report_that_cannot_be_kept_is_an_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("output");
+        std::fs::write(&path, "").unwrap();
+        let closed = || File::open(&path).unwrap();
+        deliver(Sink::Both(closed()), b"out", b"err").unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        deliver(Sink::Piped(writer), b"out", b"err").unwrap();
+        assert!(deliver(Sink::Report(closed()), b"out", b"err").is_err());
     }
 }

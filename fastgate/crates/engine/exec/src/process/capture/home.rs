@@ -226,7 +226,7 @@ impl Session {
             let out = out.ok_or_else(|| {
                 Failed::Incomplete("the report stream did not reach its end".into())
             })?;
-            deliver(sink, &out, &err.unwrap_or_default())
+            super::sealed::deliver(sink, &out, &err.unwrap_or_default())
                 .map_err(|e| Failed::Incomplete(format!("the report could not be kept: {e}")))
         })
         .map(|()| {
@@ -241,16 +241,6 @@ impl Session {
             wall,
             retired: Retired::Proved,
         }
-    }
-}
-
-/// Writes what a workload printed to where its caller reads it.
-fn deliver(sink: Sink, out: &[u8], err: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    match sink {
-        Sink::Report(mut file) => super::sealed::keep(&mut file, out),
-        Sink::Both(mut file) => file.write_all(out).and_then(|()| file.write_all(err)),
-        Sink::Piped(mut pipe) => pipe.write_all(out).and_then(|()| pipe.write_all(err)),
     }
 }
 

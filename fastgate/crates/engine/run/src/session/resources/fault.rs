@@ -9,6 +9,7 @@ use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
 use fastgate_exec::process::capture::Sink;
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::OnceCell,
     fs::File,
     io::{PipeReader, Read, Seek, SeekFrom},
     path::Path,
@@ -57,9 +58,13 @@ impl ResourceFault {
         }
     }
 
-    /// This fault, then what went wrong after it.
+    /// This fault, then what went wrong after it. A server that ended is found again when the rest
+    /// is retired, and says nothing new then.
     pub(super) fn then(mut self, more: impl IntoIterator<Item = Self>) -> Self {
         for next in more {
+            if self.why.contains(&next.why) && next.said.iter().all(|l| self.said.contains(l)) {
+                continue;
+            }
             self.why = format!("{}. {}", self.why, next.why);
             self.said.extend(next.said);
         }
@@ -104,12 +109,17 @@ impl ResourceFault {
     }
 }
 
-/// The secrets `command` was given: those of this process and those of its own environment.
+/// The secrets `command` was given: those of this process, of its own environment and of the URLs
+/// among its arguments.
 pub(super) fn secrets(command: &Command) -> Redactor {
     let given = command
         .get_envs()
         .filter_map(|(name, value)| Some((name.to_str()?, value?.to_str()?)));
-    Redactor::from_process_and(given)
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    Redactor::from_process_and(given).with_arguments(&args)
 }
 
 /// The output of a command that ends before its test starts, in a file without a name. A file never
@@ -141,7 +151,11 @@ impl Output {
 
 /// The end of a server's output. The server may print for as long as it lives, so nothing but the
 /// end is ever held.
-pub(super) struct Stream(mpsc::Receiver<(Vec<u8>, bool)>);
+pub(super) struct Stream {
+    end: mpsc::Receiver<(Vec<u8>, bool)>,
+    /// What arrived, because a shared server's end is told to every target that asks.
+    kept: OnceCell<(Vec<u8>, bool)>,
+}
 
 impl Stream {
     pub(super) fn open() -> std::result::Result<(Self, Sink), String> {
@@ -153,13 +167,15 @@ impl Stream {
                 let _ = sent.send(end_of(reader));
             })
             .map_err(|_| "cannot read a server's output")?;
-        Ok((Self(end), Sink::Piped(writer)))
+        let kept = OnceCell::new();
+        Ok((Self { end, kept }, Sink::Piped(writer)))
     }
 
-    /// The last lines of a server that ended, the first time they are asked for.
+    /// The last lines of a server that ended.
     pub(super) fn last(&self, hide: &Redactor) -> Vec<String> {
-        let end = self.0.recv_timeout(END);
-        end.map_or_else(|_| Vec::new(), |(bytes, cut)| last(&bytes, cut, hide))
+        let arrived = || self.end.recv_timeout(END).unwrap_or_default();
+        let (bytes, cut) = self.kept.get_or_init(arrived);
+        last(bytes, *cut, hide)
     }
 }
 
@@ -295,6 +311,7 @@ mod tests {
             assert_eq!(lines.len(), LINES);
             assert_eq!((&*lines[0], &*lines[14]), ("0123456789abcde", "the end"));
         }
-        assert!(stream.last(&none()).is_empty(), "told once");
+        let again = stream.last(&none());
+        assert_eq!(again.len(), LINES, "each target that asks is told");
     }
 }

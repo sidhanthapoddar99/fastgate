@@ -310,7 +310,7 @@ impl Worker<'_> {
         let check = self.grant.probe_check()?;
         let vars = bindings(entry, self.dir, identity)?;
         for cmd in steps {
-            let name = format!("output-{}", fastgate_base::RunId::generate());
+            let name = format!("{}{}", worker::OUTPUT, fastgate_base::RunId::generate());
             let output = self.dir.path().join(&name);
             let vars = Bindings {
                 output: output.to_str(),
@@ -320,10 +320,11 @@ impl Worker<'_> {
             let child = command(self.root, cmd, &tool, &env, &vars)?;
             self.dir.new_file(&name)?;
             let result = self.execute(cmd, &child, &*check);
-            let bytes = self.dir.read_bounded(&name, 64 * 1024);
-            self.dir.remove(&name)?;
-            let bytes = bytes?;
+            let bytes = self.dir.read_bounded(&name, 64 * 1024)?;
             self.publishing(bytes.as_deref().unwrap_or_default(), Some(entry))?;
+            if bytes.is_some() {
+                self.dir.remove(&name)?;
+            }
             result?;
             let bytes = bytes.ok_or("missing generation output")?;
             worker::exports(&bytes, &mut bound, &mut env)?;

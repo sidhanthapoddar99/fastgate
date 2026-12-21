@@ -46,6 +46,27 @@ pub(super) fn published_secret(home: &Path, entry: &Entry) -> Result<(), String>
     Claimed::reopen_claim(&path(home, entry), stop.folder)?.write_once(SECRET, b"")
 }
 
+/// Whether the resource in `parent` published a secret, or its run was killed before it could
+/// record that.
+fn may_have_published(parent: &Claimed) -> Result<bool, String> {
+    if parent.read_bounded(SECRET, 1)?.is_some() {
+        return Ok(true);
+    }
+    let unread = |why: std::io::Error| format!("cannot read the resource's data folder: {why}");
+    let files = match std::fs::read_dir(parent.path().join("data")) {
+        Ok(files) => files,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(why) => return Err(unread(why)),
+    };
+    for file in files {
+        let name = file.map_err(unread)?.file_name();
+        if name.to_string_lossy().starts_with(super::worker::OUTPUT) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) struct Intent<'a> {
     pub(super) entry: Entry,
     registered: bool,
@@ -277,7 +298,7 @@ pub(super) fn close(
         current = now;
         execute(&parent, digest, capture, &*check(current.clone())?).or_else(|why| {
             // The run that published a secret hides it. A later one cannot know what to hide.
-            let known = recovery.is_none() || parent.read_bounded(SECRET, 1)?.is_none();
+            let known = recovery.is_none() || !may_have_published(&parent)?;
             Err(if known { why } else { why.withheld(WITHHELD) })
         })?;
         let completed = done.stop.as_mut().ok_or("missing receipt")?;

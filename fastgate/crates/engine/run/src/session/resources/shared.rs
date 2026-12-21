@@ -170,8 +170,8 @@ impl SharedService {
     }
 
     fn lost_fault(&self) -> ResourceFault {
-        let ended = self.workers.servers.iter().find(|s| s.ended());
-        ended.map_or_else(|| "exited before launch".into(), |s| s.fault())
+        let lost = self.workers.lost();
+        lost.unwrap_or_else(|| "exited before launch".into())
     }
 
     fn retire(self, grant: &dyn ResourceGrant, borrowers_gone: bool) -> Result<(), ResourceFault> {

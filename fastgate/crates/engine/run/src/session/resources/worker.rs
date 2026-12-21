@@ -27,6 +27,9 @@ pub(super) struct Worker<'a> {
     pub(super) cancelled: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
+/// Starts the name of each file that takes values from a command.
+pub(super) const OUTPUT: &str = "output-";
+
 impl Worker<'_> {
     pub(super) fn start(
         &mut self,
@@ -133,7 +136,7 @@ impl Worker<'_> {
         let mut step_env = env.clone();
         let steps = spec.start.value.iter().chain(&spec.ready);
         for (i, cmd) in steps.enumerate() {
-            let file = format!("output-{i}");
+            let file = format!("{OUTPUT}{i}");
             let output = self.dir.path().join(&file);
             if cmd.background.as_ref().is_some_and(|b| b.value) {
                 // Fallback capture owns the whole runner tree. It cannot overlap a borrower.
@@ -166,10 +169,13 @@ impl Worker<'_> {
                 wrote = self.dir.read_bounded(&file, 64 * 1024)?;
                 // A command can fail after it wrote a secret, and print it too.
                 self.publishing(wrote.as_deref().unwrap_or_default(), entry)?;
+                // A file still here later is one whose secrets nobody recorded.
+                if wrote.is_some() {
+                    self.dir.remove(&file)?;
+                }
                 result
             })?;
             let bytes = wrote.ok_or("resource command removed its output")?;
-            self.dir.remove(&file)?;
             exports(&bytes, bound, &mut step_env)?;
         }
         Ok(())

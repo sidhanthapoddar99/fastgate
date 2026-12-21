@@ -134,6 +134,12 @@ impl Workers {
         self.published.replace(known.with_vars(values));
     }
 
+    /// Why a server that ended by itself no longer serves, when there is one.
+    fn lost(&self) -> Option<ResourceFault> {
+        let ended = self.servers.iter().find(|server| server.ended())?;
+        Some(ended.fault().hide(&self.published.borrow()))
+    }
+
     fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
         self.finish(grant, borrower_gone, true)
     }
@@ -146,20 +152,10 @@ impl Workers {
     ) -> Vec<ResourceFault> {
         let mut faults: Vec<ResourceFault> = Vec::new();
         let retired_at = Instant::now();
-        for server in &self.servers {
-            // Past its deadline the server was ended, which its join reports.
-            if !server.request_stop() && retired_at < self.until {
-                faults.push(
-                    server
-                        .fault()
-                        .within(|why| format!("{why}, before borrower retirement")),
-                );
-            }
-        }
-        for server in self.servers.iter_mut().rev() {
-            if let Err(why) = server.join(retired_at) {
-                faults.push(why.into());
-            }
+        // Every server is asked before the first is waited for.
+        let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
+        for (server, live) in self.servers.iter_mut().zip(live).rev() {
+            faults.extend(server.join(retired_at, live).err());
         }
         let (retired, why) = if case {
             crate::process::finish_case_group()
@@ -329,8 +325,8 @@ impl Batch<'_> {
         if Instant::now() >= self.until {
             return Err("resource setup exceeded the test deadline".into());
         }
-        if let Some(server) = workers.servers.iter().find(|s| s.ended()) {
-            return Err(server.fault());
+        if let Some(fault) = workers.lost() {
+            return Err(fault);
         }
         if self.grant.cancelled() {
             return Err("resource startup interrupted".into());
