@@ -177,7 +177,8 @@ fn command_resource_rejects_bad_arguments_globs_and_environment() {
 fn resource_files_count_toward_config_trust() {
     let (root, result) = project(&[(MAIL, SERVICE), (API, &api(BOUND))]);
     let loaded = result.unwrap();
-    let path = root.path().join(MAIL);
+    // The loader resolves the project's folder, and macOS reaches a temporary one through a link.
+    let path = root.path().canonicalize().unwrap().join(MAIL);
     assert!(loaded.keyed_configs().any(|p| p == &path));
     let stable = || loaded.unchanged(std::time::Instant::now() + std::time::Duration::from_secs(5));
     assert!(stable());

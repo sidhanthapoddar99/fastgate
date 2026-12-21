@@ -89,8 +89,9 @@ pub type WorkCheck<'a> = &'a (
 /// whoever else still holds the output never changes how the command ended.
 #[derive(Debug)]
 pub enum Sink {
-    /// The workload's stdout is its report, and its stderr goes nowhere.
-    Report(std::fs::File),
+    /// The workload's stdout is its report, and its stderr goes nowhere. The file starts with a
+    /// seal of `seal` bytes; what follows it is for the workload and no part of the seal.
+    Report { file: std::fs::File, seal: usize },
     /// Both streams, in the order they were written.
     Both(std::fs::File),
     /// Both streams, for a workload that may print for as long as it lives. The caller reads the

@@ -247,12 +247,13 @@ pub(crate) fn recorded(
     record.targets.remove(target)
 }
 
+/// Where `run` keeps its files, as its report names it: an open home resolves each link on its path.
 fn directory(project: &ProjectId, run: &str) -> Option<PathBuf> {
     let run = fastgate_base::RunId::new(run).ok()?;
-    let home = fastgate_store::locate().ok()?;
+    let home = fastgate_base::path::canonical(&fastgate_store::locate().ok()?.path).ok()?;
     Some(
         Area::Logs
-            .path(&home.path)
+            .path(&home)
             .join(project.folder_name())
             .join(run.as_str()),
     )

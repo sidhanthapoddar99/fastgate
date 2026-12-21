@@ -1,5 +1,5 @@
 //! Handing on what a workload printed through a pipe. A report goes to the sealed file its starter made. The file holds a seal the
-//! workload must find before it reports. A workload whose output comes through a pipe cannot read
+//! workload must find before it reports, and may hand it more after the seal. A workload whose output comes through a pipe cannot read
 //! the file, so it writes the seal first; the output is kept only when it starts with the seal the
 //! file holds, and then without it, so the file reads as if the workload had written it itself.
 
@@ -14,7 +14,7 @@ const CHANGED: &str = "the execution recipe changed while the job waited";
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub(super) fn deliver(sink: Sink, out: &[u8], err: &[u8]) -> io::Result<()> {
     match sink {
-        Sink::Report(mut file) => keep(&mut file, out),
+        Sink::Report { mut file, seal } => keep(&mut file, seal, out),
         Sink::Both(mut file) => {
             let _ = file.write_all(out).and_then(|()| file.write_all(err));
             Ok(())
@@ -26,15 +26,17 @@ pub(super) fn deliver(sink: Sink, out: &[u8], err: &[u8]) -> io::Result<()> {
     }
 }
 
-/// Replaces `report`'s seal with `out` past its echo of that seal. Output that does not start with
-/// the seal is refused, and the file is left empty, so nothing of it certifies anything.
-fn keep(report: &mut File, out: &[u8]) -> io::Result<()> {
+/// Replaces all that `report` holds with `out` past its echo of the seal, the file's first `length`
+/// bytes. Output that does not start with the seal is refused, and so is a file too short to hold
+/// one. The file is then left empty, so nothing of it certifies anything.
+fn keep(report: &mut File, length: usize, out: &[u8]) -> io::Result<()> {
     report.seek(SeekFrom::Start(0))?;
     let mut seal = Vec::new();
-    report.read_to_end(&mut seal)?;
+    report.take(length as u64).read_to_end(&mut seal)?;
     report.set_len(0)?;
     report.seek(SeekFrom::Start(0))?;
-    let Some(rest) = out.strip_prefix(seal.as_slice()) else {
+    let echoed = out.strip_prefix(seal.as_slice());
+    let Some(rest) = echoed.filter(|_| seal.len() == length) else {
         return Err(io::Error::other(CHANGED));
     };
     report.write_all(rest)
@@ -63,7 +65,16 @@ mod tests {
         let mut file = sealed(&[7; 32]);
         let mut out = vec![7; 32];
         out.extend_from_slice(b"result");
-        keep(&mut file, &out).unwrap();
+        keep(&mut file, 32, &out).unwrap();
+        assert_eq!(contents(&mut file), b"result");
+    }
+
+    #[test]
+    fn what_the_file_hands_the_workload_after_its_seal_is_not_part_of_the_seal() {
+        let mut file = sealed(&[&[7; 32][..], b"known"].concat());
+        let mut out = vec![7; 32];
+        out.extend_from_slice(b"result");
+        keep(&mut file, 32, &out).unwrap();
         assert_eq!(contents(&mut file), b"result");
     }
 
@@ -72,16 +83,18 @@ mod tests {
         let mut file = sealed(&[7; 32]);
         let mut out = vec![9; 32];
         out.extend_from_slice(b"result");
-        let error = keep(&mut file, &out).expect_err("a foreign seal");
+        let error = keep(&mut file, 32, &out).expect_err("a foreign seal");
         assert_eq!(error.to_string(), CHANGED);
         assert!(contents(&mut file).is_empty());
     }
 
     #[test]
-    fn output_shorter_than_the_seal_is_refused() {
-        let mut file = sealed(&[7; 32]);
-        assert!(keep(&mut file, &[7; 31]).is_err());
-        assert!(contents(&mut file).is_empty());
+    fn output_or_a_file_shorter_than_the_seal_is_refused() {
+        for (held, out) in [(32, 31), (31, 32), (0, 32)] {
+            let mut file = sealed(&vec![7; held]);
+            assert!(keep(&mut file, 32, &vec![7; out]).is_err());
+            assert!(contents(&mut file).is_empty());
+        }
     }
 
     #[test]
@@ -107,6 +120,10 @@ mod tests {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
         deliver(Sink::Piped(writer), b"out", b"err").unwrap();
-        assert!(deliver(Sink::Report(closed()), b"out", b"err").is_err());
+        let report = Sink::Report {
+            file: closed(),
+            seal: 0,
+        };
+        assert!(deliver(report, b"out", b"err").is_err());
     }
 }

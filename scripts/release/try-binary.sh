@@ -5,11 +5,11 @@
 #
 # It lays the folder's archives out as a release of <version>, with their SHA256SUMS, installs the one
 # for this system from there with install.sh, then uses it on a new Rust project: a first run
-# passes, an unchanged one answers from its last pass, and a broken test fails. On Linux and macOS a
-# second project gives its test a server that fastgate starts, watches and ends, and a third one's
-# server fails to start: its lines are shown and its secret is not. Windows has no resources. It exits
-# 1 at the first step that does not. Needs git, curl and cargo, and no Docker. With TRY_WORK set, it
-# works in that folder and keeps it.
+# passes, an unchanged one answers from its last pass, a broken test fails, and two targets run beside
+# each other. On Linux and macOS a second project gives its test a server that fastgate starts,
+# watches and ends, and a third one's server fails to start: its lines are shown and its secret is
+# not. Windows has no resources. It exits 1 at the first step that does not. Needs git, curl and
+# cargo, and no Docker. With TRY_WORK set, it works in that folder and keeps it.
 set -euo pipefail
 (( $# == 2 )) || { echo "usage: try-binary.sh <folder> <version>" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -83,6 +83,16 @@ write_lib 4
 run 1 'red' run
 write_lib 3
 run 0 'green' run
+
+# Two targets at once run in workers of their own, whose reports come back through the platform's link.
+cat >> .fastgate/boundaries/scope-rust.toml <<'TOML'
+
+[target.beside]
+runner = "command"
+command = ["git", "--version"]
+TOML
+git add -A; git -c user.name=sample -c user.email=sample@localhost commit -qm 'two targets'
+run 0 'green · 2 targets' run --no-cache
 
 # with_resource <folder> <resource file's text> — a new project, whose one test needs the resource.
 with_resource() {
