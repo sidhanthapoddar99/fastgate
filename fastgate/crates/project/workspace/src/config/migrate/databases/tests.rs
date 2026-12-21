@@ -144,15 +144,21 @@ command = ["sh", "clean.sh", "{database}/{owner-pid}"]
         r#"start:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, clone]
     env: { CONNECTIONS: "32" }
+  # This hook no longer gets the variables of the target or of your shell.
+  # Set each one it reads in this step's `env`.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, plan.sh, "{{schema}}"]
     env: { EACH: "1", CASES: "ws::* http::get" }
   - run: [sh, .fastgate/resources/scripts/postgres.sh, open, "APP_URLS={{urls}}", "SHAPE={{x}}"]
   # Fill the bucket.
+  # This hook no longer gets the variables of the target or of your shell.
+  # Set each one it reads in this step's `env`.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, fill.sh, "{{ keep }}"]
 ready:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, ready]
 stop:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, settle]
+  # This hook no longer gets the variables of the target or of your shell.
+  # Set each one it reads in this step's `env`.
   # This hook runs in a private copy of the files under `inputs`, and no longer in the project.
   # List each file it reads there. What it writes beside them is lost.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, clean.sh, "{{database}}/{{owner-pid}}"]
