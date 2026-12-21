@@ -35,6 +35,7 @@ pub(crate) struct Launch<'a> {
 }
 
 pub(crate) struct Completed {
+    pub retired: bool,
     pub row: Option<CaseResult>,
     pub faults: Vec<Diagnostic>,
     pub peak: Option<u64>,
@@ -44,6 +45,7 @@ pub(crate) struct Completed {
 impl Completed {
     pub(crate) fn stopped(fault: Diagnostic) -> Self {
         Self {
+            retired: true,
             row: None,
             faults: vec![fault],
             peak: None,
@@ -89,6 +91,7 @@ impl Launch<'_> {
         });
         let mut result = match result {
             Ok(row) => Completed {
+                retired: false,
                 row: Some(row),
                 faults: Vec::new(),
                 peak: None,
@@ -98,6 +101,7 @@ impl Launch<'_> {
         };
         result.faults.extend(dropped);
         let finished = finished.unwrap_or_else(|| self.launcher.finish());
+        result.retired = finished.retire != Retire::Unknown;
         result.peak = finished.peak_bytes;
         result.faults.extend(finished.faults);
         if finished.retire != Retire::Clean {
@@ -110,7 +114,7 @@ impl Launch<'_> {
             ));
         }
         if let Some(copy) = instance {
-            copy.close(finished.retire == Retire::Clean);
+            copy.close(result.retired);
         }
         result.writes = self.launcher.writes();
         result

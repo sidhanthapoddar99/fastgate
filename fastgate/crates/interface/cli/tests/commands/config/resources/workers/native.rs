@@ -32,7 +32,7 @@ stop)
 esac
 echo "$1 $FASTGATE_CASE $FASTGATE_ID" >> "$LOG"
 "#;
-const FILES: &str = r#"runner='command'
+pub(super) const FILES: &str = r#"runner='command'
 per-file={files=['cases/*.txt'],command=['sh','client.sh','{file}']}
 "#;
 const CLIENT: &str = r#"set -eu
@@ -226,3 +226,5 @@ fn individual_cases_reject_a_batch_before_any_resource_starts() {
 }
 
 mod lifecycle;
+
+mod shared_server;

@@ -87,7 +87,7 @@ pub(super) fn execute(
         wall: started.elapsed(),
         broker_wait_ms: broker.since(),
     };
-    let retired = batch.faults.is_empty();
+    let retired = !batch.unretired;
     let report = report(req, target, (verdict, list), batch, samples, log);
     target::Leaf {
         report,
@@ -132,6 +132,7 @@ fn leave_out(selection: Listing, left_out: &[CaseId]) -> (Listing, Vec<CaseResul
 
 #[derive(Default)]
 struct Batch {
+    unretired: bool,
     rows: Vec<CaseResult>,
     faults: Vec<Diagnostic>,
     peak: Option<u64>,
@@ -142,6 +143,7 @@ struct Batch {
 
 impl Batch {
     fn case(&mut self, result: Completed) {
+        self.unretired |= !result.retired;
         self.peak = self.peak.max(result.peak);
         self.rows.extend(result.row);
         self.faults.extend(result.faults);
@@ -157,7 +159,12 @@ impl Batch {
 
     fn retire(&mut self) {
         let (retired, why) = crate::process::finish_case_group();
+        self.record_retirement(retired, why);
+    }
+
+    fn record_retirement(&mut self, retired: Retire, why: Option<String>) {
         if retired != Retire::Clean || why.is_some() {
+            self.unretired |= retired == Retire::Unknown || why.is_some();
             self.writes = Some(Err("the file group did not retire cleanly"));
         }
         if let Some(why) = why {
@@ -324,4 +331,40 @@ fn report(
         log,
         parts: Vec::new(),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_clean_group_cannot_clear_unknown_file_retirement() {
+    let mut batch = Batch::default();
+    let mut file = Completed::stopped(Diagnostic::error(
+        &code::INTERRUPTED,
+        "file slice retirement unknown",
+    ));
+    file.retired = false;
+    batch.case(file);
+    batch.record_retirement(Retire::Clean, None);
+    let _taken = std::mem::take(&mut batch.faults);
+    assert!(batch.unretired);
+}
+
+#[cfg(test)]
+#[test]
+fn a_missing_report_is_not_an_unknown_file_retirement() {
+    let mut batch = Batch::default();
+    batch.case(Completed::stopped(Diagnostic::error(
+        &code::NO_REPORT,
+        "missing JUnit",
+    )));
+    batch.record_retirement(Retire::Clean, None);
+    assert!(!batch.unretired);
+    assert!(!batch.faults.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn unknown_group_retirement_survives_clean_files() {
+    let mut batch = Batch::default();
+    batch.record_retirement(Retire::Unknown, None);
+    assert!(batch.unretired);
 }

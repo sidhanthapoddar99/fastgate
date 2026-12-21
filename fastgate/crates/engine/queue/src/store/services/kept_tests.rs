@@ -164,11 +164,21 @@ fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
     let held = std::cell::Cell::new(Some(FileLock::exclusive(file).unwrap()));
     let end = std::time::Instant::now() + Duration::from_secs(2);
     let reason = store
-        .wait_for_service_return(&requester, ("other", "abandoned"), end, &|| {
-            // An exit drops the lock without writing a new receipt.
-            drop(held.take());
-            false
-        })
+        .wait_for_service_return(
+            &requester,
+            ("other", "abandoned"),
+            end,
+            &|owner| {
+                assert_eq!(*owner, requester);
+                drop(store.admission().unwrap());
+                Err("abandoned copy".into())
+            },
+            &|| {
+                // An exit drops the lock without writing a new receipt.
+                drop(held.take());
+                false
+            },
+        )
         .unwrap_err();
     assert!(reason.contains("abandoned copy"), "{reason}");
 }
@@ -183,18 +193,30 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
     next.register_service("pin/y".into()).unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(1);
     let why = store
-        .wait_for_service_return(&next.registration(), ("pin/", "pin/x"), end, &|| false)
+        .wait_for_service_return(
+            &next.registration(),
+            ("pin/", "pin/x"),
+            end,
+            &|_| unreachable!(),
+            &|| false,
+        )
         .unwrap_err();
     assert!(why.contains("conflicting"), "{why}");
     let peer = std::cell::Cell::new(Some(next));
     store
-        .wait_for_service_return(&first.registration(), ("pin/", "pin/y"), end, &|| {
-            if let Some(peer) = peer.take() {
-                peer.change_service("pin/y", 1, Some("pin/y"), None)
-                    .unwrap();
-            }
-            false
-        })
+        .wait_for_service_return(
+            &first.registration(),
+            ("pin/", "pin/y"),
+            end,
+            &|_| unreachable!(),
+            &|| {
+                if let Some(peer) = peer.take() {
+                    peer.change_service("pin/y", 1, Some("pin/y"), None)
+                        .unwrap();
+                }
+                false
+            },
+        )
         .unwrap();
 }
 
@@ -209,13 +231,19 @@ fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
     let end = std::time::Instant::now() + Duration::from_secs(2);
     let peer = std::cell::Cell::new(Some(first));
     store
-        .wait_for_service_return(&next.registration(), ("pin/", "pin/x"), end, &|| {
-            if let Some(peer) = peer.take() {
-                peer.change_service("pin/x", 1, Some("pin/x"), None)
-                    .unwrap();
-            }
-            false
-        })
+        .wait_for_service_return(
+            &next.registration(),
+            ("pin/", "pin/x"),
+            end,
+            &|_| unreachable!(),
+            &|| {
+                if let Some(peer) = peer.take() {
+                    peer.change_service("pin/x", 1, Some("pin/x"), None)
+                        .unwrap();
+                }
+                false
+            },
+        )
         .unwrap();
 }
 

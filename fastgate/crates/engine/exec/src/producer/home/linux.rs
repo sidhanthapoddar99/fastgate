@@ -307,7 +307,9 @@ impl LinuxHome {
             retirement.unwrap_or((Retire::Unknown, None))
         };
         faults.extend(fault);
-        if !separate_case {
+        if !separate_case
+            && !(self.slice.is_some() && reaped && crate::process::capture::only_captures())
+        {
             if self.slice.is_some() && retired != Retire::Unknown {
                 retired = window
                     .if_exclusive(|| {

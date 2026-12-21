@@ -17,6 +17,16 @@ pub(super) struct Locked<'a> {
     pub(super) prepared: String,
 }
 
+// A case group checks a particular generation once. Each case still
+// verifies the live receipt and inputs under the generation lock.
+#[derive(Default)]
+pub(super) struct Checks(std::sync::Mutex<BTreeMap<String, (Pin, Option<String>)>>);
+
+pub(super) struct Scope<'a> {
+    pub(super) parent: fastgate_exec::process::capture::Parent<'a>,
+    pub(super) cases: Option<(&'a Checks, &'a mut Workers)>,
+}
+
 pub(super) fn acquire<'a>(
     loaded: &Loaded,
     grant: &'a dyn ResourceGrant,
@@ -24,7 +34,7 @@ pub(super) fn acquire<'a>(
     verified: Option<&str>,
     until: Instant,
     cancelled: Option<&AtomicBool>,
-    parent: fastgate_exec::process::capture::Parent<'_>,
+    mut scope: Scope<'_>,
 ) -> Result<Option<Locked<'a>>, String> {
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {
@@ -56,9 +66,14 @@ pub(super) fn acquire<'a>(
             verified,
             guard: guard.as_ref(),
         };
+        if let Some((checks, workers)) = &mut scope.cases
+            && let Some(result) = setup.confirm(checks, workers)?
+        {
+            break (guard, result);
+        }
         // Recovery may stop this entire scope. It must never own a
         // different resource's background process or a borrower.
-        let capture = Session::under(parent, |p| grant.scratch(p))
+        let capture = Session::under(scope.parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise generation")?;
         let mut workers = Workers::new(capture, until);
         if let Some(result) = setup.obtain(&mut workers)? {
@@ -77,6 +92,9 @@ pub(super) fn acquire<'a>(
         .ok_or("invalid service path")?
         .to_owned();
     let pin = Pin::for_service(&entry)?;
+    if let Some((checks, _)) = scope.cases {
+        fastgate_base::sync::lock(&checks.0).insert(name.into(), (pin.clone(), identity.clone()));
+    }
     Ok(Some(Locked {
         guard,
         pin,
@@ -123,6 +141,41 @@ impl Setup<'_> {
             cancelled: self.cancelled,
             dir,
         }
+    }
+
+    fn confirm(&self, checks: &Checks, workers: &mut Workers) -> Result<Option<Ready>, String> {
+        let Some((pin, identity)) = fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
+        else {
+            return Ok(None);
+        };
+        let Some(entry) = self.guard.initial() else {
+            return Ok(None);
+        };
+        let stop = entry.stop.as_ref().ok_or("missing release receipt")?;
+        let Some(proof) = entry
+            .kept
+            .as_ref()
+            .filter(|v| !v.releasing)
+            .and_then(|v| v.proof.as_ref())
+        else {
+            return Ok(None);
+        };
+        if stop.retried
+            || stop.cleanup_scope.is_some()
+            || !matches!(stop.phase, Phase::Ready { .. })
+            || Pin::for_service(entry)? != pin
+            || (identity.is_none() && self.spec.identity.is_some())
+        {
+            return Ok(None);
+        }
+        let dir = data(self.grant, entry)?;
+        let worker = self.worker(workers, &dir);
+        let (_, current) = self.evidence(&worker, identity.as_deref())?;
+        if &current != proof {
+            return Err("prepared service inputs changed between cases".into());
+        }
+        worker.remaining()?;
+        Ok(Some((entry.clone(), identity, None)))
     }
 
     fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, String> {

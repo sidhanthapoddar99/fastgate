@@ -21,7 +21,7 @@ mod wire;
 #[cfg(target_os = "linux")]
 use super::{capture::ByteBudget, drain};
 #[cfg(unix)]
-use fastgate_base::env::NATIVE_CASE_ENV_PREFIX;
+mod transport;
 #[cfg(target_os = "linux")]
 use fastgate_base::reaper;
 use std::io;
@@ -34,6 +34,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
+#[cfg(unix)]
+use transport::supervisor_command;
 
 #[cfg(unix)]
 const HELPER: &str = "__fastgate-native-case";
@@ -253,33 +255,6 @@ fn stopped() -> io::Error {
     )
 }
 
-#[cfg(unix)]
-fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Command> {
-    let mut supervisor = Command::new(fastgate_base::own_program::startable()?);
-    supervisor
-        .current_dir(request.cwd)
-        .arg(HELPER)
-        .arg(report)
-        .arg(request.cap.as_nanos().to_string())
-        .arg(request.grace.as_nanos().to_string())
-        .arg(if request.isolated { "1" } else { "0" })
-        .args(request.argv);
-    for name in request.removed {
-        supervisor.env_remove(name);
-    }
-    supervisor
-        .envs(
-            request
-                .environment
-                .iter()
-                .map(|(key, value)| (format!("{NATIVE_CASE_ENV_PREFIX}{key}"), value)),
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    Ok(supervisor)
-}
-
 /// The worker itself stays alive until any case descendants have retired.
 #[cfg(unix)]
 pub fn dispatch() -> Option<ExitCode> {
@@ -325,17 +300,8 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
     };
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     let mut command = Command::new(program);
-    if isolated {
-        command.env_clear();
-    }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .envs(std::env::vars_os().filter_map(|(key, value)| {
-            key.to_str()?
-                .strip_prefix(NATIVE_CASE_ENV_PREFIX)
-                .map(|key| (key.to_owned(), value))
-        }));
+    command.args(args).stdin(Stdio::null());
+    transport::receive(&mut command, isolated);
     let outcome = unix::supervise(&mut command, cap, grace)?;
     report::write(&report, &outcome)
 }
@@ -431,7 +397,9 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
         if let Err(why) = retire_idle() {
             return (Retire::Unknown, Some(why));
         }
-        if owned::children().is_empty() && tree::no_children() == Ok(true) {
+        if (owned::children().is_empty() && tree::no_children() == Ok(true))
+            || super::capture::only_captures()
+        {
             return (Retire::Clean, None);
         }
         let (retired, why) = retire::tree(grace, || {});

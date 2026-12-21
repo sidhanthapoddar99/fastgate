@@ -5,7 +5,7 @@ use super::ResourceGrant;
 use crate::machine::WorkCheck;
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
-    atomic::{self, Written},
+    atomic,
     claimed::Claimed,
     dir::Dir,
     flock::{self, FileLock},
@@ -41,6 +41,18 @@ pub(super) struct Intent<'a> {
     grant: &'a dyn ResourceGrant,
     journal: &'a dyn Journal,
     pub(super) loaded: &'a Loaded,
+}
+
+fn ensure_area(
+    home: &Path,
+    flush: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let area = Area::Resources.path(home);
+    let _ = fastgate_store::entry_dir(&area).map_err(|why| why.cause)?;
+    // Even a visible directory can have an unflushed parent if a
+    // concurrent creator paused just after mkdir.
+    flush(home).map_err(|_| "cannot make the recovery area durable")?;
+    Ok(())
 }
 
 impl<'a> Intent<'a> {
@@ -80,14 +92,7 @@ impl<'a> Intent<'a> {
         if !erase::CLAIMED_TREE {
             return Err("external cleanup requires mount-safe private directories".into());
         }
-        let area = Area::Resources.path(grant.home());
-        if let Written::DurabilityUnknown(_) =
-            fastgate_store::entry_dir(&area).map_err(|why| why.cause)?
-        {
-            // Sibling cases can race to create this directory. The winner
-            // might not yet have flushed its entry in the resource home.
-            atomic::flush_dir(grant.home()).map_err(|_| "cannot make the recovery area durable")?;
-        }
+        ensure_area(grant.home(), atomic::flush_dir)?;
         let parent = Claimed::claim(&path(grant.home(), &entry))?;
         let data = parent.claim_child("data")?;
         entry.stop = Some(Stop {
@@ -335,6 +340,19 @@ fn execute(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_existing_recovery_area_still_needs_a_durable_parent() {
+        let home = tempfile::tempdir().unwrap();
+        let area = Area::Resources.path(home.path());
+        // A creator has made the directory but has not flushed its parent yet.
+        std::fs::create_dir(&area).unwrap();
+        let result = ensure_area(home.path(), |dir| {
+            assert_eq!(dir, home.path());
+            Err(std::io::Error::other("simulated flush failure"))
+        });
+        assert!(result.is_err());
+    }
 
     #[test]
     fn resource_staging_crash_only_erases_the_claimed_private_files() {

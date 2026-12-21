@@ -108,7 +108,7 @@ pub(super) struct Workers {
     uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
     deferred: Vec<(String, Option<String>)>,
-    case_faults: std::sync::Mutex<Vec<String>>,
+    retirement: std::sync::Mutex<cases::Retirement>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
     pub(super) secrets: Vec<String>,
@@ -145,7 +145,7 @@ impl Workers {
             folders: Vec::new(),
             capture,
             deferred: Vec::new(),
-            case_faults: Default::default(),
+            retirement: Default::default(),
             servers: Vec::new(),
         }
     }
@@ -160,7 +160,9 @@ impl Workers {
         borrower_gone: bool,
         case: bool,
     ) -> Vec<String> {
-        let mut faults = std::mem::take(&mut *fastgate_base::sync::lock(&self.case_faults));
+        let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
+        self.folders.append(&mut state.folders);
+        let mut faults = state.faults;
         let retired_at = Instant::now();
         for server in &self.servers {
             if !server.request_stop() {
@@ -195,6 +197,13 @@ impl Workers {
             // Disarm recursive removal. Only the acquired data tree may
             // be cleared. Leave a replaced or occupied parent for recovery.
             let wrapper = dir.keep();
+            if !borrower_gone
+                || retired == fastgate_exec::process::Retire::Unknown
+                || self.uncertain.load(std::sync::atomic::Ordering::Acquire)
+            {
+                faults.push("private resource files await verified retirement".into());
+                continue;
+            }
             if remove_private(&data).is_err() || std::fs::remove_dir(wrapper).is_err() {
                 faults.push("could not remove private resource files".into());
             }
@@ -288,6 +297,7 @@ pub(super) fn prepare(
 }
 
 struct Batch<'a> {
+    checked: warm::Checks,
     check: Option<crate::machine::WorkCheck>,
     slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
@@ -307,6 +317,7 @@ impl<'a> Batch<'a> {
         Self {
             check: t.share.work_check(),
             slice: t.slice.into(),
+            checked: Default::default(),
             loaded,
             grant,
             until,
@@ -383,7 +394,10 @@ impl<'a> Batch<'a> {
             verified,
             self.until,
             None,
-            self.slice,
+            warm::Scope {
+                parent: self.slice,
+                cases: Some((&self.checked, workers)),
+            },
         )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.

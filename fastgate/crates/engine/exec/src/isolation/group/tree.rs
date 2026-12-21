@@ -176,6 +176,26 @@ pub fn no_children() -> Result<bool, String> {
     super::reaper::no_children()
 }
 
+/// With a retained, independently supervised child, waitid(All) cannot
+/// report ECHILD. Only those leaders may still be adopted by this process.
+/// The owner repeats the kernel check after releasing its last supervisor.
+pub(crate) fn only_children(allowed: &BTreeSet<i32>) -> bool {
+    let scan = scan();
+    if !scan.errors.is_empty() {
+        return false;
+    }
+    let mut count = 0;
+    for (pid, task) in scan.procs {
+        if task.parent == scan.own {
+            if !task.runs() || !allowed.contains(&(pid as i32)) {
+                return false;
+            }
+            count += 1;
+        }
+    }
+    count == allowed.len()
+}
+
 pub(crate) fn zombie_children() -> Vec<rustix::process::Pid> {
     let scan = scan();
     scan.procs

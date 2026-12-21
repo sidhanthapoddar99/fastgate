@@ -306,10 +306,12 @@ impl<'a, 'r> Group<'a, 'r> {
 
 fn panicked() -> Completed {
     fastgate_exec::process::owned::block_launches();
-    Completed::stopped(Diagnostic::error(
+    let mut done = Completed::stopped(Diagnostic::error(
         &code::INTERRUPTED,
         "a file launcher stopped unexpectedly",
-    ))
+    ));
+    done.retired = false;
+    done
 }
 
 // Start longer files first so they can overlap the short files. Stable sorting keeps
