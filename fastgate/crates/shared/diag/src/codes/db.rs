@@ -247,8 +247,8 @@ its resource file's `copies`, and a thread for each worker. That is more than th
 free, and for a project with `[share]` its own cap. The cause names both amounts, and nothing was \
 started. Raise the project's share or lower the reserve, or give each server less memory: \
 `[db] memory` in the global config for a `[database.<name>]`, and `[resources] container-memory` \
-there for a resource file. Several such suites in one run each need their own servers, so running \
-fewer of them at once also helps.",
+there for a resource file, whose `copies` can also have a lower `min`. Several such suites in one \
+run each need their own servers, so running fewer of them at once also helps.",
     next: Some("fastgate queue"),
 };
 

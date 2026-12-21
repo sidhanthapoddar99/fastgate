@@ -290,9 +290,10 @@ pub(in crate::commands) fn require_room(
                 .max(pool.runner);
         }
         reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;
-        if request.ask.threads_min > threads.min(request.ask.threads_max) {
+        let most = threads.min(request.ask.threads_max);
+        if request.ask.threads_min > most {
             return Err(no_room(format!(
-                "worker pools need at least {} threads",
+                "worker pools need at least {} threads but the run may have at most {most}",
                 request.ask.threads_min
             ))
             .into());
