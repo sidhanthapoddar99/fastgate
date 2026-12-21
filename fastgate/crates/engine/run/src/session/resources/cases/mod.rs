@@ -121,6 +121,9 @@ impl<'a> Cases<'a> {
             self.batch
                 .start_private(name, label, proof.as_deref(), workers, None)?;
         }
+        if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
+            self.batch.scratch.native_borrower()?;
+        }
         self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
         workers

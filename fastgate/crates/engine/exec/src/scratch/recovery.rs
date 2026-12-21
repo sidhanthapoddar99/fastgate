@@ -77,7 +77,8 @@ fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io
         return Ok(());
     }
     let is_scope = name == "scope";
-    if !is_scope && !name.as_encoded_bytes().starts_with(b"group-") {
+    let is_borrower = name == "native-borrower";
+    if !is_scope && !is_borrower && !name.as_encoded_bytes().starts_with(b"group-") {
         return Ok(());
     }
     let text = fs::read_to_string(entry.path())?;
@@ -87,6 +88,9 @@ fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io
     match boot.classify(&text)? {
         Record::PreviousBoot => Ok(()),
         Record::Current(payload) => {
+            if is_borrower {
+                return retired_borrower(Path::new(payload));
+            }
             if is_scope {
                 let run = path
                     .file_name()
@@ -113,4 +117,21 @@ fn recover_group(text: &str) -> io::Result<()> {
         start.parse().map_err(|_| bad())?,
     )
     .map_err(|why| scope::fault::Fault::new(scope::fault::Kind::Running, why).into())
+}
+
+fn retired_borrower(path: &Path) -> io::Result<()> {
+    use crate::isolation::systemd::{cgroup, lease::presence};
+    if !path.starts_with(cgroup::ROOT)
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(io::Error::other("invalid native borrower allocation"));
+    }
+    if presence::populated(path).map_err(io::Error::other)? {
+        return Err(io::Error::other(
+            "the native borrower allocation is still in use",
+        ));
+    }
+    Ok(())
 }

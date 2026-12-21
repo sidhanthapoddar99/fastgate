@@ -148,3 +148,27 @@ fn private_resource_survives_raw_purge_until_run_and_capture_retire() {
     std::fs::remove_file(borrower).unwrap();
     assert!(!check(), "both ownership records are settled");
 }
+
+#[test]
+fn private_resources_retire_in_one_sweep_in_either_directory_order() {
+    for capture_first in [false, true] {
+        let root = tempfile::tempdir_in("/dev/shm").unwrap();
+        let scratch = |name| Scratch::for_test(root.path(), name);
+        let (run, capture) = if capture_first {
+            let capture = scratch("tool_ended");
+            (scratch("ended"), capture)
+        } else {
+            (scratch("ended"), scratch("tool_ended"))
+        };
+        let private = run.resource(&capture).unwrap().keep();
+        run.retain_for_recovery();
+        capture.retain_for_recovery();
+        drop((run, capture));
+        let mut warnings = Vec::new();
+        sweep_existing(root.path(), &mut warnings, open_run).unwrap();
+        assert!(
+            !private.exists() && warnings.is_empty(),
+            "{capture_first}: {warnings:?}"
+        );
+    }
+}
