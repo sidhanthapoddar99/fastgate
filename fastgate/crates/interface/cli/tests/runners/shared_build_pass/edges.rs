@@ -60,8 +60,11 @@ fn reads_data() {{
         write(root, "trailer/build.rs", build);
     });
 
-    // Two cases start beside a build of one job, so the run needs memory for them.
-    let memory = [crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY];
+    // Both cases start beside the build, so each of the two threads funds a job and a case.
+    let memory = [
+        crate::common::FIXED_QUEUE,
+        ("FG_TEST_THREAD_MEMORY_MIB", "3584"),
+    ];
     let (doc, exit) = checkout.run_env(&names, &memory);
     let edited = "target/.fastgate-stream-edit-done";
     assert!(

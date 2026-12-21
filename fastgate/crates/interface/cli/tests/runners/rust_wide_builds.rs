@@ -12,7 +12,7 @@ use std::fs;
 use std::path::Path;
 
 /// The threads of the run's share.
-const SHARE: usize = 8;
+const SHARE: usize = 4;
 
 /// Appends a line to `$file` in the workspace: when it started, when it ended, its package, and its
 /// own priority (0 is normal, more is lower), around a sleep of `$millis`.
@@ -147,7 +147,7 @@ fn gate(sample: &Sample, memory: &str) {
 #[test]
 fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
     let config = format!(
-        "[share]\ncpu = '8'\n{}[target.peer]\nrunner = 'command'\nthreads = 4\n\
+        "[share]\ncpu = '4'\n{}[target.peer]\nrunner = 'command'\nthreads = 2\n\
         command = ['sh', '-c', 'i=0; \
         while [ \"$(cat build-times 2>/dev/null | wc -l)\" -lt 6 ] && [ $i -lt 600 ]; do \
         sleep 0.1; i=$((i + 1)); done; date +%s.%N > peer-ended']\n",
@@ -169,7 +169,7 @@ fn a_build_goes_on_at_the_runs_full_width_when_its_neighbours_end() {
 /// what one build was given.
 #[test]
 fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
-    let config = format!("[share]\ncpu = '8'\n{}{}", rust("alpha"), rust("beta"));
+    let config = format!("[share]\ncpu = '4'\n{}{}", rust("alpha"), rust("beta"));
     let sample = workspace(&config, &[("alpha", 16, 1), ("beta", 16, 1)]);
     run(&sample, &["alpha", "beta"]);
     let jobs = spans(sample.dir.path(), "build-times");
@@ -226,7 +226,7 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     if guard_off() {
         return;
     }
-    let config = format!("[share]\ncpu = '8'\nmemory = '4GiB'\n{}", rust("big"));
+    let config = format!("[share]\ncpu = '4'\nmemory = '4GiB'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 8, 8)]);
     let root = sample.dir.path();
     run(&sample, &["big"]);
@@ -242,7 +242,7 @@ fn a_plain_run_with_less_memory_than_one_compiler_job_still_builds() {
     if guard_off() {
         return;
     }
-    let config = format!("[share]\ncpu = '8'\nmemory = '1GiB'\n{}", rust("big"));
+    let config = format!("[share]\ncpu = '4'\nmemory = '1GiB'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 3, 3)]);
     let root = sample.dir.path();
     run(&sample, &["big"]);
@@ -316,7 +316,7 @@ fn a_doctest_call_and_the_cases_on_its_targets_slots_never_wait_for_each_other()
 #[test]
 fn a_target_that_waits_for_its_turn_to_build_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '8'\n{}{}timeout = '8s'\n",
+        "[share]\ncpu = '4'\n{}{}timeout = '8s'\n",
         rust("long"),
         rust("short")
     );
@@ -328,7 +328,7 @@ fn a_target_that_waits_for_its_turn_to_build_keeps_its_time_limit() {
 /// all of the run's.
 #[test]
 fn a_wide_build_leaves_the_targets_own_cap_to_its_cases() {
-    let config = format!("[share]\ncpu = '8'\n{}threads = 2\n", rust("big"));
+    let config = format!("[share]\ncpu = '4'\n{}threads = 2\n", rust("big"));
     let sample = workspace(&config, &[("big", 16, 12)]);
     let root = sample.dir.path();
     run(&sample, &["big"]);
@@ -341,7 +341,7 @@ fn a_wide_build_leaves_the_targets_own_cap_to_its_cases() {
 #[test]
 fn a_smaller_job_count_of_the_project_stays() {
     let config = format!(
-        "[share]\ncpu = '8'\n{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n",
+        "[share]\ncpu = '4'\n{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n",
         rust("big")
     );
     let sample = workspace(&config, &[("big", 9, 1)]);
@@ -355,7 +355,7 @@ fn a_smaller_job_count_of_the_project_stays() {
 #[test]
 fn cases_that_are_built_run_while_another_build_goes_on() {
     let config = format!(
-        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sleep', '2']\n{}{}needs = ['wait']\n",
+        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sleep', '2']\n{}{}needs = ['wait']\n",
         rust("early"),
         rust("late")
     );
@@ -376,7 +376,7 @@ fn cases_that_are_built_run_while_another_build_goes_on() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_build_has_a_lower_priority_than_the_cases() {
-    let config = format!("[share]\ncpu = '8'\n{}", rust("big"));
+    let config = format!("[share]\ncpu = '4'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 2, 2)]);
     let root = sample.dir.path();
     let own = rustix::process::nice(0).expect("this test's own priority");
@@ -397,7 +397,7 @@ fn a_build_has_a_lower_priority_than_the_cases() {
 #[cfg(target_os = "linux")]
 #[test]
 fn what_a_build_script_starts_has_the_builds_width_and_priority() {
-    let config = format!("[share]\ncpu = '8'\n{}", rust("big"));
+    let config = format!("[share]\ncpu = '4'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 0, 1)]);
     let root = sample.dir.path();
     let script = r#"fn main() {
@@ -431,7 +431,7 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
         return;
     }
     let config = format!(
-        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
+        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e alive ]; do sleep 0.05; done']\n\
          {}{}needs = ['wait']\n",
         rust("first"),
         rust("second")
@@ -569,7 +569,7 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
         return;
     }
     let config = format!(
-        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
+        "[share]\ncpu = '4'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
          {}{}needs = ['wait']\n",
         rust("first"),
         rust("second")
@@ -604,8 +604,8 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
 /// and `peer`, which could use every thread and runs until `ends`.
 fn beside_a_service(ends: &str) -> String {
     format!(
-        "[share]\ncpu = '8'\n{}container-images = ['db:1']\n\
-        [target.peer]\nrunner = 'command'\nthreads = 8\n\
+        "[share]\ncpu = '4'\n{}container-images = ['db:1']\n\
+        [target.peer]\nrunner = 'command'\nthreads = 4\n\
         command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
         rust("service")
     )
