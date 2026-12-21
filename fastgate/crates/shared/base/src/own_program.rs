@@ -210,7 +210,14 @@ mod tests {
         }
         let dir = tempfile::tempdir().expect("a folder");
         let copy = dir.path().join("fastgate");
-        std::fs::copy(std::env::current_exe().expect("this program"), &copy).expect("a copy");
+        // `cp` writes the program, not this process: a child that another test starts during the
+        // write would hold the file open, and starting it would fail with "text file busy".
+        let copied = Command::new("cp")
+            .arg(std::env::current_exe().expect("this program"))
+            .arg(&copy)
+            .status()
+            .expect("run cp");
+        assert!(copied.success(), "{copied}");
         let ran = Command::new(&copy)
             .args(["--exact", name, "--nocapture"])
             .env(GONE_COPY, "1")
