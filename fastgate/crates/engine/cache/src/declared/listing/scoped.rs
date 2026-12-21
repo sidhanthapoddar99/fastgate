@@ -32,22 +32,25 @@ impl<'a> Listing<'a> {
         until: Instant,
         project: &ProjectFile,
         targets: impl IntoIterator<Item = &'t str>,
+        confirmed: bool,
     ) -> Result<Self, Unkeyable> {
         let targets: Vec<_> = targets.into_iter().collect();
         if !targets.is_empty() && targets.iter().all(|name| files.covers_target(name)) {
             Self::after(place, files, until)
         } else {
-            Self::look_scoped(place, until, project, targets)
+            Self::look_scoped(place, until, project, targets, confirmed)
         }
     }
 
     /// All targets sharing this look must be named. Their confirmations and
-    /// after-snapshots keep using exactly the same path filters.
+    /// after-snapshots keep using exactly the same path filters. `confirmed` is as for
+    /// [`Listing::look`].
     pub fn look_scoped<'t>(
         place: Arc<Place<'a>>,
         until: Instant,
         project: &ProjectFile,
         targets: impl IntoIterator<Item = &'t str>,
+        confirmed: bool,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
         let scopes = Scopes::of(&place, project, (targets, false))?;
@@ -57,6 +60,7 @@ impl<'a> Listing<'a> {
             &place.exclude,
             until,
             Some(Arc::new(scopes)),
+            confirmed,
         )?;
         Ok(Self::of(place, Arc::new(files), Vec::new()))
     }

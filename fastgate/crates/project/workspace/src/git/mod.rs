@@ -24,7 +24,7 @@ pub use diff::Hidden;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
-pub use listing::{ForLook, LsFiles, Turn};
+pub use listing::{ForLook, LsFiles, Reading, Turn};
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
 pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars};
 use run::{fail, git, git_with, line, nul_paths, value};
@@ -333,6 +333,7 @@ impl Repo {
     /// entry whose flag can hide an edit from them. The file that this command writes its own
     /// output to is no change of the project.
     fn changed_paths(&self, base: &str) -> fastgate_diag::Result<Listed> {
+        let began = Some(std::time::Instant::now());
         let (scratch, read_from) = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
@@ -363,9 +364,11 @@ impl Repo {
             .partition(|path| own_output::is_at(&self.top, path));
         // With no entry flagged, the adjustment above changes nothing, so the look lists the same.
         let tracked_records = listed.tracked.clone();
-        if hidden.is_none() {
-            self.keep_listing(read_from, listed);
-        }
+        let reading = listing::Reading {
+            identity: read_from,
+            began,
+        };
+        self.keep_read(reading, listed);
         Ok(Listed {
             tracked,
             untracked,

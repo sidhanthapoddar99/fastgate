@@ -38,7 +38,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         exclude: Default::default(),
         hints: Default::default(),
     };
-    let listing = Listing::look(std::sync::Arc::new(place), until).unwrap();
+    let listing = Listing::look(std::sync::Arc::new(place), until, false).unwrap();
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
     super::Snapshot::new(
         None,

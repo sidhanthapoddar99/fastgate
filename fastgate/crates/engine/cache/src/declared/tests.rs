@@ -160,7 +160,7 @@ thread_local! {
 
 /// The checkout of `request` now.
 fn look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
-    Listing::look(Arc::new(place(request)), deadline())
+    Listing::look(Arc::new(place(request)), deadline(), false)
 }
 
 fn place<'a>(request: &Request<'a>) -> Place<'a> {

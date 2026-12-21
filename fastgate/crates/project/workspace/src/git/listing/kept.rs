@@ -14,6 +14,8 @@ struct Kept {
     top: PathBuf,
     index: PathBuf,
     identity: Identity,
+    /// When the listing began. `None` for one read in another process, which counts as the oldest.
+    began: Option<Instant>,
     listed: Arc<LsFiles>,
     /// A look at the checkout made or took it, so the next look does not take it.
     looked: bool,
@@ -50,17 +52,56 @@ impl Store {
         (self.making.iter()).any(|(top, at)| *top == repo.top && *at == index)
     }
 
-    /// Keeps `listed` in the place of the listing of an older index.
-    fn keep(&mut self, repo: &Repo, identity: Identity, listed: &Arc<LsFiles>, looked: bool) {
+    /// Keeps `listed`, read as `reading` says, for the readers after this one, in the place of the
+    /// listing of an older index or of one that began earlier. It keeps nothing when the index is
+    /// no longer the file the listing began on, so a listing torn by a change of the index is
+    /// never kept and never evicts the listing of the newer index. A listing with an entry whose
+    /// flag can hide an edit from it, such as one a sparse checkout skips, or with a conflict, is
+    /// never kept either, because a reader that takes it would miss that edit.
+    fn keep(
+        &mut self,
+        repo: &Repo,
+        reading: Reading,
+        listed: LsFiles,
+        looked: bool,
+    ) -> Arc<LsFiles> {
+        let listed = Arc::new(listed);
+        let whole = matches!(
+            crate::git::diff::require_complete_index(&listed.tracked),
+            Ok(None)
+        );
+        let Some(identity) = reading.identity.filter(|_| whole) else {
+            return listed;
+        };
+        if repo.index_identity().as_ref() != Some(&identity) {
+            return listed;
+        }
         let index = repo.index_file();
-        (self.kept).retain(|kept| kept.top != repo.top || kept.index != index);
+        let place = |kept: &Kept| kept.top == repo.top && kept.index == index;
+        let newer = |kept: &Kept| kept.identity == identity && kept.began > reading.began;
+        if self.kept.iter().any(|kept| place(kept) && newer(kept)) {
+            return listed;
+        }
+        self.kept.retain(|kept| !place(kept));
         self.kept.push(Kept {
             top: repo.top.clone(),
             index,
             identity,
-            listed: Arc::clone(listed),
+            began: reading.began,
+            listed: Arc::clone(&listed),
             looked,
         });
+        listed
+    }
+
+    /// Ends the turn of the thread that listed `repo`'s checkout, and wakes the readers waiting.
+    fn end(&mut self, repo: &Repo) {
+        let index = repo.index_file();
+        let mine = (self.making.iter()).position(|(at, of)| *at == repo.top && *of == index);
+        if let Some(mine) = mine {
+            self.making.swap_remove(mine);
+        }
+        MADE.notify_all();
     }
 
     /// Waits for a thread that lists a checkout now, until `until` when there is one. `None` when
@@ -80,61 +121,52 @@ impl Store {
 
 type Guard = MutexGuard<'static, Store>;
 
-/// Keeps `listed`, which Git read from the index while it was `read_from`, for the readers after
-/// this one. A listing with an entry whose flag can hide an edit from it, such as one a sparse
-/// checkout skips, or with a conflict, is never kept, because a reader that takes it would miss
-/// that edit. Without `read_from`, which says that the index changed or was missing meanwhile,
-/// nothing is kept either.
-fn keep_whole(
-    repo: &Repo,
-    read_from: Option<Identity>,
-    listed: LsFiles,
-    looked: bool,
-) -> Arc<LsFiles> {
-    let listed = Arc::new(listed);
-    let whole = matches!(
-        crate::git::diff::require_complete_index(&listed.tracked),
-        Ok(None)
-    );
-    if let Some(identity) = read_from
-        && whole
-    {
-        store().keep(repo, identity, &listed, looked);
-    }
-    listed
+/// What a listing reads from: the index file as it was when the listing began, and when that was.
+#[derive(Clone)]
+pub struct Reading {
+    pub(crate) identity: Option<Identity>,
+    pub(crate) began: Option<Instant>,
 }
 
 /// This thread's turn to list a checkout. A reader that comes meanwhile waits until the turn ends,
 /// with a listing kept or without one.
 pub struct Turn {
     repo: Repo,
+    reading: Reading,
     /// The turn of a look, whose listing the next look does not take.
     looked: bool,
+    ended: bool,
 }
 
 impl Turn {
     fn begin(repo: &Repo, mut store: Guard, looked: bool) -> Self {
         store.making.push((repo.top.clone(), repo.index_file()));
-        let repo = repo.clone();
-        Self { repo, looked }
+        let (repo, reading) = (repo.clone(), repo.reading());
+        Self {
+            repo,
+            reading,
+            looked,
+            ended: false,
+        }
     }
 
-    /// Keeps `listed`, which Git read from the index while it was `read_from`, for the readers
-    /// after this one, and ends the turn.
-    pub fn keep(self, read_from: Option<Identity>, listed: LsFiles) -> Arc<LsFiles> {
-        keep_whole(&self.repo, read_from, listed, self.looked)
+    /// Keeps `listed`, which Git read during this turn, for the readers after this one, and ends
+    /// the turn.
+    pub fn keep(mut self, listed: LsFiles) -> Arc<LsFiles> {
+        let mut store = store();
+        let reading = self.reading.clone();
+        let listed = store.keep(&self.repo, reading, listed, self.looked);
+        store.end(&self.repo);
+        self.ended = true;
+        listed
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let (top, index) = (&self.repo.top, self.repo.index_file());
-        let mut store = store();
-        let mine = (store.making.iter()).position(|(at, of)| at == top && *of == index);
-        if let Some(mine) = mine {
-            store.making.swap_remove(mine);
+        if !self.ended {
+            store().end(&self.repo);
         }
-        MADE.notify_all();
     }
 }
 
@@ -143,7 +175,7 @@ pub enum ForLook {
     /// A listing that this process made and no look took yet.
     Taken(Arc<LsFiles>),
     /// None: the look asks Git itself, and hands the answer to the readers after it.
-    Own(Turn),
+    Own(Box<Turn>),
     /// The thread that lists the checkout now did not end in the look's time.
     Late,
 }
@@ -155,23 +187,35 @@ impl Repo {
         store().of(self).map(|kept| Arc::clone(&kept.listed))
     }
 
-    /// Keeps `listed`, which Git read from the index while it was `read_from`, for the readers that
-    /// come later in this process. It replaces the listing of an older index. Without
-    /// `read_from`, which says that the index changed or was missing meanwhile, nothing is kept.
-    /// Every listing read in another process enters here, so it is taken only while this
-    /// checkout's index is still the file it was read from.
-    pub fn keep_listing(&self, read_from: Option<Identity>, listed: LsFiles) -> Arc<LsFiles> {
-        let listed = Arc::new(listed);
-        if let Some(identity) = read_from {
-            store().keep(self, identity, &listed, false);
+    /// What a listing that begins now reads from.
+    pub fn reading(&self) -> Reading {
+        let began = Some(Instant::now());
+        Reading {
+            identity: self.index_identity(),
+            began,
         }
-        listed
+    }
+
+    /// Keeps `listed`, which another process read from this checkout's index while it was
+    /// `read_from`, for the readers that come later in this process, as a listing that began
+    /// before any of this process's own.
+    pub fn keep_listing(&self, read_from: Option<Identity>, listed: LsFiles) -> Arc<LsFiles> {
+        let reading = Reading {
+            identity: read_from,
+            began: None,
+        };
+        store().keep(self, reading, listed, false)
     }
 
     /// Keeps the listing of a look that took none, for the readers after it, as a reader's own
     /// listing is kept. The next look does not take it.
-    pub fn keep_look(&self, read_from: Option<Identity>, listed: LsFiles) -> Arc<LsFiles> {
-        keep_whole(self, read_from, listed, true)
+    pub fn keep_look(&self, reading: Reading, listed: LsFiles) -> Arc<LsFiles> {
+        store().keep(self, reading, listed, true)
+    }
+
+    /// Keeps a listing that this process read, as a reader's own listing is kept.
+    pub(crate) fn keep_read(&self, reading: Reading, listed: LsFiles) -> Arc<LsFiles> {
+        store().keep(self, reading, listed, false)
     }
 
     /// The listing of this checkout that this process keeps, or a new one, which it keeps for the
@@ -189,9 +233,8 @@ impl Repo {
             store = Store::wait(store, None).expect("a wait without an end");
         }
         let turn = Turn::begin(self, store, false);
-        let read_from = self.index_identity();
         let read = |args: &[&str]| self.git(args, &[]).map(|ran| ran.stdout);
-        Ok(turn.keep(read_from, LsFiles::read(read)?))
+        Ok(turn.keep(LsFiles::read(read)?))
     }
 
     /// What a look that a later look confirms starts from: the listing that a reader before it
@@ -209,7 +252,7 @@ impl Repo {
                 return ForLook::Taken(Arc::clone(&kept.listed));
             }
             if !store.making(self) {
-                return ForLook::Own(Turn::begin(self, store, true));
+                return ForLook::Own(Box::new(Turn::begin(self, store, true)));
             }
             match Store::wait(store, Some(until)) {
                 Some(again) => store = again,

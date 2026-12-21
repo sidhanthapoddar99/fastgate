@@ -341,7 +341,7 @@ fn the_first_look_takes_a_readers_listing_and_the_look_after_it_names_what_came_
     let repo = Repo::open(&fixture.root).expect("a checkout");
     assert_eq!(repo.first_candidates().expect("a listing"), ["a"]);
     fixture.write("came-between", "x");
-    let files = fixture.look();
+    let files = fixture.confirmed();
     let between = Path::new("came-between");
     assert!(
         files.file(between).is_none(),
@@ -359,9 +359,18 @@ fn a_look_that_confirms_another_never_takes_a_kept_listing() {
     let fixture = Fixture::new(&["a"]);
     let repo = Repo::open(&fixture.root).expect("a checkout");
     let before = repo.listing().expect("a listing");
-    let files = fixture.look();
+    let files = fixture.confirmed();
     fixture.write("came-later", "x");
     // A listing from before the file came, which no look took yet.
     repo.keep_listing(repo.index_identity(), (*before).clone());
     assert_eq!(files.again(until()), changed(&["came-later"]));
+}
+
+#[test]
+fn a_look_that_no_later_look_confirms_lists_anew() {
+    let fixture = Fixture::new(&["a"]);
+    let repo = Repo::open(&fixture.root).expect("a checkout");
+    assert_eq!(repo.first_candidates().expect("a listing"), ["a"]);
+    fixture.write("came-between", "x");
+    assert!(fixture.look().file(Path::new("came-between")).is_some());
 }

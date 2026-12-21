@@ -152,7 +152,7 @@ child_tests! {
             untracked: b"seen-by-the-look.txt\0".to_vec(),
             ..LsFiles::default()
         };
-        turn.keep(r.index_identity(), seen);
+        turn.keep(seen);
         assert_eq!(reader.join().unwrap(), ["seen-by-the-look.txt"]);
     }
 
@@ -175,6 +175,48 @@ child_tests! {
         assert!(r.kept_listing().is_none());
         let until = Instant::now() + Duration::from_secs(60);
         assert!(matches!(r.listing_for_look(until), ForLook::Own(_)));
+    }
+
+    fn a_listing_that_began_earlier_never_replaces_one_that_began_later() {
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        let (early, late) = (r.reading(), r.reading());
+        let named = |name: &str| LsFiles {
+            untracked: format!("{name}\0").into_bytes(),
+            ..LsFiles::default()
+        };
+        r.keep_look(late, named("late.txt"));
+        r.keep_look(early, named("early.txt"));
+        assert_eq!(r.first_candidates().unwrap(), ["late.txt"]);
+        r.keep_listing(r.index_identity(), named("carried.txt"));
+        assert_eq!(r.first_candidates().unwrap(), ["late.txt"], "a carried one is the oldest");
+    }
+
+    fn a_listing_whose_index_changed_after_it_began_is_never_kept() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        let began = r.reading();
+        write(dir, "b.txt", "x\n");
+        git(dir, &["add", "b.txt"]);
+        let now = r.listing().unwrap();
+        r.keep_look(began, LsFiles::default());
+        let kept = r.kept_listing().expect("the listing of the index as it is");
+        assert!(std::sync::Arc::ptr_eq(&kept, &now), "the older index evicts nothing");
+    }
+
+    fn a_carried_listing_with_an_entry_a_flag_hides_is_never_kept() {
+        let tmp = repo(&["a.txt", "b.txt"]);
+        let dir = tmp.path();
+        git(dir, &["update-index", "--skip-worktree", "a.txt"]);
+        let r = Repo::open(dir).unwrap();
+        let tracked = git(dir, &["-c", "core.sparseCheckout=false", "ls-files", "-z", "-v", "-s"]);
+        let listed = LsFiles {
+            tracked: tracked.into_bytes(),
+            ..LsFiles::default()
+        };
+        r.keep_listing(r.index_identity(), listed);
+        assert!(r.kept_listing().is_none());
     }
 
     fn a_kept_open_is_the_open_of_the_same_folder() {

@@ -157,18 +157,14 @@ impl Tree {
             return Rows::of(&self.listed(until)?);
         }
         if !first {
-            let read_from = self.repo.index_identity();
+            let reading = self.repo.reading();
             let listed = self.listed(until)?;
-            return Rows::of(&self.repo.keep_look(read_from, listed));
+            return Rows::of(&self.repo.keep_look(reading, listed));
         }
         match self.repo.listing_for_look(until) {
             ForLook::Taken(listed) => Rows::of(&listed),
             ForLook::Late => Err(Stop::Late),
-            ForLook::Own(turn) => {
-                let read_from = self.repo.index_identity();
-                let listed = self.listed(until)?;
-                Rows::of(&turn.keep(read_from, listed))
-            }
+            ForLook::Own(turn) => Rows::of(&turn.keep(self.listed(until)?)),
         }
     }
 

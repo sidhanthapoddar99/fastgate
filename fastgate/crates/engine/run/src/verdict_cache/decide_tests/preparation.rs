@@ -374,7 +374,7 @@ fn ordinary(c: &Checkout, look: &str, name: &str, languages: &Languages<'_>) -> 
     let dir = c.claim(&format!("{look}-{name}"));
     let mut run = c.run(&c.home, &dir, languages);
     let asked = c.asked(&[name.to_owned()]);
-    let listing = run.moment(&asked).expect("a look at the checkout");
+    let listing = run.moment(&asked, false).expect("a look at the checkout");
     let jobs = run.prepare_jobs(&asked);
     let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let keys = run.keys(name, &jobs[0].effective, &before).expect("keys");

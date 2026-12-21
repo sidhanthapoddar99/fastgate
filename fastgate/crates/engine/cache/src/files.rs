@@ -116,22 +116,24 @@ impl Files {
         exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
-        Self::look_with(repo, folder, exclude, until, None)
+        Self::look_with(repo, folder, exclude, until, None, false)
     }
 
+    /// As [`Files::look`]. When a later look confirms every answer of this one, `confirmed` lets
+    /// it start from the listing that a reader before it made.
     pub(crate) fn look_with(
         repo: &Repo,
         folder: &Path,
         exclude: &fastgate_workspace::config::FastIgnore,
         until: Instant,
         scopes: Option<Arc<Scopes>>,
+        confirmed: bool,
     ) -> Result<Self, Unkeyable> {
         let root =
             canonical(&repo.top).map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
         let index = store::path(folder, &root, exclude);
-        // Every answer of this look is confirmed by a later one, which lists anew.
         let look = Look {
-            first: true,
+            first: confirmed,
             ..look(&root, exclude, until)
         };
         let (kept, list) = thread::scope(|threads| {

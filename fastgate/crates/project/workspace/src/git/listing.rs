@@ -25,7 +25,7 @@ use std::sync::{Mutex, PoisonError};
 
 mod kept;
 
-pub use kept::{ForLook, Turn};
+pub use kept::{ForLook, Reading, Turn};
 
 /// One listing of a checkout, each part as Git printed it, with paths relative to the top.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
