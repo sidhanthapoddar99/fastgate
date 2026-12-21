@@ -71,6 +71,10 @@ impl Session {
         self.slice.is_some()
     }
 
+    /// Nothing to note here: the drop asks the slice itself whether a process is left, and keeps
+    /// the scratch until a later sweep can prove its end.
+    pub fn retain_for_recovery(&self) {}
+
     /// The verified root of this session's independent worker slices, when scoped.
     pub(super) fn capture_root(&self) -> Option<&Path> {
         self.slice.as_ref().map(|slice| slice.dir.as_path())

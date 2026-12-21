@@ -12,24 +12,28 @@ const READY: &str =
 struct Place(tempfile::TempDir);
 
 impl Place {
-    /// A project whose targets `a` and `b` both use one resource and run `test`. `MARKS` in either
-    /// text is the file that [`Place::marks`] reads.
+    /// A project whose targets `a` and `b` both use one resource and run `test`.
     fn new(resource: &str, test: &str) -> Self {
+        let target = "runner='command'\ncommand=['sh','test.sh']";
+        let targets = format!("[target.a]\n{target}\n[target.b]\n{target}\n");
+        Self::of(resource, &targets, &[("test.sh", test)])
+    }
+
+    /// A project whose `targets` use one resource. `MARKS` in a text is the file that
+    /// [`Place::marks`] reads.
+    fn of(resource: &str, targets: &str, files: &[(&str, &str)]) -> Self {
         let place = Self(tempfile::tempdir().expect("test folder"));
         for folder in ["home", "queue"] {
             fs::create_dir(place.path(folder)).expect("fixture folder");
         }
-        let target = "runner='command'\ncommand=['sh','test.sh']";
-        let boundary = format!(
-            "paths=['**']\nresources=['web']\n[target.a]\n{target}\n[target.b]\n{target}\n"
-        );
-        let marks = place.path("marks");
-        for (name, text) in [
+        let boundary = format!("paths=['**']\nresources=['web']\n{targets}");
+        let config = [
             ("fastgate.toml", ""),
-            ("test.sh", test),
             (".fastgate/resources/web.yaml", resource),
             (".fastgate/boundaries/api.toml", &boundary),
-        ] {
+        ];
+        let marks = place.path("marks");
+        for (name, text) in config.iter().chain(files) {
             let path = place.path("project").join(name);
             fs::create_dir_all(path.parent().expect("parent")).expect("fixture folder");
             let text = text.replace("MARKS", marks.to_str().expect("path"));
@@ -108,6 +112,51 @@ mod macos {
         assert!(text.contains("resource command failed at"), "{doc:#}");
         assert!(text.contains("port in use") && text.contains("token [redacted]"));
         assert!(!text.contains(SECRET) && !place.path("marks").exists());
+    }
+
+    /// Each Rust case and each file of a `per-file` command dirties a copy that no other one sees.
+    #[test]
+    fn each_rust_case_and_each_file_gets_its_own_copy() {
+        const CASES: &str = r#"#[cfg(test)]
+mod tests {
+    fn check(name: &str) {
+        use std::{env::var, fs, io::Write};
+        let path = var("DATA").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), name);
+        fs::write(&path, "dirty").unwrap();
+        let mut marks = fs::OpenOptions::new().create(true).append(true).open("MARKS").unwrap();
+        writeln!(marks, "{path}").unwrap();
+    }
+    #[test]
+    fn one() { check("tests::one") }
+    #[test]
+    fn two() { check("tests::two") }
+}
+"#;
+        let resource = format!(
+            "inputs: []\nstart:\n  - run: [sh, -c, 'test ! -e \"$FASTGATE_DIR/data\"; echo \"$FASTGATE_CASE\" > \"$FASTGATE_DIR/data\"']\n{READY}stop: []\n"
+        );
+        let targets = "[target.a]\nrunner='rust'\nlib=true\n[target.b]\nrunner='command'\nper-file={files=['cases/*.txt'],command=['sh','file.sh','{file}']}\n";
+        let script = "set -eu\ntest \"$(cat \"$DATA\")\" = \"${1#$PWD/}\"\necho dirty > \"$DATA\"\necho \"$DATA\" >> 'MARKS'\n";
+        let manifest = "[package]\nname = \"cases\"\nversion = \"0.0.0\"\nedition = \"2024\"\n";
+        let lock = "version = 4\n\n[[package]]\nname = \"cases\"\nversion = \"0.0.0\"\n";
+        let files = [
+            ("Cargo.toml", manifest),
+            ("Cargo.lock", lock),
+            (".gitignore", "/target/\n"),
+            ("src/lib.rs", CASES),
+            ("file.sh", script),
+            ("cases/one.txt", "one"),
+            ("cases/two.txt", "two"),
+        ];
+        let place = Place::of(&resource, targets, &files);
+        let (code, doc) = place.run(&["a", "b"], &[]);
+        assert_eq!(code, Some(0), "{doc:#}");
+        let mut marks = place.marks();
+        assert!(marks.iter().all(|file| !PathBuf::from(file).exists()));
+        marks.sort();
+        marks.dedup();
+        assert_eq!(marks.len(), 4, "{marks:?}");
     }
 
     /// A private server for each test, and one that the whole run shares.

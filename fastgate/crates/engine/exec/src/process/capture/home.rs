@@ -14,13 +14,29 @@ use fastgate_diag::codes;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub struct Session {
     folder: tempfile::TempDir,
+    retained: AtomicBool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Nothing here can find a process again by its folder, so a kept folder stays.
+        if *self.retained.get_mut() || owned::launches_blocked() {
+            self.folder.disable_cleanup(true);
+        }
+    }
 }
 
 impl Session {
+    /// Keep the folder when this session ends, because a process that uses it may still live.
+    pub fn retain_for_recovery(&self) {
+        self.retained.store(true, Ordering::Release);
+    }
+
     /// Whether this capture can own a child while the caller runs other children.
     pub fn can_overlap(&self) -> bool {
         true
@@ -45,6 +61,7 @@ impl Session {
     pub fn new() -> Result<Self, Failed> {
         Ok(Self {
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,
+            retained: AtomicBool::new(false),
         })
     }
 

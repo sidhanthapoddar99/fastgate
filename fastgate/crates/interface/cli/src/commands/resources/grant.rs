@@ -42,7 +42,7 @@ impl<'a> Grant<'a> {
                 repository: Default::default(),
             };
         };
-        let total = if cfg!(target_os = "macos") && db.is_none() {
+        let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT && db.is_none() {
             // Nothing is split off here, so count the copies that fit beside a cold runner.
             lease
                 .memory()

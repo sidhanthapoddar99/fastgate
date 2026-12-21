@@ -191,7 +191,7 @@ per-file = { files = ["samples/*.txt"], command = ["check-sample", "{file}"] }
 
 The test reads `WORK_DIR`. A setup command can use `"$FASTGATE_CASE"` to choose fixtures for `storage::write` or `samples/empty.txt`. The name can repeat and can contain spaces. Quote it, and use `FASTGATE_ID` for ownership. A shared service has no case name.
 
-Keep `copies` at one for these targets. Set `threads` to bound concurrent cases. A private resource without `release` reserves one allocation per declared thread, or one in total when `threads` is absent. A warm resource charges the generation once. Its `max-copies` can further reduce concurrency. A failed stop prevents new cases on that target and withholds the pass. On Linux without a process slice, a private setup needs exclusive access to the process tree. Fastgate runs those cases one at a time after building and listing.
+Keep `copies` at one for these targets. Set `threads` to bound concurrent cases. A private resource without `release` reserves one allocation per declared thread, or one in total when `threads` is absent. A warm resource charges the generation once. Its `max-copies` can further reduce concurrency. A failed stop prevents new cases on that target and withholds the pass.
 
 ### One pytest suite with its own workers
 

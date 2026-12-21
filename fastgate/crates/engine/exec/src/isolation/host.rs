@@ -48,6 +48,11 @@ pub fn declared(_scopes: bool) -> Declared {
 /// macOS' groups count no writes for a unit.
 pub const HOLDS_WRITE_CAP: bool = cfg!(target_os = "linux");
 
+/// Whether the copies a run starts for its tests may share the run's own memory here, because
+/// macOS has no slice to split off for them. Linux needs its slice, whose end proves that a
+/// private folder is unused, and Windows starts no copies.
+pub const COPIES_SHARE_GRANT: bool = cfg!(target_os = "macos");
+
 /// What this host's memory peaks count, fixed per platform, so it is known without a probe: a
 /// cgroup's charged pages on Linux, whichever backend runs there, the Job's commit on Windows,
 /// and the summed footprints the darwin backend samples on macOS.

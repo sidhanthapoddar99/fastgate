@@ -4,7 +4,7 @@ use fastgate_workspace::config::{JobId, Loaded};
 
 /// Refuses, before anything starts, a command that only Linux can finish for a killed run.
 pub(super) fn check<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Result<()> {
-    if !cfg!(target_os = "macos") {
+    if !fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
         return Ok(());
     }
     external(loaded, jobs).map_or(Ok(()), |why| {

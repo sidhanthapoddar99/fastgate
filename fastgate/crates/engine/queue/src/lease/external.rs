@@ -3,6 +3,7 @@
 use super::Lease;
 use crate::store::LaunchRecord;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_exec::isolation::host::COPIES_SHARE_GRANT;
 use fastgate_schedule::model;
 use std::num::NonZeroU64;
 
@@ -44,8 +45,8 @@ impl Lease {
     /// slice to split, so there the queue holds the same full charge, every other refusal stays,
     /// and the copies share the run's memory with its tests.
     pub fn reserve_copies(&mut self, bytes: u64) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        if let Some(bytes) = NonZeroU64::new(bytes)
+        if COPIES_SHARE_GRANT
+            && let Some(bytes) = NonZeroU64::new(bytes)
             && !self.is_inherited()
         {
             if !self.before_launch()? {
