@@ -4,7 +4,7 @@
 //! that a `file(GLOB)` would take.
 
 use fastgate_base::fs::file;
-use fastgate_run::contract::{CompiledDigest, CompiledInputs};
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::git::{Repo, in_a_checkout};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

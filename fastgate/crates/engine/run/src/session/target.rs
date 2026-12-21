@@ -425,7 +425,7 @@ pub(super) struct Pass {
     shared_build: Option<crate::contract::SharedBuild>,
     binaries: Vec<crate::contract::BuiltBinary>,
     stale_guard: Option<fastgate_diag::StaleBuildGuard>,
-    compiled_inputs: Option<crate::contract::CompiledInputs>,
+    compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
     skip_list: SkipList,
     pub peak_bytes: Option<u64>,
     /// The CPU and the memory its processes used.

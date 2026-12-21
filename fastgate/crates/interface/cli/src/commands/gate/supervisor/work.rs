@@ -48,9 +48,10 @@ impl Work<'_, '_> {
         let picks = (!self.mode.test_only())
             .then(|| self.inputs.native_pair().ok())
             .flatten();
-        let mut clippy = picks
-            .as_ref()
-            .and_then(|picks| SharedClippy::new(&self.inputs.loaded, picks));
+        let mut clippy = picks.as_ref().and_then(|picks| {
+            let scope = (self.lease, self.home, self.project);
+            SharedClippy::new(&self.inputs.loaded, picks, scope)
+        });
         let mut tests = Some(tests);
         for index in report.requested_rungs() {
             let start = Instant::now();

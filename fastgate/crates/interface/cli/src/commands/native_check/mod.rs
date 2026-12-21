@@ -12,7 +12,7 @@ pub(super) use probe::drift;
 
 use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::findings::{Summary, UnitResult, report};
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
 use fastgate_workspace::config::Loaded;
@@ -102,6 +102,12 @@ pub(super) fn command(kind: Kind) -> Command {
             "Limit the check to this native {} unit",
             kind.label()
         )))
+        .arg(
+            Arg::new("no-cache")
+                .long("no-cache")
+                .action(ArgAction::SetTrue)
+                .help("Run every unit fresh, also an unchanged one, and use no answer from mypy's cache. It saves no pass"),
+        )
         .args(load_args())
         .arg(set_arg())
 }

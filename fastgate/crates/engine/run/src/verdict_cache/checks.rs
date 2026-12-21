@@ -10,9 +10,10 @@ use crate::session::{Report, TargetReport};
 use crate::verdict::TargetStatus;
 use fastgate_cache::declared::Opens;
 use fastgate_cache::ordinary::PassCounts;
-use std::collections::{BTreeMap, BTreeSet};
+use fastgate_reuse::compiled::CompiledInputs;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What the key of one check holds beside its command and its environment.
 #[derive(Clone)]
@@ -32,6 +33,9 @@ pub struct Checked {
 pub struct Clean {
     pub covered: BTreeSet<String>,
     pub read: BTreeSet<String>,
+    /// What its build read, for a tool that is a build. Its pass gets a stamp for each of these
+    /// that the key does not hold.
+    pub built: Option<CompiledInputs>,
 }
 
 impl<'a> Run<'a> {
@@ -48,8 +52,9 @@ impl<'a> Run<'a> {
         cap: Result<(), String>,
     ) -> Finished {
         let log = self.dir.path().to_owned();
-        let target = |(name, check): (&String, &Checked)| {
-            TargetReport::unmeasured(name, check.status, log.clone(), "a check is not measured")
+        let target = |(name, check): (&String, &Checked)| TargetReport {
+            compiled_inputs: check.clean.as_ref().and_then(|clean| clean.built.clone()),
+            ..TargetReport::unmeasured(name, check.status, log.clone(), "a check is not measured")
         };
         let report = Report {
             targets: ran.iter().map(target).collect(),
@@ -87,6 +92,14 @@ impl<'a> Run<'a> {
             let mut folders = whole.unwatched().iter().map(|folder| root.join(folder));
             folders.any(|folder| path.starts_with(folder))
         };
+        // The check names its files without `..`, and the build as the compiler wrote them. The stamp
+        // of each follows the links before a `..`.
+        let built = clean.built.as_ref().map(|built| &built.files);
+        let built: HashSet<PathBuf> = built
+            .into_iter()
+            .flat_map(|files| files.keys())
+            .map(|path| fastgate_base::path::lexical(path))
+            .collect();
         let held = |path: &Path| {
             // Every name in the checkout counts, so a folder or a place with nothing yet is held.
             // A link leads elsewhere, so its name alone holds nothing.
@@ -95,6 +108,7 @@ impl<'a> Run<'a> {
             named && !left_out(path)
                 || home.is_some_and(|home| path.starts_with(home))
                 || check.inputs.files.iter().any(|file| file == path)
+                || built.contains(path)
         };
         let covered = clean.covered.iter().map(|path| self.loaded.root.join(path));
         // Built again from its parts, a path has one spelling.
