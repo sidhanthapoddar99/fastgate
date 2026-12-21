@@ -49,9 +49,19 @@ pub(super) fn published_secret(home: &Path, entry: &Entry) -> Result<(), String>
 /// Whether the resource in `parent` published a secret, or its run was killed before it could
 /// record that.
 pub(super) fn may_have_published(parent: &Claimed) -> Result<bool, String> {
-    if parent.read_bounded(SECRET, 1)?.is_some() {
-        return Ok(true);
-    }
+    published_or_pending(parent, pending_output)
+}
+
+fn published_or_pending(
+    parent: &Claimed,
+    pending: impl FnOnce(&Claimed) -> Result<bool, String>,
+) -> Result<bool, String> {
+    // The producer publishes the permanent marker before removing its
+    // pending output. Read in the opposite order to cover that handoff.
+    Ok(pending(parent)? || parent.read_bounded(SECRET, 1)?.is_some())
+}
+
+fn pending_output(parent: &Claimed) -> Result<bool, String> {
     let unread = |why: std::io::Error| format!("cannot read the resource's data folder: {why}");
     let files = match std::fs::read_dir(parent.path().join("data")) {
         Ok(files) => files,
@@ -394,6 +404,27 @@ fn execute(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_output_can_become_a_marker_during_recovery() {
+        for remove in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let parent = Claimed::claim(&temp.path().join("resource")).unwrap();
+            let data = parent.claim_child("data").unwrap();
+            data.write_once("output-1", b"ADMIN_TOKEN=fixture").unwrap();
+            assert!(
+                published_or_pending(&parent, |parent| {
+                    parent.write_once(SECRET, b"")?;
+                    data.remove("output-1")?;
+                    if remove {
+                        std::fs::remove_dir(data.path()).unwrap();
+                    }
+                    pending_output(parent)
+                })
+                .unwrap()
+            );
+        }
+    }
 
     #[test]
     fn an_existing_recovery_area_still_needs_a_durable_parent() {

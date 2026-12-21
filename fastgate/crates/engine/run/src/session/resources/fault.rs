@@ -78,7 +78,7 @@ impl ResourceFault {
     }
 
     /// An error of all `faults`, in their order, when there are any.
-    pub fn any(faults: Vec<Self>) -> Result<()> {
+    pub(super) fn any(faults: Vec<Self>) -> Result<()> {
         let mut faults = faults.into_iter();
         faults
             .next()

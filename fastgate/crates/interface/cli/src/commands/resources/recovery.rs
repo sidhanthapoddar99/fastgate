@@ -375,7 +375,28 @@ pub(super) fn return_copies(
 }
 
 fn matching_stops(errors: Vec<Diagnostic>) -> Result<(), ResourceFault> {
-    ResourceFault::any(errors.into_iter().map(ResourceFault::from).collect())
+    // Each receipt represents an independent stop, even when commands
+    // print identical lines or their output must be withheld.
+    let mut errors = errors.into_iter();
+    let Some(mut first) = errors.next() else {
+        return Ok(());
+    };
+    for next in errors {
+        first.cause.push_str(". ");
+        first.cause.push_str(&next.cause);
+        first.notes.extend(next.notes);
+    }
+    Err(first.into())
+}
+
+#[test]
+fn a_drain_keeps_identical_failures_from_separate_receipts() {
+    let stops = [1, 2].map(|_| fault("copy stop failed").note("output withheld"));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.cause.matches("copy stop failed").count(), 2);
+    assert_eq!(error.notes, ["output withheld", "output withheld"]);
 }
 
 #[test]
