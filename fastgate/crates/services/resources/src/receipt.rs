@@ -31,6 +31,7 @@ impl Owner {
             owner: self.clone(),
             token: RunId::generate(),
             issued_ms: fastgate_base::time::now_ms(),
+            rejected: false,
             name: name.into(),
             memory,
             instance: None,
@@ -44,6 +45,10 @@ pub struct Entry {
     pub owner: Owner,
     pub token: RunId,
     issued_ms: u64,
+    // Only the caller that observed a normal rejection can use it after
+    // confirming absence. A recovered intent still needs the full window.
+    #[serde(skip)]
+    pub(crate) rejected: bool,
     pub name: String,
     pub memory: u64,
     pub instance: Option<Instance>,
@@ -67,7 +72,9 @@ impl Entry {
     // window and one more for that daemon to finish before trusting an empty list.
     pub(crate) fn pending(&self) -> bool {
         let age = fastgate_base::time::now_ms().saturating_sub(self.issued_ms);
-        self.instance.is_none() && u128::from(age) < 2 * Self::CREATE_LIMIT.as_millis()
+        !self.rejected
+            && self.instance.is_none()
+            && u128::from(age) < 2 * Self::CREATE_LIMIT.as_millis()
     }
 
     pub const PREFIX: &'static str = "container/1/";

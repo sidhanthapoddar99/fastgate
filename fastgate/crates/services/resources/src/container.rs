@@ -55,7 +55,7 @@ impl Engine {
 
     pub fn create<'a>(
         &self,
-        entry: &Entry,
+        entry: &mut Entry,
         image: &Image,
         port: u16,
         env: impl Iterator<Item = (&'a str, &'a str)>,
@@ -87,6 +87,7 @@ impl Engine {
         let left = until.saturating_duration_since(Instant::now());
         let (ok, id) = docker::ask_for(&self.client, &pinned, left.min(Entry::CREATE_LIMIT))?;
         if !ok {
+            entry.rejected = true;
             return Err(format!(
                 "could not create container for resource {}",
                 entry.name

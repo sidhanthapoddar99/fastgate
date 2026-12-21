@@ -122,6 +122,7 @@ if [ "$3" = pull ]; then
   [ "$5" = '{2}:current' ] || exit 1
   exec '{1}' tag '{2}:one' "$5"
 fi
+if [ "$3" = create ] && [ -f '{0}.reject' ]; then exit 125; fi
 if [ "$3" = create ] && [ -f '{0}.move' ]; then
   mv '{0}.move' '{0}.moved'
   '{1}' tag '{2}:two' '{2}:current' || exit 1

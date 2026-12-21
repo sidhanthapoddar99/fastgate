@@ -99,3 +99,26 @@ fn live_gc_spares_the_borrower_and_cancellation_retires_its_instance() {
         });
     });
 }
+
+#[test]
+fn a_rejected_create_does_not_block_the_next_consumer() {
+    with_service(|p, _, log, calls, env| {
+        let reject = calls.with_extension("reject");
+        fs::write(&reject, "").unwrap();
+        let (error, out) = p.json(&["run", "a", "--json"], env);
+        assert!(!out.status.success() && !log.exists(), "{error}");
+        assert!(
+            fs::read_to_string(calls).unwrap().contains(" create "),
+            "{error}"
+        );
+        let (status, out) = p.json(&["resources", "status", "--json"], env);
+        assert!(
+            out.status.success() && status["resources"] == serde_json::json!([]),
+            "{status}"
+        );
+        fs::remove_file(reject).unwrap();
+        let (second, out) = p.json(&["run", "b", "--json"], env);
+        assert!(out.status.success(), "{second}");
+        assert_eq!(fs::read_to_string(log).unwrap(), "one");
+    });
+}

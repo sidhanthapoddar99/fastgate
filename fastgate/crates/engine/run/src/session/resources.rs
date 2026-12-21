@@ -28,7 +28,7 @@ pub(super) struct Services<'a> {
 }
 
 impl Runtime for Services<'_> {
-    fn create(&self, entry: &Entry) -> Result<Instance, String> {
+    fn create(&self, entry: &mut Entry) -> Result<Instance, String> {
         let (spec, image) = self.spec(entry);
         let variables = spec
             .container_env

@@ -24,7 +24,7 @@ impl Journal for Fake {
 }
 
 impl Runtime for Fake {
-    fn create(&self, entry: &Entry) -> Result<Instance, String> {
+    fn create(&self, entry: &mut Entry) -> Result<Instance, String> {
         assert!(self.records.borrow().contains(&entry.encode()?));
         self.actions
             .borrow_mut()

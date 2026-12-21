@@ -46,6 +46,9 @@ pub(crate) fn ask_for(
     let limit = 4 << 20;
     let (status, bytes) = fastgate_base::launch::bounded(&mut command, limit, limit_time)
         .map_err(|_| "Docker inspection did not complete")?;
+    if status.code().is_none() {
+        return Err("Docker client was interrupted".into());
+    }
     if bytes.len() as u64 > limit {
         return Err("Docker inspection exceeded its output limit".into());
     }

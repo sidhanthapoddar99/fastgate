@@ -16,7 +16,7 @@ pub trait Journal {
 /// Creation must leave the container stopped. Start verifies the instance,
 /// its limits and its readiness before returning the loopback port.
 pub trait Runtime {
-    fn create(&self, entry: &Entry) -> Result<Instance, String>;
+    fn create(&self, entry: &mut Entry) -> Result<Instance, String>;
     fn start(&self, entry: &Entry) -> Result<u16, String>;
     fn retire(&self, entry: &mut Entry, journal: &dyn Journal) -> Result<(), String>;
 }
