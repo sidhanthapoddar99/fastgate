@@ -1,4 +1,5 @@
 //! Locate the command and script operand without treating data arguments as programs.
+pub(super) mod resources;
 use super::base;
 
 fn wrapper(first: &str, rest: &[String]) -> Option<usize> {

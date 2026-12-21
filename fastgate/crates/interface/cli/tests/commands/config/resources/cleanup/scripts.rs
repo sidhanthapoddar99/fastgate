@@ -428,7 +428,7 @@ fn inline_cleanup_cannot_change_the_verified_working_directory_or_tool_search() 
     }
 }
 
-fn path_cleanup(command: &str) {
+fn path_cleanup(command: &str, deleted: bool) {
     use std::os::unix::fs::PermissionsExt;
     fixture(|p, path, env| {
         let bin = p.dir.path().join("bin");
@@ -448,6 +448,19 @@ fn path_cleanup(command: &str) {
             "{doc}"
         );
         common::assert_reused(&p.json(RUN, env).0, &["leaf"]);
+        if deleted {
+            fs::remove_file(&tool).unwrap();
+            let (doc, out) = p.json(RUN, env);
+            assert!(
+                !out.status.success() && !path.join("owner").exists(),
+                "{doc}"
+            );
+            assert_eq!(
+                fs::read_to_string(path.join("events")).unwrap(),
+                "start\ntest\nstop\n"
+            );
+            return;
+        }
         fs::write(&tool, "#!/bin/sh\nexit 9\n").unwrap();
         let (doc, out) = p.json(RUN, env);
         assert!(
@@ -459,10 +472,15 @@ fn path_cleanup(command: &str) {
 
 #[test]
 fn wrapped_path_executable_invalidates_a_warm_pass() {
-    path_cleanup("[env, retire-tool]");
+    path_cleanup("[env, retire-tool]", false);
 }
 
 #[test]
 fn inline_path_executable_is_copied_and_invalidates_a_warm_pass() {
-    path_cleanup("[sh, -c, 'retire-tool']");
+    path_cleanup("[sh, -c, 'retire-tool']", false);
+}
+
+#[test]
+fn a_missing_inline_stop_tool_prevents_a_second_start() {
+    path_cleanup("[sh, -c, 'set -eu && : && retire-tool']", true);
 }
