@@ -220,7 +220,13 @@ impl Queue {
         let step = fastgate_base::bounded_io::within(deadline, || {
             self.commit_offer(pending, waiting_for, &disk)
         });
-        if recovery_due && waiting_for.mode().poll().is_none() && step.is_err() {
+        let no_wait = waiting_for.mode().poll().is_none();
+        // Service recovery replans immediately. A background sweep here could
+        // hold the cleanup lock when the final refusal needs it, then die on exit.
+        if no_wait && matches!(&step, Ok(Step::Recover(_))) {
+            return step;
+        }
+        if recovery_due && no_wait && step.is_err() {
             // A refused run that does not wait exits now and ends its threads, so it cleans here.
             let end = Instant::now() + REFUSED_CLEANUP;
             fastgate_base::bounded_io::within(Some(end), || self.store.cleanup());

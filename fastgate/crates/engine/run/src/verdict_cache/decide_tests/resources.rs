@@ -160,6 +160,9 @@ impl crate::session::ResourceGrant for Granted {
 
 #[test]
 fn admitted_resource_identity_is_observed_once_per_round_and_rechecked() {
+    if crate::test_process::reran() {
+        return;
+    }
     let mut c = fixture();
     let token = c.dir.path().join("external");
     let calls = c.dir.path().join("calls");
@@ -311,6 +314,9 @@ fn confirming_an_unrelated_hit_keeps_the_miss_launch_evidence() {
 
 #[test]
 fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
+    if crate::test_process::reran() {
+        return;
+    }
     let mut c = fixture();
     let marker = c.dir.path().join("touched");
     c.write(".fastgate/resources/team/inbox.yaml",&format!("inputs: []\nidentity:\n  run: [sh, -c, 'touch {} && echo release']\nstart: [{{run: ['true']}}]\nstop: []",marker.display()));
