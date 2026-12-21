@@ -204,16 +204,37 @@ fn a_run_that_does_not_wait_settles_a_lost_answer_for_the_next_one() {
         return;
     }
     let s = sample();
-    let lost = exec_with_busctl(&s, "lost-answer", LOST_ANSWER).output();
+    let submit = format!(
+        r#"test "$7" = StartTransientUnit || exit 2
+echo "$9" > "$HOME/submitted"
+{LOST_ANSWER}"#
+    );
+    let lost = exec_with_busctl(&s, "lost-answer", &submit).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
     let no_wait = |run| {
         let mut cmd = exec(&s, run);
         cmd.args(["--no-wait", "--", "true"]);
         cmd
     };
-    let refused = no_wait("refused").output().expect("refused run");
-    let doc = assert_json_exit(&refused, 3).to_string();
-    assert!(doc.contains("FG8004"), "{doc}");
+    // A no-wait caller gives cleanup a bounded chance to ask the manager.
+    // A lost reply keeps the charge. Only confirmed absence frees the next run.
+    let query = r#"
+test "$7" = GetUnit && read -r unit < "$HOME/submitted" && test "$9" = "$unit" || exit 2
+echo "$2" >> "$HOME/probes"
+"#;
+    let absent = r#"echo "Call failed: Unit $unit not loaded." >&2; exit 1"#;
+    let probes = s.home.path().join("probes");
+    for (run, answer, count) in [("unconfirmed", LOST_ANSWER, 1), ("refused", absent, 2)] {
+        let script = format!("{query}{answer}");
+        let refused = no_wait(run)
+            .env("PATH", busctl_path(&s, &script))
+            .output()
+            .expect("refused run");
+        let doc = assert_json_exit(&refused, 3).to_string();
+        assert!(doc.contains("FG8004"), "{doc}");
+        let seen = std::fs::read_to_string(&probes).unwrap();
+        assert_eq!(seen.lines().count(), count, "one probe per refusal: {seen}");
+    }
     threads_are_free(&mut no_wait("next"), Duration::from_secs(5));
 }
 
