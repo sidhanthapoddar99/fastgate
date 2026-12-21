@@ -23,15 +23,17 @@ pub(super) const MIGRATE: Doc = Doc {
             run: "fastgate config migrate --databases",
             does: "Show each [database.<name>] as a resource file of plain commands, without writing",
         },
+    ],
+    failing: &[
         Example {
-            run: "fastgate config migrate --global --dry-run",
-            does: "Preview migrating the global fastgate.toml",
+            run: "fastgate config migrate --config missing.toml",
+            does: "Exit 2: the named project file does not exist",
+        },
+        Example {
+            run: "fastgate config migrate --global --databases",
+            does: "Exit 2: the global fastgate.toml holds no database",
         },
     ],
-    failing: &[Example {
-        run: "fastgate config migrate --config missing.toml",
-        does: "Exit 2: the named project file does not exist",
-    }],
     related: &["config show", "config schema"],
     schema: Some(include_str!(
         "../../../../../../schemas/commands/config-migrate.json"

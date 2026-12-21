@@ -89,10 +89,6 @@ const SCHEMA: Doc = Doc {
             run: "fastgate config schema --resource",
             does: "The JSON Schema of one YAML resource file",
         },
-        Example {
-            run: "fastgate config schema --global",
-            does: "The JSON Schema of the global fastgate.toml",
-        },
     ],
     failing: &[Example {
         run: "fastgate config schema --global --fragment",
