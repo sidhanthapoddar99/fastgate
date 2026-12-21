@@ -391,6 +391,7 @@ fn with_unseen(
             candidates.repo(),
             changes,
             limit,
+            rust_scopes,
         ));
     }
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
@@ -521,3 +522,6 @@ mod tests {
         assert!(plannable(&compiled, Rung::Lint, "lint").is_err());
     }
 }
+
+#[cfg(test)]
+mod resource_scope;

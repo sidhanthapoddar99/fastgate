@@ -94,8 +94,7 @@ impl Run<'_> {
             std::env::consts::OS,
             std::env::consts::ARCH,
             spec,
-            &env,
-            &programs,
+            portable::settings(root, &env, &programs),
             self.loaded.container_memory(),
         );
         let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
@@ -268,3 +267,5 @@ impl<'a> Run<'a> {
             .collect()
     }
 }
+
+mod portable;

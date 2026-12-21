@@ -1,0 +1,50 @@
+
+use super::*;
+use fastgate_workspace::config::{Find, LoadOptions, RustScope, load};
+use std::fs;
+#[test]
+fn resource_membership_widens_only_the_bound_rust_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let folder = root.join(".fastgate");
+    fs::create_dir_all(folder.join("resources")).unwrap();
+    fs::create_dir_all(folder.join("boundaries")).unwrap();
+    fs::write(root.join("fastgate.toml"), "").unwrap();
+    fs::write(
+        folder.join("resources/seed.yaml"),
+        "inputs: [alpha/seed.sql]\nstart: [{run: ['true']}]\nstop: []",
+    )
+    .unwrap();
+    fs::write(folder.join("boundaries/api.toml"),"paths=['**/*.rs']\n[target.bound]\nrunner='rust'\nselection='opt-in'\nresources=['seed']\n[target.other]\nrunner='rust'\nselection='opt-in'\n[target.suite]\nrunner='parts'\nparts=['bound','other']").unwrap();
+    let loaded = load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    let repo = fastgate_workspace::git::Repo::open(root).unwrap();
+    let candidates = selection::unseen::Candidates::new(&repo);
+    let changes = Changes {
+        paths: vec!["alpha/src/lib.rs".into(), "alpha/seed.sql".into()],
+        ..Default::default()
+    };
+    let plan = select(&loaded.compiled, &changes).unwrap();
+    let scope = RustScope::Packages(vec!["alpha".into()]);
+    let mut scopes = [("bound".into(), scope.clone()), ("other".into(), scope)].into();
+    let _ = with_unseen(
+        &loaded,
+        &candidates,
+        &changes,
+        (Rung::Test, None),
+        plan,
+        &mut scopes,
+    );
+    assert!(!scopes.contains_key("bound"));
+    assert!(scopes.contains_key("other"));
+}

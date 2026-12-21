@@ -40,6 +40,7 @@ pub(crate) fn unproved(
     repo: &Repo,
     changes: &Changes,
     limit: Option<&[String]>,
+    rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> Vec<(String, Reason)> {
     let routes = routes(loaded, limit);
     if routes.is_empty() {
@@ -67,6 +68,10 @@ pub(crate) fn unproved(
         for name in proved {
             selected.remove(name.as_str());
         }
+    }
+    // A group is selected by its parent's name, but Rust narrows the leaf itself.
+    for leaf in selected.keys() {
+        rust_scopes.remove(*leaf);
     }
     reasons(&routes, selected)
 }
