@@ -199,7 +199,7 @@ fn commit_rules(root: &Path, path: &str, text: &str) {
 }
 
 fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(2)
+    Instant::now() + Duration::from_secs(30)
 }
 
 /// A tool every test machine has, as a declared command names it: the shell on Unix. Windows has

@@ -11,9 +11,10 @@ fn a_late_startup_receipt_never_authorizes_the_launcher() {
 
     let starter = path.clone();
     let ((result, launcher), resume) = stalls::with(stalls::Point::StartupAck, || {
-        let cutoff = MonotonicDeadline::after(Duration::from_secs(1)).unwrap();
+        // The pause must end before the cutoff, or the write is never tried.
+        let cutoff = MonotonicDeadline::after(Duration::from_secs(3)).unwrap();
         let advisory = cutoff
-            .advisory(|| std::thread::sleep(Duration::from_millis(350)))
+            .advisory(|| std::thread::sleep(Duration::from_millis(1500)))
             .unwrap();
         let launcher =
             std::thread::spawn(move || AckFile::claim(&path, 1, Some(cutoff)).map(|_| ()));
@@ -46,7 +47,7 @@ fn startup_ack_can_finish_after_the_read_cap_and_before_the_shared_cutoff() {
 
     let delay = bounded_io::READ_TIMEOUT + Duration::from_millis(125);
     stalls::release_after(stalls::Point::StartupAck, delay, || {
-        let cutoff = MonotonicDeadline::after(Duration::from_secs(4)).unwrap();
+        let cutoff = MonotonicDeadline::after(Duration::from_secs(30)).unwrap();
         AckFile::authorize(&path, 1, Some(cutoff)).expect("write waited for the shared cutoff");
         AckFile::claim(&path, 1, Some(cutoff))
             .expect("the same cutoff still permits the acknowledgement");

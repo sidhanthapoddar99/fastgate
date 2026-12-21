@@ -5,7 +5,6 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::inputs::receipt::{FileReceipt, FileReceipts, LeftOut};
 use fastgate_lint::{Control, Ctx};
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 fn formatter() -> Project {
@@ -114,7 +113,7 @@ fn scanning(p: &Project) -> FileReceipts {
     let receipts = FileReceipts::default();
     let none = LeftOut::default();
     receipts
-        .start_scan(p.root(), 1, none, BTreeSet::new)
+        .start_scan(p.root(), 1, none)
         .expect("a scan window");
     receipts
 }

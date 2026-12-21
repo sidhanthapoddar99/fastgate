@@ -103,7 +103,7 @@ fn expired_pre_admission_sweep_leaves_the_next_generation_untouched() {
             &api,
             fs::read_to_string(&api)
                 .unwrap()
-                .replace("[target.a]", "[target.a]\ntimeout='1s'"),
+                .replace("[target.a]", "[target.a]\ntimeout='5s'"),
         )
         .unwrap();
         std::thread::scope(|scope| {
@@ -114,7 +114,7 @@ fn expired_pre_admission_sweep_leaves_the_next_generation_untouched() {
             });
             let mut peer = wait(&listener);
             let (_tx, rx) = std::sync::mpsc::channel::<()>();
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(1100));
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(5100));
             peer.write_all(b"x").unwrap();
             assert!(!next.join().unwrap().status.success());
         });

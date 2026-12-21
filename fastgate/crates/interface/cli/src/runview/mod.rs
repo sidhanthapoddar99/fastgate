@@ -24,7 +24,7 @@ pub(crate) mod record;
 pub(crate) mod reused;
 pub(crate) mod skip_list;
 pub(crate) mod started;
-mod stopped;
+pub(crate) mod stopped;
 pub(crate) mod verdict;
 
 use crate::frame::spec::Failure;

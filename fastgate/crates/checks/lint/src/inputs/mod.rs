@@ -9,6 +9,7 @@
 pub(crate) mod baseline;
 pub(crate) mod config_pins;
 pub mod configs;
+mod follow;
 mod listed;
 pub mod receipt;
 mod recent;

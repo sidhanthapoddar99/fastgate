@@ -746,9 +746,16 @@ mod tests {
         };
         let now = q.admit(suite("now"), Wait::No, &mut |_| {});
         assert_eq!(now.expect("starts at once").threads(), 1);
-        let until = Instant::now() + Duration::from_millis(300);
-        let held_out = q.admit(suite("patient"), Wait::Until(until), &mut |_| {});
-        let fault = held_out.expect_err("waits for its floor past its deadline");
+        // One look at the queue, then its deadline: no part depends on how fast this machine is.
+        let waits = |end| super::super::WaitFor(Wait::Until(end), None);
+        let soon = waits(Instant::now() + Duration::from_secs(60));
+        let mut patient = q.publish(suite("patient"), None, soon).expect("a ticket");
+        let step = q.attempt(&mut patient, soon).expect("one look");
+        assert!(matches!(step, super::super::pending::Step::Waits(..)));
+        let over = waits(Instant::now());
+        let Err(fault) = q.attempt(&mut patient, over) else {
+            panic!("a deadline that has passed starts nothing");
+        };
         assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
         assert!(fault.cause.contains("needs 2 threads"), "{}", fault.cause);
         drop(held);

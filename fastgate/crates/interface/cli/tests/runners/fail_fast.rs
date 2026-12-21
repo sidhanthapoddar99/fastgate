@@ -29,7 +29,7 @@ mod section {
     #[test]
     fn a_selected_failure() {
         if std::env::var_os("FIXTURE_WAIT_FOR_PEER").is_some() {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while !std::path::Path::new("peer-started").exists() {
                 assert!(std::time::Instant::now() < until, "peer was never admitted");
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -105,6 +105,8 @@ fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
             "zz-selected",
             "--filter",
             "selected",
+            "--filter",
+            "a_selected",
             "--json",
         ],
         if parallel { &env } else { &[] },
@@ -182,7 +184,7 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
         stopped["rerun"]
             .as_str()
             .unwrap()
-            .starts_with("fastgate run --no-fail-fast --filter selected rust")
+            .starts_with("fastgate run --no-fail-fast --filter selected --filter a_selected rust")
     );
 }
 

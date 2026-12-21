@@ -13,7 +13,11 @@ use std::time::{Duration, Instant};
 use crate::deadline::MonotonicDeadline;
 use crate::io_pool::{Work, start_workers};
 
+/// What one read may always take, when its caller has that long.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// The most that one read may take. A busy machine can hold a read of a small file for seconds,
+/// and giving up then would cost a run its result. Past this the kernel is taken as stuck.
+const PATIENCE: Duration = Duration::from_secs(10);
 pub const MAX_BYTES: usize = 1 << 20;
 type Workers = mpsc::SyncSender<Work>;
 type Space = (Mutex<()>, Condvar);
@@ -127,11 +131,19 @@ pub fn call_deadline() -> Option<Instant> {
     call_cutoff().and_then(|end| end.advisory(|| {}))
 }
 
+/// Does `read` off this thread. It may take as long as [`read_limit`] says.
 pub fn with_deadline<T: Send + 'static>(
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    let cap = MonotonicDeadline::after(READ_TIMEOUT).expect("bounded read window");
-    read_before(call_cutoff().map_or(cap, |cutoff| cutoff.min(cap)), read)
+    let limit = read_limit(call_cutoff().map(MonotonicDeadline::remaining));
+    let limit = MonotonicDeadline::after(limit).expect("bounded read window");
+    read_before(limit, read)
+}
+
+/// How long one read may take when its caller has `left`: half of it, so the caller can still do
+/// what it does without an answer, but [`READ_TIMEOUT`] at least and [`PATIENCE`] at most.
+fn read_limit(left: Option<Duration>) -> Duration {
+    left.map_or(PATIENCE, |left| (left / 2).clamp(READ_TIMEOUT, PATIENCE))
 }
 
 pub fn read_before<T: Send + 'static>(
@@ -306,7 +318,9 @@ fn text_of(file: File) -> io::Result<String> {
             "not a regular file",
         ));
     }
-    String::from_utf8(bytes(&file, MAX_BYTES, READ_TIMEOUT)?)
+    // Inside a reader the cutoff is this read's own, so it has all of it.
+    let limit = call_cutoff().map_or(PATIENCE, MonotonicDeadline::remaining);
+    String::from_utf8(bytes(&file, MAX_BYTES, limit.min(PATIENCE))?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 

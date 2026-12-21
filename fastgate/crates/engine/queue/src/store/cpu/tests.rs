@@ -209,7 +209,7 @@ fn a_status_read_takes_no_wait_on_a_stale_ring() {
         },
     };
     let mut reads = 0;
-    let started = std::time::Instant::now();
+    let before = pauses();
     window
         .look(&mut [], 1.5, |_| {
             reads += 1;
@@ -217,11 +217,7 @@ fn a_status_read_takes_no_wait_on_a_stale_ring() {
         })
         .expect("measured");
     assert_eq!(reads, 1);
-    assert!(
-        started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
-        "{:?}",
-        started.elapsed()
-    );
+    assert_eq!(pauses(), before, "a reader waited");
 }
 
 /// A quiet machine with no fresh reading is admitted at once: the load fallback lowers nothing,
@@ -671,10 +667,16 @@ fn the_ring_keeps_ten_seconds_of_readings_a_quarter_second_apart() {
 thread_local! {
     /// How many times this thread wrote `cpu.json`.
     pub(super) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times this thread waited for a window.
+    pub(super) static PAUSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn writes() -> usize {
     WRITES.with(std::cell::Cell::get)
+}
+
+fn pauses() -> usize {
+    PAUSES.with(std::cell::Cell::get)
 }
 
 fn sample(ms: u64) -> Reading {
@@ -821,14 +823,11 @@ mod machine_counters {
             boot_id: boot.to_owned(),
         };
         store.write_ring(&ring, None).expect("seed");
-        let started = std::time::Instant::now();
+        let before = pauses();
         let (_, window) = store
             .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("sample");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(100),
-            "delta from stored reading must not sleep"
-        );
+        assert_eq!(pauses(), before, "delta from stored reading must not sleep");
         assert!(window.is_some_and(|w| w >= MIN_MS), "{window:?}");
     }
 
@@ -856,15 +855,11 @@ mod machine_counters {
         };
         store.write_ring(&ring, None).expect("seed");
         let looked_at = crate::clock::boot_ms();
-        let started = std::time::Instant::now();
+        let before = pauses();
         store
             .look_cpu(&admission, &mut [], 1_000_000.0, None)
             .expect("look");
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(EVERY_MS),
-            "a reader waited {:?}",
-            started.elapsed()
-        );
+        assert_eq!(pauses(), before, "a reader waited");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
         assert!(
             kept.readings.iter().any(|r| r.boot_ms >= looked_at),
@@ -904,7 +899,6 @@ mod machine_counters {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
-        let max_allowed = std::time::Duration::from_millis(120);
 
         // A first look seeds the ring. Whether it measured a short window depends on this host's
         // load, which a test cannot hold still; the no-wait rule for a quiet host and for a
@@ -915,15 +909,11 @@ mod machine_counters {
 
         // Immediate follow-up while the stored reading is younger than MIN_MS:
         // must also take no fixed sleep.
-        let started = std::time::Instant::now();
+        let before = pauses();
         store
             .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("follow-up look");
-        assert!(
-            started.elapsed() < max_allowed,
-            "follow-up look with young reading slept {:?}",
-            started.elapsed()
-        );
+        assert_eq!(pauses(), before, "follow-up look with young reading slept");
 
         // Reclaiming a dead top-level lease keeps cpu.json rather than deleting it, and the next
         // admission look takes no fixed sleep.
@@ -936,14 +926,9 @@ mod machine_counters {
             store.root.join(FILE).exists(),
             "reclaim must keep cpu.json rather than forcing the next run to sleep"
         );
-        let started = std::time::Instant::now();
         store
             .sample_cpu(&admission, &mut [], 0.0, None)
             .expect("post-reclaim look");
-        assert!(
-            started.elapsed() < max_allowed,
-            "post-reclaim admission slept {:?}",
-            started.elapsed()
-        );
+        assert_eq!(pauses(), before, "post-reclaim admission slept");
     }
 }

@@ -327,3 +327,61 @@ fn a_folder_closed_while_the_check_runs_fails_the_command() {
         );
     }
 }
+
+/// The fixture's check while a test run of the same checkout builds: `step` runs in `target`, the
+/// build folder of the Cargo project there, once the tool has started. `before` runs first.
+fn while_a_run_builds(before: impl FnOnce(&Path), step: &str) -> (Value, Output) {
+    let sample = fixture();
+    let root = sample.dir.path();
+    fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+    git(root, &["add", "Cargo.toml"]);
+    let exclude = root.join(".git/info/exclude");
+    let ignored = fs::read_to_string(&exclude).unwrap() + "target/\n";
+    fs::write(exclude, ignored).unwrap();
+    fs::create_dir_all(root.join("target/.fastgate-build-guard")).unwrap();
+    fs::create_dir_all(root.join("target/debug")).unwrap();
+    fs::write(root.join("target/.rustc_info.json"), "{}").unwrap();
+    before(root);
+    ruff_that(&sample, &format!("(cd ../target && {step})"));
+    fs::write(root.join("app/a.py"), "edited\n").unwrap();
+    fs::write(root.join("app/b.py"), "clean\n").unwrap();
+    sample.json(&["lint"])
+}
+
+#[test]
+fn a_run_that_builds_beside_the_check_does_not_stop_it() {
+    let cases = [
+        ("fastgate's record", "echo > .fastgate-build-guard/u-1.rec"),
+        ("fastgate's first record", "mkdir .fastgate-old-builds"),
+        ("Cargo's output", "echo > debug/app.d"),
+        ("a new profile", "mkdir release"),
+    ];
+    let stopped: Vec<_> = cases
+        .into_iter()
+        .filter_map(|(what, step)| {
+            let (doc, out) = while_a_run_builds(|_| (), step);
+            (code(&out) != 0).then(|| format!("{what}: {}", refusal(&doc)))
+        })
+        .collect();
+    assert!(stopped.is_empty(), "{stopped:#?}");
+}
+
+#[test]
+fn a_target_folder_that_is_not_only_cargos_is_still_scanned() {
+    let build = "echo > debug/app.d";
+    let (doc, out) = while_a_run_builds(
+        |root| fs::remove_file(root.join("target/.rustc_info.json")).unwrap(),
+        build,
+    );
+    assert_eq!(code(&out), 3, "a folder of that name: {doc}");
+    assert!(refusal(&doc).contains("target/debug"), "{doc}");
+    let (doc, out) = while_a_run_builds(
+        |root| {
+            fs::write(root.join("target/kept"), "").unwrap();
+            git(root, &["add", "-f", "target/kept"]);
+        },
+        build,
+    );
+    assert_eq!(code(&out), 3, "a tracked file in it: {doc}");
+    assert!(refusal(&doc).contains("target/debug"), "{doc}");
+}

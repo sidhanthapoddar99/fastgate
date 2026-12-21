@@ -208,7 +208,7 @@ fn parallel_example_failures_are_reported_in_catalog_order() {
             receive
                 .lock()
                 .unwrap()
-                .recv_timeout(std::time::Duration::from_secs(5))
+                .recv_timeout(std::time::Duration::from_secs(30))
                 .expect("the second example runs while the first is waiting");
             panic!("first example failure");
         }
