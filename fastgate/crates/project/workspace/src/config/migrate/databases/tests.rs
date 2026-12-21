@@ -186,7 +186,10 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     assert!(main.contains("min-version = \"0.5.1\""), "{main}");
     let file = text(&new, ".fastgate/resources/orders-workers-2.yaml");
     let copies = &file[file.find("copies:").unwrap()..];
-    assert!(copies.starts_with("copies: { min: 2, max: 3 }\nstart:\n"), "{copies}");
+    assert!(
+        copies.starts_with("copies: { min: 2, max: 3 }\nstart:\n"),
+        "{copies}"
+    );
     assert!(!file.contains("prepare:"), "{file}");
     assert!(
         copies.contains("workers, WORKER_URLS, APP_URLS, SHAPE]"),

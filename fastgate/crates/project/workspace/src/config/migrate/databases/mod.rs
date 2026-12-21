@@ -66,7 +66,11 @@ pub(super) fn convert(files: &[Old], project: &Project<'_>) -> Result<Vec<New>, 
         return Ok(Vec::new());
     }
     let main = docs.iter_mut().find(|(file, _)| file.role == Role::Main);
-    let since = if pools.is_empty() { SINCE } else { RANGES_SINCE };
+    let since = if pools.is_empty() {
+        SINCE
+    } else {
+        RANGES_SINCE
+    };
     raise_min_version(&mut main.ok_or("there is no project file")?.1, Some(since))?;
 
     let mut out: Vec<New> = docs
