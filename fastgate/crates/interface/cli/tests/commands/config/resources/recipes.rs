@@ -65,8 +65,64 @@ fn every_recipe_loads_and_checks_without_a_warning_about_its_files() {
     common::commit(p.dir.path(), "the recipes");
     let (doc, out) = p.json(&["check", "--json"], &[]);
     assert!(out.status.success(), "{doc:#}");
+    clean(&doc);
+}
+
+/// The YAML and TOML blocks of the skill's page on resources whose first line names their file.
+fn examples() -> Vec<(String, String)> {
+    let pages = files(&recipes().join("../references"), "_resources.md");
+    let [(_, page)] = pages.as_slice() else {
+        panic!("one page on resources")
+    };
+    let blocks = page.split("```").skip(1).step_by(2);
+    blocks
+        .filter_map(|block| {
+            let (_, text) = block.split_once('\n')?;
+            let first = text.lines().next()?.strip_prefix("# .fastgate/")?;
+            let name = first.split([',', ' ']).next()?;
+            Some((format!(".fastgate/{name}"), text.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn every_example_on_the_page_loads_and_checks_clean() {
+    let examples = examples();
+    let p = Project::new(&[("fastgate.toml", "")]);
+    let root = p.dir.path();
+    let mut boundary = "paths = ['more/**']\n".to_owned();
+    let mut count = 0;
+    for (path, text) in &examples {
+        common::write(root, path, text);
+        if let Some(path) = path.strip_suffix(".yaml") {
+            count += 1;
+            let name = path.rsplit('/').next().unwrap();
+            boundary += &format!(
+                "[target.with-{name}]\nrunner = 'command'\ncommand = ['cat', '{name}']\n\
+                 threads = 3\nresources = ['{name}']\n"
+            );
+        }
+    }
+    assert!(count >= 4, "{count} resource examples");
+    common::write(root, ".fastgate/boundaries/more.toml", &boundary);
+    for file in [
+        "bin/mail",
+        "bin/search",
+        "fixtures/orders.sql",
+        "fixtures/catalog.json",
+    ] {
+        common::write(root, file, "");
+    }
+    common::commit(root, "the examples");
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(out.status.success(), "{doc:#}");
+    clean(&doc);
+}
+
+/// FG2061 is a resource no target uses, FG2062 a file its commands name but `inputs` leaves out.
+#[track_caller]
+fn clean(doc: &Value) {
     for diagnostic in doc["diagnostics"].as_array().unwrap() {
-        // FG2061 is an unused resource, FG2062 a file the recipe forgot to list.
         let code = diagnostic["code"].as_str().unwrap();
         assert!(!["FG2061", "FG2062"].contains(&code), "{diagnostic}");
     }
