@@ -203,7 +203,10 @@ fn wait(
         PidfdFlags::empty(),
     )?;
     // A test may wait for one of its own daemon helpers to be reaped. Reap adopted
-    // exits as they happen while leaving the direct child's status with wait_leader.
+    // exits as they happen while leaving the direct child's status with wait_leader. A
+    // SIGCHLD can come before the kernel lists the zombie, so sweep at the run reaper's
+    // catch-up too.
+    let catch_up = crate::isolation::group::reaper::CATCH_UP;
     loop {
         let mut fds = [
             PollFd::new(&fd, PollFlags::IN),
@@ -211,10 +214,13 @@ fn wait(
             PollFd::new(&*child_exited, PollFlags::IN),
             PollFd::new(&control, PollFlags::IN),
         ];
-        let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
-            .map_err(io::Error::other)?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let timeout = Timespec::try_from(left.min(catch_up)).map_err(io::Error::other)?;
         match poll(&mut fds, Some(&timeout)) {
-            Ok(0) => return Ok((true, false)),
+            Ok(0) if left <= catch_up => return Ok((true, false)),
+            Ok(0) => {
+                children(pid)?;
+            }
             Ok(_) if !fds[1].revents().is_empty() || !fds[3].revents().is_empty() => {
                 return Ok((false, true));
             }
@@ -256,24 +262,21 @@ fn retire(
     }
 }
 
+/// Reaps every exited child but `leader`, and gives the ones still alive. The kernel hands an
+/// orphan to any live thread of the subreaper, so this reads every thread's children.
 fn children(leader: Pid) -> io::Result<Vec<Pid>> {
-    let children = std::fs::read_to_string("/proc/thread-self/children")?;
-    children
-        .split_ascii_whitespace()
-        .map(|pid| {
-            pid.parse::<i32>()
-                .map(Pid::from_raw)
-                .map_err(io::Error::other)
-        })
-        .filter(|pid| !matches!(pid, Ok(pid) if *pid == leader))
-        .filter_map(|pid| match pid {
-            Ok(pid) => match waitid(Id::Pid(pid), WaitPidFlag::WNOHANG | WaitPidFlag::WEXITED) {
+    let candidates = crate::isolation::group::reaper::candidates()?;
+    candidates
+        .into_iter()
+        .map(|pid| Pid::from_raw(pid.as_raw_nonzero().get()))
+        .filter(|pid| *pid != leader)
+        .filter_map(
+            |pid| match waitid(Id::Pid(pid), WaitPidFlag::WNOHANG | WaitPidFlag::WEXITED) {
                 Ok(WaitStatus::StillAlive) => Some(Ok(pid)),
                 Ok(_) | Err(Errno::ECHILD) => None,
                 Err(error) => Some(Err(error.into())),
             },
-            Err(error) => Some(Err(error)),
-        })
+        )
         .collect()
 }
 
@@ -335,6 +338,54 @@ fn kill_child(pid: Pid) -> io::Result<()> {
 mod tests {
     use super::share;
     use std::time::Duration;
+
+    /// A helper that exits while the case still runs is reaped within the run reaper's catch-up,
+    /// though no SIGCHLD wakes the supervisor. It runs alone, because the sweep reaps every child
+    /// of the process.
+    #[test]
+    fn an_exited_helper_is_reaped_while_the_case_runs_without_a_signal() {
+        const ALONE: &str = "FG_TEST_SUPERVISOR_SWEEP";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "an_exited_helper_is_reaped_while_the_case_runs_without_a_signal";
+            let output = crate::rerun::again(module_path!(), name)
+                .env(ALONE, "1")
+                .output()
+                .expect("the test alone");
+            crate::rerun::passed(&output, name);
+            return;
+        }
+        use std::os::fd::AsFd;
+        use std::os::unix::net::UnixStream;
+        use std::process::Command;
+        use std::time::Instant;
+        let mut leader = Command::new("sleep").arg("1.5").spawn().expect("leader");
+        let helper = Command::new("true").spawn().expect("helper").id();
+        let (cancelled, _cancel) = UnixStream::pair().unwrap();
+        let (mut exited, _exit) = UnixStream::pair().unwrap();
+        exited.set_nonblocking(true).unwrap();
+        let (control, _parent) = UnixStream::pair().unwrap();
+        let started = Instant::now();
+        let watch = std::thread::spawn(move || {
+            let stat = format!("/proc/{helper}/stat");
+            while started.elapsed() < Duration::from_millis(1400) {
+                if std::fs::metadata(&stat).is_err() {
+                    return Some(started.elapsed());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None
+        });
+        let pid = nix::unistd::Pid::from_raw(leader.id() as i32);
+        let deadline = started + Duration::from_secs(10);
+        let ended = super::wait(pid, control.as_fd(), &cancelled, &mut exited, deadline);
+        assert_eq!(ended.unwrap(), (false, false), "the leader ended");
+        leader.wait().unwrap();
+        let reaped = watch.join().unwrap();
+        assert!(
+            reaped.is_some_and(|at| at < Duration::from_secs(1)),
+            "the helper stayed a zombie while the case ran: {reaped:?}"
+        );
+    }
 
     #[test]
     fn a_later_case_keeps_its_cpu_and_a_peak_only_where_it_rose() {

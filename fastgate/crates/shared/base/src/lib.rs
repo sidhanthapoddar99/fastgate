@@ -24,6 +24,7 @@ pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
 pub mod os_str;
+pub mod own_program;
 pub mod path;
 pub mod pipe;
 pub mod plain;
@@ -40,6 +41,8 @@ pub mod secret;
 pub mod starter;
 pub mod sync;
 pub mod terminal;
+#[cfg(any(test, feature = "test-git"))]
+pub mod test_git;
 pub mod time;
 pub mod trace;
 pub mod version;

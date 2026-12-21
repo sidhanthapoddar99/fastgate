@@ -35,6 +35,11 @@ pub(crate) enum Msg {
         read: Result<String, String>,
     },
     ThemeSaved(Result<String, String>),
+    /// What came of setting a suggestion's status: its short id, or why it was not set.
+    Marked {
+        status: String,
+        saved: Result<String, String>,
+    },
     /// What setup offers on this machine.
     Offered(Result<Vec<crate::setup::Choice>, String>),
     /// The agents fastgate's skill can be added to.
@@ -43,6 +48,8 @@ pub(crate) enum Msg {
     Catalogue(Result<crate::catalogue::Catalogue, String>),
     /// What the program answered about a newer fastgate.
     Updates(UpgradeMove),
+    /// The newer fastgate in this program's place could not start in its stead, and why.
+    NotRestarted(String),
     /// How far the export got, or the zip it wrote.
     Export(crate::export::ExportMove),
     /// The text of one config file.
@@ -97,13 +104,23 @@ pub(crate) enum Effect {
         key: String,
         change: crate::catalogue::Change,
     },
+    /// One tracked suggestion of a project, by its key, to a status a person chose.
+    Mark {
+        project: String,
+        key: String,
+        status: String,
+    },
     Refresh,
     /// The case lists are read only while a page shows them.
     ReadCases(bool),
     ReadActivity(bool),
     /// The newest runs of the project the view shows, or of every project.
     ReadRunsOf(Option<String>),
+    /// The window of the list of runs the Runs page shows, or `None` when it does not show.
+    ReadRunsWindow(Option<fastgate_status::RunsAsk>),
     Quit,
+    /// The newer fastgate in this program's place takes the terminal, in this process's stead.
+    Restart,
     /// The shell gets the terminal until it lets the view go on.
     Stop,
 }

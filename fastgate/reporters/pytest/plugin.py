@@ -140,8 +140,9 @@ class Plugin:
             for file, name in sorted(asked - {key for key, _ in mine}):
                 self.send("fault", message="pytest found no case %s in %s" % (name, file))
         if self.holds is not None:
-            # The name a filter reads is all after the first space of an ID.
-            mine = [pair for pair in mine if self.holds in ("%s %s" % pair[0]).partition(" ")[2]]
+            # The name a filter reads is all after the first space of an ID; it holds one of the texts.
+            held = lambda name: any(text in name for text in self.holds)
+            mine = [pair for pair in mine if held(("%s %s" % pair[0]).partition(" ")[2])]
         if self.skip:
             out = [(key, item) for key, item in mine if "%s %s" % key in self.skip]
             config.hook.pytest_deselected(items=[item for _, item in out])

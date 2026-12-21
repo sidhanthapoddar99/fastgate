@@ -89,7 +89,7 @@ fn a_name_that_no_project_has_keeps_the_list_open() {
 }
 
 #[test]
-fn two_projects_of_one_name_show_a_piece_of_their_id() {
+fn two_projects_of_one_name_show_their_folders_and_no_piece_of_their_id() {
     let mut doc = story();
     if let Some(Part::Read(c)) = &mut doc.commands {
         for run in c
@@ -104,9 +104,16 @@ fn two_projects_of_one_name_show_a_piece_of_their_id() {
     s.press("2 p harbor space 99");
     assert_eq!(s.app().place(), crate::app::keys::Where::Typing);
     let screen = s.screen(120, 40);
-    assert!(screen.contains("99ff"), "{screen}");
+    assert!(screen.contains("harbor (docs-site)"), "{screen}");
+    assert!(!screen.contains("99ff"), "{screen}");
     s.press("enter");
     assert_eq!(listed(&mut s).len(), 1, "the filter uses the whole ID");
+    let screen = s.screen(120, 40);
+    assert!(screen.contains("harbor (docs-site)"), "the list: {screen}");
+    assert!(
+        screen.contains("harbor-99ff00112233"),
+        "the ID in Details: {screen}"
+    );
 }
 
 #[test]
@@ -167,7 +174,7 @@ fn a_sort_shows_at_its_head_and_after_the_last_comes_the_pages_own_order() {
     assert!(s.screen(120, 40).contains("STARTED▾"));
     s.press("s");
     assert!(s.screen(120, 40).contains("PROJECT▴"));
-    s.press("s s s s");
+    s.press("s s s");
     assert_eq!(listed(&mut s), own);
     s.press("S");
     let wide = s.screen(240, 40);
@@ -239,6 +246,7 @@ fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool
         Chip::Tab(tab) => tab == app.scope.look.tab,
         Chip::Days(days) => days == app.scope.look.days,
         Chip::Project => app.scope.project.is_some(),
+        Chip::Narrowed => app.scope.narrowed,
     }
 }
 
@@ -302,5 +310,156 @@ fn the_tabs_of_analytics_start_where_the_days_do() {
         column(&tabs, "Summary"),
         column(&days, "Today"),
         "\n{screen}"
+    );
+}
+
+#[test]
+fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page() {
+    use crate::shell::bars::filter::{Chip, chips};
+    use crate::shell::layout::Frame;
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+    let mut doc = story();
+    if let Some(Part::Read(c)) = &mut doc.commands {
+        for run in c.runs.iter_mut().take(2) {
+            run.filter = Some("--filter fmt".into());
+        }
+        // The day sums carry the two as a row of their own, as the reader gives them.
+        let mut day = c.days[0].clone();
+        (
+            day.narrowed,
+            day.passed,
+            day.failed,
+            day.not_run,
+            day.interrupted,
+        ) = (true, 2, 0, 0, 0);
+        c.days.push(day);
+    }
+    // What the week's day sums count, as every page's tiles add them up.
+    let counted = |s: &mut Stage| {
+        let cx = s.app().cx().expect("a document");
+        let c = cx.commands().expect("the commands");
+        crate::model::totals::outcomes(c, None, crate::model::totals::Range::Week.window()).runs()
+    };
+    let mut s = Stage::new(doc);
+    s.press("2");
+    let hidden = listed(&mut s).len();
+    let sums = counted(&mut s);
+    let screen = s.screen(160, 48);
+    assert!(
+        screen.contains("p  all projects ▾   n  narrowed 2 hidden"),
+        "{screen}"
+    );
+    s.press("n");
+    assert_eq!(
+        listed(&mut s).len(),
+        hidden + 2,
+        "both narrowed runs are rows now"
+    );
+    assert_eq!(counted(&mut s), sums + 2, "and the day sums count them");
+    assert!(s.screen(160, 48).contains("n  narrowed shown"));
+    for page in ["3", "4", "5", "6", "7"] {
+        s.press(page);
+        let screen = s.screen(160, 48);
+        assert!(
+            screen.contains("n  narrowed shown"),
+            "page {page}\n{screen}"
+        );
+    }
+    s.press("2");
+    let _ = s.screen(160, 48);
+    let frame = Frame::of((160, 48));
+    let found = chips(s.app(), frame.filter);
+    let (area, _) = found
+        .iter()
+        .find(|(_, chip)| *chip == Chip::Narrowed)
+        .expect("the narrowed chip");
+    s.mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        (area.x + 1, area.y),
+    );
+    assert!(!s.app().scope.narrowed, "a click hides them again");
+    assert_eq!(listed(&mut s).len(), hidden);
+    assert_eq!(counted(&mut s), sums);
+}
+
+#[test]
+fn the_narrowed_chip_says_its_state_in_words_without_colour() {
+    use crate::theme::{Scheme, Theme};
+    let mut s = Stage::new(story()).theme(Theme::plain(Scheme::Violet));
+    s.press("2");
+    assert!(s.screen(120, 40).contains("narrowed none hidden"));
+    s.press("n");
+    assert!(s.screen(120, 40).contains("narrowed shown"));
+}
+
+#[test]
+fn a_narrowed_run_is_run_again_with_every_filter_it_was_given() {
+    let doc = story();
+    let Some(Part::Read(c)) = &doc.commands else {
+        panic!("the story has runs");
+    };
+    let mut run = c.runs[0].clone();
+    run.command = "run".into();
+    run.filter = Some("--filter fmt --filter runners::go::".into());
+    let args = ["cli-tests", "--filter", "fmt", "--filter", "runners::go::"];
+    run.args = Some(args.map(str::to_owned).to_vec());
+    assert_eq!(
+        crate::model::runs::run_rerun(&run).as_deref(),
+        Ok("fastgate run cli-tests --filter fmt --filter runners::go::")
+    );
+}
+
+#[test]
+fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
+    for (page, says) in [
+        ("1", "ended today"),
+        ("2", "their rows"),
+        ("3", "still a failure"),
+        ("4", "usual time counts full runs only"),
+        ("5", "wrote"),
+        ("6", "every chart"),
+        ("7", "the week's sums"),
+    ] {
+        let mut s = Stage::new(story());
+        s.press(&format!("{page} ?"));
+        let screen = s.screen(200, 120);
+        let joined = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(joined.contains("narrowed"), "page {page}\n{screen}");
+        assert!(joined.contains(says), "page {page}: {says}\n{screen}");
+    }
+}
+
+#[test]
+fn analytics_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_after_n() {
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        for s in a
+            .starters
+            .iter_mut()
+            .filter(|s| s.starter == "Claude Code" && s.days == 7)
+        {
+            s.sessions = Some(if s.narrowed { 113 } else { 41 });
+        }
+    }
+    let mut s = Stage::new(doc);
+    s.press("6");
+    let sessions = |s: &mut Stage| {
+        let screen = s.screen(160, 48);
+        let line = screen
+            .lines()
+            .find(|l| l.contains("Sessions"))
+            .map(str::to_owned);
+        line.unwrap_or_else(|| panic!("no sessions:\n{screen}"))
+    };
+    assert!(
+        sessions(&mut s).contains("Sessions      41,"),
+        "{}",
+        sessions(&mut s)
+    );
+    s.press("n");
+    assert!(
+        sessions(&mut s).contains("Sessions      113,"),
+        "{}",
+        sessions(&mut s)
     );
 }

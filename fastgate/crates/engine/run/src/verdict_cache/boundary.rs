@@ -48,7 +48,7 @@ impl Contracts {
                     .map(str::to_owned),
             )
             .collect::<Vec<_>>();
-        let ids = repo.committed_blobs(&names).map_err(Unkeyable)?;
+        let ids = repo.committed_blobs(&names).map_err(Unkeyable::new)?;
         let mut verified = BTreeSet::new();
         let mut filtered = BTreeMap::new();
         for (name, id) in ids {
@@ -61,7 +61,10 @@ impl Contracts {
                 filtered.insert(name, (id, bytes));
             }
         }
-        verified.extend(repo.converted_declarations(&filtered).map_err(Unkeyable)?);
+        verified.extend(
+            repo.converted_declarations(&filtered)
+                .map_err(Unkeyable::new)?,
+        );
         Ok(verified)
     }
 
@@ -71,7 +74,7 @@ impl Contracts {
         repo: &Repo,
     ) -> Result<Option<(String, String)>, Unkeyable> {
         if let Some(path) = &loaded.missing_rule {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "commit the removal of `{path}` before reusing a pass"
             )));
         }
@@ -86,7 +89,7 @@ impl Contracts {
                 .map_err(Clone::clone)?
                 .contains(file)
             {
-                return Err(Unkeyable(format!(
+                return Err(Unkeyable::new(format!(
                     "commit `{file}` before relying on its ignore rules"
                 )));
             }
@@ -123,7 +126,7 @@ impl Contracts {
                 continue;
             }
             let why = || {
-                Unkeyable(
+                Unkeyable::new(
                     "boundary paths, reads and rewrites must be committed in the project".into(),
                 )
             };
@@ -132,7 +135,7 @@ impl Contracts {
             let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
             let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
             if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
-                return Err(Unkeyable(format!(
+                return Err(Unkeyable::new(format!(
                     "commit `{relative}` before relying on its boundaries"
                 )));
             }

@@ -61,6 +61,9 @@ const LIVE_KEYS: &[&str] = &[
     "start_ms",
     "end_ms",
     "full_ms",
+    // How long the runs of a day took, as counts per bucket of time.
+    "whole",
+    "full",
     "day",
 ];
 

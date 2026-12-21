@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod bun_check;
 #[cfg(unix)]
+mod bun_launch;
+#[cfg(unix)]
 mod by_file;
 #[cfg(unix)]
 mod common;

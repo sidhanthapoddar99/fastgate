@@ -81,7 +81,7 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> String {
 
 /// As [`git`], with `env` added, such as a hook's `GIT_INDEX_FILE`.
 pub(super) fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
-    let out = isolated("git", dir)
+    let out = fastgate_base::test_git::command(dir)
         .envs(env.iter().copied())
         .arg("-C")
         .arg(dir)

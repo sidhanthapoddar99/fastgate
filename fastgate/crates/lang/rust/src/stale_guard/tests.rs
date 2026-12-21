@@ -346,7 +346,9 @@ fn next_call_takes_the_retry_lock_once_and_only_to_retry() {
 #[test]
 fn a_unit_is_stale_by_the_hash_or_name_of_a_library_or_by_its_own_packages_script() {
     let dir = tempfile::tempdir().unwrap();
-    let out = dir.path();
+    // Resolved, as fastgate resolves a project's root, because macOS reaches the temp folder
+    // through the link `/var`.
+    let out = &std::fs::canonicalize(dir.path()).unwrap();
     let lib = |hash| {
         let kind = library("mathlib");
         unit(out, ("mathlib", "lib-mathlib"), kind, hash, &[])

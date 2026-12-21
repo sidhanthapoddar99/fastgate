@@ -419,25 +419,19 @@ fn common_script_has_two_independent_command_contexts() {
     )
     .unwrap();
     let sources = Default::default();
+    let env = Default::default();
     for dirs in [["a", "b"], ["b", "a"]] {
         let commands = dirs.map(|cwd| {
             (
                 dir.path().join(cwd),
                 vec!["sh".to_owned(), "../common".to_owned()],
+                &env,
             )
         });
         assert!(
-            super::reach(
-                &sources,
-                &files,
-                &Default::default(),
-                false,
-                commands,
-                |_| {},
-                None,
-            )
-            .unwrap()
-            .git
+            super::reach(&sources, &files, false, commands, |_| {}, None,)
+                .unwrap()
+                .git
         );
     }
 }

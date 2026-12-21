@@ -1,0 +1,181 @@
+//! Which cases of a target a run keeps: the one rule every runner shares.
+
+use crate::case::CaseId;
+
+/// Which cases of a target a run keeps.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Filter {
+    /// The cases whose own name, without its group such as a test program, holds any of these
+    /// texts. Never empty: [`Filter::holds`] makes one.
+    Holds(Vec<String>),
+    /// The one case with this whole ID.
+    Case(CaseId),
+}
+
+impl Filter {
+    /// The filter of the texts `--filter` gave, each a case's name may hold, or `None` without one.
+    pub fn holds(texts: Vec<String>) -> Option<Self> {
+        (!texts.is_empty()).then_some(Self::Holds(texts))
+    }
+
+    /// One rule for every runner, so the cases fastgate expects are the cases the runner was
+    /// asked for.
+    pub fn matches(&self, id: &CaseId) -> bool {
+        match self {
+            Self::Holds(texts) => texts.iter().any(|text| id.name().contains(text.as_str())),
+            Self::Case(c) => c == id,
+        }
+    }
+
+    /// The texts as given on the command line, each after its own flag.
+    pub fn texts(&self) -> &[String] {
+        match self {
+            Self::Holds(texts) => texts,
+            Self::Case(c) => std::slice::from_ref(&c.0),
+        }
+    }
+
+    /// The command-line flag that gives this filter.
+    pub fn flag(&self) -> &'static str {
+        match self {
+            Self::Holds(_) => "--filter",
+            Self::Case(_) => "--case",
+        }
+    }
+
+    /// The filter as the command line gives it, with each text shown by `show`, such as
+    /// `--filter a --filter b`.
+    pub fn shown(&self, show: impl Fn(&str) -> String) -> String {
+        let each = self.texts().iter();
+        let each = each.map(|text| format!("{} {}", self.flag(), show(text)));
+        each.collect::<Vec<_>>().join(" ")
+    }
+
+    /// The error a runner gives when this filter takes none of `target`'s cases: the ordinary miss
+    /// another target's match may excuse.
+    pub fn missed(&self, target: &str) -> fastgate_diag::Diagnostic {
+        fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING,
+            format!(
+                "target `{target}`: {} matches none of its cases",
+                self.shown(|text| format!("`{text}`"))
+            ),
+        )
+    }
+
+    /// The texts of several that take none of `cases`, by `name` of each case. One text alone is
+    /// never left over here, because a target it misses is a miss of the whole filter.
+    pub fn unmatched<'a>(
+        &self,
+        cases: impl IntoIterator<Item = &'a CaseId> + Clone,
+        name: impl Fn(&'a CaseId) -> &'a str,
+    ) -> Vec<String> {
+        let Self::Holds(texts) = self else {
+            return Vec::new();
+        };
+        if texts.len() < 2 {
+            return Vec::new();
+        }
+        let taken = |text: &str| cases.clone().into_iter().any(|id| name(id).contains(text));
+        texts.iter().filter(|text| !taken(text)).cloned().collect()
+    }
+
+    /// The texts that took no case in any target of a run, given for each target whether it
+    /// missed the whole filter and the texts it left over. A target that learnt nothing of its
+    /// cases leaves nothing over, so it excuses every text. A run whose every target missed the
+    /// whole filter gets none here, because each target's miss is its error.
+    pub fn left_over_everywhere<'a>(
+        &self,
+        targets: impl IntoIterator<Item = (bool, &'a [String])>,
+    ) -> Vec<String> {
+        let mut missed: Option<Vec<&String>> = None;
+        for (_, left_over) in targets.into_iter().filter(|(whole, _)| !whole) {
+            let kept = missed.get_or_insert_with(|| left_over.iter().collect());
+            kept.retain(|text| left_over.contains(text));
+        }
+        missed.unwrap_or_default().into_iter().cloned().collect()
+    }
+
+    /// The error of each text [`Filter::left_over_everywhere`] gives, shown by `show`, which hides
+    /// any secret a text holds.
+    pub fn missed_everywhere<'a>(
+        &self,
+        targets: impl IntoIterator<Item = (bool, &'a [String])>,
+        show: impl Fn(&str) -> String,
+    ) -> Vec<fastgate_diag::Diagnostic> {
+        let error = |text: String| {
+            fastgate_diag::Diagnostic::error(
+                &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING,
+                format!(
+                    "{} `{}` matches no case of any target the run selected",
+                    self.flag(),
+                    show(&text)
+                ),
+            )
+        };
+        self.left_over_everywhere(targets)
+            .into_iter()
+            .map(error)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_filter_that_takes_no_case_names_its_flag_and_text() {
+    let code = &fastgate_diag::codes::run::FILTER_MATCHES_NOTHING;
+    for (filter, said) in [
+        (
+            Filter::Holds(vec!["parse".into()]),
+            "target `api`: --filter `parse` matches none of its cases",
+        ),
+        (
+            Filter::Holds(vec!["parse".into(), "lex".into()]),
+            "target `api`: --filter `parse` --filter `lex` matches none of its cases",
+        ),
+        (
+            Filter::Case(CaseId("pkg::parse".into())),
+            "target `api`: --case `pkg::parse` matches none of its cases",
+        ),
+    ] {
+        let miss = filter.missed("api");
+        assert_eq!(miss.code.id, code.id);
+        assert_eq!(miss.severity, fastgate_diag::Severity::Error);
+        assert_eq!(miss.cause, said);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn several_texts_take_a_case_that_holds_any_and_name_the_ones_left_over() {
+    let filter = Filter::holds(vec!["fmt".into(), "go::".into(), "nope".into()]).expect("texts");
+    let ids = ["cli fmt::wide", "cli runners::go::plan", "cli other"].map(|s| CaseId(s.into()));
+    assert!(filter.matches(&ids[0]) && filter.matches(&ids[1]) && !filter.matches(&ids[2]));
+    assert_eq!(filter.unmatched(&ids, CaseId::name), ["nope"]);
+    assert_eq!(
+        filter.shown(str::to_owned),
+        "--filter fmt --filter go:: --filter nope"
+    );
+    assert_eq!(Filter::holds(Vec::new()), None);
+    // One text alone leaves nothing over: a target it misses is a miss of the whole filter.
+    let one = Filter::holds(vec!["nope".into()]).expect("text");
+    assert!(one.unmatched(&ids, CaseId::name).is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn a_text_is_an_error_only_when_no_target_took_a_case_with_it() {
+    let filter = Filter::holds(vec!["a".into(), "b".into(), "c".into()]).expect("texts");
+    let (left_b, left_bc, all) = (["b".to_owned()], ["b".to_owned(), "c".to_owned()], []);
+    let causes = |targets: &[(bool, &[String])]| {
+        let errors = filter.missed_everywhere(targets.iter().copied(), str::to_owned);
+        errors.into_iter().map(|d| d.cause).collect::<Vec<_>>()
+    };
+    let said = "--filter `b` matches no case of any target the run selected";
+    assert_eq!(causes(&[(false, &left_bc), (false, &left_b)]), [said]);
+    // A target that missed the whole filter excuses nothing, and one that learnt nothing excuses all.
+    assert_eq!(causes(&[(true, &[]), (false, &left_b)]), [said]);
+    assert!(causes(&[(false, &left_b), (false, &all)]).is_empty());
+    // Every target missed: each target's own miss is the error.
+    assert!(causes(&[(true, &[]), (true, &[])]).is_empty());
+}

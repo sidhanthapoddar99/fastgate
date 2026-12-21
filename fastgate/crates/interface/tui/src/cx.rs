@@ -144,6 +144,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) page: Width,
     /// The cells inside a box that spans the page.
     pub(crate) wide: u16,
+    /// The window of the list of runs the view last asked for, if any.
+    pub(crate) runs_asked: Option<&'a fastgate_status::RunsAsk>,
 }
 
 /// Worked out once per document.
@@ -156,6 +158,8 @@ pub(crate) struct Facts {
     pub(crate) here: Option<String>,
     /// What a config key does, for the keys already asked.
     pub(crate) abouts: BTreeMap<String, Result<String, String>>,
+    /// The rows of narrowed runs the toggle took out of the document.
+    pub(crate) aside: crate::model::aside::Aside,
 }
 
 impl Facts {
@@ -172,6 +176,7 @@ impl Facts {
             time: Time::of(doc),
             names,
             abouts,
+            aside: crate::model::aside::Aside::default(),
         }
     }
 }
@@ -304,5 +309,10 @@ impl<'a> Cx<'a> {
     /// Whether the project filter lets this project through.
     pub(crate) fn shows(&self, project: &str) -> bool {
         self.scope.project.as_deref().is_none_or(|p| p == project)
+    }
+
+    /// Whether the project filter and the narrowed toggle let this run through.
+    pub(crate) fn shows_run(&self, run: &CommandRun) -> bool {
+        self.shows(&run.project) && (self.scope.narrowed || !crate::model::runs::narrowed(run))
     }
 }

@@ -1,12 +1,11 @@
 //! What a page answers to Enter and to `c`. The app does it.
 
-use super::{Page, RowKey};
-use crate::cx::{Cx, Width};
+use super::{Page, Room, RowKey};
+use crate::cx::Cx;
 use crate::model::runs::run_rerun;
-use crate::theme::Role;
-use crate::widgets::{COPIES, ends, label};
+use crate::widgets::details::{self, Shown};
 use fastgate_status::{CommandRun, FailureCause};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use std::path::PathBuf;
 
 /// What Enter does. The footer's word comes from the variant and the page it goes to.
@@ -61,6 +60,8 @@ pub(crate) enum Copied {
 }
 
 const GONE: &str = "Its worktree is gone, so run it in another one.";
+/// Under a command whose worktree is gone: it runs from this folder after the copy.
+const GONE_SHORT: &str = "Its worktree is gone.";
 const NARROWED: &str = "How it was narrowed, such as with --all, is not kept.";
 
 impl Copied {
@@ -97,47 +98,21 @@ impl Copied {
         }
     }
 
-    /// The command, or why there is none, and the key that copies it.
-    pub(crate) fn line(&self, cx: &Cx<'_>, name: (&str, u16), width: u16) -> Line<'static> {
-        let t = cx.theme;
-        let (text, hint) = match self {
-            Self::Nothing(why) => (t.span(Role::Dim, why.clone()), String::new()),
-            Self::Text { text, folder, .. } => {
-                let copies = match cx.width {
-                    Width::Compact => "c copies",
-                    _ => COPIES,
-                };
-                let gone = folder.is_none().then_some("worktree gone, ");
-                let hint = format!("{}{copies}", gone.unwrap_or_default());
-                (Span::styled(text.clone(), t.bold()), hint)
-            }
-        };
-        let hint = Line::from(t.span(Role::Dim, hint));
-        ends(label(t, name.0, name.1, vec![text]), hint, width)
+    /// The command under a heading with its copy button, in a block of its own lines, or why
+    /// there is none. A long command wraps at its words, because a cut one cannot be read. In a
+    /// short box of `room` it stands on one line where the whole command fits.
+    pub(crate) fn block_in(&self, cx: &Cx<'_>, name: &str, room: Room) -> Vec<Line<'static>> {
+        let rows = if room.scrolls() { u16::MAX } else { room.rows };
+        details::command_in(cx.theme, name, self.shown(), (room.width, rows))
     }
 
-    /// As [`Self::line`] where the whole command fits. A longer one wraps at its words under
-    /// its name, because a cut command cannot be copied by reading it.
-    pub(crate) fn lines(&self, cx: &Cx<'_>, name: (&str, u16), width: u16) -> Vec<Line<'static>> {
-        let line = self.line(cx, name, width);
-        let Self::Text { text, folder, .. } = self else {
-            return vec![line];
-        };
-        let whole = crate::widgets::plain(&line.spans).contains(text.as_str());
-        if whole && line.width() <= usize::from(width) {
-            return vec![line];
+    fn shown(&self) -> Shown<'_> {
+        match self {
+            Self::Nothing(why) => Shown::Nothing(why),
+            Self::Text { text, folder, .. } => Shown::Command {
+                text,
+                note: folder.is_none().then_some(GONE_SHORT),
+            },
         }
-        let t = cx.theme;
-        let short = cx.width == Width::Compact;
-        let mut lines = crate::widgets::commands(t, name, text.clone(), width, short);
-        if folder.is_none() {
-            lines.push(label(
-                t,
-                "",
-                name.1,
-                vec![t.span(Role::Dim, "worktree gone")],
-            ));
-        }
-        lines
     }
 }

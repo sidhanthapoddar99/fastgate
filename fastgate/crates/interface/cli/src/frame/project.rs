@@ -76,6 +76,7 @@ mod tests {
                 "check",
                 "drift",
                 "gate",
+                "improve",
                 "last",
                 "lint",
                 "merge",

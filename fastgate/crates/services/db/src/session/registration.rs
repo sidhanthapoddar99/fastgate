@@ -38,6 +38,9 @@ pub(super) fn write_run_file(
         user: server::USER.into(),
         password: server.password.clone(),
         ports: server.record.shards.iter().map(|s| s.port).collect(),
+        containers: (server.record.shards.iter())
+            .map(|s| s.container_id.clone())
+            .collect(),
         template: template.to_owned(),
         schemas: db.schemas.clone(),
         env: db.env.clone(),

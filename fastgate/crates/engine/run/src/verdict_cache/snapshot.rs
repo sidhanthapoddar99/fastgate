@@ -1,12 +1,13 @@
 //! The inputs of a target at one moment, as its key holds them.
 
+use super::apart::Apart;
 use super::around::{self, Beside};
 use super::reach::{Reach, reach};
 use super::{Check, Run, containers, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
+    declared::{self, Around, Derived, Elsewhere, Listing, Over, RunInputs, Sees, Which},
     files::Files,
     outputs::Outputs,
 };
@@ -121,10 +122,12 @@ impl Snapshot {
             advice,
         )?;
         if self.toolchain_digest() != after.toolchain_digest() {
-            return Err(Unkeyable("the toolchain changed during the command".into()));
+            return Err(Unkeyable::new(
+                "the toolchain changed during the command".into(),
+            ));
         }
         if let Some(image) = containers::changed(&self.facts, &after.facts) {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "the image `{image}` changed during the command"
             )));
         }
@@ -133,10 +136,10 @@ impl Snapshot {
             .iter()
             .find(|fact| fact.0.starts_with("resource ") && !after.facts.contains(fact))
         {
-            return Err(Unkeyable(format!("{name} changed during the command")));
+            return Err(Unkeyable::new(format!("{name} changed during the command")));
         }
         if self.facts != after.facts {
-            return Err(Unkeyable(
+            return Err(Unkeyable::new(
                 "the packages or their test targets changed during the command".into(),
             ));
         }
@@ -220,8 +223,8 @@ fn is_toolchain_fact(key: &str) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
     audit: bool,
-    loaded: &'a Loaded,
-    languages: &'a Languages<'a>,
+    pub(super) loaded: &'a Loaded,
+    pub(super) languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
     resources: &'a super::resources::Batch,
     sources: &'a super::reach::Sources,
@@ -232,6 +235,8 @@ pub(super) struct Reader<'a> {
     reads: Option<&'a Table>,
     contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
+    /// The environment each step starts with, read once per run.
+    pub(super) step_environments: &'a std::sync::Mutex<around::StepEnvironments>,
 }
 
 impl<'a> Run<'a> {
@@ -249,6 +254,7 @@ impl<'a> Run<'a> {
             contracts: &self.contracts,
             repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
+            step_environments: &self.step_environments,
         }
     }
 }
@@ -269,7 +275,12 @@ impl Reader<'_> {
         let state = self
             .answers
             .database_state(name, moment, self.languages.databases());
-        Ok(Some(("database".into(), state.map_err(Unkeyable)?)))
+        // Its state starts nothing and pulls no image, so a state that cannot be told, such as one
+        // whose image Docker does not hold, leaves the target with no key by nature.
+        Ok(Some((
+            "database".into(),
+            state.map_err(Unkeyable::keyless)?,
+        )))
     }
 
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
@@ -300,6 +311,22 @@ impl Reader<'_> {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
         }
+        let same_place = fastgate_base::path::canonical(cwd).ok()
+            == fastgate_base::path::canonical(&loaded.root).ok();
+        let apart = self.apart(&steps, (launched, same_place), &beside.stepped)?;
+        beside.join_steps(&apart);
+        let root_asked = super::tools::asked_from(&loaded.root, true);
+        let whiches: Vec<Box<Which<'_>>> = apart
+            .iter()
+            .map(|step| around::which(self.answers, root_asked, (&step.effective, &step.env)))
+            .collect();
+        let elsewhere: Vec<Elsewhere<'_>> = (apart.iter().zip(&whiches))
+            .map(|(step, which)| Elsewhere {
+                tools: &step.programs,
+                search: &step.search,
+                which: &**which,
+            })
+            .collect();
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -338,7 +365,7 @@ impl Reader<'_> {
                 target,
                 &steps,
                 (beside_it, !images.is_empty()),
-                launched,
+                (launched, &apart),
                 listing,
                 preparation.filter(|_| !steps.is_empty()),
             )?
@@ -347,6 +374,9 @@ impl Reader<'_> {
         };
         facts.extend(self.contracts.rules(loaded, self.repo)?);
         let data_note = reach.data_note();
+        // What the commands that start in the target's own context reached: its own, its hooks'
+        // and those of the steps that start as it does.
+        let own_reach = reach.reached_by(|entry| !apart.iter().any(|step| step.index == entry));
         facts.extend(
             reach
                 .declarations
@@ -402,6 +432,7 @@ impl Reader<'_> {
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
                 reach_all: whole_reach,
+                elsewhere: &elsewhere,
             },
             over: match ignored {
                 _ if computed => Over::Whole(Sees::Everything),
@@ -433,11 +464,15 @@ impl Reader<'_> {
             );
             if check.is_none() {
                 let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
-                facts.extend(self.reached(run, &reach, reached, listing)?);
+                facts.extend(self.reached(run, (&reach, &own_reach), reached, listing)?);
+                let stepped = (&apart[..], &whiches[..]);
+                let around = (&place, root_asked, &images[..]);
+                facts.extend(self.found_by_steps(stepped, around, &reach)?);
             }
         }
         let images = (&images[..], asked);
-        facts.extend(self.image_facts(target, &steps, images, &reach, (environment, launched))?);
+        let launch = (environment, launched);
+        facts.extend(self.image_facts(target, &steps, images, &own_reach, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -457,7 +492,7 @@ impl Reader<'_> {
         target: &str,
         steps: &[(&str, &Step)],
         (images, asked): (&[&str], &Path),
-        reach: &Reach,
+        own: &Reach,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
         if images.is_empty() && self.loaded.config.runs[target].resources.is_empty() {
@@ -465,7 +500,14 @@ impl Reader<'_> {
         }
         let config = &self.loaded.config;
         let root = &self.loaded.root;
-        let mut facts = containers::images(images, &reach.engines, asked, &|query| {
+        // The declared images are always asked in the target's own context: of the engines its
+        // own commands name, or of the plain engine when they name none, because its tests can
+        // start their containers themselves. A step's words only add the engines they name, so a
+        // step never takes a declared image out of the key.
+        let target_only = own.reached_by(|entry| entry >= steps.len());
+        let mut engines = containers::or_plain(&target_only.engines);
+        engines.extend(&own.engines);
+        let mut facts = containers::images(images, &engines, asked, &|query| {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?;
@@ -478,7 +520,7 @@ impl Reader<'_> {
                 launched,
                 steps,
             )
-            .map_err(Unkeyable)?,
+            .map_err(Unkeyable::new)?,
         );
         Ok(facts)
     }
@@ -489,7 +531,7 @@ impl Reader<'_> {
         target: &str,
         steps: &[(&str, &Step)],
         (beside_it, images): (Vec<Vec<String>>, bool),
-        env: &BTreeMap<String, String>,
+        (env, apart): (&BTreeMap<String, String>, &[Apart]),
         listing: &Listing<'_>,
         mut preparation: Option<&mut Option<Unkeyable>>,
     ) -> Result<Reach, Unkeyable> {
@@ -500,7 +542,7 @@ impl Reader<'_> {
             own.extend(run.kind.arguments().cloned());
         }
         if let RunKind::PerFile(per_file) = &run.kind {
-            let matcher = per_file.matcher().map_err(Unkeyable)?;
+            let matcher = per_file.matcher().map_err(Unkeyable::new)?;
             own.extend(
                 listing
                     .inventory()
@@ -520,12 +562,19 @@ impl Reader<'_> {
                 self.languages.go_flags.require(target.into());
             }
         };
-        let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
-        let commands = beside_it.chain([(cwd, own)]);
+        // A step reads its words in the environment it starts with.
+        let env_of = |index: usize| {
+            let step = apart.iter().find(|step| step.index == index);
+            step.map_or(env, |step| &*step.env)
+        };
+        let beside_it = beside_it
+            .into_iter()
+            .enumerate()
+            .map(|(index, words)| (root.to_owned(), words, env_of(index)));
+        let commands = beside_it.chain([(cwd, own, env)]);
         let found = reach(
             self.sources,
             listing.files(),
-            env,
             images,
             commands.clone(),
             uses_go,
@@ -537,7 +586,6 @@ impl Reader<'_> {
             let mut complete = reach(
                 self.sources,
                 all.files(),
-                env,
                 images,
                 commands,
                 uses_go,
@@ -555,21 +603,70 @@ impl Reader<'_> {
     fn reached(
         &self,
         run: &fastgate_workspace::config::Run,
-        reach: &Reach,
+        (reach, own): (&Reach, &Reach),
         (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
         listing: &Listing<'_>,
     ) -> Result<Facts, Unkeyable> {
-        outside::modules(place)?;
-        let mut facts = match run.kind {
-            RunKind::Suite(_) => Vec::new(),
-            _ => python::facts(place, (required, reach), ask, until())?,
-        };
-        facts.extend(outside::settings(place.env, reach));
+        let python = !matches!(run.kind, RunKind::Suite(_));
+        let mut facts = found_in(place, (required, own), ask, python)?;
         if reach.git || !reach.computed.is_empty() {
             let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
             facts.push(("git".into(), fastgate_base::hex::encode(state)));
         }
         Ok(facts)
+    }
+
+    /// What each step of `apart` finds in its own launch context, with the version managers
+    /// `whiches` asks for it.
+    fn found_by_steps(
+        &self,
+        (apart, whiches): (&[Apart], &[Box<Which<'_>>]),
+        (place, asked, images): (&python::Place<'_>, &Path, &[&str]),
+        reach: &Reach,
+    ) -> Result<Facts, Unkeyable> {
+        let mut facts = Facts::new();
+        for (step, which) in apart.iter().zip(whiches) {
+            let own = reach.reached_by(|entry| entry == step.index);
+            let around = (place, &**which, asked, images);
+            facts.extend(self.found_by_step(step, around, &own)?);
+        }
+        Ok(facts)
+    }
+
+    /// What the step `step`, which starts in a launch context other than its target's, finds in
+    /// its own, from the words and engines `reach` that its command reached: the modules a variable
+    /// adds, its Python, the settings of the programs it reaches, and the images of `images` in each
+    /// container engine it starts. Each fact is named for the step.
+    fn found_by_step(
+        &self,
+        step: &Apart,
+        (place, which, asked, images): (&python::Place<'_>, &Which<'_>, &Path, &[&str]),
+        reach: &Reach,
+    ) -> Result<Facts, Unkeyable> {
+        let root = &self.loaded.root;
+        let place = python::Place {
+            cwd: root,
+            asked,
+            search: &step.search,
+            env: &step.env,
+            which,
+            ..*place
+        };
+        let ask = |query: &ToolQuery| {
+            let query = moved(query, (root, asked));
+            self.answers.ask(&query, &step.effective, &step.env)
+        };
+        let mut found = found_in(&place, (&step.programs, reach), &ask, true)?;
+        if !reach.engines.is_empty() {
+            let limit = containers::LIMIT;
+            let ask = |query: &ToolQuery| {
+                self.answers
+                    .ask_within(query, &step.effective, &step.env, limit)
+            };
+            found.extend(containers::images(images, &reach.engines, asked, &ask)?);
+        }
+        let named = |(name, value)| (format!("step.{}: {name}", step.name), value);
+        Ok(found.into_iter().map(named).collect())
     }
 
     /// What the target's language adds to its inputs at `listing`, `None` for a command,
@@ -616,10 +713,28 @@ impl Reader<'_> {
         };
         self.languages
             .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
-            .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?
+            .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
-            .map_err(Unkeyable)
+            .map_err(Unkeyable::new)
     }
+}
+
+/// What a command finds in the environment of `place`: it refuses a module folder outside the
+/// checkout that a variable adds, and counts the Python it runs, when `python` says so, and the
+/// settings of the programs the words reach.
+fn found_in(
+    place: &python::Place<'_>,
+    (required, reach): (&[String], &Reach),
+    ask: &AskTool<'_>,
+    python: bool,
+) -> Result<Facts, Unkeyable> {
+    outside::modules(place)?;
+    let mut facts = match python {
+        true => python::facts(place, (required, reach), ask, until())?,
+        false => Vec::new(),
+    };
+    facts.extend(outside::settings(place.env, reach));
+    Ok(facts)
 }
 
 /// Adds what the reads table says the programs of a target read to its key: their globs join its
@@ -633,7 +748,7 @@ fn counted(
 ) -> Result<bool, Unkeyable> {
     let Some(looked) = looked(&loaded.root, &read.looks) else {
         let why = "a path that the reads table looks for is a link, or cannot be read";
-        return Err(Unkeyable(why.to_owned()));
+        return Err(Unkeyable::new(why.to_owned()));
     };
     let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
         glob: glob.clone(),
@@ -688,7 +803,7 @@ fn scope(
                 .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
         })
     {
-        return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
+        return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
     Ok(inputs)
 }
@@ -712,7 +827,9 @@ fn moved<'q>(query: &'q ToolQuery, (cwd, asked): (&Path, &Path)) -> Cow<'q, Tool
 fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path, Unkeyable> {
     if !prepared && matches!(cwd.try_exists(), Ok(false)) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
-        return Err(Unkeyable(format!("its `cwd`, `{shown}`, does not exist")));
+        return Err(Unkeyable::new(format!(
+            "its `cwd`, `{shown}`, does not exist"
+        )));
     }
     Ok(super::tools::asked_from(cwd, prepared))
 }

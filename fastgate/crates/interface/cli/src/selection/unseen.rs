@@ -7,7 +7,7 @@
 use fastgate_cache::ordinary::Results;
 use fastgate_cache::ordinary::learned::{Learned, Records};
 use fastgate_workspace::boundary::Scope;
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Reason, Unseen, Why};
 use std::cell::OnceCell;
@@ -48,28 +48,46 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Each target and the reason a file Git never lists gives to look it up.
+/// Whether a selection may save what it settles in the checkout's records: a command that runs
+/// targets may, and `fastgate plan`, which only reads, may not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settle {
+    Save,
+    ReadOnly,
+}
+
+/// Each target and the reason a file Git never lists gives to look it up. With [`Settle::Save`],
+/// a recorded file that moved but holds the recorded content selects nothing, and the record
+/// keeps its revision now, so later looks read it no more.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
+    settle: Settle,
 ) -> Vec<(String, Reason)> {
     let repo = candidates.repo;
-    let records = records(loaded, repo);
+    let (store, records) = records(loaded, repo);
     let mut found = declared(loaded, candidates, &records);
     if records.is_empty() {
         return found;
     }
     let from_top = from_top(repo, changes);
     let redactor = std::cell::OnceCell::new();
+    let mut settled = Vec::new();
     for (target, learned) in records.iter() {
         if found.iter().any(|(name, _)| name == target) {
             continue;
         }
         let reach = || in_reach(loaded, target, learned, &changes.paths);
-        let reason = learned
-            .moved(&repo.top)
-            .next()
+        let moved = match settle {
+            Settle::Save => {
+                let (moved, fresh) = learned.settle(&repo.top);
+                settled.extend(fresh.map(|fresh| (target, fresh)));
+                moved
+            }
+            Settle::ReadOnly => learned.moved(&repo.top).next(),
+        };
+        let reason = moved
             .map(|path| (path, Unseen::Moved))
             .or_else(|| {
                 learned
@@ -78,7 +96,7 @@ pub(crate) fn unseen(
             })
             .or_else(|| reach().map(|(path, by)| (Some(path), by)));
         if let Some((path, by)) = reason {
-            let why = Why::Unseen { by };
+            let why = Why::Unseen { by, kept_by: None };
             let reason = Reason {
                 path: path.and_then(|name| {
                     redactor
@@ -90,6 +108,11 @@ pub(crate) fn unseen(
             found.push((target.to_owned(), reason));
         }
     }
+    if let Some(store) = store {
+        for (target, fresh) in settled {
+            store.keep_learned(&loaded.root, target, fresh);
+        }
+    }
     found
 }
 
@@ -97,17 +120,16 @@ pub(crate) fn unseen(
 /// project. A file that appears where Git ignores it, with no change Git sees, is no ordinary
 /// edit: a target is looked up for one only where a read or a boundary `include` names a path
 /// into an ignored folder. A wildcard that only reaches one, such as `web/**` over an install,
-/// looks nothing up, and the target's key still catches the file on its next run.
+/// looks nothing up, and the target's key still catches the file on its next run. A `.fastignore`
+/// `!` line spells the ignored files it keeps, so it looks up the targets that may read them.
 fn declared(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     records: &Records,
 ) -> Vec<(String, Reason)> {
     let repo = candidates.repo;
-    let names = |name: &&String| {
-        if loaded.project.fastignore.has_exceptions() {
-            return true;
-        }
+    let kept = Kept::new(loaded, candidates);
+    let spells = |name: &str| {
         let globs = spelled_inputs(loaded, name);
         if globs.is_empty() {
             return false;
@@ -126,19 +148,70 @@ fn declared(
         };
         fastgate_cache::declared::spells_ignored(&globs, entries)
     };
-    let reason = || Reason {
-        path: None,
-        why: Why::Unseen {
-            by: Unseen::Declared,
-        },
+    let declares = |name: &str| match kept.line(name) {
+        Some(kept_by) => Some(kept_by),
+        None => spells(name).then_some(None),
     };
-    let targets = loaded.config.model.targets.keys().filter(names);
-    targets.map(|name| (name.clone(), reason())).collect()
+    let targets = loaded.config.model.targets.keys();
+    let found = targets.filter_map(|name| declares(name).map(|kept_by| (name, kept_by)));
+    found
+        .map(|(name, kept_by)| {
+            let by = Unseen::Declared;
+            let why = Why::Unseen { by, kept_by };
+            (name.clone(), Reason { path: None, why })
+        })
+        .collect()
 }
 
-/// The checkout's records, or none when there is no home, no store or no record yet. A home that
-/// is not there is not made.
-fn records(loaded: &Loaded, repo: &Repo) -> Records {
+/// The `.fastignore` lines that keep a file Git ignores, found once for every target.
+struct Kept<'a> {
+    loaded: &'a Loaded,
+    /// None when Git could not list what it ignores, so any line may keep such a file.
+    lines: Option<Vec<Reopens<'a>>>,
+}
+
+impl<'a> Kept<'a> {
+    fn new(loaded: &'a Loaded, candidates: &Candidates<'_>) -> Self {
+        let fastignore = &loaded.project.fastignore;
+        let lines = match fastignore.has_exceptions() {
+            false => Some(Vec::new()),
+            true => candidates
+                .ignored()
+                .map(|entries| fastignore.reopens(entries)),
+        };
+        Self { loaded, lines }
+    }
+
+    /// The first line that keeps an ignored file where `target` may read it: below a folder its
+    /// boundaries reach or its reads can match. `Some(None)` names no line: Git's listing failed.
+    fn line(&self, target: &str) -> Option<Option<Pattern>> {
+        let Some(lines) = &self.lines else {
+            return Some(None);
+        };
+        if lines.is_empty() {
+            return None;
+        }
+        let scope = scope(self.loaded, target);
+        let reads = &self.loaded.config.model.targets[target].reads;
+        let holds = |base: &Path| {
+            let Some(base) = fastgate_base::path::slashes(base).filter(|b| !b.is_empty()) else {
+                return true;
+            };
+            scope.as_ref().is_none_or(|scope| scope.reaches(&base))
+                || fastgate_cache::declared::may_read_ignored(reads, &[format!("{base}/")])
+        };
+        let line = lines.iter().find(|line| holds(line.base))?;
+        let at = fastgate_diag::Location::file(line.file).at(line.line, 1);
+        Some(Some(Pattern {
+            glob: line.text.to_owned(),
+            source: at,
+        }))
+    }
+}
+
+/// The checkout's store and records, or none when there is no home, no store or no record yet.
+/// A home that is not there is not made.
+fn records(loaded: &Loaded, repo: &Repo) -> (Option<Results>, Records) {
     let read = || {
         let located = fastgate_store::locate().ok()?;
         if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
@@ -147,7 +220,9 @@ fn records(loaded: &Loaded, repo: &Repo) -> Records {
         let home = fastgate_store::Home::open(&located).ok()?;
         let common = || Ok(repo.common_dir()?);
         let project = crate::runview::project_id_with(loaded, common).ok()?;
-        Some(Results::read_learned(&home, &project, &loaded.root))
+        let store = Results::open_read_only(&home, &project).ok()?;
+        let records = store.learned(&loaded.root);
+        Some((Some(store), records))
     };
     read().unwrap_or_default()
 }
@@ -162,7 +237,7 @@ fn from_top(repo: &Repo, changes: &Changes) -> Vec<String> {
 }
 
 /// The first changed path, relative to the project, in the reach of a pass that counts every
-/// listed file there. A target with no boundary reaches the whole project.
+/// listed file there.
 fn in_reach<'a>(
     loaded: &Loaded,
     target: &str,

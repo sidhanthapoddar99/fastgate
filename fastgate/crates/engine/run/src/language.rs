@@ -20,6 +20,31 @@ pub struct CaseMemory {
     pub what: &'static str,
 }
 
+/// For a runner that searches `PATH` itself, such as for its interpreter: why it must not start
+/// `name` from `cwd`, because fastgate leaves the folder that holds it first out of the `PATH` of
+/// a target whose own `env` is `run_env`. The run then refuses rather than start another copy.
+pub fn hidden_program(
+    root: &Path,
+    cwd: &Path,
+    run_env: &BTreeMap<String, String>,
+    name: &str,
+) -> Option<String> {
+    crate::session::search_path::refused((root, cwd), run_env, name)
+}
+
+/// Why a runner must not use `folder`, such as an active virtual environment, when its path holds
+/// a name fastgate never opens.
+pub fn hidden_folder(what: &str, folder: &Path) -> Option<String> {
+    use crate::session::search_path::{RENAME, never_opened};
+    fastgate_base::forbidden(folder).then(|| {
+        format!(
+            "{what} names `{}`, and {}. {RENAME}",
+            folder.display(),
+            never_opened(folder)
+        )
+    })
+}
+
 /// One question a language asks its own tool while it keys a pass: the program, its arguments and
 /// the folder it runs in. The session runs it in the target's environment.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

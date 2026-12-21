@@ -41,7 +41,7 @@ fn resource_membership_widens_only_the_bound_rust_part() {
         &loaded,
         &candidates,
         &changes,
-        (Rung::Test, None),
+        (Rung::Test, None, super::Settle::ReadOnly),
         plan,
         &mut scopes,
     );

@@ -3,9 +3,12 @@
 mod honest;
 mod more;
 mod rules;
+mod status;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Status};
+use fastgate_status::{
+    Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Spread, Status,
+};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
@@ -59,7 +62,7 @@ fn reusing() -> Status {
     other.target = "cli".into();
     (other.runs, other.reused, other.wall_ms) = (62, 38, 62_000);
     (other.write_bytes, other.write_unknown) = (0, 0);
-    other.full_ms = vec![1_000; 62];
+    other.full = Spread::of(vec![1_000; 62]);
     c.targets.push(other);
     let rows = &mut config(&mut doc).rows;
     rows.push(set("target.cli.runner", "rust"));
@@ -74,12 +77,14 @@ fn at(doc: &Status, keys: &str, (width, height): (u16, u16)) -> String {
     s.screen(width, height)
 }
 
-/// Wide enough that the list beside the detail has its Where, time, disk and evidence columns.
+/// Wide enough that the list beside the detail has its Seen and Evidence columns.
 const ROOMY: (u16, u16) = (240, 48);
+/// Wide enough that it also has what each saves a day, each with its bar.
+const WIDEST: (u16, u16) = (320, 48);
 
 /// The rows of the list, as their cells: the text of its box under the column heads.
 fn rows(screen: &str) -> Vec<String> {
-    let mut lines = screen.lines().skip_while(|l| !l.contains(" CHANGE "));
+    let mut lines = screen.lines().skip_while(|l| !l.contains(" SUGGESTION "));
     lines.next();
     // The menu's box, then the list's.
     let inside = |l: &str| l.split('│').nth(3).map(str::to_owned);
@@ -119,6 +124,11 @@ fn the_screens_are_as_committed() {
             one(&full, "story", (80, 24)),
             one(&full, "story", (120, 40)),
             one(&full, "story", (160, 48)),
+            one(&full, "story", (220, 48)),
+            (
+                "story at the split 220x48".into(),
+                at(&full, "7 end", (220, 48)),
+            ),
             one(&reusing(), "a pass to reuse", (80, 24)),
             one(&reusing(), "a pass to reuse", (120, 40)),
             (

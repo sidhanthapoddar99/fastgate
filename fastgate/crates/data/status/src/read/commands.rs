@@ -2,8 +2,8 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, TargetCost, TargetDay, TargetPhases,
-    Writes,
+    Commands, Cpu, FailureCause, Listed, Part, ReusedPass, Spread, TargetCost, TargetDay,
+    TargetPhases, Writes,
 };
 use crate::outcome;
 use fastgate_analytics::Reader;
@@ -74,7 +74,7 @@ pub(crate) fn read(reader: &Reader, now_ms: u64, listed: &Listed) -> fastgate_di
             oldest_ms: read.oldest_ms,
             keep_days: KEEP_DAYS,
             causes: read.causes.iter().map(cause).collect(),
-            days: days(&read.wholes),
+            days: days(&read.command_days),
             targets: read.days.iter().map(target_day).collect(),
             read_at_ms: now_ms,
         }),
@@ -99,7 +99,7 @@ fn gone(worktree: &str) -> bool {
     matches!(Path::new(worktree).try_exists(), Ok(false))
 }
 
-fn run(c: &kept::Command) -> CommandRun {
+pub(crate) fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
         project: c.project.clone(),
@@ -260,40 +260,54 @@ fn state(places: &[CausePlace], not_run: bool) -> CauseState {
     }
 }
 
-/// The commands of each day and project, newest day first.
-fn days(wholes: &[kept::WholeRow]) -> Vec<CommandDay> {
-    let mut by: BTreeMap<(u32, &str), CommandDay> = BTreeMap::new();
-    for row in wholes {
+/// The commands of each day and project, narrowed ones apart, newest day first.
+fn days(rows: &[kept::CommandDayRow]) -> Vec<CommandDay> {
+    let mut by: BTreeMap<(u32, &str, bool), CommandDay> = BTreeMap::new();
+    for row in rows {
         let day = by
-            .entry((row.age, &row.project))
+            .entry((row.age, &row.project, row.narrowed))
             .or_insert_with(|| CommandDay {
                 age: row.age,
                 project: row.project.clone(),
+                narrowed: row.narrowed,
                 passed: 0,
                 failed: 0,
                 not_run: 0,
                 interrupted: 0,
-                whole_ms: Vec::new(),
+                whole: Spread::default(),
                 parts: CommandParts::default(),
                 parts_unknown: 0,
             });
-        match result(row.exit) {
-            outcome::PASSED => day.passed += 1,
-            outcome::FAILED => day.failed += 1,
-            outcome::INTERRUPTED => day.interrupted += 1,
-            _ => day.not_run += 1,
-        }
-        if matches!(result(row.exit), outcome::PASSED | outcome::FAILED) {
-            day.whole_ms.push(millis(row.whole));
-        }
-        match &row.parts {
-            // The time of a stopped run says nothing of how a run goes.
-            _ if result(row.exit) == outcome::INTERRUPTED => {}
-            Some(parts) => add(&mut day.parts, whole_parts(parts, row.whole)),
-            None => day.parts_unknown += 1,
-        }
+        let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        day.passed = day.passed.saturating_add(count(row.passed));
+        day.failed = day.failed.saturating_add(count(row.failed));
+        day.not_run = day.not_run.saturating_add(count(row.not_run));
+        day.interrupted = day.interrupted.saturating_add(count(row.interrupted));
+        day.whole.add(&spread(&row.whole));
+        add(&mut day.parts, summed_parts(&row.parts));
+        day.parts_unknown = day.parts_unknown.saturating_add(count(row.parts_unknown));
     }
     by.into_values().collect()
+}
+
+/// A spread's counts per bucket, each told by the bucket's middle.
+fn spread(buckets: &[(i64, u64)]) -> Spread {
+    let mut out = Spread::default();
+    for &(bucket, n) in buckets {
+        let ms = kept::spread::middle_of(bucket).round() as u64;
+        out.count_as(ms, n);
+    }
+    out
+}
+
+fn summed_parts(p: &kept::Parts) -> CommandParts {
+    CommandParts {
+        waited_ms: millis(p.waited),
+        ready_ms: millis(p.ready),
+        built_ms: millis(p.built),
+        tested_ms: millis(p.tested),
+        finished_ms: millis(p.finished),
+    }
 }
 
 fn add(sum: &mut CommandParts, p: CommandParts) {
@@ -312,6 +326,7 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         kind: d.kind.clone(),
         target: d.target.clone(),
         worktree: d.worktree.clone(),
+        narrowed: d.narrowed,
         runs: d.runs,
         failed: d.failed,
         wall_ms: millis(d.wall),
@@ -322,13 +337,13 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         write_unknown: d.write_unknown,
         cpu_ms: millis(d.cpu),
         cpu_unknown: d.cpu_unknown,
-        cpu_wall_ms: d.cpu_wall.map(millis),
-        phases_wall_ms: (d.phases_wall.filter(|_| d.phases_unknown > 0)).map(millis),
+        cpu_wall_ms: Some(millis(d.cpu_wall)),
+        phases_wall_ms: (d.phases_unknown > 0).then(|| millis(d.phases_wall)),
         build_ms: millis(d.build),
         test_ms: millis(d.test),
         phases_unknown: d.phases_unknown,
         first_commit: d.first_commit.clone(),
-        full_ms: d.full.iter().copied().map(millis).collect(),
+        full: spread(&d.full),
     }
 }
 
@@ -358,22 +373,60 @@ mod tests {
         }
     }
 
+    /// A day of a million commands in one bucket is one bucket in the document, so the work and
+    /// the document grow with the buckets, not the runs.
     #[test]
-    fn a_stopped_run_adds_nothing_to_the_parts_of_its_day() {
-        let whole = |exit| kept::WholeRow {
+    fn a_days_times_are_told_per_bucket_not_per_run() {
+        let row = kept::CommandDayRow {
             age: 0,
             project: "app".into(),
-            exit,
-            whole: Duration::from_secs(9),
-            parts: Some(kept::Parts {
+            narrowed: false,
+            passed: 1_000_000,
+            failed: 0,
+            not_run: 0,
+            interrupted: 0,
+            parts: kept::Parts::default(),
+            parts_unknown: 0,
+            whole: vec![(kept::spread::bucket_of(9_000), 1_000_000)],
+        };
+        let day = &days(&[row])[0];
+        assert_eq!(day.whole.buckets().len(), 1);
+        assert_eq!(day.whole.count(), 1_000_000);
+    }
+
+    #[test]
+    fn a_day_tells_its_narrowed_commands_apart_with_each_time_from_its_bucket() {
+        let row = |narrowed, passed, whole: Vec<(i64, u64)>| kept::CommandDayRow {
+            age: 0,
+            project: "app".into(),
+            narrowed,
+            passed,
+            failed: 0,
+            not_run: 0,
+            interrupted: 1,
+            parts: kept::Parts {
                 built: Duration::from_secs(4),
                 ..kept::Parts::default()
-            }),
+            },
+            parts_unknown: 0,
+            whole,
         };
-        let day = &days(&[whole(0), whole(130)])[0];
-        assert_eq!((day.passed, day.interrupted), (1, 1));
-        assert_eq!(day.whole_ms, [9_000]);
-        assert_eq!((day.parts.built_ms, day.parts_unknown), (4_000, 0));
+        let nine = kept::spread::bucket_of(9_000);
+        let read = days(&[
+            row(false, 2, vec![(nine, 2)]),
+            row(true, 1, vec![(nine, 1)]),
+        ]);
+        let [full, narrowed] = read.as_slice() else {
+            panic!("{read:?}")
+        };
+        assert_eq!((full.narrowed, narrowed.narrowed), (false, true));
+        assert_eq!((full.passed, narrowed.passed, full.interrupted), (2, 1, 1));
+        assert_eq!((full.parts.built_ms, full.parts_unknown), (4_000, 0));
+        let [b] = full.whole.buckets() else {
+            panic!("{:?}", full.whole)
+        };
+        assert_eq!(b.n, 2);
+        assert!(b.ms.abs_diff(9_000) < 90, "{b:?}");
     }
 
     #[test]

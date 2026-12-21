@@ -119,7 +119,10 @@ pub(super) fn cell_at(shown: &Shown, body: &Body, at: Position) -> Option<(usize
 fn note(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'static> {
     let t = cx.theme;
     let shown = boxed.shown();
-    if shown < boxed.rows.len() {
+    // A list read in windows counts every row of the list, read or not.
+    let paged = app.shown.as_ref().and_then(crate::app::Shown::paged);
+    let all = paged.map_or(boxed.rows.len(), |p| p.total);
+    if shown < all {
         let hidden: Vec<usize> = boxed
             .rows
             .iter()
@@ -132,7 +135,7 @@ fn note(app: &App, cx: &Cx<'_>, section: &Section, boxed: &Boxed) -> Line<'stati
             .as_ref()
             .map(|s| s.model.more(cx, &hidden))
             .unwrap_or_default();
-        let text = format!("{}{more}", count(shown, boxed.rows.len()));
+        let text = format!("{}{more}", count(shown, all));
         return Line::from(t.span(Role::Dim, text));
     }
     section.note.clone().unwrap_or_default()

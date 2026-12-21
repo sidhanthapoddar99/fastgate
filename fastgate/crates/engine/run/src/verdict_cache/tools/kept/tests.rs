@@ -10,7 +10,6 @@ use fastgate_workspace::git::Repo;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,10 +26,10 @@ impl Fixture {
         let root = dir.path().join("repo");
         std::fs::create_dir(&root).unwrap();
         std::fs::write(root.join("a.go"), "package a\n").unwrap();
-        let path = std::env::var("PATH").unwrap_or_default();
+        let path = crate::verdict_cache::test_path::host();
         let git = |args: &[&str]| {
-            let mut git = Command::new("git");
-            git.args(args).current_dir(&root).env_clear();
+            let mut git = fastgate_base::test_git::command(&root);
+            git.args(args);
             assert!(git.env("PATH", &path).status().unwrap().success());
         };
         git(&["init", "-q"]);
@@ -252,12 +251,10 @@ fn holds_rejects_linked_parents_and_private_paths() {
     fastgate_base::fs::link::symlink(&root.join("real"), &root.join("vendor"))
         .expect("creating directory symlink");
     std::fs::write(root.join(".env"), "SECRET=1\n").unwrap();
-    let path = std::env::var("PATH").unwrap_or_default();
+    let path = crate::verdict_cache::test_path::host();
     assert!(
-        Command::new("git")
+        fastgate_base::test_git::command(&root)
             .args(["add", "--", "real/modules.txt", ".env"])
-            .current_dir(&root)
-            .env_clear()
             .env("PATH", &path)
             .status()
             .unwrap()

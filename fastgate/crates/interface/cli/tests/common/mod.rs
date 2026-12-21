@@ -448,26 +448,8 @@ pub(crate) fn commit(root: &Path, message: &str) {
 }
 
 pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
-    let home = dir.join(".git-fixture-home");
-    let mut command = Command::new("git");
-    command
-        .args(args)
-        .current_dir(dir)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &home)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        // Keep fixture writes synchronous so the next check can inspect a settled checkout.
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "maintenance.auto")
-        .env("GIT_CONFIG_VALUE_0", "false")
-        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    let mut command = fastgate_base::test_git::command(dir);
+    command.args(args);
     command
 }
 
@@ -523,6 +505,23 @@ pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["name"] == name))
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
+}
+
+/// Checks that the run `out` started the step `step`, that the step failed and blocked the target
+/// `target` (FG6025), and that no stored pass answered for it.
+#[track_caller]
+pub(crate) fn assert_step_blocked(out: &Output, step: &str, target_name: &str) -> Value {
+    let doc = assert_json_exit(out, 3);
+    let steps = doc["steps"].as_array().cloned().unwrap_or_default();
+    let ran = steps
+        .iter()
+        .any(|s| s["name"] == step && s["passed"] == false);
+    assert!(ran, "the step `{step}` ran and failed: {doc}");
+    assert!(doc["diagnostics"].to_string().contains("FG6025"), "{doc}");
+    let row = target(&doc, target_name);
+    assert_eq!(row["status"], "not_run", "{doc}");
+    assert!(row["reused"].is_null(), "no stored pass answered: {doc}");
+    doc
 }
 
 /// Checks that each of the targets `names` reused a stored pass in the run that `doc` reports.

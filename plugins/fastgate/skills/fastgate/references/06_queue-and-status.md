@@ -93,7 +93,7 @@ When systemd gives no answer for a run, the run keeps its share until fastgate h
 
 `fastgate status` shows each target's last result in this worktree, with its start time, its filter, and how many paths changed since. Use it to see what is already proved before you run again.
 
-`fastgate status --machine` lists the newest 100 runs of every project, and `--runs N` lists N, up to 10,000. The live view lists the newest 1,000. Picking a project with `p` lists that project's own newest 1,000, so other projects' newer runs never hide them. `[retention] listed-runs` in the global config sets the view's number, from 100 to 10,000. The store keeps every run of its newest 92 days that have runs, whatever these numbers are.
+`fastgate status --machine` lists the newest 100 runs of every project, and `--runs N` lists N, up to 10,000. The live view's Runs page lists every kept run of the range and project it shows. It reads them from the store in windows of about 200 around the rows on the screen, so a long list costs no more than a short one, and a key press never waits for the store. Its sorts and finds go over every run, not only the window. `[retention] listed-runs` in the global config, from 100 to 10,000 and 1,000 by default, sets how many of the newest runs each document carries for the other pages, such as Now and Disk, and for the Runs page until its first window comes. The store keeps every run of its newest 92 days that have runs, whatever these numbers are.
 
 `fastgate status --machine --disk` also measures each worktree's build folders. A part that could not be read says `unknown` and why, never 0.
 

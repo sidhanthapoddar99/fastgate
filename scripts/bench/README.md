@@ -1,6 +1,6 @@
 # The benchmark scripts
 
-`runner.py` runs a plan's cells in order and knows nothing about any one project. Each project has one Bash adapter, which says how to set the project up, how to make each tool cold, which files to edit and how to run each tool. `ctl aws` runs all of this on an AWS server, and `ctl aws fleet` on several at once; `local.sh` runs a plan here, for a diagnostic.
+`runner.py` runs a plan's cells in order and knows nothing about any one project. Each project has one Bash adapter, which says how to set the project up, how to make each tool cold, which files to edit and how to run each tool. It runs on an AWS server, or on several at once: the lead starts them with the AWS CLI for now, and anyrig will later. `server-setup.sh` is the server's user data, and `lab.sh` pushes, starts and stops a plan there. `local.sh` runs a plan here, for a diagnostic.
 
 ## Where things are
 
@@ -12,7 +12,8 @@
 | `preflight.py`, `check-sample.py`, `summarise.py`, `shadow-summary.py` | refuse a bad setup, check a sample, sum up a run |
 | `samples.py`, `counts.py`, `compare.py` | read a sample's reports, read the case counts an own command prints, compare fastgate with the own command |
 | `tests/` | the harness against a toy project and a fake fastgate: `python3 -I scripts/bench/tests/test_harness.py` and `test_reading.py` |
-| `lab.sh` | the half of `ctl aws` that runs on the server |
+| `server-setup.sh` | the server's boot script, sent as its user data: the packages and tools, and a shutdown timer after `HOURS` hours (24 without one) |
+| `lab.sh` | the commands on the server: `idle`, `has`, `push`, `start`, `script`, `stop` and `state` |
 | `projects/repos/<repo>.sh`, `projects/configs/` | one adapter per public project, and the configs they use |
 | `plans/` | JSON plans; `runner.py` documents the format |
 
@@ -44,7 +45,7 @@ Downloaded dependencies (the Cargo registry, the pnpm store, Go modules, Maven a
 
 `runner.py <plan> --check` proves in a second that every adapter, tool, config and scenario of a plan exists. `lab.sh start` runs it first.
 
-A sample has a time limit, from the plan's `limit_s` or `LIMITS` in `jobs.py`. At the limit, or after five minutes with next to no CPU use, it ends with everything it started and counts as a failure with its output. `ctl aws run` is ended by `lab.sh stop`, and a bare `systemctl --user stop fastgate-bench` ends the same processes.
+A sample has a time limit, from the plan's `limit_s` or `LIMITS` in `jobs.py`. At the limit, or after five minutes with next to no CPU use, it ends with everything it started and counts as a failure with its output. A plan started with `lab.sh start` is ended by `lab.sh stop`, and a bare `systemctl --user stop fastgate-bench` ends the same processes.
 
 ## The result
 

@@ -45,6 +45,12 @@ impl App {
         let Some(at) = self.position() else {
             return;
         };
+        let paged = self
+            .shown
+            .as_ref()
+            .and_then(|s| Some((s.paged()?, s.rows.len())));
+        // End past the runs read asks for the bottom of the list; its last row is selected then.
+        self.runs_end = by == By::Last && paged.is_some_and(|(p, rows)| p.offset + rows < p.total);
         if by == By::First {
             self.state_mut().choice = Choice::Lead;
             self.state_mut().top = 0;
@@ -62,7 +68,7 @@ impl App {
     }
 
     /// Selects the listed row at this place, and pins it.
-    pub(super) fn select(&mut self, at: usize) {
+    pub(in crate::app) fn select(&mut self, at: usize) {
         let shown = self.shown.as_ref();
         let key = shown.and_then(|s| s.keys().get(at).map(|key| (*key).clone()));
         if let Some(key) = key {

@@ -231,9 +231,8 @@ mod wide {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let git = std::process::Command::new("git")
+        let git = fastgate_base::test_git::command(dir.path())
             .args(["init", "-q"])
-            .current_dir(dir.path())
             .status();
         assert!(git.unwrap().success());
         let repo = Repo::open(dir.path()).unwrap();

@@ -352,8 +352,7 @@ const RUST_WORKSPACE: &[(&str, &str)] = &[
 ];
 
 const STARTER: &[(&str, &str)] = &[
-    ("ctl", "#!/usr/bin/env bash\nexec scripts/run.sh \"$@\"\n"),
-    ("scripts/run.sh", "#!/usr/bin/env bash\n"),
+    ("scripts/check.sh", "#!/usr/bin/env bash\n"),
     ("AGENTS.md", "# brief\n"),
     ("README.md", "# shop\n"),
     (".gitignore", ".env\n"),
@@ -366,7 +365,10 @@ const BUN_WEB: &[(&str, &str)] = &[
          \"build\": \"vite build\", \"test\": \"bun test\"}}\n",
     ),
     ("bun.lock", "{}\n"),
-    ("tsconfig.json", "{\"compilerOptions\": {\"strict\": true}}\n"),
+    (
+        "tsconfig.json",
+        "{\"compilerOptions\": {\"strict\": true}}\n",
+    ),
     (".oxlintrc.json", "{}\n"),
     ("vite.config.ts", "export default {};\n"),
     ("index.html", "<!doctype html>\n"),
@@ -380,8 +382,7 @@ const BUN_WEB: &[(&str, &str)] = &[
 ];
 
 const APPS_STACK: &[(&str, &str)] = &[
-    ("ctl", "#!/usr/bin/env bash\nexec scripts/run.sh \"$@\"\n"),
-    ("scripts/run.sh", "#!/usr/bin/env bash\n"),
+    ("scripts/check.sh", "#!/usr/bin/env bash\n"),
     (".mise.toml", "[tools]\n"),
     ("knip.json", "{}\n"),
     (
@@ -398,7 +399,10 @@ const APPS_STACK: &[(&str, &str)] = &[
     ("apps/api/uv.lock", "version = 1\n"),
     ("apps/api/app/__init__.py", "\n"),
     ("apps/api/tests/conftest.py", "\n"),
-    ("apps/api/tests/test_users.py", "def test_users() -> None:\n    pass\n"),
+    (
+        "apps/api/tests/test_users.py",
+        "def test_users() -> None:\n    pass\n",
+    ),
     ("apps/api/tests/fuzz/test_names.py", "\n"),
     ("apps/api/tests/perf/test_lookup.py", "\n"),
     (
@@ -419,15 +423,27 @@ const APPS_STACK: &[(&str, &str)] = &[
     ("apps/engine/crates/core/src/lib.rs", "pub fn parse() {}\n"),
     ("apps/engine/fuzz/fuzz_targets/parse.rs", "fn main() {}\n"),
     ("apps/engine/benches/parse.rs", "fn main() {}\n"),
-    ("apps/web/package.json", "{\"name\": \"web\", \"private\": true}\n"),
+    (
+        "apps/web/package.json",
+        "{\"name\": \"web\", \"private\": true}\n",
+    ),
     ("apps/web/bun.lock", "{}\n"),
-    ("apps/web/tsconfig.json", "{\"compilerOptions\": {\"strict\": true}}\n"),
+    (
+        "apps/web/tsconfig.json",
+        "{\"compilerOptions\": {\"strict\": true}}\n",
+    ),
     ("apps/web/.oxlintrc.json", "{}\n"),
     ("apps/web/src/main.ts", "export {};\n"),
     ("apps/web/src/main.test.ts", "export {};\n"),
     ("apps/web/tests/fuzz/main.test.ts", "export {};\n"),
-    ("apps/packages/ui/package.json", "{\"name\": \"@shop/ui\"}\n"),
-    ("apps/packages/ui/tsconfig.json", "{\"compilerOptions\": {\"strict\": true}}\n"),
+    (
+        "apps/packages/ui/package.json",
+        "{\"name\": \"@shop/ui\"}\n",
+    ),
+    (
+        "apps/packages/ui/tsconfig.json",
+        "{\"compilerOptions\": {\"strict\": true}}\n",
+    ),
     ("apps/packages/ui/src/button.ts", "export {};\n"),
     ("apps/packages/ui/src/button.test.ts", "export {};\n"),
     ("docs/index.md", "# shop\n"),

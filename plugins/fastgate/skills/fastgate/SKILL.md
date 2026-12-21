@@ -41,7 +41,7 @@ The templates are the folders `templates/<shape>/`, each with a `fastgate.toml` 
 
 | Template | Fits |
 |---|---|
-| `starter` | a repository with no app yet: its own `ctl check` as the one test target, so the gate can pass, and the lint and typecheck rungs left out until the first app |
+| `starter` | a repository with no app yet: its own check script, `scripts/check.sh` or the command it names, as the one test target, so the gate can pass, and the lint and typecheck rungs left out until the first app |
 | `python`, `bun-web`, `go`, `cmake`, `dotnet` | one project of that language: pytest, a Bun web app, Go modules, CMake with CTest, a .NET solution |
 | `rust-workspace` | a Cargo workspace of many crates |
 | `js-workspaces` | a TypeScript monorepo with a different test tool per package |
@@ -58,6 +58,10 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
+Upgrading to 0.4.5? Nothing stops, but batch the texts you check with a repeated `--filter`, the live view hides narrowed runs until `n`, and `fastgate improve` follows each suggestion's status (`references/01_install.md` § After an update to 0.4.5).
+
+Upgrading to 0.4.4? No migration is needed, but a target whose only Podman use is in a step needs Docker to answer for its `container-images`, a `**` read no longer counts `__pycache__`, a reserved database schema stops the load with FG2013, and a shared database server stops itself when idle (`references/01_install.md` § After an update to 0.4.4).
+
 Upgrading to 0.4.3? A project whose `min-version` is below 0.4.2 stops with FG2060 until `fastgate config migrate` runs, and each database case holds 16 connections on every machine unless `connections-per-case` raises it. Two known limits can stop consumers of shared steps with FG6025 (`references/01_install.md` § After an update to 0.4.3).
 
 Upgrading to 0.4.2? Projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must run `fastgate config migrate`. Review the preview first (`references/01_install.md` § After an update to 0.4.2). For TypeScript, 0.4.2 can choose `bun check` for an existing `tsc` unit. Check the choice with `fastgate why <unit>`.
@@ -67,7 +71,7 @@ Project commands require `fastgate.toml`. Machine commands, help and `init` work
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
 ```sh
-fastgate run TARGET --filter CASE --agent  # one case, while you edit
+fastgate run TARGET --filter CASE --agent  # one case, while you edit; repeat --filter for several (0.4.5)
 fastgate run --changed main --agent        # the tests the branch reaches, while you work
 fastgate gate --delta main                 # before you hand over: lint, type checks, tests and the project's checks
 fastgate drift --base main                 # did the branch weaken a test? (exit 1 if so)

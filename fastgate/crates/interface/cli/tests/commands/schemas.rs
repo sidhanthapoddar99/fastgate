@@ -229,6 +229,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         "lint" | "typecheck" => native_check_sample(),
         "gate" => crate::analysis::gate::fixture(),
         "merge" => crate::analysis::gate::merge::sample().0,
+        "improve set" => insights::tracked_sample().0,
         _ => Sample::new(),
     };
     if path == "init" {

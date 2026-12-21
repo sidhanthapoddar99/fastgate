@@ -93,7 +93,7 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
         lines = told(1);
     }
     lines.truncate(usize::from(room.rows));
-    Detail::new(cx, format!("Theme: {}", value(cx)), scheme.blurb(), lines)
+    Detail::titled(cx, format!("Theme: {}", value(cx)), scheme.blurb(), lines)
 }
 
 /// `✓ recommended` in the good colour beside the pick fastgate recommends, else the one it
@@ -117,7 +117,7 @@ pub(super) fn choice_detail(cx: &Cx<'_>, choice: &Choice, room: Room) -> Detail 
         .iter()
         .flat_map(|l| told_in(t, *l, (room.width, NAME), 2))
         .collect();
-    Detail::new(cx, choice.title.clone(), String::new(), lines)
+    Detail::titled(cx, choice.title.clone(), String::new(), lines)
 }
 
 /// Why setup's choices are not listed: still being read, or why they could not be.
@@ -142,5 +142,5 @@ pub(super) fn offer_cells(cx: &Cx<'_>, columns: usize) -> Vec<Line<'static>> {
 pub(super) fn offer_detail(cx: &Cx<'_>, room: Room) -> Detail {
     let (_, words) = offer_words(cx);
     let lines = told_in(cx.theme, ("Why", &words), (room.width, NAME), usize::MAX);
-    Detail::new(cx, "Setup's choices".to_owned(), String::new(), lines)
+    Detail::titled(cx, "Setup's choices".to_owned(), String::new(), lines)
 }

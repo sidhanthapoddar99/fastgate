@@ -1,6 +1,7 @@
-//! The selected cause: how often it was met and since when, its test, where it lies, how it
-//! stands in each worktree, its message as a block of code, the values it compared, the other
-//! tests that met it, and the command that runs them again in a block of its own.
+//! The selected cause: what failed and its kind, why in its whole message as a block of code with
+//! the values it compared, where it lies, how it stands in each worktree, how often it was met and
+//! since when, the other tests that met it, its log, and the command that runs it again in a block
+//! of its own. The least needed parts give way first in a short box.
 
 use super::row::Row;
 use super::table::first;
@@ -10,83 +11,124 @@ use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::{cut, label, told_in, under};
+use crate::widgets::details::{self, Part, code, fitted, heading};
+use crate::widgets::{cut, label, told, told_in, under};
 use fastgate_diag::cause::Read;
-use fastgate_status::FailureCause;
+use fastgate_status::{CommandRun, FailureCause};
 use ratatui::text::{Line, Span};
 
 /// The column of the names.
 const NAME: u16 = 10;
-/// From this many rows on, the log and the other worktrees have their lines too.
+/// From this many rows on, a named line may take more than one line.
 const ROOMY: usize = 8;
 
 pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let (t, newest, rows) = (cx.theme, row.cause.newest(), usize::from(room.rows));
     let read = say::cause::cause(newest);
-    let title = say::cause::said(&read);
-    let title = title.unwrap_or_else(|| "No reason was kept".into());
-    let free = usize::from(room.width).saturating_sub(fmt::cells(&title) + 2);
-    let right = met(cx, row, free);
-    // A title too long for the top edge is cut there, so the message then stands whole below.
-    let whole = fmt::cells(&right) <= free && read.whole();
+    // A short box keeps what failed, why and the command, without headings or the kind.
+    let short = !room.scrolls() && rows < ROOMY;
+    let failed = failed(cx, row, &read, room, short);
+    let again = Copied::cause(newest).block_in(cx, "Run it again", room);
+    // A box that scrolls has the whole message; a short one keeps the rows the command needs.
+    let most = match room.scrolls() {
+        true => usize::MAX,
+        false => rows
+            .saturating_sub(failed.len() + again.len() + usize::from(!short))
+            .max(1),
+    };
     let width = room.width.saturating_sub(NAME);
-    let foot = foot(cx, newest, room);
-    let mut lines = head(cx, row, room, foot.len());
-    // The message, the values it compared and the other tests share what the rest leaves.
-    let left = rows.saturating_sub(lines.len() + foot.len());
     let (tests, all) = tests(t, row);
-    let kept = tests.len().min((left / 3).max(1));
-    lines.extend(body(t, &read, whole, (width, left.saturating_sub(kept))));
-    let left = rows.saturating_sub(lines.len() + foot.len());
-    let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, left));
-    lines.extend(named(t, "Also in", tests));
-    lines.extend(foot);
-    Detail::new(cx, title, right, lines)
+    let few = if room.scrolls() { usize::MAX } else { 2 };
+    let tests = some_of(t, tests, (all, ("more test", "more tests")), (width, few));
+    let parts: Vec<Part> = vec![
+        (0, failed),
+        (0, why(t, &read, (room.width, most), !short)),
+        (1, place(cx, row, room)),
+        (1, worktrees(cx, row, few, room)),
+        (2, told(t, "Met", &met(cx, row), room.width, NAME)),
+        (3, named(t, "Also in", tests)),
+        (4, log(cx, newest, room)),
+        (0, again),
+        (3, open(cx, row, room.width)),
+    ];
+    Detail::details(stands(cx, row), fitted(parts, rows))
 }
 
-/// How it stands now, its test, where it lies and how it stands in each worktree, in the rows
-/// that `foot` lines leave. Where it lies gives way first, then its test, because how it stands
-/// is what the row is about.
-fn head(cx: &Cx<'_>, row: &Row, room: Room, foot: usize) -> Vec<Line<'static>> {
-    let (newest, rows) = (row.cause.newest(), usize::from(room.rows));
-    let mut lines = now(cx, row, room);
-    let test = newest.cases.first();
-    let mut test = test.map_or_else(Vec::new, |test| said(cx, ("Test", test), room, 2));
-    let mut at = place(cx, row, room);
-    let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
-    let needs = |extra: usize| lines.len() + stands.len() + foot + extra;
-    if needs(test.len() + at.len()) > rows {
-        at.clear();
+/// The newest run that met it, while the document lists it.
+pub(super) fn newest_run<'a>(cx: &Cx<'a>, row: &Row) -> Option<&'a CommandRun> {
+    let id = &row.cause.newest().last_command;
+    let runs = cx.commands().ok()?.runs.iter();
+    runs.into_iter().find(|run| run.id == *id)
+}
+
+/// `── Open the run ── [open] o opens` and the run: when, what ran and where.
+fn open(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
+    let names = &cx.facts.names;
+    let said = newest_run(cx, row).map(|run| {
+        let when = crate::say::moment(&cx.facts.time, run.started_ms);
+        let (project, worktree) = (names.project(&run.project), names.worktree(&run.worktree));
+        let what = crate::model::runs::run_name(run);
+        format!("{when}: {project} · {what} in {worktree}")
+    });
+    let to = said
+        .as_deref()
+        .ok_or("Its newest run is not among the runs listed.");
+    details::link(cx.theme, "Open the run", to, width)
+}
+
+/// How it stands now, with its sign, as the list's first column says it.
+fn stands(cx: &Cx<'_>, row: &Row) -> Line<'static> {
+    let (sign, word, role) = state(row.cause.now());
+    Line::from(cx.theme.span(role, format!("{sign} {word}")))
+}
+
+/// What failed: the test's whole name, and the kind of failure in a word or two.
+fn failed(cx: &Cx<'_>, row: &Row, read: &Read, room: Room, short: bool) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let test = row.cause.newest().cases.first();
+    let mut lines = test.map_or_else(Vec::new, |test| said(cx, ("Test", test), room, 2));
+    // In a short box the list's kind column says it.
+    if !short || lines.is_empty() {
+        let kind = Span::styled(read.kind.word(), t.bold());
+        lines.push(label(t, "Kind", NAME, vec![kind]));
     }
-    if needs(test.len()) > rows {
-        test.clear();
-    }
-    lines.extend(test);
-    lines.extend(at);
-    lines.extend(stands);
-    lines.truncate(rows.saturating_sub(foot));
     lines
 }
 
-/// The message as a block of code unless the title holds it whole, then the values it compared,
-/// in at most `rows` lines.
-fn body(t: &Theme, read: &Read, whole: bool, (width, rows): (u16, usize)) -> Vec<Line<'static>> {
-    let shown = ("more line", "more lines");
-    let mut lines = Vec::new();
-    if !whole {
-        let message = say::failure::block(t, &read.message, width);
-        lines.extend(named(t, "Message", some(t, message, (shown, width, rows))));
+/// Why it failed, under a heading: its whole message as a block of code, laid out by the shared
+/// reader, in at most `most` lines, then the values it compared.
+fn why(t: &Theme, read: &Read, (width, most): (u16, usize), headed: bool) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = headed
+        .then(|| heading(t, "Why", width))
+        .into_iter()
+        .collect();
+    if read.message.iter().all(|l| l.trim().is_empty()) {
+        lines.push(Line::from(t.span(Role::Dim, "No reason was kept.")));
+        return lines;
     }
+    let shown = ("more line", "more lines");
+    let message = code(t, &read.message, width);
+    lines.extend(some(t, message, (shown, width, most)));
     if let Some(sides) = &read.sides {
-        let compared = say::failure::compared(t, sides, width);
-        let left = rows.saturating_sub(lines.len());
+        let inner = width.saturating_sub(NAME);
+        let compared = say::failure::compared(t, sides, inner);
         lines.extend(named(
             t,
             "Compared",
-            some(t, compared, (shown, width, left)),
+            some(t, compared, (shown, inner, most)),
         ));
     }
     lines
+}
+
+/// The log that the newest run that met it kept.
+fn log(cx: &Cx<'_>, newest: &FailureCause, room: Room) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let width = usize::from(room.width.saturating_sub(NAME));
+    let path = newest.log.as_ref().map(|log| cx.facts.names.path(log));
+    let path = path.map(|path| Span::raw(say::tail(&path, width)));
+    let path = path.unwrap_or_else(|| t.span(Role::Dim, "none was kept"));
+    vec![label(t, "Log", NAME, vec![path])]
 }
 
 /// A named line, over at most `most` lines where the detail has rows to spare or stands beside a
@@ -103,37 +145,6 @@ fn said(cx: &Cx<'_>, (name, text): (&str, &str), room: Room, most: usize) -> Vec
         )],
         most => told_in(cx.theme, (name, text), (width, NAME), most),
     }
-}
-
-/// How it stands now in words, where the list shows it only as a sign and the detail has rows to
-/// spare, or stands beside the list.
-fn now(cx: &Cx<'_>, row: &Row, room: Room) -> Vec<Line<'static>> {
-    let spare = cx.narrow() || usize::from(room.rows) >= ROOMY;
-    if !super::table::signs(cx) || !spare {
-        return Vec::new();
-    }
-    let (sign, word, role) = state(row.cause.now());
-    vec![label(
-        cx.theme,
-        "Now",
-        NAME,
-        vec![cx.theme.span(role, format!("{sign} {word}"))],
-    )]
-}
-
-/// The log, where there is room for it, and the command.
-fn foot(cx: &Cx<'_>, newest: &FailureCause, room: Room) -> Vec<Line<'static>> {
-    let t = cx.theme;
-    let width = usize::from(room.width.saturating_sub(NAME));
-    let path = newest.log.as_ref().map(|log| cx.facts.names.path(log));
-    let path = path.map(|path| Span::raw(say::tail(&path, width)));
-    let path = path.unwrap_or_else(|| t.span(Role::Dim, "none was kept"));
-    let log = label(t, "Log", NAME, vec![path]);
-    let log = (usize::from(room.rows) >= ROOMY).then_some(log);
-    let command = Copied::cause(newest).lines(cx, ("Run it", NAME), room.width);
-    // The command stands as a block of its own, apart from what the run said, where there is room.
-    let apart = (usize::from(room.rows) >= ROOMY).then(Line::default);
-    log.into_iter().chain(apart).chain(command).collect()
 }
 
 /// A part over several lines, named at its first.
@@ -173,27 +184,24 @@ fn some_of(
     lines
 }
 
-/// `met in 4 runs, first 13:12 at 90ad7f1`, in fewer words when the title needs the room.
-fn met(cx: &Cx<'_>, row: &Row, room: usize) -> String {
+/// `in 4 runs, first 13:12 at 90ad7f1`, or `once`.
+fn met(cx: &Cx<'_>, row: &Row) -> String {
     let (runs, exact) = row.cause.runs();
     let least = if exact { "" } else { "at least " };
-    let short = match (runs, exact) {
-        (1, true) => "met once".to_owned(),
-        _ => format!(
-            "met in {least}{}",
-            fmt::count(u64::from(runs), "run", "runs")
-        ),
-    };
-    // The time of a cause that was met once stands beside its worktree.
-    let since = match (runs, exact) {
-        (1, true) => short.clone(),
-        _ => format!("{short}, first {}", first(cx, row)),
-    };
+    if (runs, exact) == (1, true) {
+        // The time of a cause that was met once stands beside its worktree.
+        return "once".to_owned();
+    }
+    let since = format!(
+        "in {least}{}, first {}",
+        fmt::count(u64::from(runs), "run", "runs"),
+        first(cx, row)
+    );
     let commit = row.cause.earliest().first_commit.as_deref();
-    let whole = commit.map(|id| format!("{since} at {}", say::commit(id)));
-    let least = fmt::cells(&short);
-    let texts: Vec<String> = whole.into_iter().chain([since, short]).collect();
-    say::fitting(&texts, room.max(least))
+    commit.map_or_else(
+        || since.clone(),
+        |id| format!("{since} at {}", say::commit(id)),
+    )
 }
 
 /// The file and line, and the targets that met it there. Where they do not fit on one line, the

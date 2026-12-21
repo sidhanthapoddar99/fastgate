@@ -61,6 +61,9 @@ pub trait Source: Send + 'static {
     /// Whose newest runs the document lists: the project the view shows, or `None` for every
     /// project, so other projects' newer runs never push that project's out of the list.
     fn want_runs_of(&mut self, project: Option<String>);
+    /// The window of the list of runs the Runs page shows, read at once and again as the store
+    /// changes; `None` while no list of runs shows.
+    fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);
 }
 
 /// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,
@@ -72,6 +75,10 @@ pub trait Actions: Send + Sync + 'static {
     fn about(&self, key: &str) -> Result<String, String>;
     /// Saves the theme and gives back the file it is in.
     fn save_theme(&self, scheme: Scheme) -> Result<String, String>;
+    /// Sets the status of one of `project`'s tracked suggestions, by its key, to `status`
+    /// (`not-started`, `in-progress`, `fixed` or `dropped`), as a person chose it. It gives back
+    /// the suggestion's short id.
+    fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String>;
     /// Every choice `fastgate setup` offers on this machine, each on what is saved now.
     fn setup_choices(&self) -> Result<Vec<setup::Choice>, String>;
     /// Saves one choice at option `picked` as `fastgate setup` would, and gives back the files
@@ -97,8 +104,15 @@ pub trait Actions: Send + Sync + 'static {
     fn updates(&self) -> updates::Updates;
     /// Looks for a newer version now.
     fn check_updates(&self) -> Result<updates::Updates, String>;
-    /// Puts the newest version in the place of the one in use, and gives back its number.
+    /// Puts the newest version in the place of the one in use, and gives back the version in
+    /// its place then.
     fn install_update(&self) -> Result<String, String>;
+    /// A newer fastgate that took this program's place since the view started. It is asked after
+    /// each document, so while the file there is the one seen last it costs one `stat`.
+    fn replaced(&self) -> Option<updates::InPlace>;
+    /// Starts the newer fastgate in this program's place in this process's stead, with the same
+    /// arguments, folder and environment. It returns only when that could not be done, with why.
+    fn restart(&self) -> String;
     /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
     /// got, and gives back the zip.
     fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;

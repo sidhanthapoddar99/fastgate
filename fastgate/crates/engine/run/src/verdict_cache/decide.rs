@@ -20,6 +20,7 @@ use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
+use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -126,7 +127,7 @@ fn run_with_helpers<T: Sync, R: Send>(
         .map(|slot| {
             slot.into_inner()
                 .unwrap_or_else(PoisonError::into_inner)
-                .unwrap_or_else(|| Err(Unkeyable("a snapshot worker panicked".into())))
+                .unwrap_or_else(|| Err(Unkeyable::new("a snapshot worker panicked".into())))
         })
         .collect()
 }
@@ -247,7 +248,7 @@ impl<'a> Run<'a> {
         let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
-                digests.insert(job.target, before.key().to_owned());
+                self.note_start(&job.target, &before, &mut digests);
             }
         }
         digests
@@ -420,7 +421,7 @@ impl<'a> Run<'a> {
         let selecting = self.selecting;
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
-                return Err(Unkeyable("the config changed during lookup".into()));
+                return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
             store
@@ -431,11 +432,11 @@ impl<'a> Run<'a> {
                     confirmations.stamps(),
                     selecting,
                 )
-                .map_err(Unkeyable)?;
+                .map_err(Unkeyable::new)?;
             if !runs[&found.looked.target].resources.is_empty()
                 && !store.same_failure(&pending.key, &pending.failed)
             {
-                return Err(Unkeyable(
+                return Err(Unkeyable::new(
                     "a failure changed the resource consumer's pass during lookup".into(),
                 ));
             }
@@ -474,7 +475,13 @@ impl<'a> Run<'a> {
         let run = self.loaded.config.runs.get(target)?;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
-        let action = action(self.loaded, (target, run), &steps, Built::Alone)?;
+        let inherits = self.inherits(run, &steps)?;
+        let action = action(
+            self.loaded,
+            (target, run),
+            (&steps, &inherits),
+            Built::Alone,
+        )?;
         let effective = effective_environment(environment, &run.env);
         let keyed = KeyedRun {
             action: &action,
@@ -486,6 +493,17 @@ impl<'a> Run<'a> {
             facts: &[],
         };
         Some(self.store.verdict_key(self.scope(), target, keyed).selector)
+    }
+
+    /// What `steps` inherit under the own `env` of `run`. Each step's environment is read once per
+    /// run. `None` when it cannot be read, so the target has no key and runs fresh.
+    pub(super) fn inherits(
+        &self,
+        run: &TargetRun,
+        steps: &[(&str, &Step)],
+    ) -> Option<around::Inherits> {
+        let reader = self.reader();
+        around::inherits(run, steps, |name, step| reader.step_environment(name, step)).ok()
     }
 
     /// Where every key of the run is made: the checkout, the repository's shared Git directory and
@@ -509,6 +527,7 @@ impl<'a> Run<'a> {
         let run = &self.loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
+        let inherits = self.inherits(run, &steps)?;
         let environment = written_environment(self.loaded, target, environment);
         let shared = SharedParts {
             environment: &environment,
@@ -524,7 +543,7 @@ impl<'a> Run<'a> {
             self.resources.common.as_ref(),
         );
         let keyed = |run, built| {
-            let action = action(self.loaded, (target, run), &steps, built)?;
+            let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
             Some(hashed.key(target, &action, &settings(run)))
         };
         let part = self.scoped.get(target);
@@ -566,7 +585,7 @@ impl<'a> Run<'a> {
         };
         let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
         let looked = SystemTime::now();
-        snapshots.insert(target.clone(), before.key().to_owned());
+        self.note_start(&target, &before, snapshots);
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,

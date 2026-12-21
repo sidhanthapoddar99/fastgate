@@ -197,3 +197,70 @@ test("every spelling of a platform fork counts, and the Linux and Unix test form
   expect(lines.filter((line) => accepted.some((name) => line.includes(name)))).toEqual([]);
   expect(lines).toHaveLength(9);
 });
+
+test("Rust that starts git by name fails with its line, except the fixture helper", async () => {
+  const result = await fixtureRun({
+    "fastgate/crates/a/src/tests.rs": 'fn a() {\n    let c = Command::new("git");\n}\n',
+    "fastgate/crates/b/src/lib.rs": 'let c = std::process::Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" });\n',
+    "fastgate/crates/c/src/run.rs": 'let c = Command::new(fastgate_base::executable::program("git"));\n',
+    "fastgate/crates/shared/base/src/test_git.rs": 'let c = Command::new("git");\n',
+  }, "", 'check_git_launches matches; exit "$rc"', {});
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining("fastgate/crates/a/src/tests.rs:2 starts git by name"),
+    expect.stringContaining("fastgate/crates/b/src/lib.rs:1 starts git by name"),
+  ]);
+});
+
+test("clearing the environment after the fixture helper fails with its line", async () => {
+  const result = await fixtureRun({
+    "fastgate/crates/a/src/tests.rs":
+      "fn a() {\n    let c = fastgate_base::test_git::command(root)\n        .args([\"init\"])\n        .env_clear()\n        .status();\n    other.env_clear();\n}\n",
+    "fastgate/crates/b/src/tests.rs": "let c = fastgate_base::test_git::command(root).env_clear();\n",
+  }, "", 'check_git_launches matches; exit "$rc"', {});
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining("fastgate/crates/a/src/tests.rs:4 clears the fixture git's environment"),
+    expect.stringContaining("fastgate/crates/b/src/tests.rs:1 clears the fixture git's environment"),
+  ]);
+});
+
+const names = (files: Record<string, string>, mockedTools: Record<string, string> = {}) =>
+  fixtureRun(files, "", 'check_tool_names matches; exit "$rc"', mockedTools);
+
+test("product code, schemas and skill that name ctl or the template's scripts fail with the line, and tests may", async () => {
+  const command = "ct" + "l";
+  const result = await names({
+    "fastgate/crates/a/src/lib.rs": `// clean\n// run ./${command} check first\n`,
+    "fastgate/crates/a/src/macos.rs": `sys${command} system${command} launch${command} ${command}_x x-${command} versions.rs\n`,
+    "fastgate/crates/a/src/tests.rs": `${command} check\n`,
+    "fastgate/crates/a/tests/main.rs": `${command} check\n`,
+    "fastgate/crates/a/README.md": "landing.sh, versions.sh and migrate-test.sh\n",
+    "fastgate/schemas/fastgate.schema.json": '"scripts/common/memory-scope.sh"\n',
+    "plugins/fastgate/skills/fastgate/SKILL.md": "Load the project-" + "setup skill.\n",
+    "plugins/fastgate/skills/fastgate/templates/starter/repo.toml": `command = ["./${command}", "check"]\n`,
+    "plugins/fastgate/skills/fastgate/templates/web/app.test.ts": `${command}\n`,
+    "scripts/config/check.sh": `# ${command} check\n`,
+  });
+  expect(result.code).toBe(1);
+  expect(result.out).toBe("");
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringMatching(/^fastgate\/crates\/a\/README\.md:1 names 'landing\.sh'/),
+    expect.stringMatching(/^fastgate\/crates\/a\/README\.md:1 names 'migrate-test\.sh'/),
+    expect.stringMatching(/^fastgate\/crates\/a\/README\.md:1 names 'versions\.sh'/),
+    expect.stringMatching(/^fastgate\/crates\/a\/src\/lib\.rs:2 names '\/ctl'/),
+    expect.stringMatching(/^fastgate\/schemas\/fastgate\.schema\.json:1 names 'scripts\/common\/'/),
+    expect.stringMatching(/^plugins\/fastgate\/skills\/fastgate\/SKILL\.md:1 names 'project-setup'/),
+    expect.stringMatching(/^plugins\/fastgate\/skills\/fastgate\/templates\/starter\/repo\.toml:1 names '\/ctl'/),
+  ]);
+});
+
+test("words that only contain ctl pass, and a scan that cannot run never does", async () => {
+  const clean = await names({ "fastgate/crates/a/src/lib.rs": "sysctl::Ctl::new(name)\n" });
+  expect(clean.code).toBe(0);
+  expect(clean.out).toContain("no product code, schema or skill file names ctl");
+  const broken = await names({ "fastgate/crates/a/src/lib.rs": "clean\n" }, { grep: "exit 2" });
+  expect(broken.code).toBe(3);
+  expect(broken.out).toBe("");
+  expect(broken.err).toContain("could not scan the product's files for ctl names");
+});

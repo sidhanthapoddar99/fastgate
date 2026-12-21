@@ -42,7 +42,9 @@ fn database(root: &Path, marks: &Path) -> Database {
         name: "many".into(),
         project_root: root.to_owned(),
         server: Spec {
-            max_connections: 60,
+            // A pool of 56: five slots stay the superuser's, four for the broker, one for the
+            // server's idle watcher.
+            max_connections: 61,
             ..common::spec()
         },
         schemas: vec!["test_many".into()],
@@ -322,8 +324,12 @@ fn build() {
         std::fs::write(marks.join("building"), "").expect("signal template build");
         wait_for(&marks.join("release-build"));
     }
-    c.execute(&format!("CREATE TABLE {schema}.items (id int)"))
-        .expect("built");
+    // An extension only a superuser may create, as the project's own image allows.
+    c.execute(&format!(
+        "CREATE EXTENSION IF NOT EXISTS pageinspect SCHEMA public;
+         CREATE TABLE {schema}.items (id int)"
+    ))
+    .expect("built");
     if let Some(marks) = marks {
         let mut builds = std::fs::read_to_string(marks.join("builds")).unwrap_or_default();
         builds.push_str("built\n");

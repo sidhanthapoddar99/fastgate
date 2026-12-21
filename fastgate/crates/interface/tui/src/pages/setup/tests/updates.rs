@@ -163,8 +163,39 @@ fn an_install_says_each_step_and_starts_once() {
     stage.send(Msg::Updates(UpgradeMove::Installed(Ok("0.1.231".into()))));
     let shown = screen(&stage);
     assert!(line(&shown, INSTALL).contains("0.1.231 installed"));
-    assert!(shown.contains("open the view again to use it"), "{shown}");
+    assert!(
+        shown.contains("fastgate 0.1.231 is installed; press R to restart."),
+        "{shown}"
+    );
     assert!(!shown.contains("is out"), "{shown}");
+    stage.press("R");
+    assert_eq!(
+        stage.did.last(),
+        Some(&Effect::Restart),
+        "the same restart follows"
+    );
+}
+
+#[test]
+fn a_newer_program_put_in_place_from_elsewhere_offers_the_restart_on_every_page() {
+    let mut stage = at(current(), "update:install", SIZE);
+    stage.send(Msg::Updates(UpgradeMove::Replaced(
+        crate::updates::InPlace {
+            have: "0.1.230".into(),
+            version: "0.1.232".into(),
+        },
+    )));
+    let said = "fastgate 0.1.232 is installed; press R to restart.";
+    let shown = screen(&stage);
+    assert!(
+        line(&shown, INSTALL).contains("0.1.232 installed"),
+        "{shown}"
+    );
+    stage.press("1");
+    let shown = screen(&stage);
+    assert!(shown.contains(said), "{shown}");
+    stage.press("R");
+    assert_eq!(stage.did.last(), Some(&Effect::Restart));
 }
 
 #[test]

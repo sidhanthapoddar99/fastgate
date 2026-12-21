@@ -1,0 +1,54 @@
+//! The program in this one's place now, which an update replaces. A process that runs for long,
+//! such as the live view, can outlive its file: another update may have put a newer program at
+//! its place since it started.
+
+use crate::install::{answer, not_placed};
+use fastgate_base::own_program::Own;
+use std::path::{Path, PathBuf};
+
+/// The program an update replaces, and the version it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub program: PathBuf,
+    /// The version of the program at `program`.
+    pub have: String,
+    /// Another file than this process's own is at its place now: the system said so, or the file
+    /// there says another version.
+    pub replaced: bool,
+}
+
+/// The program at this one's place. `have` is this process's version. The file there is always
+/// started once with `--version` and must answer as a fastgate, because not every system marks a
+/// running program whose file was replaced: macOS names the same path after another file took its
+/// place. Its version is the one there; with none, no update may write there.
+pub fn placed(own: Own, have: &str) -> fastgate_diag::Result<Placed> {
+    let Own { path, replaced } = own;
+    let Some(there) = version_of(&path) else {
+        let cause = match replaced {
+            true => format!(
+                "fastgate at {} was replaced since this one started; restart it",
+                path.display()
+            ),
+            false => format!(
+                "the program at {} does not answer as a fastgate, so nothing was written",
+                path.display()
+            ),
+        };
+        return Err(not_placed(cause));
+    };
+    Ok(Placed {
+        program: path,
+        replaced: replaced || there != have,
+        have: there,
+    })
+}
+
+/// The version the fastgate at `program` says it is; `None` when it is not one or does not start.
+pub fn version_of(program: &Path) -> Option<String> {
+    let said = answer(program).ok()?;
+    let version = said.strip_prefix("fastgate ")?;
+    fastgate_base::version::parse_semver(version).map(|_| version.to_owned())
+}
+
+#[cfg(all(test, unix))]
+mod tests;

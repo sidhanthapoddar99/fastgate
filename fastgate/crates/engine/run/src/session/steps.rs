@@ -256,6 +256,11 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
+    // A step runs from the project root.
+    let started = step.wrap.first().into_iter().chain(step.argv.first());
+    if let Err(d) = super::environment::refuse_hidden((req.root, req.root), &step.env, started) {
+        return failed(log, d.cause.clone());
+    }
     let mut env = super::environment::run(req.root, &req.staging, &step.env, share);
     if req.config.strict_env {
         let (config, languages) = (req.config, req.languages);
@@ -285,14 +290,17 @@ fn one(
     };
     let redactor = super::run_redactor(req.config, req.filter);
     let isolated = req.config.strict_env;
-    let launcher = super::environment::equipped(
+    let launcher = match super::environment::equipped(
         launcher,
         (req.config, req.languages),
         share,
         redactor,
         &step.env,
         isolated,
-    );
+    ) {
+        Ok(launcher) => launcher,
+        Err(d) => return failed(log, d.cause.clone()),
+    };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let (mut evidence, wall) = match &ended {

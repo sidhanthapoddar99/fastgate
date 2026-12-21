@@ -35,6 +35,7 @@ impl Source for Story {
     fn want_activity(&mut self, _: bool) {}
 
     fn want_runs_of(&mut self, _: Option<String>) {}
+    fn want_runs_window(&mut self, _: Option<fastgate_status::RunsAsk>) {}
 }
 
 /// Saves nothing to disk. Setup's picks are kept in memory, so the story shows them.
@@ -54,6 +55,10 @@ impl Actions for Nothing {
     }
 
     fn save_theme(&self, _: Scheme) -> Result<String, String> {
+        Err("the story saves nothing".to_owned())
+    }
+
+    fn set_suggestion(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
         Err("the story saves nothing".to_owned())
     }
 
@@ -125,6 +130,14 @@ impl Actions for Nothing {
 
     fn stop_asked(&self) -> bool {
         false
+    }
+
+    fn replaced(&self) -> Option<crate::updates::InPlace> {
+        None
+    }
+
+    fn restart(&self) -> String {
+        "this view runs on a stage".to_owned()
     }
 }
 

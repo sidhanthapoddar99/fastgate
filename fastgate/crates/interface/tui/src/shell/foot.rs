@@ -89,8 +89,8 @@ fn hints(app: &App) -> Vec<Hint> {
                 word: "to narrow".into(),
                 rank: 3,
             },
-            at(Act::Keep, "use it", 0),
-            at(Act::Back, "keep what was on", 1),
+            at(Act::Keep, "pick", 0),
+            at(Act::Back, "close", 1),
         ],
         Mode::Explaining { .. } => vec![
             at(Act::Back, "close", 0),
@@ -182,6 +182,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     if copies(app) {
         hints.push(at(Act::Copy, "copy", 4));
     }
+    if linked(app) {
+        hints.push(at(Act::OpenRun, "its run", 6));
+    }
     if let Some(cx) = app.cx() {
         if !cx.facts.names.projects().is_empty() && !app.page.is_setup() {
             hints.push(at(Act::Project, "project", 7));
@@ -222,6 +225,14 @@ fn undoes(app: &App) -> Option<&'static str> {
     } else {
         app.scope.project.as_ref().map(|_| "all projects")
     }
+}
+
+/// Whether `o` shows the selected row's run.
+fn linked(app: &App) -> bool {
+    let (Some(cx), Some(shown), Some(at)) = (app.cx(), &app.shown, app.selected()) else {
+        return false;
+    };
+    shown.model.linked_run(&cx, at).is_some()
 }
 
 /// Whether `c` sends something for the selected row.
@@ -333,6 +344,10 @@ fn looking(app: &App) -> Option<Line<'static>> {
         Mode::Page | Mode::Finding => {
             let shown = app.shown.as_ref()?;
             let (some, all) = (shown.rows.len() as u64, shown.fixed.items.len() as u64);
+            // The store found a window's rows, and counts the whole list.
+            let (some, all) = shown
+                .paged()
+                .map_or((some, all), |p| (p.total as u64, p.all as u64));
             let count = format!("{} of {} match", fmt::number(some), fmt::number(all));
             let typing = matches!(app.mode, Mode::Finding);
             ("find", &app.state().find, typing, count)

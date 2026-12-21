@@ -44,6 +44,7 @@ enum Ask {
     Cases(bool),
     Activity(bool),
     RunsOf(Option<String>),
+    RunsWindow(Option<fastgate_status::RunsAsk>),
 }
 
 enum Work {
@@ -61,6 +62,12 @@ enum Work {
         layer: crate::catalogue::Layer,
         key: String,
         change: crate::catalogue::Change,
+    },
+    /// One tracked suggestion of a project, by its key, to a status a person chose.
+    Mark {
+        project: String,
+        key: String,
+        status: String,
     },
 }
 
@@ -90,8 +97,9 @@ impl Links {
             slot: Arc::clone(&slot),
             mail: mail.clone(),
         };
+        let watched = Arc::clone(&actions);
         thread("fastgate-tui-reader", move || {
-            documents(source, &out, &asked);
+            documents(source, &*watched, &out, &asked);
         })?;
         let (does, back) = (Arc::clone(&actions), mail.clone());
         thread("fastgate-tui-work", move || do_work(&*does, &todo, &back))?;
@@ -118,6 +126,7 @@ impl Links {
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
             Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
             Effect::ReadRunsOf(project) => drop(self.asks.send(Ask::RunsOf(project))),
+            Effect::ReadRunsWindow(ask) => drop(self.asks.send(Ask::RunsWindow(ask))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
             Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
             Effect::SaveSetup { key, picked } => {
@@ -131,11 +140,28 @@ impl Links {
                 self.saving += 1;
                 drop(self.work.send(Work::SaveSetting { layer, key, change }));
             }
+            Effect::Mark {
+                project,
+                key,
+                status,
+            } => {
+                self.saving += 1;
+                drop(self.work.send(Work::Mark {
+                    project,
+                    key,
+                    status,
+                }));
+            }
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
+            Effect::Restart => {
+                let actions = Arc::clone(&self.actions);
+                let why = screen.hand_over(&|| actions.restart())?;
+                drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
+            }
             Effect::Export => self.run_export()?,
             Effect::ReadLog { ticket, path } => {
                 let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
@@ -159,7 +185,10 @@ impl Links {
             Mail::Said(msg) => {
                 if matches!(
                     msg,
-                    Msg::ThemeSaved(_) | Msg::SetupSaved { .. } | Msg::SettingSaved { .. }
+                    Msg::ThemeSaved(_)
+                        | Msg::SetupSaved { .. }
+                        | Msg::SettingSaved { .. }
+                        | Msg::Marked { .. }
                 ) {
                     self.saving = self.saving.saturating_sub(1);
                 }

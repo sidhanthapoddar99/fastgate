@@ -2,7 +2,7 @@
 //! exact.
 
 use super::{SECOND, at, project, tree};
-use fastgate_status::{CommandDay, CommandParts, TargetDay};
+use fastgate_status::{CommandDay, CommandParts, Spread, TargetDay};
 
 fn lines(table: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
     let lines = table.lines().filter(|l| !l.starts_with('#'));
@@ -32,11 +32,12 @@ pub(super) fn commands() -> Vec<CommandDay> {
             CommandDay {
                 age: age(c[0]),
                 project: project(c[1]).into(),
+                narrowed: false,
                 passed: count(2),
                 failed: count(3),
                 not_run: count(4),
                 interrupted: count(5),
-                whole_ms: times(c[11]),
+                whole: Spread::of(times(c[11])),
                 parts: CommandParts {
                     waited_ms: time(6),
                     ready_ms: time(7),
@@ -68,6 +69,7 @@ fn target(c: &[&str]) -> TargetDay {
         kind: c[2].into(),
         target: c[3].into(),
         worktree: tree(project, c[4]),
+        narrowed: false,
         runs,
         failed: number(c[6]),
         wall_ms: time(7),
@@ -85,7 +87,7 @@ fn target(c: &[&str]) -> TargetDay {
         phases_unknown: 0,
         phases_wall_ms: None,
         first_commit: None,
-        full_ms: times(c[15]),
+        full: Spread::of(times(c[15])),
     }
 }
 

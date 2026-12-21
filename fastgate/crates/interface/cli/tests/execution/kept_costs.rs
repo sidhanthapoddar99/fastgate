@@ -164,7 +164,18 @@ fn the_document_says_the_same(sample: &Sample, report: &Value) {
     assert_eq!(commands["causes"][0]["now"], "failing");
     assert_eq!(commands["causes"][0]["target"], "bad");
     assert_eq!(commands["days"][0]["failed"], 1);
-    assert_eq!(commands["days"][0]["whole_ms"][0], run["whole_ms"]);
+    // The day keeps its times as counts per bucket, each about 2 % wide and told as its middle.
+    let [time] = commands["days"][0]["whole"]
+        .as_array()
+        .expect("times")
+        .as_slice()
+    else {
+        panic!("one time: {commands:#}");
+    };
+    let whole = run["whole_ms"].as_u64().expect("a time");
+    assert_eq!(time["n"], 1);
+    let told = time["ms"].as_u64().expect("a time");
+    assert!(told.abs_diff(whole) <= whole / 50 + 1, "{told} for {whole}");
     let sum = |key: &str, of: &Value| -> u64 {
         let rows = of.as_array().expect("rows").iter();
         rows.filter_map(|row| row[key].as_u64()).sum()
@@ -255,6 +266,24 @@ fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
     assert!(run["grant_threads"].is_u64(), "{run}");
     sample.run_env(&["run", "t", "--filter", secret], &env);
     assert_eq!(rows(&sample, asked), [r#"["t","--filter","[redacted]"]"#]);
+}
+
+#[test]
+fn a_run_of_several_filters_keeps_each_of_them() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.alpha]\nrunner = 'command'\ncommand = ['true']\n\n\
+         [target.beta]\nrunner = 'command'\ncommand = ['true']\n",
+    );
+    let out = sample.run(&["run", "--filter", "alpha", "--filter", "beta"]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let asked =
+        "SELECT ifnull(filter, '') || '|' || args FROM command_run ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(
+        rows(&sample, asked),
+        [r#"--filter alpha --filter beta|["--filter","alpha","--filter","beta"]"#]
+    );
 }
 
 #[test]

@@ -10,22 +10,25 @@ mod insights;
 mod machine;
 mod project;
 mod queue;
+mod window;
 
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Listed, ReusedPass, Spread, SpreadBucket, TargetCost, TargetDay,
+    TargetPhases, Writes,
 };
 pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
-pub use insights::{Insight, InsightProject, ProjectInsights, UnitKind};
+pub use insights::{Insight, InsightProject, ProjectInsights, Tracked, UnitKind};
 pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
 };
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use window::{RunWindow, RunsAnchor, RunsAsk, RunsBy};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -74,6 +77,10 @@ pub struct Status {
     /// not have it, and read as never asked.
     #[serde(default = "activity_absent", skip_serializing_if = "not_asked")]
     pub activity: Part<Activity>,
+    /// The window of the list of runs a live view asked for. `None` while none asks; never
+    /// written in a document.
+    #[serde(skip)]
+    pub runs_window: Option<Part<RunWindow>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,

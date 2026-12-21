@@ -81,14 +81,14 @@ fn kept(
     for word in &reach.words {
         let name = base(word);
         if UNKNOWN.contains(&name) {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "`{name}` runs the command in an environment that fastgate cannot find. Name its \
                  Python instead, such as `.venv/bin/python`"
             )));
         }
         if let Some((_, args)) = KEEPERS.iter().find(|(keeper, _)| *keeper == name) {
             let query = ToolQuery::new(word, args.iter().copied(), cwd);
-            let said = ask(&query).map_err(Unkeyable)?;
+            let said = ask(&query).map_err(Unkeyable::new)?;
             environments.insert(PathBuf::from(said.trim()));
         }
     }
@@ -140,9 +140,9 @@ impl Place<'_> {
             return Ok(());
         };
         let real = fastgate_base::path::canonical(&path)
-            .map_err(|_| Unkeyable(format!("cannot resolve `{program}`")))?;
+            .map_err(|_| Unkeyable::new(format!("cannot resolve `{program}`")))?;
         if fastgate_base::forbidden(&real) {
-            return Err(Unkeyable(
+            return Err(Unkeyable::new(
                 "an executable resolves through a private path".into(),
             ));
         }
@@ -159,7 +159,9 @@ impl Place<'_> {
         }
         if let Some(python) = declared::interpreter(&real)?.filter(|word| is_python(base(word))) {
             if depth >= 2 {
-                return Err(Unkeyable("the Python interpreter chain is too deep".into()));
+                return Err(Unkeyable::new(
+                    "the Python interpreter chain is too deep".into(),
+                ));
             }
             return self.trace(&python, found, depth + 1);
         }

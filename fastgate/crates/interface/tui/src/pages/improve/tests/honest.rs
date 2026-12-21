@@ -1,8 +1,8 @@
 //! What a saving is counted over, what the advice proves, and what an empty page says.
 
-use super::{FASTGATE, ROOMY, all_stored, at, commands, reusing, rows, said, stored};
+use super::{FASTGATE, ROOMY, WIDEST, all_stored, at, commands, reusing, rows, said, stored};
 use crate::testing::story;
-use fastgate_status::{Part, Status};
+use fastgate_status::{Part, Spread, Status};
 
 /// Two hundred runs of one test a day, as agents make them: short, and no full pass.
 fn with_short_runs(mut doc: Status) -> Status {
@@ -21,7 +21,7 @@ fn only_full_runs_are_in_the_saving_of_a_slower_target() {
         // The short runs are in the measured time of now, and change no saving.
         (with_short_runs(story()), "32m 04s a day"),
     ] {
-        let screen = at(&doc, "7", ROOMY);
+        let screen = at(&doc, "7", WIDEST);
         assert!(rows(&screen)[0].contains("~5m 16s"), "{screen}");
         assert!(screen.contains(now), "{screen}");
         assert!(screen.contains("saves ~5m 16s a day"), "{screen}");
@@ -61,7 +61,7 @@ fn the_advice_on_reuse_asks_for_days_of_real_changes() {
 pub(super) fn quiet() -> Status {
     let mut doc = story();
     for day in &mut commands(&mut doc).targets {
-        day.full_ms.iter_mut().for_each(|ms| *ms = 5_000);
+        day.full.set_all(5_000);
     }
     let projects = &mut stored(&mut doc).projects;
     projects.iter_mut().for_each(|p| p.suggestions.clear());
@@ -80,7 +80,7 @@ fn runs_without_a_result_are_not_called_no_run() {
     for day in &mut c.days {
         day.not_run += day.passed + day.failed;
         (day.passed, day.failed, day.interrupted) = (0, 0, 2);
-        day.whole_ms.clear();
+        day.whole = Spread::default();
     }
     for day in &mut c.targets {
         (day.runs, day.reused, day.write_unknown) = (0, 0, 0);

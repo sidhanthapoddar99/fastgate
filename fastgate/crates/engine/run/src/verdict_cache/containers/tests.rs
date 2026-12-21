@@ -58,3 +58,15 @@ fn an_image_that_changed_is_named() {
     other.push(("rustc".into(), "x".into()));
     assert_eq!(changed(&other, &before), None);
 }
+
+#[test]
+fn an_image_a_step_reaches_that_changed_is_named() {
+    let of = |id| {
+        let facts = asked(&["db:1"], &[], Ok(id)).expect("facts");
+        let step = |(key, value)| (format!("step.s: {key}"), value);
+        facts.into_iter().map(step).collect::<Vec<_>>()
+    };
+    assert_eq!(changed(&of("1\n"), &of("2\n")), Some("db:1"));
+    let other = vec![("step.s: python".to_owned(), "1".to_owned())];
+    assert_eq!(changed(&other, &[]), None);
+}

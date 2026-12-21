@@ -1,13 +1,12 @@
-# The whole repository, as `ctl check` sees it.
+# The whole repository, as its own check script sees it.
 
 paths = [
-    "ctl",
     "scripts/**",
     "fastgate.toml",
     ".fastgate/**",
 ]
 
-# `ctl check` is the only target until the first app's tests arrive. It stands in on the test rung,
+# The repository's check is the only target until the first app's tests arrive. It stands in on the test rung,
 # because `fastgate gate` cannot pass with no default test target (FG8011) and `[gate] without`
 # takes only lint and typecheck up to fastgate 0.4.3. When `[gate] without` can name the test rung,
 # list it there and add `rung = "check"` here. When the first app's tests arrive, add
@@ -18,6 +17,6 @@ paths = [
 [target.repo-contract]
 description = "The repository's layout and settings"
 runner = "command"
-command = ["./ctl", "check"]
+command = ["scripts/check.sh"]   # the command the repository checks itself with
 reads = ["**"]
 cache-inputs = "never"

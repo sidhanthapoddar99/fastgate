@@ -197,6 +197,17 @@ pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool
     !env_kept_in_key(name, own, crate::process::metered_tmpdir())
 }
 
+/// Whether a step's launch sets `name` itself, whatever it inherits: the run's folder and lease, the
+/// grant, and the temporary folder, which is the run's own folder or the metered one. A step never
+/// sees an inherited value of these, so neither its part of a key nor its context holds them, in
+/// the starter and the worker alike.
+pub(super) fn step_launch_sets(name: &str) -> bool {
+    matches!(
+        name,
+        "TMPDIR" | TEMP_CONTROL_ENV | RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV | CASE_LEASE_ENV
+    ) || LEASE_ENV_NAMES.contains(&name)
+}
+
 fn env_kept_in_key(name: &str, own: &BTreeMap<String, String>, metered_tmpdir: bool) -> bool {
     match name {
         "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
@@ -252,7 +263,8 @@ mod tests {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
         let steps = around::steps(&loaded.config, &[], run);
-        let act = action(loaded, ("t", run), &steps, super::Built::Alone)
+        let none = around::Inherits::new();
+        let act = action(loaded, ("t", run), (&steps, &none), super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -469,7 +481,7 @@ mod tests {
             action(
                 &parts,
                 ("t", &parts.config.runs["t"]),
-                &[],
+                (&[], &around::Inherits::new()),
                 super::Built::Alone
             )
             .is_none()

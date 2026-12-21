@@ -69,7 +69,7 @@ pub(super) fn modules(place: &Place<'_>) -> Result<(), Unkeyable> {
                 continue;
             };
             if !folder.starts_with(root) && !of_the_system(&folder, root) {
-                return Err(Unkeyable(format!(
+                return Err(Unkeyable::new(format!(
                     "the target always runs, because `{name}` names `{}`, which is outside the \
                      checkout, so a change there would not be seen",
                     folder.display()

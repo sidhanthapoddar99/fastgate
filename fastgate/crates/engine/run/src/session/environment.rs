@@ -50,6 +50,41 @@ pub(super) fn run(
     env
 }
 
+/// One warning for the folders of fastgate's own `PATH` inside the checkout that every workload
+/// goes without, such as a virtual environment at `<project>/.env`. A folder outside it, such as
+/// a credential tool's own, is left out on purpose, so it goes unsaid.
+pub(super) fn hidden_warning(root: &Path) -> Option<Diagnostic> {
+    let search = std::env::var_os("PATH")?;
+    let said: Vec<String> = (search_path::hidden(root, &search).iter())
+        .filter(|folder| root.join(folder).starts_with(root))
+        .map(|folder| search_path::left_out(folder))
+        .collect();
+    (!said.is_empty()).then(|| {
+        let what = said.join("; ");
+        let rename = search_path::RENAME;
+        Diagnostic::warning(
+            &code::CANNOT_START,
+            format!("{what}. Programs there are not found. {rename}"),
+        )
+    })
+}
+
+/// Refuses a workload whose own `env` is `own` when tidying `PATH` changes which of `names` it
+/// starts from `cwd`, because quietly running another copy is a wrong environment.
+pub(super) fn refuse_hidden(
+    (root, cwd): (&Path, &Path),
+    own: &BTreeMap<String, String>,
+    names: impl IntoIterator<Item = impl AsRef<str>>,
+) -> fastgate_diag::Result<()> {
+    let mut refused = names
+        .into_iter()
+        .filter_map(|name| search_path::refused((root, cwd), own, name.as_ref()));
+    match refused.next() {
+        Some(why) => Err(Diagnostic::error(&code::CANNOT_START, why).boxed()),
+        None => Ok(()),
+    }
+}
+
 /// Sets the tidied `PATH` in `env`, from the one it holds or fastgate's own. A workload with no
 /// `PATH` at all still gets none.
 fn tidy_path(root: &Path, env: &mut BTreeMap<String, String>) -> Result<(), &'static str> {
@@ -87,6 +122,7 @@ pub(super) fn kept_for(
     reads: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<BTreeMap<String, String>, String> {
     let drop_lc_all = drops_fixed_locale(own, pass_env);
+    let git = git_local().map_err(|d| d.cause.clone())?;
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Ok(name) = name.into_string().map(fold_name) else {
@@ -95,7 +131,7 @@ pub(super) fn kept_for(
             }
             return Err("the name of a variable is not valid UTF-8".into());
         };
-        if drop_lc_all && name == "LC_ALL" {
+        if (drop_lc_all && name == "LC_ALL") || is_git_local(git, &name) {
             continue;
         }
         match value.into_string() {
@@ -136,12 +172,14 @@ pub(super) fn strict(
         .chain(pass_env.iter().cloned())
         .map(fold_name)
         .collect();
+    let git = git_local()?;
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Ok(name) = name.into_string().map(fold_name) else {
             continue;
         };
-        if (drop_lc_all && name == "LC_ALL") || !(named.contains(&name) || keeps(&name)) {
+        let dropped = (drop_lc_all && name == "LC_ALL") || is_git_local(git, &name);
+        if dropped || !(named.contains(&name) || keeps(&name)) {
             continue;
         }
         let value = value.into_string().map_err(|_| {
@@ -163,10 +201,43 @@ pub(super) fn strict(
     Ok(env)
 }
 
-/// fastgate's own variables that a workload whose own `env` is `own` does not inherit.
-pub(super) fn removed(own: &BTreeMap<String, String>, config: &Config) -> Vec<&'static str> {
+/// The environment a step whose own `env` is `own` starts with, in strict mode too, as its launch
+/// makes it from this process's, without the lease's variables. A target's own `env` hides these
+/// values from the target's environment, so its key asks here for what its steps see. An error
+/// says why the environment cannot be read.
+pub(crate) fn inherited(
+    (config, languages): (&Config, &Languages<'_>),
+    root: &Path,
+    own: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    match config.strict_env {
+        true => strict(config, languages, root, own, own.clone()).map_err(|d| d.cause),
+        false => kept(root, own.clone(), own, &config.pass_env),
+    }
+}
+
+/// fastgate's own variables that a workload whose own `env` is `own` does not inherit: the fixed
+/// `LC_ALL` its own locale replaces, and git's local variables. A value the workload's own `env`
+/// sets still reaches it, because only the inherited one is removed.
+pub(super) fn removed(
+    own: &BTreeMap<String, String>,
+    config: &Config,
+) -> fastgate_diag::Result<Vec<&'static str>> {
     let locale = drops_fixed_locale(own, &config.pass_env).then_some("LC_ALL");
-    locale.into_iter().collect()
+    let git = git_local()?.iter().map(String::as_str);
+    Ok(locale.into_iter().chain(git).collect())
+}
+
+/// git's local variables, as the installed git lists them: `GIT_DIR`, `GIT_WORK_TREE`,
+/// `GIT_INDEX_FILE`, the config ones and the rest. A workload never inherits one, because a hook,
+/// `git bisect run` or `git rebase --exec` sets them for the caller's repository, and a test's
+/// `git init` under an inherited `GIT_DIR` rewrites that repository's config.
+fn git_local() -> fastgate_diag::Result<&'static [String]> {
+    fastgate_workspace::git::workload_vars()
+}
+
+fn is_git_local(git: &[String], name: &str) -> bool {
+    git.iter().any(|local| *local == name)
 }
 
 /// Gives `launcher` what every workload of the run starts with. `own` is the workload's own `env`,
@@ -178,12 +249,12 @@ pub(super) fn equipped(
     redactor: Redactor,
     own: &BTreeMap<String, String>,
     isolated: bool,
-) -> Launcher {
-    launcher
+) -> fastgate_diag::Result<Launcher> {
+    Ok(launcher
         .with_unexported_env(languages.unexported_env())
-        .with_removed_env(removed(own, config))
+        .with_removed_env(removed(own, config)?)
         .with_isolated_environment(isolated)
         .with_redactor(redactor)
         .with_work_check(share.work_check())
-        .with_unit_evidence(share.unit())
+        .with_unit_evidence(share.unit()))
 }

@@ -1,7 +1,7 @@
 mod truth;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{Commands, Part, Status, TargetDay};
+use fastgate_status::{Commands, Part, Spread, Status, TargetDay};
 
 const SMALL: (u16, u16) = (80, 24);
 /// The list beside the detail is narrow at 120 columns, so it leaves facts to the detail.
@@ -138,7 +138,7 @@ fn threads_are_a_floor_or_unknown_when_runs_were_not_measured() {
         d.cpu_unknown = 1;
     });
     let screen = page(some.clone(), WIDE, "");
-    line(&screen, "keeps at least 14.2 of 32 threads busy");
+    line(&screen, "Threads   keeps at least 14.2 of 32 busy");
     assert!(first(&screen).contains("14.2+"), "{screen}");
     line(
         &page(some, WIDE, "?"),
@@ -189,8 +189,8 @@ fn each_range_names_what_it_compares_with() {
 #[test]
 fn too_few_runs_have_no_usual_time_and_say_how_many_there_are() {
     let doc = fastgate(|d| match d.age {
-        0 => d.full_ms.truncate(1),
-        _ => d.full_ms.clear(),
+        0 => d.full = Spread::of(d.full.rank(0)),
+        _ => d.full = Spread::default(),
     });
     let screen = page(doc, FULL, "/ fastgate enter");
     let row = line(&screen, "fastgate   fastgate");
@@ -212,7 +212,11 @@ fn enter_shows_the_runs_of_the_selected_target() {
 fn it_sorts_by_what_got_slower_most() {
     let keys = "s s s s";
     let screen = page(story(), FULL, keys);
-    let rows: Vec<&str> = screen.lines().filter(|l| l.contains("slower, ")).collect();
+    // The rows of the list, not the edge of the detail, which says the selected one's change.
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter(|l| l.contains("slower, ") && !l.contains("Details"))
+        .collect();
     assert!(
         rows[0].contains("41s") && rows[1].contains("25s"),
         "{screen}"

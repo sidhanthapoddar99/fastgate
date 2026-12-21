@@ -440,6 +440,7 @@ echo edited > "$other"
         note["remedy"].as_str().unwrap().contains(&overlap),
         "{note}"
     );
+    assert!(!errors.contains(".fastignore"), "{errors}");
     let (why, out) = s.json(&["why", name]);
     assert_eq!(code(&out), 0, "{why}");
     assert_eq!(why["explanation"]["cache"]["preparation"], *note, "{why}");
@@ -480,6 +481,52 @@ test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
     s.write("logs/.gitignore", "*\n!.gitignore\n");
     common::commit(s.dir.path(), "a step whose consumers write logs");
     s
+}
+
+/// A consumer that makes a new folder Git ignores, such as a build folder, after the steps stops
+/// the next consumer with FG6025. The refusal stays, and its message names the folder, the target
+/// that may have made it, and the `.fastignore` line that stops counting it.
+#[test]
+fn a_new_ignored_folder_a_consumer_makes_gives_the_fastignore_hint() {
+    let s = logging_stage();
+    s.write(
+        "check",
+        r#"mkdir -p made && echo "$1" > "made/$1.out"
+test "$(cat "$FASTGATE_RUN_DIR/copy")" = good
+"#,
+    );
+    s.write(".gitignore", "/made/\n");
+    common::commit(s.dir.path(), "consumers write a build folder");
+    let (doc, out) = s.json_env(
+        &["run", "--cache", "--no-fail-fast"],
+        &[common::FIXED_QUEUE],
+    );
+    assert_eq!(code(&out), 3, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "{}", doc["diagnostics"]);
+    let blocked = ["a", "b"]
+        .into_iter()
+        .find(|name| common::target(&doc, name)["cache"]["preparation"]["outcome"] == "blocked")
+        .expect("one consumer is blocked");
+    let first = if blocked == "a" { "b" } else { "a" };
+    let note = &common::target(&doc, blocked)["cache"]["preparation"];
+    let made = format!("made/{first}.out");
+    assert_eq!(note["paths"], serde_json::json!([made]), "{note}");
+    let remedy = note["remedy"].as_str().unwrap();
+    for part in [
+        format!(
+            "`made` is a new folder Git ignores, which `{first}`, active since preparation, may have made."
+        ),
+        "add `/made` to `.fastignore`".to_owned(),
+        "add `!/made` to keep it counted".to_owned(),
+    ] {
+        assert!(remedy.contains(&part), "{part}: {remedy}");
+    }
+    assert!(!remedy.contains("concurrent writes"), "{remedy}");
+    let errors = doc["diagnostics"].to_string();
+    assert!(
+        errors.contains("FG6025") && errors.contains("/made"),
+        "{errors}"
+    );
 }
 
 /// The step ran `attempts` times and both consumers ran after it.
@@ -545,4 +592,101 @@ fn a_new_ignored_file_written_while_the_steps_run_runs_them_again_and_the_consum
     let note = &common::target(&doc, "a")["cache"]["preparation"];
     assert_eq!(note["outcome"], "retried", "{note}");
     assert_eq!(note["paths"], serde_json::json!(["logs"]), "{note}");
+}
+
+/// A target that names a container image the machine does not hold has no key by nature: it runs
+/// every time and stores nothing. That is no evidence of a changed input, so it stops neither
+/// itself nor a neighbour that needs the same steps.
+#[test]
+fn a_missing_container_image_stops_no_consumer_of_the_shared_steps() {
+    let s = Sample::new();
+    let mut text = String::from(
+        "[boundary.fixture]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['seed','prepare']\n",
+    );
+    for (name, images) in [("a", "container-images=['absent:1']\n"), ("b", "")] {
+        text.push_str(&format!(
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','check']\n{images}"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
+    s.write("prepare", "cp seed \"$FASTGATE_RUN_DIR/copy\"\n");
+    s.write(
+        "check",
+        "test \"$(cat \"$FASTGATE_RUN_DIR/copy\")\" = good\n",
+    );
+    s.write("seed", "good");
+    common::commit(s.dir.path(), "two consumers, one naming an image");
+    // An engine that holds no image, so no container starts.
+    let bin = tempfile::tempdir().unwrap();
+    let docker = bin.path().join("docker");
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\necho \"no such image: $5\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    for round in ["first", "second"] {
+        let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE, ("PATH", &path)]);
+        assert_eq!(code(&out), 0, "{round}: {doc}");
+        let a = common::target(&doc, "a");
+        assert_eq!(a["status"], "passed", "{round}: {a}");
+        assert!(
+            a["cache"]["why"].to_string().contains("not all known"),
+            "{round}: {a}"
+        );
+        let b = common::target(&doc, "b");
+        assert_eq!(b["status"], "passed", "{round}: {b}");
+        if round == "second" {
+            assert_eq!(b["cache"]["state"], "reused", "{b}");
+        }
+    }
+}
+
+/// Bytecode an interpreter writes under a `**` read is no input: it is made from the source
+/// beside it, which the read still counts, and Python never loads it without that source. So a
+/// `.pyc` that a consumer of the steps writes while others wait stops no later consumer.
+#[test]
+fn bytecode_written_under_a_read_stops_no_later_consumer() {
+    let s = Sample::new();
+    let mut text = String::from(
+        "[boundary.fixture]\npaths=['src/**']\n[step.stage]\ncommand=['sh','src/prepare']\ninputs=['src/seed','src/prepare']\n",
+    );
+    for (name, reads) in [
+        ("maker", ""),
+        ("a1", "reads=['app/**']\n"),
+        ("z1", "reads=['app/**']\n"),
+    ] {
+        text.push_str(&format!(
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','src/check','{name}']\nthreads=99\n{reads}"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
+    s.write("src/prepare", "mkdir -p out && cp src/seed out/seed\n");
+    s.write(
+        "src/check",
+        r#"if test "$1" = maker; then mkdir -p app/__pycache__ && echo code > app/__pycache__/mod.cpython-314.pyc; fi
+echo "$1" >> .git/order
+test "$(cat out/seed)" = good
+"#,
+    );
+    s.write("src/seed", "good");
+    s.write("app/mod.py", "V = 1\n");
+    s.write(".gitignore", "out\n__pycache__/\n");
+    s.write(".fastignore", "out\n");
+    common::commit(s.dir.path(), "a consumer whose interpreter writes bytecode");
+    let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
+    let order = std::fs::read_to_string(s.dir.path().join(".git/order")).unwrap_or_default();
+    assert_eq!(code(&out), 0, "{order}{}", doc["diagnostics"]);
+    for name in ["maker", "a1", "z1"] {
+        let target = common::target(&doc, name);
+        assert_eq!(target["status"], "passed", "{order}{target}");
+    }
 }

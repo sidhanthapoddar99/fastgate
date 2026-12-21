@@ -102,7 +102,13 @@ impl Session {
         let mut borrowers = Borrowers::new(lease.store(), maintenance);
         let isolated = createdb_cases.len();
         borrowers.funding = (isolated != 0).then_some(lease);
-        let server = server::ensure_with_isolation(db_dir, &db.server, isolated, Some(borrowers))?;
+        let server = server::ensure_with_isolation(
+            db_dir,
+            &db.server,
+            db.idle_stop,
+            isolated,
+            Some(borrowers),
+        )?;
         crate::gc::ended_runs(&server, borrowers);
         let start = Self::register_target(db_dir, db, &server, lease, within, createdb_cases);
         let (file, opened) = match start {
@@ -212,8 +218,13 @@ impl Session {
             return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
-        let server =
-            server::ensure_with_isolation(db_dir, &db.server, isolated.len(), Some(borrowers))?;
+        let server = server::ensure_with_isolation(
+            db_dir,
+            &db.server,
+            db.idle_stop,
+            isolated.len(),
+            Some(borrowers),
+        )?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
         crate::gc::ended_runs(&server, borrowers);

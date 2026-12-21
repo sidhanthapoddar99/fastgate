@@ -165,10 +165,7 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
         || observed.unseen.is_some()
     {
         let [_, stderr] = observed.take_captured();
-        return Err(io::Error::other(format!(
-            "the case supervisor did not prove retirement ({status}): {}",
-            String::from_utf8_lossy(&stderr)
-        )));
+        return Err(supervisor_failed(status, &stderr));
     }
     let outcome = report::read(&report)?;
     let [stdout, stderr] = observed.take_captured();
@@ -209,6 +206,45 @@ fn watch(stop: &dyn Fn() -> bool) -> impl FnMut() -> super::drain::Observation +
     }
 }
 
+/// The most of a failed supervisor's reason a failure keeps, in bytes.
+#[cfg(unix)]
+const REASON_LIMIT: usize = 400;
+
+/// What the supervisor writes on its standard error, after its case's own output, when it gives
+/// the case up.
+#[cfg(unix)]
+const SUPERVISION_FAILED: &str = "fastgate: case supervision failed: ";
+
+/// A case supervisor that ended without its case's outcome: its exit status, then its reason. The
+/// reason is the supervisor's own line on its standard error, else the last line written there,
+/// cleaned of control characters and cut to [`REASON_LIMIT`] bytes, because that standard error
+/// also holds the case's whole output. The run's redactor masks secrets in it before it is shown.
+#[cfg(unix)]
+fn supervisor_failed(status: impl std::fmt::Display, stderr: &[u8]) -> io::Error {
+    let text = String::from_utf8_lossy(stderr);
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    // The case may leave its last line unfinished, so the supervisor's line can follow it.
+    let own = text
+        .lines()
+        .filter_map(|line| line.rfind(SUPERVISION_FAILED).map(|at| &line[at..]))
+        .next_back();
+    let mut reason = String::new();
+    if let Some(line) = own.or_else(|| lines.next_back()) {
+        fastgate_base::plain::line(line, &mut reason);
+    }
+    let reason = reason.trim();
+    let why = format!("the case supervisor did not prove retirement ({status})");
+    if reason.is_empty() {
+        return io::Error::other(why);
+    }
+    let mut end = reason.len().min(REASON_LIMIT);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    let more = if end < reason.len() { "…" } else { "" };
+    io::Error::other(format!("{why}: {}{more}", &reason[..end]))
+}
+
 /// A case its caller stopped. It has no verdict, so it can never be read as one.
 fn stopped() -> io::Error {
     io::Error::new(
@@ -219,7 +255,7 @@ fn stopped() -> io::Error {
 
 #[cfg(unix)]
 fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Command> {
-    let mut supervisor = Command::new(std::env::current_exe()?);
+    let mut supervisor = Command::new(fastgate_base::own_program::startable()?);
     supervisor
         .current_dir(request.cwd)
         .arg(HELPER)
@@ -254,7 +290,7 @@ pub fn dispatch() -> Option<ExitCode> {
         return Some(match serve::serve() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("fastgate: case supervision failed: {error}");
+                eprintln!("{SUPERVISION_FAILED}{error}");
                 ExitCode::from(125)
             }
         });
@@ -265,7 +301,7 @@ pub fn dispatch() -> Option<ExitCode> {
     Some(match supervise(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("fastgate: case supervision failed: {error}");
+            eprintln!("{SUPERVISION_FAILED}{error}");
             ExitCode::from(125)
         }
     })
@@ -414,5 +450,41 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
         } else {
             (Retire::Clean, None)
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod failure_tests {
+    use super::{REASON_LIMIT, SUPERVISION_FAILED, supervisor_failed};
+
+    #[test]
+    fn a_failed_supervisor_names_its_own_line_cleaned_and_cut() {
+        let noise = "case output\n".repeat(1000);
+        let own = format!("{SUPERVISION_FAILED}the \u{1b}[31mgroup\u{1b}[0m could not start\n");
+        let stderr = format!("{noise}unfinished{own}late\n");
+        let why = supervisor_failed("exit status: 125", stderr.as_bytes());
+        assert_eq!(
+            why.to_string(),
+            "the case supervisor did not prove retirement (exit status: 125): \
+             fastgate: case supervision failed: the group could not start"
+        );
+
+        let long = format!("{SUPERVISION_FAILED}{}\n", "é".repeat(REASON_LIMIT));
+        let why = supervisor_failed("exit status: 125", long.as_bytes()).to_string();
+        assert!(
+            why.ends_with('…') && why.len() < REASON_LIMIT + 100,
+            "{why}"
+        );
+
+        let why = supervisor_failed("signal: 9 (SIGKILL)", b"first\nlast words\n\n");
+        assert!(
+            why.to_string()
+                .ends_with("(signal: 9 (SIGKILL)): last words")
+        );
+        let why = supervisor_failed("exit status: 1", b"");
+        assert_eq!(
+            why.to_string(),
+            "the case supervisor did not prove retirement (exit status: 1)"
+        );
     }
 }

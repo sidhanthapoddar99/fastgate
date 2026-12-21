@@ -111,7 +111,11 @@ pub enum Why {
     UnverifiedInput,
     /// The target's pass counts a file that Git never lists, so Git cannot show an edit to it,
     /// and the target is looked up. `path` is the file, or the changed path that led there.
-    Unseen { by: Unseen },
+    /// `kept_by` is the `.fastignore` line that keeps an ignored file the target may read.
+    Unseen {
+        by: Unseen,
+        kept_by: Option<Pattern>,
+    },
     /// A tracked symbolic link changed, so every automatic target on the rung is selected.
     TrackedLinkChanged,
     /// The Git index marks the path skip-worktree or assume-unchanged, so Git's diff can hide an

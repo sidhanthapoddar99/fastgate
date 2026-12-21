@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 /// for a stopped one.
 const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
+/// How long a look waits for a shard that is shutting down to be gone. PostgreSQL's fast shutdown
+/// takes a second or two.
+pub(super) const STOP_WAIT: Duration = Duration::from_secs(60);
+
 /// What a server folder holds, checked against Docker and the server itself.
 pub enum Found {
     /// No server record.
@@ -57,9 +61,13 @@ pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result
         }
     }
     let password = read_password(dir)?;
-    for &index in &available {
-        answers(&record.shards[index], &password)?;
+    let mut answered = Vec::with_capacity(available.len());
+    for index in available {
+        if answers(&record.shards[index], &password)? {
+            answered.push(index);
+        }
     }
+    let available = answered;
     if available.len() == record.shards.len() {
         Ok(Found::Ready(record, password))
     } else {
@@ -72,25 +80,37 @@ pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result
 }
 
 /// Sign in to a recorded, running shard and check the broker's record format, waiting a little for
-/// a busy server. A full server is [`code::SERVER_FULL`].
-fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
+/// a busy server. A full server is [`code::SERVER_FULL`]. `false` for a shard that stopped itself:
+/// its container is gone once this returns.
+fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<bool> {
     let deadline = Instant::now() + ANSWER_WAIT;
     loop {
         let e = match management(shard.port, password) {
             Ok(mut c) => {
-                return crate::records::check_format(&mut c).map_err(|e| {
-                    Diagnostic::error(
-                        &code::BAD_STATE,
-                        format!(
-                            "{}: {e}, so this fastgate leaves the server alone",
-                            shard.container
-                        ),
-                    )
-                    .boxed()
-                });
+                return crate::records::check_format(&mut c)
+                    .map(|()| true)
+                    .map_err(|e| {
+                        Diagnostic::error(
+                            &code::BAD_STATE,
+                            format!(
+                                "{}: {e}, so this fastgate leaves the server alone",
+                                shard.container
+                            ),
+                        )
+                        .boxed()
+                    });
             }
             Err(e) => e,
         };
+        // A server that stopped itself refuses new connections while it shuts down, in English,
+        // because the broker starts it with `lc_messages=C`. The same code while it starts up is
+        // not that.
+        if matches!(&e, wire::PgError::Server { code, message }
+            if code == "57P03" && message.contains("shutting down"))
+        {
+            docker::wait_stopped(&shard.container_id, STOP_WAIT);
+            return Ok(false);
+        }
         // A wait for the broker's place already ended at the target's deadline: the connections
         // are held, and another try would only wait past it.
         let full = matches!(&e, wire::PgError::Busy(_))

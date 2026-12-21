@@ -5,7 +5,7 @@ use crate::cx::{Cx, Gap};
 use crate::model::speed::{Change, SpeedRow, speed_rows};
 use crate::model::totals::{Range, Totals, all_counted};
 use crate::pages::{Item, RowKey, Val};
-use fastgate_status::{CaseTimes, CommandRun, Commands, TargetDay};
+use fastgate_status::{CaseTimes, CommandRun, Commands, Spread, TargetDay};
 use std::collections::BTreeMap;
 
 const HOUR: i64 = 3_600_000;
@@ -144,18 +144,17 @@ fn bars(cx: &Cx<'_>, days: &[&TargetDay]) -> Vec<Bar> {
 
 /// `age` is that of its oldest day.
 fn bar<'a>(cx: &Cx<'_>, days: impl Iterator<Item = &'a TargetDay>, age: u32, week: bool) -> Bar {
-    let (mut times, mut totals) = (Vec::new(), Totals::default());
+    let (mut times, mut totals) = (Spread::default(), Totals::default());
     for d in days {
-        times.extend(&d.full_ms);
+        times.add(&d.full);
         totals.add(d);
     }
-    times.sort_unstable();
     Bar {
         name: match age {
             0 => "Today".into(),
             _ => day(cx, age, week),
         },
-        usual: times.get(times.len().saturating_sub(1) / 2).copied(),
+        usual: times.rank(50),
         totals,
         too_early: false,
     }

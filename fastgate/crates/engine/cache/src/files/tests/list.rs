@@ -196,7 +196,7 @@ const SEEDS: u64 = 4;
 /// The bytes at each path that Git lists, read with no help from the code under test. `None` is a
 /// path with no file.
 fn truth(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
-    let mut git = Command::new("git");
+    let mut git = fastgate_base::test_git::command(root);
     git.args([
         "ls-files",
         "-z",
@@ -204,7 +204,7 @@ fn truth(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
         "--others",
         "--exclude-standard",
     ]);
-    let listed = git.current_dir(root).output().expect("git starts").stdout;
+    let listed = git.output().expect("git starts").stdout;
     let listed = String::from_utf8(listed).expect("text");
     let paths = listed.split_terminator('\0');
     let state = |path: &str| {
@@ -278,10 +278,8 @@ fn a_look_is_what_git_and_the_disk_say_and_again_names_every_change() {
 fn step_in(root: &Path, step: &str, path: &str, folder: &str) {
     let full = root.join(path);
     let quiet = |args: &[&str]| {
-        let mut git = Command::new("git");
-        git.args(["-c", "user.name=a", "-c", "user.email=a@example.com"]);
-        git.args(args)
-            .current_dir(root)
+        fastgate_base::test_git::command(root)
+            .args(args)
             .output()
             .expect("git starts");
     };

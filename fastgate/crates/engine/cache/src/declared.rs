@@ -140,6 +140,43 @@ pub struct Around<'a> {
     /// Whether the target may read any file that Git lists in its reach, because its language
     /// cannot name which: its boundaries then count each one, whatever their ignore lists say.
     pub reach_all: bool,
+    /// The steps that start in an environment other than the target's, whose programs are found
+    /// as they find them.
+    pub elsewhere: &'a [Elsewhere<'a>],
+}
+
+/// Where a step that starts in its own environment finds its programs: from the project root, with
+/// its own search path and version managers.
+#[derive(Clone, Copy)]
+pub struct Elsewhere<'a> {
+    /// The programs it starts itself. Each must be found, and each is read whole with the
+    /// interpreters its scripts name.
+    pub tools: &'a [String],
+    pub search: &'a OsStr,
+    pub which: &'a Which<'a>,
+}
+
+impl<'a> Request<'a> {
+    /// The request as the step `elsewhere` finds its programs: what it starts itself, and the
+    /// programs a command may start without naming them.
+    fn elsewhere(&self, elsewhere: &Elsewhere<'a>) -> Self {
+        Self {
+            root: self.root,
+            cwd: self.root,
+            compiled: self.compiled,
+            targets: self.targets.clone(),
+            tools: elsewhere.tools,
+            configs: self.configs,
+            search: elsewhere.search,
+            project: self.project,
+            around: Around {
+                which: Some(elsewhere.which),
+                elsewhere: &[],
+                ..self.around
+            },
+            over: self.over,
+        }
+    }
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
@@ -270,6 +307,15 @@ impl RunInputs {
         self.whole.as_ref()?.folder_stamps()
     }
 
+    /// Each folder of a declared read with the digest of its stamp, which
+    /// [`Self::folder_stamps`] joins. Empty with no such folder.
+    pub fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
+        self.whole
+            .as_ref()
+            .map(Whole::folder_stamp_rows)
+            .unwrap_or_default()
+    }
+
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {
@@ -329,13 +375,20 @@ pub fn collect_shared_verdict(
         .map(|path| request.root.join(path))
         .chain(configs())
         .map(|path| (path, InputKind::Content));
-    let exact = verdict_tools::paths(request, until)?
+    let mut tools = verdict_tools::paths(request, until)?;
+    let mut programs = programs::tools(request)?;
+    for elsewhere in request.around.elsewhere {
+        let request = request.elsewhere(elsewhere);
+        tools.extend(verdict_tools::paths(&request, until)?);
+        programs.extend(programs::tools(&request)?);
+    }
+    let exact = tools
         .into_iter()
         .chain(configs())
         .chain(derived.files.iter().cloned())
         .chain(additional_reads(request, listing)?)
         .map(|path| (path, InputKind::NativeContent));
-    let inputs = content.chain(exact).chain(programs::tools(request)?);
+    let inputs = content.chain(exact).chain(programs);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs {
         stamps,
@@ -427,7 +480,27 @@ pub(crate) fn settings(path: &Path) -> bool {
 }
 
 fn refusal(why: &str) -> Unkeyable {
-    Unkeyable(why.into())
+    Unkeyable::new(why.into())
+}
+
+/// The refusal for a lookup, `what`, whose candidate `path` the guarded resolver blocked. It names
+/// the rule that fired: a folder in the spelled path whose name fastgate never opens, or else a
+/// link on the way that cannot be followed safely. A folder that is private or unreadable is
+/// skipped as a miss, never refused, so the text does not blame one.
+fn blocked(what: &str, path: &Path) -> Unkeyable {
+    let named = path.ancestors().filter(|part| forbidden(part)).last();
+    Unkeyable::new(match named {
+        Some(folder) => format!(
+            "{what} crosses `{}`, a name fastgate never opens because it can hold credentials \
+             (`.env`, `.env.<name>` other than `.env.template`, or `.cswap`)",
+            folder.display()
+        ),
+        None => format!(
+            "{what} reaches `{}` through a link fastgate cannot follow safely: a link to a name \
+             it never opens, a loop, a link it cannot read, or `..` after a missing folder",
+            path.display()
+        ),
+    })
 }
 
 #[cfg(test)]

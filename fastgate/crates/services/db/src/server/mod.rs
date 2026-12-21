@@ -18,6 +18,7 @@ use start::start;
 use crate::docker;
 use crate::ident::{self, Identity};
 use crate::lock::{self, Held, Mode};
+use crate::owners::{Hold, Holder};
 use crate::wire::{Conn, Target};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use serde::{Deserialize, Serialize};
@@ -66,9 +67,10 @@ impl Spec {
             .find_map(|setting| setting.strip_prefix("superuser_reserved_connections="))
             .and_then(|number| number.parse::<u32>().ok())
             .unwrap_or(admin::SLOTS);
+        // One more than the broker's places, for the idle watcher inside the container.
         all.push(format!(
             "superuser_reserved_connections={}",
-            reserved.max(admin::SLOTS)
+            reserved.max(admin::SLOTS + 1)
         ));
         all.push(format!("max_connections={}", self.max_connections));
         all
@@ -81,6 +83,7 @@ impl Spec {
             format!("records={}", crate::records::FORMAT),
             "database-acl=3".into(),
             format!("case-parameters={}", crate::roles::CASE_PARAMETERS),
+            format!("builder={}", crate::roles::BUILDER),
             format!("shards={}", self.shards),
             format!("memory={}", self.memory),
             format!("tmpfs={}", self.tmpfs),
@@ -125,6 +128,9 @@ pub struct Server {
     pub identity: Identity,
     pub record: Record,
     pub password: String,
+    /// This process's hold on the server, from its join on, which keeps the server from stopping
+    /// itself. In a mutex, so a server is shared between threads as before.
+    _holder: std::sync::Mutex<Option<crate::owners::Holder>>,
     _lock: Held,
 }
 
@@ -216,13 +222,16 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
                 .copied()
                 .eq(record.shards.iter().map(|shard| shard.port)) =>
         {
-            Ok(Server::new(
-                dir.to_owned(),
-                identity,
-                record,
-                password,
-                held,
-            ))
+            // The command holds the server itself, so the server outlives a starter that died.
+            match Holder::take(&record, &password, None)? {
+                Hold::Held(holder) => Ok(Server::new(
+                    dir.to_owned(),
+                    identity,
+                    (record, password, holder),
+                    held,
+                )),
+                Hold::Retiring(_) => Err(held_degraded(&identity)),
+            }
         }
         _ => Err(held_degraded(&identity)),
     }
@@ -234,7 +243,7 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
 /// it cannot, so it looks again under a shared lock every round: a server another run started in the
 /// meantime is joined, not waited out.
 pub fn ensure(db_dir: &Path, spec: &Spec) -> fastgate_diag::Result<Server> {
-    ensure_with_isolation(db_dir, spec, 0, None)
+    ensure_with_isolation(db_dir, spec, crate::owners::DEFAULT_IDLE, 0, None)
 }
 
 /// The identity of the server that `spec` describes, `isolated` of whose shards each host one case,
@@ -249,6 +258,7 @@ pub(crate) fn identity(spec: &Spec, image_id: &str, isolated: usize) -> Identity
 pub(crate) fn ensure_with_isolation(
     db_dir: &Path,
     shared_spec: &Spec,
+    idle: Duration,
     isolated: usize,
     queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Server> {
@@ -272,12 +282,12 @@ pub(crate) fn ensure_with_isolation(
     };
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("finding or locking the test server");
-    ensure_running(db_dir, &spec, identity, &image_id, queue)
+    ensure_running(db_dir, (&spec, idle), identity, &image_id, queue)
 }
 
 fn ensure_running(
     db_dir: &Path,
-    spec: &Spec,
+    (spec, idle): (&Spec, Duration),
     identity: Identity,
     image_id: &str,
     queue: Option<crate::Borrowers<'_>>,
@@ -300,8 +310,25 @@ fn ensure_running(
                     )
                     .boxed());
                 }
+                let holder = match Holder::take(&record, &password, Some(idle))? {
+                    Hold::Held(holder) => holder,
+                    Hold::Retiring(containers) => {
+                        // Those shards stopped themselves as this run came: wait for them alone
+                        // to go, then look again, so the next round starts the server again.
+                        drop(shared);
+                        for id in &containers {
+                            docker::wait_stopped(id, found::STOP_WAIT);
+                        }
+                        continue;
+                    }
+                };
                 touch(&dir)?;
-                return Ok(Server::new(dir, identity, record, password, shared));
+                return Ok(Server::new(
+                    dir,
+                    identity,
+                    (record, password, holder),
+                    shared,
+                ));
             }
             Found::Gone => false,
             Found::Degraded { .. } => true,
@@ -314,7 +341,7 @@ fn ensure_running(
             )
             .boxed());
         }
-        match start_if_free(db_dir, &dir, &identity, image_id, spec, queue)? {
+        match start_if_free(db_dir, &dir, &identity, image_id, (spec, idle), queue)? {
             Some(s) => started = s,
             None if degraded => return Err(held_degraded(&identity)),
             None => still_waiting(&identity, deadline, &mut said)?,
@@ -329,7 +356,7 @@ fn start_if_free(
     dir: &Path,
     identity: &Identity,
     image_id: &str,
-    spec: &Spec,
+    (spec, idle): (&Spec, Duration),
     queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Option<bool>> {
     let lock_path = dir.join("lock");
@@ -363,7 +390,7 @@ fn start_if_free(
             dir,
             identity,
             image_id,
-            spec,
+            (spec, idle),
             queue.and_then(|q| q.funding),
         )?;
     }
@@ -409,12 +436,18 @@ fn still_waiting(
 }
 
 impl Server {
-    fn new(dir: PathBuf, identity: Identity, record: Record, password: String, lock: Held) -> Self {
+    fn new(
+        dir: PathBuf,
+        identity: Identity,
+        (record, password, holder): (Record, String, Option<Holder>),
+        lock: Held,
+    ) -> Self {
         Self {
             dir,
             identity,
             record,
             password,
+            _holder: std::sync::Mutex::new(holder),
             _lock: lock,
         }
     }

@@ -1,22 +1,101 @@
 # Changelog
 
+## 0.4.5
+
+**Before you update.** These changes can change what a run shows or how you work, though none stops a run that passed on 0.4.4:
+
+- The live view hides narrowed runs, those given `--filter` or `--case`, at first: their rows and their part of every page's sums. The chip after the project chip says how many it hides, and `n` or a click on it shows them. A failure a narrowed run met stays on Errors either way, and a usual time counts full runs only either way.
+- The run store takes two new steps, 16 and 17: summaries kept with each command, which the first command after the update fills from the kept runs once, and a table of suggestions with their status. A 0.4.4 build on the same machine still writes to it, and a 0.4.5 view counts its commands. The new columns and indexes add about 8% to the file: at 20,000 runs a day for the 92 kept days, about 1.84 million commands, it measured 744 MB.
+- `--filter` repeats: `--filter a --filter b` runs the cases whose name holds either text, in one run. Batch the texts you check into one run instead of one run per text. Repeat the flag, never a comma list, because a comma can be part of a test's name. A text no target of the run takes stops it with FG6030 and exit 2, after the other texts' cases ran.
+- The skill's `starter` and `apps-stack` templates run the project's own check command, `scripts/check.sh` in the example, and name no `ctl`. Point `command` in a copied `repo.toml` at the command your repository uses.
+- `[retention] listed-runs` now sets how many of the newest runs each live view document carries for the other pages, such as Now and Disk. The Runs page lists every kept run.
+
+Analytics at scale
+
+- Analytics read summaries kept as each command lands, so a read costs the buckets it shows, not the kept runs. At 1.84 million commands the Analytics page reads in about 334 ms and the commands with their causes in about 253 ms, where the causes read alone had taken more than 14 minutes.
+- The Runs page lists every kept run of the range and project it shows, read from the store in windows of about 200 runs around the rows on screen. Sorts and finds go over every run, and a key press never waits for the store. "What ran" is no longer a sort.
+- Usual and slow times on Speed, Runs and Improve, and the gaps on Analytics, read from log-scale buckets, 32 per doubling, so a median reads back within about 1% and the view writes `~` or "about" beside it. The gap between a session's runs is now about its median.
+- A narrowed run no longer moves the full runs' gap, streak to green or repeat on Analytics.
+- A view of 0.4.5 opened on a store 0.4.4 wrote reads Analytics and the causes from the kept rows until 0.4.5's first command, instead of showing nothing.
+
+Suggestions you can follow
+
+- FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups, naming the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it.
+- `fastgate improve` lists each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it and what to change. `fastgate improve set <id> <status>` saves `not-started`, `in-progress`, `fixed` or `dropped` in the store, so a crash or an older fastgate never loses it. fastgate calls a suggestion fixed by itself after 10 gate refreshes in a row miss it, never over a person's `fixed` or `dropped`; one a person fixed that a gate still finds reads `not-addressed`. `fastgate status --machine --json` carries them under `insights.projects[].tracked`.
+- The live view's Improve page lists the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. `x` moves a stored suggestion's status, and Details draw the target's last 30 days.
+
+Code and skill
+
+- fastgate's code, schemas and skill name no `ctl`, project-setup template or its scripts, even as examples. The `wrap` key's example is a `systemd-run` memory scope.
+
 ## 0.4.4
+
+**Before you update.** These changes can stop, fail or rerun a run that passed on 0.4.3:
+
+- A target's `container-images` are always asked of the engines its own commands name, or Docker when they name none, in the target's own environment, because its tests can start containers themselves. A step's command only adds the engine it names. So a target whose only Podman or nerdctl use is in a step needs Docker to answer for its images; otherwise it runs every time and stores no pass.
+- A `**` read no longer counts the files in a cache folder such as `__pycache__`; only a glob that spells the folder out does, as `app/__pycache__/**`. Python loads that bytecode only beside its source, which the read still counts.
+- A database schema PostgreSQL already has or reserves, `public`, `information_schema` or a `pg_` name, stops the config load with FG2013 instead of failing the template build later.
+- A shared test database server stops itself once no run has held it for `idle-stop-minutes` (30 by default), so the first run after a quiet spell starts a new one. It needs `sh` and `psql` in its image to do so, as the official `postgres` images have; without them fastgate warns once and `fastgate db gc --stop` stops it. The server records move to format 4, so 0.4.3 and 0.4.4 on one machine never share a server, and each database template builds once again.
+- Tests and steps no longer see the caller's git variables, such as `GIT_DIR` from a git hook. A target's own `env` can still set one.
+- A target whose program is found only in a `PATH` folder fastgate leaves out by name, such as a Python environment called `.env` in the checkout, stops with FG6024. Rename the folder to `.venv`.
+- A unit launched by `bun run` or `bun` starts the tool's own file, so a package script named after the tool, such as `tsc`, no longer runs in its place.
+
+Known limit
+
+- When a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon, so a change to the image on the step's daemon alone keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
 Failures you can read
 
 - The live view reads a failure the same way on every page: its kind, a short gist with long values folded, and the two sides of a comparison. A failed run's row on the Runs page keeps its time bar and marks at its end how much failed and where. The Causes page keeps room for each cause's gist first, and where space is short its Where keeps the file, the line and the target before the folders.
 - An agent's failure block names the failure's kind and gist on its first line. When that line folds a long value, the whole first cause line follows it, so the two sides of a comparison stay readable, in seven lines at most.
 - The mouse over a target's row of a run's time line marks the row and tells its facts, as Tab does, without reading its log or changing the chosen target.
-- A click on the project chip of the Runs page's filter line opens the project list, also when that click opened the page.
+- One click on a project or days chip, or on the switch under the machine, works on every filtered page, also when that click opened the page. In the project list a click picks a row, a click outside closes it as Esc does, and its foot names both.
+- Every page shows the selected row in one Details panel. A command stands as a block with a `[copy]` button, and `c` copies it. A time shows its comparison in colour and sign. Where the list would lose its core columns, Details stands under it instead of beside it.
+- The Errors page names each cause by its kind (assertion, panic, exit N, timed out, not run) and the test it was met in, and leaves the whole message to Details. `o` in Details opens the cause's newest run on the Runs page, and Esc comes back.
+- A failed template build shows its notes, the build's last lines and its log's path, wherever the run shows the error: the end summary, `--agent`, `run.log` and `fastgate last`.
+- A case supervisor that fails names its reason (FG6027) on macOS too, cut to 400 bytes, instead of only its exit status.
+- When a target makes a new Git-ignored folder while other targets wait on the same steps, FG6025 names the folder, the targets that may have made it, and the `.fastignore` line that settles it: `/<folder>` if no test reads it, `!/<folder>` to keep it counted.
+- When only a folder a target reads moved, as when a borrowed build made a `target` folder beside a read, FG6034 says a name was made or removed there and names the folder, `.` for the top of the checkout, instead of saying the files changed.
+- The live view shows each project by one name on every page. A name no other project has stands alone; two or more of one name each add the fewest folders of their main checkout that tell them apart. A run's Details ends with the whole ID, and the picker matches typed words against it.
 
 Speed
 
+- A `!` line in a `.fastignore` widens selection only for the targets that can reach a Git-ignored file it keeps. Before, one such line, as `fastgate config migrate` writes, selected every target on every change: a one-line edit in a large workspace ran 28 targets instead of 2. `fastgate plan` names the file and line that widened it.
+- An ignored file that another worktree's install links to the same stored file, as bun, pnpm and uv do, moves only its change time. `fastgate plan` then reads that file and leaves the target out when its content is the recorded one, and `fastgate run --changed` and `fastgate gate` keep the new stamp, so later plans read it no more.
+- A target whose `container-images` or `[database]` image is missing from the machine runs and stores nothing, and the other targets that need the same steps go on. In 0.4.3 they all stopped with FG6025.
+- A `.pyc` file a Python program writes under a target's `**` read while other targets wait on the same steps no longer stops them with FG6025.
 - A formatter unit that checks file by file, such as oxfmt, asks the tool about the files it skipped last time, such as images, fonts and lock files, in one call of their own. On a 3,669-file web tree whose formatter skips 123 files, a run starts the tool 4 times instead of 437. The tool's own counts still decide every file, so a stale list costs starts, never a pass.
+
+Database tests
+
+- A migration may create what the project's image allows a superuser, such as `CREATE EXTENSION vector`: the template build starts from `template1` and signs in as a superuser of the test server's own. Each copy's role still owns its copy and is no superuser. The template key changes, so each template builds once again.
+- A schema PostgreSQL already has or reserves, `public`, `information_schema` or a `pg_` name, is refused when the config loads (FG2013), because no template with it could build.
+- The URLs pytest-xdist workers get through `worker-urls-env` carry their copy's search path, as `{url}` does, so a plain query finds the copy's tables.
+- `{container}` names the test server's Docker container, so a build, a test's `env` or a hook can join its network with `--network container:{container}`.
+- A shared test server stops itself once no run has held it for `idle-stop-minutes`, even when the fastgate home that started it was deleted, as a CI job or a test does with a temporary home. Each run holds it from its join to its end, and so does the command `fastgate db run` starts; a process that died lets go with it. Up to 0.4.3 such a server ran until a later `fastgate db gc` in the same home, so a deleted home left it running for good.
+
+Commands
+
+- `fastgate merge` shows what a successful `[merge] after` command printed, in its text and as `merge.after_output` in `--json`.
+- `fastgate update` and the live view's Install write only over a file that answers as a fastgate, on every system, and compare the release with the version that file names. After another update replaced the program, the live view says `fastgate <version> is installed; press R to restart.`, and `R` starts the new program in its place, in the same pane.
+
+Fixes
+
+- Tests and steps never see the caller's git variables, such as `GIT_DIR` from a git hook, `git bisect run` or `git rebase --exec`, so a test's `git init` can no longer turn the caller's repository into a bare one. A target's own `env` can still set one.
+- A `PATH` folder fastgate leaves out by name, such as a Python environment called `.env` inside the checkout, is named once with FG6024 and the fix, rename it to `.venv`. A target whose program is only in such a folder stops with FG6024, and a kept `python3` ahead of it is still found.
+- A unit launched by `bun run` or `bun` starts the tool's own file, so a package script named after the tool, such as `tsc`, never runs in its place.
+- On macOS, a path under a system link that only root can change, such as `/var` or `/tmp`, is followed and verified instead of refused, and so are `/bin` and `/lib` on Linux. A link its user can change is still refused.
+- On macOS, a process group whose leader ended before fastgate first looked at it is named, so its start no longer fails.
+- A step whose target sets a variable the step inherits, such as `PATH`, `PGSERVICE` or `HOME`, counts the inherited value in the target's key, so a change to it runs the target again. A step that starts in another environment or folder than its target is read in its own: its programs, modules, home settings and the container images of the engine it reaches. Before, the key read them through the target's, so an edit the step saw could reuse the old pass.
+- fastgate starts itself again from its own file after a build or an install replaced the program, instead of failing every launcher, worker and case supervisor with FG6027 `No such file or directory` on Linux.
+- A case supervisor reaps a helper its test left that has exited within 100 ms, without waiting for a signal, so a test that polls the helper sees it gone.
 
 The agent skill
 
 - The skill holds a testing guide: static checks, tests and suites, test speed, review passes and state machines. It adds templates for a starter project, a Bun web app and an apps stack, with a schema of its own. The starter shows `[merge]` hooks for a repository that raises its version at merge.
 - The install page names 0.4.3's known limits and what the test database build cannot do yet. The skill names every command and flag an agent types, including `fastgate config schema --fragment`, `fastgate run --max-output` and `--write-cap`, `fastgate tui theme` and `--project` on `cache` and `queue cancel`.
+- The skill names the git variables tests never see, the `PATH` folders fastgate leaves out, which `.fastignore` lines widen selection, FG6025's hint, and the test database's superuser build, `{container}` and reserved schemas.
+- The skill says what a step inherits counts in its target's key, when a shared database server stops itself, that cache folders and hard-linked ignored files no longer rerun a target, and the known limit of a step's helper on another Docker daemon.
 
 Inside fastgate
 
@@ -72,7 +151,7 @@ Fixes
 Known limits
 
 - An image that `container-images` or a `[database]` names and that is missing from the machine stops every consumer of the same preparation steps with FG6025. Pull the images first (`docker pull`). Fixed in 0.4.4.
-- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read stops the later consumers of the same preparation steps with FG6025, and names the file. It happens when a Python program imports code from that folder while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for the program that writes it. Installed packages are not affected. To be settled in 0.4.4.
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read stops the later consumers of the same preparation steps with FG6025, and names the file. It happens when a Python program imports code from that folder while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for the program that writes it. Installed packages are not affected. Fixed in 0.4.4.
 
 ## 0.4.2
 

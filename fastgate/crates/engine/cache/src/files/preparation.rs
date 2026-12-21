@@ -172,6 +172,23 @@ impl Preparation {
         (children(paths, parents), removed.len())
     }
 
+    /// For `paths`, which [`Self::worker_changes`] named from the coordinator's index `bytes`, the
+    /// outermost folder of each, itself included, that this proof holds and that index does not:
+    /// a folder that appeared after the coordinator's look, with what it holds.
+    pub fn new_folders<'p>(&self, bytes: &[u8], paths: &'p [PathBuf]) -> BTreeSet<&'p Path> {
+        let old: BTreeSet<&[u8]> = (bytes.as_chunks::<{ Self::ROW }>().0.iter())
+            .map(|row| &row[..16])
+            .collect();
+        let new = |folder: &&Path| {
+            !folder.as_os_str().is_empty()
+                && self.directories.contains_key(*folder)
+                && !old.contains(&path_id(folder)[..])
+        };
+        (paths.iter())
+            .filter_map(|path| path.ancestors().filter(new).last())
+            .collect()
+    }
+
     /// Count unique changes across consumers without returning old names.
     pub fn changes<'a>(
         pairs: impl IntoIterator<Item = (&'a Self, &'a Self)>,
@@ -494,5 +511,5 @@ fn remaining(until: Instant) -> Result<(), Unkeyable> {
 }
 
 fn unavailable() -> Unkeyable {
-    Unkeyable("shared preparation could not verify every file and folder revision".into())
+    Unkeyable::new("shared preparation could not verify every file and folder revision".into())
 }

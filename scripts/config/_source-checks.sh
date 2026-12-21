@@ -147,3 +147,93 @@ check_platform_forks() {
   done
   pass "no run, queue or CLI code forks on the platform beyond its recorded allowance"
 }
+
+# The one file allowed to start git by name: the fixture git every test uses. Product code asks git
+# through the workspace crate, which names the program another way.
+GIT_FIXTURE_HELPER=fastgate/crates/shared/base/src/test_git.rs
+
+# Fails Rust that starts git by name, `Command::new("git")` or a path ending in `/git`, anywhere but
+# the fixture helper. A test's git that inherits a hook's or `git bisect run`'s `GIT_DIR` writes into
+# the caller's repository, so every test reaches git through the helper, which clears that.
+check_git_launches() {
+  local output=$1 file line rest
+  local pattern='Command::new\([[:space:]]*(if [^"]*)?"([^"]*/)?git(\.exe)?"'
+  local -a rust=()
+  for file in "${source_candidates[@]}"; do
+    [[ $file == fastgate/*.rs && $file != "$GIT_FIXTURE_HELPER" ]] && rust+=("$file")
+  done
+  if (( ${#rust[@]} )); then
+    if ! printf '%s\0' "${rust[@]}" | xargs -0 -r bash -c \
+      'grep -nIHEZ -- "$@" || [[ $? == 1 ]]' git-launches "$pattern" > "$output"; then
+      could_not_run "could not scan Rust for git launches"; return
+    fi
+    while IFS= read -r -d '' file; do
+      if ! IFS=: read -r line rest || [[ ! $line =~ ^[0-9]+$ ]]; then
+        could_not_run "could not interpret the git launch match for $file"; return
+      fi
+      fail "$file:$line starts git by name — a test starts it through fastgate_base::test_git, which keeps a caller's GIT_DIR away"
+    done < "$output"
+  fi
+  # The helper's command clears the environment and then sets its own isolation; an env_clear()
+  # later in the same statement wipes that isolation out again.
+  if (( ${#rust[@]} )); then
+    if ! awk '
+      FNR == 1 { open = 0 }
+      /test_git::command\(/ { open = 1; $0 = substr($0, index($0, "test_git::command(")) }
+      open && /env_clear\(\)/ { printf "%s:%d\n", FILENAME, FNR }
+      /;/ { open = 0 }
+    ' "${rust[@]}" > "$output"; then
+      could_not_run "could not scan Rust for a cleared fixture git"; return
+    fi
+    while IFS=: read -r file line; do
+      fail "$file:$line clears the fixture git's environment — drop env_clear(), test_git::command already starts from an empty one"
+    done < "$output"
+  fi
+  pass "every test starts git through the fixture helper"
+}
+
+# The product's code, schemas and skill: tracked and unignored untracked files. Outside Git, every
+# file below them but build output.
+product_text_files() {
+  local -a roots=(fastgate/crates fastgate/schemas plugins/fastgate) present=()
+  local root
+  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+    git ls-files -z -co --exclude-standard -- "${roots[@]}"
+  else
+    for root in "${roots[@]}"; do [[ -e $root ]] && present+=("$root"); done
+    (( ${#present[@]} )) || return 0
+    find "${present[@]}" \( -name node_modules -o -name target -o -name .venv \) -prune -o -type f -print0
+  fi
+}
+
+# Fails a line of the product's code, schemas or skill that names this repository's command `ctl`
+# as a word, the project-setup template, or one of that template's scripts. fastgate must work in a
+# project that has none of them, so even an example there reads as a dependency. A word that only
+# contains ctl, such as sysctl or launchctl, is not the command. Test files may name them.
+check_tool_names() {
+  local output=$1 file line match
+  local pattern='(^|[^A-Za-z0-9_-])ctl([^A-Za-z0-9_-]|$)|project-setup|landing\.sh|versions\.sh|migrate-test\.sh|scripts/common/'
+  local -a files=()
+  if ! product_text_files > "$output"; then
+    could_not_run "could not list the product's files for the ctl name check"; return
+  fi
+  while IFS= read -r -d '' file; do
+    # A test file may name them: a test folder, a tests.rs module, or a *.test.* file.
+    [[ $file =~ (^|/)tests(/|\.rs$)|_tests\.rs$|\.test\.[a-z]+$ ]] && continue
+    [[ -f $file ]] && files+=("$file")
+  done < "$output"
+  if (( ${#files[@]} )); then
+    # -o prints each match as 'file\0line:match'. grep's exit 1 means it found none.
+    if ! printf '%s\0' "${files[@]}" | xargs -0 -r bash -c \
+      'grep -noIHEZ -- "$0" "$@" || [[ $? == 1 ]]' "$pattern" > "$output"; then
+      could_not_run "could not scan the product's files for ctl names"; return
+    fi
+    while IFS= read -r -d '' file; do
+      if ! IFS=: read -r line match || [[ ! $line =~ ^[0-9]+$ ]]; then
+        could_not_run "could not interpret the ctl name match for $file"; return
+      fi
+      fail "$file:$line names '${match//[^A-Za-z0-9_.\/-]/}' — fastgate's code and skill never name ctl, project-setup or its scripts; name the project's own command"
+    done < "$output"
+  fi
+  pass "no product code, schema or skill file names ctl, project-setup or its scripts"
+}

@@ -30,8 +30,11 @@ A preparation step has its own `timeout`. From 0.4.2, FG6025 names the exceeded 
 
 ## Suggestions for a faster suite
 
-`fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6917, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
+`fastgate run --json` and `fastgate gate --json` can hold an `insights` array with codes FG6910 to FG6918, such as one case that decides how long the whole target takes. Each one has the `target`, a `message` that says what was found, the numbers in `evidence`, and a `next` command.
+
+- From 0.4.5, FG6918 advises splitting a test target whose median run takes a minute or more and whose case time spreads over several groups (a test program, file or package, with the first `::` part of the case's name). Its message names the largest groups and the time each holds. The same target's FG6912 and its gate's FG6913 fold into it, with their numbers under `group_` and `gate_` in `evidence`. Split along the groups it names, one target per group, so a change reruns only the group it reaches.
+- `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.
-- The Improve page of `fastgate tui` lists the saved ones.
+- The Improve page of `fastgate tui` lists the saved ones with the page's own, one row each: the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. A person moves a stored one's status with `x`, which saves it as `fastgate improve set` does. A suggestion the page works out from the week's runs has no status, and its Details say so. Details say what a suggestion saves, or why nothing measured says.
 - `show-insights = false` under `[general]` hides them in the terminal.

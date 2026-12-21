@@ -33,7 +33,12 @@ pub struct Leaf {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunGraph(BTreeMap<String, Vec<Leaf>>);
+pub struct RunGraph {
+    leaves: BTreeMap<String, Vec<Leaf>>,
+    /// The runs that a step runs before in some job: one they need, or one the `parts` target
+    /// running them needs.
+    stepped: BTreeSet<String>,
+}
 
 impl Leaf {
     fn new<'a>(id: JobId, names: impl IntoIterator<Item = &'a String>) -> Self {
@@ -50,7 +55,13 @@ impl Leaf {
 impl RunGraph {
     /// Project one selection from the loaded graph. The parent of parts is an aggregate.
     pub fn leaves(&self, target: &str) -> Option<&[Leaf]> {
-        self.0.get(target).map(Vec::as_slice)
+        self.leaves.get(target).map(Vec::as_slice)
+    }
+
+    /// Whether a step runs before the run `name` in some job, however the run is selected: one it
+    /// needs, or one the `parts` target running it needs.
+    pub fn a_step_runs_before(&self, name: &str) -> bool {
+        self.stepped.contains(name)
     }
 
     // Config validation has already rejected unknown steps and nested parts.
@@ -74,6 +85,15 @@ impl RunGraph {
             };
             graph.insert(name.clone(), leaves);
         }
-        Self(graph)
+        let stepped = graph
+            .values()
+            .flatten()
+            .filter(|leaf| !leaf.prepares.is_empty())
+            .map(|leaf| leaf.id.run_name().to_owned())
+            .collect();
+        Self {
+            leaves: graph,
+            stepped,
+        }
     }
 }

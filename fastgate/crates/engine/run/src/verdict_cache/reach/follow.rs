@@ -243,7 +243,7 @@ impl Reader<'_> {
     fn other(&mut self, line: &mut Line, mode: Mode, text: &str, words: &[String]) {
         let shown = line.from.as_deref().unwrap_or_default();
         self.found.git |= includes_a_variable(text);
-        let text = expand(text, self.env);
+        let text = expand(text, self.envs[line.entry]);
         if matches!(mode, Mode::Make) {
             let (choices, lines) = reached(&text, words);
             if self.first(format!("{shown}\n{choices}"), line) {

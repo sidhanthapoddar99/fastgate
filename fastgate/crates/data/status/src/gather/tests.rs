@@ -62,6 +62,34 @@ fn unknown_why<T>(part: &Part<T>) -> Option<&str> {
     }
 }
 
+/// A command of 4 seconds that passed, as fastgate keeps it.
+fn kept_command(started_ms: i64) -> fastgate_analytics::commands::Command {
+    fastgate_analytics::commands::Command {
+        id: "a".into(),
+        project: "p".into(),
+        started_ms,
+        saved_ms: None,
+        command: "run".into(),
+        args: None,
+        started_by: fastgate_base::starter::Starter::Person,
+        worktree: "/w".into(),
+        commit: None,
+        filter: None,
+        fastgate: "0".into(),
+        exit: 0,
+        whole: std::time::Duration::from_secs(4),
+        parts: Err("not split".into()),
+        wait_reason: None,
+        wait_kind: None,
+        edited: None,
+        grant_bytes: None,
+        grant_threads: None,
+        targets: Vec::new(),
+        reused: Vec::new(),
+        failures: Vec::new(),
+    }
+}
+
 #[test]
 fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
     let home = tempfile::tempdir().expect("temp");
@@ -71,16 +99,12 @@ fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
         fastgate_analytics::Store::open_at(&path, fastgate_analytics::store::MIGRATIONS)
             .expect("a store");
     let started = i64::try_from(now_ms()).expect("now") - 60_000;
-    store
-        .batch(|tx| {
-            tx.execute(
-                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
-                   exit, whole_ns)
-                 VALUES ('a', 'p', ?1, 'run', '/w', '0', 0, 4000000000)",
-                [started],
-            )
-        })
-        .expect("a command");
+    let command = kept_command(started);
+    let ended = fastgate_analytics::commands::Ended {
+        command: Some(&command),
+        ..Default::default()
+    };
+    fastgate_analytics::commands::record_ended(&mut store, ended).expect("a command");
     drop(store);
     let mut g = Gatherer::new(Setup {
         home: Ok(home.path().to_owned()),
@@ -222,4 +246,41 @@ fn the_view_lists_as_many_runs_as_the_setting_says_and_a_one_shot_document_its_o
     };
     assert_eq!(limit(Runs::Setting), 200);
     assert_eq!(limit(Runs::Exactly(100)), 100);
+}
+
+#[test]
+fn the_window_of_runs_is_read_at_once_when_asked_and_left_out_when_not() {
+    let home = tempfile::tempdir().expect("temp");
+    store_with(home.path(), &[("q1", "q"), ("p1", "p"), ("p2", "p")]);
+    let mut g = Gatherer::new(Setup {
+        home: Ok(home.path().to_owned()),
+        ..setup()
+    });
+    g.capabilities = Some(Vec::new());
+    assert_eq!(g.first().runs_window, None);
+    let ask = RunsAsk {
+        project: Some("p".into()),
+        since_ms: 0,
+        by: crate::doc::RunsBy::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: crate::doc::RunsAnchor::Run("p1".into()),
+        around: 0,
+
+        narrowed: true,
+    };
+    g.want_runs_window(Some(ask.clone()));
+    let status = g.first();
+    let window = status
+        .runs_window
+        .as_ref()
+        .and_then(Part::read)
+        .expect("read at once");
+    let ids: Vec<&str> = window.runs.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        (&window.asked, window.total, window.offset, ids),
+        (&ask, 2, 1, vec!["p1"])
+    );
+    g.want_runs_window(None);
+    assert_eq!(g.first().runs_window, None);
 }

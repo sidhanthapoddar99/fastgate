@@ -11,7 +11,7 @@ mod integrations;
 mod now;
 pub(crate) mod opened;
 mod ran;
-mod runs;
+pub(crate) mod runs;
 pub(crate) mod said;
 mod setup;
 mod soon;
@@ -127,6 +127,19 @@ impl Page {
         }
     }
 
+    /// The cells inside its box the page's list needs for its core columns. The detail stands
+    /// beside the list only where the list keeps them, and goes under it where it does not.
+    /// Now, Disk, Improve and Analytics have a narrow form made to stand beside the detail, which
+    /// says what the form leaves out, so they need no more than a list beside it always has.
+    pub(crate) fn least_list(self) -> u16 {
+        match self {
+            Self::Runs => runs::least_list(),
+            Self::Errors => errors::least_list(),
+            Self::Speed => speed::least_list(),
+            _ => 0,
+        }
+    }
+
     /// The setup pages, which show settings, not what happened, so they have no days.
     pub(crate) fn is_setup(self) -> bool {
         matches!(
@@ -216,6 +229,11 @@ pub(crate) trait PageModel {
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>>;
+    /// The page's items are a window of a longer list that the store found and ordered, so they
+    /// are listed as they are. `None` when the items are the whole list.
+    fn paged(&self) -> Option<Paged> {
+        None
+    }
     /// The end of "… 5 more". Empty, or such as ", all passing now".
     fn more(&self, _cx: &Cx<'_>, _hidden: &[usize]) -> String {
         String::new()
@@ -254,8 +272,27 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The status the row's suggestion takes next on `x`, or why it has none. Only Improve's
+    /// stored suggestions have one.
+    fn mark(&self, _cx: &Cx<'_>, _at: usize) -> Result<Mark, String> {
+        Err("This page has no statuses to set.".into())
+    }
+    /// The run the row came from, which `o` and the detail's open button show on the Runs page.
+    /// `None` where a row has none, or its run is no longer listed.
+    fn linked_run(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
+}
+
+/// A status to set on one project's tracked suggestion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub(crate) project: String,
+    pub(crate) key: String,
+    /// As the program takes it, such as `in-progress`.
+    pub(crate) status: &'static str,
 }
 
 /// A row's identity. It starts with its kind, such as `run:`, so two kinds never meet.
@@ -301,6 +338,17 @@ pub(crate) struct Item {
     pub(crate) find: String,
     /// One per [`Fixed::sorts`].
     pub(crate) vals: Vec<Val>,
+}
+
+/// Where a page's items stand in the longer list they are a window of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Paged {
+    /// How many rows the whole list has.
+    pub(crate) total: usize,
+    /// How many it would have without the words to find.
+    pub(crate) all: usize,
+    /// The place of the first item in it.
+    pub(crate) offset: usize,
 }
 
 /// `head` is the column's name, whose head gets the mark while the rows are sorted by it.
@@ -480,7 +528,45 @@ pub(crate) struct Detail {
 }
 
 impl Detail {
-    pub(crate) fn new(
+    /// The box of the selected row: titled `Details` on every page, with the row's state in
+    /// `right`. What a page used to put in a title stands in its first lines.
+    pub(crate) fn details(right: Line<'static>, lines: Vec<Line<'static>>) -> Self {
+        Self {
+            title: Line::raw(crate::widgets::details::TITLE),
+            right,
+            lines,
+            hints: Vec::new(),
+        }
+    }
+
+    /// As [`Self::details`] for a row that the box names first, in bold, with `lines` under it in
+    /// the rows there are.
+    pub(crate) fn named(
+        cx: &Cx<'_>,
+        name: &str,
+        right: impl Into<String>,
+        lines: Vec<Line<'static>>,
+        room: Room,
+    ) -> Self {
+        let mut all = crate::widgets::details::lead(cx.theme, name, room.width);
+        all.extend(lines);
+        all.truncate(usize::from(room.rows));
+        Self::details(Line::from(cx.theme.span(Role::Dim, right)), all)
+    }
+
+    /// As [`Self::details`], with what the mouse reads in the lines.
+    pub(crate) fn said(right: Line<'static>, said: said::Said) -> Self {
+        Self {
+            hints: said.hints,
+            ..Self::details(right, said.lines)
+        }
+    }
+
+    /// A box with its own title: a pop-up over a setup page's row, or a box that sums up rather
+    /// than tells of a row, such as Analytics' "What stands out". The Details box beside or under
+    /// a list draws only its fixed title, so a page's detail for that box is made with
+    /// [`Self::details`], [`Self::named`] or [`Self::said`]; a test build stops on any other.
+    pub(crate) fn titled(
         cx: &Cx<'_>,
         title: impl Into<String>,
         right: impl Into<String>,

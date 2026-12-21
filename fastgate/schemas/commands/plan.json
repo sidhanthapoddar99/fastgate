@@ -259,7 +259,7 @@
               "type": "null"
             }
           ],
-          "description": "The target's reads glob, for kind reads, the database's input glob or command path that matched, for kind database, or the data-readers glob that names the package, for kind cargo-graph."
+          "description": "The target's reads glob, for kind reads, the database's input glob or command path that matched, for kind database, the data-readers glob that names the package, for kind cargo-graph, or the `.fastignore` line that keeps an ignored file the target may read, for kind ignored-declared."
         }
       }
     },

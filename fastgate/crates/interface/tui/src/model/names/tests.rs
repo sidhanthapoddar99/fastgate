@@ -24,20 +24,53 @@ fn a_project_loses_its_id_and_keeps_a_name_that_only_looks_like_one() {
 }
 
 #[test]
-fn two_projects_of_one_name_are_told_apart() {
+fn two_projects_of_one_name_are_told_apart_by_their_folders() {
+    // Three clones of fastgate, one with a slot beside it.
+    let (here, cache, tmp) = (
+        "fastgate-bdcdcd78a4f6",
+        "fastgate-ad62f7348788",
+        "fastgate-566f31220f00",
+    );
+    let n = names(&[
+        ("/home/dev/projects/fast-gate/fastgate", here),
+        (
+            "/home/dev/projects/fast-gate/fastgate/.worktrees/slot-6",
+            here,
+        ),
+        ("/home/dev/.cache/fg-merge-diag-20261219/fastgate", cache),
+        ("/tmp/fg-merge-diag-20261219/fastgate", tmp),
+    ]);
+    assert_eq!(n.project(here), "fastgate (fast-gate)");
+    assert_eq!(n.project(cache), "fastgate (.cache/fg-merge-diag-20261219)");
+    assert_eq!(n.project(tmp), "fastgate (tmp/fg-merge-diag-20261219)");
+    // A folder not named after its project names itself.
     let other = "harbor-9f00aa11bb22";
-    let n = names(&[("/a", HARBOR), ("/b", other)]);
-    assert_eq!(n.project(HARBOR), "harbor-3c1d");
-    assert_eq!(n.project(other), "harbor-9f00");
-    // Their IDs begin alike: only the whole one tells them apart.
-    let near = "harbor-3c1d00000000";
-    let n = names(&[("/a", HARBOR), ("/b", near)]);
-    assert_eq!(n.project(HARBOR), HARBOR);
-    assert_eq!(n.project(near), near);
+    let n = names(&[("/a/harbor", HARBOR), ("/a/harbor-copy", other)]);
+    assert_eq!(n.project(HARBOR), "harbor (a)");
+    assert_eq!(n.project(other), "harbor (harbor-copy)");
     // One was named by a person.
-    let n = names(&[("/a", HARBOR), ("/b", "harbor")]);
-    assert_eq!(n.project("harbor"), "harbor");
-    assert_eq!(n.project(HARBOR), "harbor-3c1d");
+    let n = names(&[("/a/harbor", HARBOR), ("/b/harbor", "harbor")]);
+    assert_eq!(n.project("harbor"), "harbor (b)");
+    assert_eq!(n.project(HARBOR), "harbor (a)");
+}
+
+#[test]
+fn a_project_whose_folder_nothing_tells_apart_shows_its_whole_id() {
+    let other = "harbor-9f00aa11bb22";
+    // No folder known for one of them.
+    let mut found = Found::default();
+    found.worktree("/a/harbor", HARBOR);
+    found.project(other);
+    let n = Names::from(found, None);
+    assert_eq!(n.project(HARBOR), "harbor (a)");
+    assert_eq!(n.project(other), other);
+    // One checkout for both, as when a project took a new ID and its slots kept the old one.
+    let n = names(&[
+        ("/a/harbor/.worktrees/slot-1", HARBOR),
+        ("/a/harbor/.worktrees/slot-2", other),
+    ]);
+    assert_eq!(n.project(HARBOR), HARBOR);
+    assert_eq!(n.project(other), other);
 }
 
 #[test]

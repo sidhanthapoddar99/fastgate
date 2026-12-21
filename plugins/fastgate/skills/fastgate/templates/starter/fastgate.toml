@@ -1,10 +1,10 @@
-# The first config of a repository that has no app yet, only its own command `ctl` and the checks
-# `ctl check` makes of the whole tree. The tree:
-#   ctl              the repository's command; `ctl check` proves the layout and the settings.
-#                    Replace `./ctl check` with the repository's own check script, if it has another
-#   scripts/         what `ctl` runs
+# The first config of a repository that has no app yet, only its own scripts and the check one of
+# them makes of the whole tree. The tree:
+#   scripts/check.sh   the repository's own check of its layout and settings. Name the command the
+#                      repository uses instead, in `command` in `.fastgate/boundaries/repo.toml`
+#   scripts/           the repository's other scripts
 #   AGENTS.md, README.md   read by no test
-# `ctl check` runs as the test rung's target until the first app has tests, so the gate can pass.
+# The check runs as the test rung's target until the first app has tests, so the gate can pass.
 # When the first app arrives, copy its boundary file from the template of its kind, such as
 # `python` or `bun-web`, into `.fastgate/boundaries/`, take its rungs out of `[gate] without`, and
 # move `repo-contract` to the check rung.
@@ -24,4 +24,4 @@ without = ["lint", "typecheck"]  # Say so, or `fastgate gate` exits 3 (FG9014). 
 # [merge]
 # into = "main"                                                  # the default branch
 # version = ["bash", "scripts/release/version.sh", "{base}"]     # sets the versions the branch changed; {base} is the receiving branch's commit
-# after = ["bash", "scripts/release/landed.sh", "{commit}"]      # runs once the merge landed; {commit} is the merge commit
+# after = ["bash", "scripts/release/landed.sh", "{commit}"]      # runs once the merge landed; {commit} is the merge commit; what it prints ends the merge's output

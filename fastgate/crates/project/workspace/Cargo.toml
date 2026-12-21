@@ -43,6 +43,7 @@ toml_edit.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+fastgate-base = { workspace = true, features = ["test-git"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }
 jsonschema.workspace = true
 regex.workspace = true

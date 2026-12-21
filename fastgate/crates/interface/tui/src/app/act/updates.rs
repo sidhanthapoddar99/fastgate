@@ -20,6 +20,23 @@ impl App {
         self.send_errand(UpgradeMove::Install, Errand::Install)
     }
 
+    /// Hands the terminal to the newer fastgate in this program's place, or says why not.
+    pub(super) fn restart(&mut self) -> Vec<Effect> {
+        match self.upgrade.restart() {
+            Ok(()) => vec![Effect::Restart],
+            Err(why) => {
+                self.say(&why);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The view is back, because the fastgate in its place could not start in its stead.
+    pub(crate) fn not_restarted(&mut self, why: &str) {
+        self.notice = Some(Notice::Failed(format!("fastgate did not restart: {why}")));
+        self.need = Need::Document;
+    }
+
     /// Starts the errand, or says why nothing starts now.
     fn send_errand(&mut self, step: UpgradeMove, errand: Errand) -> Vec<Effect> {
         if !self.upgrade.advance(step) {

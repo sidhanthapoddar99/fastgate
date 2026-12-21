@@ -297,3 +297,94 @@ fn memory_uses_an_exact_nonzero_grant_and_keeps_tmpfs_as_context() {
     input.targets[0].memory.as_mut().unwrap().grant_bytes = 0;
     assert!(only(&input, MEMORY).is_empty());
 }
+
+#[test]
+fn a_large_target_whose_time_spreads_over_groups_is_split_by_them() {
+    let ms = 30_000;
+    let mut suite = target(vec![
+        rust_case("app::integration", "execution::run::a", ms),
+        rust_case("app::integration", "execution::run::b", ms),
+        rust_case("app::integration", "runners::go::c", ms),
+        rust_case("app::bin/app", "commands::d", ms),
+        case("tests/test_x.py test_e", ms / 2),
+    ]);
+    suite.wall_ms = vec![90_000];
+    let input = Input {
+        targets: vec![suite],
+        ..Input::default()
+    };
+    let found = only(&input, SPLIT);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let split = &found[0];
+    assert_eq!(split.evidence["groups"], 4);
+    assert_eq!(split.evidence["largest_group_ms"], 60_000);
+    assert!(
+        split
+            .message
+            .starts_with("Split suite into smaller targets by its test groups.")
+            && split
+                .message
+                .contains("app::integration execution 60.0s (44%)")
+            && split.message.contains("tests/test_x.py 15.0s"),
+        "{}",
+        split.message
+    );
+}
+
+#[test]
+fn a_short_target_or_one_held_by_one_group_is_not_split() {
+    let ms = 30_000;
+    let cases = || {
+        vec![
+            rust_case("app::integration", "execution::a", ms * 3),
+            rust_case("app::integration", "runners::b", ms),
+        ]
+    };
+    let mut held = target(cases());
+    held.wall_ms = vec![120_000];
+    let mut short = target(vec![
+        rust_case("app::integration", "execution::a", ms),
+        rust_case("app::integration", "runners::b", ms),
+    ]);
+    short.wall_ms = vec![59_999];
+    for suite in [held, short] {
+        let input = Input {
+            targets: vec![suite],
+            ..Input::default()
+        };
+        assert!(only(&input, SPLIT).is_empty());
+    }
+}
+
+#[test]
+fn a_split_target_has_one_advice_that_keeps_the_numbers_of_the_others() {
+    let ms = 30_000;
+    let mut suite = target(vec![
+        rust_case("app::integration", "execution::a", ms),
+        rust_case("app::integration", "execution::b", ms),
+        rust_case("app::integration", "runners::c", ms),
+        rust_case("app::bin/app", "commands::d", ms),
+    ]);
+    suite.wall_ms = vec![100_000];
+    let input = Input {
+        targets: vec![suite],
+        gates: vec![Gate {
+            wall_ms: 110_000,
+            targets: vec![("suite".into(), 100_000), ("other".into(), 5_000)],
+        }],
+    };
+    let found = detect(&input);
+    let codes: Vec<&str> = found.iter().map(|f| f.code.as_str()).collect();
+    assert!(codes.contains(&SPLIT), "{codes:?}");
+    assert!(
+        !codes.contains(&IMBALANCE) && !codes.contains(&CONCENTRATION),
+        "{codes:?}"
+    );
+    let split = found.iter().find(|f| f.code == SPLIT).expect("split");
+    assert_eq!(split.evidence["gate_gate_ms"], 110_000);
+    assert!(
+        split.evidence.contains_key("group_group_cases"),
+        "{:?}",
+        split.evidence
+    );
+}

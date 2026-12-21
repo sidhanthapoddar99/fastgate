@@ -13,7 +13,9 @@ pub(super) fn birth_of(pid: u32) -> io::Result<Option<Birth>> {
     let Some(raw) = i32::try_from(pid).ok().filter(|pid| *pid > 0) else {
         return Ok(None);
     };
-    match pidinfo::<BSDInfo>(raw, 0) {
+    // A nonzero argument has Darwin answer for a zombie too, so a child that exited and is not yet
+    // reaped keeps the birth it ran with, as its `/proc` stat keeps it on Linux.
+    match pidinfo::<BSDInfo>(raw, 1) {
         Ok(info) => Ok(Some(Birth::Darwin {
             start_sec: info.pbi_start_tvsec,
             start_usec: info.pbi_start_tvusec,
@@ -91,7 +93,7 @@ pub(super) fn boot_id() -> io::Result<&'static str> {
         return Ok(id);
     }
     let raw = sysctl::Ctl::new(BOOT_SESSION)
-        .and_then(|ctl| ctl.value_string())
+        .and_then(|entry| entry.value_string())
         .map_err(|e| io::Error::other(format!("{BOOT_SESSION} could not be read: {e}")))?;
     let id = super::session_boot(&raw)
         .ok_or_else(|| io::Error::other(format!("{BOOT_SESSION} is no UUID: {raw:?}")))?;

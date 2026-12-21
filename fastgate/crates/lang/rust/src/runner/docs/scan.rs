@@ -21,7 +21,8 @@ pub(super) struct Scan<'a> {
     places: BTreeSet<usize>,
     /// The package whose output is read, and how many suites of it have closed.
     package: Option<(usize, usize)>,
-    selection: Option<&'a str>,
+    /// The texts of which a selected case's name holds one; none selects every case.
+    selection: &'a [String],
     policy: RunIgnored,
     build: Option<bool>,
     current: Option<Suite>,
@@ -80,7 +81,7 @@ impl<'a> Scan<'a> {
     pub(super) fn new(
         groups: &'a [String],
         stands_in: bool,
-        selection: Option<&'a str>,
+        selection: &'a [String],
         policy: RunIgnored,
     ) -> Self {
         Self {
@@ -223,9 +224,8 @@ impl<'a> Scan<'a> {
             _ => return Err("rustdoc reported an unknown case outcome"),
         };
         if name.is_empty()
-            || self
-                .selection
-                .is_some_and(|selection| !name.contains(selection))
+            || !(self.selection.is_empty()
+                || self.selection.iter().any(|s| name.contains(s.as_str())))
         {
             return Err("rustdoc reported an unselected case");
         }

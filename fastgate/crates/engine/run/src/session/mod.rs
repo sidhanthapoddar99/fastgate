@@ -16,11 +16,12 @@ mod per_file;
 mod resources;
 mod reuse;
 pub use resources::{ResourceGrant, recover_resource};
-mod search_path;
+pub(crate) mod search_path;
 mod steps;
 mod target;
 mod watchers;
 
+pub(crate) use environment::inherited;
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;
@@ -104,6 +105,9 @@ pub struct TargetReport {
     pub diagnostics: Vec<Diagnostic>,
     /// The filter matched none of the target's cases and nothing else went wrong.
     pub filter_missed: bool,
+    /// The texts of a filter of several that took none of the target's cases, which another target
+    /// of the run may still take.
+    pub unmatched: Vec<String>,
     pub tool: Option<String>,
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
@@ -163,6 +167,7 @@ impl TargetReport {
             skip_list: SkipList::default(),
             diagnostics: Vec::new(),
             filter_missed: false,
+            unmatched: Vec::new(),
             tool: None,
             filterable: false,
             build_mode: None,
@@ -331,6 +336,18 @@ pub struct Report {
 }
 
 impl Report {
+    /// The error of each text of `filter` that no target took, shown by `show`, which hides any
+    /// secret a text holds. A run that stopped early left cases or targets unrun that could have
+    /// taken any text, so it names none.
+    pub fn missed_texts(&self, filter: &Filter, show: impl Fn(&str) -> String) -> Vec<Diagnostic> {
+        if self.stopped.is_some() {
+            return Vec::new();
+        }
+        let leaves = self.targets.iter();
+        let leaves = leaves.map(|t| (t.filter_missed, t.unmatched.as_slice()));
+        filter.missed_everywhere(leaves, show)
+    }
+
     pub fn exit(&self) -> u8 {
         let diagnostics = fastgate_diag::exit_code(&self.diagnostics);
         if self.targets.is_empty() && self.steps.is_empty() && self.no_work.is_some() {
@@ -441,6 +458,7 @@ fn supervised(
         req.scratch.retain_for_recovery();
     }
     diagnostics.extend(req.languages.go_flags.take_warning());
+    diagnostics.extend(environment::hidden_warning(req.root));
     let width = share.width();
     drop(share);
     Ok(Report {
@@ -540,13 +558,10 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     }
 }
 
-/// The filter as records keep it: its flag and its text, without the secrets the run knows.
+/// The filter as records keep it: each text after its flag, without the secrets the run knows.
 pub fn kept_filter(config: &Config, f: &Filter) -> String {
-    format!(
-        "{} {}",
-        f.flag(),
-        run_redactor(config, Some(f)).apply(f.text())
-    )
+    let redactor = run_redactor(config, Some(f));
+    f.shown(|text| redactor.apply(text))
 }
 
 /// The run's slice with swap off, or with the guard off this process's own group, after making

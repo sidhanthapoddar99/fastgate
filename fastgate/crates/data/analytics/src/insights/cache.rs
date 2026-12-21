@@ -2,6 +2,7 @@
 
 use super::{
     GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, detect, source,
+    track,
 };
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
@@ -76,7 +77,18 @@ pub(super) fn refresh(
         return None;
     }
     atomic::write_unflushed(&path, &bytes).ok()?;
+    follow(home, project, &snapshot.snapshot, deadline);
     Some(snapshot.snapshot)
+}
+
+/// Records in the store which suggestions this refresh held. History is advice: a store that
+/// cannot be written before the deadline leaves this refresh uncounted, and the next one counts.
+fn follow(home: &Home, project: &ProjectId, snapshot: &Snapshot, deadline: Instant) {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    if let Ok(mut store) = crate::store::Store::open_brief(home, wait) {
+        let held = &snapshot.suggestions;
+        let _ = track::observed(&mut store, project.as_str(), held, snapshot.read_at_ms);
+    }
 }
 
 /// The file whose lock keeps two publishers of one project's snapshot apart. Unix locks the

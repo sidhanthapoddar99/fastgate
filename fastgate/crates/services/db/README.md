@@ -61,4 +61,4 @@ Before starting a container, the broker records the Docker engine, home, server 
 
 Unit tests sit beside the code, such as `src/server/start/tests.rs` and `src/test_fixture/tests.rs`. The integration tests are one harness, `tests/main.rs`; the `tests/live*.rs` suites start real PostgreSQL servers in Docker through the fixture, each in a private home and queue.
 
-Run them with `fastgate run services` from the repo root, or `fastgate run services --filter <part of a name>` for some, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-db`. The live tests need Docker.
+Run them with `fastgate run services` from the repo root, or `fastgate run services --filter <part of a name>` for some, or by hand from `fastgate` with `cargo test -p fastgate-db` under the repository's memory guard, which `AGENTS.md` names. The live tests need Docker.

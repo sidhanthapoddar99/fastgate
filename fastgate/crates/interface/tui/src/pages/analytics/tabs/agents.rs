@@ -97,7 +97,7 @@ pub(in crate::pages::analytics) fn graph(
         say::name_of(measure),
         timeline::each(data)
     );
-    Some(Detail::new(cx, title, "", lines))
+    Some(Detail::titled(cx, title, "", lines))
 }
 
 pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
@@ -129,7 +129,7 @@ pub(in crate::pages::analytics) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'
         cells.push(each.map_or_else(|| dash(cx), |e| Line::raw(format!("{e:.1}"))));
         cells.push(
             h.and_then(|h| h.gap_ms)
-                .map_or_else(|| dash(cx), |g| Line::raw(fmt::took(g))),
+                .map_or_else(|| dash(cx), |g| Line::raw(format!("~{}", fmt::took(g)))),
         );
     }
     cells.push(Line::raw(say::share(s.sums.red(), s.sums.runs)));
@@ -182,7 +182,7 @@ pub(in crate::pages::analytics) fn detail(
             "Between runs",
             gap(s),
             most(&gap),
-            gap(s).map_or_else(unknown, fmt::took),
+            gap(s).map_or_else(unknown, |g| format!("about {}", fmt::took(g))),
         ),
         row("Red", Some(s.sums.red()), s.sums.runs, red(&s.sums)),
         row(
@@ -209,11 +209,12 @@ pub(in crate::pages::analytics) fn detail(
         room.width,
     ));
     lines.truncate(usize::from(room.rows));
-    Detail::new(
+    Detail::named(
         cx,
-        say::name(&s.name),
+        &say::name(&s.name),
         cx.scope.look.days.name().to_lowercase(),
         lines,
+        room,
     )
 }
 

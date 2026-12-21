@@ -16,6 +16,39 @@ pub struct InsightProject {
     /// When this project's snapshot was calculated.
     pub read_at_ms: u64,
     pub suggestions: Vec<Insight>,
+    /// Each suggestion followed over time, also one that stopped, and each status a person set.
+    #[serde(default)]
+    pub tracked: Vec<Tracked>,
+}
+
+/// One suggestion's history: how often it was seen and where it stands.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Tracked {
+    /// The detector, the unit and the subject, which name it across refreshes.
+    pub key: String,
+    /// The key's short form, which `fastgate improve set` takes.
+    pub id: String,
+    /// `not-started`, `in-progress`, `fixed`, `dropped`, or `not-addressed`: a person called it
+    /// fixed and a refresh held it since.
+    pub status: String,
+    /// How many refreshes held it.
+    pub seen: u64,
+    pub first_ms: u64,
+    /// When a refresh last held it; `None` for a key only a person set.
+    pub last_seen_ms: Option<u64>,
+}
+
+impl From<fastgate_analytics::insights::track::Tracked> for Tracked {
+    fn from(entry: fastgate_analytics::insights::track::Tracked) -> Self {
+        Self {
+            id: entry.id(),
+            status: entry.shown().to_owned(),
+            key: entry.key,
+            seen: entry.seen,
+            first_ms: entry.first_ms,
+            last_seen_ms: entry.last_seen_ms,
+        }
+    }
 }
 
 /// One suggestion in the document. It has the same fields and serialized form as the analytics
@@ -71,6 +104,31 @@ impl From<fastgate_analytics::insights::Insight> for Insight {
     }
 }
 
+impl Insight {
+    /// The key that names this suggestion across refreshes, as its history in `tracked` has it.
+    pub fn key(&self) -> String {
+        let subject = self.subject.as_deref();
+        fastgate_analytics::insights::track::key_of(
+            &self.code,
+            self.kind.word(),
+            &self.target,
+            subject,
+        )
+    }
+}
+
+impl UnitKind {
+    /// The word a document carries.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Test => "test",
+            Self::Lint => "lint",
+            Self::Typecheck => "typecheck",
+            Self::Gate => "gate",
+        }
+    }
+}
+
 impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
     fn from(kind: fastgate_analytics::insights::UnitKind) -> Self {
         use fastgate_analytics::insights::UnitKind as Found;
@@ -107,7 +165,13 @@ mod tests {
                 strength: 24_000,
             };
             let want = serde_json::to_value(&found).unwrap();
+            let key = fastgate_analytics::insights::track::key(&found);
             let copied = Insight::from(found);
+            assert_eq!(
+                copied.key(),
+                key,
+                "the copy names its history as the original does"
+            );
             assert_eq!(serde_json::to_value(&copied).unwrap(), want);
             assert_eq!(serde_json::from_value::<Insight>(want).unwrap(), copied);
         }

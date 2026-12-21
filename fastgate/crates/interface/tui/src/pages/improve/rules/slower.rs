@@ -18,6 +18,14 @@ pub(super) fn all(week: &Week<'_>) -> Vec<Suggestion> {
 /// Only a full run takes the usual time. A run of one test and one that failed early are in the
 /// time of now, and not in the saving.
 fn one(week: &Week<'_>, r: &SpeedRow, by: u64, pct: u32) -> Suggestion {
+    let mut made = made(week, r, by, pct);
+    if let Some(unit) = made.unit.clone() {
+        super::stored::trend_of(week, &unit, &mut made);
+    }
+    made
+}
+
+fn made(week: &Week<'_>, r: &SpeedRow, by: u64, pct: u32) -> Suggestion {
     let unit = Unit::of(r);
     let (place, runs) = (week.place(&unit), r.whole_runs as u64);
     let time = week.a_day(by as f64, runs);
@@ -41,6 +49,12 @@ fn one(week: &Week<'_>, r: &SpeedRow, by: u64, pct: u32) -> Suggestion {
             about(time)
         )),
         first,
+        seen: Some(format!(
+            "{} · {} → {}",
+            fmt::count(runs, "full run", "full runs"),
+            fmt::took(r.before.unwrap_or(0)),
+            fmt::took(r.usual.unwrap_or(0))
+        )),
         ..Suggestion::new(
             "slower",
             &unit,

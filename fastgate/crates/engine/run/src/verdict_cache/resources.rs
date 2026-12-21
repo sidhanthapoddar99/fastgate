@@ -238,8 +238,12 @@ impl Batch {
         for name in ordered {
             let value = match self.facts.get(name) {
                 Some(Ok(digest)) => digest,
-                Some(Err(why)) => return Err(Unkeyable(format!("resource `{name}`: {why}"))),
-                None => return Err(Unkeyable(format!("resource `{name}` was not inspected"))),
+                Some(Err(why)) => return Err(Unkeyable::new(format!("resource `{name}`: {why}"))),
+                None => {
+                    return Err(Unkeyable::new(format!(
+                        "resource `{name}` was not inspected"
+                    )));
+                }
             };
             files.push(loaded.root.join(loaded.resource_path(name)));
             files.extend(value.files.iter().cloned());

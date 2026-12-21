@@ -144,9 +144,8 @@ impl Stage {
 
     /// The document as the reader gives it: with the runs of the project the view asked for.
     fn give(&mut self, doc: Status, first: bool) {
-        let of = self.app.borrow().runs_of.clone();
         self.whole = Some(doc.clone());
-        let doc = Box::new(listed_of(doc, of));
+        let doc = Box::new(self.as_read(doc));
         self.send(Msg::Document { doc, first });
     }
 
@@ -200,10 +199,10 @@ impl Stage {
                     let path = path.clone();
                     self.send(Msg::ConfigFile { path, read });
                 }
-                Effect::ReadRunsOf(_) if self.slow_runs => {}
-                Effect::ReadRunsOf(of) => {
+                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) if self.slow_runs => {}
+                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) => {
                     if let Some(whole) = self.whole.clone() {
-                        let doc = Box::new(listed_of(whole, of.clone()));
+                        let doc = Box::new(self.as_read(whole));
                         self.send(Msg::Document { doc, first: false });
                     }
                 }
@@ -212,6 +211,11 @@ impl Stage {
                         self.send(Msg::Export(answer));
                     }
                 }
+                Effect::Mark {
+                    project,
+                    key,
+                    status,
+                } => self.mark(project, key, status),
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));
@@ -219,6 +223,32 @@ impl Stage {
                 _ => {}
             }
             self.did.push(effect);
+        }
+    }
+
+    /// As the program sets a status: the store's row changes, and the next document carries it.
+    fn mark(&mut self, project: &str, key: &str, status: &str) {
+        let mut doc = self.whole.clone().expect("a document");
+        let Some(fastgate_status::Part::Read(stored)) = &mut doc.insights else {
+            return self.send(Msg::Marked {
+                status: status.to_owned(),
+                saved: Err("the suggestions were not read".into()),
+            });
+        };
+        let mut all = stored.projects.iter_mut().filter(|p| p.project == project);
+        let found = all.find_map(|p| p.tracked.iter_mut().find(|t| t.key == key));
+        let saved = found.map(|tracked| {
+            tracked.status = status.to_owned();
+            tracked.id.clone()
+        });
+        let saved = saved.ok_or_else(|| "fastgate no longer tracks this suggestion".to_owned());
+        let done = saved.is_ok();
+        self.send(Msg::Marked {
+            status: status.to_owned(),
+            saved,
+        });
+        if done {
+            self.document(doc);
         }
     }
 
@@ -327,6 +357,16 @@ fn named(word: &str) -> Option<KeyCode> {
 
 /// The document with the runs of `of` alone, as the reader lists them when the view asks for one
 /// project.
+impl Stage {
+    /// `whole` as the reader would give it now: the runs of the project the view lists, and the
+    /// window of the list of runs it last asked for.
+    fn as_read(&self, whole: Status) -> Status {
+        let app = self.app.borrow();
+        let listed = listed_of(whole.clone(), app.runs_of.clone());
+        super::window::windowed(listed, &whole, app.runs_asked.as_ref())
+    }
+}
+
 fn listed_of(mut doc: Status, of: Option<String>) -> Status {
     if let Some(Part::Read(c)) = &mut doc.commands {
         if let Some(project) = &of {

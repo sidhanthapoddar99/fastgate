@@ -4,6 +4,7 @@
 use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk};
 use crate::Store;
+use crate::store::SUMMARIES_SCHEMA;
 use crate::timings::{
     CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
 };
@@ -30,12 +31,13 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             return Err(crate::timings::no_start_time(id));
         }
     }
+    let sums = store.knows(SUMMARIES_SCHEMA);
     store.batch(|tx| {
         for (run, targets, cases) in ended.runs {
             insert_rows(tx, run, targets, cases, KEEP_RUNS)?;
         }
         if let Some(command) = ended.command {
-            insert_command(tx, command)?;
+            insert_command(tx, command, sums)?;
         }
         for reading in ended.disks {
             disk::add(tx, reading)?;
@@ -62,7 +64,12 @@ pub fn project_of(store: &mut Store, worktree: &str) -> fastgate_diag::Result<Op
     })
 }
 
-fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
+/// Keeps `c`, and adds it with every other queued command to the summaries when `sums`.
+pub(crate) fn insert_command(
+    tx: &Transaction<'_>,
+    c: &Command,
+    sums: bool,
+) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
     let (starter, agent, session) = c.started_by.parts();
@@ -117,6 +124,9 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     }
     insert_reused(tx, &day, c)?;
     insert_failures(tx, c, ended_ms)?;
+    if sums {
+        super::sums::add_queued(tx)?;
+    }
     prune(tx, &day)
 }
 
@@ -268,9 +278,24 @@ fn insert_reused(tx: &Transaction<'_>, day: &str, c: &Command) -> rusqlite::Resu
     Ok(())
 }
 
+/// How many of a project's newest commands are looked through for a target's last whole pass.
+const NEWEST_FOR_A_PASS: i64 = 1_000;
+
+/// The newest whole pass of target `?2` among the newest `?3` commands of project `?1`. CROSS JOIN
+/// keeps SQLite walking back from the newest command, where a pass is soon found, and the limit
+/// keeps a target that seldom passes from walking every command the store keeps.
+const EARNED_SQL: &str = "SELECT t.wall_ns
+   FROM (SELECT id, started_ms, filter FROM command_run WHERE project = ?1
+         ORDER BY started_ms DESC LIMIT ?3) c
+     CROSS JOIN command_target t
+   WHERE t.command_id = c.id AND t.kind = 'test' AND t.target = ?2 AND t.status = 'passed'
+     AND c.filter IS NULL
+   ORDER BY c.started_ms DESC LIMIT 1";
+
 /// How long the run that earned `r` took. A run of several targets names each by a private ID the
 /// history does not hold, and the history drops old runs; then the target's newest whole pass
-/// stands in for it. `None` without one, and what the pass saved is then unknown.
+/// stands in for it. `None` without one among the project's newest commands, and what the pass
+/// saved is then unknown.
 fn earned(tx: &Transaction<'_>, project: &str, r: &Reused) -> rusqlite::Result<Option<i64>> {
     let named = tx
         .prepare_cached("SELECT wall_ns FROM target_run WHERE run_id = ?1 AND target = ?2")?
@@ -279,16 +304,11 @@ fn earned(tx: &Transaction<'_>, project: &str, r: &Reused) -> rusqlite::Result<O
     if named.is_some() {
         return Ok(named);
     }
-    // CROSS JOIN keeps SQLite walking back from the newest command, where a pass is soon found,
-    // instead of reading every command the target ever ran in and sorting them.
-    tx.prepare_cached(
-        "SELECT t.wall_ns FROM command_run c CROSS JOIN command_target t
-         WHERE t.command_id = c.id AND t.kind = 'test' AND t.target = ?2 AND t.status = 'passed'
-           AND c.project = ?1 AND c.filter IS NULL
-         ORDER BY c.started_ms DESC LIMIT 1",
-    )?
-    .query_row([project, &r.target], |row| row.get(0))
-    .optional()
+    tx.prepare_cached(EARNED_SQL)?
+        .query_row(params![project, &r.target, NEWEST_FOR_A_PASS], |row| {
+            row.get(0)
+        })
+        .optional()
 }
 
 fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite::Result<()> {
@@ -375,8 +395,8 @@ fn prune(tx: &Transaction<'_>, today: &str) -> rusqlite::Result<()> {
     )?;
     tx.execute(
         "DELETE FROM failure_cause WHERE NOT EXISTS (
-           SELECT 1 FROM command_failure f JOIN command_run c ON c.id = f.command_id
-           WHERE f.cause_key = failure_cause.cause_key AND c.project = failure_cause.project)",
+           SELECT 1 FROM command_failure f
+           WHERE f.cause_key = failure_cause.cause_key AND f.project = failure_cause.project)",
         [],
     )?;
     Ok(())

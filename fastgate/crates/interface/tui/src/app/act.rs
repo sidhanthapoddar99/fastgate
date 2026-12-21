@@ -5,6 +5,7 @@ mod catalogue;
 mod deeper;
 mod export;
 mod file;
+mod mark;
 mod mouse;
 mod moves;
 mod setting;
@@ -33,13 +34,21 @@ pub(crate) enum Act {
     Back,
     Explain,
     Refresh,
+    /// Into the newer fastgate in this program's place.
+    Restart,
     Find,
     Type(Edit),
     Keep,
     Sort(i8),
     Project,
     Range,
+    /// Show or hide the runs given `--filter` or `--case`.
+    Narrowed,
+    /// Move the selected suggestion's status on.
+    Mark,
     Copy,
+    /// The run the selected row came from, on the Runs page.
+    OpenRun,
     Target(i8),
     /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
     Side(i8),
@@ -110,13 +119,20 @@ impl App {
                 self.say("Reading everything again.");
                 return vec![Effect::Refresh];
             }
+            Act::Restart => return self.restart(),
             Act::Find => self.step(Step::StartFind),
             Act::Type(edit) => self.typed(edit),
             Act::Keep => return self.keep(),
             Act::Sort(by) => self.sort(by),
             Act::Project => self.pick(),
             Act::Range => self.range(),
+            Act::Narrowed => self.narrowed(),
+            Act::Mark => return self.mark(),
             Act::Copy => return self.copy(),
+            Act::OpenRun => {
+                self.open_linked_run();
+                return Vec::new();
+            }
             Act::Target(by) => return self.turn_target(by),
             Act::Side(by) => self.side(by),
             Act::Cursor(by) => self.editor(|e| e.cursor(by)),
@@ -242,6 +258,24 @@ impl App {
             return;
         };
         self.set_days(days[(at + 1) % days.len()]);
+    }
+
+    /// Shows or hides narrowed runs on every page with the filter line.
+    fn narrowed(&mut self) {
+        if !filter::has_line(self.page) || self.page.is_setup() {
+            self.say("This page has no runs to hide.");
+            return;
+        }
+        self.scope.narrowed = !self.scope.narrowed;
+        if let Some(held) = &mut self.held {
+            std::mem::take(&mut held.facts.aside).give(&mut held.doc);
+            held.facts.aside = crate::model::aside::Aside::take(&mut held.doc, self.scope.narrowed);
+        }
+        self.say(match self.scope.narrowed {
+            true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
+            false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
+        });
+        self.need = Need::Person;
     }
 
     /// The days every page counts. Analytics alone has 92 days; the other pages keep the days

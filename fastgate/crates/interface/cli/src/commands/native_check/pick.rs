@@ -163,7 +163,8 @@ fn picks<const N: usize>(
         None,
     );
     let unseen = if target.is_none() {
-        crate::selection::unseen::unseen(loaded, &candidates, &changes)
+        let save = crate::selection::unseen::Settle::Save;
+        crate::selection::unseen::unseen(loaded, &candidates, &changes, save)
     } else {
         Vec::new()
     };

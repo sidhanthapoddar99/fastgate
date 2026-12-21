@@ -457,7 +457,12 @@ pub(crate) fn pick(
         }
         return Ok(picked);
     }
-    choose(loaded, opened, changed)
+    choose(
+        loaded,
+        opened,
+        changed,
+        crate::selection::unseen::Settle::Save,
+    )
 }
 
 /// The targets `changed` selects in `opened`, which is opened only then, or every default target.
@@ -465,6 +470,7 @@ pub(crate) fn choose(
     loaded: &Loaded,
     opened: &crate::commands::queue::project::Checkout,
     changed: Option<&str>,
+    settle: crate::selection::unseen::Settle,
 ) -> Result<Picked, Failure> {
     let compiled = &loaded.compiled;
     if let Some(reference) = changed {
@@ -473,7 +479,7 @@ pub(crate) fn choose(
             reference,
             fastgate_workspace::select::Rung::Test,
             opened.repo()?,
-            None,
+            (None, settle),
         )?;
         return Ok(from_changed(loaded, made));
     }

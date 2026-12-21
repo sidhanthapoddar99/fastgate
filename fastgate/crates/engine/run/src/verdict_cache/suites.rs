@@ -62,7 +62,7 @@ pub(super) fn selected(
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let selected = spec
         .select(root, cwd, listing.inventory())
-        .map_err(fastgate_cache::Unkeyable)?;
+        .map_err(fastgate_cache::Unkeyable::new)?;
     let directory = spec.directory(root, cwd);
     files.extend(selected.iter().map(|name| directory.join(name)));
     let digest = Sha256::digest(selected.join("\0"));

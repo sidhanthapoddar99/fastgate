@@ -11,6 +11,8 @@ mod listing;
 #[cfg(target_os = "linux")]
 mod pooled;
 mod reporting;
+#[cfg(unix)]
+mod supervisor_reason;
 mod tested;
 mod timed;
 mod unbuilt;

@@ -154,9 +154,10 @@ fn what_stops_every_start_stands_over_the_rest() {
         let screen = Stage::new(doc.clone()).screen(width, 24);
         // The detail's first line, after who started it where the box's edge has no room for that.
         let rows: Vec<&str> = screen.lines().collect();
+        // The box's edge and its first line say its place in line, then who started it.
         let title = rows.iter().position(|l| l.contains("first in line"));
         let mut next = title.expect("a title") + 1;
-        if rows[next].contains("started by") {
+        while rows[next].contains("first in line") || rows[next].contains("started by") {
             next += 1;
         }
         assert!(rows[next].contains("! No"), "{screen}");

@@ -66,8 +66,9 @@ impl PageModel for Soon {
         lines
     }
 
-    fn detail(&self, cx: &Cx<'_>, _: usize, _: Room) -> Detail {
-        Detail::new(cx, self.page.title(), "", Vec::new())
+    fn detail(&self, _: &Cx<'_>, _: usize, _: Room) -> Detail {
+        // The page has no rows, so nothing is ever told of one.
+        Detail::details(Line::default(), Vec::new())
     }
 
     fn enter(&self, _: &Cx<'_>, _: Option<usize>) -> Enter {

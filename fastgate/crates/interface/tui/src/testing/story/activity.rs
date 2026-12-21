@@ -101,6 +101,7 @@ fn bucket((age, hour): (u32, u8), starter: &str, project: &str, runs: u64, roll:
         hour: Some(hour),
         starter: starter.into(),
         project: project.into(),
+        narrowed: false,
         runs,
         passed: runs - red,
         failed: red,
@@ -168,9 +169,10 @@ fn sums(days: &[Bucket]) -> Vec<StarterSums> {
                 "Codex" => (540_000, 2.6, 4),
                 _ => (900_000, 2.0, 3),
             };
-            all.push(StarterSums {
+            let every = StarterSums {
                 days: range,
                 starter: starter.into(),
+                narrowed: true,
                 runs,
                 failed,
                 sessions: agent.then(|| runs.div_ceil(each)),
@@ -189,7 +191,13 @@ fn sums(days: &[Bucket]) -> Vec<StarterSums> {
                 } else {
                     runs / 30
                 },
+            };
+            // The story's buckets have no narrowed runs, so full runs only are the same sums.
+            all.push(StarterSums {
+                narrowed: false,
+                ..every.clone()
             });
+            all.push(every);
         }
     }
     all

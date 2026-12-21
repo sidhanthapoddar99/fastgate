@@ -235,7 +235,8 @@ fn case_args() -> Vec<Arg> {
         Arg::new("filter")
             .long("filter")
             .value_name("TEXT")
-            .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
+            .action(clap::ArgAction::Append)
+            .help("Run only the cases whose name holds TEXT; repeat it for the cases of each text, and a text that matches none is an error [default: every case]"),
         Arg::new("case")
             .long("case")
             .value_name("ID")
@@ -455,6 +456,9 @@ pub(super) fn stale_shared_warning(
         SharedChange::Files => format!(
             "files changed while the run was going for {names}{changed}; the result is for the code before the change — {file_advice}"
         ),
+        SharedChange::Folders => format!(
+            "a name was made or removed while the run was going in a folder that {names} reads{changed}, though every file it reads stayed the same; the result stands, and no pass was stored — if a build makes that name, the next run stores the pass"
+        ),
         SharedChange::Compiler => format!(
             "the compiler changed while the run was going for {names}; the result is for the build before the change — run again"
         ),
@@ -476,6 +480,7 @@ fn worker_evidence(
             outcome.job_evidence(crate::frame::worker::JobEvidence {
                 reason: None,
                 filter_missed: false,
+                unmatched: Vec::new(),
                 cases: Vec::new(),
                 stale_shared_build: None,
                 prepared: report.prepared.clone(),
@@ -504,6 +509,7 @@ fn leaf_evidence(
     outcome.job_evidence(crate::frame::worker::JobEvidence {
         reason,
         filter_missed: target.filter_missed,
+        unmatched: target.unmatched.clone(),
         cases: if part.is_some() {
             record::case_rows(report)
         } else {
@@ -679,11 +685,15 @@ fn run_targets(
         if job.sample {
             verdicts.sample_every_match();
         }
+        let name = job.part.as_ref().unwrap_or(&job.target);
         verdicts.set_coordinator_snapshot(
-            job.part.as_ref().unwrap_or(&job.target).clone(),
+            name.clone(),
             job.coordinator_snapshot.clone(),
             job.started_at,
         );
+        if let Some(folders) = &job.coordinator_folders {
+            verdicts.set_coordinator_folders(name, folders.clone());
+        }
         if let Some(metadata) = job
             .shared_metadata
             .as_ref()
@@ -704,6 +714,12 @@ fn run_targets(
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
+    // A worker runs one leaf, so only the coordinator sees whether another target took a text.
+    if let (None, Some(filter)) = (run.job, filter) {
+        let show = session::run_redactor(config, Some(filter));
+        let missed = report.missed_texts(filter, |text| show.apply(text));
+        report.diagnostics.extend(missed);
+    }
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
@@ -854,13 +870,17 @@ fn head_of(checkout: &Checkout) -> Option<String> {
     checkout.repo().and_then(|r| r.head()).ok().flatten()
 }
 
-/// The filter the command line gives: `--filter` text, or one `--case`.
+/// The filter the command line gives: each `--filter` text, or one `--case`.
 fn filter_of(m: &ArgMatches) -> Option<Filter> {
-    match (m.get_one::<String>("filter"), m.get_one::<String>("case")) {
-        (Some(t), _) => Some(Filter::Holds(t.clone())),
-        (_, Some(id)) => Some(Filter::Case(fastgate_run::CaseId(id.clone()))),
-        _ => None,
-    }
+    let texts = m
+        .get_many::<String>("filter")
+        .into_iter()
+        .flatten()
+        .cloned();
+    Filter::holds(texts.collect()).or_else(|| {
+        let id = m.get_one::<String>("case")?;
+        Some(Filter::Case(fastgate_run::CaseId(id.clone())))
+    })
 }
 
 /// Why no pass of the run may be stored, if one of its targets or steps says a process was killed

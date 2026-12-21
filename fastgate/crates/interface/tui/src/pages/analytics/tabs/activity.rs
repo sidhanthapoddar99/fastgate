@@ -282,10 +282,11 @@ pub(in crate::pages::analytics) fn detail(
         lines.push(label(t, "Busiest hour", NAME, vec![Span::raw(words)]));
     }
     lines.truncate(usize::from(room.rows));
-    Detail::new(
+    Detail::named(
         cx,
         NAMES[day],
         cx.scope.look.days.name().to_lowercase(),
         lines,
+        room,
     )
 }

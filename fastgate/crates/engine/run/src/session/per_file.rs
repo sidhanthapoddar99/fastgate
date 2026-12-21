@@ -299,6 +299,7 @@ fn report(
         skip_list: list.map(&|text| redactor.apply(text)),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
+        unmatched: verdict.unmatched,
         tool: None,
         filterable: true,
         build_mode: None,

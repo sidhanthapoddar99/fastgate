@@ -35,8 +35,8 @@ pub struct Database {
     pub before_rename: Option<Hook>,
     pub after_copy: Option<Hook>,
     pub before_drop: Option<Hook>,
-    /// How long another server of this home may sit unused before this run's start stops it: the
-    /// global `[db] idle-stop-minutes`.
+    /// How long a server may sit with no run holding it before it stops itself, and another server
+    /// of this home before this run's start stops it: the global `[db] idle-stop-minutes`.
     pub idle_stop: std::time::Duration,
 }
 
@@ -115,6 +115,9 @@ pub struct Urls {
     pub schemas: Vec<String>,
     /// The checkout whose tests or template this database serves.
     pub root: PathBuf,
+    /// The Docker id of the server container that holds this database, so a tool in a container
+    /// of its own can join its network. `None` where no container is recorded.
+    pub container: Option<String>,
 }
 
 impl std::fmt::Debug for Urls {
@@ -131,6 +134,13 @@ impl Urls {
         format!("{}/{}", self.server, self.database)
     }
 
+    /// The URL a case connects with when it names no schema: the first schema's, or the database's
+    /// when the template holds none. A copy's `DATABASE_URL` and every worker URL take this one, so
+    /// a plain query finds the copy's renamed tables on each.
+    pub fn url(&self) -> String {
+        self.schema_url(0).unwrap_or_else(|| self.base())
+    }
+
     /// The URL whose connections use schema `i`: one simple `search_path` in `options`. The space
     /// is `%20`, because libpq decodes percent escapes only, and reads a `+` as itself.
     pub fn schema_url(&self, i: usize) -> Option<String> {
@@ -140,7 +150,8 @@ impl Urls {
     }
 
     /// `text` with each placeholder replaced: `{url}`, `{url:N}`, `{urls}`, `{schema}`, `{schema:N}`,
-    /// `{base-url}`, `{database}`, `{root}`; `{{` is a literal brace. An unknown placeholder is an error.
+    /// `{base-url}`, `{database}`, `{root}`, `{container}`; `{{` is a literal brace. An unknown
+    /// placeholder is an error, and so is `{container}` with no container, never an empty word.
     pub fn expand(&self, text: &str) -> Result<String, String> {
         let mut out = String::new();
         let mut rest = text;
@@ -190,8 +201,11 @@ impl Urls {
                 .to_str()
                 .ok_or("`{root}` is a path that is not valid text")?
                 .to_owned()),
+            "container" if !name.contains(':') => self.container.clone().ok_or_else(|| {
+                "`{container}` names the database server's container, and this database has no container recorded".to_owned()
+            }),
             _ => Err(format!(
-                "`{{{name}}}` is not a placeholder; use url, url:N, urls, schema, schema:N, base-url, database or root"
+                "`{{{name}}}` is not a placeholder; use url, url:N, urls, schema, schema:N, base-url, database, root or container"
             )),
         }
     }
@@ -216,6 +230,7 @@ mod tests {
             database: "d".into(),
             schemas: vec!["test_a".into(), "test_b".into()],
             root: "/work/tree".into(),
+            container: None,
         }
     }
 
@@ -240,6 +255,20 @@ mod tests {
         for bad in ["{url:2}", "{nope}", "{url", "{url:x}", "{urls:1}"] {
             assert!(u.expand(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_container_placeholder_names_the_server_and_never_expands_to_nothing() {
+        let mut u = urls();
+        u.container = Some("4f2a".into());
+        assert_eq!(
+            u.expand("--network=container:{container}").unwrap(),
+            "--network=container:4f2a"
+        );
+        assert!(u.expand("{container:1}").is_err());
+        u.container = None;
+        let e = u.expand("container:{container}").unwrap_err();
+        assert!(e.contains("no container"), "{e}");
     }
 
     #[test]

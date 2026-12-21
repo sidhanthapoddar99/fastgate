@@ -5,12 +5,13 @@ mod detail;
 mod explain;
 mod row;
 mod tiles;
+pub(crate) mod window;
 
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::totals::{Range, outcomes};
 use crate::pages::said::Tip;
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile};
+use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Paged, Room, Section, Tile};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -20,6 +21,8 @@ use row::Row;
 
 struct Runs {
     rows: Vec<Row>,
+    /// The rows are a window the store read of the whole list, which it found and ordered.
+    paged: Option<Paged>,
     /// Some rows are older than a week, so their times need the date as well.
     old: bool,
     counted: Counted,
@@ -34,25 +37,37 @@ struct Counted {
     shown: u64,
     /// Those that the document lists, of every project and time.
     listed: u64,
+    /// The store reads the list in windows, so it has every run of the range.
+    paged: bool,
 }
 
-const SORTS: &[Sort] = &[
-    Sort::down("Started"),
-    Sort::up("Project"),
-    Sort::up("What ran"),
-    Sort::down("Whole time"),
-    Sort::down("Wrote"),
-];
+impl Counted {
+    /// Whether the list leaves out runs the key numbers count: the oldest, past the newest the
+    /// document lists.
+    fn cut(&self) -> bool {
+        !self.paged && self.counted > self.shown
+    }
+}
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
+    let window = window::current(cx);
+    let paged = window.map(|w| Paged {
+        total: usize::try_from(w.total).unwrap_or(usize::MAX),
+        all: usize::try_from(w.all).unwrap_or(usize::MAX),
+        offset: usize::try_from(w.offset).unwrap_or(usize::MAX),
+    });
     let (made, counted) = match cx.commands() {
         Ok(c) => {
             let o = outcomes(c, cx.scope.project.as_deref(), cx.scope.range.window());
-            let rows = row::rows(cx, c);
+            let rows = match window {
+                Some(w) => row::rows(cx, c, &w.runs, false),
+                None => row::rows(cx, c, &c.runs, true),
+            };
             let counted = Counted {
                 counted: o.runs() + o.interrupted,
-                shown: rows.len() as u64,
+                shown: paged.map_or(rows.len(), |p| p.total) as u64,
                 listed: c.runs.len() as u64,
+                paged: paged.is_some(),
             };
             (rows, counted)
         }
@@ -62,7 +77,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let (items, rows): (Vec<Item>, Vec<Row>) = made.into_iter().unzip();
     let fixed = Fixed {
         items,
-        sorts: SORTS,
+        sorts: window::SORTS,
         words: explain::WORDS,
         about: explain::ABOUT,
     };
@@ -71,6 +86,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
             .iter()
             .any(|r| time.age(r.started_ms).is_some_and(|age| age > 6)),
         rows,
+        paged,
         counted,
     };
     (fixed, Box::new(runs))
@@ -79,12 +95,16 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
 impl Runs {
     /// The run of a row. The rows were made from this same document.
     fn run<'a>(&self, cx: &Cx<'a>, at: usize) -> Option<&'a CommandRun> {
-        cx.commands().ok()?.runs.get(self.rows.get(at)?.at)
+        let runs = match self.paged {
+            Some(_) => &window::current(cx)?.runs,
+            None => &cx.commands().ok()?.runs,
+        };
+        runs.get(self.rows.get(at)?.at)
     }
 
     /// The newest commands are listed and every one is counted, so a full list says so.
     fn cut(&self) -> Option<String> {
-        (self.counted.counted > self.counted.shown).then(|| match self.rows.len() as u64 {
+        self.counted.cut().then(|| match self.rows.len() as u64 {
             1 => "only the newest is listed".into(),
             n => format!("the newest {} are listed", fmt::number(n)),
         })
@@ -123,6 +143,10 @@ impl PageModel for Runs {
                 lines
             }
         }
+    }
+
+    fn paged(&self) -> Option<Paged> {
+        self.paged
     }
 
     fn more(&self, _: &Cx<'_>, _: &[usize]) -> String {
@@ -193,6 +217,11 @@ impl Runs {
             ),
         }
     }
+}
+
+/// The cells inside its box the list needs to stand beside the detail.
+pub(super) fn least_list() -> u16 {
+    row::least()
 }
 
 #[cfg(test)]

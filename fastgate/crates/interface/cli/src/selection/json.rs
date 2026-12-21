@@ -89,7 +89,9 @@ pub(crate) fn reason(r: &Reason) -> Value {
             }
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
-            Why::Unseen { by } => (unseen(*by), None, None, &[], None),
+            Why::Unseen { by, kept_by } => {
+                (unseen(*by), None, None, &[], kept_by.as_ref().map(pattern))
+            }
             Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
             Why::HiddenIndexEntry => ("hidden-index-entry", None, None, &[], None),
             Why::CargoGraph { from, package } => (

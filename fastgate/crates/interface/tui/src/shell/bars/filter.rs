@@ -1,10 +1,12 @@
-//! The filter line under the title, the same on every page: the days the page counts and the
-//! project it shows, each choice a chip that a click or its key picks. On Analytics the title's
+//! The filter line under the title, the same on every page: the days the page counts, the
+//! project it shows and whether it shows narrowed runs, each choice a chip that a click or its
+//! key picks. On Analytics the title's
 //! tabs are chips too. Drawing and the mouse both ask [`chips`], so they never disagree.
 
 use crate::app::App;
 use crate::fmt::cells as fmt_cells;
 use crate::model::look::{Days, Tab};
+use crate::model::totals::Window;
 use crate::pages::Page;
 use crate::theme::{Role, Theme};
 use ratatui::buffer::Buffer;
@@ -18,6 +20,8 @@ pub(crate) enum Chip {
     Days(Days),
     /// Opens the list of projects.
     Project,
+    /// Shows or hides the runs given `--filter` or `--case`.
+    Narrowed,
     Tab(Tab),
 }
 
@@ -115,6 +119,38 @@ pub(crate) fn has_line(page: Page) -> bool {
     !page.is_setup() && !matches!(page, Page::RemoteCi | Page::SlopGuard)
 }
 
+/// What hiding narrowed runs leaves out on `page`, for `?`. `None` on a page without the line.
+pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
+    has_line(page).then_some(())?;
+    Some(match page {
+        Page::Now => {
+            "n hides the runs given --filter or --case that ended today, and their part of the \
+             sums. What runs now is always shown."
+        }
+        Page::Runs => {
+            "n hides the runs given --filter or --case: their rows and their part of the sums."
+        }
+        Page::Errors => {
+            "n hides the runs given --filter or --case from the sums. A failure one of them met \
+             still stands in the list, because it is still a failure."
+        }
+        Page::Speed => {
+            "n hides the runs given --filter or --case from the runs and time counted. A usual \
+             time counts full runs only either way."
+        }
+        Page::Disk => "n hides what the runs given --filter or --case wrote from the day sums.",
+        Page::Analytics => {
+            "n hides the runs given --filter or --case from every chart and sum. Shown, each \
+             starter's numbers count every run, else full runs only."
+        }
+        Page::Improve => {
+            "n hides the runs given --filter or --case from the week's sums. A saving counts \
+             full runs only either way."
+        }
+        _ => "n hides the runs given --filter or --case.",
+    })
+}
+
 /// The pieces of the filter line, left to right.
 fn pieces(app: &App) -> Vec<Piece> {
     let t = &app.theme;
@@ -145,7 +181,47 @@ fn pieces(app: &App) -> Vec<Piece> {
         app.scope.project.is_some(),
         (Chip::Project, Look::Choice),
     ));
+    line.push(gap(2));
+    line.extend(key(t, "n"));
+    line.push(narrowed(app));
     line
+}
+
+/// The days the page counts its runs in: Now today, Improve always a week, the rest their range.
+fn counted(app: &App) -> Days {
+    match app.page {
+        Page::Now => Days::Today,
+        Page::Improve => Days::Week,
+        _ => days_now(app),
+    }
+}
+
+/// The narrowed toggle: in the warning colour while narrowed runs are shown, dim while they are
+/// hidden, then with how many it hides in the page's days, so none vanish without a word. The
+/// words say the state without colour too.
+fn narrowed(app: &App) -> Piece {
+    let t = &app.theme;
+    let (text, role) = match (app.scope.narrowed, app.cx()) {
+        (true, _) => ("narrowed shown".to_owned(), Role::Warn),
+        (false, Some(cx)) => {
+            let days = Window {
+                from: 0,
+                to: counted(app).count() - 1,
+            };
+            let text = match crate::model::runs::narrowed_in(&cx, days) {
+                Some(0) => "narrowed none hidden".to_owned(),
+                Some(n) => format!("narrowed {} hidden", crate::fmt::number(n)),
+                None => "narrowed hidden".to_owned(),
+            };
+            (text, Role::Dim)
+        }
+        (false, None) => ("narrowed hidden".to_owned(), Role::Dim),
+    };
+    Piece {
+        text: format!(" {text} "),
+        style: t.chip(false).patch(t.style(role)),
+        chip: Some(Chip::Narrowed),
+    }
 }
 
 /// The tabs of Analytics as chips, for the title line. They stand as far in as the key letter

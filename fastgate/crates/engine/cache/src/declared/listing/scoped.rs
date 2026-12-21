@@ -93,9 +93,9 @@ impl Scopes {
         let scopes = targets
             .into_iter()
             .map(|name| scope(name).map(|scope| (name.to_owned(), scope)));
-        let targets: BTreeMap<_, _> = scopes.collect::<Result<_, _>>().map_err(Unkeyable)?;
+        let targets: BTreeMap<_, _> = scopes.collect::<Result<_, _>>().map_err(Unkeyable::new)?;
         if targets.is_empty() {
-            return Err(Unkeyable("no test boundary to inspect".into()));
+            return Err(Unkeyable::new("no test boundary to inspect".into()));
         }
         Ok(Self {
             prefix: prefix.to_owned(),

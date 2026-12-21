@@ -26,7 +26,7 @@ const CONNECTIONS: std::ops::RangeInclusive<u32> = 10..=10_000;
 const PER_CASE: std::ops::RangeInclusive<u32> = 1..=*CONNECTIONS.end() - 5;
 
 /// Each schema is a plain lowercase name, so a copy's rename and the text check read it as
-/// PostgreSQL stores it; no two are the same.
+/// PostgreSQL stores it; none is one PostgreSQL already has or reserves; no two are the same.
 pub(super) fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     let bad = schemas.value.iter().find(|s| {
         s.is_empty()
@@ -44,9 +44,23 @@ pub(super) fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic
             ),
         ));
     }
+    if let Some(taken) = schemas.value.iter().find(|s| postgres_schema(s)) {
+        return Some(schemas.diagnostic(
+            &BAD_VALUE,
+            format!(
+                "`{taken}` is a schema PostgreSQL already has or reserves: every new database has `public` and `information_schema`, and every name that starts with `pg_` is reserved, so the template's build could not create it; name a schema of the project's own, such as `app`"
+            ),
+        ));
+    }
     let mut seen = std::collections::BTreeSet::new();
     let twice = schemas.value.iter().find(|s| !seen.insert(s.as_str()));
     twice.map(|s| schemas.diagnostic(&BAD_VALUE, format!("`{s}` is named twice")))
+}
+
+/// A schema every new PostgreSQL database already has, or a name PostgreSQL keeps for itself:
+/// `CREATE SCHEMA` fails for each, so a template that lists one never builds.
+fn postgres_schema(name: &str) -> bool {
+    matches!(name, "public" | "information_schema") || name.starts_with("pg_")
 }
 
 pub(super) fn shards_fault(shards: &Sourced<u16>) -> Option<Diagnostic> {

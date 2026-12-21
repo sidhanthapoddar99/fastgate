@@ -44,7 +44,7 @@ pub(super) fn explicit(
         base,
         Rung::Test,
         opened.repo()?,
-        Some(&scope.targets),
+        (Some(&scope.targets), crate::selection::unseen::Settle::Save),
     )?;
     Ok(from_changed(loaded, made))
 }

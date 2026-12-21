@@ -89,7 +89,7 @@ fn without_stored_suggestions_the_others_still_stand() {
 }
 
 #[test]
-fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
+fn beside_the_detail_the_list_keeps_the_change_and_its_status_and_the_detail_the_rest() {
     let screen = at(&reusing(), "7 down", (120, 40));
     line(&screen, "╭ Suggestions");
     let detail = said(&screen);
@@ -98,8 +98,10 @@ fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
         rows[1].starts_with("2 Find what made it 41s slower"),
         "{screen}"
     );
-    assert!(rows[1].ends_with("~5m 16s"), "{screen}");
-    assert!(rows[3].ends_with("31 GB once"), "{screen}");
+    // Beside the detail the row keeps what to change and its status.
+    assert!(rows[1].ends_with("not started"), "{screen}");
+    assert!(rows[3].starts_with("4 Delete builds unused"), "{screen}");
+    assert!(rows[3].ends_with('—'), "{screen}");
     // The words that stood above the table, then the time and the disk a day, and how sure.
     let intro = "~ marks an estimate. Savings overlap, so they do not add up.";
     assert!(detail.contains(intro), "{screen}");
@@ -114,4 +116,44 @@ fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
 fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     let found = screen.lines().find(|l| l.contains(with));
     found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
+}
+
+#[test]
+fn the_detail_draws_the_targets_days_and_a_folder_has_none() {
+    let mut s = Stage::new(story());
+    s.press("7");
+    let screen = s.screen(ROOMY.0, ROOMY.1);
+    let days = line(&screen, "│ Days ");
+    let strip: String = days.chars().filter(|c| "▁▂▃▄▅▆·".contains(*c)).collect();
+    assert_eq!(strip.chars().count(), 30, "{days}");
+    assert!(
+        said(&screen).contains("The last 30 days, a cell each"),
+        "{screen}"
+    );
+    let folder = rows(&screen).iter().position(|r| r.contains("Delete"));
+    for _ in 0..folder.expect("a folder") {
+        s.press("down");
+    }
+    let screen = s.screen(ROOMY.0, ROOMY.1);
+    assert!(!screen.contains("│ Days "), "{screen}");
+}
+
+#[test]
+fn each_day_of_a_target_takes_its_own_cell_the_oldest_first() {
+    let mut doc = story();
+    let c = super::commands(&mut doc);
+    let own = |d: &&fastgate_status::TargetDay| d.project == super::FASTGATE && d.kind == "test";
+    let ages: Vec<u32> = c
+        .targets
+        .iter()
+        .filter(own)
+        .filter(|d| d.full.count() > 0)
+        .map(|d| d.age)
+        .collect();
+    let days: [Option<u64>; 30] =
+        crate::model::speed::daily(c, (super::FASTGATE, "test", "fastgate"));
+    for (at, day) in days.iter().enumerate() {
+        let age = (29 - at) as u32;
+        assert_eq!(day.is_some(), ages.contains(&age), "age {age}");
+    }
 }

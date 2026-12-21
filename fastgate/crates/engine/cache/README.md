@@ -31,5 +31,5 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 Unit tests sit beside the code. The larger suites are in `src/declared/tests/` and `src/ordinary/tests/` (the disable marker in `src/ordinary/tests/disabled.rs`), and `input/fingerprint.rs`, `inventory.rs`, `probe.rs`, `ordinary/lookup.rs` and the `maintenance` files hold their own. Run them with `fastgate run engine` from the repo root, or from `fastgate`:
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test -p fastgate-cache
+cargo test -p fastgate-cache   # under the repository's memory guard, which AGENTS.md names
 ```

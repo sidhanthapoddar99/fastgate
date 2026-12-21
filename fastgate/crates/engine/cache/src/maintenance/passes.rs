@@ -161,14 +161,7 @@ mod tests {
         let folder = home.path(Area::Cache).join(project.folder_name());
         let folder = folder.join(CacheShare::Results.name()).join(ORDINARY);
         let checkout = tempfile::tempdir().unwrap();
-        let mut git = std::process::Command::new("git");
-        assert!(
-            git.args(["init", "-q"])
-                .arg(checkout.path())
-                .status()
-                .unwrap()
-                .success()
-        );
+        fastgate_base::test_git::git(checkout.path(), &["init", "-q"]);
         let repo = fastgate_workspace::git::Repo::open(checkout.path()).unwrap();
         let until = Instant::now() + Duration::from_secs(60);
         Files::look(&repo, &folder, &Default::default(), until).unwrap();

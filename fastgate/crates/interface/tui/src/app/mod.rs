@@ -81,6 +81,11 @@ pub(crate) struct App {
     asked: BTreeSet<String>,
     /// The project whose runs the document was last asked to list.
     pub(crate) runs_of: Option<String>,
+    /// The window of the list of runs last asked for, while the Runs page shows.
+    pub(crate) runs_asked: Option<fastgate_status::RunsAsk>,
+    /// End was pressed past the runs read: the bottom is asked for, and its last row is selected
+    /// when it comes.
+    pub(crate) runs_end: bool,
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
@@ -104,6 +109,7 @@ impl App {
                 project: None,
                 range: Range::Week,
                 look: Default::default(),
+                narrowed: false,
             },
             pages: Default::default(),
             trail: Vec::new(),
@@ -117,6 +123,8 @@ impl App {
             tickets: 0,
             asked: BTreeSet::new(),
             runs_of: None,
+            runs_asked: None,
+            runs_end: false,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,
@@ -152,10 +160,12 @@ impl App {
             Msg::Log { ticket, read } => self.log(ticket, read),
             Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
+            Msg::Marked { status, saved } => effects = self.marked(&status, saved),
             Msg::Offered(read) => self.offered_read(read),
             Msg::Catalogue(read) => self.catalogue_read(read),
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
             Msg::Updates(step) => self.updates_came(step),
+            Msg::NotRestarted(why) => self.not_restarted(&why),
             Msg::Export(step) => self.export_came(step),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
@@ -173,8 +183,7 @@ impl App {
     }
 
     fn resize(&mut self, size: (u16, u16)) {
-        let page = self.page.split();
-        if layout::widths_of(size, page) != layout::widths_of(self.size, page) {
+        if layout::widths_of(size, self.page) != layout::widths_of(self.size, self.page) {
             self.need = Need::Person;
         }
         self.size = size;
@@ -216,8 +225,10 @@ impl App {
         }
         clean::document(&mut doc);
         let abouts = self.held.take().map(|held| held.facts.abouts);
+        let mut facts = Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref());
+        facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
-            facts: Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref()),
+            facts,
             doc,
             came_ms: self.clock.steady_ms,
         });
@@ -265,7 +276,7 @@ impl App {
     pub(crate) fn cx(&self) -> Option<Cx<'_>> {
         let held = self.held.as_ref()?;
         let at_ms = held.doc.at_ms;
-        let (width, list, page, wide) = layout::widths_of(self.size, self.page.split());
+        let (width, list, page, wide) = layout::widths_of(self.size, self.page);
         Some(Cx {
             doc: &held.doc,
             facts: &held.facts,
@@ -284,6 +295,7 @@ impl App {
             list,
             page,
             wide,
+            runs_asked: self.runs_asked.as_ref(),
         })
     }
 

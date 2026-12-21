@@ -80,14 +80,26 @@ impl Drop for Outbox {
 }
 
 /// Reads a document at each second of the clock until nobody asks any more. `out` is dropped by
-/// the caller when this ends or panics.
-pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<Ask>) {
+/// the caller when this ends or panics. With each document it asks whether a newer fastgate took
+/// this program's place, so that costs no wake of its own.
+pub(super) fn documents(
+    mut source: impl Source,
+    actions: &dyn Actions,
+    out: &Outbox,
+    asks: &Receiver<Ask>,
+) {
     if !out.put(source.first(), true) {
         return;
     }
     loop {
         if !out.put(source.status(), false) {
             return;
+        }
+        if let Some(found) = actions.replaced() {
+            let told = Mail::Said(Msg::Updates(UpgradeMove::Replaced(found)));
+            if out.mail.send(told).is_err() {
+                return;
+            }
         }
         let wait = Duration::from_millis(to_second(fastgate_base::time::now_ms()));
         let first = match asks.recv_timeout(wait) {
@@ -103,6 +115,7 @@ pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<A
                 Ask::Cases(wanted) => source.want_cases(wanted),
                 Ask::Activity(wanted) => source.want_activity(wanted),
                 Ask::RunsOf(project) => source.want_runs_of(project),
+                Ask::RunsWindow(ask) => source.want_runs_window(ask),
             }
         }
         if refresh {
@@ -142,6 +155,14 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
     for work in todo {
         let done = match work {
             Work::Save(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
+            Work::Mark {
+                project,
+                key,
+                status,
+            } => Msg::Marked {
+                saved: actions.set_suggestion(&project, &key, &status),
+                status,
+            },
             Work::About(key) => Msg::About {
                 read: actions.about(&key),
                 key,

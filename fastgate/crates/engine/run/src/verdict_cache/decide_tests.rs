@@ -53,13 +53,7 @@ fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
     // The machine's own compiler may be a version manager's stand-in, which would be asked too.
     let rustc = bin.join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
     fs::hard_link(&cargo, rustc).unwrap();
-    let base = std::env::var_os("PATH").unwrap_or_default();
-    let mut entries = vec![bin];
-    entries.extend(std::env::split_paths(&base));
-    let path = std::env::join_paths(entries)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let path = crate::verdict_cache::test_path::with(&[bin]);
     let mut env = BTreeMap::new();
     env.insert("PATH".into(), path);
     env
@@ -407,7 +401,9 @@ fn keys_and_each_build(
     };
     let environment = written_environment(loaded, target, &job.effective);
     let alone = |of: &TargetConfig, built| {
-        let action = action(loaded, (target, of), &steps, built).expect("a Rust target's action");
+        let none = super::around::Inherits::new();
+        let action =
+            action(loaded, (target, of), (&steps, &none), built).expect("a Rust target's action");
         let keyed = KeyedRun {
             action: &action,
             settings: &settings(of),

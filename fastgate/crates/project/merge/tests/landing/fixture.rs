@@ -3,7 +3,6 @@
 
 use fastgate_merge::{Driver, Ended, GateVerdict, Request, merge};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub(crate) struct Repo {
     pub(crate) _dir: tempfile::TempDir,
@@ -13,9 +12,7 @@ pub(crate) struct Repo {
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = fastgate_base::test_git::command(dir)
         .args(args)
         .output()
         .unwrap();

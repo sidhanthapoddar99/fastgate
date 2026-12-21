@@ -61,7 +61,7 @@ pub(crate) fn worker_args_for(
     live: Option<&fastgate_link::events::Endpoint>,
     args: impl IntoIterator<Item = OsString>,
 ) -> std::io::Result<Vec<OsString>> {
-    let exe = std::env::current_exe()?;
+    let exe = fastgate_base::own_program::startable()?;
     let selected = serde_json::to_string(&Handed {
         plan,
         own_output: own_output::files().to_vec(),

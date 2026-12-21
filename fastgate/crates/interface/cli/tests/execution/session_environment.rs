@@ -1,3 +1,6 @@
+mod git_local;
+#[cfg(unix)]
+mod hidden_path;
 mod overrides;
 mod reuse;
 mod starter;

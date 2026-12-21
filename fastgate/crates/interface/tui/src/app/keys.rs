@@ -261,6 +261,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "n",
+        "show or hide narrowed runs, those given --filter or --case",
+        &[(Char('n'), Act::Narrowed)],
+    ),
+    key(
+        PAGE,
         "Tab",
         "Analytics: the next tab, and Shift+Tab the one before, also v and V",
         &[
@@ -269,6 +275,12 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('v'), Act::Tab(1)),
             (Char('V'), Act::Tab(-1)),
         ],
+    ),
+    key(
+        PAGE,
+        "x",
+        "Improve: set the suggestion's status: in progress, fixed, dropped, open again",
+        &[(Char('x'), Act::Mark)],
     ),
     key(
         PAGE,
@@ -284,6 +296,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(
+        PAGE,
+        "o",
+        "Errors: the cause's newest run, on the Runs page",
+        &[(Char('o'), Act::OpenRun)],
+    ),
+    key(
         SETTING,
         "c",
         "a config file's box: copy its path",
@@ -294,6 +312,18 @@ pub(crate) const TABLE: &[Key] = &[
         "r",
         "read everything again",
         &[(Char('r'), Act::Refresh)],
+    ),
+    key(
+        &[
+            Where::Menu,
+            Where::Page,
+            Where::Opened,
+            Where::Setting,
+            Where::Help,
+        ],
+        "R",
+        "restart into the newer fastgate installed in this one's place",
+        &[(Char('R'), Act::Restart)],
     ),
     key(
         &[

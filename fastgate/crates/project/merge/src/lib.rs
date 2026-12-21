@@ -117,6 +117,9 @@ pub struct Report {
     /// The after-merge command's failure; the landing stands.
     #[serde(skip)]
     pub after: Option<Box<Diagnostic>>,
+    /// What a successful after-merge command printed on standard output, such as a next step;
+    /// `None` when none ran or it failed.
+    pub after_output: Option<String>,
 }
 
 /// One stage's time.

@@ -169,7 +169,10 @@ fn about(app: &App, over_run: bool, width: u16) -> (String, Vec<Line<'static>>) 
     };
     let mut lines = wrapped(t, Role::Text, about, width);
     let own = |(word, means): &(&str, &str)| ((*word).to_owned(), (*means).to_owned());
-    let pairs = pairs(t, words.iter().map(own).collect(), width);
+    let mut said: Vec<(String, String)> = words.iter().map(own).collect();
+    let toggle = crate::shell::bars::filter::narrowed_says(app.page).filter(|_| !over_run);
+    said.extend(toggle.map(|says| ("narrowed".to_owned(), says.to_owned())));
+    let pairs = pairs(t, said, width);
     if !pairs.is_empty() {
         lines.push(Line::default());
         lines.extend(pairs);

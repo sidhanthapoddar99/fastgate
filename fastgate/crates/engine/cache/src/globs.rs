@@ -86,7 +86,7 @@ pub(crate) fn start(glob: &str) -> &str {
 
 pub(crate) fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
     PatternSet::new(patterns, "ignored input", &mut Vec::new())
-        .ok_or_else(|| Unkeyable("an ignored input glob could not be compiled".into()))
+        .ok_or_else(|| Unkeyable::new("an ignored input glob could not be compiled".into()))
 }
 
 #[cfg(test)]

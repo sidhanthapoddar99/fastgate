@@ -80,10 +80,9 @@ impl Runner for CommandRunner<'_> {
             let mut miss = Executed::stopped(Diagnostic::error(
                 &code::FILTER_MATCHES_NOTHING,
                 format!(
-                    "target `{}`: {} `{}` does not match it, and a command target runs whole",
+                    "target `{}`: {} does not match it, and a command target runs whole",
                     ctx.target,
-                    f.flag(),
-                    f.text()
+                    f.shown(|text| format!("`{text}`")),
                 ),
             ));
             if let Listing::Unknown(d) = miss.inventory {

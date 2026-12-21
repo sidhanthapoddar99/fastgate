@@ -1,7 +1,7 @@
 # A product of several apps under apps/, with one PostgreSQL schema, a shared frontend package and
-# the repository's own `ctl check`. It also holds the optional checks a stage close-out runs by
+# the repository's own check script. It also holds the optional checks a stage close-out runs by
 # name: dead code, security scans, property tests, benchmarks and copy-paste. The tree:
-#   ctl, scripts/                    the repository's command; `ctl check` proves the layout
+#   scripts/                         the repository's scripts; scripts/check.sh proves the layout
 #   .mise.toml                       pins every tool, so each worktree checks with the same versions,
 #                                    sqlx-cli included
 #   knip.json                        the dead-code census of the TypeScript apps, at the root
@@ -36,14 +36,17 @@ docs = "exclude"            # Markdown, docs/ and README are no test input.
 # A change to a migration selects every target on this database. Set `image`, `schemas` and
 # `build-template` to the project's own: the image production runs (here pgvector, for its `vector`
 # type), the schemas its migrations fill, and its own migration command. A project that migrates
-# in a container instead runs that container here.
-# Name a schema of the project's own, never `public`: fastgate creates each listed schema before the
-# build, and every new database already has `public`, so the build stops (SQLSTATE 42P06).
-# The build runs as a role that owns the schemas but is no superuser, so up to 0.4.3 a migration
-# that creates an extension needing one, such as `vector`, is refused ("permission denied").
+# in a container instead runs that container here, joined to the server's network with
+# `--network container:$SERVER` and `SERVER = "{container}"` in `build-env` (fastgate 0.4.4 and
+# newer); inside that network the server listens on 5432, not on the port in `{url}`.
+# Name a schema of the project's own: fastgate creates each listed schema before the build, so it
+# refuses at load (FG2013) a name PostgreSQL already has or reserves: `public`,
+# `information_schema` and any name that starts with `pg_`.
+# The build signs in as a superuser, as the image lets the project's own migrations do, so its
+# first migration may run `CREATE EXTENSION IF NOT EXISTS vector` (fastgate 0.4.4 and newer).
 # Each copy renames its schemas to `test_<hex>`, so the app reaches its tables through the search
-# path, never by a schema prefix. A copy's `{url}` sets that path; the worker URLs do not (see
-# `api` in .fastgate/boundaries/service.toml).
+# path, never by a schema prefix. A copy's `{url}` and each worker URL set that path (see `api` in
+# .fastgate/boundaries/service.toml).
 [database.app]
 description = "The product's schema, migrated with SQLx"
 image = "pgvector/pgvector:1.0.0-pg18"

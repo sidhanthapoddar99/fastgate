@@ -93,6 +93,6 @@ fn a_skipped_test_counts_only_when_nothing_else_was_asked_for() {
     ];
     let count = |filter: Option<Filter>| judged(&rows, filter.as_ref()).len();
     assert_eq!(count(None), 1);
-    assert_eq!(count(Some(Filter::Holds("x".into()))), 1);
+    assert_eq!(count(Some(Filter::Holds(vec!["x".into()]))), 1);
     assert_eq!(count(Some(Filter::Case(CaseId("A later".into())))), 2);
 }
