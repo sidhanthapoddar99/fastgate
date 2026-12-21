@@ -4,11 +4,17 @@ mod native;
 use crate::process::Launcher;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 pub(crate) struct Cases<'a> {
     batch: Batch<'a>,
-    parent: &'a Workers,
+    // Borrow the handoff only. The owner keeps the process handles.
+    capture: &'a Arc<super::Session>,
+    deferred: &'a [(String, Option<String>)],
+    faults: &'a Mutex<Vec<String>>,
+    exports: &'a BTreeMap<String, String>,
+    loss: &'a [Arc<AtomicBool>],
     target: &'a str,
     run: &'a fastgate_workspace::config::Run,
     width: u32,
@@ -21,7 +27,11 @@ impl<'a> Cases<'a> {
             .resources
             .expect("resource grant held through target");
         Self {
-            parent,
+            capture: &parent.capture,
+            deferred: &parent.deferred,
+            faults: &parent.case_faults,
+            exports: &parent.exports,
+            loss: &parent.loss,
             batch: Batch::new(req, t, loaded, grant, parent.until),
             target: t.name,
             run: t.run,
@@ -40,15 +50,15 @@ impl<'a> Cases<'a> {
         let failed = |why: String| {
             Diagnostic::error(&CANNOT_START, format!("resource for {label}: {why}")).boxed()
         };
-        if !lock(&self.parent.case_faults).is_empty() {
+        if !lock(self.faults).is_empty() {
             return Err(failed("earlier case did not retire cleanly".into()));
         }
-        let mut workers = Workers::with_capture(self.parent.capture.clone(), self.parent.until);
-        workers.exports.clone_from(&self.parent.exports);
-        workers.loss.clone_from(&self.parent.loss);
+        let mut workers = Workers::with_capture(self.capture.clone(), self.batch.until);
+        workers.exports.clone_from(self.exports);
+        workers.loss.extend_from_slice(self.loss);
         let mut instance = Instance {
             grant: self.batch.grant,
-            faults: &self.parent.case_faults,
+            faults: self.faults,
             workers: Some(workers),
         };
         if let Err(why) = self.start(label, launcher, instance.active()) {
@@ -60,7 +70,7 @@ impl<'a> Cases<'a> {
 
     fn start(&self, label: &str, launcher: &Launcher, workers: &mut Workers) -> Result<(), String> {
         self.batch.check_ready(workers)?;
-        for (name, proof) in &self.parent.deferred {
+        for (name, proof) in self.deferred {
             self.batch
                 .start_private(name, label, proof.as_deref(), workers, None)?;
         }
