@@ -7,16 +7,43 @@ Failures you can read
 - The live view reads a failure the same way on every page: its kind, a short gist with long values folded, and the two sides of a comparison. A failed run's row on the Runs page keeps its time bar and marks at its end how much failed and where. The Causes page keeps room for each cause's gist first, and where space is short its Where keeps the file, the line and the target before the folders.
 - An agent's failure block names the failure's kind and gist on its first line. When that line folds a long value, the whole first cause line follows it, so the two sides of a comparison stay readable, in seven lines at most.
 - The mouse over a target's row of a run's time line marks the row and tells its facts, as Tab does, without reading its log or changing the chosen target.
-- A click on the project chip of the Runs page's filter line opens the project list, also when that click opened the page.
+- One click on a project or days chip, or on the switch under the machine, works on every filtered page, also when that click opened the page. In the project list a click picks a row, a click outside closes it as Esc does, and its foot names both.
+- Every page shows the selected row in one Details panel. A command stands as a block with a `[copy]` button, and `c` copies it. A time shows its comparison in colour and sign. Where the list would lose its core columns, Details stands under it instead of beside it.
+- The Errors page names each cause by its kind (assertion, panic, exit N, timed out, not run) and the test it was met in, and leaves the whole message to Details. `o` in Details opens the cause's newest run on the Runs page, and Esc comes back.
+- A failed template build shows its notes, the build's last lines and its log's path, wherever the run shows the error: the end summary, `--agent`, `run.log` and `fastgate last`.
+- A case supervisor that fails names its reason (FG6027) on macOS too, cut to 400 bytes, instead of only its exit status.
+- When a target makes a new Git-ignored folder while other targets wait on the same steps, FG6025 names the folder, the targets that may have made it, and the `.fastignore` line that settles it: `/<folder>` if no test reads it, `!/<folder>` to keep it counted.
 
 Speed
 
+- A `!` line in a `.fastignore` widens selection only for the targets that can reach a Git-ignored file it keeps. Before, one such line, as `fastgate config migrate` writes, selected every target on every change: a one-line edit in a large workspace ran 28 targets instead of 2. `fastgate plan` names the file and line that widened it.
 - A formatter unit that checks file by file, such as oxfmt, asks the tool about the files it skipped last time, such as images, fonts and lock files, in one call of their own. On a 3,669-file web tree whose formatter skips 123 files, a run starts the tool 4 times instead of 437. The tool's own counts still decide every file, so a stale list costs starts, never a pass.
+
+Database tests
+
+- A migration may create what the project's image allows a superuser, such as `CREATE EXTENSION vector`: the template build starts from `template1` and signs in as a superuser of the test server's own. Each copy's role still owns its copy and is no superuser. The template key changes, so each template builds once again.
+- A schema PostgreSQL already has or reserves, `public`, `information_schema` or a `pg_` name, is refused when the config loads (FG2013), because no template with it could build.
+- The URLs pytest-xdist workers get through `worker-urls-env` carry their copy's search path, as `{url}` does, so a plain query finds the copy's tables.
+- `{container}` names the test server's Docker container, so a build, a test's `env` or a hook can join its network with `--network container:{container}`.
+
+Commands
+
+- `fastgate merge` shows what a successful `[merge] after` command printed, in its text and as `merge.after_output` in `--json`.
+- `fastgate update` and the live view's Install write only over a file that answers as a fastgate, on every system, and compare the release with the version that file names. After another update replaced the program, the live view says `fastgate <version> is installed; press R to restart.`, and `R` starts the new program in its place, in the same pane.
+
+Fixes
+
+- Tests and steps never see the caller's git variables, such as `GIT_DIR` from a git hook, `git bisect run` or `git rebase --exec`, so a test's `git init` can no longer turn the caller's repository into a bare one. A target's own `env` can still set one.
+- A `PATH` folder fastgate leaves out by name, such as a Python environment called `.env` inside the checkout, is named once with FG6024 and the fix, rename it to `.venv`. A target whose program is only in such a folder stops with FG6024, and a kept `python3` ahead of it is still found.
+- A unit launched by `bun run` or `bun` starts the tool's own file, so a package script named after the tool, such as `tsc`, never runs in its place.
+- On macOS, a path under a system link that only root can change, such as `/var` or `/tmp`, is followed and verified instead of refused, and so are `/bin` and `/lib` on Linux. A link its user can change is still refused.
+- On macOS, a process group whose leader ended before fastgate first looked at it is named, so its start no longer fails.
 
 The agent skill
 
 - The skill holds a testing guide: static checks, tests and suites, test speed, review passes and state machines. It adds templates for a starter project, a Bun web app and an apps stack, with a schema of its own. The starter shows `[merge]` hooks for a repository that raises its version at merge.
 - The install page names 0.4.3's known limits and what the test database build cannot do yet. The skill names every command and flag an agent types, including `fastgate config schema --fragment`, `fastgate run --max-output` and `--write-cap`, `fastgate tui theme` and `--project` on `cache` and `queue cancel`.
+- The skill names the git variables tests never see, the `PATH` folders fastgate leaves out, which `.fastignore` lines widen selection, FG6025's hint, and the test database's superuser build, `{container}` and reserved schemas.
 
 Inside fastgate
 
