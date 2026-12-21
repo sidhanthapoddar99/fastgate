@@ -9,7 +9,8 @@ const START_CONFLICT: &str = concat!(
 #[test]
 fn a_child_start_conflict_retries_the_same_invocation_with_the_same_cutoff() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    // No longer than the retry window, so the retry must keep this very deadline.
+    let deadline = Instant::now() + STOP_RETRY_WINDOW;
     let mut stops = 0;
     retire_object_with(
         invocation,
@@ -37,7 +38,8 @@ fn a_child_start_conflict_retries_the_same_invocation_with_the_same_cutoff() {
 #[test]
 fn a_retry_cannot_stop_a_replacement_invocation() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // No longer than the retry window, so the retry must keep this very deadline.
+    let deadline = Instant::now() + STOP_RETRY_WINDOW;
     let mut stops = 0;
     let error = retire_object_with(
         invocation,

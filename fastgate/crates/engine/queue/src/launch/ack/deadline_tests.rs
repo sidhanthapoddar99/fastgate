@@ -11,7 +11,8 @@ fn a_late_startup_receipt_never_authorizes_the_launcher() {
 
     let starter = path.clone();
     let ((result, launcher), resume) = stalls::with(stalls::Point::StartupAck, || {
-        let cutoff = MonotonicDeadline::after(Duration::from_secs(1)).unwrap();
+        // The pause must end before the cutoff, or the write is never tried.
+        let cutoff = MonotonicDeadline::after(Duration::from_secs(3)).unwrap();
         let advisory = cutoff
             .advisory(|| std::thread::sleep(Duration::from_millis(1500)))
             .unwrap();
