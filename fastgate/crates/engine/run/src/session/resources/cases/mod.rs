@@ -21,6 +21,7 @@ impl Retirement {
         mut workers: Workers,
         grant: Option<&dyn ResourceGrant>,
         gone: bool,
+        startup: Option<ResourceFault>,
     ) {
         if !gone || workers.uncertain.load(std::sync::atomic::Ordering::Acquire) {
             // A sibling can still be running. The target will prove group
@@ -34,10 +35,14 @@ impl Retirement {
         let uncertain = workers.uncertain.clone();
         let faults = workers.finish(grant, gone, false);
         let unknown = uncertain.load(std::sync::atomic::Ordering::Acquire);
-        if unknown || !faults.is_empty() {
+        if unknown || !faults.is_empty() || startup.is_some() {
             let mut state = lock(owner);
             state.setup_uncertain |= unknown;
-            state.faults.extend(faults);
+            match startup {
+                Some(why) if faults.is_empty() => state.startup.push(why),
+                Some(why) => state.faults.push(why.then(faults)),
+                None => state.faults.extend(faults),
+            }
         }
     }
 }
@@ -100,11 +105,11 @@ impl<'a> Cases<'a> {
         if let Err(why) = self.start(label, launcher, instance.active()) {
             // Only the target owner can append command output after
             // the runner closes its log. Keep the full, redacted fault.
-            let why = why.hide(&instance.active().published.borrow());
-            lock(self.retirement)
-                .startup
-                .push(why.within(|why| format!("resource for {label}: {why}")));
-            instance.close(true);
+            let why = instance
+                .active()
+                .protect(why)
+                .within(|why| format!("resource for {label}: {why}"));
+            instance.finish(true, Some(why));
             return Err(failed("private setup failed".into()));
         }
         Ok(instance)
@@ -161,20 +166,20 @@ impl Instance<'_> {
         )
     }
     pub(crate) fn close(mut self, gone: bool) {
-        self.finish(gone);
+        self.finish(gone, None);
     }
 
-    fn finish(&mut self, gone: bool) {
+    fn finish(&mut self, gone: bool, startup: Option<ResourceFault>) {
         let Some(workers) = self.workers.take() else {
             return;
         };
-        Retirement::end(self.retirement, workers, Some(self.grant), gone);
+        Retirement::end(self.retirement, workers, Some(self.grant), gone, startup);
     }
 }
 
 impl Drop for Instance<'_> {
     fn drop(&mut self) {
-        self.finish(false);
+        self.finish(false, None);
     }
 }
 
@@ -219,7 +224,7 @@ mod tests {
         });
         case.uncertain
             .store(stuck, std::sync::atomic::Ordering::Release);
-        Retirement::end(&owner.retirement, case, None, stuck);
+        Retirement::end(&owner.retirement, case, None, stuck, None);
         let state = lock(&owner.retirement);
         assert!(
             !state.faults.is_empty() && file.exists(),

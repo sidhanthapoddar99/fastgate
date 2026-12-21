@@ -238,3 +238,62 @@ fn a_short_waiter_expires_without_stopping_a_long_waiter() {
 mod admission;
 
 mod retirement;
+
+#[test]
+fn clean_retirement_after_private_setup_failure_allows_the_next_serial_file() {
+    service(|p, root, env| {
+        let dir = p.dir.path();
+        common::write(
+            dir,
+            ".fastgate/boundaries/api.toml",
+            r#"paths=['cases/**']
+resources=['web','copy']
+[target.a]
+runner='command'
+per-file={files=['cases/a.txt'],command=['sh','client.sh','{file}']}
+[target.b]
+runner='command'
+per-file={files=['cases/b.txt'],command=['sh','client.sh','{file}']}
+"#,
+        );
+        common::write(
+            dir,
+            ".fastgate/resources/copy.yaml",
+            r#"inputs: []
+start:
+  - run: ['true']
+ready:
+  - run: [sh, -c, 'if test "$FASTGATE_CASE" = cases/a.txt; then echo "private ready failed"; exit 1; fi']
+stop:
+  - run: ['true']
+"#,
+        );
+        for name in ["a", "b"] {
+            common::write(dir, &format!("cases/{name}.txt"), name);
+        }
+        common::commit(dir, "serial failure with a clean stop");
+        let (doc, out) = p.json(
+            &[
+                "run",
+                "a",
+                "b",
+                "--no-fail-fast",
+                "--write-cap",
+                "1073741824",
+                "--json",
+            ],
+            env,
+        );
+        assert!(
+            !out.status.success() && doc.to_string().contains("private ready failed"),
+            "{doc}"
+        );
+        let started = fs::read_to_string(root.join("starts")).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("uses")).ok(),
+            Some(started.clone()),
+            "{doc}"
+        );
+        assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), started);
+    });
+}

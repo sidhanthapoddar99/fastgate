@@ -161,14 +161,14 @@ enum Borrower {
 impl Store {
     /// The caller closed this generation before dropping the lock, so
     /// its pin set can only shrink. Subscribe before reading it.
-    pub fn wait_for_service_return(
+    pub fn wait_for_service_return<E: From<String> + From<&'static str>>(
         &self,
         requester: &Registration,
         prefixes: (&str, &str),
         until: std::time::Instant,
-        recover: &dyn Fn(&Registration) -> std::result::Result<(), String>,
+        recover: &dyn Fn(&Registration) -> std::result::Result<(), E>,
         cancelled: &dyn Fn() -> bool,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), E> {
         use notify::{
             EventKind, Watcher,
             event::{AccessKind, AccessMode},

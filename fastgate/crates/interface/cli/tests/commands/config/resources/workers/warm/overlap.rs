@@ -155,15 +155,21 @@ fn warm_cancel_during_prepare_cleans_the_recorded_service_before_any_copy() {
 
 #[test]
 fn a_borrower_killed_after_the_replacement_is_admitted_is_collected_in_that_run() {
-    drain_after_death(false);
+    drain_after_death(false, None);
 }
 
 #[test]
 fn warm_drain_keeps_an_unrelated_failed_stop_charged_without_refusing_a_returned_pin() {
-    drain_after_death(true);
+    drain_after_death(true, None);
 }
 
-fn drain_after_death(unrelated: bool) {
+#[test]
+fn a_drain_shows_the_failed_stop_reason_or_the_withholding_notice() {
+    drain_after_death(false, Some(false));
+    drain_after_death(false, Some(true));
+}
+
+fn drain_after_death(unrelated: bool, secret: Option<bool>) {
     use crate::commands::config::resources::cleanup::recovery::interrupt_collector;
     warm(SERVICE, |p, root, log, env| {
         let (notice, hold) = barrier();
@@ -223,6 +229,32 @@ stop:
             ".fastgate/resources/scripts/service.sh",
             &helper,
         );
+        if let Some(hide) = secret {
+            // Only the generation can mark this run sensitive.
+            let client = p.dir.path().join("client.sh");
+            fs::write(
+                &client,
+                fs::read_to_string(&client)
+                    .unwrap()
+                    .replace("PRIVATE_FILE", "COPY_FILE"),
+            )
+            .unwrap();
+            let helper = helper.replace("PRIVATE_FILE", "COPY_FILE").replace(
+                "stop)",
+                r#"stop)
+    if test ! -f "$EVENTS/allow"; then echo "copy stop refused" >&2; exit 1; fi"#,
+            );
+            let helper = if hide {
+                helper
+            } else {
+                helper.replace("ADMIN_TOKEN", "ADMIN_MODE")
+            };
+            common::write(
+                p.dir.path(),
+                ".fastgate/resources/scripts/service.sh",
+                &helper,
+            );
+        }
         common::commit(p.dir.path(), "owner dies while another run drains");
         std::thread::scope(|scope| {
             let active = scope.spawn(|| interrupt_collector(p, env, RUN, kill));
@@ -247,8 +279,22 @@ stop:
             drop(active.join().unwrap());
             probe.write_all(b"x").unwrap();
             let (doc, out) = replacement.join().unwrap();
-            assert!(out.status.success(), "{doc}");
+            if let Some(hide) = secret {
+                assert!(!out.status.success());
+                let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+                for text in [doc["diagnostics"].to_string(), log] {
+                    assert_eq!(text.contains("copy stop refused"), !hide, "{text}");
+                    assert_eq!(text.contains("may hold a secret"), hide, "{text}");
+                }
+            } else {
+                assert!(out.status.success(), "{doc}");
+            }
         });
+        if secret.is_some() {
+            fs::write(root.join("allow"), "").unwrap();
+            run(p, GC, env);
+            return;
+        }
         if unrelated {
             let (doc, _) = p.json(&["resources", "status", "--json"], env);
             assert!(

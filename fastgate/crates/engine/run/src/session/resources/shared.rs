@@ -155,7 +155,7 @@ impl SharedService {
         ) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
-                let why = why.hide(&workers.published.borrow());
+                let why = workers.protect(why);
                 Err(why.then(workers.finish(Some(grant), true, false)))
             }
         }
@@ -200,6 +200,7 @@ impl Workers {
             super::warm::Scope {
                 parent: parent.into(),
                 cases: None,
+                borrower: self,
             },
         )?;
         let intent = (warm.is_some() || !spec.supervised())

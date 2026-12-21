@@ -300,6 +300,7 @@ mod tests {
             folders: vec![],
             secrets: Vec::new(),
             published: Default::default(),
+            generations: Default::default(),
             exports: Default::default(),
             until,
             capture,

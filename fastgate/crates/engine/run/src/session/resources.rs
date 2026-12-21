@@ -11,15 +11,12 @@ mod shared;
 pub use cleanup::recover_resource;
 pub use fault::ResourceFault;
 pub(super) use fault::blocked;
-use fault::{append, diagnostic};
+
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
 mod warm;
 mod worker;
-use super::{
-    Request, StopReason,
-    target::{In, Leaf, Outcome},
-};
+use super::{Request, target::In};
 use background::Server;
 use fastgate_resources::{Journal, Owner};
 use worker::Worker;
@@ -43,7 +40,7 @@ pub trait GenerationGuard: Journal {
         self: Box<Self>,
         until: Instant,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(), String>;
+    ) -> Result<(), ResourceFault>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
 }
 
@@ -99,6 +96,7 @@ pub(super) struct Workers {
     pub(super) secrets: Vec<String>,
     /// Hides what the resources published, also after the test took it.
     published: RefCell<Redactor>,
+    generations: Vec<warm::Mask>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -127,6 +125,7 @@ impl Workers {
             loss: Vec::new(),
             secrets: Vec::new(),
             published: RefCell::default(),
+            generations: Vec::new(),
             exports: Default::default(),
             held: Vec::new(),
             until,
@@ -158,10 +157,18 @@ impl Workers {
         self.published.replace(known.with_vars(values));
     }
 
+    fn protect(&self, why: ResourceFault) -> ResourceFault {
+        self.generations
+            .iter()
+            .fold(why.hide(&self.published.borrow()), |why, mask| {
+                mask.protect(why)
+            })
+    }
+
     /// Why a server that ended by itself no longer serves, when there is one.
     fn lost(&self) -> Option<ResourceFault> {
         let ended = self.servers.iter().find(|server| server.ended())?;
-        Some(ended.fault().hide(&self.published.borrow()))
+        Some(self.protect(ended.fault()))
     }
 
     fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
@@ -180,8 +187,7 @@ impl Workers {
             self.uncertain
                 .store(true, std::sync::atomic::Ordering::Release);
         }
-        let mut faults = state.startup;
-        faults.append(&mut state.faults);
+        let mut faults = state.faults;
         let retired_at = Instant::now();
         // Every server is asked before the first is waited for.
         let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
@@ -208,7 +214,7 @@ impl Workers {
         } else if !self.held.is_empty() {
             faults.push("cleanup awaits verified borrower retirement".into());
         }
-        for (dir, data) in self.folders.into_iter().rev() {
+        for (dir, data) in self.folders.drain(..).rev() {
             // Disarm recursive removal. Only the acquired data tree may
             // be cleared. Leave a replaced or occupied parent for recovery.
             let wrapper = dir.keep();
@@ -225,34 +231,8 @@ impl Workers {
         }
         faults
             .into_iter()
-            .map(|fault| fault.hide(&self.published.borrow()))
+            .map(|fault| self.protect(fault))
             .collect()
-    }
-
-    pub(super) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
-        let faults =
-            self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
-        // Show the setup cause before the runner's missing-case report.
-        for (index, why) in faults.into_iter().enumerate() {
-            let (mut error, lines) = diagnostic(req, t, why);
-            if let Err(why) = append(&leaf.report.log, &lines) {
-                error
-                    .notes
-                    .push(format!("the log could not be written: {why}"));
-            }
-            if leaf.report.status == crate::TargetStatus::Failed {
-                leaf.report.diagnostics.push(error);
-            } else {
-                leaf.report.diagnostics.insert(index, error);
-            }
-            // A red test still disproves a previous pass when cleanup also fails.
-            if leaf.report.status != crate::TargetStatus::Failed {
-                leaf.report.status = crate::TargetStatus::NotRun;
-            }
-            leaf.retired = false;
-            leaf.outcome = Outcome::Failed(StopReason::CouldNotRun);
-        }
-        leaf
     }
 }
 
@@ -313,7 +293,7 @@ pub(super) fn prepare(
     let tickets = serial.acquire(req, t)?;
     let batch = Batch::new(req, t, loaded, grant, until);
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
-        let why = why.hide(&workers.published.borrow());
+        let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
         if !cleanup.is_empty() {
             serial.block_admission();
@@ -429,7 +409,8 @@ impl<'a> Batch<'a> {
             None,
             warm::Scope {
                 parent: self.slice,
-                cases: Some((&self.checked, workers)),
+                cases: Some(&self.checked),
+                borrower: workers,
             },
         )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;

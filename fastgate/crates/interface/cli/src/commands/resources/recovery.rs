@@ -351,7 +351,7 @@ pub(super) fn return_copies(
     prefix: &str,
     owner: &Registration,
     interrupted: impl Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     let records = store
         .abandoned_services_for(prefix, |lease| {
             !lease.kept_service() && lease.ticket.registration() == *owner
@@ -372,7 +372,7 @@ pub(super) fn return_copies(
         })
         .map_err(|why| why.cause)?;
     if let Some(error) = report.errors.into_iter().next() {
-        return Err(error.cause);
+        return Err(error.into());
     }
     Ok(())
 }

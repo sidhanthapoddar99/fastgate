@@ -15,7 +15,7 @@ fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
     let held = std::cell::Cell::new(Some(FileLock::exclusive(file).unwrap()));
     let end = std::time::Instant::now() + Duration::from_secs(2);
     let reason = store
-        .wait_for_service_return(
+        .wait_for_service_return::<String>(
             &requester,
             ("other", "abandoned"),
             end,
@@ -44,7 +44,7 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
     next.register_service("pin/y".into()).unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(1);
     let why = store
-        .wait_for_service_return(
+        .wait_for_service_return::<String>(
             &next.registration(),
             ("pin/", "pin/x"),
             end,
@@ -55,7 +55,7 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
     assert!(why.contains("conflicting"), "{why}");
     let peer = std::cell::Cell::new(Some(next));
     store
-        .wait_for_service_return(
+        .wait_for_service_return::<String>(
             &first.registration(),
             ("pin/", "pin/y"),
             end,
@@ -82,7 +82,7 @@ fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
     let end = std::time::Instant::now() + Duration::from_secs(2);
     let peer = std::cell::Cell::new(Some(first));
     store
-        .wait_for_service_return(
+        .wait_for_service_return::<String>(
             &next.registration(),
             ("pin/", "pin/x"),
             end,
@@ -149,7 +149,7 @@ fn kept_generation_waiters_rescan_when_one_claims_the_retired_slice() {
     let wait = |requester: Registration, signal: std::sync::mpsc::SyncSender<()>| {
         let signal = std::cell::Cell::new(Some(signal));
         store
-            .wait_for_service_return(
+            .wait_for_service_return::<String>(
                 &requester,
                 ("copy:", "copy:A"),
                 std::time::Instant::now() + Duration::from_secs(5),

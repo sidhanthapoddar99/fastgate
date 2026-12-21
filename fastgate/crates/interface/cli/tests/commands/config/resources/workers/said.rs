@@ -271,3 +271,28 @@ fn a_failed_private_case_keeps_the_cause_and_hides_its_published_value() {
         });
     }
 }
+
+#[test]
+fn an_early_private_server_exit_is_logged_once_for_the_case() {
+    let start = NOISY.replace("    env", "    background: true\n    env");
+    let ready = "ready:\n  - run: [python3, -c, 'import signal; signal.pause()']\n";
+    with_noise(
+        &format!("inputs: []\nstart:\n{start}{ready}stop: []\n"),
+        |p, _, env| {
+            common::write(
+                p.dir.path(),
+                ".fastgate/boundaries/api.toml",
+                &format!(
+                    "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                    native::FILES
+                ),
+            );
+            common::write(p.dir.path(), "cases/one.txt", "one");
+            common::commit(p.dir.path(), "server exits during private setup");
+            let (doc, out) = p.json(&["run", "a", "--json"], env);
+            assert!(!out.status.success());
+            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+            assert_eq!(log.matches("the cause: port in use").count(), 1, "{log}");
+        },
+    );
+}

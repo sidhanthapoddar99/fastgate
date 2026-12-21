@@ -113,7 +113,7 @@ impl GenerationGuard for Held<'_> {
         self: Box<Self>,
         until: std::time::Instant,
         cancelled: &dyn Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), fastgate_run::session::ResourceFault> {
         let prefix = self
             .initial()
             .ok_or("generation unavailable")?

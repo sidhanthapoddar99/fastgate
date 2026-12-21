@@ -29,7 +29,7 @@ const MAX: usize = 1024 * 1024;
 const RECORD: &str = "stop.json";
 /// Marks a resource that published a secret, whose value no record may hold.
 const SECRET: &str = "secret-published";
-const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
+pub(super) const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
 this resource published. Run the command yourself to read it";
 
 fn digest(bytes: &[u8]) -> String {
@@ -48,7 +48,7 @@ pub(super) fn published_secret(home: &Path, entry: &Entry) -> Result<(), String>
 
 /// Whether the resource in `parent` published a secret, or its run was killed before it could
 /// record that.
-fn may_have_published(parent: &Claimed) -> Result<bool, String> {
+pub(super) fn may_have_published(parent: &Claimed) -> Result<bool, String> {
     if parent.read_bounded(SECRET, 1)?.is_some() {
         return Ok(true);
     }
@@ -305,8 +305,23 @@ pub(super) fn close(
         current = now;
         execute(&parent, digest, capture, &*check(current.clone())?).or_else(|why| {
             // The run that published a secret hides it. A later one cannot know what to hide.
-            let known = recovery.is_none() || !may_have_published(&parent)?;
-            Err(if known { why } else { why.withheld(WITHHELD) })
+            if recovery.is_some() {
+                let generation = entry
+                    .pin
+                    .as_ref()
+                    .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
+                    .transpose()?;
+                if may_have_published(&parent)?
+                    || generation
+                        .as_ref()
+                        .map(may_have_published)
+                        .transpose()?
+                        .unwrap_or(false)
+                {
+                    return Err(why.withheld(WITHHELD));
+                }
+            }
+            Err(why)
         })?;
         let completed = done.stop.as_mut().ok_or("missing receipt")?;
         completed.phase = Phase::Stopped;
