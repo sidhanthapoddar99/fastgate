@@ -79,32 +79,33 @@ fn an_input_that_moved_before_the_second_look_stores_no_pass() {
     assert!(!why.contains("a verified pass was stored"), "{why}");
 }
 
-#[test]
-fn a_build_folder_outside_the_checkout_is_left_to_the_build() {
-    let c = checkout();
-    let outside = c.dir.path().join("elsewhere");
-    fs::create_dir(&outside).unwrap();
-    let mut named = vec![
-        outside.join("plain"),
-        c.loaded.root.join("../elsewhere/dotted"),
-        // Nothing says where a `..` after a missing folder leads.
-        c.loaded.root.join("missing/../unclear"),
-    ];
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, c.loaded.root.join("link")).unwrap();
-        named.push(c.loaded.root.join("link/linked"));
-    }
+/// Runs a build that names each of `named` in turn, and checks that none is made. `outside` is a
+/// folder beside the checkout.
+fn assert_left_to_the_build(c: &Checkout, outside: &Path, named: Vec<std::path::PathBuf>) {
     for (at, folder) in named.into_iter().enumerate() {
         let lang = building(folder.clone());
         let dir = c.claim(&format!("run-{at}"));
         let languages = Languages::new().with(&lang);
         let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_leaves(asked(&c), &BTreeSet::new());
+        run.decide_leaves(asked(c), &BTreeSet::new());
         assert!(!folder.exists(), "{}", folder.display());
-        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-        assert!(!c.loaded.root.join("unclear").exists());
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
     }
+}
+
+#[test]
+fn a_build_folder_outside_the_checkout_is_left_to_the_build() {
+    let c = checkout();
+    let outside = c.dir.path().join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    let named = vec![
+        outside.join("plain"),
+        c.loaded.root.join("../elsewhere/dotted"),
+        // Nothing says where a `..` after a missing folder leads.
+        c.loaded.root.join("missing/../unclear"),
+    ];
+    assert_left_to_the_build(&c, &outside, named);
+    assert!(!c.loaded.root.join("unclear").exists());
 }
 
 /// `..` that leads back into the checkout names a folder there.
@@ -132,57 +133,6 @@ fn a_worker_leaves_the_folder_to_its_coordinator() {
     assert!(!folder.exists());
 }
 
-/// An ignored file that no declared read names is in no key, so only the watch can learn that a
-/// test read it. One that appears between the two looks must be watched like any other.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_ignored_file_new_between_the_looks_is_watched() {
-    let c = Checkout::with_sources(vec!["t".into()], |_| "read.txt", |_| "data/**".to_owned());
-    fs::create_dir(c.loaded.root.join("data")).unwrap();
-    c.write(".gitignore", "/data/fixture.log\n");
-    let lang = building(c.loaded.root.join("out"));
-    let languages = Languages::new().with(&lang);
-    let dir = c.claim("first");
-    let mut run = c.run(&c.home, &dir, &languages);
-    let mut decided = run.decide_all(&c.asked(&c.names));
-    c.write("data/fixture.log", "A");
-    run.make_build_folders(&c.asked(&c.names), &mut decided);
-    run.target_starts("t");
-    fs::read(c.loaded.root.join("data/fixture.log")).unwrap();
-    run.target_ends("t");
-    let finished = run.finish(&passing_report(&c.names), Ok(()));
-    let why = &finished.notes["t"].why;
-    assert!(why.contains("a verified pass was stored"), "{why}");
-
-    let decide = |name: &str| {
-        let dir = c.claim(name);
-        let mut run = c.run(&c.home, &dir, &languages);
-        run.decide_all(&c.asked(&c.names)).reused.len()
-    };
-    assert_eq!(decide("same"), 1);
-    c.write("data/fixture.log", "B");
-    assert_eq!(decide("edited"), 0, "the test read the file that changed");
-}
-
-/// A link whose target is missing leads nowhere until the first folder is made, and then outside.
-#[cfg(unix)]
-#[test]
-fn a_folder_that_makes_a_link_lead_outside_opens_no_way_there() {
-    let c = checkout();
-    let (root, outside) = (&c.loaded.root, c.dir.path().join("elsewhere"));
-    fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink("cache/../../elsewhere", root.join("link")).unwrap();
-    let lang = StubRust {
-        builds: vec![root.join("cache"), root.join("link/build")],
-        ..StubRust::default()
-    };
-    let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
-    let mut run = c.run(&c.home, &dir, &languages);
-    run.decide_leaves(asked(&c), &BTreeSet::new());
-    assert!(root.join("cache").is_dir() && root.join("link").is_dir());
-    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
-}
-
 /// A later target's build may never start, such as after a step that fails. A folder made for it
 /// all the same would cost a target that already ran its pass.
 #[test]
@@ -202,4 +152,75 @@ fn a_serial_run_makes_no_folder_after_a_command_ran() {
     let finished = run.finish(&passing_report(&c.names[..1]), Ok(()));
     let why = &finished.notes["t"].why;
     assert!(why.contains("a verified pass was stored"), "{why}");
+}
+
+/// Only Unix makes a link without a right that most accounts lack.
+#[cfg(all(test, unix))]
+mod links {
+    use super::*;
+
+    #[test]
+    fn a_build_folder_under_a_link_out_of_the_checkout_is_left_to_the_build() {
+        let c = checkout();
+        let outside = c.dir.path().join("elsewhere");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, c.loaded.root.join("link")).unwrap();
+        let named = vec![c.loaded.root.join("link/linked")];
+        assert_left_to_the_build(&c, &outside, named);
+    }
+
+    /// A link whose target is missing leads nowhere until the first folder is made, and then outside.
+    #[test]
+    fn a_folder_that_makes_a_link_lead_outside_opens_no_way_there() {
+        let c = checkout();
+        let (root, outside) = (&c.loaded.root, c.dir.path().join("elsewhere"));
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink("cache/../../elsewhere", root.join("link")).unwrap();
+        let lang = StubRust {
+            builds: vec![root.join("cache"), root.join("link/build")],
+            ..StubRust::default()
+        };
+        let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.decide_leaves(asked(&c), &BTreeSet::new());
+        assert!(root.join("cache").is_dir() && root.join("link").is_dir());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
+}
+
+/// Only Linux has the watch of the files that a target opens.
+#[cfg(all(test, target_os = "linux"))]
+mod watched {
+    use super::*;
+
+    /// An ignored file that no declared read names is in no key, so only the watch can learn that a
+    /// test read it. One that appears between the two looks must be watched like any other.
+    #[test]
+    fn an_ignored_file_new_between_the_looks_is_watched() {
+        let c = Checkout::with_sources(vec!["t".into()], |_| "read.txt", |_| "data/**".to_owned());
+        fs::create_dir(c.loaded.root.join("data")).unwrap();
+        c.write(".gitignore", "/data/fixture.log\n");
+        let lang = building(c.loaded.root.join("out"));
+        let languages = Languages::new().with(&lang);
+        let dir = c.claim("first");
+        let mut run = c.run(&c.home, &dir, &languages);
+        let mut decided = run.decide_all(&c.asked(&c.names));
+        c.write("data/fixture.log", "A");
+        run.make_build_folders(&c.asked(&c.names), &mut decided);
+        run.target_starts("t");
+        fs::read(c.loaded.root.join("data/fixture.log")).unwrap();
+        run.target_ends("t");
+        let finished = run.finish(&passing_report(&c.names), Ok(()));
+        let why = &finished.notes["t"].why;
+        assert!(why.contains("a verified pass was stored"), "{why}");
+
+        let decide = |name: &str| {
+            let dir = c.claim(name);
+            let mut run = c.run(&c.home, &dir, &languages);
+            run.decide_all(&c.asked(&c.names)).reused.len()
+        };
+        assert_eq!(decide("same"), 1);
+        c.write("data/fixture.log", "B");
+        assert_eq!(decide("edited"), 0, "the test read the file that changed");
+    }
 }
