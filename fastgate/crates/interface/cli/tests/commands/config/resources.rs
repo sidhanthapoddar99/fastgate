@@ -245,6 +245,9 @@ mod live;
 #[cfg(target_os = "linux")]
 mod prepare;
 
+#[cfg(target_os = "linux")]
+mod recipes;
+
 #[test]
 fn resource_helpers_warn_on_outside_scripts_even_when_listed() {
     let p = example();

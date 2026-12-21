@@ -1,0 +1,23 @@
+# A private Compose stack for each test worker, from one Compose file written for tests. See
+# compose-files/compose.test.yaml for what that file must hold.
+#
+# Copy docker.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
+inputs: [compose.test.yaml]
+# The IDs of the images on this machine. Pull them once: docker compose -f compose.test.yaml pull
+# Without this line a tag that moved could leave an old pass standing.
+identity:
+  run: [sh, .fastgate/resources/scripts/docker.sh, images, --file, compose.test.yaml]
+  env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+start:
+  # Compose would read `.env` beside the file by itself, so every step that reads the file says no.
+  - run: [docker, compose, --project-name, "fg-{id}", --file, compose.test.yaml,
+          up, --detach, --wait, --wait-timeout, "60", --no-build, --pull, never]
+    env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+ready:
+  - run: [sh, .fastgate/resources/scripts/docker.sh, export, "com.docker.compose.project=fg-{id}",
+          "6379", "REDIS_URL=redis://127.0.0.1:%p/0"]
+stop:
+  - run: [docker, compose, --project-name, "fg-{id}", --file, compose.test.yaml,
+          down, --volumes, --remove-orphans, --timeout, "0"]
+    env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+  - run: [sh, .fastgate/resources/scripts/docker.sh, removed, "com.docker.compose.project=fg-{id}"]

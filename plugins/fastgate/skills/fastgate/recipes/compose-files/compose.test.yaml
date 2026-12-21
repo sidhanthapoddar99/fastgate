@@ -1,0 +1,14 @@
+# One Compose file written for tests: compose.test.yaml in the project's root.
+services:
+  cache:
+    image: redis:8.6.10-alpine
+    # `timeout` ends the server after an hour if nothing ever stops it.
+    command: [timeout, "3600", redis-server, --save, "", --appendonly, "no"]
+    ports: ["127.0.0.1::6379"] # Docker picks a free port
+    tmpfs: ["/data:size=64m"] # the data lives in memory, and no volume is made
+    mem_limit: 256m
+    healthcheck: # what `up --wait` waits for
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      start_period: 30s
+      start_interval: 100ms
