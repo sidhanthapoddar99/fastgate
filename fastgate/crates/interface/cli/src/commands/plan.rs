@@ -176,7 +176,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
-    let mut o = outcome(&loaded, &made, rung(m))
+    let mut o = outcome(&loaded, &made, rung(m), word)
         .field("root", &loaded.root)
         .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
@@ -451,7 +451,7 @@ fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
     runview::last_times(loaded, names.map(|p| p.name.as_str()))
 }
 
-fn outcome(loaded: &Loaded, made: &Made, rung: Rung) -> Outcome {
+fn outcome(loaded: &Loaded, made: &Made, rung: Rung, word: &str) -> Outcome {
     let compiled = &loaded.compiled;
     let (times, warnings) = times_of(loaded, &made.plan);
     let mut body = text::plan(compiled, &times, &made.plan, &made.header);
@@ -461,7 +461,7 @@ fn outcome(loaded: &Loaded, made: &Made, rung: Rung) -> Outcome {
         ));
     }
     let left_out = opt_in::left_out(loaded, &made.plan, rung);
-    body.push_str(&opt_in::text(&left_out));
+    body.push_str(&opt_in::text(&left_out, word));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);

@@ -354,10 +354,10 @@ fn launch_worker(
     let known = crate::languages::answers();
     capture.write_all(&known).map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let mut argv = crate::frame::worker_args(plan).map_err(io_fault)?;
-    argv.splice(1..1, super::git_target::handoff_args());
+    let mut worker = crate::frame::worker_args(lease, plan).map_err(io_fault)?;
+    worker.words.splice(1..1, super::git_target::handoff_args());
     let launched = lease.run_to_end(
-        &argv,
+        &worker.words,
         StartWait::For(timeout),
         (Role::Gate, interrupt),
         |command| {

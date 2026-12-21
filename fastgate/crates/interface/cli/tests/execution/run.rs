@@ -876,7 +876,10 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
         }
     })
     .to_string();
-    let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);
+    s.write("plan.json", &plan);
+    let file = s.dir.path().join("plan.json");
+    let file = file.to_str().unwrap();
+    let out = s.run_env(&["__run", file, "run", "t", "--json"], &[]);
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["document"]["ok"], false);

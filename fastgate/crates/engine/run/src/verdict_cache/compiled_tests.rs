@@ -1,13 +1,23 @@
 //! The stamps a pass takes for what its build read beyond the declared inputs.
 
-use super::compiled::extra_compiled_stamps;
+use super::compiled;
 use super::shared_build_tests::{CONFIG, snapshot_fixture};
 use super::tests::committed_checkout;
 use crate::contract::{CompiledDigest, CompiledInputs};
-use fastgate_cache::input::{InputKind, declared_input, verify_inputs_at};
+use fastgate_cache::input::{InputKind, InputStamp, declared_input, verify_inputs_at};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
+
+fn extra_compiled_stamps(
+    compiled: &CompiledInputs,
+    root: &Path,
+    after: &fastgate_cache::declared::RunInputs,
+    env: (&BTreeMap<String, String>, &BTreeMap<String, String>),
+) -> Result<Vec<InputStamp>, String> {
+    compiled::extra_compiled_stamps(compiled, root, after, env).map(|extras| extras.stamps)
+}
 
 #[test]
 fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
@@ -219,5 +229,48 @@ mod linked {
             let moved = stamps(path, "home").unwrap_err();
             assert!(moved.contains("changed after the build"), "{path}: {moved}");
         }
+    }
+
+    /// Cargo watches every file of a package whose build script names none. Neither such a file nor
+    /// what a link among them leads to was named, but the compiler may name one of them as well.
+    #[test]
+    fn only_what_the_build_named_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(dir.path()).unwrap();
+        for name in [
+            "crate/src/lib.rs",
+            "crate/README.md",
+            "crate/NOTES.md",
+            "guide.md",
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        symlink("../guide.md", root.join("crate/latest.md")).unwrap();
+        fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), CONFIG)
+            .unwrap();
+        committed_checkout(&root);
+        let snap = snapshot_fixture("rustc 1.100.1", &root);
+        let digest = CompiledDigest::File(Sha256::digest(b"x").into());
+        let by_default = ["crate/README.md", "crate/NOTES.md", "crate/latest.md"];
+        let compiled = CompiledInputs {
+            files: by_default
+                .iter()
+                .chain(&["crate/src/../README.md"])
+                .map(|name| (root.join(name), digest.clone()))
+                .collect(),
+            by_default: by_default.map(|name| root.join(name)).into(),
+            ..Default::default()
+        };
+        let own = BTreeMap::new();
+        let extras =
+            compiled::extra_compiled_stamps(&compiled, &root, snap.inputs(), (&own, &own)).unwrap();
+        let held = |name: &str| {
+            let path = root.join(name);
+            extras.stamps.iter().any(|stamp| stamp.key().0 == path)
+        };
+        assert!(held("guide.md") && held("crate/NOTES.md"), "{extras:?}");
+        assert_eq!(extras.named, [root.join("crate/README.md")].into());
     }
 }

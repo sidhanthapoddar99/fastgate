@@ -5,12 +5,14 @@
 //! on the machine may read a listed file during a run.
 
 mod audit;
+mod compiled;
 mod learned;
 mod notice;
 mod observed;
 mod watch;
 
 pub use audit::{Audit, Unclaimed};
+pub use compiled::warning as compiled_warning;
 pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 

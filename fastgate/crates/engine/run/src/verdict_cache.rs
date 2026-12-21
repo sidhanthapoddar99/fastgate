@@ -35,7 +35,7 @@ mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
-pub use boundary::{Audit, Unclaimed, platform_warning};
+pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, SealedFile};
@@ -785,7 +785,7 @@ impl<'a> Run<'a> {
             }
             return Ok(why);
         }
-        let extra_stamps = match &target.compiled_inputs {
+        let extras = match &target.compiled_inputs {
             Some(compiled) => compiled::extra_compiled_stamps(
                 compiled,
                 &self.loaded.root,
@@ -795,9 +795,13 @@ impl<'a> Run<'a> {
                     &pending.launched,
                 ),
             )
+            .map(Some)
             .map_err(Unkeyable::new)?,
-            None => Vec::new(),
+            None => None,
         };
+        if let Some(extras) = &extras {
+            self.list_compiled(&target.name, &extras.named);
+        }
         let key = match (&pending.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
@@ -806,7 +810,7 @@ impl<'a> Run<'a> {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
-            artifacts.extend(extra_stamps);
+            artifacts.extend(extras.into_iter().flat_map(|extras| extras.stamps));
             artifacts.extend(std::mem::take(&mut pending.observed));
             if self.borrows(&target.name) {
                 self.defer(&pending, key, pass, artifacts);

@@ -113,7 +113,7 @@ A command unit is a `runner = "command"` target with a `rung` (`02_config.md` §
 - `--max-threads <n>` and `--max-memory <size>`, such as `8GiB`, keep one gate smaller than its share, within the queue's and the project's limits. Use them on a shared machine instead of changing the reserve, which needs the user's yes.
 - The check rung compares the tree with the commit the gate began from. A commit made while the tests ran is still checked, and a base that is no longer an ancestor of `HEAD` is a fault.
 - When the run's private database servers cannot be retired after the rungs, the rungs keep their verdicts and the cleanup error is added beside them: a gate that was green exits 3, a red one stays 1. `fastgate db gc --stop` retires the servers once nothing of the run is alive.
-- The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh.
+- The gate reuses passes as `run` does. `--no-cache` runs every target and unit fresh and saves no pass, so the gate after it runs them again. Leave it out of a gate whose passes you want to reuse.
 - `--exact <commit>` gates the checkout only while HEAD is that full commit ID and nothing is uncommitted or untracked, else exits 3. A script that lands what the gate passed uses it, as `fastgate merge` does.
 - `--test-target <name>` runs only that test target under the gate's lock. Repeat it for more. `--test-all` runs every default and affected test target without the other rungs.
 

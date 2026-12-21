@@ -1,6 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
-use super::recent::{Ancestors, Roots, Window};
+use super::recent::{Ancestors, Roots, Window, at, changed};
 pub use super::recent::{LeftOut, failed_at};
 use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,8 @@ impl FileReceipt {
         Ok(receipt)
     }
 
+    /// Compares every input with its stamp. The error names the first that changed or cannot be
+    /// read.
     pub fn verify(&self) -> io::Result<()> {
         if self.files.len() > MAX_FILES
             || self.files.keys().map(String::len).sum::<usize>() > MAX_PATH_BYTES
@@ -80,10 +82,12 @@ impl FileReceipt {
             return Err(invalid("too many native inputs to verify"));
         }
         for (name, stamp) in &self.files {
-            if identify(Path::new(name), stamp.kind)? != stamp.digest {
-                return Err(super::recent::changed(
-                    "a native input changed after it was observed",
-                ));
+            let path = Path::new(name);
+            if at(path, identify(path, stamp.kind))? != stamp.digest {
+                return at(
+                    path,
+                    Err(changed("a native input changed after it was observed")),
+                );
             }
         }
         Ok(())
@@ -346,4 +350,34 @@ fn stamp(path: &Path, meta: &Metadata) -> io::Result<[u64; 8]> {
 
 fn invalid(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_input_that_changed_or_went_missing_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        // Resolved, because a receipt takes only paths that hold no `..`.
+        let root = fastgate_base::path::canonical(dir.path()).unwrap();
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+        let (kept, moved) = (path("kept.d.ts"), path("moved.d.ts"));
+        for file in [&kept, &moved] {
+            std::fs::write(file, "one").unwrap();
+        }
+        let receipt = FileReceipt::take([kept.as_str(), moved.as_str()]).unwrap();
+        receipt.verify().unwrap();
+
+        std::fs::write(&moved, "another").unwrap();
+        let why = receipt.verify().unwrap_err();
+        assert_eq!(failed_at(&why), Some(Path::new(&moved)));
+        assert_eq!(why.kind(), io::ErrorKind::InvalidData);
+        let said = format!("{moved}: a native input changed after it was observed");
+        assert_eq!(why.to_string(), said);
+
+        std::fs::remove_file(&moved).unwrap();
+        let why = receipt.verify().unwrap_err();
+        assert_eq!(failed_at(&why), Some(Path::new(&moved)));
+    }
 }

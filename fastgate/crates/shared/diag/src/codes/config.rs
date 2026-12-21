@@ -290,6 +290,7 @@ pub const ALL: &[&Code] = &[
     &OLD_LAYOUT,
     &LOCAL_CHANGES_GATE,
     &OLD_CONFIG,
+    &COMPILED_READ,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -446,6 +447,14 @@ pub const BOUNDARY_READ: Code = Code {
     title: "a test opened an ignored file that no input names",
     explain: "A test opened a file that Git ignores, that was there and unchanged when the target started, and that no input, include, rewrites line or build tool names. Its content is now part of the pass, so an edit to it starts the target again. If tests read it, name it in the boundary's include; if it is a cache, name its folder in .fastignore. Files Git lists are never watched. Set warnings.ignored-read to false to silence this warning.",
     next: Some("fastgate config show"),
+};
+
+pub const COMPILED_READ: Code = Code {
+    id: "FG2063",
+    exit: ExitClass::Usage,
+    title: "a build reads a file that no boundary counts for its target",
+    explain: "A warning. The compiler or a build script read a file, such as one that `include_str!` names, that the target's boundary and its reads leave out: a document while docs are excluded, a file in no boundary, or one of a boundary the target does not use. The pass checks it by content, and fastgate remembers it for this project, so an edit to it selects the target with --changed and --delta. A machine that never built the target, such as a new CI runner, remembers nothing, so there the edit selects no test. Add the file to the target's reads.",
+    next: Some("fastgate check"),
 };
 
 pub const TRACKED_IGNORED: Code = Code {

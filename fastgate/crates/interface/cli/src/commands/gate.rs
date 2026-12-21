@@ -102,7 +102,7 @@ fn command() -> Command {
         .arg(
             toggle(
                 "no-cache",
-                "Run every target and unit fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache",
+                "Run every target and unit fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache. It saves no pass, so the next gate answers only from passes saved before",
             )
             .conflicts_with("cache"),
         )

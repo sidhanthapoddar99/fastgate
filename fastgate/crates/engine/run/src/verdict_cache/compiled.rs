@@ -11,9 +11,19 @@ use fastgate_cache::declared::RunInputs;
 use fastgate_cache::input::{
     InputKind, InputStamp, ResolvedCompiled, WatchedEntry, resolve_compiled_links,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+
+/// What a build read beyond the target's inventory.
+#[derive(Debug)]
+pub(super) struct Extras {
+    /// The stamps to store beside the inventory's own.
+    pub stamps: Vec<InputStamp>,
+    /// Those of the stamped paths that the compiler or a build script named, or that a named path
+    /// led to. The rest are watched by default alone.
+    pub named: BTreeSet<PathBuf>,
+}
 
 /// The stamps to store beside the inventory's own, or why this pass cannot be stored.
 ///
@@ -24,7 +34,7 @@ pub(super) fn extra_compiled_stamps(
     root: &Path,
     after: &RunInputs,
     (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
-) -> Result<Vec<InputStamp>, String> {
+) -> Result<Extras, String> {
     stamp_all(compiled, root, after, (own, launched))
         .map_err(|why| format!("{why}, so the pass was not stored"))
 }
@@ -34,7 +44,7 @@ fn stamp_all(
     root: &Path,
     after: &RunInputs,
     (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
-) -> Result<Vec<InputStamp>, String> {
+) -> Result<Extras, String> {
     if let Some(why) = &compiled.refusal {
         return Err(why.clone());
     }
@@ -53,10 +63,12 @@ fn stamp_all(
         root: &root,
         files: BTreeMap::new(),
         linked: HashSet::new(),
+        asked: HashSet::new(),
         folders: Vec::new(),
+        named: BTreeSet::new(),
         extras: BTreeMap::new(),
     };
-    stamps.take(&compiled.files)?;
+    stamps.take(compiled)?;
     // Folders first: a folder's stamp also answers for every path below it.
     let mut files: Vec<_> = stamps.files.clone().into_iter().collect();
     files.sort_by_key(|(_, digest)| {
@@ -65,7 +77,10 @@ fn stamp_all(
     for (path, digest) in files {
         stamps.add(&path, digest)?;
     }
-    Ok(stamps.extras.into_values().collect())
+    Ok(Extras {
+        stamps: stamps.extras.into_values().collect(),
+        named: stamps.named,
+    })
 }
 
 /// The regular files the declared inventory already holds, as absolute paths.
@@ -89,12 +104,15 @@ struct Stamps<'a> {
     files: BTreeMap<PathBuf, &'a CompiledDigest>,
     /// Those of `files` that the build reached through a link before a `..`.
     linked: HashSet<PathBuf>,
+    /// Those of `files` that something named, not only watched by default.
+    asked: HashSet<PathBuf>,
     output_dirs: Vec<PathBuf>,
     external_dirs: Vec<PathBuf>,
     inventory: HashSet<PathBuf>,
     inputs: &'a RunInputs,
     /// The watched folders already stamped, as the build named them.
     folders: Vec<PathBuf>,
+    named: BTreeSet<PathBuf>,
     extras: BTreeMap<(PathBuf, InputKind), InputStamp>,
 }
 
@@ -102,9 +120,10 @@ impl<'a> Stamps<'a> {
     /// Gives each recorded path the form without `..`, so that a path below a folder can be told by
     /// its name. `..` means the folder above only after the links before it are followed, so those
     /// links are stamped.
-    fn take(&mut self, files: &'a BTreeMap<PathBuf, CompiledDigest>) -> Result<(), String> {
+    fn take(&mut self, compiled: &'a CompiledInputs) -> Result<(), String> {
         let mut folders: HashMap<&Path, ResolvedCompiled> = HashMap::new();
-        for (path, digest) in files {
+        for (path, digest) in &compiled.files {
+            let asked = !compiled.by_default.contains(path);
             let mut plain = path.clone();
             if path.components().any(|part| part == Component::ParentDir) {
                 // The last name stays, because what it names can be a link itself.
@@ -112,7 +131,7 @@ impl<'a> Stamps<'a> {
                 let folder = path.parent().filter(|_| name.is_some()).unwrap_or(path);
                 if !folders.contains_key(folder) {
                     let resolved = resolve_compiled_links(self.root, folder)?;
-                    self.links(&resolved.links);
+                    self.links(&resolved.links, asked);
                     folders.insert(folder, resolved);
                 }
                 plain = folders[folder].path.clone();
@@ -120,6 +139,9 @@ impl<'a> Stamps<'a> {
                 if !folders[folder].links.is_empty() {
                     self.linked.insert(plain.clone());
                 }
+            }
+            if asked {
+                self.asked.insert(plain.clone());
             }
             match self.files.insert(plain, digest) {
                 Some(other) if other != digest => return Err(changed(path)),
@@ -129,8 +151,11 @@ impl<'a> Stamps<'a> {
         Ok(())
     }
 
-    fn links(&mut self, links: &[(PathBuf, OsString)]) {
+    fn links(&mut self, links: &[(PathBuf, OsString)], asked: bool) {
         for (link, text) in links {
+            if asked {
+                self.named.insert(link.clone());
+            }
             self.extras.insert(
                 (link.clone(), InputKind::CompiledLink),
                 InputStamp::compiled_link(link.clone(), text),
@@ -139,12 +164,21 @@ impl<'a> Stamps<'a> {
     }
 
     fn add(&mut self, path: &Path, digest: &CompiledDigest) -> Result<(), String> {
-        if self.folders.iter().any(|folder| path.starts_with(folder)) || self.is_outside(path) {
+        if self.is_outside(path) {
+            return Ok(());
+        }
+        let asked = self.asked.contains(path);
+        if let Some(folder) = self.folders.iter().find(|folder| path.starts_with(folder)) {
+            // The folder's stamp holds the content. Its name stands for this one only if the
+            // folder was named too.
+            if asked && !self.asked.contains(folder) && !self.is_keyed(path) {
+                self.named.insert(path.to_path_buf());
+            }
             return Ok(());
         }
         // The key covers what a link in the checkout reaches in the registry, but not the link.
         let resolved = resolve_compiled_links(self.root, path)?;
-        self.links(&resolved.links);
+        self.links(&resolved.links, asked);
         if self.is_outside(&resolved.path) {
             return Ok(());
         }
@@ -153,6 +187,9 @@ impl<'a> Stamps<'a> {
         let direct = resolved.links.is_empty() && !self.linked.contains(path);
         if direct && matches!(digest, CompiledDigest::File(_)) && self.is_keyed(&resolved.path) {
             return Ok(());
+        }
+        if asked && !self.is_keyed(&resolved.path) {
+            self.named.insert(resolved.path.clone());
         }
         match digest {
             CompiledDigest::Dir => self.folder(path, resolved.path),

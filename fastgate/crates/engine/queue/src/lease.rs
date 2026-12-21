@@ -105,6 +105,12 @@ impl Lease {
         &self.store
     }
 
+    /// The folder for a file this run's starter hands its command, and how the file's name must
+    /// begin. The queue removes what a killed starter left there once the run's lease is gone.
+    pub fn handover(&self) -> (std::path::PathBuf, String) {
+        (self.store.dir("launch"), format!("{}+", self.run()))
+    }
+
     /// Keep this lease's exact retirement proof for a dependent resource owner.
     pub fn retain_tree(&self) -> fastgate_diag::Result<()> {
         self.store.retain_tree(&self.registration())

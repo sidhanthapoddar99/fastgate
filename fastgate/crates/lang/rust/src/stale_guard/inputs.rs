@@ -232,6 +232,9 @@ fn is_recorded(expected: &InputRecord, entry: &PreCallEntry, now: Timestamp) -> 
 pub(super) struct UnitInputs {
     pub paths: BTreeSet<PathBuf>,
     pub env: BTreeSet<String>,
+    /// Whether something named the paths: the compiler, or a build script's own lines. Otherwise
+    /// Cargo watches the whole package.
+    pub named: bool,
 }
 
 impl UnitInputs {
@@ -265,6 +268,7 @@ pub(super) fn unit_inputs(
         .ok_or_else(|| failed("could not parse dep-info"))?;
     let mut read = UnitInputs {
         env: crate::dep_info::env_names(&text),
+        named: true,
         ..UnitInputs::default()
     };
     for path in parsed {
@@ -293,7 +297,10 @@ fn build_script_inputs(
     let local = doc.get("local").and_then(Value::as_array);
     let local = local.ok_or_else(|| failed("build-script fingerprint missing `local`"))?;
     let has = |kind: &str| local.iter().any(|item| item.get(kind).is_some());
-    let mut read = UnitInputs::default();
+    let mut read = UnitInputs {
+        named: true,
+        ..UnitInputs::default()
+    };
     let names = local.iter().filter_map(rerun_env_name);
     read.env.extend(names.map(str::to_owned));
     let watched = local
@@ -307,6 +314,7 @@ fn build_script_inputs(
     if !has("RerunIfChanged") && (has("Precalculated") || !has("RerunIfEnvChanged")) {
         let files = cache.watched_by_default(&loc.package_root, outputs)?;
         read.paths.extend(files);
+        read.named = false;
     }
     Ok(read)
 }
