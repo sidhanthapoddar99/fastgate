@@ -360,7 +360,7 @@ A machine without the image then stops with FG6024, at the `identity` command fo
 
 ## PostgreSQL
 
-`recipes/postgres.yaml` keeps one server warm. It runs the project's migrations once, into a template, and gives each test target a private copy with a login of its own in `DATABASE_URL`. `recipes/postgres-workers.yaml` gives a runner that starts its own workers, such as pytest-xdist, a server for itself and one for each worker. For a fixed count, set the target's `threads` to its `copies`.
+`recipes/postgres.yaml` keeps one server warm. It runs the project's migrations once, into a template, and gives each test target a private copy with a login of its own in `DATABASE_URL`. `recipes/postgres-workers.yaml` gives a runner that starts its own workers, such as pytest-xdist, a server for itself and one for each worker. For a fixed count, set the target's `threads` to its `copies`. For a whole pytest suite, write a range instead (§ Let the worker count fit the grant), because each server needs memory of its own and a small machine has room for fewer. With `CREATEDB` the script gives a test its address in `DATABASE_URL` and leaves out `PGDATABASE`, because some clients, such as Bun's, follow that variable even when their URL names a database the test created.
 
 1. Copy `postgres.sh` to `.fastgate/resources/scripts/`. The comment at its top explains its commands and settings, such as `SCHEMAS`, `CONNECTIONS` and `MEMORY`.
 2. Replace the `sqlx migrate run` step with the project's own migration command, called directly, and list every file it reads in `inputs`.

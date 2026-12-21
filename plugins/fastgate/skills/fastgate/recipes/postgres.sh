@@ -279,12 +279,12 @@ replace() {
   printf '%s' "$out$rest"
 }
 
-# The clone's private file: login and password, then its schemas. `made` stands beside it once the
-# clone exists.
+# The clone's private file: login and password, its schemas, and whether the login creates databases.
+# `made` stands beside it once the clone exists.
 clone_file=${FASTGATE_DIR:-}/clone
 of_clone() {
   load && [ -f "$clone_file" ] || return 1
-  { read -r name; read -r secret; read -r fresh; } < "$clone_file"
+  { read -r name; read -r secret; read -r fresh; read -r creates; } < "$clone_file"
   user=$name; values
 }
 
@@ -303,7 +303,9 @@ new_clone() {
   set -- $(randoms $(($# + 1)))
   new_secret=$1; shift
   fresh_schemas "$@"
-  printf '%s\n%s\n%s\n' "copy_$FASTGATE_ID" "$new_secret" "$renamed" > "$clone_file"
+  new_creates=${CREATEDB:-}
+  [ "$new_creates" != workers ] || [ "${FASTGATE_COPY:?a copy of a batch}" -gt 0 ] || new_creates=
+  printf '%s\n' "copy_$FASTGATE_ID" "$new_secret" "$renamed" "$new_creates" > "$clone_file"
   of_clone
 }
 
@@ -312,8 +314,6 @@ clone_sql() {
   # Where the template has no schemas of its own, tests use `public`, which only the database's
   # owner may create in.
   owner=; [ -n "$SCHEMAS" ] || owner="OWNER \"$name\""
-  creates=${CREATEDB:-}
-  [ "$creates" != workers ] || [ "${FASTGATE_COPY:?a copy of a batch}" -gt 0 ] || creates=
   rights='IN ROLE tests'; [ -z "$creates" ] || rights=CREATEDB
   cat <<SQL
 SELECT nextval('used') \\g /dev/null
@@ -370,7 +370,9 @@ export_clone() {
     unless_own DATABASE_URL "$main"
     unless_own PGHOST 127.0.0.1
     unless_own PGPORT "$port"
-    unless_own PGDATABASE "$name"
+    # Bun connects to PGDATABASE even when its URL names another database, so a test that creates
+    # databases of its own would write to this one. libpq then takes the login's name, the same text.
+    [ -n "$creates" ] || unless_own PGDATABASE "$name"
     unless_own PGUSER "$name"
     unless_own PGPASSWORD "$secret"
     [ -z "$first" ] || unless_own PGOPTIONS "-c search_path=$first"

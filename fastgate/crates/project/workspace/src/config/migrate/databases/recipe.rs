@@ -14,6 +14,14 @@ pub(super) struct Step {
     pub env: Vec<(String, String)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Copies {
+    /// The copies of one kept server that live at once.
+    AtMost(u32),
+    /// The runner's copy and one for each worker, as many as the machine has room for.
+    Batch { max: u32 },
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Recipe {
     pub above: Vec<String>,
@@ -21,8 +29,8 @@ pub(super) struct Recipe {
     pub identity: Step,
     pub prepare: Vec<Step>,
     pub release: Vec<Step>,
-    /// The key that limits or multiplies the copies, with its comments.
-    pub copies: Option<(Vec<String>, &'static str, u32)>,
+    /// How many copies there may be, with the comments above it.
+    pub copies: Option<(Vec<String>, Copies)>,
     pub start: Vec<Step>,
     pub ready: Vec<Step>,
     pub stop: Vec<Step>,
@@ -79,7 +87,7 @@ pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Rec
     recipe.prepare = built(db, machine)?;
     recipe.release = vec![verb(&["release"])];
     let comments = db.comments(&["connections-per-case"]);
-    recipe.copies = Some((comments, "max-copies", room));
+    recipe.copies = Some((comments, Copies::AtMost(room)));
     let given = given(&db.values.env, &db.name)?;
     let limit = ("CONNECTIONS".to_owned(), each.to_string());
     recipe.start = match hook(db, "before-rename", &db.values.before_rename, &given)? {
@@ -105,7 +113,8 @@ pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Rec
     Ok(recipe)
 }
 
-/// A server for the runner and one for each of its workers, all of them private to one run.
+/// A server for the runner and one for each of its workers, all of them private to one run. The
+/// broker started fewer workers where the machine had less room, so the file gives a range.
 pub(super) fn pool(
     db: &Definition,
     machine: Option<&DbSection>,
@@ -116,7 +125,8 @@ pub(super) fn pool(
     if let Some(why) = db.values.worker_error(variable) {
         return Err(format!("`database.{}` {why}", db.name));
     }
-    recipe.copies = Some((Vec::new(), "copies", workers + 1));
+    let max = workers.saturating_add(1);
+    recipe.copies = Some((Vec::new(), Copies::Batch { max }));
     recipe.start = built(db, machine)?;
     // The broker sets a pool's `DATABASE_URL` itself, whatever `env` says.
     let mut env = db.values.env.clone();

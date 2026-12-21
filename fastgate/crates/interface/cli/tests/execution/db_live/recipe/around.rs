@@ -118,6 +118,9 @@ fn a_batch_gives_each_worker_a_server_and_the_runner_every_address() {
     assert_eq!(all["DATABASE_URL"], manifest[0]["DATABASE_URL"]);
     assert_eq!(all["WORKER_URLS"], manifest[1]["DATABASE_URL"]);
     assert_ne!(manifest[0]["PGPORT"], manifest[1]["PGPORT"]);
+    // Some clients follow PGDATABASE past their own URL, away from a database the worker created.
+    let named = manifest.iter().map(|copy| copy.contains_key("PGDATABASE"));
+    assert_eq!(named.collect::<Vec<_>>(), [true, false]);
 
     let container = |n: u32| {
         let state = batch.private(&format!("{}-c{n}", batch.id)).join("server");
