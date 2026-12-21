@@ -54,7 +54,9 @@ impl Lease {
                 {
                     return Err(unknown(self.run(), "the reserved service slots are full"));
                 }
-                held.insert(key.into());
+                if !held.insert(key.into()) {
+                    return Err(unknown(self.run(), "duplicate service receipt"));
+                }
             }
             Ok(())
         })

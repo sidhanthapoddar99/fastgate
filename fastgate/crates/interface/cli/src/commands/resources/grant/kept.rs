@@ -4,7 +4,9 @@ use super::*;
 
 struct Held<'a> {
     charge: fastgate_queue::store::KeptService<'a>,
-    store: &'a fastgate_queue::Store,
+    grant: &'a Grant<'a>,
+    name: String,
+    cost: u64,
     owner: Owner,
     initial: Option<Entry>,
 }
@@ -37,7 +39,9 @@ pub(super) fn claim<'a>(
         .transpose()?;
     Ok(Some(Box::new(Held {
         charge,
-        store: lease.store(),
+        grant,
+        name: name.into(),
+        cost,
         owner,
         initial,
     })))
@@ -63,12 +67,45 @@ impl GenerationGuard for Held<'_> {
         self.initial.as_ref()
     }
     fn pinned(&self) -> Result<bool, String> {
-        pinned(self.store, &self.owner)
+        pinned(self.grant.lease()?.store(), &self.owner)
+    }
+
+    fn pin(&self, receipt: &str) -> Result<(), String> {
+        let store = self.grant.lease()?.store();
+        let handles = store
+            .recovering_services(self.charge.registration())
+            .map_err(|d| d.cause)?;
+        let key = handles
+            .first()
+            .filter(|_| handles.len() == 1)
+            .ok_or("missing prepared service receipt")?;
+        let current = self.verify(Some(key), None)?;
+        self.grant.change_copy(None, Some(receipt), Some(&current))
+    }
+}
+
+impl Held<'_> {
+    fn verify(&self, old: Option<&str>, new: Option<&str>) -> Result<Entry, String> {
+        let home = self
+            .grant
+            .home
+            .root()
+            .to_str()
+            .ok_or("unknown resource home")?;
+        let entry = Entry::change_receipt(old, new, home, &self.owner)?;
+        if entry.name != self.name || entry.memory != self.cost || entry.pin.is_some() {
+            return Err("prepared service owner changed".into());
+        }
+        Ok(entry)
     }
 }
 
 impl Journal for Held<'_> {
     fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        self.verify(old, new)?;
+        if self.pinned()? {
+            return Err("prepared service still has borrowers".into());
+        }
         self.charge.change(old, new).map_err(|d| d.cause)
     }
 }

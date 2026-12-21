@@ -98,6 +98,17 @@ impl<'a> Grant<'a> {
 
 impl Journal for Grant<'_> {
     fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        self.change_copy(old, new, None)
+    }
+}
+
+impl Grant<'_> {
+    fn change_copy(
+        &self,
+        old: Option<&str>,
+        new: Option<&str>,
+        held: Option<&Entry>,
+    ) -> Result<(), String> {
         let lease = self.lease()?;
         let ask = &lease.record().ticket.ask;
         let root = self.home.root().to_str().ok_or("unknown resource home")?;
@@ -106,16 +117,19 @@ impl Journal for Grant<'_> {
             prefix.push('{');
             (prefix, self.slots.saturating_sub(ask.shared_memory.len()))
         };
-        if ask.shared_memory.is_empty() {
-            let (prefix, count) = ordinary();
-            return lease
-                .change_service(&prefix, count, old, new)
-                .map_err(|d| d.cause);
+        let owner = self.owner("command/1")?;
+        let entry = Entry::change_receipt(old, new, root, &owner)?;
+        if old.is_none() {
+            match (&entry.pin, held) {
+                (None, None) => {}
+                (Some(pin), Some(service))
+                    if pin.service == service.owner.run
+                        && pin.generation == service.token
+                        && entry.name == service.name
+                        && entry.memory == service.memory => {}
+                _ => return Err("a copy must pin the locked generation".into()),
+            }
         }
-        let owner = lease.registration();
-        let key = old.or(new).ok_or("missing service receipt")?;
-        let entry = Entry::decode(key, root, owner.run.as_str(), owner.seq)?
-            .ok_or("foreign resource home")?;
         let (prefix, limit) = if let Some(pin) = entry.pin {
             if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
                 || self.service_id(&entry.name, entry.memory)? != pin.service

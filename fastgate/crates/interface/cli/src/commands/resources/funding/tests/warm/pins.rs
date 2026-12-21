@@ -1,0 +1,103 @@
+use super::*;
+use crate::commands::resources::Grant;
+use fastgate_resources::{Journal, Pin};
+use fastgate_run::session::ResourceGrant;
+#[test]
+fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
+    let (dir, loaded, mut queue) = fixture("per-worker", 2, 3);
+    if !Store::uses_private_fixture() {
+        let key = fastgate_base::env::PRIVATE_QUEUE_ENV;
+        assert!(std::env::var_os(key).is_none());
+        let status=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","commands::resources::funding::tests::warm::pins::warm_copy_places_stay_pinned_until_their_owning_receipts_retire","--nocapture"])
+            .env(key,dir.path()).status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    queue.scopes = true;
+    assert!(queue.enclosing_for_run(false).unwrap().is_none());
+    let ask = request(&loaded, &queue, "pins", &["a"]);
+    let id = ask.ask.shared_memory.keys().next().unwrap().clone();
+    let mut lease = queue.admit(ask, Wait::No, &mut |_| {}).unwrap();
+    lease.reserve_external_memory(1 << 30).unwrap();
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: dir.path().join("home"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    let project = fastgate_store::ProjectId::explicit("p").unwrap();
+    let grant = Grant::new(&loaded, &home, &project, Some((&lease, None)));
+    let (recorded, b) = leave_pin(&grant, id);
+    let receipt = recorded.encode().unwrap();
+    let registration = lease.registration();
+    drop(grant);
+    lease.release().unwrap();
+    let mut peer = request(&loaded, &queue, "peer", &["a"]);
+    assert!(queue.admit(peer.clone(), Wait::No, &mut |_| {}).is_err());
+    peer.ask.slots.values_mut().next().unwrap().count = 1;
+    let mut next = queue.admit(peer, Wait::No, &mut |_| {}).unwrap();
+    next.reserve_external_memory(1 << 30).unwrap();
+    let second = Grant::new(&loaded, &home, &project, Some((&next, None)));
+    let holder = second.kept("store", 1 << 30).unwrap().unwrap();
+    assert!(holder.pinned().unwrap());
+    assert_eq!(holder.initial().unwrap().token, recorded.token);
+    let (lock, handles) = queue
+        .store
+        .claim_service_recovery(&registration)
+        .unwrap()
+        .unwrap();
+    let stale = b.clone();
+    assert_eq!(handles, std::collections::BTreeSet::from([b]));
+    queue
+        .store
+        .services_retired(&registration, &handles)
+        .unwrap();
+    drop(lock);
+    assert!(!holder.pinned().unwrap());
+    let other = holder.owner().intent("store", 1 << 30).encode().unwrap();
+    assert!(holder.change(Some(&receipt), Some(&other)).is_err());
+    holder.change(Some(&receipt), None).unwrap();
+    assert!(holder.pin(&stale).is_err());
+}
+
+fn leave_pin(grant: &Grant<'_>, id: String) -> (fastgate_resources::Entry, String) {
+    let service = grant.kept("store", 1 << 30).unwrap().unwrap();
+    let recorded = service.owner().intent("store", 1 << 30);
+    let receipt = recorded.encode().unwrap();
+    service.change(None, Some(&receipt)).unwrap();
+    assert!(!service.pinned().unwrap());
+    let owner = grant.owner("command/1").unwrap();
+    let create = || {
+        let mut entry = owner.intent("store", 1 << 30);
+        entry.pin = Some(Pin {
+            service: id.clone(),
+            generation: recorded.token.clone(),
+        });
+        entry.encode().unwrap()
+    };
+    let a = create();
+    let b = create();
+    assert!(grant.change(None, Some(&a)).is_err());
+    assert!(
+        service
+            .pin(&a.replace(recorded.token.as_str(), "stale"))
+            .is_err()
+    );
+    service.pin(&a).unwrap();
+    service.pin(&b).unwrap();
+    assert!(grant.change(Some(&a), Some(&b)).is_err());
+    assert!(service.pin(&create()).is_err());
+    assert!(service.change(Some(&receipt), None).is_err());
+    let wrong = a.replace("\"store\"", "\"unfunded\"");
+    assert!(grant.change(Some(&a), Some(&wrong)).is_err());
+    assert!(
+        grant
+            .change(
+                None,
+                Some(&owner.intent("other", 1 << 30).encode().unwrap())
+            )
+            .is_err()
+    );
+    grant.change(Some(&a), None).unwrap();
+    (recorded, b)
+}

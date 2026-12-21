@@ -30,6 +30,7 @@ pub trait GenerationGuard: Journal {
     fn owner(&self) -> &Owner;
     fn initial(&self) -> Option<&fastgate_resources::Entry>;
     fn pinned(&self) -> Result<bool, String>;
+    fn pin(&self, receipt: &str) -> Result<(), String>;
 }
 
 pub trait ResourceGrant: Journal + Sync {

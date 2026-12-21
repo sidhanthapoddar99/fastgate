@@ -62,7 +62,7 @@ pub struct Entry {
     pub pin: Option<Pin>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pin {
     pub service: String,
@@ -133,6 +133,29 @@ impl Entry {
             instance: Some(instance),
             ..self.clone()
         })
+    }
+
+    pub fn change_receipt(
+        old: Option<&str>,
+        new: Option<&str>,
+        home: &str,
+        owner: &Owner,
+    ) -> Result<Self, String> {
+        let read = |key| {
+            Self::decode(key, home, &owner.run, owner.seq)?
+                .filter(|e| e.owner == *owner)
+                .ok_or_else(|| "foreign resource owner".to_owned())
+        };
+        let before = old.map(read).transpose()?;
+        let after = new.map(read).transpose()?;
+        if let (Some(a), Some(b)) = (&before, &after)
+            && (a.token != b.token || a.name != b.name || a.memory != b.memory || a.pin != b.pin)
+        {
+            return Err("resource receipt identity changed".into());
+        }
+        before
+            .or(after)
+            .ok_or_else(|| "missing resource receipt".to_owned())
     }
 
     pub fn encode(&self) -> Result<String, String> {
