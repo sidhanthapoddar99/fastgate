@@ -33,6 +33,9 @@ fn an_unchanged_format_unit_is_answered_until_a_source_or_a_config_changes() {
     assert_eq!(unit["status"], "failed", "{unit:#}");
     sample.write("src/child.rs", "pub fn child() {}\n// two\n");
     settled(&sample, "another source");
+    let manifest = "[package]\nname = \"fixture\"\nversion = \"0.2.0\"\nedition = \"2024\"\n";
+    sample.write("Cargo.toml", manifest);
+    settled(&sample, "the manifest that gives the edition");
     sample.write("rustfmt.toml", "max_width = 90\n");
     settled(&sample, "a new config");
     sample.write("rustfmt.toml", "max_width = 80\n");

@@ -5,6 +5,7 @@
 Lint and type checks
 
 - **An unchanged Clippy unit answers from its last pass and starts no Cargo**, on the lint and the typecheck rung and in every worktree. The pass ends with an edit to anything the build read: a file of its packages or of a local package below them, a file that `include_str!` or a build script takes from elsewhere, `clippy.toml`, a feature, a variable that a build script names, or the toolchain. A new file anywhere in the checkout ends it too.
+- **An unchanged rustfmt unit answers from its last pass** in a gate that checks its full scope. The pass ends with an edit to one of its `.rs` files, a rustfmt config, an edition or the toolchain.
 - `fastgate lint` takes `--no-cache`, as `fastgate typecheck` does.
 
 ## 0.5.1
