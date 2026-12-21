@@ -100,6 +100,23 @@ pub enum RunKind {
 }
 
 impl RunKind {
+    /// One resource batch can live through a single test invocation.
+    /// The existing database controller owns a separate worker pool.
+    pub fn whole_resource_launch(&self) -> bool {
+        matches!(
+            self,
+            Self::Command { .. }
+                | Self::Suite(Suite {
+                    tool: SuiteTool::Pytest {
+                        split: false,
+                        database: None,
+                        ..
+                    },
+                    ..
+                })
+        )
+    }
+
     /// A command's CPU ceiling. Its assigned share can be smaller.
     pub fn command_width(&self) -> Option<u32> {
         match self {

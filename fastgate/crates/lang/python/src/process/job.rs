@@ -17,6 +17,7 @@ pub(crate) struct Job {
     /// It may be told while it runs where to end.
     pub stops: bool,
     /// The only cases to run, each by its file and the rest of its ID.
+    pub exact_filter: bool,
     pub cases: Option<Vec<(String, String)>>,
     /// The texts of which a case's name must hold one.
     pub holds: Option<Vec<String>>,
@@ -44,6 +45,7 @@ impl Job {
         root: &Path,
         cap: Option<Duration>,
         run: &str,
+        batch: Option<(u32, &[String])>,
         (ends, left_out): (Option<&Path>, &[CaseId]),
     ) -> String {
         let worker = self.worker.map(|(index, count)| {
@@ -54,6 +56,7 @@ impl Job {
             "mine": self.mine, "others": self.others, "until": self.until,
             "ends": ends, "near": self.near,
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
+            "exact_filter":self.exact_filter,"batch":batch,
             "cases": self.cases, "holds": self.holds,
         })
         .to_string()

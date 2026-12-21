@@ -212,8 +212,11 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 
 impl crate::config::Loaded {
     /// One command uses all its private resources at the same worker width.
-    pub fn copy_width(&self, names: &[String]) -> u32 {
-        names
+    pub fn copy_width(&self, run: &crate::config::Run) -> u32 {
+        if let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) {
+            return width;
+        }
+        run.resources
             .iter()
             .map(|name| self.project.resource[name].value.copy_count())
             .max()

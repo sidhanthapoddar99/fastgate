@@ -112,9 +112,9 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-A resource file, `.fastgate/resources/**/*.yaml`, describes one thing a test needs outside the checkout, such as a container, a Compose stack, a database or a local server, as plain commands that fastgate runs around the test. A boundary or a `command` target names it in `resources`. `18_resources.md` holds the keys, the lifecycle, the recipes for Docker, Compose and PostgreSQL, and the traps. Open it before you write one.
+A resource file, `.fastgate/resources/**/*.yaml`, describes one thing a test needs outside the checkout, such as a container, a Compose stack, a database or a local server, as plain commands that fastgate runs around the test. A boundary, a `command` target without `per-file` or a `pytest` target with `split = false` names it in `resources`. `18_resources.md` holds the keys, the lifecycle, the recipes for Docker, Compose and PostgreSQL, and the traps. Open it before you write one.
 
-`[database.<name>]` still works in 0.5.0, and nothing in it has to move now. It is the only way for a Rust or `pytest` target (§ A fresh database for each case). For a `command` target without `per-file`, a resource file is the new way.
+`[database.<name>]` still works in 0.5.0, and nothing in it has to move now. Keep the existing database settings for native Rust cases and for pytest suites already on the broker (§ A fresh database for each case).
 
 ### Which file takes which key
 

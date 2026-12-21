@@ -2,8 +2,8 @@
 
 From 0.5.0. A resource is anything a test needs that has a state of its own: a container, a Compose stack, a database, a mock API, a local server or a writable folder. You describe it once, in one YAML file of plain commands. fastgate starts it for a test that must run, gives the test its address, stops it afterwards, and counts it in the pass. An unchanged test reuses its pass and starts nothing.
 
-- Only a `command` target without `per-file` can use a resource today. A native target, such as `rust` or `pytest`, stops with FG6024, "this launch is not yet supported".
-- `[database.<name>]` still works in 0.5.0, and it is the way for a Rust or `pytest` target (`02_config.md` § A fresh database for each case). For a `command` target, a resource file is the new way. `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
+- Use a `command` target without `per-file` or a `pytest` target with `split = false`. Other launch shapes stop with FG6024 before pass lookup.
+- `[database.<name>]` still works in 0.5.0. Keep existing broker targets on it (`02_config.md` § A fresh database for each case). `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
 - `container-images` stays for tests that start their own containers, such as Testcontainers (`04_reuse.md` § Containers).
 - A `stop` command and a warm service need Linux with systemd. Elsewhere, use only files or a server that fastgate supervises, with `stop: []`.
 
@@ -160,6 +160,41 @@ if "FASTGATE_MANIFEST" in os.environ:  # only in the last copy
     Path(os.environ["FASTGATE_ENV"]).write_text("WORK_DIRS=" + json.dumps(dirs) + "\n")
 ```
 
+### One pytest suite with its own workers
+
+Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. Keep the worker count explicit so fastgate can check it against the number of copies.
+
+```toml
+# .fastgate/boundaries/billing.toml
+paths = ["tests/**"]
+resources = ["scratch"]
+
+[target.billing-tests]
+runner = "pytest"
+split = false
+threads = 3
+args = ["--numprocesses=2"]
+```
+
+```python
+# tests/conftest.py
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+@pytest.fixture
+def private_dir(worker_id):
+    paths = json.loads(os.environ["WORK_DIRS"])
+    index = 0 if worker_id == "master" else 1 + int(worker_id[2:])
+    return Path(paths[index])
+```
+
+Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. On a busy host the queue can grant less. Fastgate then stops before the first copy. Try again when capacity is free. Use one explicit local worker count. Every private resource needs one copy per worker plus one for the controller. A read-only service with `share: run` can serve the whole batch. Keep selectors like `-k`, extra paths, pool limits and worker restarts out of both `args` and pytest addopts. Fastgate checks the effective settings before dispatch. It clears inherited xdist roles and disables worker replacement because a replacement has no clean copy. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
+
+The suite gets the published values after Python discovery. A resource publishing a database connection replaces inherited database settings, including libpq options. Keep the existing database controller and a resource pool on separate targets. Keep the built-in Python, unittest and doctest collectors enabled. Leave discovery patterns and binding hooks in the project. Give local test paths directly. Omit `--pyargs` because an installed package can have the same name as a folder. An override that narrows collection or disables the hook can leave tests out or send workers to the controller’s database. Fastgate rejects those overrides and xdist’s loop-on-failure mode. A failed or interrupted pytest process ends its batch, even when a worker dies after the last passing test. Fastgate will not run more files against its changed state.
+
 ## Prepare once
 
 Use `prepare` for files that take long to make. fastgate keeps the folder and gives it to later runs, also in other worktrees of the repository, until something they were made from changes.
@@ -282,7 +317,7 @@ A machine without the image then stops with FG6024, at the `identity` command fo
 
 | What you see | Do |
 |---|---|
-| "this launch is not yet supported" | use a `command` target without `per-file`, or `[database.<name>]` |
+| "this launch is not yet supported" | use a `command` target without `per-file`, an unsplit `pytest` target or the existing database broker |
 | "resource command failed at" a file and line | read the lines below it: the last 15 that the command printed, also in the target's log. The usual causes are a missing image or tool, and a variable that a resource command does not inherit. A command that printed nothing shows none, so let your scripts say why they fail |
 | "the background resource at" a file and line "exited early" | the same, for a server under `background: true` |
 | "the identity command at" a file and line "gave no single line" | usually the image is not pulled or the tool is missing. The lines below it say which |

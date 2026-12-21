@@ -26,7 +26,7 @@ impl<'c> On<'c> {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
-        let env = (extra_env, self.copy);
+        let env = super::Binding::Test(extra_env, self.copy);
         self.launcher
             .run_lines(argv, env, cap, on_line, &mut |_| {})
     }
