@@ -15,6 +15,7 @@ pub(in crate::session::resources::prepare) fn transfer(
     target: Option<&Claimed>,
     check: impl Fn() -> Result<(), String>,
 ) -> Result<Option<String>, String> {
+    let mut modes = Vec::new();
     let mut has_file = false;
     let mut hash = Sha256::new_with_prefix(key.as_bytes());
     let mut pending = vec![PathBuf::new()];
@@ -38,8 +39,10 @@ pub(in crate::session::resources::prepare) fn transfer(
             let dst = target.map(|target| target.path().join(&name));
             if meta.is_dir() {
                 hash.update([0]);
+                hash.update(file::attributes(&meta).to_le_bytes());
                 if let Some(dst) = dst {
-                    fs::create_dir(dst).map_err(|_| INVALID)?;
+                    fs::create_dir(&dst).map_err(|_| INVALID)?;
+                    modes.push((dst, meta.permissions()));
                 }
                 pending.push(name);
             } else if meta.is_file() {
@@ -50,6 +53,10 @@ pub(in crate::session::resources::prepare) fn transfer(
                 return Err(INVALID.into());
             }
         }
+    }
+    // A read-only directory must receive its children before its mode.
+    for (dir, mode) in modes.into_iter().rev() {
+        fs::set_permissions(dir, mode).map_err(|_| INVALID)?;
     }
     Ok(has_file.then(|| fastgate_base::hex::encode(hash.finalize())))
 }

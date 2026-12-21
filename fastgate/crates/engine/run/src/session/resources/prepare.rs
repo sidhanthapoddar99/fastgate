@@ -33,7 +33,11 @@ impl Worker<'_> {
         let key = self.seed_key(spec, env, identity).unwrap_or(None);
         let cache = key
             .as_deref()
-            .map(|k| cache::Slot::lock(self.grant.home(), k, self.until))
+            .map(|k| {
+                cache::Slot::lock(self.grant.home(), k, self.until, || {
+                    self.remaining().map(drop)
+                })
+            })
             .transpose()?;
         self.remaining()?;
         let hit = match &cache {
@@ -41,16 +45,13 @@ impl Worker<'_> {
             None => false,
         };
         let path = seed.path().to_str().ok_or("invalid prepared path")?;
-        if !hit {
-            self.build_seed(spec, env, identity, path, check)?;
+        if hit {
+            return Ok(Some(path.to_owned()));
         }
+        self.build_seed(spec, env, identity, path, check)?;
         Claimed::reopen_claim(seed.path(), seed.identity())?;
         if let Some(slot) = cache {
-            let pending = if hit {
-                None
-            } else {
-                slot.stage(&seed, || self.remaining().map(drop))?
-            };
+            let pending = slot.stage(&seed, || self.remaining().map(drop))?;
             if identity != self.answer(spec, None, env, check)?.as_deref()
                 || self.seed_key(spec, env, identity)? != key
             {
@@ -96,6 +97,9 @@ impl Worker<'_> {
         if spec.cache.is_some() || (spec.identity.is_some() && identity.is_none()) {
             return Ok(None);
         }
+        let Some(scope) = self.grant.repository(self.root) else {
+            return Ok(None);
+        };
         let vars = Bindings {
             identity,
             ..Default::default()
@@ -115,7 +119,8 @@ impl Worker<'_> {
         let inputs = self.seed_inputs(spec, names)?;
         let stable = crate::verdict_cache::portable_settings(self.root, env, &[]);
         let data = serde_json::to_vec(&(
-            "prepared/1",
+            "prepared/2",
+            scope,
             self.grant.project(),
             std::env::consts::OS,
             std::env::consts::ARCH,

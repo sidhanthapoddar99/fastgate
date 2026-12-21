@@ -245,7 +245,16 @@ pub(crate) fn preparation_inputs(
 ) -> (Vec<PathBuf>, bool) {
     let mut inputs = Inputs::default();
     inputs.include(root, spec.identity.iter().chain(&spec.prepare), vars);
-    (inputs.names(), inputs.moving)
+    let names = inputs.names();
+    // A moving fetch anywhere in the lifecycle defeats both caches.
+    if vars.identity.is_none() && !inputs.moving {
+        inputs.include(
+            root,
+            spec.start.value.iter().chain(&spec.ready).chain(&spec.stop),
+            vars,
+        );
+    }
+    (names, inputs.moving)
 }
 
 pub(crate) fn resource_names(

@@ -124,6 +124,16 @@ fn preparation_input_that_moves_during_build_is_not_published() {
         .unwrap();
         assert!(!p.run(&["run", "a"], env).status.success());
         assert_eq!(builds(state), 1);
+        let folder = p.home.path().join(".fastgate/resources/prepared");
+        for key in fs::read_dir(folder).unwrap() {
+            let key = key.unwrap().path();
+            assert!(
+                fs::read_dir(key)
+                    .unwrap()
+                    .all(|e| !e.unwrap().file_type().unwrap().is_dir()),
+                "unpublished data left behind"
+            );
+        }
         assert!(!state.join("results").exists());
     });
 }
@@ -132,14 +142,8 @@ fn preparation_input_that_moves_during_build_is_not_published() {
 fn a_damaged_or_missing_seed_is_rebuilt_before_handout() {
     fixture(PREPARE, |p, state, env| {
         run(p, env);
-        let cache = p.home.path().join(".fastgate/resources/prepared");
-        let key = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
-        let file = || {
-            let record: serde_json::Value =
-                serde_json::from_slice(&fs::read(key.join("generation.json")).unwrap()).unwrap();
-            key.join(record["generation"].as_str().unwrap())
-                .join("data")
-        };
+        let key = key_dir(p);
+        let file = || published(&key).join("data");
         fs::write(file(), "corrupt").unwrap();
         run(p, env);
         assert_eq!(builds(state), 2);
@@ -307,10 +311,11 @@ fn simultaneous_worktrees_share_one_build_and_get_private_files() {
 fn lost_publication_record_cannot_break_or_authorize_reuse() {
     fixture(PREPARE, |p, state, env| {
         run(p, env);
-        let cache = p.home.path().join(".fastgate/resources/prepared");
-        let key = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
+        let key = key_dir(p);
+        let orphan = published(&key);
         fs::remove_file(key.join("generation.json")).unwrap();
         run(p, env);
+        assert_eq!(fs::read_to_string(orphan.join("data")).unwrap(), "one\n");
         assert_eq!(builds(state), 2);
         run(p, env);
         assert_eq!(builds(state), 2);
@@ -356,4 +361,16 @@ fn a_pass_skips_preparation_and_the_named_builder_can_invalidate_it() {
         assert!(!p.run(&args, env).status.success());
         assert_eq!(builds(state), 2);
     });
+}
+
+mod evidence;
+
+fn key_dir(p: &Project) -> std::path::PathBuf {
+    let cache = p.home.path().join(".fastgate/resources/prepared");
+    fs::read_dir(cache).unwrap().next().unwrap().unwrap().path()
+}
+fn published(key: &Path) -> std::path::PathBuf {
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(key.join("generation.json")).unwrap()).unwrap();
+    key.join(record["generation"].as_str().unwrap())
 }

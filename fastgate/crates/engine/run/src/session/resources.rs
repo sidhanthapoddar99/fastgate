@@ -22,6 +22,7 @@ use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
+    fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)>;
     fn project(&self) -> &fastgate_store::ProjectId;
     fn home(&self) -> &std::path::Path;
     fn runner_memory(&self) -> Result<u64, String>;

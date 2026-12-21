@@ -14,6 +14,7 @@ pub(crate) struct Grant<'a> {
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
     slots: usize,
+    repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
 }
 
 impl<'a> Grant<'a> {
@@ -30,6 +31,7 @@ impl<'a> Grant<'a> {
                 lease: None,
                 cancel: None,
                 slots: 0,
+                repository: Default::default(),
             };
         };
         let total = lease.external_memory();
@@ -50,6 +52,7 @@ impl<'a> Grant<'a> {
             project,
             lease: Some(lease),
             cancel: Some(lease.cancel_probe()),
+            repository: Default::default(),
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
     }
@@ -78,6 +81,14 @@ impl ResourceGrant for Grant<'_> {
             registration.run.as_str(),
             registration.seq,
         ))
+    }
+    fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)> {
+        self.repository
+            .get_or_init(|| {
+                let repo = fastgate_workspace::git::Repo::open(root).ok()?;
+                Some((repo.common_dir().ok()?, repo.prefix))
+            })
+            .as_ref()
     }
     fn project(&self) -> &fastgate_store::ProjectId {
         self.project

@@ -1,14 +1,12 @@
 //! An atomic receipt publishes the copy. An incomplete generation can
 //! never be read. The lock pins it until the borrower owns separate files.
 pub(super) mod files;
-use fastgate_base::{
-    bounded_io,
-    fs::{
-        claimed::Claimed,
-        dir::Dir,
-        erase,
-        flock::{self, FileLock},
-    },
+mod pending;
+use fastgate_base::fs::{
+    claimed::Claimed,
+    dir::Dir,
+    erase,
+    flock::{self, FileLock},
 };
 use fastgate_store::Area;
 use serde::{Deserialize, Serialize};
@@ -20,6 +18,8 @@ pub(super) struct Slot {
     _lock: FileLock,
     root: Claimed,
     key: String,
+    pending: Claimed,
+    staged: std::cell::Cell<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -30,27 +30,33 @@ pub(super) struct Seal {
 }
 
 impl Slot {
-    pub(super) fn lock(home: &Path, key: &str, until: Instant) -> Result<Self, String> {
+    pub(super) fn lock(
+        home: &Path,
+        key: &str,
+        until: Instant,
+        check: impl Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
         let area = Area::Resources.path(home);
         let cache = area.join("prepared");
         let path = cache.join(key);
-        for dir in [&area, &cache, &path] {
+        let pending = area.join("preparing");
+        for dir in [&area, &cache, &path, &pending] {
             // Lost cache directories cost a rebuild. Every handout verifies the copy.
             let _ = fastgate_store::entry_dir(dir).map_err(|d| d.cause)?;
         }
-        let root = Claimed::open_private(&path)?;
-        let dir = Dir::open_unlinked(&path).map_err(|_| "cannot verify preparation directory")?;
-        let id = dir
-            .id()
-            .map_err(|_| "cannot inspect preparation ownership")?;
-        let file = flock::folder_lock_file(dir).map_err(|_| "cannot open preparation lock")?;
-        let cutoff = bounded_io::cutoff_for(until).map_err(|_| "preparation deadline reached")?;
-        let lock = bounded_io::cache_before(cutoff, move || FileLock::exclusive(file))
-            .map_err(|_| "cannot acquire preparation lock before the deadline")?;
-        Claimed::reopen_claim(&path, (id.device, id.inode))?;
+        let pending = Claimed::open_private(&pending)?;
+        pending::sweep(&pending, &cache, key)?;
+        let (root, file) = open(&path)?;
+        let lock = FileLock::exclusive_until(file, until, check, |_| {
+            "cannot acquire preparation lock before the deadline".to_owned()
+        })?;
+        Claimed::reopen_claim(&path, root.identity())?;
+        pending::recover(&pending, &root, key)?;
         Ok(Self {
             root,
             _lock: lock,
+            pending,
+            staged: Default::default(),
             key: key.to_owned(),
         })
     }
@@ -82,11 +88,10 @@ impl Slot {
             }
             // The bad bytes reached only the new private copy. Remove
             // both verified directories before running a fresh builder.
-            erase::claimed(target.path(), target.identity())
-                .map_err(|_| "cannot reset incomplete prepared copy")?;
+            remove(target)?;
             *target = Claimed::claim(target.path())?;
         }
-        erase::claimed(&path, seal.id).map_err(|_| "cannot clear interrupted preparation")?;
+        remove(&source)?;
         Ok(false)
     }
 
@@ -98,14 +103,19 @@ impl Slot {
         let generation = fastgate_base::RunId::generate();
         let target = self.root.claim_child(generation.as_str())?;
         let id = target.identity();
-        self.publish(Seal {
+        let record = serde_json::to_vec(&Seal {
             generation: generation.clone(),
             id,
             digest: None,
-        })?;
+        })
+        .map_err(|_| "invalid staging receipt")?;
+        if let Err(why) = self.pending.replace(&self.key, &record) {
+            remove(&target)?;
+            return Err(why);
+        }
+        self.staged.set(true);
         let digest = files::transfer(&self.key, source, Some(&target), check)?;
         if digest.is_none() {
-            erase::claimed(target.path(), id).map_err(|_| "cannot retire empty preparation")?;
             return Ok(None);
         }
         Ok(Some(Seal {
@@ -120,3 +130,38 @@ impl Slot {
         self.root.replace(RECEIPT, &bytes)
     }
 }
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        // Run before releasing the key. On uncertainty leave the pending
+        // receipt for the next owner to verify.
+        if self.staged.get() {
+            let _ = pending::recover(&self.pending, &self.root, &self.key);
+        }
+    }
+}
+
+fn open(path: &Path) -> Result<(Claimed, std::fs::File), String> {
+    let dir = Dir::open_unlinked(path).map_err(|_| "cannot open preparation directory")?;
+    let id = dir
+        .id()
+        .map_err(|_| "cannot verify preparation directory")?;
+    let root = Claimed::reopen_claim(path, (id.device, id.inode))?;
+    let file = flock::folder_lock_file(dir).map_err(|_| "cannot open preparation lock")?;
+    Ok((root, file))
+}
+
+fn remove(folder: &Claimed) -> Result<(), String> {
+    let id = folder.identity();
+    let path = folder.path();
+    let result = if erase::CLAIMED_TREE {
+        erase::claimed(path, id)
+    } else {
+        Claimed::reopen_claim(path, id)?;
+        erase::whole(path)
+    };
+    result.map_err(|_| "cannot remove incomplete preparation".into())
+}
+
+#[cfg(test)]
+mod tests;
