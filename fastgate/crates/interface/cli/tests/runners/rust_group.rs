@@ -120,7 +120,11 @@ pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
         sample.dir.path(),
         &home,
         &args,
-        &[("PATH", path), crate::common::FIXED_QUEUE],
+        &[
+            ("PATH", path),
+            crate::common::FIXED_QUEUE,
+            crate::common::THREAD_MEMORY,
+        ],
     )
 }
 
@@ -349,6 +353,7 @@ fi
 
     let out = sample
         .kept_command()
+        .envs([crate::common::THREAD_MEMORY])
         .env("PATH", &path)
         .args(["run", "alpha", "beta", "gamma", "zeta"])
         .args(["--json", "--no-fail-fast"])
@@ -381,6 +386,7 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
     let run = |targets: &[&str]| {
         let out = sample
             .kept_command()
+            .envs([crate::common::THREAD_MEMORY])
             .env("PATH", &path)
             .arg("run")
             .args(targets)

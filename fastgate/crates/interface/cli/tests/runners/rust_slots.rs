@@ -67,7 +67,7 @@ fn spawned(sample: &Sample, args: &[&str]) -> (std::process::Child, tempfile::Te
     let home = sample.home.path().join("fastgate");
     let (mut command, runtime) = fixture::command(sample.dir.path(), &home);
     command
-        .envs([crate::common::FIXED_QUEUE])
+        .envs([crate::common::FIXED_QUEUE, crate::common::THREAD_MEMORY])
         .args(args)
         .stdout(Stdio::piped());
     (command.spawn().expect("fastgate"), runtime)
