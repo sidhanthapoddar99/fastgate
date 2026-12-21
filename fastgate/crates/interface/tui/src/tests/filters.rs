@@ -316,10 +316,27 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
         for run in c.runs.iter_mut().take(2) {
             run.filter = Some("--filter fmt".into());
         }
+        // The day sums carry the two as a row of their own, as the reader gives them.
+        let mut day = c.days[0].clone();
+        (
+            day.narrowed,
+            day.passed,
+            day.failed,
+            day.not_run,
+            day.interrupted,
+        ) = (true, 2, 0, 0, 0);
+        c.days.push(day);
     }
+    // What the week's day sums count, as every page's tiles add them up.
+    let counted = |s: &mut Stage| {
+        let cx = s.app().cx().expect("a document");
+        let c = cx.commands().expect("the commands");
+        crate::model::totals::outcomes(c, None, crate::model::totals::Range::Week.window()).runs()
+    };
     let mut s = Stage::new(doc);
     s.press("2");
     let hidden = listed(&mut s).len();
+    let sums = counted(&mut s);
     let screen = s.screen(160, 48);
     assert!(
         screen.contains("p  all projects ▾   n  narrowed 2 hidden"),
@@ -331,6 +348,7 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
         hidden + 2,
         "both narrowed runs are rows now"
     );
+    assert_eq!(counted(&mut s), sums + 2, "and the day sums count them");
     assert!(s.screen(160, 48).contains("n  narrowed shown"));
     for page in ["3", "4", "5", "6", "7"] {
         s.press(page);
@@ -354,6 +372,7 @@ fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page()
     );
     assert!(!s.app().scope.narrowed, "a click hides them again");
     assert_eq!(listed(&mut s).len(), hidden);
+    assert_eq!(counted(&mut s), sums);
 }
 
 #[test]
@@ -381,4 +400,24 @@ fn a_narrowed_run_is_run_again_with_every_filter_it_was_given() {
         crate::model::runs::run_rerun(&run).as_deref(),
         Ok("fastgate run cli-tests --filter fmt --filter runners::go::")
     );
+}
+
+#[test]
+fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
+    for (page, says) in [
+        ("1", "ended today"),
+        ("2", "their rows"),
+        ("3", "still a failure"),
+        ("4", "usual time counts full runs only"),
+        ("5", "wrote"),
+        ("6", "every chart"),
+        ("7", "the week's sums"),
+    ] {
+        let mut s = Stage::new(story());
+        s.press(&format!("{page} ?"));
+        let screen = s.screen(200, 120);
+        let joined = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(joined.contains("narrowed"), "page {page}\n{screen}");
+        assert!(joined.contains(says), "page {page}: {says}\n{screen}");
+    }
 }

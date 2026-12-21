@@ -119,6 +119,38 @@ pub(crate) fn has_line(page: Page) -> bool {
     !page.is_setup() && !matches!(page, Page::RemoteCi | Page::SlopGuard)
 }
 
+/// What hiding narrowed runs leaves out on `page`, for `?`. `None` on a page without the line.
+pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
+    has_line(page).then_some(())?;
+    Some(match page {
+        Page::Now => {
+            "n hides the runs given --filter or --case that ended today, and their part of the \
+             sums. What runs now is always shown."
+        }
+        Page::Runs => {
+            "n hides the runs given --filter or --case: their rows and their part of the sums."
+        }
+        Page::Errors => {
+            "n hides the runs given --filter or --case from the sums. A failure one of them met \
+             still stands in the list, because it is still a failure."
+        }
+        Page::Speed => {
+            "n hides the runs given --filter or --case from the runs and time counted. A usual \
+             time counts full runs only either way."
+        }
+        Page::Disk => "n hides what the runs given --filter or --case wrote from the day sums.",
+        Page::Analytics => {
+            "n hides the runs given --filter or --case from every chart and sum. Shown, each \
+             starter's numbers count every run, else full runs only."
+        }
+        Page::Improve => {
+            "n hides the runs given --filter or --case from the week's sums. A saving counts \
+             full runs only either way."
+        }
+        _ => "n hides the runs given --filter or --case.",
+    })
+}
+
 /// The pieces of the filter line, left to right.
 fn pieces(app: &App) -> Vec<Piece> {
     let t = &app.theme;

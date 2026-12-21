@@ -267,6 +267,10 @@ impl App {
             return;
         }
         self.scope.narrowed = !self.scope.narrowed;
+        if let Some(held) = &mut self.held {
+            std::mem::take(&mut held.facts.aside).give(&mut held.doc);
+            held.facts.aside = crate::model::aside::Aside::take(&mut held.doc, self.scope.narrowed);
+        }
         self.say(match self.scope.narrowed {
             true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
             false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",

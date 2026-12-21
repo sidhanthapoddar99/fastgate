@@ -156,6 +156,8 @@ pub(crate) struct Facts {
     pub(crate) here: Option<String>,
     /// What a config key does, for the keys already asked.
     pub(crate) abouts: BTreeMap<String, Result<String, String>>,
+    /// The rows of narrowed runs the toggle took out of the document.
+    pub(crate) aside: crate::model::aside::Aside,
 }
 
 impl Facts {
@@ -172,6 +174,7 @@ impl Facts {
             time: Time::of(doc),
             names,
             abouts,
+            aside: crate::model::aside::Aside::default(),
         }
     }
 }

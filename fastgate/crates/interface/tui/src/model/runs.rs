@@ -8,7 +8,7 @@ use crate::model::time::DAY_MS;
 use crate::model::totals::Window;
 use crate::theme::Role;
 use fastgate_status::outcome;
-use fastgate_status::{CommandRun, Part, TargetCost};
+use fastgate_status::{CommandDay, CommandRun, Part, TargetCost};
 
 /// What stands in an argument whose value was hidden.
 const HIDDEN: &str = "[redacted]";
@@ -176,28 +176,7 @@ pub(crate) fn run_ended(r: &CommandRun) -> i64 {
 /// By the day it ended, as the totals of the days count. Without the local time, by how long ago
 /// that was.
 pub(crate) fn run_in_range(cx: &Cx<'_>, run: &CommandRun) -> bool {
-    run_in(cx, run, cx.scope.range.window())
-}
-
-/// Whether the run was given `--filter` or `--case`, so it ran only some cases.
-pub(crate) fn narrowed(run: &CommandRun) -> bool {
-    run.filter.is_some()
-}
-
-/// The narrowed runs of the shown projects that ended in `window`, which the toggle hides.
-/// `None` when the runs could not be read or none was kept, so nothing was looked at.
-pub(crate) fn narrowed_in(cx: &Cx<'_>, window: Window) -> Option<u64> {
-    let runs = &cx.commands().ok()?.runs;
-    if runs.is_empty() {
-        return None;
-    }
-    let runs = runs.iter();
-    let hidden = runs.filter(|r| narrowed(r) && cx.shows(&r.project) && run_in(cx, r, window));
-    Some(hidden.count() as u64)
-}
-
-/// As [`run_in_range`], for any window of days.
-fn run_in(cx: &Cx<'_>, run: &CommandRun, window: Window) -> bool {
+    let window = cx.scope.range.window();
     let ended = run_ended(run);
     let time = &cx.facts.time;
     match (time.age(time.at_ms), time.age(ended)) {
@@ -206,6 +185,21 @@ fn run_in(cx: &Cx<'_>, run: &CommandRun, window: Window) -> bool {
         (Some(_), None) => true,
         (None, _) => time.at_ms.saturating_sub(ended) < (i64::from(window.to) + 1) * DAY_MS,
     }
+}
+
+/// Whether the run was given `--filter` or `--case`, so it ran only some cases.
+pub(crate) fn narrowed(run: &CommandRun) -> bool {
+    run.filter.is_some()
+}
+
+/// The narrowed commands of the shown projects on the days of `window`, which the toggle set
+/// aside, counted from the day sums, so a store that lists fewer runs than it keeps counts them
+/// all. `None` when the commands could not be read or none was kept, so nothing was looked at.
+pub(crate) fn narrowed_in(cx: &Cx<'_>, window: Window) -> Option<u64> {
+    let c = cx.commands().ok()?;
+    let counted = |d: &CommandDay| window.holds(d.age) && cx.shows(&d.project);
+    let hidden = cx.facts.aside.commands(counted);
+    (hidden > 0 || !c.days.is_empty()).then_some(hidden)
 }
 
 /// Sign, word and colour of `result` or of a target's `status`.

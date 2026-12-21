@@ -218,8 +218,10 @@ impl App {
         }
         clean::document(&mut doc);
         let abouts = self.held.take().map(|held| held.facts.abouts);
+        let mut facts = Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref());
+        facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
-            facts: Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref()),
+            facts,
             doc,
             came_ms: self.clock.steady_ms,
         });

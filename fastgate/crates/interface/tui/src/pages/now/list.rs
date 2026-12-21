@@ -40,7 +40,7 @@ pub(super) fn finished(cx: &Cx<'_>) -> Vec<Place> {
             .is_ok_and(|q| q.running.iter().any(|o| o.run == r.id))
     };
     let shown = c.runs.iter().enumerate();
-    let shown = shown.filter(|(_, r)| cx.shows(&r.project) && !live(r));
+    let shown = shown.filter(|(_, r)| cx.shows_run(r) && !live(r));
     let mut runs: Vec<(usize, i64)> = shown.map(|(at, r)| (at, run_ended(r))).collect();
     runs.sort_by_key(|(_, ms)| Reverse(*ms));
     let places = runs.into_iter().map(|(at, _)| Place::Ended(at));
