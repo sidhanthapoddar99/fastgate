@@ -32,6 +32,7 @@ reads = [
     "fastgate/rust-toolchain.toml",
     "fastgate/schemas/**",
     "fastgate/reporters/**",
+    "plugins/fastgate/skills/fastgate/recipes/**",
 ]
 
 [target.clippy-types]
@@ -49,6 +50,7 @@ reads = [
     "fastgate/rust-toolchain.toml",
     "fastgate/schemas/**",
     "fastgate/reporters/**",
+    "plugins/fastgate/skills/fastgate/recipes/**",
 ]
 
 # One Clippy unit per target in `fastgate/rust-toolchain.toml`, so code that only Linux uses stays
@@ -70,6 +72,7 @@ reads = [
     "fastgate/rust-toolchain.toml",
     "fastgate/schemas/**",
     "fastgate/reporters/**",
+    "plugins/fastgate/skills/fastgate/recipes/**",
 ]
 
 [target.clippy-windows]
@@ -88,6 +91,7 @@ reads = [
     "fastgate/rust-toolchain.toml",
     "fastgate/schemas/**",
     "fastgate/reporters/**",
+    "plugins/fastgate/skills/fastgate/recipes/**",
 ]
 
 # The repository's contract: layout, environment, briefs, source budgets and crate layering. It reads
