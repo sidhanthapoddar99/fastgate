@@ -8,6 +8,7 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
+use fastgate_lint::run::BuildReads;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
@@ -41,6 +42,8 @@ pub(in crate::commands::native_check) struct Checked {
     pub fresh: Vec<UnitResult>,
     /// The passes that stored results answered, confirmed again after the fresh work ended.
     pub answered: Vec<UnitResult>,
+    /// The units whose pass the store holds now: the answered ones, and each fresh one it took.
+    pub stored: BTreeSet<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -81,14 +84,14 @@ pub(in crate::commands::native_check) fn check(
     let twins = twins(&jobs);
     let selected = jobs.clone();
     jobs.retain(|job| !twins.contains_key(job.unit.name.as_str()));
-    let report = |mut units: Vec<UnitResult>, skipped: &[String], (notes, warnings): Settled| {
+    let report = |mut units: Vec<UnitResult>, skipped: &[String], settled: Settled| {
         let place = |unit: &UnitResult| {
             let mut picked = pick.units.iter();
             picked.position(|picked| picked.name == unit.name())
         };
         units.sort_by_key(place);
         for unit in &mut units {
-            let note = notes.get(unit.name());
+            let note = settled.notes.get(unit.name());
             unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
         }
         let judged = outcome(
@@ -100,7 +103,7 @@ pub(in crate::commands::native_check) fn check(
             skipped,
             &borrowed.credit,
         );
-        let report = lease_report(judged.outcome, lease).diagnostics(warnings);
+        let report = lease_report(judged.outcome, lease).diagnostics(settled.warnings);
         (report, judged.credited)
     };
     let settle = |answers, ran: Vec<(String, Proved)>| {
@@ -110,12 +113,14 @@ pub(in crate::commands::native_check) fn check(
     if jobs.is_empty() {
         let settled = settle(answers, Vec::new());
         let carried = passes(&mut retained, &answered);
+        let stored = names(&carried);
         let (outcome, credited) = report(joined([shared, answered]), &[], settled);
         return Ok(Checked {
             outcome,
             credited,
             fresh: Vec::new(),
             answered: carried,
+            stored,
         });
     }
     let serial = pick.short_capture_batch(&jobs);
@@ -138,6 +143,7 @@ pub(in crate::commands::native_check) fn check(
         ))
     })?;
     let work_check = lease.capture_check(serial);
+    let build_reads = BuildReads::default();
     let ctx = check_context(
         loaded,
         pick,
@@ -149,6 +155,7 @@ pub(in crate::commands::native_check) fn check(
             inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
             before_child: Some(&work_check),
+            build_reads: Some(&build_reads),
             ..Control::default()
         },
     );
@@ -202,16 +209,24 @@ pub(in crate::commands::native_check) fn check(
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
     let held = observed.receipts.check(verify);
     held.map_err(|why| super::super::scan_failed(&why, loaded))??;
-    let proved = fresh
-        .iter()
-        .map(|unit| (unit.name().to_owned(), retained.checked(unit)));
-    let settled = settle(answers, proved.collect());
+    let proved = fresh.iter().map(|unit| {
+        let mut proved = retained.checked(unit);
+        if let Some(clean) = &mut proved.clean {
+            // One build answered for a twin too.
+            let ran = twins.get(unit.name()).copied().unwrap_or(unit.name());
+            clean.built = build_reads.of(ran);
+        }
+        (unit.name().to_owned(), proved)
+    });
+    let mut settled = settle(answers, proved.collect());
+    let mut stored = std::mem::take(&mut settled.stored);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
     // Only a pass can answer for another rung, so only passes are copied for it.
     let kept = passes(&mut retained, &fresh);
     let carried = passes(&mut retained, &answered);
+    stored.extend(names(&carried));
     let units = joined([fresh, shared, answered]);
     let (outcome, credited) = report(units, &skipped, settled);
     let mut outcome = outcome.diagnostics(scheduled.warnings);
@@ -223,7 +238,12 @@ pub(in crate::commands::native_check) fn check(
         credited,
         fresh: kept,
         answered: carried,
+        stored,
     })
+}
+
+fn names(units: &[UnitResult]) -> BTreeSet<String> {
+    units.iter().map(|unit| unit.name().to_owned()).collect()
 }
 
 /// A charged copy of each pass in `units`, which another rung of the gate may take.

@@ -5,12 +5,12 @@
 //! only the disk can give it, the disk must still hold what was recorded. Anything else stores
 //! nothing.
 
-use crate::contract::{CompiledDigest, CompiledInputs};
 use fastgate_base::fs::file::is_absent;
 use fastgate_cache::declared::RunInputs;
 use fastgate_cache::input::{
     InputKind, InputStamp, ResolvedCompiled, WatchedEntry, resolve_compiled_links,
 };
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};

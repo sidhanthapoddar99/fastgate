@@ -3,8 +3,8 @@
 use super::compiled;
 use super::shared_build_tests::{CONFIG, snapshot_fixture};
 use super::tests::committed_checkout;
-use crate::contract::{CompiledDigest, CompiledInputs};
 use fastgate_cache::input::{InputKind, InputStamp, declared_input, verify_inputs_at};
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;

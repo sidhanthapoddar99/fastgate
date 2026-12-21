@@ -150,14 +150,21 @@ pub struct PassReads {
     pub endings: &'static [&'static str],
     /// Names it opens in any folder.
     pub names: &'static [&'static str],
-    /// Whether it reads the packages in `node_modules`, or else those of a Python environment.
+    /// Whether it reads the packages in `node_modules`.
     pub node: bool,
+    /// Whether it reads those of a Python environment.
+    pub python: bool,
+    /// Whether it is a build. Then every file of the packages it builds counts, whatever its kind,
+    /// and the build says what else it read.
+    pub own_files: bool,
 }
 
 /// What a pass of `tool` reads. `None` for a tool whose passes are not kept: the linters of single
 /// files and the formatters answer sooner than a look at the checkout would.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
-    python::pass_reads(tool).or_else(|| js::pass_reads(tool))
+    python::pass_reads(tool)
+        .or_else(|| js::pass_reads(tool))
+        .or_else(|| crate::language::of(tool)?.pass_reads(tool))
 }
 
 /// The virtual environment whose packages the tool loads, when one of its programs or variables

@@ -56,7 +56,7 @@ pub struct Driven {
     /// What the stale-build guard emptied and rebuilt, when any fresh unit was untrusted.
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
-    pub compiled_inputs: Option<crate::contract::CompiledInputs>,
+    pub compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
     /// What the project's skip list did.
     pub skip_list: SkipList,
 }

@@ -16,6 +16,7 @@ fastgate-base.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
+fastgate-reuse.workspace = true
 fastgate-workspace.workspace = true
 jsonc-parser.workspace = true
 serde.workspace = true

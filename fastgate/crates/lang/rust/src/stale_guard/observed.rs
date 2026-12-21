@@ -5,7 +5,7 @@ use super::discover::canonical_member;
 use super::state::{InputRecord, UnitRecord};
 use crate::metadata::runner::Metadata;
 use fastgate_base::hex;
-use fastgate_run::contract::{CompiledDigest, CompiledInputs};
+use fastgate_reuse::compiled::{CompiledDigest, CompiledInputs};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

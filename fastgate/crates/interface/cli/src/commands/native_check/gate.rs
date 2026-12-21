@@ -32,9 +32,9 @@ pub(in crate::commands) fn borrowed_rung(
         }
         _ => worker::Borrowed::default(),
     };
-    let (mut report, credited, fresh, answered) = if no_work {
+    let (mut report, credited, proved) = if no_work {
         let judged = outcome(false, reference, loaded, pick, &[], &[], &borrowed.credit);
-        (judged.outcome, judged.credited, Vec::new(), Vec::new())
+        (judged.outcome, judged.credited, None)
     } else {
         let (lease, home, project) = scope;
         let checked = worker::check(
@@ -45,8 +45,9 @@ pub(in crate::commands) fn borrowed_rung(
             credited,
             fresh,
             answered,
+            stored,
         } = checked;
-        (outcome, credited, fresh, answered)
+        (outcome, credited, Some((fresh, answered, stored)))
     };
     let (current, current_repo, current_pick) = refresh()?;
     observed.confirm_pick(
@@ -80,8 +81,8 @@ pub(in crate::commands) fn borrowed_rung(
     let mut evidence = observed.finish()?;
     verify_receipt(&mut evidence.live, loaded)?;
     if let Some(clippy) = clippy {
-        if let Some(binding) = binding {
-            clippy.remember(binding, evidence.live, fresh, answered);
+        if let Some((binding, proved)) = binding.zip(proved) {
+            clippy.remember(binding, evidence.live, proved);
         }
         // An exact twin's alias borrows the same lint evidence as a credit does, so either one
         // makes the gate confirm that evidence again after the rung's command units.

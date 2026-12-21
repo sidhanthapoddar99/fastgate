@@ -60,6 +60,8 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
         endings: inventory::COUNTED,
         names: &[],
         node: true,
+        python: false,
+        own_files: false,
     })
 }
 
