@@ -1,10 +1,16 @@
 //! Count literal command operands in addition to the author's input list.
 //! Keep candidate names even when absent so an added file reaches the same consumer.
 
-use super::super::{reach::resource_calls, self_selecting::base};
+use super::super::{
+    reach::{resource_calls, resource_scripts},
+    self_selecting::base,
+};
 use fastgate_base::{fs::inspect, path::slashes};
 use fastgate_diag::{Diagnostic, Location, codes::config::RESOURCE_INPUT};
-use fastgate_workspace::config::{Loaded, keys::resource::ResourceDef};
+use fastgate_workspace::config::{
+    Loaded,
+    keys::resource::{Bindings, ResourceCommand, ResourceDef, SCRIPTS},
+};
 use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
     collections::BTreeMap,
@@ -20,39 +26,39 @@ pub(super) struct Inputs {
 
 impl Inputs {
     pub(super) fn new(root: &Path, spec: &ResourceDef) -> Self {
-        let reads = spec
-            .inputs
-            .iter()
-            .filter_map(|s| {
-                Some(Pattern {
-                    glob: s.value.clone(),
-                    source: s.source.location(&s.key)?,
-                })
-            })
-            .collect();
+        Self::read(root, spec, None)
+    }
+
+    fn read(root: &Path, spec: &ResourceDef, scripts: Option<&mut Scripts>) -> Self {
+        let reads = spec.input_patterns(root);
         let mut this = Self {
             reads,
             named: BTreeMap::new(),
             moving: false,
         };
-        this.expanded(root, spec, &Default::default());
+        this.scan(root, spec.commands(), &Default::default(), scripts);
         this
     }
 
-    pub(super) fn expanded(
-        &mut self,
-        root: &Path,
-        spec: &ResourceDef,
-        vars: &fastgate_workspace::config::keys::resource::Bindings<'_>,
-    ) {
+    pub(super) fn expanded(&mut self, root: &Path, spec: &ResourceDef, vars: &Bindings<'_>) {
         self.include(root, spec.commands(), vars);
     }
 
     pub(super) fn include<'a>(
         &mut self,
         root: &Path,
-        commands: impl Iterator<Item = &'a fastgate_workspace::config::keys::resource::ResourceCommand>,
-        vars: &fastgate_workspace::config::keys::resource::Bindings<'_>,
+        commands: impl Iterator<Item = &'a ResourceCommand>,
+        vars: &Bindings<'_>,
+    ) {
+        self.scan(root, commands, vars, None)
+    }
+
+    fn scan<'a>(
+        &mut self,
+        root: &Path,
+        commands: impl Iterator<Item = &'a ResourceCommand>,
+        vars: &Bindings<'_>,
+        mut scripts: Option<&mut Scripts>,
     ) {
         for cmd in commands {
             let Some(at) = cmd.run.source.location(&cmd.run.key) else {
@@ -63,6 +69,9 @@ impl Inputs {
                 self.name(root, word, &at);
             }
             for call in resource_calls(&words) {
+                if let Some(scripts) = scripts.as_deref_mut() {
+                    scripts.add(root, cmd, &call, &at);
+                }
                 self.moving |= moving(&call);
                 for word in call {
                     self.name(root, &word, &at);
@@ -140,10 +149,71 @@ fn moving(words: &[String]) -> bool {
     }
 }
 
+// Only check needs script diagnostics. Keep file inspection off the
+// selection and pass lookup paths.
+#[derive(Default)]
+struct Scripts(BTreeMap<PathBuf, Location>);
+
+impl Scripts {
+    fn add(&mut self, root: &Path, step: &ResourceCommand, call: &[String], at: &Location) {
+        for word in resource_scripts(call).unwrap_or_default() {
+            if let Some(name) = fastgate_base::path::project_path(root, word) {
+                self.record(root, Path::new(&name), at, false);
+            }
+        }
+        let Some(command) = call.first() else { return };
+        let path = step
+            .env
+            .get("PATH")
+            .map(|s| std::ffi::OsString::from(&s.value))
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        if let Some(exe) = fastgate_base::executable::which(root, &path, command)
+            && let Some(file) = exe
+                .to_str()
+                .and_then(|s| fastgate_base::path::project_path(root, s))
+        {
+            self.record(root, Path::new(&file), at, true);
+        }
+    }
+
+    fn record(&mut self, root: &Path, file: &Path, at: &Location, direct: bool) {
+        use std::io::Read;
+        if file.starts_with(SCRIPTS)
+            || fastgate_base::forbidden(file)
+            || self.0.contains_key(file)
+            || !matches!(inspect::regular(root, file), Ok(true))
+        {
+            return;
+        }
+        if direct {
+            let Ok(Some(mut input)) = fastgate_base::fs::regular::open(&root.join(file)) else {
+                return;
+            };
+            let mut prefix = [0; 2];
+            if input.read_exact(&mut prefix).is_err() || prefix != *b"#!" {
+                return;
+            }
+        }
+        self.0.insert(file.to_owned(), at.clone());
+    }
+}
+
 pub fn check_resource_inputs(loaded: &Loaded) -> Vec<Diagnostic> {
     let mut warnings = Vec::new();
     for (name, resource) in &loaded.project.resource {
-        let inputs = Inputs::new(&loaded.root, &resource.value);
+        let mut scripts = Scripts::default();
+        let mut inputs = Inputs::read(&loaded.root, &resource.value, Some(&mut scripts));
+        for (file, at) in scripts.0 {
+            inputs.named.remove(&file);
+            let Some(label) = slashes(&file) else {
+                continue;
+            };
+            let why = format!(
+                "resource `{name}` runs repository script `{label}`. Move it to `{SCRIPTS}/` or list everything it reads in `inputs`"
+            );
+            warnings.push(Diagnostic::warning(&RESOURCE_INPUT, why).at(at));
+        }
         let declared = inputs.declared();
         for (path, at) in inputs.named {
             let Some(label) = slashes(&path) else {

@@ -65,7 +65,25 @@ pub struct ResourceDef {
     pub stop: Vec<ResourceCommand>,
 }
 
+/// Files in this directory can call one another. Every resource depends
+/// on the full directory, including files not yet named by a command.
+pub const SCRIPTS: &str = ".fastgate/resources/scripts";
+
 impl ResourceDef {
+    pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
+        use crate::select::Pattern;
+        let mut patterns = Vec::with_capacity(self.inputs.len() + 1);
+        for file in &self.inputs {
+            let mut pattern = Pattern::in_file(file.value.clone(), root);
+            if let Some(source) = file.source.location(&file.key) {
+                pattern.source = source;
+            }
+            patterns.push(pattern);
+        }
+        patterns.push(Pattern::in_file(format!("{SCRIPTS}/**"), root));
+        patterns
+    }
+
     pub fn supervised(&self) -> bool {
         self.stop.is_empty()
     }

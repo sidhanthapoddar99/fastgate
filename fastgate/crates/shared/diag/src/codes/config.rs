@@ -379,8 +379,8 @@ pub const SKIP_NOT_EXACT: Code = Code {
 pub const RESOURCE_INPUT: Code = Code {
     id: "FG2062",
     exit: ExitClass::Usage,
-    title: "a resource command names an undeclared file",
-    explain: "The resource key includes a file that a command names. List the file in inputs so the full dependency list is visible.",
+    title: "a resource command needs clearer file inputs",
+    explain: "List files the command reads in inputs. Keep helper scripts under .fastgate/resources/scripts/ so every resource counts them.",
     next: Some("fastgate check"),
 };
 

@@ -213,7 +213,11 @@ impl Plan {
             checkout: checkout(root)?,
             private,
             data: dir.identity(),
-            globs: spec.inputs.iter().map(|s| s.value.clone()).collect(),
+            globs: spec
+                .input_patterns(root)
+                .into_iter()
+                .map(|s| s.glob)
+                .collect(),
             names,
             inputs: String::new(),
             steps,

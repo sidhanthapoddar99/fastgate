@@ -36,20 +36,23 @@ struct Resolved {
 }
 
 fn checked_folder(
+    root: &Path,
     g: &Sourced<String>,
     optional: bool,
-    result: Matches,
+    mut result: Matches,
 ) -> fastgate_diag::Result<Matches> {
     if optional
         && g.value == super::folder::RESOURCES
         && let Some(walk) = &result.walk
     {
-        if let Some(path) = walk.invalid_resource_entry() {
+        let scripts = root.join(crate::config::keys::resource::SCRIPTS);
+        result.paths.retain(|path| !path.starts_with(&scripts));
+        if let Some(path) = walk.invalid_resource_entry(&scripts) {
             return Err(g
                 .diagnostic(
                     &codes::config::BAD_INCLUDE,
                     format!(
-                        "{}: resources must be regular .yaml files without links",
+                        "{}: resources must be regular .yaml files without links. Put ordinary helper files under .fastgate/resources/scripts/",
                         path.display()
                     ),
                 )
@@ -91,7 +94,7 @@ fn resolve_until(
     let named = globs.named.iter().map(|g| (g, false));
     for (g, optional) in named.chain(globs.folder.iter().map(|g| (g, true))) {
         match matches(root, &real_root, (g, optional), home, deadline)
-            .and_then(|result| checked_folder(g, optional, result))
+            .and_then(|result| checked_folder(root, g, optional, result))
         {
             Ok(matched) => {
                 if let Some(walk) = matched.walk {
