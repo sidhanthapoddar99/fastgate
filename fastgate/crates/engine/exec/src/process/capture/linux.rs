@@ -727,7 +727,7 @@ pub(in crate::process) fn stop_scopes() -> bool {
 /// The workload's stdout and stderr for `sink`.
 fn streams(sink: Sink) -> io::Result<[Stdio; 2]> {
     Ok(match sink {
-        Sink::Report(file) => [file.into(), Stdio::null()],
+        Sink::Report { file, .. } => [file.into(), Stdio::null()],
         Sink::Both(file) => [file.try_clone()?.into(), file.into()],
         Sink::Piped(pipe) => [pipe.try_clone()?.into(), pipe.into()],
     })

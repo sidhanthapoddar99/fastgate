@@ -552,9 +552,16 @@ pub(super) fn gate_launch(
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let result = capture
-        .run_redirected_observed(&command, timeout, Sink::Report(out), &check, &mut |_| {
-            interrupt.requested()
-        })
+        .run_redirected_observed(
+            &command,
+            timeout,
+            Sink::Report {
+                file: out,
+                seal: fastgate_link::report::SEAL,
+            },
+            &check,
+            &mut |_| interrupt.requested(),
+        )
         .exit;
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,

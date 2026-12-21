@@ -159,7 +159,10 @@ impl Driver<'_, '_> {
         let run = self.capture.run_redirected_observed(
             &command,
             limit,
-            Sink::Report(out),
+            Sink::Report {
+                file: out,
+                seal: fastgate_link::report::SEAL,
+            },
             &check,
             &mut observe,
         );
