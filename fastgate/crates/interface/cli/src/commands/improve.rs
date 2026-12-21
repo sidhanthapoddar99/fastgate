@@ -56,7 +56,9 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Exit 2: no suggestion of the project has that id",
             }],
             related: &["improve"],
-            schema: Some(include_str!("../../../../../schemas/commands/improve.json")),
+            schema: Some(include_str!(
+                "../../../../../schemas/commands/improve-set.json"
+            )),
             env: None,
             ..Doc::EMPTY
         },

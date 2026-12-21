@@ -199,6 +199,21 @@
         "last_seen_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
       }
     },
+    "tracked_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "id", "status", "seen", "first_ms", "last_seen_ms", "message"],
+      "description": "A tracked_suggestion with what it says now, as fastgate improve and fastgate improve set list it.",
+      "properties": {
+        "key": {"$ref": "#/$defs/tracked_suggestion/properties/key"},
+        "id": {"$ref": "#/$defs/tracked_suggestion/properties/id"},
+        "status": {"$ref": "#/$defs/tracked_suggestion/properties/status"},
+        "seen": {"$ref": "#/$defs/tracked_suggestion/properties/seen"},
+        "first_ms": {"$ref": "#/$defs/tracked_suggestion/properties/first_ms"},
+        "last_seen_ms": {"$ref": "#/$defs/tracked_suggestion/properties/last_seen_ms"},
+        "message": {"oneOf": [{"type": "string"}, {"type": "null"}], "description": "What the suggestion says, when the last gate still found it; null once it stopped."}
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,

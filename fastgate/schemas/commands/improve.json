@@ -15,79 +15,13 @@
         "tracked": {
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "key",
-              "id",
-              "status",
-              "seen",
-              "first_ms",
-              "last_seen_ms",
-              "message"
-            ],
-            "properties": {
-              "key": {
-                "type": "string",
-                "minLength": 1
-              },
-              "id": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{8}$"
-              },
-              "status": {
-                "enum": [
-                  "not-started",
-                  "in-progress",
-                  "fixed",
-                  "dropped",
-                  "not-addressed"
-                ]
-              },
-              "seen": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "first_ms": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "last_seen_ms": {
-                "oneOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "message": {
-                "oneOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "What the suggestion says, when the last gate still found it; null once it stopped."
-              }
-            }
+            "$ref": "envelope.json#/$defs/tracked_row"
           },
           "description": "Each suggestion the store follows for the project, the most recently seen or set first, also one that stopped."
         },
         "set": {
-          "description": "The suggestion whose status `fastgate improve set` just saved; null when nothing was set.",
-          "oneOf": [
-            {
-              "$ref": "envelope.json#/$defs/tracked_suggestion"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null",
+          "description": "Always null: only `fastgate improve set` saves a status."
         }
       }
     }

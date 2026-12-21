@@ -154,7 +154,8 @@ exit: Some(0)
         {
           "project": "<project-name>-<hex>",
           "read_at_ms": <live>,
-          "suggestions": []
+          "suggestions": [],
+          "tracked": []
         }
       ],
       "read_at_ms": <live>
