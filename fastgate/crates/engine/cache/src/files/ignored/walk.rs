@@ -148,7 +148,7 @@ impl<'a> Walk<'a> {
                 .look
                 .root
                 .join(path)
-                .join(crate::outputs::CARGO_MARKER)
+                .join(fastgate_base::ignored::CARGO_MARKER)
                 .is_file()
         {
             return Ok(());
@@ -389,7 +389,7 @@ impl<'a> Walk<'a> {
             "vendor" if self.wanted.vendor => VENDOR.iter().any(|file| folder.join(file).is_file()),
             _ => {
                 self.wanted.python && folder.join("pyvenv.cfg").is_file()
-                    || self.wanted.programs && folder.join(crate::outputs::CARGO_MARKER).is_file()
+                    || self.wanted.programs && folder.join(fastgate_base::ignored::CARGO_MARKER).is_file()
             }
         }
     }

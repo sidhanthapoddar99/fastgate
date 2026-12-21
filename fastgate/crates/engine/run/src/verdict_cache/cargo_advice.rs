@@ -3,7 +3,7 @@
 use super::around;
 use crate::process::redact::Redactor;
 use fastgate_cache::{
-    declared::may_read_ignored, ordinary::PreparationChange, outputs::CARGO_MARKER,
+    declared::may_read_ignored, ordinary::PreparationChange,
 };
 use fastgate_workspace::{
     boundary::Scope,
@@ -74,7 +74,7 @@ fn cargo_path<'a>(name: &'a str, loaded: &Loaded, repo: &Repo) -> Option<(&'a Pa
             loaded
                 .root
                 .join(at)
-                .join(CARGO_MARKER)
+                .join(fastgate_base::ignored::CARGO_MARKER)
                 .symlink_metadata()
                 .is_ok_and(|m| m.is_file())
         })?;

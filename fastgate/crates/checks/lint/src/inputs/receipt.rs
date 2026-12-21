@@ -5,7 +5,7 @@ pub use super::recent::{LeftOut, failed_at};
 use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::Metadata;
 use std::io;
@@ -130,7 +130,8 @@ impl FileReceipt {
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
             let names = self.ancestors.verify(window)?;
-            return window.verify(&self.roots, &names);
+            let inputs: Vec<_> = self.files.keys().map(Path::new).collect();
+            return window.verify(&self.roots, &names, &inputs);
         }
         Ok(false)
     }
@@ -174,20 +175,18 @@ pub struct FileReceipts {
 
 impl FileReceipts {
     /// Starts the one scan window of a command over the checkout at `root`, which leaves out
-    /// what `left_out` names.
+    /// what `left_out` passes by.
     pub fn start_scan(
         &self,
         root: &Path,
         threads: usize,
         left_out: LeftOut,
-        closed_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
     ) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
         let window = Window::start(root, threads, left_out)?;
-        roots.closed_scratch = closed_scratch();
         self.add(FileReceipt {
             roots,
             ancestors,

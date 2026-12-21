@@ -39,7 +39,12 @@ impl Window {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, roots: &Roots, _: &[PathBuf]) -> io::Result<bool> {
+    pub(crate) fn verify(
+        &self,
+        roots: &Roots,
+        _: &[PathBuf],
+        inputs: &[&Path],
+    ) -> io::Result<bool> {
         let mut scan = Scan {
             window: self,
             seen: HashSet::new(),
@@ -51,6 +56,15 @@ impl Window {
         }
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
+        }
+        for input in self.left_out.passed_by(inputs) {
+            match input.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => at(&input, self.check(&meta))?,
+                Ok(_) => scan.visit(&input, &mut trees, false)?,
+                // The receipt holds what a tool looked for and did not find.
+                Err(why) if why.kind() == io::ErrorKind::NotFound => (),
+                Err(why) => return at(&input, Err(why)),
+            }
         }
         Ok(scan.fifo)
     }

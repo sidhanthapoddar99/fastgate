@@ -114,7 +114,7 @@ fn scanning(p: &Project) -> FileReceipts {
     let receipts = FileReceipts::default();
     let none = LeftOut::default();
     receipts
-        .start_scan(p.root(), 1, none, BTreeSet::new)
+        .start_scan(p.root(), 1, none)
         .expect("a scan window");
     receipts
 }

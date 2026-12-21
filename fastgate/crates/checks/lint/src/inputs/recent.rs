@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::collections::{BTreeSet, HashSet};
 #[cfg(target_os = "linux")]
-use std::ffi::{CStr, OsStr};
+use std::ffi::OsStr;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
@@ -71,13 +71,18 @@ impl Window {
     }
 
     /// Scans `roots`. `names` are the files outside the scan whose moved change time passed as a
-    /// link that another checkout made.
-    pub(crate) fn verify(&self, roots: &Roots, names: &[PathBuf]) -> io::Result<bool> {
+    /// link that another checkout made, and `inputs` the files that the tools named, which count
+    /// also in a folder the scan passes by.
+    pub(crate) fn verify(
+        &self,
+        roots: &Roots,
+        names: &[PathBuf],
+        inputs: &[&Path],
+    ) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
-            closed_scratch: &roots.closed_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
             excused: OnceLock::new(),
@@ -113,6 +118,9 @@ impl Window {
         crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
+        for input in self.left_out.passed_by(inputs) {
+            scanner.named(&input)?;
+        }
         scanner.settle()?;
         Ok(scanner.fifo.into_inner())
     }
@@ -121,7 +129,6 @@ impl Window {
 #[cfg(target_os = "linux")]
 struct Scanner<'a> {
     window: &'a Window,
-    closed_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
     /// The first file whose moved change time passed as a link made elsewhere.
@@ -159,6 +166,20 @@ impl Scanner<'_> {
             ),
             _ => Ok(()),
         }
+    }
+
+    /// A named input in a folder the scan passed by, or a folder on the way to it.
+    fn named(&self, path: &Path) -> io::Result<()> {
+        let meta = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
+            // The receipt holds what a tool looked for and did not find.
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            meta => at(path, meta)?,
+        };
+        at(path, self.check_target(path, &meta))?;
+        if FileType::from_raw_mode(meta.st_mode) == FileType::Symlink {
+            return self.link(path, &mut Vec::new());
+        }
+        Ok(())
     }
 
     fn walk(&self, root: &Path) -> io::Result<()> {
@@ -206,11 +227,7 @@ impl Scanner<'_> {
             }
             at(&child, self.check_file(&child, &meta))?;
             match kind {
-                FileType::Directory => {
-                    if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
-                        todo.push(child);
-                    }
-                }
+                FileType::Directory => todo.push(child),
                 FileType::Symlink => self.link(&child, todo)?,
                 FileType::RegularFile => {}
                 FileType::Fifo => self.fifo.store(true, Ordering::Relaxed),
@@ -218,34 +235,6 @@ impl Scanner<'_> {
             }
         }
         at(path, self.window.check(&at(path, fstat(&fd))?))
-    }
-
-    fn closed_scratch_dir(
-        &self,
-        path: &Path,
-        parent: &OwnedFd,
-        name: &CStr,
-        before: &Stat,
-    ) -> io::Result<bool> {
-        // A stale test fixture can leave a fully inaccessible directory in ignored build
-        // scratch. Explicit roots and symlink targets still go through the ordinary scanner.
-        if before.st_mode & 0o777 != 0
-            || !self
-                .closed_scratch
-                .iter()
-                .any(|root| path.starts_with(root))
-            || !matches!(open_directory(parent, name), Err(rustix::io::Errno::ACCESS))
-        {
-            return Ok(false);
-        }
-        let after = at(path, statat(parent, name, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(path, self.window.check(&after))?;
-        if (before.st_dev, before.st_ino, before.st_mode)
-            != (after.st_dev, after.st_ino, after.st_mode)
-        {
-            return Err(changed("a Cargo scratch directory changed during the scan"));
-        }
-        Ok(true)
     }
 
     fn link(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
