@@ -89,3 +89,33 @@ fn a_copy_uses_this_machines_psql() {
     assert_eq!(server.admin(left), "0");
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "call\ncall\n");
 }
+
+/// With no schemas of its own a template keeps everything in `public`, and there too a test may
+/// create what it likes. It still cannot enter the databases that every server has.
+#[test]
+fn a_copy_owns_its_database_and_enters_no_other() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    let one = server.copy(1, &[]);
+    let url = &one["DATABASE_URL"];
+    let change =
+        "CREATE TABLE scratch (id int); CREATE SCHEMA own; ALTER TABLE orders ADD note text;
+        SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current_user";
+    assert_eq!(server.query(url, change).unwrap(), "f");
+    for other in ["postgres", "template1", "seed"] {
+        let at = url.replace(&format!("/{}", one["PGDATABASE"]), &format!("/{other}"));
+        let at = at.replacen(&format!("//{other}:"), &format!("//{}:", one["PGUSER"]), 1);
+        assert!(server.query(&at, "SELECT 1").is_err(), "entered {other}");
+    }
+}
+
+/// A template that lists a schema every database has already, or whose name would match other
+/// text as a pattern, is told so at once.
+#[test]
+fn a_reserved_schema_name_is_refused_before_a_server_starts() {
+    for name in ["public", "pg_own", "information_schema", "app.a"] {
+        let server = Generation::new(name);
+        let error = refused(&mut server.shared(&["server", IMAGE]));
+        assert!(error.contains(name), "{error}");
+        assert_eq!(server.containers(), "");
+    }
+}

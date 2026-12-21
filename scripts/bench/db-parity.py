@@ -74,7 +74,7 @@ def run(args, env=None, cwd=None, timeout=180, **kw):
 def psql(container, sql, url=None):
     """The rows of `sql`, as the superuser or signed in with a copy's own address."""
     client = 'exec psql -XAtq -v ON_ERROR_STOP=1 -c "$1" "${2:-postgresql:///postgres?user=${POSTGRES_USER:-postgres}}"'
-    if url:
+    if url is not None:
         head, tail = url.split("@127.0.0.1:")
         url = f"{head}@127.0.0.1:5432/{tail.split('/', 1)[1]}"
     return run(["docker", "exec", container, "sh", "-c", client, "sh", sql, url or ""]).strip()
@@ -97,6 +97,7 @@ class Side:
 class Broker(Side):
     name, copies_like = "broker", "fgc_%"
     session = None
+    container = ""
 
     def fastgate(self, *args, env=None, timeout=180):
         return run([self.args.fastgate, *args], env or self.env, self.project, timeout)
@@ -156,18 +157,20 @@ class Broker(Side):
         self.fastgate("db", "gc")
 
     def server(self):
-        return run(["docker", "ps", "-q", "--filter", f"name={self.server_name()}"]).strip()
-
-    def server_name(self):
+        """The running container that this side's home started, by the label of its home."""
         found = [line.split()[0] for line in self.fastgate("db", "status").splitlines()
                  if line.strip().startswith("fastgate-pg-")]
-        return found[0] if found else "none"
+        if found:
+            named = run(["docker", "ps", "-aq", "--no-trunc", "--filter", f"name=^/{found[0]}$"]).strip()
+            self.container = named or self.container
+        if not self.container:
+            return ""
+        return run(["docker", "ps", "-q", "--no-trunc", "--filter", f"id={self.container}"]).strip()
 
     def end(self):
         self.finish()
-        name = self.server_name()
-        if name != "none" and self.server():
-            run(["docker", "rm", "-f", "-v", name])
+        if self.server():
+            run(["docker", "rm", "-f", "-v", self.container])
 
 
 class Recipe(Side):
@@ -237,22 +240,26 @@ def isolation(side):
     """Yield (check, None or what went wrong). Two copies live together, as two tests side by side."""
     (one, a, _), (two, b, _) = side.copy(1), side.copy(2)
     server = container_of(a["PGPORT"])
+    urls = a["URLS"].split(" ")
+    yield "one address for each schema, each with its own search path", (
+        None if len(urls) == len(SCHEMAS) and len({at.split("search_path%3D")[1] for at in urls}) == len(SCHEMAS)
+        else f"got {len(urls)}")
     url, other = a["DATABASE_URL"], b["DATABASE_URL"]
 
     def says(sql, wanted, at=url):
         got = psql(server, sql, at)
         return None if got == wanted else f"wanted {wanted!r}, got {got!r}"
 
-    def refused(at):
+    def refused(at, sql="SELECT 1"):
         try:
-            psql(server, "SELECT 1", at)
+            psql(server, sql, at)
         except Failed as error:
             return None if "permission denied" in str(error) or "not currently accepting" in str(error) else str(error)
         return "it was let in"
 
     yield "rows, extension and index of both schemas", next(filter(None, [
         says("SELECT total(), (SELECT count(*) FROM orders WHERE name OPERATOR(public.%) 'order 7') > 0", "200|t", at)
-        for at in a["URLS"].split(" ")]), None)
+        for at in urls]), None)
     yield "a test may change what the migration made", says(
         "ALTER TABLE orders ADD note text; DELETE FROM orders WHERE id > 1; CREATE SCHEMA own; SELECT total()", "1")
     yield "another copy sees nothing of it", says("SELECT total()", "200", other)
@@ -262,7 +269,11 @@ def isolation(side):
     templates = psql(server, "SELECT datname FROM pg_database WHERE NOT datallowconn AND datname <> 'template0'")
     seed = templates.splitlines()[0] if templates else "seed"
     yield "a copy's login cannot enter the template", refused(into(url, seed))
-    yield "a copy's login is no superuser", says("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user", "f")
+    for database in ("postgres", "template1"):
+        yield f"a copy's login cannot enter {database}", refused(into(url, database))
+    yield "public stays closed beside a template's own schemas", refused(url, "CREATE TABLE public.scratch (id int)")
+    yield "a copy's login is no superuser and makes no role or database", says(
+        "SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user", "f")
     psql(server, "BEGIN; LOCK orders; PREPARE TRANSACTION 'left'", url)
     side.drop(one)
     side.drop(two)
@@ -308,6 +319,11 @@ def recovery(side, typical):
 
     side.copy(6001)
     run(["docker", "kill", server])
+    # The kill is what is tested, not the moment in which Docker still removes the container.
+    for _ in range(100):
+        if not run(["docker", "ps", "-aq", "--no-trunc", "--filter", f"id={server}"]).strip():
+            break
+        time.sleep(0.1)
     if isinstance(side, Recipe):
         try:
             side.reuse()
@@ -373,11 +389,19 @@ def whole_runs(work, args):
                 if code:
                     raise Failed(said)
                 times.append(ms)
+            seen = (project / "seen").read_text().splitlines()
+            wanted = args.copies * (args.runs + 1)
+            if len(seen) != wanted or (name != "plain" and len(set(seen)) != wanted) or (name == "plain") != (set(seen) == {""}):
+                raise Failed(f"{len(seen)} cases ran with {len(set(seen))} databases, and {wanted} should have run")
             rows[name] = {"first": times[:1], "warm": times[1:]}
         except (Failed, subprocess.TimeoutExpired) as error:
             rows[name] = {"could_not_run": str(error)}
         finally:
             broker.end()
+            # The recipe's server outlives the run that started it. The helper's private file names it.
+            for state in (project / "home").rglob("server"):
+                if state.is_file() and "\n" in (held := state.read_text()):
+                    subprocess.run(["docker", "rm", "-f", "-v", held.split("\n")[0]], capture_output=True)
     return rows
 
 
@@ -392,8 +416,8 @@ def make_project(work, args, name, files=True):
     shutil.copy(RECIPES / "postgres.sh", scripts)
     (project / "schema.sql").write_text(MIGRATION)
     (project / "migrate.sh").write_text(MIGRATE)
-    (project / "case.sh").write_text("exit 0\n")
-    (project / ".gitignore").write_text("/home/\n/copies/\n/prepared/\n/session*\n")
+    (project / "case.sh").write_text('printf "%s\\n" "${DATABASE_URL:-}" >> seen\n')
+    (project / ".gitignore").write_text("/home/\n/copies/\n/prepared/\n/session*\n/seen\n")
     (project / "fastgate.toml").write_text(PROJECT.format(image=args.image))
     for number in range(args.copies if files else 1):
         (project / f"cases/{number:04}.txt").write_text(f"{number}\n")

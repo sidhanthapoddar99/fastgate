@@ -18,7 +18,8 @@
 #   settle                               end transactions the test left prepared, before a `with`
 #                                        in `stop` that writes to the clone
 # For a runner with its own workers:
-#   workers <NAME>                       the first copy's URL in DATABASE_URL, the others in NAME
+#   workers <NAME> [OTHER...]            the first copy's URL in DATABASE_URL, the others in NAME, and
+#                                        each OTHER as `copy` gave it to the first copy
 #
 # In a resource with no `prepare` every copy has a server of its own: run `server`, `each`, `seal`
 # and `copy` in `start`, and `release` in `stop`. `server` then exports nothing.
@@ -29,14 +30,17 @@
 #   CONNECTIONS  the most connections one clone may hold (default 16)
 #   CREATEDB     1 lets the clone's login create databases. Only for a server of its own.
 #   CASES        for `with`: the test names it runs for, as patterns separated by spaces
+#   EACH         for `with`: 1 runs the command once for each schema, with that schema first
+#   INITDB       arguments for the image's initdb
 #   MEMORY       the server's memory limit (default 3g)
 #   DATA         the size of its data folder, which is in memory (default 2g)
 #   IDLE         seconds the server lives on with no clone (default 1800)
 #
 # A `psql` on PATH makes each copy and drop faster. Without one the container's own is used.
 #
-# {url}, {url:N}, {urls}, {base-url}, {schema}, {schema:N}, {database}, {container} and {root} are
-# filled in a NAME's text and in a command's arguments. Double the braces in the resource file.
+# {url}, {url:N}, {urls}, {base-url}, {schema}, {schema:N}, {database}, {container}, {root},
+# {owner-pid} and {owner-birth} are filled in a NAME's text and in a command's arguments. Double the
+# braces in the resource file.
 set -eu
 umask 077
 
@@ -113,7 +117,13 @@ SQL
 server() {
   image=$1; shift
   plain "$FASTGATE_ID"
-  for s in ${SCHEMAS:-}; do plain "$s"; done
+  for s in ${SCHEMAS:-}; do
+    # Every new database has these already.
+    case $s in
+      public|information_schema|pg_*) fail "\`$s\` is a schema PostgreSQL keeps for itself" ;;
+      *[!A-Za-z0-9_]*) fail "\`$s\` is no plain schema name" ;;
+    esac
+  done
   password=$(random)
   # Create and start apart: a create whose answer was lost leaves a container that never runs, and
   # release finds it by its label.
@@ -121,7 +131,7 @@ server() {
     --name "fg-$FASTGATE_ID" --label "fastgate.resource=$FASTGATE_ID" \
     --memory "${MEMORY:-3g}" --memory-swap "${MEMORY:-3g}" --shm-size 256m \
     --tmpfs "/fastgate-data:rw,size=${DATA:-2g}" -e PGDATA=/fastgate-data/pg \
-    -e POSTGRES_PASSWORD -p 127.0.0.1::5432 "$image" \
+    -e POSTGRES_PASSWORD -e "POSTGRES_INITDB_ARGS=${INITDB:-}" -p 127.0.0.1::5432 "$image" \
     -c lc_messages=C "$@" -c fsync=off -c synchronous_commit=off -c full_page_writes=off)
   printf '%s\n0\n%s\n%s\n' "$container" "$password" "${SCHEMAS:-}" > "$state"
   docker start "$container" > /dev/null
@@ -149,10 +159,10 @@ SQL
   } | sql
   # The server stops by itself after IDLE seconds with no clone and no use, so it goes even if the
   # folder that knows it was deleted. Most clones live too short to be seen, so each use counts one
-  # on `used`.
+  # on `used`. A migration that is still connected keeps the server too.
   idle=${IDLE:-1800}
   docker exec -d "$container" sh -c 'left=$1; last=; while [ "$left" -gt 0 ]; do sleep "$2"; left=$((left-$2))
-    now=$(psql -XAtqU postgres -c "SELECT last_value, (SELECT count(*) FROM pg_database WHERE datname LIKE '\''copy\_%'\'') FROM used")
+    now=$(psql -XAtqU postgres -c "SELECT last_value, (SELECT count(*) FROM pg_database WHERE datname LIKE '\''copy\_%'\'') + (SELECT count(*) FROM pg_stat_activity WHERE datname = '\''build'\'') FROM used")
     [ "$now" = "$last" ] && [ "${now#*|}" = 0 ] || left=$1
     last=$now; done; kill -INT 1' watch "$idle" $(((idle + 9) / 10))
   [ -n "${FASTGATE_PREPARED:-}" ] || return 0
@@ -197,11 +207,14 @@ SQL
   for s in $SCHEMAS; do trial="$trial test_$(random)"; done
   { printf 'CREATE DATABASE trial TEMPLATE seed;\nALTER DATABASE trial ALLOW_CONNECTIONS true;\n\\connect trial\n'
     rename_sql $trial; } | sql
+  dump=${state%/*}/dump
+  docker exec "$container" pg_dump -U postgres trial > "$dump"
   for s in $SCHEMAS; do
-    left=$(docker exec "$container" pg_dump -U postgres trial | grep -n -i -w -m 5 -e "$s") &&
+    left=$(grep -n -i -w -F -m 5 -e "$s" "$dump") &&
       fail "the template names its schema $s as text, which a clone's new schema would not match:
 $left"
   done
+  rm -f "$dump"
   echo 'DROP DATABASE trial WITH (FORCE);' | sql
 }
 
@@ -252,6 +265,9 @@ new_clone() {
 
 clone_sql() {
   # A login that creates databases must own them alone, so it shares no role.
+  # Where the template has no schemas of its own, tests use `public`, which only the database's
+  # owner may create in.
+  owner=; [ -n "$SCHEMAS" ] || owner="OWNER \"$name\""
   rights='IN ROLE tests'; [ -z "${CREATEDB:-}" ] || rights=CREATEDB
   cat <<SQL
 SELECT nextval('used') \\g /dev/null
@@ -259,7 +275,7 @@ DO \$late\$ BEGIN
   IF EXISTS (SELECT FROM dropped WHERE name = '$name') THEN RAISE '$name was dropped already'; END IF;
 END \$late\$;
 CREATE ROLE "$name" LOGIN PASSWORD '$secret' CONNECTION LIMIT ${CONNECTIONS:-16} $rights;
-CREATE DATABASE "$name" TEMPLATE seed ALLOW_CONNECTIONS false;
+CREATE DATABASE "$name" $owner TEMPLATE seed ALLOW_CONNECTIONS false;
 REVOKE ALL ON DATABASE "$name" FROM PUBLIC;
 GRANT ALL ON DATABASE "$name" TO "$name";
 ALTER DATABASE "$name" ALLOW_CONNECTIONS true;
@@ -283,6 +299,8 @@ fill() {
   text=$(replace "$text" '{database}' "$name")
   text=$(replace "$text" '{container}' "$container")
   text=$(replace "$text" '{root}' "$PWD")
+  text=$(replace "$text" '{owner-pid}' "${FASTGATE_OWNER_PID:-}")
+  text=$(replace "$text" '{owner-birth}' "${FASTGATE_OWNER_BIRTH:-}")
   n=0; urls=
   for s in $fresh; do
     of_s=$(url "$user" "$secret" "$name" "$s")
@@ -333,7 +351,19 @@ with() {
     set +f
     [ -n "$wanted" ] || return 0
   fi
-  run_filled "$@"
+  (run_filled "$@")
+  [ -n "${EACH:-}" ] || return 0
+  # Each other schema changes places with the first.
+  all=$fresh
+  for s in ${all#"${all%% *}"}; do
+    fresh=$s
+    for other in ${all#* }; do
+      [ "$other" != "$s" ] || other=${all%% *}
+      fresh="$fresh $other"
+    done
+    values
+    (run_filled "$@")
+  done
 }
 
 # Runs a command with the current database's variables. Leading NAME=text words become variables,
@@ -341,6 +371,11 @@ with() {
 run_filled() {
   export DATABASE_URL="$main" PGHOST=127.0.0.1 PGPORT="$port" PGDATABASE="$name" PGUSER="$user" \
     PGPASSWORD="$secret" PGOPTIONS="${first:+-c search_path=$first}"
+  # The names a command written for a `[database.<name>]` table reads.
+  FASTGATE_DB_URLS=$(fill '{urls}')
+  export FASTGATE_DB_URLS FASTGATE_DB_URL="$main" FASTGATE_DB_BASE_URL="$base" FASTGATE_DB_NAME="$name" \
+    FASTGATE_DB_SCHEMAS="$fresh" FASTGATE_DB_CASE="${FASTGATE_CASE:-}" \
+    FASTGATE_DB_WRAPPER_PID="${FASTGATE_OWNER_PID:-}" FASTGATE_DB_WRAPPER_BIRTH="${FASTGATE_OWNER_BIRTH:-}"
   while :; do
     case ${1:?a command} in
       [A-Za-z_]*=*) value=$(fill "${1#*=}"); export "${1%%=*}=$value"; shift ;;
@@ -388,7 +423,12 @@ settle() {
 stop_copy_sql() {
   cat <<'SQL'
 INSERT INTO dropped VALUES (:'name') ON CONFLICT DO NOTHING;
-SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE application_name = :'name' \g /dev/null
+SELECT coalesce(bool_and(pg_terminate_backend(pid, 5000)), true) AS stopped FROM pg_stat_activity
+  WHERE application_name = :'name' AND pid <> pg_backend_pid() \gset
+\if :stopped
+\else
+DO $$ BEGIN RAISE 'the copy this drop ends still runs'; END $$;
+\endif
 SQL
 }
 
@@ -404,18 +444,39 @@ drop() {
 workers() {
   # Only the last copy sees every copy's values. The kept server's check has no copy at all.
   [ -n "${FASTGATE_COPY:-}" ] && [ "$FASTGATE_COPY" -eq $((FASTGATE_COPIES - 1)) ] || return 0
-  urls=$(grep -o '"DATABASE_URL" *: *"[^"]*"' "$FASTGATE_MANIFEST" | sed 's/.*"\([^"]*\)"$/\1/')
-  first=$(printf '%s\n' "$urls" | sed -n 1p)
+  urls=$(told DATABASE_URL)
+  [ -n "$urls" ] || fail "the copies exported no DATABASE_URL"
   rest=$(printf '%s\n' "$urls" | sed 1d | tr '\n' ' ')
-  printf 'DATABASE_URL=%s\n%s=%s\n' "$first" "$1" "${rest% }" > "$FASTGATE_ENV"
+  worker=$1; shift
+  {
+    printf 'DATABASE_URL=%s\n%s=%s\n' "$(printf '%s\n' "$urls" | sed -n 1p)" "$worker" "${rest% }"
+    for other in "$@"; do
+      printf '%s=%s\n' "$other" "$(told "$other" | sed -n 1p)"
+    done
+  } > "$FASTGATE_ENV"
+}
+
+# told <NAME>: the value each copy exported under it, one per line in the copies' order
+told() {
+  plain "$1"
+  found=$(grep -o "\"$1\" *: *\"\([^\"\\\\]\|\\\\.\)*\"" "$FASTGATE_MANIFEST" | sed 's/^"[^"]*" *: *"\(.*\)"$/\1/')
+  case $found in *\\*) fail "the value of $1 needs escaping in JSON, which this script does not read" ;; esac
+  printf '%s\n' "$found"
 }
 
 release() {
   plain "$FASTGATE_ID"
-  found=$(docker ps -aq --no-trunc --filter "label=fastgate.resource=$FASTGATE_ID")
-  # Already gone, by itself or by an earlier release: nothing is left to do.
-  [ -n "$found" ] || return 0
-  docker rm -f -v $found > /dev/null || { container=$found; gone; }
+  tries=0
+  while :; do
+    # Every container of this server, one that no longer runs included.
+    found=$(docker ps -aq --no-trunc --filter "label=fastgate.resource=$FASTGATE_ID")
+    # Already gone, by itself or by an earlier release: nothing is left to do.
+    [ -n "$found" ] || return 0
+    [ "$tries" -lt 20 ] || fail "Docker did not remove $found"
+    docker rm -f -v $found > /dev/null && return 0
+    # Docker refuses while it removes the container by itself, which ends within moments.
+    tries=$((tries+1)); sleep 0.1
+  done
 }
 
 verb=${1:?a verb}; shift

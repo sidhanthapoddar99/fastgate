@@ -67,21 +67,6 @@ fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
     }
 }
 
-/// Without an answer from Docker nothing is known to be clean, so a cleanup fails.
-#[test]
-fn a_cleanup_without_an_answer_from_docker_fails() {
-    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
-    server.copy(1, &[]);
-    let nowhere = "unix:///nonexistent/docker.sock";
-    refused(
-        server
-            .copy_command(1, &["drop"])
-            .env("DOCKER_HOST", nowhere),
-    );
-    refused(server.shared(&["release"]).env("DOCKER_HOST", nowhere));
-    run(&mut server.copy_command(1, &["drop"]));
-}
-
 /// A killed copy's SQL runs on inside the server. The drop ends it first, and one that connects only
 /// after the drop makes nothing.
 #[test]
@@ -144,4 +129,99 @@ fn a_drop_on_a_stopped_server_has_nothing_to_do() {
     std::fs::write(&state, known).unwrap();
     run(Command::new("docker").args(["rm", "-f", "-v", &kept]));
     assert!(dropped.status.success(), "{dropped:?}");
+}
+
+/// Without an answer from Docker nothing is known to be clean, so a cleanup fails. The server's
+/// port leads nowhere here, so a `psql` on this machine reaches it no more than Docker does.
+#[test]
+fn a_cleanup_without_an_answer_from_docker_fails() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    server.copy(1, &[]);
+    let state = server.dir.path().join("prepared/server");
+    let known = std::fs::read_to_string(&state).unwrap();
+    let mut lines: Vec<&str> = known.lines().collect();
+    lines[1] = "1";
+    std::fs::write(&state, format!("{}\n", lines.join("\n"))).unwrap();
+    let nowhere = "unix:///nonexistent/docker.sock";
+    refused(
+        server
+            .copy_command(1, &["drop"])
+            .env("DOCKER_HOST", nowhere),
+    );
+    refused(server.shared(&["release"]).env("DOCKER_HOST", nowhere));
+    std::fs::write(&state, known).unwrap();
+    run(&mut server.copy_command(1, &["drop"]));
+}
+
+/// A container that Docker could not remove is still there, whether or not it runs.
+#[test]
+fn a_release_that_leaves_a_container_fails() {
+    let server = Generation::new("");
+    let label = format!("fastgate.resource={}", server.id);
+    run(Command::new("docker").args(["create", "--label", &label, IMAGE]));
+    let bin = server.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let docker = bin.join("docker");
+    let path = std::env::var("PATH").unwrap();
+    let script =
+        format!("#!/bin/sh\n[ \"$1\" != rm ] || exit 1\nPATH='{path}' exec docker \"$@\"\n");
+    std::fs::write(&docker, script).unwrap();
+    run(Command::new("chmod").arg("+x").arg(&docker));
+    let broken = format!("{}:{path}", bin.display());
+    refused(server.shared(&["release"]).env("PATH", broken));
+    assert_ne!(server.containers(), "");
+    run(&mut server.shared(&["release"]));
+    assert_eq!(server.containers(), "");
+}
+
+/// A copy that will not end in time may still make its database, so its drop does not say clean.
+#[test]
+fn a_drop_fails_while_the_copy_it_ends_still_runs() {
+    let server = Generation::sealed("", "CREATE TABLE orders (id int)");
+    // A backend that takes no signal stands for one that does not end within the time given.
+    let name = format!("PGAPPNAME=copy_{}-c1", server.id);
+    let mut held = Command::new("docker")
+        .args([
+            "exec",
+            "-e",
+            &name,
+            &server.container(),
+            "psql",
+            "-XqU",
+            "postgres",
+        ])
+        .args(["-c", "SELECT pg_sleep(30)"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let sql = format!(
+        "SELECT max(pid) FROM pg_stat_activity WHERE application_name = 'copy_{}-c1' AND wait_event = 'PgSleep'",
+        server.id
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let pid = loop {
+        let pid = server.admin(&sql);
+        if !pid.is_empty() {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the session never came");
+    };
+    let signal = |name: &str| {
+        run(Command::new("docker").args([
+            "exec",
+            "-u",
+            "postgres",
+            &server.container(),
+            "kill",
+            name,
+            &pid,
+        ]));
+    };
+    signal("-STOP");
+    let error = refused(&mut server.copy_command(1, &["drop"]));
+    signal("-CONT");
+    assert!(error.contains("still runs"), "{error}");
+    run(&mut server.copy_command(1, &["drop"]));
+    let _ = held.wait();
 }
