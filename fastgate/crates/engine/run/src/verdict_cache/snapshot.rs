@@ -454,8 +454,7 @@ impl Reader<'_> {
         }
         let images = (&images[..], asked);
         let launch = (environment, launched);
-        let reached = (&reach, &own_reach);
-        facts.extend(self.image_facts(target, &steps, images, reached, launch)?);
+        facts.extend(self.image_facts(target, &steps, images, &own_reach, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -475,7 +474,7 @@ impl Reader<'_> {
         target: &str,
         steps: &[(&str, &Step)],
         (images, asked): (&[&str], &Path),
-        (reach, own): (&Reach, &Reach),
+        own: &Reach,
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
         if images.is_empty() {
@@ -483,15 +482,17 @@ impl Reader<'_> {
         }
         let config = &self.loaded.config;
         let root = &self.loaded.root;
-        let mut facts = Facts::new();
-        // With no engine named anywhere the tests start their containers themselves, in the
-        // target's context. An engine only an apart step names is asked in the step's context.
-        if !own.engines.is_empty() || reach.engines.is_empty() {
-            facts = containers::images(images, &own.engines, asked, &|query| {
-                let limit = containers::LIMIT;
-                self.answers.ask_within(query, environment, launched, limit)
-            })?;
-        }
+        // The declared images are always asked in the target's own context: of the engines its
+        // own commands name, or of the plain engine when they name none, because its tests can
+        // start their containers themselves. A step's words only add the engines they name, so a
+        // step never takes a declared image out of the key.
+        let target_only = own.reached_by(|entry| entry >= steps.len());
+        let mut engines = containers::or_plain(&target_only.engines);
+        engines.extend(&own.engines);
+        let mut facts = containers::images(images, &engines, asked, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?;
         facts.extend(
             crate::session::go_flags::image_inputs(
                 self.languages,

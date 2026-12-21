@@ -83,6 +83,15 @@ fn name(word: &str) -> &str {
     word.split('=').next().unwrap_or(word)
 }
 
+/// `engines`, or the plain engine when they are none.
+pub(super) fn or_plain(engines: &BTreeSet<&'static str>) -> BTreeSet<&'static str> {
+    if engines.is_empty() {
+        BTreeSet::from([DOCKER])
+    } else {
+        engines.clone()
+    }
+}
+
 /// One fact for each of the images `names` in each of `engines`, or in Docker when no word names an
 /// engine, because then the tests start their containers themselves. An engine that does not answer
 /// in time, or does not hold an image, proves no pass.
@@ -96,9 +105,7 @@ pub(super) fn images(
     if names.is_empty() {
         return Ok(facts);
     }
-    let plain = BTreeSet::from([DOCKER]);
-    let engines = if engines.is_empty() { &plain } else { engines };
-    for engine in engines {
+    for engine in &or_plain(engines) {
         let words = ["image", "inspect", "--format", "{{.Id}}"];
         let query = ToolQuery::new(*engine, words.iter().chain(names).copied(), cwd);
         let refused = |why: &str| {

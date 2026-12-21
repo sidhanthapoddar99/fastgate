@@ -200,28 +200,64 @@ fn a_relative_module_folder_counts_from_the_folder_the_step_starts_in() {
     }
 }
 
-/// The images a step's containers start from are asked of the engine the step reaches, and only
-/// there: the target's own engine, which holds no such image, is not asked.
+/// Stand-ins for `docker` and `podman` in `bin`. Each answers `image inspect` with the ID in
+/// `<images>/<engine>-<DOCKER_HOST or none>`, and runs a container only when that ID is `good`.
+fn engines(bin: &Path, images: &Path) {
+    for engine in ["docker", "podman"] {
+        let script = format!(
+            "#!/bin/sh\nid=$(cat '{}'/{engine}-\"${{DOCKER_HOST:-none}}\")\n\
+             if [ \"$1 $2\" = 'image inspect' ]; then echo \"$id\"; exit 0; fi\n\
+             [ \"$1\" = --version ] || [ \"$id\" = good ]\n",
+            images.display()
+        );
+        crate::common::write_script(&bin.join(engine), &script);
+    }
+}
+
+/// A target that declares `db:1`, with the step `s` whose command is `step` and the target's own
+/// `env` entries `own`, and the engine stand-ins first on the search path.
+fn declaring(own: &str, step: &str) -> (Project, tempfile::TempDir, tempfile::TempDir) {
+    let (bin, images) = (folder(), folder());
+    engines(bin.path(), images.path());
+    let config = stepped(own, step).replace("needs =", "container-images = ['db:1']\nneeds =");
+    (Project::command(&config), bin, images)
+}
+
+/// The images a step's containers start from are asked of the engine the step reaches.
 #[test]
 fn a_container_image_counts_in_the_engine_the_step_reaches() {
-    let (bin, images) = (folder(), folder());
-    let docker = format!(
-        "#!/bin/sh\nid=$(cat '{}'/\"${{DOCKER_HOST:-none}}\")\n\
-         if [ \"$1 $2\" = 'image inspect' ]; then echo \"$id\"; exit 0; fi\n\
-         [ \"$id\" = good ]\n",
-        images.path().display()
-    );
-    crate::common::write_script(&bin.path().join("docker"), &docker);
-    fs::write(images.path().join("step-host"), "good").expect("written");
-    let path = format!("{}:{SYSTEM}", bin.path().display());
     let own = "DOCKER_HOST = 'target-host'";
-    let step = "['docker', 'run', 'db:1']";
-    let config = stepped(own, step).replace("needs =", "container-images = ['db:1']\nneeds =");
-    let project = Project::command(&config);
+    let (project, bin, images) = declaring(own, "['docker', 'run', 'db:1']");
+    let image = |host: &str, id: &str| fs::write(images.path().join(host), id).expect("written");
+    image("docker-target-host", "t1");
+    image("docker-step-host", "good");
+    let path = format!("{}:{SYSTEM}", bin.path().display());
     let env = [("PATH", path.as_str()), ("DOCKER_HOST", "step-host")];
     kept(&project, &env);
-    fs::write(images.path().join("step-host"), "bad").expect("written");
+    image("docker-step-host", "bad");
     crate::common::assert_step_blocked(&output(&project, &env), "s", "t");
+}
+
+/// A target's declared images stay in its key whatever engine a step names, in its own context or
+/// another: the target's tests can start their containers themselves, with the plain engine.
+#[test]
+fn a_declared_image_stays_in_the_key_whatever_engine_a_step_names() {
+    for own in ["VARIANT = 'suite'", ""] {
+        let (project, bin, images) = declaring(own, "['podman', '--version']");
+        let image =
+            |host: &str, id: &str| fs::write(images.path().join(host), id).expect("written");
+        image("podman-none", "p1");
+        image("docker-none", "d1");
+        let path = format!("{}:{SYSTEM}", bin.path().display());
+        let env = [("PATH", path.as_str())];
+        kept(&project, &env);
+        image("docker-none", "d2");
+        let (report, exit, ran) = run(&project, &env);
+        assert!(
+            exit == 0 && ran,
+            "{own:?}: a changed image runs the target again: {report}"
+        );
+    }
 }
 
 /// A tool that only the target's command runs is asked only in the target's environment.
@@ -239,18 +275,4 @@ fn a_tool_only_the_target_runs_is_not_asked_in_the_step_s_environment() {
     let config = stepped(&own, "['true']").replace("'sh', 'note'", "'poetry', 'run', 'sh', 'note'");
     let project = Project::command(&config);
     kept(&project, &[("PATH", SYSTEM)]);
-}
-
-/// A step that starts its containers with Podman alone keeps its pass where no Docker is found:
-/// the plain engine is assumed only when no command names one.
-#[test]
-fn a_step_that_starts_podman_alone_keeps_its_pass_without_docker() {
-    let bin = folder();
-    let podman = "#!/bin/sh\n[ \"$1 $2\" = 'image inspect' ] && echo same\nexit 0\n";
-    crate::common::write_script(&bin.path().join("podman"), podman);
-    let config = stepped("VARIANT = 'fixture'", "['podman', 'run', 'db:1']")
-        .replace("needs =", "container-images = ['db:1']\nneeds =");
-    let project = Project::command(&config);
-    let path = format!("{}:{SYSTEM}", bin.path().display());
-    kept(&project, &[("PATH", path.as_str())]);
 }
