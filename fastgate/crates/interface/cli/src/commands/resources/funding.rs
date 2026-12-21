@@ -140,7 +140,7 @@ impl Budget {
     pub(in crate::commands) fn minimum(&self) -> u64 {
         self.order
             .as_ref()
-            .map_or(self.bytes, |(order, each)| order.slots as u64 * each)
+            .map_or(self.bytes, |(order, each)| order.minimum() as u64 * each)
     }
 
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {

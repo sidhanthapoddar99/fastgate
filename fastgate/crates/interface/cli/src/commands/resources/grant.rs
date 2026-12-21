@@ -17,6 +17,7 @@ pub(crate) struct Grant<'a> {
     project: &'a fastgate_store::ProjectId,
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
+    funded: usize,
     slots: usize,
     pools: Option<&'a DatabaseWork>,
     root: &'a std::path::Path,
@@ -38,6 +39,7 @@ impl<'a> Grant<'a> {
                 project,
                 lease: None,
                 cancel: None,
+                funded: 0,
                 slots: 0,
                 pools: None,
                 root: &loaded.root,
@@ -54,15 +56,22 @@ impl<'a> Grant<'a> {
         };
         let bytes = match db {
             Some(work)
-                if work
-                    .targets
-                    .iter()
-                    .all(|t| loaded.config.runs.contains_key(t)) =>
+                if work.resources <= total
+                    && work
+                        .targets
+                        .iter()
+                        .all(|t| loaded.config.runs.contains_key(t)) =>
             {
-                work.resources.min(total)
+                work.resources
             }
             Some(_) => 0,
             None => total,
+        };
+        let cost = loaded.container_memory();
+        let slots = usize::try_from(bytes / cost).unwrap_or(0);
+        let ordinary = match db {
+            Some(work) => work.ordinary_slots(cost, slots),
+            None => Some(slots),
         };
         Self {
             shared: None,
@@ -74,7 +83,8 @@ impl<'a> Grant<'a> {
             repository: Default::default(),
             root: &loaded.root,
             pools: db,
-            slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
+            funded: ordinary.map_or(0, |_| slots),
+            slots: ordinary.unwrap_or(0),
         }
     }
     pub(crate) fn with_shared(
@@ -101,7 +111,7 @@ impl<'a> Grant<'a> {
 
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
-            .filter(|lease| self.slots > 0 && lease.external_memory() > 0)
+            .filter(|lease| self.funded > 0 && lease.external_memory() > 0)
             .ok_or_else(|| "no container reservation for this worker".into())
     }
 }
@@ -125,7 +135,7 @@ impl Grant<'_> {
         let ordinary = || {
             let mut prefix = Entry::home_prefix(root);
             prefix.push('{');
-            (prefix, self.slots.saturating_sub(ask.shared_memory.len()))
+            (prefix, self.funded.saturating_sub(ask.shared_memory.len()))
         };
         let owner = self.owner("command/1")?;
         let entry = Entry::change_receipt(old, new, root, &owner)?;
@@ -219,16 +229,11 @@ impl ResourceGrant for Grant<'_> {
     fn slots(&self) -> usize {
         // Pool copies are already funded for the whole lease. Only ordinary
         // slots can be scheduled again as another target returns its share.
-        self.pools
-            .into_iter()
-            .flat_map(|p| p.copies.values())
-            .fold(self.slots, |free, count| {
-                free.saturating_sub(*count as usize)
-            })
+        self.slots
     }
     fn pool_copies(&self, name: &str) -> Option<u32> {
         let count = *self.pools?.copies.get(name)?;
-        (count as usize <= self.slots).then_some(count)
+        (count as usize <= self.funded).then_some(count)
     }
     fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
         self.tickets.get()?.get(name)

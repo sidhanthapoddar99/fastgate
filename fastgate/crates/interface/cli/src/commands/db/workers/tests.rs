@@ -36,7 +36,7 @@ fn fixture() -> (tempfile::TempDir, Loaded) {
 #[test]
 fn pool_split_matches_cpu_and_memory_boundaries() {
     let (_dir, loaded) = fixture();
-    let pool = pools(&loaded, &["api".into()], false)
+    let pool = pools(&loaded, &["api".into()], false, None, 0)
         .unwrap()
         .expect("a ranged resource needs a pool");
     assert_eq!(pool.minimum().unwrap(), 8 * PROCESS);
@@ -59,7 +59,7 @@ fn pool_split_matches_cpu_and_memory_boundaries() {
 #[test]
 fn competing_pools_protect_each_minimum_and_respect_individual_caps() {
     let (_dir, loaded) = fixture();
-    let pools = pools(&loaded, &["api".into(), "other".into()], false)
+    let pools = pools(&loaded, &["api".into(), "other".into()], false, None, 0)
         .unwrap()
         .unwrap();
     assert_eq!(pools.minimum().unwrap(), 16 * PROCESS);
@@ -92,7 +92,7 @@ fn mixed_resource_and_ordinary_broker_leave_room_for_the_shared_server() {
     let mut options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
     options.home = Some(root.join("home"));
     let loaded = fastgate_workspace::config::load(&options).unwrap();
-    let planned = pools(&loaded, &["api".into(), "files".into()], false);
+    let planned = pools(&loaded, &["api".into(), "files".into()], false, None, 0);
     if fastgate_db::cli::refusal().is_some() {
         assert!(planned.is_err());
         return;
@@ -113,6 +113,7 @@ fn broker(pools: &Pools, bytes: u64, threads: u32) -> (u32, u64) {
 #[test]
 fn controller_memory_keeps_room_for_every_worker_and_controller() {
     let pools = Pools {
+        runner: 0,
         groups: vec![
             Pool {
                 target: None,
@@ -143,6 +144,7 @@ fn controller_memory_keeps_room_for_every_worker_and_controller() {
 #[test]
 fn mixed_runs_charge_rust_layouts_and_leave_room_to_compile() {
     let pools = Pools {
+        runner: 0,
         groups: vec![Pool {
             target: None,
             cost: 3 * PROCESS,
@@ -161,6 +163,7 @@ fn mixed_runs_charge_rust_layouts_and_leave_room_to_compile() {
 fn minimum_threads_and_growth_include_fixed_siblings_and_controller() {
     use fastgate_schedule::{Ask, model::Growth};
     let pool = Pools {
+        runner: 0,
         groups: vec![Pool {
             target: Some("api".into()),
             min: 3,
@@ -185,4 +188,150 @@ fn minimum_threads_and_growth_include_fixed_siblings_and_controller() {
     assert_eq!(growth.base, 7 * PROCESS);
     assert_eq!(growth.per_thread, 4 * PROCESS);
     assert_eq!(growth.most, 40 * PROCESS);
+}
+
+#[test]
+fn filtered_part_has_no_pool_or_portability_claim() {
+    use fastgate_run::{CaseId, contract::Filter, session::resource_order};
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    fs::write(
+        root.join(".fastgate/boundaries/suite.toml"),
+        "paths=['**']\n[target.mix]\nrunner='parts'\nparts=['small','api']\n\
+    [target.small]\nselection='opt-in'\nrunner='command'\ncommand=['true']\n\
+    [target.api]\nselection='opt-in'\nrunner='pytest'\nsplit=false\nresources=['web']",
+    )
+    .unwrap();
+    let opts = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
+    let loaded = fastgate_workspace::config::load(&opts).unwrap();
+    let filter = Filter::Case(CaseId("small::small".into()));
+    let jobs = loaded
+        .config
+        .graph
+        .leaves("mix")
+        .unwrap()
+        .iter()
+        .map(|l| l.id.clone());
+    assert!(resource_order::requests(&loaded, jobs, Some(&filter)).is_empty());
+    assert!(
+        pools(&loaded, &["mix".into()], false, Some(&filter), 0)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn history_and_the_controller_survive_settling_and_growth() {
+    let (_dir, loaded) = fixture();
+    let pool = pools(&loaded, &["api".into()], false, None, 8 * PROCESS)
+        .unwrap()
+        .unwrap();
+    let mut ask = fastgate_schedule::Ask::resources(8, 8 * PROCESS);
+    ask.grow = Some(Default::default());
+    pool.ask(&mut ask, 36 * PROCESS, 0).unwrap();
+    assert_eq!(ask.grow.unwrap().min_memory, 14 * PROCESS);
+    assert_eq!(pool.split(14 * PROCESS, 8).unwrap().copies["api"], 2);
+    assert_eq!(pool.split(17 * PROCESS, 8).unwrap().copies["api"], 3);
+}
+
+#[test]
+fn repeated_parts_leave_only_the_funded_slots_for_shared_servers() {
+    use fastgate_run::session::resource_order::{Claim, Claims};
+    use fastgate_workspace::config::JobId;
+    let (tmp, _) = fixture();
+    let root = tmp.path();
+    fs::write(
+        root.join(".fastgate/boundaries/suite.toml"),
+        "paths=['**']\n[target.a]\nrunner='parts'\nparts=['api']\n\
+ [target.b]\nrunner='parts'\nparts=['api']\n\
+ [target.api]\nselection='opt-in'\nrunner='pytest'\nsplit=false\nresources=['web']\n\
+ [target.x]\nrunner='command'\ncommand=['true']\n[target.y]\nrunner='command'\ncommand=['true']",
+    )
+    .unwrap();
+    let loaded = fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    let names = ["a", "b", "x", "y"].map(String::from);
+    let pool = pools(&loaded, &names, false, None, 0).unwrap().unwrap();
+    let split = pool.split(10 * PROCESS, 4).unwrap();
+    assert_eq!(split.resources, 4 * PROCESS);
+    let mut work = DatabaseWork {
+        resources: 5 * PROCESS,
+        copies: split.copies,
+        pool_bytes: split.resources,
+        runner: 0,
+        protected: split.protected,
+        targets: names.into(),
+        filter: None,
+        checkers: false,
+    };
+    let available = work.ordinary_slots(PROCESS, 5).unwrap();
+    assert_eq!(work.ordinary_slots(PROCESS, 3), None);
+    work.copies.insert("more".into(), 3);
+    assert_eq!(work.ordinary_slots(PROCESS, 5), None);
+    let [a, b] = ["a", "b"].map(|parent| JobId::Part {
+        parent: parent.into(),
+        name: "api".into(),
+    });
+    let [x, y] = ["x", "y"].map(|n| JobId::Target(n.into()));
+    let service = |name: &str| Claim {
+        shared: [name.to_owned()].into(),
+        ..Default::default()
+    };
+    let jobs = vec![
+        (a.clone(), Claim::default()),
+        (b.clone(), Claim::default()),
+        (x.clone(), service("x")),
+        (y.clone(), service("y")),
+    ];
+    let mut claims = Claims::new(jobs, available, false).unwrap();
+    for id in [&a, &b, &x] {
+        claims.begin(id).unwrap();
+    }
+    assert!(claims.begin(&y).is_err());
+    claims.remove(&x);
+    assert!(claims.begin(&y).is_ok());
+}
+
+#[test]
+fn worker_seal_binds_the_per_copy_charge() {
+    use crate::frame::worker::Recipe;
+    let (tmp, loaded) = fixture();
+    let root = tmp.path();
+    let seal = |loaded: &Loaded| {
+        Recipe::new(
+            loaded,
+            &fastgate_schedule::Limits::test_defaults(),
+            &Default::default(),
+        )
+    };
+    fs::write(
+        root.join("home/fastgate.toml"),
+        "[resources]\ncontainer-memory='4GiB'",
+    )
+    .unwrap();
+    let mut options = LoadOptions::files_only(Find::File(root.join("fastgate.toml")));
+    options.home = Some(root.join("home"));
+    let changed = fastgate_workspace::config::load(&options).unwrap();
+    assert!(seal(&loaded) != seal(&changed));
+}
+
+#[test]
+fn a_mixed_gate_protects_the_controller_and_every_worker_beside_rust() {
+    let pool = Pools {
+        groups: vec![Pool {
+            target: Some("api".into()),
+            min: 9,
+            max: 10,
+            cost: 3 * PROCESS,
+        }],
+        shared: 0,
+        mixed: true,
+        runner: 0,
+    };
+    let grant = pool.split(38 * PROCESS, 8).unwrap();
+    assert_eq!(grant.copies["api"], 9);
+    assert_eq!(grant.external, 27 * PROCESS);
+    assert_eq!(grant.protected, 11 * PROCESS);
 }

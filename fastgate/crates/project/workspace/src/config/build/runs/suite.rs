@@ -96,6 +96,27 @@ impl Suite {
 }
 
 impl SuiteTool {
+    pub(in crate::config::build) fn restarts_workers(
+        def: &crate::config::keys::target::TargetDef,
+    ) -> bool {
+        let mut args = def.args.iter().map(|a| a.value.as_str());
+        while let Some(word) = args.next() {
+            if word == "--" {
+                break;
+            }
+            if word == "-f" || is_flag(word, "--looponfail") {
+                return true;
+            }
+            if is_flag(word, "--max-worker-restart") {
+                let value = word.split_once('=').map(|(_, n)| n).or_else(|| args.next());
+                if value != Some("0") {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub(in crate::config::build) fn sets_worker_count(
         def: &crate::config::keys::target::TargetDef,
     ) -> bool {

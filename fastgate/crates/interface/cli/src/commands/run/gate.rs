@@ -36,6 +36,7 @@ pub(in crate::commands) fn gate_request(
         &picked.targets,
         None,
         !test_only,
+        0,
         &mut request,
         queue,
     )?;

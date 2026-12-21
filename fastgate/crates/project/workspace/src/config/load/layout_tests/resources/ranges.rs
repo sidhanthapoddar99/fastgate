@@ -21,6 +21,10 @@ fn copies_range_validation_and_binding() {
             );
         }
     }
+    loads(&[
+        (MAIL, &recipe),
+        (API, &format!("{suite}args=['--max-worker-restart=0']")),
+    ]);
     let two = suite.replace("['mail']", "['mail','second']");
     loads(&[
         (MAIL, &recipe),
@@ -46,6 +50,9 @@ fn copies_range_validation_and_binding() {
         suite
             .replace("pytest", "rust")
             .replace("split=false", "packages=['mail']"),
+        format!("{suite}args=['--max-worker-restart=1']"),
+        format!("{suite}args=['-f']"),
+        format!("{suite}args=['--looponfail']"),
         format!("{suite}args=['-n0']"),
         format!("{suite}args=['--numprocesses=8']"),
     ] {

@@ -62,9 +62,10 @@ pub(super) fn pytest_batch(
             || run.database.is_some()
             || private().count() != 1
             || crate::config::SuiteTool::sets_worker_count(target)
+            || crate::config::SuiteTool::restarts_workers(target)
         {
             faults.push(binding.diagnostic(&code::BAD_VALUE,
-                "a copies range needs whole-suite pytest with split = false, one private resource and no explicit worker count"));
+                "a copies range needs whole-suite pytest with split = false, one private resource and no explicit worker count, restart or loop"));
         } else if run
             .kind
             .thread_cap()
