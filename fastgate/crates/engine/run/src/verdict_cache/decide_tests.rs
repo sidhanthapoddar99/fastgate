@@ -395,7 +395,9 @@ fn keys_and_each_build(
     };
     let environment = written_environment(loaded, target, &job.effective);
     let alone = |of: &TargetConfig, built| {
-        let action = action(loaded, (target, of), &steps, built).expect("a Rust target's action");
+        let none = super::around::Inherits::new();
+        let action =
+            action(loaded, (target, of), (&steps, &none), built).expect("a Rust target's action");
         let keyed = KeyedRun {
             action: &action,
             settings: &settings(of),

@@ -171,6 +171,8 @@ Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` woul
 **Programs and settings.**
 
 - the target’s settings and effective environment, including any thread count set by the project. A scheduling grant alone leaves the key unchanged.
+- for each step that runs before the target, its own or one of the `parts` target above it, the value it inherits for each variable that the target's own `env` sets and the step's own `env` does not. The target's value hides the inherited one from the target, but the step still reads it, so a change to it alone runs the target and its step again. A step that sets the variable in its own `env` keeps the pass;
+- for a step that starts in another context than its target, what the step finds in its own: the programs on its own search path, the modules a variable adds, the settings in its own home and the container images in the engine it reaches. A step starts in another context when its environment differs from its target's, such as when the target sets its own `PATH`, `NODE_PATH`, `HOME` or `DOCKER_HOST`, or when the target sets `cwd` and the step runs at the project root, because a version manager can choose by folder and a relative path such as `PYTHONPATH = '../ext'` then names another folder. A script that two steps run in two contexts counts in each. A module folder outside the checkout that only the step's context names makes the target run each time, as one in the target's own does;
 - the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
 - for a command, also each common tool on `PATH`: shells, Git, compilers, `make`, `cmake`, `ninja`, `node`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `tsc`, `python`, `uv`, `go`, `cargo`, `rustc`, `java`, `mvn`, `dotnet`, `swift`, `ruby`, `perl`, `php`, `just` and `mise`;
 - the state of Git, when a script of the command, a step or a wrapper mentions `git`. Such a target runs again after each commit;
@@ -366,7 +368,9 @@ Also name the images when the tests start containers from their own code, as Tes
 
 When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule.
 
-fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
+fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the target's own command names that one, always in the target's own environment, because its tests can start containers themselves. A step's command only adds to that: an engine it names is asked as well, in the step's environment, and never replaces the target's. So a target whose only Podman use is in a step still needs Docker to answer for its images. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
+
+Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
 ## Typecheck units
 

@@ -507,6 +507,23 @@ pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
 }
 
+/// Checks that the run `out` started the step `step`, that the step failed and blocked the target
+/// `target` (FG6025), and that no stored pass answered for it.
+#[track_caller]
+pub(crate) fn assert_step_blocked(out: &Output, step: &str, target_name: &str) -> Value {
+    let doc = assert_json_exit(out, 3);
+    let steps = doc["steps"].as_array().cloned().unwrap_or_default();
+    let ran = steps
+        .iter()
+        .any(|s| s["name"] == step && s["passed"] == false);
+    assert!(ran, "the step `{step}` ran and failed: {doc}");
+    assert!(doc["diagnostics"].to_string().contains("FG6025"), "{doc}");
+    let row = target(&doc, target_name);
+    assert_eq!(row["status"], "not_run", "{doc}");
+    assert!(row["reused"].is_null(), "no stored pass answered: {doc}");
+    doc
+}
+
 /// Checks that each of the targets `names` reused a stored pass in the run that `doc` reports.
 #[track_caller]
 pub(crate) fn assert_reused(doc: &Value, names: &[&str]) {

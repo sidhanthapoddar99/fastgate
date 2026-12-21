@@ -201,6 +201,21 @@ pub(super) fn strict(
     Ok(env)
 }
 
+/// The environment a step whose own `env` is `own` starts with, in strict mode too, as its launch
+/// makes it from this process's, without the lease's variables. A target's own `env` hides these
+/// values from the target's environment, so its key asks here for what its steps see. An error
+/// says why the environment cannot be read.
+pub(crate) fn inherited(
+    (config, languages): (&Config, &Languages<'_>),
+    root: &Path,
+    own: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    match config.strict_env {
+        true => strict(config, languages, root, own, own.clone()).map_err(|d| d.cause),
+        false => kept(root, own.clone(), own, &config.pass_env),
+    }
+}
+
 /// fastgate's own variables that a workload whose own `env` is `own` does not inherit: the fixed
 /// `LC_ALL` its own locale replaces, and git's local variables. A value the workload's own `env`
 /// sets still reaches it, because only the inherited one is removed.

@@ -52,6 +52,9 @@ pub(super) struct Reach {
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
+    /// The words and engines that each command reached, by its place among the commands, so a
+    /// check that asks a tool asks it only in the context of the commands that reach it.
+    by_command: BTreeMap<usize, (BTreeSet<String>, BTreeSet<&'static str>)>,
 }
 
 #[derive(Default)]
@@ -134,6 +137,9 @@ impl Line {
 /// program for every working directory and engine environment.
 #[derive(Ord, PartialOrd, Eq, PartialEq)]
 struct Visit {
+    /// The launch context of the command the line came from: one script read in two
+    /// environments can reach other programs in each.
+    context: usize,
     source: String,
     forwarded: Vec<String>,
     settings: Vec<String>,
@@ -145,7 +151,12 @@ struct Visit {
 struct Reader<'a> {
     files: &'a Files,
     sources: &'a Sources,
-    env: &'a BTreeMap<String, String>,
+    /// The environment each command starts with, by its place among the commands. A line reads
+    /// the one of the command it came from.
+    envs: Vec<&'a BTreeMap<String, String>>,
+    /// The launch context of each command: the place of the first command that starts in the same
+    /// folder with the same environment.
+    contexts: Vec<usize>,
     /// The target names the images of its containers, so a command may start them.
     containers: bool,
     queue: Vec<Line>,
@@ -157,20 +168,20 @@ struct Reader<'a> {
     callers: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// What `commands`, each with the folder it runs in, reach in the checkout of `files`. `Err` for a
+/// What `commands`, each with the folder it runs in and the environment it starts with, reach in
+/// the checkout of `files`. `Err` for a
 /// command whose pass says nothing about the files: one that chooses its own tests, or one that
 /// asks a program with a state of its own. One that starts containers is such a program, unless
 /// `containers` says that the target names their images.
-pub(super) fn reach(
-    sources: &Sources,
-    files: &Files,
-    env: &BTreeMap<String, String>,
+pub(super) fn reach<'a, 'e: 'a>(
+    sources: &'a Sources,
+    files: &'a Files,
     containers: bool,
-    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
     uses_go: impl Fn(usize),
     preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
-    let reader = walk(sources, files, env, containers, commands);
+    let reader = walk(sources, files, containers, commands);
     reader.uses_go.iter().copied().for_each(uses_go);
     if !reader.reasons.is_empty() {
         let why = reader.explain();
@@ -184,17 +195,17 @@ pub(super) fn reach(
     Ok(reader.found)
 }
 
-fn walk<'a>(
+fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a Files,
-    env: &'a BTreeMap<String, String>,
     containers: bool,
-    commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
+    commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
     let mut reader = Reader {
         sources,
         files,
-        env,
+        envs: Vec::new(),
+        contexts: Vec::new(),
         containers,
         queue: Vec::new(),
         seen: BTreeMap::new(),
@@ -203,7 +214,15 @@ fn walk<'a>(
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
-    for (entry, (folder, argv)) in commands.into_iter().enumerate() {
+    let mut places = Vec::new();
+    for (entry, (folder, argv, env)) in commands.into_iter().enumerate() {
+        let same = |(at, seen): &(PathBuf, &BTreeMap<String, String>)| {
+            *at == folder && std::ptr::eq(*seen, env)
+        };
+        let context = places.iter().position(same).unwrap_or(entry);
+        places.push((folder.clone(), env));
+        reader.contexts.push(context);
+        reader.envs.push(env);
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
         let terminal = proof::direct(&argv, env);
         reader.enqueue(Line {
@@ -233,7 +252,7 @@ fn walk<'a>(
         }
         reader.judge(&line);
         reader.follow(&line);
-        reader.found.words.extend(line.words);
+        reader.found.saw(line.entry, line.words);
     }
     reader
 }
@@ -250,6 +269,7 @@ impl Reader<'_> {
         settings.sort_unstable();
         settings.dedup();
         let visit = Visit {
+            context: self.contexts[line.entry],
             source,
             forwarded: forwarded.to_vec(),
             settings,
@@ -296,10 +316,10 @@ impl Reader<'_> {
                 return;
             }
             self.candidates(&line, &line.words, Origin::Arguments);
-            self.found.words.extend(line.words.drain(..skip));
+            self.found.saw(line.entry, line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
-                    *word = expand(word, self.env);
+                    *word = expand(word, self.envs[line.entry]);
                 }
             }
         }
@@ -314,7 +334,7 @@ impl Reader<'_> {
         }
         let expanded;
         let source = if body.starts_with('$') && !body.contains(char::is_whitespace) {
-            expanded = expand(body, self.env);
+            expanded = expand(body, self.envs[line.entry]);
             if expanded.is_empty() {
                 self.uncertain(line, 1);
             }
@@ -355,7 +375,7 @@ impl Reader<'_> {
     ) {
         let words = words
             .into_iter()
-            .flat_map(|w| split(&expand(w, self.env)).collect::<Vec<_>>())
+            .flat_map(|w| split(&expand(w, self.envs[parent.entry])).collect::<Vec<_>>())
             .collect::<Vec<_>>();
         if !words.is_empty() {
             self.queue.push(Line {
@@ -448,6 +468,34 @@ impl Reader<'_> {
 }
 
 impl Reach {
+    /// The words and engines that the commands `of` picks reached, and nothing else. It keeps
+    /// them per command, so a second pick narrows the first.
+    pub(super) fn reached_by(&self, of: impl Fn(usize) -> bool) -> Self {
+        let mut reached = Self::default();
+        for (entry, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
+            reached.saw(*entry, words.iter().cloned());
+            for engine in engines {
+                reached.starts(*entry, engine);
+            }
+        }
+        reached
+    }
+
+    /// Records that the command at `entry` reached `words`.
+    fn saw(&mut self, entry: usize, words: impl IntoIterator<Item = String>) {
+        let by_command = &mut self.by_command.entry(entry).or_default().0;
+        for word in words {
+            by_command.insert(word.clone());
+            self.words.insert(word);
+        }
+    }
+
+    /// Records that the command at `entry` starts the container engine `engine`.
+    fn starts(&mut self, entry: usize, engine: &'static str) {
+        self.by_command.entry(entry).or_default().1.insert(engine);
+        self.engines.insert(engine);
+    }
+
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()

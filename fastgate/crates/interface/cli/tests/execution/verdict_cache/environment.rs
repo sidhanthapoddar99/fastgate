@@ -1,6 +1,8 @@
 use super::*;
 use crate::common::target;
 
+mod stepped;
+
 #[test]
 fn queued_verdicts_keep_the_metered_tmpdir() {
     let f = Fixture::new();
