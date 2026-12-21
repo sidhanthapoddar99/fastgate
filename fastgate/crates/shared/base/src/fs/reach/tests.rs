@@ -191,3 +191,60 @@ fn a_folder_that_may_be_searched_but_not_listed_is_walked() {
     assert!(found.expect("found").is_some_and(|entry| entry.is_file()));
     assert!(missing.expect("absent"));
 }
+
+/// Walks `down` beneath the tree, lets `moved` happen as the folders' user could, then walks
+/// `rest` on from the folder reached.
+fn walk_after_a_move(
+    tree: &Tree,
+    down: &[&str],
+    moved: (&str, &str),
+    rest: &str,
+) -> io::Result<Reached> {
+    let flags = FOLDER | OFlags::CLOEXEC;
+    let root = rustix::fs::open(&tree.root, flags, Mode::empty()).expect("root");
+    let mut walk = Walk::new(root, &tree.root, owned_by_me).expect("walk");
+    for name in down {
+        let Step::Folder(fd) = step(walk.folder(), OsStr::new(name)).expect("step") else {
+            panic!("{name} is a folder");
+        };
+        walk.enter(fd, OsStr::new(name)).expect("enter");
+    }
+    std::fs::rename(tree.root.join(moved.0), tree.root.join(moved.1)).expect("move");
+    walk.run(parts(rest.as_bytes()))
+}
+
+/// A folder its user moved into a private folder after the walk entered it: a step up still
+/// leads to the folder the path names, never to the private one.
+#[test]
+fn a_step_up_from_a_moved_folder_leads_where_the_path_says() {
+    let tree = Tree::new();
+    tree.folder("open", 0o777);
+    tree.folder("open/sub", 0o755);
+    tree.folder(".cswap", 0o755);
+    std::fs::write(tree.root.join("open/f"), "named").expect("file");
+    std::fs::write(tree.root.join(".cswap/f"), "secret").expect("file");
+    let reached = walk_after_a_move(&tree, &["open", "sub"], ("open/sub", ".cswap/sub"), "../f");
+    let reached = reached.expect("reached");
+    assert_eq!(reached.folder_path, tree.root.join("open"));
+    assert_eq!(
+        io::read_to_string(reached.read().expect("read")).expect("text"),
+        "named"
+    );
+}
+
+/// A folder its user moved below another of theirs, under a folder only root writes, as
+/// `/home/<user>` is under `/home`: two steps up reach the trusted folder by name again, so a link in
+/// the user's folder is never taken as one in the trusted folder.
+#[test]
+fn a_step_up_from_a_moved_folder_never_trusts_its_users_folder() {
+    let tree = Tree::new();
+    tree.folder("sys/open", 0o777);
+    tree.folder("sys/open/a", 0o755);
+    tree.folder("sys/open/x/y", 0o755);
+    tree.link("sys/open/x/evil", "/real");
+    let moved = ("sys/open/a", "sys/open/x/y/a");
+    let reached = walk_after_a_move(&tree, &["sys", "open", "a"], moved, "../../evil/f");
+    let reached = reached.expect("reached");
+    assert!(reached.missing, "nothing named evil is in sys");
+    assert_eq!(reached.folder_path, tree.root.join("sys"));
+}

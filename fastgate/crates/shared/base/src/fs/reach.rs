@@ -101,27 +101,13 @@ fn walk(
     relative: &[u8],
     trusted: fn(&Stat) -> bool,
 ) -> io::Result<Reached> {
-    let mut walk = Walk::new(root, root_path, trusted)?;
-    let mut remaining = parts(relative);
-    while let Some(part) = remaining.pop_front() {
-        match part.as_bytes() {
-            b"." => {}
-            b".." => walk.up()?,
-            _ if remaining.is_empty() => return walk.reached(part, false),
-            _ => match step(walk.folder(), &part)? {
-                Step::Folder(fd) => walk.enter(fd, &part)?,
-                Step::Missing => return walk.reached(part, true),
-                Step::Link => walk.follow(&part, &mut remaining)?,
-            },
-        }
-    }
-    // The path ended on `.` or `..`, or had no parts: the folder reached is the last part.
-    walk.reached(".".into(), false)
+    Walk::new(root, root_path, trusted)?.run(parts(relative))
 }
 
 /// The walk holds two handles however deep the path: the root, where an absolute link starts
-/// again, and the folder reached. A step up opens `..` of the folder reached, as the kernel
-/// does, and the trust of every folder above is kept as a flag, not a handle.
+/// again, and the folder reached. The trust of every folder above is kept as a flag, not a handle.
+/// A step up from a folder only root can move opens its `..`, as the kernel does; from any other
+/// folder it walks again from the root by name, because its user may have moved it since.
 struct Walk<'a> {
     root: OwnedFd,
     /// The folder reached below the root, or none at the root itself.
@@ -156,20 +142,67 @@ impl<'a> Walk<'a> {
         self.trusted.last().copied().unwrap_or(false)
     }
 
-    fn up(&mut self) -> io::Result<()> {
-        if self.trusted.len() == 1 {
-            return Ok(());
-        }
-        self.trusted.pop();
-        self.path.pop();
-        self.current = match self.trusted.len() {
-            1 => None,
-            _ => {
-                let flags = FOLDER | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                Some(openat(self.folder(), "..", flags, Mode::empty())?)
+    fn run(mut self, mut remaining: VecDeque<OsString>) -> io::Result<Reached> {
+        while let Some(part) = remaining.pop_front() {
+            match part.as_bytes() {
+                b"." => {}
+                b".." => self.up(&mut remaining)?,
+                _ if remaining.is_empty() => return self.reached(part, false),
+                _ => match step(self.folder(), &part)? {
+                    Step::Folder(fd) => self.enter(fd, &part)?,
+                    Step::Missing => return self.reached(part, true),
+                    Step::Link => self.follow(&part, &mut remaining)?,
+                },
             }
-        };
+        }
+        // The path ended on `.` or `..`, or had no parts: the folder reached is the last part.
+        self.reached(".".into(), false)
+    }
+
+    /// Steps up once, and once more for each `..` that follows, never above the root.
+    fn up(&mut self, remaining: &mut VecDeque<OsString>) -> io::Result<()> {
+        let steps = following_steps_up(remaining).min(self.trusted.len() - 1);
+        if self.trusted() {
+            return self.up_by_handle(steps);
+        }
+        self.again_from_root(steps, remaining);
         Ok(())
+    }
+
+    /// Only root can move a folder whose every folder above lets only root write, so its `..` is
+    /// the folder the walk came from.
+    fn up_by_handle(&mut self, steps: usize) -> io::Result<()> {
+        for _ in 0..steps {
+            self.trusted.pop();
+            self.path.pop();
+            self.current = match self.trusted.len() {
+                1 => None,
+                _ => {
+                    let flags = FOLDER | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+                    Some(openat(self.folder(), "..", flags, Mode::empty())?)
+                }
+            };
+        }
+        Ok(())
+    }
+
+    /// Its user may have moved the folder reached, so the folder `steps` above it is walked to
+    /// again from the root, by the names the walk took, each checked as before.
+    fn again_from_root(&mut self, steps: usize, remaining: &mut VecDeque<OsString>) {
+        let names: Vec<OsString> = match self.path.strip_prefix(self.root_path) {
+            Ok(below) => below.iter().map(OsStr::to_os_string).collect(),
+            Err(_) => Vec::new(),
+        };
+        let keep = names.len().saturating_sub(steps);
+        if remaining.is_empty() {
+            remaining.push_back(".".into());
+        }
+        for name in names.into_iter().take(keep).rev() {
+            remaining.push_front(name);
+        }
+        self.current = None;
+        self.trusted.truncate(1);
+        self.path = self.root_path.to_path_buf();
     }
 
     fn enter(&mut self, fd: OwnedFd, name: &OsStr) -> io::Result<()> {
@@ -221,6 +254,20 @@ impl<'a> Walk<'a> {
             missing,
         })
     }
+}
+
+/// One for the `..` just met, and one for each that follows it, `.` skipped; those are taken.
+fn following_steps_up(remaining: &mut VecDeque<OsString>) -> usize {
+    let mut steps = 1;
+    while let Some(next) = remaining.front() {
+        match next.as_bytes() {
+            b".." => steps += 1,
+            b"." => {}
+            _ => break,
+        }
+        remaining.pop_front();
+    }
+    steps
 }
 
 enum Step {
