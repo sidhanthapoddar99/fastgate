@@ -308,7 +308,7 @@ pub(super) fn changed(message: &'static str) -> io::Error {
 
 /// `result` with `path` in its error, which keeps its kind, so a change still reads as one. An
 /// error that already names a path keeps it, because that one is nearer the cause.
-fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
+pub(super) fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
     result.map_err(|why| {
         let why = why.into();
         if why.get_ref().is_some_and(|inner| inner.is::<At>()) {

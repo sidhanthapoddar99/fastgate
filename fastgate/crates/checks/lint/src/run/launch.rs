@@ -3,7 +3,8 @@
 mod executable;
 
 use super::{Ctx, Watch, invoke};
-use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
+use crate::inputs::receipt::{FileReceipt, failed_at};
+use crate::inputs::{Roots, config_pins::ConfigPins};
 use crate::language::{self, Toolchain};
 use crate::tools::{self, js::packages};
 use fastgate_diag::{Diagnostic, codes::lint as code};
@@ -69,13 +70,14 @@ impl Inputs {
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
-        let current = language::toolchain(unit, ctx.root).map_err(|_| changed(unit))?;
-        let entries =
-            Entries::resolve(unit, ctx.root, current.as_deref()).map_err(|_| changed(unit))?;
-        if self.entries != entries || self.receipt.verify().is_err() {
-            return Err(changed(unit));
+        let current = language::toolchain(unit, ctx.root).map_err(|_| changed(unit, None))?;
+        let entries = Entries::resolve(unit, ctx.root, current.as_deref())
+            .map_err(|_| changed(unit, None))?;
+        if self.entries != entries {
+            return Err(changed(unit, None));
         }
-        Ok(())
+        let verified = self.receipt.verify();
+        verified.map_err(|why| changed(unit, failed_at(&why)))
     }
 
     /// What decides the answer of `command` started from this launch: its program, words, folder
@@ -117,7 +119,7 @@ impl Inputs {
     pub(super) fn finish(self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
         self.verify(unit, ctx)?;
         if let Some(sink) = ctx.control.receipts {
-            sink.add(self.receipt).map_err(|_| changed(unit))?;
+            sink.add(self.receipt).map_err(|_| changed(unit, None))?;
         }
         Ok(())
     }
@@ -163,12 +165,15 @@ pub(super) fn guard<'a>(
     }
 }
 
-fn changed(unit: &Unit) -> Box<Diagnostic> {
+/// `path` is the input that changed, when one is known.
+fn changed(unit: &Unit, path: Option<&Path>) -> Box<Diagnostic> {
+    let path = path.map(|path| format!(": {}", path.display()));
     invoke::error(
         &code::INPUT_CHANGED,
         format!(
-            "{}: a native executable, launcher or package input changed",
-            unit.name
+            "{}: a native executable, launcher or package input changed{}",
+            unit.name,
+            path.unwrap_or_default()
         ),
     )
 }

@@ -255,11 +255,11 @@ fn listed_sources(sources: &[String]) -> impl Iterator<Item = &str> {
 }
 
 fn verify_dependencies(unit: &Unit, ctx: &Ctx<'_>, receipt: FileReceipt) -> invoke::Result<()> {
-    let fault = |_| {
+    let fault = |why| {
         invoke::error(
             &code::INPUT_CHANGED,
             format!(
-                "{}: the TypeScript inventory input identities could not be verified",
+                "{}: the TypeScript inventory input identities could not be verified: {why}",
                 unit.name
             ),
         )
