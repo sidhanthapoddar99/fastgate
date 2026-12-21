@@ -229,7 +229,7 @@ fn verified(
     db: &fastgate_workspace::config::WorkerDatabase,
     width: u32,
 ) -> fastgate_diag::Result<u32> {
-    use super::super::workers::{pools, refused, selected};
+    use super::super::workers::{pools, selected};
     use fastgate_workspace::config::SuiteTool;
     let work = work.ok_or_else(|| refused("no database workers were reserved for this run"))?;
     let selection = &work.targets;
@@ -269,4 +269,8 @@ fn verified(
         ));
     }
     Ok(width.min(split.broker_workers))
+}
+
+fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
+    Diagnostic::error(&code::BAD_STATE, cause).boxed()
 }
