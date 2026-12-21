@@ -191,3 +191,49 @@ check_git_launches() {
   fi
   pass "every test starts git through the fixture helper"
 }
+
+# The product's code, schemas and skill: tracked and unignored untracked files. Outside Git, every
+# file below them but build output.
+product_text_files() {
+  local -a roots=(fastgate/crates fastgate/schemas plugins/fastgate) present=()
+  local root
+  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
+    git ls-files -z -co --exclude-standard -- "${roots[@]}"
+  else
+    for root in "${roots[@]}"; do [[ -e $root ]] && present+=("$root"); done
+    (( ${#present[@]} )) || return 0
+    find "${present[@]}" \( -name node_modules -o -name target -o -name .venv \) -prune -o -type f -print0
+  fi
+}
+
+# Fails a line of the product's code, schemas or skill that names this repository's command `ctl`
+# as a word, the project-setup template, or one of that template's scripts. fastgate must work in a
+# project that has none of them, so even an example there reads as a dependency. A word that only
+# contains ctl, such as sysctl or launchctl, is not the command. Test files may name them.
+check_tool_names() {
+  local output=$1 file line match
+  local pattern='(^|[^A-Za-z0-9_-])ctl([^A-Za-z0-9_-]|$)|project-setup|landing\.sh|versions\.sh|migrate-test\.sh|scripts/common/'
+  local -a files=()
+  if ! product_text_files > "$output"; then
+    could_not_run "could not list the product's files for the ctl name check"; return
+  fi
+  while IFS= read -r -d '' file; do
+    # A test file may name them: a test folder, a tests.rs module, or a *.test.* file.
+    [[ $file =~ (^|/)tests(/|\.rs$)|_tests\.rs$|\.test\.[a-z]+$ ]] && continue
+    [[ -f $file ]] && files+=("$file")
+  done < "$output"
+  if (( ${#files[@]} )); then
+    # -o prints each match as 'file\0line:match'. grep's exit 1 means it found none.
+    if ! printf '%s\0' "${files[@]}" | xargs -0 -r bash -c \
+      'grep -noIHEZ -- "$0" "$@" || [[ $? == 1 ]]' "$pattern" > "$output"; then
+      could_not_run "could not scan the product's files for ctl names"; return
+    fi
+    while IFS= read -r -d '' file; do
+      if ! IFS=: read -r line match || [[ ! $line =~ ^[0-9]+$ ]]; then
+        could_not_run "could not interpret the ctl name match for $file"; return
+      fi
+      fail "$file:$line names '${match//[^A-Za-z0-9_.\/-]/}' — fastgate's code and skill never name ctl, project-setup or its scripts; name the project's own command"
+    done < "$output"
+  fi
+  pass "no product code, schema or skill file names ctl, project-setup or its scripts"
+}
