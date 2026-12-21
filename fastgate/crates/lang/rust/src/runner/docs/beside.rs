@@ -71,7 +71,7 @@ impl<'p, 'c> Doctests<'p, 'c> {
             take: &|| Ok(Funded::one_job(None)),
         };
         let step = step(self.settings, self.planned, &[], one);
-        let turn = Funded::one_job(memory.0);
+        let turn = Funded::one_job(memory.into_grant());
         let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(stop)));
         let begun = match begun {
             Ok(begun) => self.whole(begun, stop),

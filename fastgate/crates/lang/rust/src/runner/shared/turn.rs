@@ -59,13 +59,28 @@ impl Funded {
     }
 
     /// Gives all of it back once the call's processes are gone, as `retired` says. Otherwise they
-    /// may still run, so it stays held, however the call itself ended.
-    pub(in crate::runner) fn settle(self, retired: &fastgate_diag::Result<Retire>) {
-        let gone = matches!(retired, Ok(Retire::Clean | Retire::Killed));
-        if let Some(grant) = self.grant
-            && !gone
-        {
-            grant.keep();
+    /// may still run, so it stays held, however the call itself ended, and the error says why.
+    pub(in crate::runner) fn settle(
+        mut self,
+        retired: &fastgate_diag::Result<Retire>,
+    ) -> Result<(), String> {
+        let Some(grant) = self.grant.take() else {
+            return Ok(());
+        };
+        match retired {
+            Ok(Retire::Clean | Retire::Killed) => grant.end(),
+            Ok(Retire::Unknown) => Err(grant.keep("its call's processes could not be shown gone")),
+            Err(why) => Err(grant.keep(&format!("its call could not be retired: {}", why.cause))),
+        }
+    }
+}
+
+/// A call that never started gives back what it was funded with.
+impl Drop for Funded {
+    fn drop(&mut self) {
+        if let Some(grant) = self.grant.take() {
+            // A failed return stops the run inside `end`, and this call has nothing left to say.
+            let _ = grant.end();
         }
     }
 }
@@ -89,9 +104,9 @@ pub(in crate::runner) fn fund(
     let width = width(funding);
     let began = Instant::now();
     let turns = Turns::open(ctx.invocation_folder, allowance).map_err(refused)?;
-    turns.waits("a build's turn").map_err(refused)?;
     let mut line = turns.line(&funding.member, funding.place);
     let grant = loop {
+        turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width).map_err(refused)? {
             break grant;
         }

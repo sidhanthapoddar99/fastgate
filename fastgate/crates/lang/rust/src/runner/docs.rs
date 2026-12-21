@@ -423,7 +423,9 @@ fn run_doc_once(
     // Nothing else of the target runs beside a call that could not be shown gone apart.
     let apart = || ctx.launcher.apart(until, run, || {});
     let Apart { ran, retired } = ctx.launcher.testing(apart);
-    turn.settle(&retired);
+    if let Err(why) = turn.settle(&retired) {
+        return Err(super::incomplete(ctx, why));
+    }
     match (ran, retired) {
         (Ok(captured), retired) => Ok((captured, retired)),
         (Err(_), Err(why)) | (Err(why), Ok(_)) => Err(why),

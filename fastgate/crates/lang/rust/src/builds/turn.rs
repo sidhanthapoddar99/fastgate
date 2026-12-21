@@ -18,7 +18,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
 use fastgate_run::machine::Allowance;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,7 +32,6 @@ const LOCK: &str = "lock";
 const MOST_BYTES: usize = 1 << 20;
 /// A change takes well under a millisecond. A lock that stays held this long never comes back.
 const LOCKED_FOR: Duration = Duration::from_secs(10);
-const UNENDED: &str = "the processes of an earlier build could not be shown to have ended";
 
 /// The run's table.
 #[derive(Debug, Clone)]
@@ -40,15 +39,18 @@ pub struct Turns {
     folder: Arc<Folder>,
 }
 
-/// The tables in which this process kept a grant.
-static KEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// The tables in which this process kept a grant, with why. The table says it too, unless it could
+/// not be written, so this process stops even then.
+static KEPT: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
 
 /// The part of the rule that needs no table: this thread, which is about to wait for `what`, holds
 /// no grant.
 pub(crate) use rule::waits as holds_none;
 
-/// What one build, or one launch beside it, holds until this is dropped. By then all its processes
-/// are gone.
+/// What one build, or one launch beside it, holds. It goes back only by [`Grant::end`], once every
+/// process it was for is gone or none started. [`Grant::keep`] leaves it charged, and so does a
+/// grant dropped without either, which also stops the run: a debug build then panics, because
+/// some path gave no proof.
 #[derive(Debug)]
 pub(crate) struct Grant {
     turns: Turns,
@@ -61,9 +63,8 @@ pub(crate) struct Grant {
 enum Held {
     Jobs(u32),
     Bytes(u64),
-    /// Its processes were not shown gone, so it stays in the table until the coordinator settles
-    /// the worker.
-    Kept,
+    /// Given back, or kept for good.
+    Settled,
 }
 
 impl Grant {
@@ -71,27 +72,46 @@ impl Grant {
     pub(crate) fn jobs(&self) -> Option<u32> {
         match self.held {
             Held::Jobs(jobs) => Some(jobs),
-            Held::Bytes(_) | Held::Kept => None,
+            Held::Bytes(_) | Held::Settled => None,
         }
     }
 
-    /// Leaves it in the table, because its processes were not shown gone. From here the worker
-    /// waits for nothing more of the run, so it ends and the coordinator can settle it.
-    pub(crate) fn keep(mut self) {
-        self.held = Held::Kept;
-        lock(&KEPT).insert(self.turns.folder.path().to_owned());
+    /// Gives it back: every process of it is gone, or none started. A return that cannot be
+    /// written stops the run, because the memory then stays charged with no one left to free it.
+    pub(crate) fn end(mut self) -> Result<(), String> {
+        let ask = match std::mem::replace(&mut self.held, Held::Settled) {
+            Held::Jobs(_) => Ask::BuildEnded,
+            Held::Bytes(bytes) => Ask::CaseEnded { bytes },
+            Held::Settled => return Ok(()),
+        };
+        let why = match self.turns.ask(&self.member, ask) {
+            Ok(_) => return Ok(()),
+            Err(why) => format!("its memory could not be given back: {why}"),
+        };
+        Err(self.turns.fault(&self.member, &why))
+    }
+
+    /// Leaves it charged for good, because `why` says its processes were not shown gone. Nothing of
+    /// the run starts any more, and every wait of it ends. The text names the member and `why`.
+    pub(crate) fn keep(mut self, why: &str) -> String {
+        self.held = Held::Settled;
+        self.turns.fault(&self.member, why)
     }
 }
 
 impl Drop for Grant {
     fn drop(&mut self) {
-        let ask = match self.held {
-            Held::Jobs(_) => Ask::BuildEnded,
-            Held::Bytes(bytes) => Ask::CaseEnded { bytes },
-            Held::Kept => return,
-        };
-        // What cannot be given back stays charged, so the run starts too little, never too much.
-        let _ = self.turns.ask(&self.member, ask);
+        if matches!(self.held, Held::Settled) {
+            return;
+        }
+        self.held = Held::Settled;
+        let why = "it was dropped without proof that its processes were gone";
+        self.turns.fault(&self.member, why);
+        debug_assert!(
+            std::thread::panicking(),
+            "a grant of `{}` was dropped without an end or a keep",
+            self.member
+        );
     }
 }
 
@@ -120,8 +140,12 @@ impl Line<'_> {
 
 impl Drop for Line<'_> {
     fn drop(&mut self) {
-        if !self.granted {
-            let _ = self.turns.ask(self.member, Ask::BuildEnded);
+        // A place that stays in line would hold back every build behind it.
+        if !self.granted
+            && let Err(why) = self.turns.ask(self.member, Ask::BuildEnded)
+        {
+            let why = format!("its place in line could not be given back: {why}");
+            self.turns.fault(self.member, &why);
         }
     }
 }
@@ -142,15 +166,30 @@ impl Turns {
         Ok(turns)
     }
 
-    /// Every wait for something that another part of the run may hold asks here first. An error
-    /// ends the wait: this worker kept a grant, so what it waits for may never come.
+    /// Every wait for something that another part of the run may hold asks here first, and again
+    /// on each look. An error ends the wait: this process kept a grant, so what it waits for may
+    /// never come. A fault of another process ends it through the table's refusal.
     #[track_caller]
     pub(crate) fn waits(&self, what: &str) -> Result<(), String> {
         rule::waits(what);
-        if lock(&KEPT).contains(self.folder.path()) {
-            return Err(UNENDED.into());
+        match lock(&KEPT).get(self.folder.path()) {
+            Some(why) => Err(why.clone()),
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Stops the run because the memory of `member` stays charged, as `why` says: this process at
+    /// once, and every other through the table, which refuses from then on. The text it gives says
+    /// whose memory it is and why, so a user can tell a process that lives on from a fault.
+    fn fault(&self, member: &str, why: &str) -> String {
+        let text = format!("the memory of `{member}` stays charged: {why}");
+        lock(&KEPT)
+            .entry(self.folder.path().to_owned())
+            .or_insert_with(|| text.clone());
+        // When this write fails too, this process still stops, and the coordinator settles the
+        // worker's rows when it ends.
+        let _ = self.ask(member, Ask::Lost { why: &text });
+        text
     }
 
     /// A build of `member`, whose target the run started as number `place`.

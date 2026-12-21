@@ -1005,7 +1005,9 @@ pub(super) fn run_build(
     let until = super::clock::real(deadline);
     let Apart { ran, retired } = ctx.launcher.apart(until, run, alone);
     drop(closed);
-    funded.settle(&retired);
+    if let Err(why) = funded.settle(&retired) {
+        return Err(incomplete(ctx, why));
+    }
     let ran = ran?;
     if retired? != Retire::Clean {
         return Err(incomplete(ctx, LEFT));

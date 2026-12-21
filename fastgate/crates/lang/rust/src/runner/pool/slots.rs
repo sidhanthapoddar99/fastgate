@@ -184,9 +184,63 @@ pub(in crate::runner) struct Member {
     turns: Option<(Turns, String)>,
 }
 
-/// The memory of one launch, given back when this is dropped. None where the run shares none.
+/// The memory of one launch, or none where the run shares none. It goes back only through
+/// [`Memory::end`], with what became of the launch.
 #[derive(Debug, Default)]
-pub(in crate::runner) struct Memory(pub Option<Grant>);
+pub(in crate::runner) struct Memory(Option<Grant>);
+
+/// What became of the processes of one launch.
+#[derive(Debug)]
+pub(in crate::runner) enum Ended {
+    /// None started.
+    NotStarted,
+    /// Each one was shown gone.
+    Gone,
+    /// They were not shown gone, for this reason.
+    Unknown(String),
+}
+
+impl Ended {
+    /// Adds the end of a later launch for the same memory: one not shown gone outweighs all.
+    pub(in crate::runner) fn add(&mut self, next: Self) {
+        match (&*self, next) {
+            (Self::Unknown(_), _) | (_, Self::NotStarted) => {}
+            (_, next) => *self = next,
+        }
+    }
+
+    /// The end of a native launch that gave `result`. Its processes are gone when its supervisor
+    /// gave a result and no process of this worker is known to live on.
+    pub(in crate::runner) fn of<T>(result: &fastgate_diag::Result<T>) -> Self {
+        if fastgate_exec::process::owned::launches_blocked() {
+            return Self::Unknown(
+                "a process of this worker could not be shown to have ended".into(),
+            );
+        }
+        match result {
+            Ok(_) => Self::Gone,
+            Err(why) => Self::Unknown(format!("its supervisor gave no result: {}", why.cause)),
+        }
+    }
+}
+
+impl Memory {
+    /// Gives it back as `ended` allows, or leaves it charged and stops the run. An error says why.
+    pub(in crate::runner) fn end(self, ended: Ended) -> Result<(), String> {
+        let Some(grant) = self.0 else {
+            return Ok(());
+        };
+        match ended {
+            Ended::NotStarted | Ended::Gone => grant.end(),
+            Ended::Unknown(why) => Err(grant.keep(&why)),
+        }
+    }
+
+    /// The grant, for a call that takes it over and settles it.
+    pub(in crate::runner) fn into_grant(self) -> Option<Grant> {
+        self.0
+    }
+}
 
 /// What this member tells the others through its `wants` and `busy` files.
 struct Signals {
@@ -433,8 +487,8 @@ impl Member {
         let Some((turns, member)) = &self.turns else {
             return Ok(Some(Memory::default()));
         };
-        turns.waits("memory")?;
         loop {
+            turns.waits("memory")?;
             if let Some(grant) = turns.launch(member, each)? {
                 return Ok(Some(Memory(Some(grant))));
             }

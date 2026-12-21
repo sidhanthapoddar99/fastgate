@@ -2,7 +2,7 @@
 //! the run lends, started by the dispatcher while the target has a case waiting.
 
 use super::queue::Queue;
-use super::slots::{Borrowed, Memory};
+use super::slots::{Borrowed, Ended, Memory};
 use super::{Counts, Msg, Pool};
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
@@ -242,39 +242,47 @@ fn room(
     None
 }
 
-/// Runs one claimed case, which holds `_memory` until it is gone, and sends its result. `false`
-/// when the worker must stop.
+/// Runs one claimed case, which holds `memory` until its process is shown gone, and sends its
+/// result. `false` when the worker must stop.
 fn one(
     pool: &Pool<'_, '_>,
     (queue, counts): (&Queue<'_, Arc<Case>>, &Counts),
     case: &Case,
-    _memory: Memory,
+    memory: Memory,
     send: &mpsc::SyncSender<Msg>,
 ) -> bool {
     let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
     let _runs = clock::running();
     counts.ran.fetch_add(1, Ordering::AcqRel);
+    // A case stopped before its launch started nothing, so its memory goes back.
+    let unstarted = |memory: Memory, why: Diagnostic| {
+        let why = match memory.end(Ended::NotStarted) {
+            Ok(()) => why,
+            Err(kept) => *incomplete(ctx, kept),
+        };
+        stopped(queue, send, why, case);
+        false
+    };
     if clock::now() >= deadline {
         let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
-        stopped(queue, send, *why, case);
-        return false;
+        return unstarted(memory, *why);
     }
     let session = match pool.database.map(TargetDatabase::session).transpose() {
         Ok(session) => session,
-        Err(why) => {
-            stopped(queue, send, why.clone(), case);
-            return false;
-        }
+        Err(why) => return unstarted(memory, why.clone()),
     };
     let database = session.zip(pool.database);
     let run = || case.run(ctx, deadline, (case_wrap, database));
-    let done = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
+    let (done, ended) = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         owned::block_launches();
-        Completed::fault(Diagnostic::error(
-            &code::INTERRUPTED,
-            "a Rust case launcher stopped unexpectedly",
-        ))
+        let why = "a Rust case launcher stopped unexpectedly";
+        let done = Completed::fault(Diagnostic::error(&code::INTERRUPTED, why));
+        (done, Ended::Unknown(why.into()))
     });
+    if let Err(kept) = memory.end(ended) {
+        stopped(queue, send, *incomplete(ctx, kept), case);
+        return false;
+    }
     let first = pool.fail_fast && done.failed() && queue.stop();
     if owned::launches_blocked() {
         queue.stop();
