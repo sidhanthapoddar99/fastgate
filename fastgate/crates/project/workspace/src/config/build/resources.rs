@@ -61,6 +61,15 @@ pub(super) fn references(
 }
 
 fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
+    if let Some(n) = &def.copies
+        && n.value.get() > 1
+        && (def.share != crate::config::keys::resource::Share::PerWorker || def.ready.is_empty())
+    {
+        faults.push(n.diagnostic(
+            &code::BAD_VALUE,
+            "multiple copies require per-worker sharing and a ready command",
+        ));
+    }
     for input in &def.inputs {
         if let Err(why) = crate::select::matcher::project_glob(&input.value) {
             faults.push(input.diagnostic(&code::BAD_VALUE, why));

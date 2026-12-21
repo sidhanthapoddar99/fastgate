@@ -498,7 +498,7 @@ fn launcher(
     t: &In<'_>,
     log_name: &str,
     mut env: BTreeMap<String, String>,
-    workers: Option<&mut super::resources::Workers>,
+    mut workers: Option<&mut super::resources::Workers>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -510,7 +510,12 @@ fn launcher(
         language.prepare_env(t.run, &mut env)?;
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
-    let redactor = super::run_redactor(req.config, req.filter);
+    let mut redactor = super::run_redactor(req.config, req.filter);
+    if let Some(workers) = &mut workers
+        && !workers.secrets.is_empty()
+    {
+        redactor = redactor.with_values(std::mem::take(&mut workers.secrets));
+    }
     let launcher = super::environment::equipped(
         launcher,
         (req.config, req.languages),

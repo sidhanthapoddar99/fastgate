@@ -20,6 +20,7 @@ struct Leaf<Id> {
     command: bool,
     max: u32,
     ceiling: u32,
+    copies: u32,
     /// Whether its least width is half its cap when no other leaf funds its builds.
     capped: bool,
     /// Whether its width stays as it starts, so its least width is always half its cap.
@@ -35,13 +36,17 @@ impl<Id> Leaf<Id> {
     /// measured on the threads it last got: a run on one thread would hold every later one there.
     fn least(&self, alone: bool, width: u32) -> u32 {
         let half = |most: u32| most.min(width).div_ceil(2).max(1);
-        if self.fixed {
+        let min = if self.fixed {
             half(self.ceiling)
         } else if alone {
             half(self.max)
         } else {
             1
-        }
+        };
+        // Wait for peers to release the full batch. If even an empty
+        // lease cannot fit it, launch the worker to report the shortfall
+        // after its last pass lookup and before starting any services.
+        min.max(self.copies.min(self.ceiling).min(width))
     }
 }
 
@@ -65,7 +70,7 @@ pub fn split<'a, Id>(
     width: u32,
     active: &[u32],
     parallel: bool,
-    ready: impl IntoIterator<Item = (Id, &'a RunKind, Option<NonZeroU32>)>,
+    ready: impl IntoIterator<Item = (Id, &'a RunKind, Option<NonZeroU32>, u32)>,
     pooled: impl Fn(&Id, &[&Id]) -> bool,
     backfill: impl Fn(&Id, Option<&Id>) -> bool,
 ) -> BTreeMap<Id, u32>
@@ -110,7 +115,7 @@ fn walk<'a, Id>(
     width: u32,
     mut spare: u32,
     parallel: bool,
-    ready: &mut impl Iterator<Item = (Id, &'a RunKind, Option<NonZeroU32>)>,
+    ready: &mut impl Iterator<Item = (Id, &'a RunKind, Option<NonZeroU32>, u32)>,
     seen: &mut Vec<Leaf<Id>>,
     alone: &std::collections::BTreeSet<usize>,
     backfill: &impl Fn(&Id, Option<&Id>) -> bool,
@@ -125,12 +130,13 @@ fn walk<'a, Id>(
             let Some(leaf) = ready.next() else {
                 break;
             };
-            let (id, kind, share) = leaf;
+            let (id, kind, share, copies) = leaf;
             let ceiling = leaf_width(kind);
             seen.push(Leaf {
                 id,
                 max: share.map_or(ceiling, |cores| ceiling.min(cores.get())),
                 ceiling,
+                copies,
                 capped: kind.starts_at_cap(),
                 fixed: kind.fixed_by_cap(),
                 command: matches!(kind, RunKind::Command { .. } | RunKind::PerFile(_)),

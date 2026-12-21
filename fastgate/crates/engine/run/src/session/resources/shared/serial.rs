@@ -46,15 +46,22 @@ impl Serial {
         })
     }
 
+    pub(in crate::session::resources) fn block_admission(&mut self) {
+        self.uncertain = true;
+    }
+
     pub(in crate::session) fn acquire(
         &mut self,
         req: &Request<'_>,
         t: &In<'_>,
     ) -> Result<BTreeMap<String, SharedTicket>, String> {
+        if self.uncertain {
+            return Err("resource retirement is unconfirmed on this grant".into());
+        }
         if !self.services.active() {
             return Ok(Default::default());
         }
-        if !self.faults.is_empty() || self.uncertain || self.services.lost() {
+        if !self.faults.is_empty() || self.services.lost() {
             return Err("cannot borrow a failed shared service".into());
         }
         let (loaded, grant) = req.languages.resources.ok_or("missing resource grant")?;

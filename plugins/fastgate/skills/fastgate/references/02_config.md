@@ -155,8 +155,41 @@ resources = []
 - Each `run` is a nonempty argument list. Its `env` belongs to that command. Reserve `FASTGATE_` for fastgate. Use literal program names. Keep `PATH` stable. A search path that depends on a private directory, output, port or instance ID makes the consumer run fresh. Arguments and variable values can refer to `{prepared}` after preparation, `{id}`, `{dir}`, `{port}`, `{output}` and the result of a declared identity command, `{identity}`. Escape literal braces by doubling them. The identity command itself cannot use instance values.
 - Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Write `stop: []` only for supervised children and private files. Use the default `share: per-worker` for a private copy. A background process needs a separate process scope. If the machine can supervise only one child tree at a time, use a file-only resource there.
 - Commands run from the project root. For shell code, use environment variables such as `$FASTGATE_DIR`, `$FASTGATE_ID`, `$FASTGATE_PORT` and `$FASTGATE_IDENTITY`. Never insert a dynamic placeholder into the shell program. The zero-based copy number `$FASTGATE_COPY` is 0 for one worker. A port is a hint. Confirm the expected instance is ready.
-- A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance and its consuming test see those variables. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
+- A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance see those variables. With one copy the consuming test sees them too. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
+
+#### Private copies for a command with workers
+
+Use `copies` when a single command starts workers that need separate state. This example gives a controller and two workers their own temporary directories. Bind `scratch` to the target and set `threads = 3`. Its command reads `WORK_DIRS` as a JSON array, with the controller first.
+
+```yaml
+# .fastgate/resources/scratch.yaml
+inputs: []
+copies: 3
+start:
+  - run: [sh, -c, 'echo "WORK_DIR=$FASTGATE_DIR" > "$FASTGATE_ENV"']
+ready:
+  - run: [python3, .fastgate/resources/scripts/dirs.py]
+stop: []
+```
+
+```python
+# .fastgate/resources/scripts/dirs.py
+import json
+import os
+from pathlib import Path
+
+if "FASTGATE_MANIFEST" in os.environ:
+    rows = json.loads(Path(os.environ["FASTGATE_MANIFEST"]).read_text())
+    paths = [row["WORK_DIR"] for row in rows]
+    Path(os.environ["FASTGATE_ENV"]).write_text("WORK_DIRS=" + json.dumps(paths) + "\n")
+```
+
+The count defaults to one. Above one, use `share: per-worker`, include a `ready` command and give the target at least that many threads. Fastgate reserves memory for every copy. If the grant is too small it stops before starting any copy. For each resource, `start`, `ready` and `stop` receive `FASTGATE_COPIES`, zero-based `FASTGATE_COPY`, `FASTGATE_OWNER_PID` and `FASTGATE_OWNER_BIRTH`. Recovery uses those same values. Stops run in reverse order, including after partial setup.
+
+Only the last copy's final `ready` command sees `FASTGATE_MANIFEST`. It names a private read-only JSON array of each copy's outputs in index order, including the final copy's earlier steps. Read it during that command. Keep credentials out of logs. Write a fresh set of outputs for the test, reusing a name from `start` if needed. Only those final outputs reach the test. The manifest disappears before the test starts.
+
+#### Sharing one service
 
 Use `share: run` for a read-only service or one that keeps each client's writes separate. For example, two command targets that list `catalog` can query the same read-only fixture server.
 

@@ -2535,6 +2535,12 @@
           "$ref": "#/$defs/Share",
           "default": "per-worker"
         },
+        "copies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Private copies for one command. Above one, the last ready command reads\nFASTGATE_MANIFEST and writes the only values sent to the test."
+        },
         "cache": {
           "$ref": "#/$defs/ResourceCache"
         },
@@ -2602,7 +2608,34 @@
             "minItems": 1
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "copies"
+            ],
+            "properties": {
+              "copies": {
+                "minimum": 2
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ready"
+            ],
+            "properties": {
+              "ready": {
+                "minItems": 1
+              },
+              "share": {
+                "const": "per-worker"
+              }
+            }
+          }
+        }
+      ]
     },
     "Share": {
       "oneOf": [
@@ -2647,7 +2680,7 @@
       "required": [
         "run"
       ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     },
     "DatabaseDef": {
       "type": "object",
@@ -2934,7 +2967,7 @@
       "required": [
         "run"
       ],
-      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,\nFASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     }
   }
 }
