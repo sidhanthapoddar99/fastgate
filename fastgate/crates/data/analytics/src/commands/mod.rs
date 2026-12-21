@@ -8,6 +8,7 @@ mod cause;
 mod disk;
 mod parts;
 mod read;
+mod sums;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -16,9 +17,10 @@ pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
 pub use read::{
-    Activity, Bucket, DayRow, DiskDay, Listing, MOST_BUCKETS, Passed, Place, Read, Seen,
-    StarterSums, Sums, Today, WholeRow, activity, read,
+    Activity, Bucket, CommandDayRow, DayRow, DiskDay, Listing, MOST_BUCKETS, Passed, Place, Read,
+    Seen, StarterSums, Sums, Today, activity, read,
 };
+pub use sums::spread;
 pub use write::{Ended, project_of, record_ended};
 
 use fastgate_base::starter::Starter;

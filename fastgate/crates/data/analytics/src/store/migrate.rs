@@ -6,6 +6,8 @@
 //! existing data after the migration. A build whose last known step is below that minimum refuses
 //! to open the store or start a write.
 
+mod summaries;
+
 use super::open_error;
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
@@ -36,7 +38,8 @@ pub(crate) const STARTER_SCHEMA: u32 = 12;
 pub(crate) const CASE_SETS_SCHEMA: u32 = 13;
 pub(crate) const MEANS_SCHEMA: u32 = 14;
 pub(crate) const OVERLAP_SCHEMA: u32 = 15;
-pub(crate) const TRACKED_SCHEMA: u32 = 16;
+pub(crate) const SUMMARIES_SCHEMA: u32 = 16;
+pub(crate) const TRACKED_SCHEMA: u32 = 17;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -114,6 +117,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: OVERLAP_SCHEMA,
         sql: "ALTER TABLE command_target ADD COLUMN overlap INTEGER;",
+        oldest_usable: 4,
+    },
+    Migration {
+        version: SUMMARIES_SCHEMA,
+        sql: summaries::SUMMARIES,
         oldest_usable: 4,
     },
     Migration {

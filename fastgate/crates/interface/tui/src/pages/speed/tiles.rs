@@ -4,7 +4,7 @@
 use super::rows::Row;
 use crate::cx::{Cx, Gap};
 use crate::fmt::{self, count};
-use crate::model::speed::{Change, middle};
+use crate::model::speed::{Change, spread_middle};
 use crate::model::sum::Ratio;
 use crate::model::totals::{Totals, all_counted, days, parts, threads_busy, total, wholes};
 use crate::pages::{self, Tile, Told};
@@ -33,10 +33,10 @@ pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
     let before = wholes(c, project, range.before());
     let (parts, parts_unknown) = parts(c, project, range.window());
     Sums {
-        runs: now.len(),
-        usual: middle(&now),
-        runs_before: before.len(),
-        before: middle(&before),
+        runs: usize::try_from(now.count()).unwrap_or(usize::MAX),
+        usual: spread_middle(&now),
+        runs_before: usize::try_from(before.count()).unwrap_or(usize::MAX),
+        before: spread_middle(&before),
         before_counted: all_counted(c, &cx.facts.time, range.before()),
         parts,
         parts_unknown,

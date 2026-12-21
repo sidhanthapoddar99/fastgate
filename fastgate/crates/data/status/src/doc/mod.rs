@@ -14,7 +14,8 @@ mod queue;
 pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Listed, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
+    Commands, Cpu, FailureCause, Listed, ReusedPass, Spread, SpreadBucket, TargetCost, TargetDay,
+    TargetPhases, Writes,
 };
 pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
 pub use history::{

@@ -147,7 +147,7 @@ fn each_day_of_a_target_takes_its_own_cell_the_oldest_first() {
         .targets
         .iter()
         .filter(own)
-        .filter(|d| !d.full_ms.is_empty())
+        .filter(|d| d.full.count() > 0)
         .map(|d| d.age)
         .collect();
     let days: [Option<u64>; 30] =

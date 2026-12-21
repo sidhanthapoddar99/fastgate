@@ -251,20 +251,22 @@ pub struct CommandDay {
     /// Days before today.
     pub age: u32,
     pub project: String,
+    /// They were given `--filter` or `--case`. A day with both kinds has a row of each.
+    pub narrowed: bool,
     pub passed: u32,
     pub failed: u32,
     pub not_run: u32,
     pub interrupted: u32,
-    /// How long each command took, oldest first, without those that were stopped or could not run.
-    pub whole_ms: Vec<u64>,
+    /// How long the commands took, without those that were stopped or could not run.
+    pub whole: Spread,
     /// The sum of every command's parts, without the stopped ones and the `parts_unknown` that could
     /// not say.
     pub parts: CommandParts,
     pub parts_unknown: u32,
 }
 
-/// What one target cost in one worktree on one day. Each sum leaves out the runs that its
-/// `_unknown` counts, so it is a floor while that is not zero.
+/// What one target cost in one worktree on one day, narrowed runs apart. Each sum leaves out the
+/// runs that its `_unknown` counts, so it is a floor while that is not zero.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetDay {
     /// Days before today, and the day itself.
@@ -275,6 +277,8 @@ pub struct TargetDay {
     pub kind: String,
     pub target: String,
     pub worktree: String,
+    /// Its runs were given `--filter` or `--case`. A day with both kinds has a row of each.
+    pub narrowed: bool,
     pub runs: u64,
     pub failed: u64,
     pub wall_ms: u64,
@@ -298,6 +302,105 @@ pub struct TargetDay {
     pub phases_wall_ms: Option<u64>,
     /// The commit of the day's first run.
     pub first_commit: Option<String>,
-    /// How long each pass of the whole target took, oldest first.
-    pub full_ms: Vec<u64>,
+    /// How long the passes of the whole target took.
+    pub full: Spread,
+}
+
+/// Times as counts per value, ascending: each value is the middle of a log-scale bucket about 2%
+/// wide, within about 1% of every time it counts. Its size grows with the buckets, not the runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Spread(Vec<SpreadBucket>);
+
+/// One value of a spread and how many times it counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpreadBucket {
+    pub ms: u64,
+    pub n: u64,
+}
+
+impl Spread {
+    /// The spread of `values`, each counted as itself.
+    pub fn of(values: impl IntoIterator<Item = u64>) -> Self {
+        let mut out = Self::default();
+        for ms in values {
+            out.count_as(ms, 1);
+        }
+        out
+    }
+
+    /// Adds every count of `other`.
+    pub fn add(&mut self, other: &Self) {
+        for b in &other.0 {
+            self.count_as(b.ms, b.n);
+        }
+    }
+
+    /// Counts `ms` `n` more times.
+    pub fn count_as(&mut self, ms: u64, n: u64) {
+        if n == 0 {
+            return;
+        }
+        match self.0.binary_search_by_key(&ms, |s| s.ms) {
+            Ok(at) => self.0[at].n += n,
+            Err(at) => self.0.insert(at, SpreadBucket { ms, n }),
+        }
+    }
+
+    /// Counts every time it counts as `ms` instead.
+    pub fn set_all(&mut self, ms: u64) {
+        let n = self.count();
+        self.0.clear();
+        self.count_as(ms, n);
+    }
+
+    /// Keeps the `most` shortest times it counts.
+    pub fn truncate(&mut self, most: u64) {
+        let mut left = most;
+        for b in &mut self.0 {
+            b.n = b.n.min(left);
+            left -= b.n;
+        }
+        self.0.retain(|b| b.n > 0);
+    }
+
+    pub fn buckets(&self) -> &[SpreadBucket] {
+        &self.0
+    }
+
+    /// How many times it counts.
+    pub fn count(&self) -> u64 {
+        self.0.iter().map(|b| b.n).sum()
+    }
+
+    /// The times added up, each as its bucket's middle.
+    pub fn total_ms(&self) -> u64 {
+        self.0.iter().map(|b| b.ms.saturating_mul(b.n)).sum()
+    }
+
+    /// The time `percent` in 100 are at or under, by nearest rank. `None` when it counts none.
+    pub fn rank(&self, percent: u64) -> Option<u64> {
+        let place = (self.count() * percent).div_ceil(100).max(1);
+        let mut seen = 0;
+        self.0.iter().find_map(|b| {
+            seen += b.n;
+            (seen >= place).then_some(b.ms)
+        })
+    }
+}
+
+#[cfg(test)]
+mod spread_tests {
+    use super::Spread;
+
+    #[test]
+    fn a_spread_ranks_as_the_list_of_its_values_would() {
+        let hundred = Spread::of(1..=100);
+        assert_eq!((hundred.rank(50), hundred.rank(95)), (Some(50), Some(95)));
+        let mut s = Spread::of([9, 1, 5]);
+        assert_eq!(s.rank(50), Some(5));
+        s.add(&Spread::of([5, 5]));
+        assert_eq!((s.count(), s.buckets().len(), s.total_ms()), (5, 3, 25));
+        assert_eq!(Spread::default().rank(50), None);
+    }
 }

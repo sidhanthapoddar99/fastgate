@@ -4,7 +4,7 @@
 use crate::cx::{Cx, Width};
 use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{outcome, run_ended, run_name};
-use crate::model::speed::{ENOUGH, middle};
+use crate::model::speed::{ENOUGH, spread_middle};
 use crate::model::totals::{Outcomes, Totals, days, outcomes, total, wholes};
 use crate::pages::{self, Tell, Tile, Told};
 use crate::say::{self, fitting};
@@ -139,7 +139,7 @@ fn signs(o: &Outcomes, apart: &str) -> String {
 /// The middle time of every command in the range, and what it was before. Without a mark,
 /// because it also changes with what was run.
 fn usual(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
-    let of = |window| middle(&wholes(sums.c, cx.scope.project.as_deref(), window));
+    let of = |window| spread_middle(&wholes(sums.c, cx.scope.project.as_deref(), window));
     let (now, before) = (of(cx.scope.range.window()), of(cx.scope.range.before()));
     let Some(now) = now else {
         let why = format!("needs {ENOUGH} runs");

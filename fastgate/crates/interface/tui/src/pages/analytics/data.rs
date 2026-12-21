@@ -92,7 +92,8 @@ fn starters(a: &Activity, by: BTreeMap<String, Sums>, count: u32) -> Vec<Starter
             habits: a
                 .starters
                 .iter()
-                .find(|s| s.days == count && s.starter == name)
+                // Every run, narrowed ones included, as the buckets are added up here.
+                .find(|s| s.days == count && s.starter == name && s.narrowed)
                 .cloned(),
             name,
             sums,

@@ -3,7 +3,7 @@
 
 use super::{FULL, SMALL, changed, fastgate, line, page, selected};
 use crate::testing::{Stage, busy, story};
-use fastgate_status::{CaseTimes, Part, TargetDay};
+use fastgate_status::{CaseTimes, Part, Spread, TargetDay};
 
 #[test]
 fn a_small_change_is_named_without_a_mark() {
@@ -11,7 +11,7 @@ fn a_small_change_is_named_without_a_mark() {
         c.targets.retain(|d| d.target == "unit");
         for d in &mut c.targets {
             let ms = if d.age > 6 { 1_800 } else { 2_300 };
-            d.full_ms.iter_mut().for_each(|t| *t = ms);
+            d.full.set_all(ms);
         }
     });
     // A small screen's row names it without its share, and the detail beside a list says both.
@@ -40,7 +40,7 @@ fn a_small_change_sorts_between_the_marked_ones_and_the_steady_ones() {
             .iter_mut()
             .filter(|d| d.target == "unit" && d.age < 7)
         {
-            d.full_ms.iter_mut().for_each(|t| *t = 12_800);
+            d.full.set_all(12_800);
         }
     });
     let screen = page(doc, FULL, "s s s s");
@@ -74,7 +74,7 @@ fn a_command_that_never_passed_is_not_said_to_have_tested() {
         c.targets.retain(|d| d.target == "unit");
         for d in &mut c.targets {
             (d.build_ms, d.test_ms, d.phases_unknown) = (0, 0, 0);
-            d.full_ms.clear();
+            d.full = Spread::default();
         }
     });
     for size in [SMALL, FULL] {
@@ -88,7 +88,7 @@ fn a_command_that_never_passed_is_not_said_to_have_tested() {
 fn a_target_that_takes_many_times_as_long_has_no_share() {
     let doc = fastgate(|d| {
         let ms = if d.age > 6 { 1_000 } else { 67_000 };
-        d.full_ms.iter_mut().for_each(|t| *t = ms);
+        d.full.set_all(ms);
     });
     let screen = page(doc, FULL, "");
     line(&screen, "▲ 1m 06s slower  ");
@@ -122,8 +122,8 @@ fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
     let two = changed(|c| {
         let mut left = 2;
         for d in c.days.iter_mut().filter(|d| d.age > 6) {
-            d.whole_ms.truncate(left);
-            left -= d.whole_ms.len();
+            d.whole.truncate(left);
+            left -= d.whole.count();
         }
     });
     assert_eq!(tile(two.clone(), ""), "too few counted");

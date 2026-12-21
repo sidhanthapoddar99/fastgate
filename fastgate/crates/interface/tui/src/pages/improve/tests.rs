@@ -6,7 +6,9 @@ mod rules;
 mod status;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Status};
+use fastgate_status::{
+    Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Spread, Status,
+};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
 const HARBOR: &str = "harbor-3c1d2e4f5a6b";
@@ -60,7 +62,7 @@ fn reusing() -> Status {
     other.target = "cli".into();
     (other.runs, other.reused, other.wall_ms) = (62, 38, 62_000);
     (other.write_bytes, other.write_unknown) = (0, 0);
-    other.full_ms = vec![1_000; 62];
+    other.full = Spread::of(vec![1_000; 62]);
     c.targets.push(other);
     let rows = &mut config(&mut doc).rows;
     rows.push(set("target.cli.runner", "rust"));

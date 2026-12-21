@@ -2,7 +2,7 @@
 
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::model::time::Time;
-use fastgate_status::{CommandDay, CommandParts, Commands, TargetDay};
+use fastgate_status::{CommandDay, CommandParts, Commands, Spread, TargetDay};
 use std::collections::BTreeMap;
 
 /// The time range a person looks at.
@@ -106,10 +106,13 @@ pub(crate) fn outcomes(c: &Commands, project: Option<&str>, w: Window) -> Outcom
     out
 }
 
-/// Every command's whole time in the window, not sorted.
-pub(crate) fn wholes(c: &Commands, project: Option<&str>, w: Window) -> Vec<u64> {
-    let days = commands(c, project, w);
-    days.flat_map(|d| d.whole_ms.iter().copied()).collect()
+/// The whole times of the commands in the window.
+pub(crate) fn wholes(c: &Commands, project: Option<&str>, w: Window) -> Spread {
+    let mut out = Spread::default();
+    for d in commands(c, project, w) {
+        out.add(&d.whole);
+    }
+    out
 }
 
 /// The five parts, and how many commands could not say.
