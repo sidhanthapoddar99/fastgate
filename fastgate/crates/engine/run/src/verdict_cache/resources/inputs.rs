@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Inputs {
     pub reads: Vec<Pattern>,
     named: BTreeMap<PathBuf, Location>,
@@ -45,16 +45,20 @@ impl Inputs {
         spec: &ResourceDef,
         vars: &fastgate_workspace::config::keys::resource::Bindings<'_>,
     ) {
-        for cmd in spec.commands() {
+        self.include(root, spec.commands(), vars);
+    }
+
+    pub(super) fn include<'a>(
+        &mut self,
+        root: &Path,
+        commands: impl Iterator<Item = &'a fastgate_workspace::config::keys::resource::ResourceCommand>,
+        vars: &fastgate_workspace::config::keys::resource::Bindings<'_>,
+    ) {
+        for cmd in commands {
             let Some(at) = cmd.run.source.location(&cmd.run.key) else {
                 continue;
             };
-            let words: Vec<_> = cmd
-                .run
-                .value
-                .iter()
-                .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
-                .collect();
+            let words = crate::resource_command::evidence_words(cmd, vars);
             for word in &words {
                 self.name(root, word, &at);
             }

@@ -1,6 +1,8 @@
 //! Resource endpoints exist only during the consuming test launch.
 mod background;
 mod cleanup;
+mod prepare;
+mod proof;
 pub use cleanup::recover_resource;
 mod worker;
 use super::{
@@ -20,6 +22,7 @@ use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
+    fn project(&self) -> &fastgate_store::ProjectId;
     fn home(&self) -> &std::path::Path;
     fn runner_memory(&self) -> Result<u64, String>;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
@@ -192,6 +195,7 @@ impl Batch<'_> {
                 servers: &mut workers.servers,
                 held: &mut workers.held,
                 root: &self.loaded.root,
+                file: self.loaded.resource_path(name),
                 grant: self.grant,
                 capture: &workers.capture,
                 until: self.until,

@@ -49,6 +49,7 @@ pub(crate) fn command(
         ("FASTGATE_ID", vars.id),
         ("FASTGATE_COPY", vars.id.map(|_| "0")),
         ("FASTGATE_DIR", vars.dir),
+        ("FASTGATE_PREPARED", vars.prepared),
         ("FASTGATE_PORT", vars.port),
         ("FASTGATE_ENV", vars.output),
         ("FASTGATE_IDENTITY", vars.identity),
@@ -129,4 +130,14 @@ pub(crate) fn private_area(root: &Path, home: &Path) -> Option<std::path::PathBu
         .strip_prefix(root)
         .ok()
         .map(Path::to_owned)
+}
+
+/// Per-instance bindings have no value at lookup. Keep each such operand
+/// literal and still expand any fully known names and escaped braces.
+pub(crate) fn evidence_words(cmd: &ResourceCommand, vars: &Bindings<'_>) -> Vec<String> {
+    cmd.run
+        .value
+        .iter()
+        .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
+        .collect()
 }

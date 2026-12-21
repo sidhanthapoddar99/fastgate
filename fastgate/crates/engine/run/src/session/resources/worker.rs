@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, path::Path, time::Instant};
 
 pub(super) struct Worker<'a> {
     pub(super) root: &'a Path,
+    pub(super) file: &'a Path,
     pub(super) dir: &'a Claimed,
     pub(super) grant: &'a dyn ResourceGrant,
     pub(super) capture: &'a Arc<Session>,
@@ -32,6 +33,7 @@ impl Worker<'_> {
             .work_check()
             .ok_or("missing worker admission check")?;
         let answer = self.answer(spec, verified, &env, &check)?;
+        let prepared = self.prepare(spec, &env, answer.as_deref(), &check)?;
         let id = intent
             .as_ref()
             .map(|i| i.entry.token.clone())
@@ -49,6 +51,7 @@ impl Worker<'_> {
         let vars = Bindings {
             id: Some(id.as_str()),
             dir: Some(path),
+            prepared: prepared.as_deref(),
             port: Some(&port),
             output: None,
             identity: answer.as_deref(),
@@ -61,7 +64,7 @@ impl Worker<'_> {
         self.steps(spec, &env, &check, vars, bound)
     }
 
-    fn answer(
+    pub(super) fn answer(
         &self,
         spec: &ResourceDef,
         verified: Option<&str>,
@@ -131,7 +134,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn remaining(&self) -> Result<std::time::Duration, String> {
+    pub(super) fn remaining(&self) -> Result<std::time::Duration, String> {
         if self.grant.cancelled() || self.servers.iter().any(Server::ended) {
             return Err("resource startup interrupted".into());
         }
@@ -140,7 +143,7 @@ impl Worker<'_> {
             .ok_or_else(|| "resource deadline expired".into())
     }
 
-    fn execute(
+    pub(super) fn execute(
         &self,
         cmd: &ResourceCommand,
         child: &std::process::Command,

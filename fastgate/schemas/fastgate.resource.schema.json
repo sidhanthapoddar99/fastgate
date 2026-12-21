@@ -20,6 +20,13 @@
       "description": "Read-only command identifying an immutable external dependency.",
       "$ref": "#/$defs/ResourceCommand"
     },
+    "prepare": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceCommand"
+      },
+      "description": "Build private seed files under FASTGATE_PREPARED once per verified input set."
+    },
     "start": {
       "type": "array",
       "items": {

@@ -75,12 +75,27 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
     if let Some(cmd) = &def.identity {
         command(cmd, &Bindings::default(), false, faults);
     }
+    let prepared = (!def.prepare.is_empty()).then_some("");
+    let identity = def.identity.as_ref().map(|_| "");
+    for cmd in &def.prepare {
+        command(
+            cmd,
+            &Bindings {
+                prepared,
+                identity,
+                ..Default::default()
+            },
+            false,
+            faults,
+        );
+    }
     let mut bound = Bindings {
+        prepared,
         id: Some(""),
         dir: Some(""),
         port: Some(""),
         output: Some(""),
-        identity: def.identity.as_ref().map(|_| ""),
+        identity,
     };
     for (index, cmd) in def.start.value.iter().enumerate() {
         let last = index + 1 == def.start.value.len();

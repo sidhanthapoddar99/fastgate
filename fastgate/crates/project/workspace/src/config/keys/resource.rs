@@ -52,6 +52,9 @@ pub struct ResourceDef {
     /// Read-only command identifying an immutable external dependency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<ResourceCommand>,
+    /// Build private seed files under FASTGATE_PREPARED once per verified input set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepare: Vec<ResourceCommand>,
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub start: Sourced<Vec<ResourceCommand>>,
     #[serde(default)]
@@ -68,6 +71,7 @@ impl ResourceDef {
     pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
         self.identity
             .iter()
+            .chain(&self.prepare)
             .chain(&self.start.value)
             .chain(&self.ready)
             .chain(&self.stop)
@@ -80,6 +84,7 @@ impl ResourceDef {
 pub struct Bindings<'a> {
     pub id: Option<&'a str>,
     pub dir: Option<&'a str>,
+    pub prepared: Option<&'a str>,
     pub port: Option<&'a str>,
     pub output: Option<&'a str>,
     pub identity: Option<&'a str>,
@@ -103,6 +108,7 @@ impl Bindings<'_> {
             let value = match key {
                 "id" => self.id,
                 "dir" => self.dir,
+                "prepared" => self.prepared,
                 "port" => self.port,
                 "output" => self.output,
                 "identity" => self.identity,

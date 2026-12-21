@@ -122,6 +122,9 @@ impl crate::session::ResourceGrant for Granted {
         }
         Ok(())
     }
+    fn project(&self) -> &fastgate_store::ProjectId {
+        panic!("lookup requested a preparation key")
+    }
     fn home(&self) -> &std::path::Path {
         panic!("lookup requested a state directory")
     }
