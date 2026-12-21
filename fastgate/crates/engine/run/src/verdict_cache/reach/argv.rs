@@ -17,47 +17,68 @@ fn wrapper(first: &str, rest: &[String]) -> Option<usize> {
     }
 }
 
-/// A wrapper can select another program. Only a direct handoff has
-/// the same search path, working directory and arguments on replay.
-pub(super) fn wrapped(
-    mut words: &[String],
-    tools: &mut std::collections::BTreeSet<String>,
+/// Follow each wrapper separately. Environment settings are in force
+/// only for the next program, and option values are never programs.
+fn next(words: &[String]) -> Option<&[String]> {
+    let (first, rest) = words.split_first()?;
+    let skip = wrapper(first, rest)?;
+    let mut args = &rest[skip..];
+    while let Some((arg, tail)) = args.split_first() {
+        let value = matches!(
+            (base(first), arg.as_str()),
+            (
+                "env",
+                "-u" | "--unset" | "-C" | "--chdir" | "-a" | "--argv0" | "-S" | "--split-string"
+            ) | ("nice", "-n" | "--adjustment")
+                | ("exec", "-a")
+                | ("time", "-o" | "--output" | "-f" | "--format")
+        );
+        if value {
+            args = tail.get(1..)?;
+        } else if arg.starts_with('-') || arg.contains('=') {
+            args = tail;
+        } else {
+            return Some(args);
+        }
+    }
+    None
+}
+
+pub(super) fn wrapped<'a>(
+    mut words: &'a [String],
+    search: &mut &'a str,
+    tools: &mut std::collections::BTreeSet<(String, String)>,
 ) -> Result<(), String> {
+    let mut complete = Ok(());
     while let Some((first, rest)) = words.split_first() {
-        if wrapper(first, rest).is_none() {
+        if wrapper(first, rest).is_none() || rest.is_empty() {
             break;
         }
-        let Some(next) = rest.first() else {
-            break;
-        };
         if !matches!(
             base(first),
             "env" | "exec" | "command" | "time" | "nice" | "nohup"
-        ) || next.starts_with('-')
-            || next.contains(['=', '$'])
+        ) || rest[0].starts_with('-')
+            || rest[0].contains(['=', '$'])
         {
-            return Err(
+            complete = Err(
                 "use a fixed stop program without wrapper options or environment changes".into(),
             );
         }
-        tools.insert(next.clone());
-        words = rest;
+        let Some(inner) = next(words) else { break };
+        for arg in &rest[..rest.len() - inner.len()] {
+            if let Some(path) = arg.strip_prefix("PATH=") {
+                *search = path;
+            }
+        }
+        tools.insert(((*search).to_owned(), inner[0].clone()));
+        words = inner;
     }
-    Ok(())
+    complete
 }
 
 pub(super) fn program(mut words: &[String]) -> &[String] {
-    while let Some((first, rest)) = words.split_first() {
-        let Some(skip) = wrapper(first, rest) else {
-            break;
-        };
-        let Some(at) = rest[skip..]
-            .iter()
-            .position(|s| !s.starts_with('-') && !s.contains('='))
-        else {
-            break;
-        };
-        words = &rest[skip + at..];
+    while let Some(inner) = next(words) {
+        words = inner;
     }
     words
 }

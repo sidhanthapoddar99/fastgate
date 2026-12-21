@@ -138,7 +138,7 @@ impl Worker<'_> {
         for step in spec.identity.iter().chain(&spec.prepare) {
             let (complete, chains) = self.tool_chains(step, env, &vars)?;
             complete?;
-            for chain in chains.into_values() {
+            for (_, _, chain) in chains {
                 tools.extend(chain?);
             }
         }
@@ -201,16 +201,18 @@ impl Worker<'_> {
             .get("PATH")
             .ok_or("missing resource tool search path")?;
         let words = crate::resource_command::evidence_words(step, vars);
-        let mut commands = std::collections::BTreeSet::from([step.run.value[0].clone()]);
+        let mut commands =
+            std::collections::BTreeSet::from([(search.clone(), step.run.value[0].clone())]);
         let complete =
-            crate::verdict_cache::collect_tools(self.root, search.as_ref(), &words, &mut commands);
+            crate::verdict_cache::collect_tools(self.root, search, &words, &mut commands);
         Ok((
             complete,
             commands
                 .into_iter()
-                .map(|name| {
+                .map(|(path, name)| {
+                    effective.insert("PATH".into(), path.clone());
                     let chain = proof::chain(self.root, &name, &effective);
-                    (name, chain)
+                    (path, name, chain)
                 })
                 .collect(),
         ))
@@ -219,5 +221,5 @@ impl Worker<'_> {
 
 type Chains = (
     Result<(), String>,
-    BTreeMap<String, Result<proof::Tools, String>>,
+    Vec<(String, String, Result<proof::Tools, String>)>,
 );

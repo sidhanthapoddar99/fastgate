@@ -28,39 +28,35 @@ pub(crate) fn inner_tools(
     words: &[String],
 ) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
-    collect_tools(root, search, words, &mut names)?;
-    Ok(names)
+    collect_tools(
+        root,
+        search.to_str().ok_or("invalid resource PATH")?,
+        words,
+        &mut names,
+    )?;
+    Ok(names.into_iter().map(|(_, name)| name).collect())
 }
 
 /// Preserve the known names even if a later operand makes the full
 /// discovery incomplete. Only a run-local generation can use that subset.
 pub(crate) fn collect_tools(
     root: &std::path::Path,
-    search: &std::ffi::OsStr,
+    search: &str,
     words: &[String],
-    names: &mut BTreeSet<String>,
+    names: &mut BTreeSet<(String, String)>,
 ) -> Result<(), String> {
     inspect(root, search, words, names, super::super::DEEPEST)
 }
 
-fn wrappers(words: &[String], names: &mut BTreeSet<String>) -> Result<(), String> {
-    let result = argv::wrapped(words, names);
-    if result.is_err()
-        && let Some(tool) = argv::program(words).first()
-    {
-        names.insert(tool.clone());
-    }
-    result
-}
-
 fn inspect(
     root: &std::path::Path,
-    search: &std::ffi::OsStr,
+    search: &str,
     words: &[String],
-    names: &mut BTreeSet<String>,
+    names: &mut BTreeSet<(String, String)>,
     depth: u8,
 ) -> Result<(), String> {
-    let mut complete = wrappers(words, names);
+    let mut search = search;
+    let mut complete = argv::wrapped(words, &mut search, names);
     let Some(body) = shell_source(words) else {
         return complete;
     };
@@ -74,30 +70,48 @@ fn inspect(
     {
         complete = Err(unstable.into());
     }
-    for call in parsed.calls {
-        let inner = argv::program(&call.words);
-        if inner.first().is_some_and(|cmd| {
-            matches!(
-                cmd.as_str(),
-                "cd" | "pushd" | "popd" | "eval" | "." | "source" | "alias" | "hash" | "builtin"
-            )
-        }) || shell_source(inner).is_some()
-            || call.words.iter().any(|s| s.starts_with("PATH="))
-        {
-            complete = Err(unstable.into());
-        }
-        if depth > 0 && shell_source(inner).is_some() {
-            // A nested shell remains ineligible for replay. Retain any
-            // executable evidence it does supply for this live handoff.
-            let _ = inspect(root, search, &call.words, names, depth - 1);
-        } else {
-            complete = complete.and(wrappers(&call.words, names));
-        }
-        if let Some(tool) = call.words.first()
-            && (!shell_builtin(tool)
-                || fastgate_base::executable::which(root, search, tool).is_some())
-        {
-            names.insert(tool.clone());
+    // A shell can change PATH in a branch. Keep the observed paths as
+    // candidates without treating a dynamic search as replayable.
+    let paths = std::iter::once(search).chain(
+        parsed
+            .settings
+            .iter()
+            .filter_map(|s| s.strip_prefix("PATH=")),
+    );
+    for search in paths {
+        for call in &parsed.calls {
+            let inner = argv::program(&call.words);
+            if inner.first().is_some_and(|cmd| {
+                matches!(
+                    cmd.as_str(),
+                    "cd" | "pushd"
+                        | "popd"
+                        | "eval"
+                        | "."
+                        | "source"
+                        | "alias"
+                        | "hash"
+                        | "builtin"
+                )
+            }) || shell_source(inner).is_some()
+                || call.words.iter().any(|s| s.starts_with("PATH="))
+            {
+                complete = Err(unstable.into());
+            }
+            if depth > 0 && shell_source(inner).is_some() {
+                // A nested shell remains ineligible for replay. Retain any
+                // executable evidence it does supply for this live handoff.
+                let _ = inspect(root, search, &call.words, names, depth - 1);
+            } else {
+                let mut call_path = search;
+                complete = complete.and(argv::wrapped(&call.words, &mut call_path, names));
+            }
+            if let Some(tool) = call.words.first()
+                && (!shell_builtin(tool)
+                    || fastgate_base::executable::which(root, search.as_ref(), tool).is_some())
+            {
+                names.insert((search.to_owned(), tool.clone()));
+            }
         }
     }
     complete

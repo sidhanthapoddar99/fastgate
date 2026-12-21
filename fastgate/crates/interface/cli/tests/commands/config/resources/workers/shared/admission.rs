@@ -185,40 +185,56 @@ fn a_failed_second_request_unwinds_the_first() {
 
 #[test]
 fn missing_probe_keeps_evidence_for_a_path_tool() {
-    path_edit("[serve]");
+    path_edit("[serve]", "serve");
 }
 
 #[test]
 fn missing_shell_fallback_does_not_hide_a_resolved_tool() {
-    path_edit("[sh, -c, 'serve || missing-fallback']");
+    path_edit("[sh, -c, 'serve || missing-fallback']", "serve");
 }
 
 #[test]
 fn rejected_wrapper_preserves_its_own_tool() {
-    path_edit("[uv, run, serve]");
+    path_edit("[uv, run, serve]", "uv");
 }
 
 #[test]
 fn nested_shell_preserves_outer_tools() {
-    path_edit("[sh, -c, 'serve || sh -c missing-fallback']");
+    path_edit("[sh, -c, 'serve || sh -c missing-fallback']", "serve");
 }
 
 #[test]
 fn nested_shell_keeps_the_executable_inside_it() {
-    path_edit("[sh, -c, 'sh -c serve']");
+    path_edit("[sh, -c, 'sh -c serve']", "serve");
 }
 
 #[test]
 fn environment_wrapper_keeps_the_selected_program() {
-    path_edit("[env, MODE=test, serve]");
+    path_edit("[env, MODE=test, serve]", "serve");
 }
 
-fn path_edit(start: &str) {
-    let tool = if start.starts_with("[uv,") {
-        "uv"
-    } else {
-        "serve"
-    };
+#[test]
+fn assignment_preserves_the_intermediate_wrapper() {
+    path_edit("[env, MODE=test, uv, run, serve]", "uv");
+}
+
+#[test]
+fn option_argument_does_not_hide_the_program() {
+    path_edit("[env, -u, MODE, serve]", "serve");
+}
+
+#[test]
+fn nested_wrapper_respects_the_changed_search_path() {
+    path_edit("[env, PATH=alt:/usr/bin:/bin, uv, run, serve]", "alt/uv");
+}
+
+#[test]
+fn inline_search_path_keeps_the_program_it_finds() {
+    path_edit("[sh, -c, 'PATH=alt:/usr/bin:/bin serve']", "alt/serve");
+}
+
+fn path_edit(start: &str, tool: &str) {
+    let (dir, tool) = tool.split_once('/').unwrap_or(("bin", tool));
     let recipe = r#"share: run
 inputs: []
 identity:
@@ -230,12 +246,12 @@ start:
 stop: []
 "#;
     with_fixture(&recipe.replace("[serve]", start), |p, log, env| {
-        let bin = p.dir.path().join("bin");
+        let bin = p.dir.path().join(dir);
         fs::create_dir(&bin).unwrap();
         common::write_script(&bin.join(tool), "#!/bin/sh\nexit 0\n");
         fs::write(
             p.dir.path().join("client.sh"),
-            format!("echo used >> \"$LOG\"\necho '# changed' >> bin/{tool}\n"),
+            format!("echo used >> \"$LOG\"\necho '# changed' >> {dir}/{tool}\n"),
         )
         .unwrap();
         common::commit(p.dir.path(), "mutable PATH tool");
