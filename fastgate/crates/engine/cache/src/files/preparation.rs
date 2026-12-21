@@ -56,6 +56,11 @@ fn path_id(path: &Path) -> [u8; 16] {
 }
 
 impl Preparation {
+    /// Whether it holds the stamp of `folder`, relative to the checkout's top.
+    pub fn observes(&self, folder: &Path) -> bool {
+        self.directories.contains_key(folder) || self.routes.contains_key(folder)
+    }
+
     /// The worker can compare this proof without receiving any file names. It holds each
     /// folder by its name alone: the handoff comes after the steps ended.
     pub fn digest(&self) -> [u8; 32] {
