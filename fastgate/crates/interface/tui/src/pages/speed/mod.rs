@@ -5,6 +5,11 @@ mod detail;
 mod explain;
 mod rows;
 mod table;
+/// The cells inside its box the list needs to stand beside the detail.
+pub(super) fn least_list() -> u16 {
+    table::least()
+}
+
 #[cfg(test)]
 mod tests;
 mod tiles;

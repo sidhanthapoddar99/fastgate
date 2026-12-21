@@ -176,8 +176,7 @@ impl App {
     }
 
     fn resize(&mut self, size: (u16, u16)) {
-        let page = self.page.split();
-        if layout::widths_of(size, page) != layout::widths_of(self.size, page) {
+        if layout::widths_of(size, self.page) != layout::widths_of(self.size, self.page) {
             self.need = Need::Person;
         }
         self.size = size;
@@ -268,7 +267,7 @@ impl App {
     pub(crate) fn cx(&self) -> Option<Cx<'_>> {
         let held = self.held.as_ref()?;
         let at_ms = held.doc.at_ms;
-        let (width, list, page, wide) = layout::widths_of(self.size, self.page.split());
+        let (width, list, page, wide) = layout::widths_of(self.size, self.page);
         Some(Cx {
             doc: &held.doc,
             facts: &held.facts,

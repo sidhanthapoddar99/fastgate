@@ -47,6 +47,8 @@ pub(crate) enum Act {
     /// Move the selected suggestion's status on.
     Mark,
     Copy,
+    /// The run the selected row came from, on the Runs page.
+    OpenRun,
     Target(i8),
     /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
     Side(i8),
@@ -127,6 +129,10 @@ impl App {
             Act::Narrowed => self.narrowed(),
             Act::Mark => return self.mark(),
             Act::Copy => return self.copy(),
+            Act::OpenRun => {
+                self.open_linked_run();
+                return Vec::new();
+            }
             Act::Target(by) => return self.turn_target(by),
             Act::Side(by) => self.side(by),
             Act::Cursor(by) => self.editor(|e| e.cursor(by)),

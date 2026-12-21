@@ -4,15 +4,15 @@ use super::recent::safe;
 use super::snapshot::Snapshot;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::io_pool::IoPool;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use rustix::fd::OwnedFd;
-#[cfg(target_os = "linux")]
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, openat2, statat};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+use rustix::fs::{AtFlags, statat};
+#[cfg(unix)]
 use rustix::io::Errno;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::collections::BTreeMap;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
@@ -26,7 +26,7 @@ const ADMISSION_WAIT: Duration = Duration::from_millis(200);
 
 pub(crate) struct ConfigPins(Arc<[Pin]>);
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 enum Pin {
     File { file: File, identity: Identity },
     Absent { dir: Arc<OwnedFd>, name: OsString },
@@ -47,9 +47,9 @@ impl ConfigPins {
             })
             .collect::<io::Result<Vec<_>>>()?;
         READER.run(deadline.min(Instant::now() + PIN_WAIT), move || {
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             let mut dirs = BTreeMap::new();
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(unix))]
             let mut dirs = ();
             let pins = expected
                 .into_iter()
@@ -75,46 +75,35 @@ impl ConfigPins {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Pin {
+    /// Pins a present candidate by its open file, and an absent one by the folder where it would
+    /// be, each reached through the system's own links only. Absent candidates in one folder share
+    /// its handle.
     fn open(
         path: &Path,
         expected: Option<Identity>,
         dirs: &mut BTreeMap<PathBuf, Arc<OwnedFd>>,
     ) -> io::Result<Self> {
+        safe(path).map_err(|_| io::ErrorKind::InvalidInput)?;
         let pin = match expected {
             Some(identity) => Self::File {
-                file: open(path, OFlags::empty())?.into(),
+                file: super::verified::open(path)?,
                 identity,
             },
-            None => Self::absent(path, dirs)?,
+            None => {
+                let reached = fastgate_base::fs::reach::reach(path)?;
+                let dir = dirs
+                    .entry(reached.folder_path)
+                    .or_insert_with(|| Arc::new(reached.folder));
+                Self::Absent {
+                    dir: Arc::clone(dir),
+                    name: reached.name,
+                }
+            }
         };
         pin.verify()?;
         Ok(pin)
-    }
-
-    fn absent(path: &Path, dirs: &mut BTreeMap<PathBuf, Arc<OwnedFd>>) -> io::Result<Self> {
-        for missing in path.ancestors() {
-            let parent = missing.parent().ok_or_else(changed)?;
-            let name = missing.file_name().ok_or_else(changed)?;
-            let dir = match dirs.get(parent) {
-                Some(dir) => Arc::clone(dir),
-                None => match open(parent, OFlags::DIRECTORY) {
-                    Ok(fd) => {
-                        let dir = Arc::new(fd);
-                        dirs.insert(parent.to_owned(), Arc::clone(&dir));
-                        dir
-                    }
-                    Err(Errno::NOENT) => continue,
-                    Err(error) => return Err(error.into()),
-                },
-            };
-            return Ok(Self::Absent {
-                dir,
-                name: name.to_owned(),
-            });
-        }
-        Err(changed())
     }
 
     fn verify(&self) -> io::Result<()> {
@@ -138,26 +127,14 @@ impl Pin {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
-    safe(path).map_err(|_| Errno::INVAL)?;
-    openat2(
-        CWD,
-        path,
-        flags | OFlags::PATH | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-    )
-}
-
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 struct Pin {
     path: PathBuf,
     expected: Option<Identity>,
     file: Option<File>,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 impl Pin {
     fn open(path: &Path, expected: Option<Identity>, _: &mut ()) -> io::Result<Self> {
         safe(path).map_err(|_| io::ErrorKind::InvalidInput)?;
@@ -199,6 +176,21 @@ fn changed() -> io::Error {
 mod tests {
     use super::*;
     use std::sync::{Mutex, mpsc};
+
+    /// A config candidate directly below a link the system put in `/` pins whether it is there or
+    /// not: a present file by its identity, an absent one by its resolved folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_candidate_behind_a_system_link_pins_present_and_absent() {
+        let Some(present) = super::super::verified::tests::file_behind_a_root_link() else {
+            return;
+        };
+        let identity = Identity::from_path(&present, &std::fs::metadata(&present).unwrap());
+        let mut dirs = BTreeMap::new();
+        Pin::open(&present, Some(identity.unwrap()), &mut dirs).expect("a present candidate");
+        let absent = present.with_file_name("fastgate-absent-config.toml");
+        Pin::open(&absent, None, &mut dirs).expect("an absent candidate");
+    }
 
     #[test]
     fn a_stalled_config_stat_refuses_exec_and_releases_admission() {

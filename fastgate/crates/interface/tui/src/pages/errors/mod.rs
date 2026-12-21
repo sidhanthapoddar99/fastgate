@@ -5,6 +5,11 @@ mod detail;
 mod explain;
 mod row;
 mod table;
+/// The cells inside its box the list needs to stand beside the detail.
+pub(super) fn least_list() -> u16 {
+    table::least()
+}
+
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -139,6 +144,10 @@ impl PageModel for Errors {
 
     fn copy(&self, _: &Cx<'_>, at: usize) -> Copied {
         Copied::cause(self.rows[at].cause.newest())
+    }
+
+    fn linked_run(&self, cx: &Cx<'_>, at: usize) -> Option<String> {
+        detail::newest_run(cx, &self.rows[at]).map(|run| run.id.clone())
     }
 
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {

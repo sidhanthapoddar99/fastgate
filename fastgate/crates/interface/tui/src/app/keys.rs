@@ -296,6 +296,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(
+        PAGE,
+        "o",
+        "Errors: the cause's newest run, on the Runs page",
+        &[(Char('o'), Act::OpenRun)],
+    ),
+    key(
         SETTING,
         "c",
         "a config file's box: copy its path",

@@ -11,10 +11,10 @@ use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::details::{Part, code, fitted, heading};
+use crate::widgets::details::{self, Part, code, fitted, heading};
 use crate::widgets::{cut, label, told, told_in, under};
 use fastgate_diag::cause::Read;
-use fastgate_status::FailureCause;
+use fastgate_status::{CommandRun, FailureCause};
 use ratatui::text::{Line, Span};
 
 /// The column of the names.
@@ -49,8 +49,31 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         (3, named(t, "Also in", tests)),
         (4, log(cx, newest, room)),
         (0, again),
+        (3, open(cx, row, room.width)),
     ];
     Detail::details(stands(cx, row), fitted(parts, rows))
+}
+
+/// The newest run that met it, while the document lists it.
+pub(super) fn newest_run<'a>(cx: &Cx<'a>, row: &Row) -> Option<&'a CommandRun> {
+    let id = &row.cause.newest().last_command;
+    let runs = cx.commands().ok()?.runs.iter();
+    runs.into_iter().find(|run| run.id == *id)
+}
+
+/// `── Open the run ── [open] o opens` and the run: when, what ran and where.
+fn open(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
+    let names = &cx.facts.names;
+    let said = newest_run(cx, row).map(|run| {
+        let when = crate::say::moment(&cx.facts.time, run.started_ms);
+        let (project, worktree) = (names.project(&run.project), names.worktree(&run.worktree));
+        let what = crate::model::runs::run_name(run);
+        format!("{when}: {project} · {what} in {worktree}")
+    });
+    let to = said
+        .as_deref()
+        .ok_or("Its newest run is not among the runs listed.");
+    details::link(cx.theme, "Open the run", to, width)
 }
 
 /// How it stands now, with its sign, as the list's first column says it.

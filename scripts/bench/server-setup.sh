@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Boot setup for one benchmark server (EC2, Ubuntu 24.04). `ctl aws up` sends it as user data,
-# with a HOURS=<n> line put in below the first; cloud-init runs it as root.
+# Boot setup for one benchmark server (EC2, Ubuntu 24.04), sent as its user data with a HOURS=<n>
+# line put in below the first; cloud-init runs it as root. The server is started with the AWS CLI by
+# the lead for now, and by anyrig later.
 # Writes /var/lib/fastgate-ready when done, or /var/lib/fastgate-setup-failed.
 set -euxo pipefail
 exec > /var/log/fastgate-setup.log 2>&1
 
-# A hard stop: the instance shuts down, and so terminates, after HOURS hours.
+# A hard stop: the instance shuts down, and so terminates when launched with
+# --instance-initiated-shutdown-behavior terminate, after HOURS hours. Without a HOURS line, 24, the most
+# a server may run, so a launch that forgot the line still ends by itself.
+HOURS=${HOURS:-24}
 shutdown -h "+$((HOURS * 60))" "fastgate benchmark time limit"
 
 trap 'touch /var/lib/fastgate-setup-failed' ERR

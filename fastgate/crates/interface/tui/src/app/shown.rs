@@ -112,6 +112,14 @@ impl App {
         }
     }
 
+    /// Lists the page again now, where a step must know at once which row it holds.
+    pub(super) fn remake_now(&mut self) {
+        let need = std::mem::replace(&mut self.need, Need::Nothing);
+        if need != Need::Nothing {
+            self.remake(need);
+        }
+    }
+
     fn remake(&mut self, need: Need) {
         let Some(cx) = self.cx() else {
             return;
