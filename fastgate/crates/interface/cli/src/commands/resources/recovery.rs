@@ -71,8 +71,9 @@ impl Report {
 
     fn inspect(&mut self, root: &str, retired: &Retired<'_>, keys: BTreeSet<String>, gc: bool) {
         let owner = retired.registration;
+        let mut entries = Vec::new();
         for key in keys {
-            let mut entry = match Entry::decode(&key, root, owner.run.as_str(), owner.seq) {
+            let entry = match Entry::decode(&key, root, owner.run.as_str(), owner.seq) {
                 Ok(None) => continue,
                 Ok(Some(entry)) => entry,
                 Err(why) => {
@@ -80,6 +81,10 @@ impl Report {
                     continue;
                 }
             };
+            entries.push(entry);
+        }
+        entries.sort_by_key(|e| std::cmp::Reverse(e.stop.as_ref().map(|s| s.order)));
+        for mut entry in entries {
             let state = if gc {
                 match self.retire(root, &mut entry, retired) {
                     Ok(()) => "retired",

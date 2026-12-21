@@ -55,7 +55,24 @@ pub struct Entry {
     pub instance: Option<Instance>,
     /// Identity of the private folder and digest of the original stop plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<((u64, u64), String)>,
+    pub stop: Option<Stop>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stop {
+    pub folder: (u64, u64),
+    pub data: (u64, u64),
+    pub order: usize,
+    pub phase: Phase,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Staging,
+    Ready { digest: String },
+    Stopped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,10 +139,10 @@ impl Entry {
             || entry.owner.seq != seq
             || entry.encode()? != key
             || !valid_id(&entry.owner.engine)
-            || entry
-                .stop
-                .as_ref()
-                .is_some_and(|(_, hash)| !valid_id(hash) || entry.instance.is_some())
+            || entry.stop.as_ref().is_some_and(|stop| {
+                matches!(&stop.phase,Phase::Ready{digest} if !valid_id(digest))
+                    || entry.instance.is_some()
+            })
             || entry.memory == 0
         {
             return Err("container registration changed".into());

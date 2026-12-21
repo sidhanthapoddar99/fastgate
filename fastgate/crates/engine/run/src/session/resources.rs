@@ -171,10 +171,10 @@ impl Batch<'_> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
             let intent = (!spec.supervised())
-                .then(|| cleanup::Intent::new(self.grant, self.loaded, name))
+                .then(|| cleanup::Intent::new(self.grant, self.loaded, name, workers.held.len()))
                 .transpose()?;
             let dir = match &intent {
-                Some(intent) => intent.parent.claim_child("data")?,
+                Some(intent) => intent.data.clone(),
                 None => {
                     let folder = self
                         .scratch

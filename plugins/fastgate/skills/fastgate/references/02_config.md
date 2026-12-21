@@ -110,7 +110,7 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-A boundary can name the resources its tests need. Use a command target for a private file or a foreground server that fastgate supervises alongside the test. Nonempty stop lists, native launches and per-file launches still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
+A boundary can name the resources its tests need. Use a command target for a private file or a foreground server that fastgate supervises alongside the test. Native launches and per-file launches still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
 
 This example assumes a project has a mail server with a wait command. It reads fixture files, runs under supervision and needs no separate cleanup command.
 

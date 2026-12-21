@@ -9,6 +9,41 @@ use std::path::Path;
 /// holds it until the program ends.
 pub const RUNNING_PROGRAM: bool = cfg!(unix);
 
+/// Clear a claimed private directory only through the exact directory
+/// opened under its parent. Require mount-boundary enforcement.
+#[cfg(target_os = "linux")]
+pub fn claimed(path: &Path, id: (u64, u64)) -> io::Result<()> {
+    use super::{dir::Dir, file::id_from_file, tree};
+    use rustix::fs::{AtFlags, Mode, openat2};
+    let parent = Dir::open_unlinked(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let fd = openat2(
+        parent.file(),
+        name,
+        tree::DIRECTORY,
+        Mode::empty(),
+        tree::WITHIN,
+    )?;
+    let file = std::fs::File::from(fd);
+    let actual = id_from_file(&file)?;
+    if (actual.device, actual.inode) != id {
+        return Err(io::Error::other("private folder changed"));
+    }
+    tree::clear(&file)?;
+    if parent.entry_id(name.to_str().ok_or(io::ErrorKind::InvalidInput)?)? != actual {
+        return Err(io::Error::other("private folder replaced"));
+    }
+    tree::unlink(parent.file(), name, AtFlags::REMOVEDIR)?;
+    parent.sync()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn claimed(_: &Path, _: (u64, u64)) -> io::Result<()> {
+    Err(io::Error::other("mount boundaries cannot be verified"))
+}
+
+pub const CLAIMED_TREE: bool = cfg!(target_os = "linux");
+
 /// Removes the file or folder at `path`, whole. One that is gone already is no error. On Linux the
 /// walk names each entry from the folder that holds it and never crosses a mount.
 #[cfg(target_os = "linux")]

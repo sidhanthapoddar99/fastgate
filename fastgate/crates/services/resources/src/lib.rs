@@ -5,7 +5,7 @@ pub mod cleanup;
 pub mod container;
 pub mod docker;
 mod receipt;
-pub use receipt::{Entry, Instance, Owner};
+pub use receipt::{Entry, Instance, Owner, Phase, Stop};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Change one reservation atomically, comparing its previous durable value.

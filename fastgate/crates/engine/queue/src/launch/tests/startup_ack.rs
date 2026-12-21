@@ -352,3 +352,27 @@ fn external_service_gc_retires_a_dead_starters_empty_slice_in_one_call() {
         crate::store::Presence::Absent
     );
 }
+
+#[test]
+fn external_service_receipt_needs_a_completed_flush_before_authorizing_create() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, _) = planned(root.path());
+    let owner = lease.registration();
+    let mut record = store.registered_launch(&owner).unwrap();
+    record.external_services.insert("test/intent".into());
+    let guard = store.admission().unwrap();
+    store.write_launch(&guard, lease.run(), &record).unwrap();
+    drop(guard);
+    lease.release().unwrap();
+    let (result, release) = stalls::with(stalls::Point::StageFlush, || {
+        store.identify_service(&owner, "test/intent", "test/live")
+    });
+    release.release();
+    assert!(result.is_err());
+    let again = crate::Store::at(&root.path().join("fastgate/queue")).unwrap();
+    assert!(
+        again.abandoned_services().unwrap()[0]
+            .1
+            .contains("test/intent")
+    );
+}

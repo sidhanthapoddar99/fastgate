@@ -243,3 +243,64 @@ fn a_forged_private_plan_cannot_authorize_gc() {
         assert!(p.run(GC, env).status.success());
     });
 }
+
+#[test]
+fn replaced_private_data_is_never_recursively_removed() {
+    fixture(|p, path, env| {
+        change(p, |s| {
+            s.replace("[sh, stop.sh]",r#"[sh, -c, 'mv "$FASTGATE_DIR" "$FASTGATE_DIR.old" && mkdir "$FASTGATE_DIR" && touch "$FASTGATE_DIR/sentinel"']"#)
+        });
+        let out = p.run(RUN, env);
+        let id = fs::read_to_string(path.join("owner")).unwrap();
+        let root = p.home.path().join(".fastgate/resources").join(id.trim());
+        assert!(root.join("data/sentinel").exists() && !out.status.success());
+        assert!(!p.run(GC, env).status.success() && root.join("data/sentinel").exists());
+        // A later collection finishes only the deletion. Repeating stop
+        // would replace the directory a second time.
+        fs::rename(root.join("data"), path.join("replacement")).unwrap();
+        fs::rename(root.join("data.old"), root.join("data")).unwrap();
+        let (gc, out) = p.json(GC, env);
+        assert!(
+            out.status.success() && !root.exists() && path.join("replacement/sentinel").exists(),
+            "{gc}"
+        );
+    });
+}
+
+#[test]
+fn cleanup_recovers_in_reverse_order_after_the_worker_loses_both_stops() {
+    fixture(|p, path, env| {
+        fs::write(path.join("blocked"), "").unwrap();
+        let second = format!(
+            r#"inputs: []
+start:
+  - run: [sh, -c, 'echo second >> "$STORE/events"']
+    env:
+      STORE: '{0}'
+stop:
+  - run: [sh, -c, 'test ! -f "$STORE/blocked" && echo rollback >> "$STORE/events"']
+    env:
+      STORE: '{0}'
+"#,
+            path.display()
+        );
+        fs::write(p.dir.path().join(".fastgate/resources/second.yaml"), second).unwrap();
+        let api = p.dir.path().join(".fastgate/boundaries/api.toml");
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("['store']", "['store','second']"),
+        )
+        .unwrap();
+        common::commit(p.dir.path(), "lose stops");
+        assert!(!p.run(RUN, env).status.success());
+        fs::remove_file(path.join("blocked")).unwrap();
+        let (doc, out) = p.json(GC, env);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(
+            fs::read_to_string(path.join("events")).unwrap(),
+            "start\nsecond\ntest\nrollback\nstop\n"
+        );
+    });
+}

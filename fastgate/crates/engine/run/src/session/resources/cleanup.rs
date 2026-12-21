@@ -2,6 +2,7 @@
 //! until the pinned cleanup commands have proved retirement.
 mod plan;
 use super::ResourceGrant;
+use fastgate_base::fs::erase;
 use fastgate_base::fs::{
     atomic::{self, Written},
     claimed::Claimed,
@@ -9,7 +10,7 @@ use fastgate_base::fs::{
     flock::{self, FileLock},
 };
 use fastgate_exec::process::capture::Session;
-use fastgate_resources::{Entry, Journal};
+use fastgate_resources::{Entry, Journal, Phase, Stop};
 use fastgate_store::Area;
 use fastgate_workspace::config::{Loaded, keys::resource::Bindings};
 use plan::Plan;
@@ -34,27 +35,48 @@ fn path(home: &Path, entry: &Entry) -> PathBuf {
 pub(super) struct Intent<'a> {
     pub(super) entry: Entry,
     registered: bool,
-    pub(super) parent: Claimed,
+    parent: Claimed,
+    pub(super) data: Claimed,
+    grant: &'a dyn ResourceGrant,
     pub(super) loaded: &'a Loaded,
 }
 
 impl<'a> Intent<'a> {
     pub(super) fn new(
-        grant: &dyn ResourceGrant,
+        grant: &'a dyn ResourceGrant,
         loaded: &'a Loaded,
         name: &str,
+        order: usize,
     ) -> Result<Self, String> {
+        if !erase::CLAIMED_TREE {
+            return Err("external cleanup requires mount-safe private directories".into());
+        }
         let area = Area::Resources.path(grant.home());
         if let Written::DurabilityUnknown(_) =
             fastgate_store::entry_dir(&area).map_err(|why| why.cause)?
         {
             return Err("cannot make the recovery area durable".into());
         }
-        let entry = grant
+        let mut entry = grant
             .owner("command/1")?
             .intent(name, loaded.container_memory());
         let parent = Claimed::claim(&path(grant.home(), &entry))?;
+        let data = parent.claim_child("data")?;
+        entry.stop = Some(Stop {
+            folder: parent.identity(),
+            data: data.identity(),
+            order,
+            phase: Phase::Staging,
+        });
+        if let Err(why) = grant.change(None, Some(&entry.encode()?)) {
+            // Nothing was started. A landed staging receipt can also
+            // finish the absence check after an uncertain write.
+            let _ = erase::claimed(parent.path(), parent.identity());
+            return Err(why);
+        }
         Ok(Self {
+            grant,
+            data,
             registered: false,
             entry,
             parent,
@@ -85,11 +107,14 @@ impl<'a> Intent<'a> {
             .and_then(|()| atomic::flush_dir(self.parent.path()))
             .and_then(|()| atomic::flush_dir(&Area::Resources.path(grant.home())))
             .map_err(|_| "cannot persist the stop plan")?;
-        self.entry.stop = Some((self.parent.identity(), digest(&bytes)));
+        let previous = self.entry.encode()?;
+        self.entry.stop.as_mut().ok_or("missing receipt")?.phase = Phase::Ready {
+            digest: digest(&bytes),
+        };
         let key = self.entry.encode()?;
         // A journal error may mean an interrupted acknowledgment.
         self.registered = true;
-        grant.change(None, Some(&key))?;
+        grant.change(Some(&previous), Some(&key))?;
         Ok(self.entry.clone())
     }
 }
@@ -97,9 +122,10 @@ impl<'a> Intent<'a> {
 impl Drop for Intent<'_> {
     fn drop(&mut self) {
         if !self.registered
-            && Claimed::reopen_claim(self.parent.path(), self.parent.identity()).is_ok()
+            && let Ok(key) = self.entry.encode()
+            && erase::claimed(self.parent.path(), self.parent.identity()).is_ok()
         {
-            let _ = std::fs::remove_dir_all(self.parent.path());
+            let _ = self.grant.change(Some(&key), None);
         }
     }
 }
@@ -125,19 +151,55 @@ pub(super) fn retire(
     journal: &dyn Journal,
     capture: &Session,
 ) -> Result<(), String> {
-    let (id, expected) = entry.stop.as_ref().ok_or("missing stop receipt")?;
-    let parent = Claimed::reopen_claim(&path(home, entry), *id)?;
+    let stop = entry.stop.as_ref().ok_or("missing stop receipt")?;
+    let path = path(home, entry);
+    let key = entry.encode()?;
+    if !matches!(stop.phase, Phase::Ready { .. })
+        && !path
+            .try_exists()
+            .map_err(|_| "cannot inspect cleanup folder")?
+    {
+        return journal.change(Some(&key), None);
+    }
+    let parent = Claimed::reopen_claim(&path, stop.folder)?;
     let guard = lock(&parent)?;
+    let mut current = key;
+    if let Phase::Ready { digest } = &stop.phase {
+        execute(&parent, &guard, digest, capture)?;
+        let mut done = entry.clone();
+        done.stop.as_mut().ok_or("missing receipt")?.phase = Phase::Stopped;
+        let stopped = done.encode()?;
+        journal.change(Some(&current), Some(&stopped))?;
+        current = stopped;
+    }
+    let data = parent.path().join("data");
+    if data
+        .try_exists()
+        .map_err(|_| "cannot verify resource data folder")?
+    {
+        Claimed::reopen_claim(&data, stop.data)?;
+    }
+    erase::claimed(parent.path(), stop.folder)
+        .map_err(|_| "cannot clear private resource files without crossing a mount")?;
+    journal.change(Some(&current), None)
+}
+
+fn execute(
+    parent: &Claimed,
+    guard: &FileLock,
+    expected: &str,
+    capture: &Session,
+) -> Result<(), String> {
     let bytes = parent
         .read_bounded(RECORD, MAX)?
         .ok_or("missing private stop plan")?;
-    if digest(&bytes) != *expected {
+    if digest(&bytes) != expected {
         return Err("resource stop plan changed".into());
     }
     let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
     let until = Instant::now() + Duration::from_secs(60);
     let mut failed = false;
-    for cmd in plan.commands(&parent) {
+    for cmd in plan.commands(parent) {
         let cmd = cmd?;
         let left = until
             .checked_duration_since(Instant::now())
@@ -154,8 +216,34 @@ pub(super) fn retire(
             "resource stop failed. Check ownership and retry with fastgate resources gc".into(),
         );
     }
-    Claimed::reopen_claim(parent.path(), *id)?;
-    journal.change(Some(&entry.encode()?), None)?;
-    std::fs::remove_dir_all(parent.path())
-        .map_err(|_| "cannot remove private resource files".into())
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn resource_staging_crash_only_erases_the_claimed_private_files() {
+    struct Record(std::cell::Cell<bool>);
+    impl Journal for Record {
+        fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+            assert!(old.is_some() && new.is_none());
+            self.0.set(true);
+            Ok(())
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(Area::Resources.path(home.path())).unwrap();
+    let mut entry =
+        fastgate_resources::Owner::new("home", "commands", "test", 1).intent("service", 1);
+    let parent = Claimed::claim(&path(home.path(), &entry)).unwrap();
+    let data = parent.claim_child("data").unwrap();
+    entry.stop = Some(Stop {
+        folder: parent.identity(),
+        data: data.identity(),
+        order: 0,
+        phase: Phase::Staging,
+    });
+    parent.write_once(RECORD, b"incomplete record").unwrap();
+    let journal = Record(std::cell::Cell::new(false));
+    recover_resource(home.path(), &entry, &journal).unwrap();
+    assert!(journal.0.get() && !parent.path().exists());
 }

@@ -23,37 +23,37 @@ impl Lease {
         new: Option<&str>,
     ) -> Result<()> {
         let store = self.store();
-        let lock = store.admission()?;
-        let mut launch = store.registered_launch(&self.registration())?;
-        if self.external_memory() == 0
-            || (old.is_none() && new.is_none())
-            || (prefix.is_empty() && old.is_some())
-            || old
-                .into_iter()
-                .chain(new)
-                .any(|h| h.is_empty() || !h.starts_with(prefix))
-            || liveness(&store.lease_path(self.run())) != Liveness::Alive
-            || !(launch.before_launch() || launch.external_memory.is_some())
-        {
-            return Err(unknown(
-                self.run(),
-                "the service has no active external reservation",
-            ));
-        }
-        let held = &mut launch.external_services;
-        if let Some(key) = old
-            && !held.remove(key)
-        {
-            return Err(unknown(self.run(), "the service identity changed"));
-        }
-        if let Some(key) = new {
-            if limit != usize::MAX && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
+        store.update_services(&self.registration(), true, |launch| {
+            if self.external_memory() == 0
+                || (old.is_none() && new.is_none())
+                || (prefix.is_empty() && old.is_some())
+                || old
+                    .into_iter()
+                    .chain(new)
+                    .any(|h| h.is_empty() || !h.starts_with(prefix))
+                || !(launch.before_launch() || launch.external_memory.is_some())
             {
-                return Err(unknown(self.run(), "the reserved service slots are full"));
+                return Err(unknown(
+                    self.run(),
+                    "the service has no active external reservation",
+                ));
             }
-            held.insert(key.into());
-        }
-        store.write_launch(&lock, self.run(), &launch)
+            let held = &mut launch.external_services;
+            if let Some(key) = old
+                && !held.remove(key)
+            {
+                return Err(unknown(self.run(), "the service identity changed"));
+            }
+            if let Some(key) = new {
+                if limit != usize::MAX
+                    && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
+                {
+                    return Err(unknown(self.run(), "the reserved service slots are full"));
+                }
+                held.insert(key.into());
+            }
+            Ok(())
+        })
     }
 
     /// The starter may recover external resources after its worker tree has exited,
@@ -181,19 +181,18 @@ impl Store {
         old: &str,
         new: &str,
     ) -> Result<()> {
-        let lock = self.admission()?;
-        let mut launch = self.service_launch(registration)?;
-        if new.is_empty()
-            || self.launch_presence(&launch) != Presence::Absent
-            || !launch.external_services.remove(old)
-            || !launch.external_services.insert(new.into())
-        {
-            return Err(unknown(
-                &registration.run,
-                "service registration changed during recovery",
-            ));
-        }
-        self.write_launch(&lock, &registration.run, &launch)
+        self.update_services(registration, false, |launch| {
+            if new.is_empty()
+                || !launch.external_services.remove(old)
+                || !launch.external_services.insert(new.into())
+            {
+                return Err(unknown(
+                    &registration.run,
+                    "service registration changed during recovery",
+                ));
+            }
+            Ok(())
+        })
     }
 
     /// Release only the handles this caller has proved gone, never a successor's.
@@ -202,28 +201,63 @@ impl Store {
         registration: &Registration,
         handles: &BTreeSet<String>,
     ) -> Result<()> {
-        let lock = self.admission()?;
-        let ticket = self
-            .read_lease(&self.lease_path(&registration.run))?
-            .map(|lease| lease.ticket)
-            .filter(|ticket| ticket.registration() == *registration)
-            .ok_or_else(|| unknown(&registration.run, "the service lease changed"))?;
-        let mut launch = self.service_launch(registration)?;
-        if self.launch_presence(&launch) != Presence::Absent {
-            return Err(unknown(
-                &registration.run,
-                "service borrowers have not exited",
-            ));
+        self.update_services(registration, false, |launch| {
+            launch
+                .external_services
+                .retain(|key| !handles.contains(key));
+            Ok(())
+        })
+    }
+
+    /// Stage and flush without holding admission. A sibling may register a
+    /// different service meanwhile. Reapply the change to its newer record.
+    fn update_services(
+        &self,
+        owner: &Registration,
+        live: bool,
+        change: impl Fn(&mut LaunchRecord) -> Result<()>,
+    ) -> Result<()> {
+        let deadline = super::staged::deadline();
+        let lease = self.lease_path(&owner.run);
+        let file = fastgate_base::fs::regular::open(&lease)
+            .ok()
+            .flatten()
+            .ok_or_else(|| unknown(&owner.run, "missing service lease"))?;
+        file.sync_all()
+            .map_err(|e| super::io(&lease, "flushed", &e))?;
+        loop {
+            let before = self.service_launch(owner)?;
+            let mut after = before.clone();
+            change(&mut after)?;
+            let ticket = self
+                .read_lease(&lease)?
+                .filter(|l| l.ticket.registration() == *owner)
+                .ok_or_else(|| unknown(&owner.run, "the service lease changed"))?
+                .ticket;
+            if !before.on_this_boot()? {
+                let mut current = LaunchRecord::for_ticket(&ticket);
+                current.external_services = after.external_services;
+                current.stage = super::Stage::Ended;
+                after = current;
+            }
+            let prepared = self.stage_launch(&owner.run, &after, deadline)?;
+            let lock = self.admission_for_start(Some(deadline))?;
+            let current = self.service_launch(owner)?;
+            if current != before {
+                continue;
+            }
+            if live && (!current.on_this_boot()? || liveness(&lease) != Liveness::Alive)
+                || !live && self.launch_presence(&current) != Presence::Absent
+                || self
+                    .read_lease(&lease)?
+                    .is_none_or(|l| l.ticket.registration() != *owner)
+            {
+                return Err(unknown(&owner.run, "service owner or borrowers changed"));
+            }
+            prepared.check_parent(self.pinned("leases"))?;
+            let installed = prepared.install()?;
+            drop(lock);
+            return installed.sync();
         }
-        launch
-            .external_services
-            .retain(|key| !handles.contains(key));
-        if !launch.on_this_boot()? {
-            let mut current = LaunchRecord::for_ticket(&ticket);
-            current.external_services = launch.external_services;
-            current.stage = super::Stage::Ended;
-            launch = current;
-        }
-        self.write_launch(&lock, &registration.run, &launch)
     }
 }
