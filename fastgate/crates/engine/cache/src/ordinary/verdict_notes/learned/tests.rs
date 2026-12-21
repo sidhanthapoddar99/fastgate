@@ -67,10 +67,11 @@ fn a_changed_path_behind_a_link_is_found_by_whole_names() {
     assert_eq!(learned.behind_link(&found), Some("docs/guide.md"));
 }
 
-/// A refresh takes the revision now of a file that still holds the recorded content, and keeps
-/// the old one of a file whose content changed, so that file still selects its target.
+/// Settling reads every moved file once: one that still holds the recorded content takes its
+/// revision now and is not named, and one whose content changed keeps its old revision, so it
+/// still selects its target.
 #[test]
-fn a_refresh_takes_new_revisions_only_for_the_recorded_content() {
+fn settling_takes_new_revisions_only_for_the_recorded_content() {
     let top = tempfile::tempdir().unwrap();
     let top = top.path();
     for name in ["same", "edited"] {
@@ -84,9 +85,14 @@ fn a_refresh_takes_new_revisions_only_for_the_recorded_content() {
     std::fs::write(top.join("same"), "A").unwrap();
     std::fs::write(top.join("edited"), "B").unwrap();
     assert_eq!(learned.moved(top).count(), 2);
-    let fresh = learned
-        .refreshed(top)
-        .expect("one file moved with its content");
+    let (moved, fresh) = learned.settle(top);
+    assert_eq!(moved, [Some("edited")]);
+    let fresh = fresh.expect("one file moved with its content");
     assert_eq!(fresh.moved(top).collect::<Vec<_>>(), [Some("edited")]);
     assert_eq!(fresh.opened["edited"], learned.opened["edited"]);
+    assert_eq!(
+        fresh.settle(top).1,
+        None,
+        "a settled file is not read again"
+    );
 }

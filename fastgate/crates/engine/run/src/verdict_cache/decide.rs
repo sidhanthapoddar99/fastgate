@@ -432,7 +432,6 @@ impl<'a> Run<'a> {
             let cases = found.pass.cases.clone();
             match self.settle(found) {
                 Some(reused) => {
-                    self.refresh_learned(&target);
                     decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
                 }

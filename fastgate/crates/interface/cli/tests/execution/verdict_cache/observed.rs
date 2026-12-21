@@ -423,20 +423,31 @@ fn a_learned_file_linked_elsewhere_leaves_the_plan_alone_and_an_edit_still_picks
 }
 
 /// A recorded file that moved with the same content, as a reinstall that rewrites it leaves it,
-/// picks the target once. Its pass is reused, and the plan after that does not pick it again.
+/// picks the target in a plan, which only reads. The next run over the change reads the file,
+/// settles it without running the target, and keeps its revision, so the plan after that does
+/// not pick it again.
 #[test]
-fn a_reused_pass_refreshes_the_record_so_the_next_plan_does_not_pick_it_again() {
+fn a_run_settles_a_file_that_moved_with_its_content_so_the_next_plan_does_not_pick_it() {
     let project = lane("cat data/dist/*.bin > /dev/null\n");
     let path = "data/dist/package.bin";
     project.write(path, "one");
     quiet_run(&project, &["run", "t", "--json"]);
+    assert_eq!(project.ran(), 1);
     std::thread::sleep(Duration::from_millis(20));
     project.write(path, "one");
     assert!(picks(&project));
-    let reused = quiet_run(&project, &["run", "t", "--json"]);
-    assert_eq!(target(&reused, "t")["cache"]["state"], "reused", "{reused}");
+    assert!(
+        picks(&project),
+        "a plan, which only reads, settled the file"
+    );
+    let args = ["run", "--changed", "HEAD", "--json"];
+    let out = project.sample.kept_command().args(args).output().unwrap();
+    let (settled, _) = crate::common::document(&out);
+    // Nothing else changed, so the run selects nothing and says so.
+    assert_eq!(said(&settled, "FG6026").len(), 1, "{settled}");
+    assert_eq!(project.ran(), 1, "{settled}");
     assert!(
         !picks(&project),
-        "the plan picked a target whose pass was just reused"
+        "the plan picked a target whose file the run settled"
     );
 }

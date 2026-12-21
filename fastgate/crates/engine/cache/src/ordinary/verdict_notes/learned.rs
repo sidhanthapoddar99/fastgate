@@ -6,7 +6,6 @@
 use crate::ordinary::{Results, read, write_ordinary};
 use fastgate_base::fs::flock;
 use fastgate_base::fs::inspect::Identity;
-use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,28 +59,30 @@ impl Learned {
         })
     }
 
-    /// This record with each moved file's revision now, where its content is still the recorded
-    /// one, as a reused pass proves it; `None` when no file moved that way. A file whose content
-    /// differs keeps its old revision, so it still selects its target.
-    pub fn refreshed(&self, top: &Path) -> Option<Self> {
+    /// For a command that may write the record: the recorded files that [`Self::moved`] would
+    /// name, except that every moved file is read, and one that still holds the recorded content
+    /// is not named; with this record holding the revision now of each such file, when there was
+    /// one. Saved, it lets the next look read none of them.
+    pub fn settle<'a>(&'a self, top: &Path) -> (Vec<Option<&'a str>>, Option<Self>) {
         let mut fresh = self.clone();
-        let mut moved = false;
-        let maps = [
-            (&self.opened, &mut fresh.opened),
-            (&self.named, &mut fresh.named),
-        ];
-        for (was, now_map) in maps {
-            for (path, was) in was {
-                let Some(now) = revision(top, path).filter(|now| now != was) else {
-                    continue;
-                };
-                if self.holds(top, path, &now) {
-                    now_map.insert(path.clone(), now);
-                    moved = true;
+        let mut settled = false;
+        let mut moved = Vec::new();
+        for (path, was) in self.opened.iter().chain(&self.named) {
+            let now = revision(top, path);
+            match now {
+                Some(now) if now == *was => {}
+                Some(now) if self.holds(top, path, &now) => {
+                    let map = match self.opened.contains_key(path) {
+                        true => &mut fresh.opened,
+                        false => &mut fresh.named,
+                    };
+                    map.insert(path.clone(), now);
+                    settled = true;
                 }
+                now => moved.push(now.map(|_| path.as_str())),
             }
         }
-        moved.then_some(fresh)
+        (moved, settled.then_some(fresh))
     }
 
     /// This record with the content of each recorded file, taken from `had` where the file's
@@ -172,11 +173,6 @@ impl Results {
     /// The records of the checkout at `root`: one file read, or none when there is no record.
     pub fn learned(&self, root: &Path) -> Records {
         read(&self.learned_path(root)).unwrap_or_default()
-    }
-
-    /// The records of the checkout at `root`, without making a home or a store.
-    pub fn read_learned(home: &Home, project: &ProjectId, root: &Path) -> Records {
-        Self::open_read_only(home, project).map_or_else(|_| Records::default(), |r| r.learned(root))
     }
 
     /// Replaces the record of `target` with `learned`, as a stored pass leaves it. An empty one

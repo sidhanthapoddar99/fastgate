@@ -6,6 +6,7 @@ use super::native_check::pick::ChangedConfigs;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
+use crate::selection::unseen::Settle;
 use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
@@ -205,7 +206,7 @@ pub(crate) struct Made {
 fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Failure> {
     if let Some(reference) = m.get_one::<String>("changed") {
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-        return changed(loaded, reference, rung(m), &repo, None);
+        return changed(loaded, reference, rung(m), &repo, (None, Settle::ReadOnly));
     }
     Ok(Made {
         plan: for_rung(compiled, full(compiled)?, rung(m))?,
@@ -270,7 +271,7 @@ pub(crate) fn changed(
     reference: &str,
     rung: Rung,
     repo: &fastgate_workspace::git::Repo,
-    limit: Option<&[String]>,
+    (limit, settle): (Option<&[String]>, Settle),
 ) -> Result<Made, Failure> {
     let (changed, tracked) = {
         let _span = fastgate_base::trace::span("change_detection");
@@ -283,7 +284,7 @@ pub(crate) fn changed(
         repo,
         changed,
         tracked.as_deref(),
-        (limit, &ChangedConfigs::new()),
+        (limit, &ChangedConfigs::new(), settle),
     )?;
     made.tracked = tracked;
     Ok(made)
@@ -296,7 +297,7 @@ pub(super) fn changed_from(
     repo: &fastgate_workspace::git::Repo,
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
-    (limit, configs): (Option<&[String]>, &ChangedConfigs),
+    (limit, configs, settle): (Option<&[String]>, &ChangedConfigs, Settle),
 ) -> Result<Made, Failure> {
     let compiled = &loaded.compiled;
     let _span = fastgate_base::trace::span("selection");
@@ -346,7 +347,7 @@ pub(super) fn changed_from(
         loaded,
         &candidates,
         &changes,
-        (rung, limit),
+        (rung, limit, settle),
         plan,
         &mut rust_scopes,
     );
@@ -371,11 +372,11 @@ fn with_unseen(
     loaded: &Loaded,
     candidates: &selection::unseen::Candidates<'_>,
     changes: &Changes,
-    (rung, limit): (Rung, Option<&[String]>),
+    (rung, limit, settle): (Rung, Option<&[String]>, Settle),
     plan: Plan,
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
-    let mut unseen = selection::unseen::unseen(loaded, candidates, changes);
+    let mut unseen = selection::unseen::unseen(loaded, candidates, changes, settle);
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
     for (name, _) in &unseen {
         rust_scopes.remove(name);
