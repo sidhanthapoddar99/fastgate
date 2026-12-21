@@ -18,7 +18,12 @@ fn two_boundaries_share_one_resource_without_starting_an_engine() {
 
 #[test]
 fn resource_files_reject_bad_names_wrong_extensions_and_case_collisions() {
-    for name in ["bad name.yaml", "Mail.yaml", "nested/db.toml", "notes.txt"] {
+    for name in [
+        "bad name.yaml",
+        "nested/Mail.yaml",
+        "nested/db.toml",
+        "notes.txt",
+    ] {
         let path = format!(".fastgate/resources/{name}");
         let errors = refused(&[(MAIL, SERVICE), (API, &api(BOUND)), (&path, SERVICE)]);
         assert!(

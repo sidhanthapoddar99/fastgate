@@ -5,7 +5,7 @@ From 0.5.0. A resource is anything a test needs that has a state of its own: a c
 - Use a `command` target without `per-file` or a `pytest` target with `split = false`. Other launch shapes stop with FG6024 before pass lookup.
 - `[database.<name>]` still works in 0.5.0. Keep existing broker targets on it (`02_config.md` § A fresh database for each case). `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
 - `container-images` stays for tests that start their own containers, such as Testcontainers (`04_reuse.md` § Containers).
-- A `stop` command and a warm service need Linux with systemd. Elsewhere, use only files or a server that fastgate supervises, with `stop: []`.
+- Resources need Linux with systemd, or macOS. On macOS use only files or a server that fastgate supervises (`background: true`), with `stop: []`: a `stop` or `release` command stops with FG6024 before anything starts. On Windows, and on Linux without systemd, every resource stops with FG8011.
 
 ## Start from a recipe
 
@@ -262,6 +262,8 @@ container-memory = "512MiB" # a size in KiB, MiB, GiB or TiB, never a percentage
 ```
 
 A change to it changes the pass of every target with a resource.
+
+On macOS no copy has a limit of its own. The queue still holds `container-memory` for each copy, but the copies and the test share the run's memory, so a server that grows takes it from the test. A run killed with SIGKILL leaves its private folders behind on macOS, and no later run removes them.
 
 ## Docker
 

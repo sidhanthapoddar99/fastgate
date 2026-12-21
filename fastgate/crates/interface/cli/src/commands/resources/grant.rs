@@ -42,7 +42,14 @@ impl<'a> Grant<'a> {
                 repository: Default::default(),
             };
         };
-        let total = lease.external_memory();
+        let total = if cfg!(target_os = "macos") && db.is_none() {
+            // Nothing is split off here, so count the copies that fit beside a cold runner.
+            lease
+                .memory()
+                .saturating_sub(fastgate_queue::MIN_COLD_MEMORY)
+        } else {
+            lease.external_memory()
+        };
         let bytes = match db {
             Some(work)
                 if work
@@ -91,7 +98,7 @@ impl<'a> Grant<'a> {
 
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
-            .filter(|_| self.slots > 0)
+            .filter(|lease| self.slots > 0 && lease.external_memory() > 0)
             .ok_or_else(|| "no container reservation for this worker".into())
     }
 }

@@ -13,6 +13,8 @@ mod golden;
 mod queue;
 #[cfg(target_os = "linux")]
 mod runners;
+#[cfg(unix)]
+mod sliceless;
 mod uninstall;
 
 #[cfg(not(target_os = "linux"))]

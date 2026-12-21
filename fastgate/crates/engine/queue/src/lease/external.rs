@@ -31,18 +31,34 @@ impl Lease {
         if !self.has_owned_scope() {
             return Err(refused("external memory requires an owned root run slice"));
         }
-        if self.external_memory() != 0
-            || !self
-                .store
-                .registered_launch(&self.registration())?
-                .before_launch()
-        {
+        if self.external_memory() != 0 || !self.before_launch()? {
             return Err(refused(
                 "external memory can be reserved only once before launch",
             ));
         }
         self.runner_memory = split(self.record(), bytes)?;
         Ok(())
+    }
+
+    /// Reserve the memory of the copies this run starts beside its tests. macOS gives a run no
+    /// slice to split, so there the queue holds the same full charge, every other refusal stays,
+    /// and the copies share the run's memory with its tests.
+    pub fn reserve_copies(&mut self, bytes: u64) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if let Some(bytes) = NonZeroU64::new(bytes)
+            && !self.is_inherited()
+        {
+            if !self.before_launch()? {
+                return Err(refused("copies can be reserved only before launch"));
+            }
+            return split(self.record(), bytes).map(drop);
+        }
+        self.reserve_external_memory(bytes)
+    }
+
+    fn before_launch(&self) -> Result<bool> {
+        let launch = self.store.registered_launch(&self.registration())?;
+        Ok(launch.before_launch())
     }
 }
 
