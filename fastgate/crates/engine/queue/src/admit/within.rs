@@ -53,6 +53,13 @@ impl Queue {
         wait: Wait,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
+        if !req.ask.shared_memory.is_empty() {
+            return Err(asks_more(
+                &req,
+                &outer,
+                "shared services require a root grant",
+            ));
+        }
         if req.ask.threads_min > outer.threads() || req.ask.memory > outer.runner_memory() {
             return Err(asks_more(&req, &outer, "threads or memory"));
         }
@@ -265,6 +272,25 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code.id, code::ASKS_MORE.id);
         }
+    }
+
+    #[test]
+    fn warm_allowances_cannot_disappear_when_inheriting_an_outer_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::Store::at(&dir.path().join("queue")).unwrap();
+        let mut queue = Queue::new(store, model::Limits::fixture(1));
+        queue.probe = crate::Probe::Fixed(model::Machine::fixed(2, 8 << 30, 8 << 30));
+        queue.cgroups.clear();
+        let mut parent = Request::fixture("outer", 1, 4 << 30);
+        parent.worktree = dir.path().into();
+        let outer = queue.admit(parent, Wait::No, &mut |_| {}).unwrap();
+        let mut inner = Request::fixture("inner", 1, 3 << 30);
+        inner.worktree = dir.path().into();
+        inner.ask.shared_memory.insert("store".into(), 1 << 30);
+        let err = queue
+            .within(outer, inner, Wait::No, &mut |_| {})
+            .unwrap_err();
+        assert_eq!(err.code.id, code::ASKS_MORE.id, "{err:?}");
     }
 
     #[test]

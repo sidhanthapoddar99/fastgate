@@ -259,6 +259,14 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
+        if let Some(parent) = &self.parent
+            && !req.ask.shared_memory.is_empty()
+        {
+            return Err(child::refused(
+                &parent.registration,
+                "shared services require a root grant",
+            ));
+        }
         let wait = wait::for_fixture(wait)?;
         let waiting_for = WaitFor(wait, interrupt);
         waiting_for.check(&req.run)?;

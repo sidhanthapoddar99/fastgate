@@ -117,3 +117,26 @@ fn warm_memory_in_an_ancestor_needs_the_same_project_and_allowance() {
         );
     }
 }
+
+#[test]
+fn warm_allowances_with_distinct_sizes_are_independent_of_scan_order() {
+    let mut a = client("a", "x");
+    a.ask.shared_memory.insert("x".into(), 21 * GIB);
+    let b = client("b", "x");
+    let mut c = client("c", "x");
+    c.ask.shared_memory.insert("x".into(), 21 * GIB);
+    for mut jobs in [vec![a.clone(), b.clone()], vec![b, a]] {
+        jobs.push(c.clone());
+        let m = machine();
+        assert_eq!(granted(&run(&m, &[], jobs.clone())).len(), 3);
+        let owners = jobs
+            .drain(..2)
+            .map(|t| {
+                let mut l = live(t, 1);
+                l.memory_now = None;
+                l
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(granted(&run(&m, &owners, jobs)), [("c".into(), 1)]);
+    }
+}

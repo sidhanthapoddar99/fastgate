@@ -1,12 +1,12 @@
 //! Count an external service once in each budget enclosing its borrowers.
 //! Its ID and byte allowance must agree. A nested claim cannot fund one.
 use crate::model::Ticket;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Charges {
     bytes: u64,
-    services: BTreeMap<String, BTreeMap<String, u64>>,
+    services: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
 }
 
 impl Charges {
@@ -20,7 +20,7 @@ impl Charges {
         t.ask
             .shared_memory
             .iter()
-            .filter(|(id, bytes)| paid.get(*id) == Some(*bytes))
+            .filter(|(id, bytes)| paid.get(*id).is_some_and(|costs| costs.contains(*bytes)))
             .fold(0u64, |total, (_, bytes)| total.saturating_add(*bytes))
     }
 
@@ -38,7 +38,7 @@ impl Charges {
         {
             let paid = self.services.entry(t.who.project.clone()).or_default();
             for (id, cost) in &t.ask.shared_memory {
-                paid.entry(id.clone()).or_insert(*cost);
+                paid.entry(id.clone()).or_default().insert(*cost);
             }
         }
         debit
