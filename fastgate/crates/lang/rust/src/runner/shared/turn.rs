@@ -87,8 +87,8 @@ impl Drop for Funded {
     }
 }
 
-/// Waits for the run's turn and the memory for a call of up to `width` jobs. Meanwhile the run's other targets may use `member`'s slots, and the
-/// target's clock stands still.
+/// Waits for the run's turn and the memory for a call of up to `width` jobs. Meanwhile the run's
+/// other targets may use `member`'s slots, and the target's clock stands still.
 pub(in crate::runner) fn fund(
     ctx: &RunCtx<'_>,
     funding: Option<&Funding>,
@@ -123,7 +123,7 @@ pub(in crate::runner) fn fund(
         turn: Some(turn),
         memory: Held::default(),
     };
-    let mut collecting = turns.collect().map_err(refused)?;
+    let mut collecting = turns.collect();
     funded.jobs = loop {
         if let Some(jobs) = collecting.ready(width).map_err(refused)? {
             break Some(jobs);

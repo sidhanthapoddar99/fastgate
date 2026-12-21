@@ -171,8 +171,8 @@ fn featured_and_slow(sample: &crate::common::Sample, name: &str) {
 
 /// Each target allows itself the whole 8-thread share. Each case ends only once three cases run at
 /// once, so the run passes only when the targets run side by side. `alpha` and `beta` build as one
-/// group, `gamma` and `delta` each alone with their features. The group member that does not build waits for the other's early case, so only
-/// three of the four can be sure to meet.
+/// group, `gamma` and `delta` each alone with their features. The group member that does not build
+/// waits for the other's early case, so only three of the four can be sure to meet.
 #[test]
 fn rust_targets_capped_at_the_whole_share_run_side_by_side_and_build_in_turn() {
     let sources: Vec<(&str, String)> = ["alpha", "beta", "gamma", "delta"]

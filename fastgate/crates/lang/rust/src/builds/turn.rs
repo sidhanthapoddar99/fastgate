@@ -156,14 +156,18 @@ impl Turns {
     }
 
     /// Starts to collect the memory of a build. Only the build that has the turn does.
-    pub(crate) fn collect(&self) -> Result<Collecting<'_>, String> {
-        let door = open_lock_file(&self.file("door")).map_err(|why| why.to_string())?;
-        let door = FileLock::past_looks(door);
-        Ok(Collecting {
+    pub(crate) fn collect(&self) -> Collecting<'_> {
+        Collecting {
             turns: self,
-            _door: door.map_err(|_| "another build collects its memory".to_owned())?,
+            door: None,
             held: Held::default(),
-        })
+        }
+    }
+
+    /// Keeps everyone else from taking units until the lock is dropped.
+    fn shut(&self) -> Result<FileLock, String> {
+        let door = open_lock_file(&self.file("door")).map_err(|why| why.to_string())?;
+        FileLock::past_looks(door).map_err(|_| "another build collects its memory".to_owned())
     }
 
     /// The memory of one case, or of one compiler `job`, or `None` while it is not free.
@@ -251,11 +255,13 @@ impl Waiting<'_> {
     }
 }
 
-/// A build that waits for its memory. No case starts meanwhile, so what it waits for comes free.
+/// A build that waits for its memory. While the run's suites leave room for a job of it, nothing
+/// else starts, so what it waits for comes free. While they do not, it waits for a suite and the
+/// cases go on.
 #[derive(Debug)]
 pub(crate) struct Collecting<'t> {
     turns: &'t Turns,
-    _door: FileLock,
+    door: Option<FileLock>,
     held: Held,
 }
 
@@ -270,8 +276,15 @@ impl Collecting<'_> {
         }
         let count = jobs * JOB;
         self.held.0.truncate(count as usize);
+        if jobs == 0 {
+            self.door = None;
+            return Ok(None);
+        }
+        if self.door.is_none() {
+            self.door = Some(self.turns.shut()?);
+        }
         self.turns.gather(&mut self.held, count)?;
-        Ok((jobs > 0 && self.held.0.len() == count as usize).then_some(jobs))
+        Ok((self.held.0.len() == count as usize).then_some(jobs))
     }
 
     pub(crate) fn done(self) -> Held {

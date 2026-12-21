@@ -28,10 +28,11 @@ struct Leaf<Id> {
 impl<Id> Leaf<Id> {
     /// The fewest threads the leaf starts on, within the lease: half its declared cap when its
     /// width cannot grow once it starts, else one, because a Rust target's build gets the run's
-    /// whole width and its cases borrow slots. Starting on `s` of `c` threads stretches the part that cannot grow by `c / s`, and the
-    /// wait for more threads is unknown, so half bounds the loss at twice the time either way. A
-    /// fixed leaf's half comes from its cap, not from a measured share, because its share was
-    /// measured on the threads it last got: a run on one thread would hold every later one there.
+    /// whole width and its cases borrow slots. Starting on `s` of `c` threads stretches the part that
+    /// cannot grow by `c / s`, and the wait for more threads is unknown, so half bounds the loss at
+    /// twice the time either way. A fixed leaf's half comes from its cap, not from a measured
+    /// share, because its share was measured on the threads it last got: a run on one thread would
+    /// hold every later one there.
     fn least(&self, width: u32) -> u32 {
         let half = |most: u32| most.min(width).div_ceil(2).max(1);
         let min = if self.fixed { half(self.ceiling) } else { 1 };
