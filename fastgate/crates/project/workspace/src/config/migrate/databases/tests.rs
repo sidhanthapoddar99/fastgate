@@ -167,7 +167,7 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     assert_eq!(
         text(&new, ".fastgate/boundaries/all.toml"),
         "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\n# One URL per worker.\n\
-         resources = [\"orders-workers-2\"]\nthreads = 2\n"
+         resources = [\"orders-workers-2\"]\nthreads = 3\nargs = [\"--numprocesses=2\"]\n"
     );
     let file = text(&new, ".fastgate/resources/orders-workers-2.yaml");
     let copies = &file[file.find("copies:").unwrap()..];
@@ -209,6 +209,19 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     let inherited = unsized_pool.replacen('\n', "\nthreads = 4\n", 1);
     let new = project(DATABASE, &inherited).unwrap();
     text(&new, ".fastgate/resources/orders-workers-4.yaml");
+    let boundary = text(&new, ".fastgate/boundaries/all.toml");
+    assert!(boundary.contains("\nthreads = 4\n"), "{boundary}");
+    assert!(boundary.contains("\nthreads = 5\n"), "{boundary}");
+
+    // The target's own arguments and comments stay.
+    let own = pool.replace(
+        "threads = 2\n",
+        "threads = 2 # Two are enough.\nargs = [\"-q\"] # Quiet.\n",
+    );
+    let new = project(DATABASE, &own).unwrap();
+    let boundary = text(&new, ".fastgate/boundaries/all.toml");
+    let kept = "threads = 3 # Two are enough.\nargs = [\"-q\", \"--numprocesses=2\"] # Quiet.\n";
+    assert!(boundary.ends_with(kept), "{boundary}");
 }
 
 #[test]

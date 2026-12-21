@@ -104,18 +104,19 @@ pub(super) fn targets(
                 "{at} is outside a boundary file; run `fastgate config migrate` first"
             ));
         }
-        let resource = match target.get("worker-urls-env") {
+        let workers = match target.get("worker-urls-env") {
+            None => None,
+            Some(variable) => {
+                let threads = shared.threads(target, &file.path);
+                Some(pool(threads, variable, database, &at, pools)?)
+            }
+        };
+        let resource = match workers {
             None => {
                 copies.push(database.to_owned());
                 database.to_owned()
             }
-            Some(variable) => pool(
-                shared.threads(target, &file.path),
-                variable,
-                database,
-                &at,
-                pools,
-            )?,
+            Some(count) => pool_name(database, count),
         };
         let mut list = match target.get("resources") {
             Some(own) => names(own, &at)?,
@@ -135,18 +136,42 @@ pub(super) fn targets(
             ));
         };
         rewrite(table, list);
+        if let Some(count) = workers {
+            start_workers(table, count, &at)?;
+        }
     }
     Ok(copies)
 }
 
-/// The controller's and the workers' servers as one resource, for this many workers.
+/// With a database fastgate told pytest how many workers to start. Without one the target's own
+/// arguments say it. The batch has a copy for the runner too, and a target needs a thread for each.
+fn start_workers(table: &mut Table, count: u32, at: &str) -> Result<(), String> {
+    let mut threads = Value::from(i64::from(count) + 1);
+    if let Some(held) = table.get("threads").and_then(Item::as_value) {
+        *threads.decor_mut() = held.decor().clone();
+    }
+    table.insert("threads", Item::Value(threads));
+    let args = table
+        .entry("args")
+        .or_insert_with(|| Item::Value(Value::Array(Array::new())));
+    args.as_array_mut()
+        .ok_or_else(|| format!("{at}: `args` is no list"))?
+        .push(numprocesses(count));
+    Ok(())
+}
+
+pub(super) fn numprocesses(count: u32) -> String {
+    format!("--numprocesses={count}")
+}
+
+/// Counts the workers, whose servers and the runner's become one resource.
 fn pool(
     threads: Option<&Item>,
     variable: &Item,
     database: &str,
     at: &str,
     pools: &mut Pools,
-) -> Result<String, String> {
+) -> Result<u32, String> {
     let count = threads
         .and_then(Item::as_integer)
         .and_then(|n| u32::try_from(n).ok())
@@ -163,7 +188,7 @@ fn pool(
             "{at} puts the worker URLs in `{variable}`, and another target with {count} workers in `{held}`; use one name"
         ));
     }
-    Ok(pool_name(database, count))
+    Ok(count)
 }
 
 /// Puts `resources` where `database` or the old list stood, with the comments of every key it

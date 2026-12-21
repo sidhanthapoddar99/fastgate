@@ -3,6 +3,7 @@
 
 use super::super::layout::{New, Old};
 use super::super::scan::extract_comments;
+use super::bind::numprocesses;
 use super::recipe::{IDENTITY, Recipe, Step};
 use crate::config::tree::{toml_doc, yaml_doc};
 use serde_json::{Value as Json, json};
@@ -35,11 +36,11 @@ pub(super) fn same(old: &[Old], new: &[New], recipes: &[(String, Recipe)]) -> Re
                 ));
             }
         }
-        let (before, now) = (
-            settings(&file.text, &file.path)?,
-            settings(after, &file.path)?,
-        );
-        if before != now {
+        let (mut before, mut now) = (json(&file.text, &file.path)?, json(after, &file.path)?);
+        let started = without_workers(&before, &mut now);
+        without_databases(&mut before);
+        without_databases(&mut now);
+        if started.is_none() || before != now {
             return Err(format!(
                 "{} would set something else too",
                 file.path.display()
@@ -49,10 +50,37 @@ pub(super) fn same(old: &[Old], new: &[New], recipes: &[(String, Recipe)]) -> Re
     Ok(())
 }
 
-/// What a file sets apart from what this conversion is about.
-fn settings(text: &str, path: &Path) -> Result<Json, String> {
+fn json(text: &str, path: &Path) -> Result<Json, String> {
     let tree = toml_doc::parse(text, path).map_err(|_| format!("{} is no TOML", path.display()))?;
-    let mut all = tree.to_json();
+    Ok(tree.to_json())
+}
+
+/// Takes the worker count that each target with a pool got back out of `now`. `None` when it is not
+/// exactly the one argument and the one thread for the runner.
+fn without_workers(before: &Json, now: &mut Json) -> Option<()> {
+    let targets = before.get("target").and_then(Json::as_object);
+    for (name, old) in targets.into_iter().flatten() {
+        if old.get("worker-urls-env").is_none() {
+            continue;
+        }
+        let new = now["target"][name].as_object_mut()?;
+        let threads = u32::try_from(new.remove("threads")?.as_u64()?).ok()?;
+        if let Some(own) = old.get("threads") {
+            new.insert("threads".into(), own.clone());
+        }
+        let args = new.get_mut("args")?.as_array_mut()?;
+        if args.pop()?.as_str()? != numprocesses(threads.checked_sub(1)?) {
+            return None;
+        }
+        if args.is_empty() && old.get("args").is_none() {
+            new.remove("args");
+        }
+    }
+    Some(())
+}
+
+/// Leaves what a file sets apart from what this conversion is about.
+fn without_databases(all: &mut Json) {
     if let Some(all) = all.as_object_mut() {
         all.remove("database");
     }
@@ -72,7 +100,6 @@ fn settings(text: &str, path: &Path) -> Result<Json, String> {
     }) {
         all.as_object_mut().map(|all| all.remove("general"));
     }
-    Ok(all)
 }
 
 fn values(recipe: &Recipe) -> Json {
