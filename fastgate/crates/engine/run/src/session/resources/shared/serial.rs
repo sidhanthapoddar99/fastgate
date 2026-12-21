@@ -1,7 +1,7 @@
 //! The same owner for runs kept serial by a write cap or shared output paths.
 //! The session checks every pass after this owner retires.
 use super::{RunServices, SharedTicket};
-use crate::session::{Request, graph::Graph, target::In};
+use crate::session::{Request, ResourceFault, graph::Graph, target::In};
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ impl Serial {
         &mut self,
         req: &Request<'_>,
         t: &In<'_>,
-    ) -> Result<BTreeMap<String, SharedTicket>, String> {
+    ) -> Result<BTreeMap<String, SharedTicket>, ResourceFault> {
         if self.uncertain {
             return Err("resource retirement is unconfirmed on this grant".into());
         }
@@ -82,7 +82,7 @@ impl Serial {
         {
             self.uncertain |= !gone;
             if let Err(why) = self.services.release(grant, &id(t), gone) {
-                self.faults.push(Diagnostic::error(&CANNOT_START, why));
+                self.faults.push(why.error(&CANNOT_START, str::to_owned));
             }
         }
     }
@@ -92,7 +92,7 @@ impl Serial {
             && let Some((_, grant)) = req.languages.resources
             && let Err(why) = self.services.close(grant, !self.uncertain)
         {
-            self.faults.push(Diagnostic::error(&CANNOT_START, why));
+            self.faults.push(why.error(&CANNOT_START, str::to_owned));
         }
         if self.sweep {
             let (retired, why) = fastgate_exec::process::native_case::finish_group(

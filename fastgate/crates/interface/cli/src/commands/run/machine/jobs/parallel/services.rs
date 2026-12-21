@@ -1,11 +1,18 @@
 //! Register remaining jobs under the coordinator's lease before starting any service.
-use super::{Driver, Failure, Graph, JobId, RunId, fault};
+use super::{Driver, Failure, Graph, JobId, RunId, code, fault};
 use crate::commands::resources::Grant;
 use fastgate_link::events::{
     Endpoint,
     request::{Listener, Reply},
 };
-use fastgate_run::session::{ResourceGrant, RunServices, SharedRequest, graph::State};
+use fastgate_run::session::{
+    ResourceFault, ResourceGrant, RunServices, SharedRequest, graph::State,
+};
+
+/// A shared service that could not start, or could not be given back, as the run reports it.
+pub(super) fn service_fault(why: ResourceFault) -> Failure {
+    why.error(&code::COMMAND_NOT_RUN, str::to_owned).into()
+}
 
 impl Driver<'_, '_> {
     pub(super) fn service_grant(&self) -> Grant<'_> {
@@ -47,7 +54,7 @@ impl Driver<'_, '_> {
 
     pub(super) fn serve(&self, request: SharedRequest, reply: Reply) {
         let tickets = super::super::super::worker_unit(self.lease)
-            .map_err(|_| "cannot supervise shared service".to_owned())
+            .map_err(|_| ResourceFault::from("cannot supervise shared service"))
             .and_then(|parent| {
                 request.acquire(self.work.loaded, parent.as_ref(), &self.service_grant())
             });

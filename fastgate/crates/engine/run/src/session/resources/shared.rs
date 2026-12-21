@@ -3,7 +3,7 @@
 pub mod order;
 mod pool;
 mod serial;
-use super::{Batch, Claimed, ResourceGrant, Session, Worker, Workers, cleanup};
+use super::{Batch, Claimed, ResourceFault, ResourceGrant, Session, Worker, Workers, cleanup};
 use crate::verdict_cache::SealedFile;
 use fastgate_workspace::config::Loaded;
 pub use pool::{RunServices, SharedRequest};
@@ -73,13 +73,14 @@ impl Batch<'_> {
         name: &str,
         verified: Option<&str>,
         workers: &mut Workers,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let dir = Claimed::reopen_claim(&ticket.folder, ticket.id)?;
         let bytes = ticket.seal.read_checked(&dir, 1024 * 1024)?;
         let exports: Exports =
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
         let worker = Worker {
+            published: &workers.published,
             root: &self.loaded.root,
             file: self.loaded.resource_path(name),
             dir: &dir,
@@ -102,6 +103,8 @@ impl Batch<'_> {
             return Err("shared resource generation changed before launch".into());
         }
         workers.loss.extend(ticket.loss.iter().cloned());
+        let values = exports.values.iter();
+        workers.remember(values.map(|(k, v)| (k.as_str(), v.as_str())));
         let bound = &mut workers.exports;
         for (key, value) in exports.values {
             if bound.keys().any(|k| k.eq_ignore_ascii_case(&key)) {
@@ -128,7 +131,7 @@ impl SharedService {
         (until, readiness): (Instant, std::time::Duration),
         order: usize,
         cancel: &std::sync::atomic::AtomicBool,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ResourceFault> {
         let capture = Session::under(parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise a shared service")?;
         if !capture.can_overlap() {
@@ -152,9 +155,8 @@ impl SharedService {
         ) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
-                let mut faults = vec![why];
-                faults.extend(workers.finish(Some(grant), true, false));
-                Err(faults.join(". "))
+                let why = why.hide(&workers.published.borrow());
+                Err(why.then(workers.finish(Some(grant), true, false)))
             }
         }
     }
@@ -167,13 +169,13 @@ impl SharedService {
         self.workers.servers.iter().any(|s| s.ended())
     }
 
-    fn retire(self, grant: &dyn ResourceGrant, borrowers_gone: bool) -> Result<(), String> {
-        let errors = self.workers.finish(Some(grant), borrowers_gone, false);
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join(". "))
-        }
+    fn lost_fault(&self) -> ResourceFault {
+        let lost = self.workers.lost();
+        lost.unwrap_or_else(|| "exited before launch".into())
+    }
+
+    fn retire(self, grant: &dyn ResourceGrant, borrowers_gone: bool) -> Result<(), ResourceFault> {
+        ResourceFault::any(self.workers.finish(Some(grant), borrowers_gone, false))
     }
 }
 
@@ -186,7 +188,7 @@ impl Workers {
         handoff: &Claimed,
         order: usize,
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
-    ) -> Result<SharedTicket, String> {
+    ) -> Result<SharedTicket, ResourceFault> {
         let spec = &loaded.project.resource[name].value;
         let warm = super::warm::acquire(
             loaded,
@@ -208,6 +210,7 @@ impl Workers {
             None => handoff.claim_child("data")?,
         };
         let mut worker = Worker {
+            published: &self.published,
             root: &loaded.root,
             file: loaded.resource_path(name),
             dir: &dir,

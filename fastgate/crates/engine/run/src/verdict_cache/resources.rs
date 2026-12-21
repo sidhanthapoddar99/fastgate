@@ -173,7 +173,7 @@ impl Run<'_> {
                     std::time::Duration::from_secs(10),
                     &*check,
                 )?
-                .ok_or_else(|| "resource identity must return one nonempty line".to_string())
+                .map_err(|_| "resource identity must return one nonempty line".to_string())
             })
             .transpose()
     }

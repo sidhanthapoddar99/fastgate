@@ -2,6 +2,7 @@
 use super::{BTreeSet, Entry, Retired};
 use fastgate_exec::process::capture::Session;
 use fastgate_resources::Phase;
+use fastgate_run::session::ResourceFault;
 
 fn prefix(root: &str) -> String {
     format!("{}helper/", Entry::home_prefix(root))
@@ -31,8 +32,11 @@ pub(super) fn with_grant(
     entry: &Entry,
     retired: &Retired<'_>,
     automatic: bool,
-    run: impl FnOnce(&Session, Option<fastgate_schedule::model::Registration>) -> Result<(), String>,
-) -> Result<(), String> {
+    run: impl FnOnce(
+        &Session,
+        Option<fastgate_schedule::model::Registration>,
+    ) -> Result<(), ResourceFault>,
+) -> Result<(), ResourceFault> {
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
     let Some(stop) = entry.stop.as_ref().filter(|s| {
         entry.kept.is_some() && matches!(s.phase, Phase::Ready { .. }) && !(automatic && s.retried)

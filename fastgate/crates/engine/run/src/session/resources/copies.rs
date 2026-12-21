@@ -1,5 +1,6 @@
 //! Copy outputs are private until the last readiness command projects
 //! the ordered batch into the consuming command's environment.
+use super::fault::Result;
 use fastgate_base::{fs::claimed::Claimed, process::Identity};
 use std::{collections::BTreeMap, process::Command};
 
@@ -12,7 +13,7 @@ pub(super) struct Copies<'a> {
     stage: Option<&'a Claimed>,
     rows: Vec<Env>,
     test: &'a mut Env,
-    pub(super) answer: std::cell::OnceCell<Result<Option<String>, String>>,
+    pub(super) answer: std::cell::OnceCell<Result<Option<String>>>,
     pub(super) shared: Option<String>,
     pub(super) warm: Option<(String, String)>,
     pub(super) seed: std::cell::OnceCell<Option<String>>,
@@ -23,7 +24,7 @@ impl<'a> Copies<'a> {
         total: u32,
         stage: Option<&'a Claimed>,
         test: &'a mut Env,
-    ) -> Result<Self, String> {
+    ) -> std::result::Result<Self, String> {
         Ok(Self {
             total,
             label: None,
@@ -79,8 +80,8 @@ impl<'a> Copies<'a> {
         &mut self,
         child: Command,
         last: bool,
-        execute: impl FnOnce(&Command) -> Result<(), String>,
-    ) -> Result<&mut Env, String> {
+        execute: impl FnOnce(&Command) -> Result<()>,
+    ) -> Result<&mut Env> {
         if self.rows.len() == self.total as usize && last {
             let dir = self.stage.ok_or("missing copy staging folder")?;
             manifest(dir, &self.rows, child, execute)?;
@@ -95,8 +96,8 @@ fn manifest(
     dir: &Claimed,
     rows: &[Env],
     mut child: Command,
-    execute: impl FnOnce(&Command) -> Result<(), String>,
-) -> Result<(), String> {
+    execute: impl FnOnce(&Command) -> Result<()>,
+) -> Result<()> {
     use std::io::Write;
     let name = fastgate_base::RunId::generate();
     let file = dir.new_file(name.as_str())?;
@@ -131,7 +132,7 @@ impl super::Batch<'_> {
         name: &str,
         run: &fastgate_workspace::config::Run,
         workers: &super::Workers,
-    ) -> Result<(), String> {
+    ) -> std::result::Result<(), String> {
         if let Some(db) = run.database.as_ref() {
             let database = self
                 .loaded

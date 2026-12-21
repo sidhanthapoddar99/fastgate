@@ -5,9 +5,10 @@ mod helper;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 pub(in crate::commands) use admission::for_admission;
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_queue::{Lease, Store};
 use fastgate_resources::{Entry, Journal, cleanup::Engine};
+use fastgate_run::session::ResourceFault;
 use fastgate_schedule::model::Registration;
 use fastgate_store::Home;
 use serde::Serialize;
@@ -208,8 +209,9 @@ impl Report {
                         "retired"
                     }
                     Err(why) => {
-                        let error =
-                            fault(format!("resource {} remains charged: {why}", entry.name));
+                        let error = why.error(&COMMAND_NOT_RUN, |why| {
+                            format!("resource {} remains charged: {why}", entry.name)
+                        });
                         if let Err(why) = retired.confirm_after_failure(root) {
                             self.errors.push(error);
                             self.errors.push(fault(why));
@@ -265,7 +267,12 @@ impl Report {
         })
     }
 
-    fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+    fn retire(
+        &self,
+        root: &str,
+        entry: &mut Entry,
+        retired: &Retired<'_>,
+    ) -> Result<(), ResourceFault> {
         if entry.stop.is_some() {
             return helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
                 fastgate_run::session::recover_resource(
@@ -297,7 +304,7 @@ impl Report {
             .as_ref()
             .map_err(Clone::clone)?;
         engine.retire(entry, retired)?;
-        retired.change(Some(&entry.encode()?), None)
+        Ok(retired.change(Some(&entry.encode()?), None)?)
     }
 
     pub(super) fn checked(self) -> Result<(), Failure> {
@@ -405,10 +412,10 @@ pub(in crate::commands) fn before_admission(
     };
     report.collect(store, home, true, check)?;
     for why in report.errors {
-        warnings.push(Diagnostic::warning(
-            &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
-            why.cause,
-        ));
+        warnings.push(Diagnostic {
+            severity: fastgate_diag::Severity::Warning,
+            ..why
+        });
     }
     Ok(())
 }

@@ -3,7 +3,7 @@
 
 use super::launch::launcher;
 use super::{
-    ByteBudget, Failed, GRACE, ObservedExit, ObservedRun, Output, Retired, WorkCheck, text,
+    ByteBudget, Failed, GRACE, ObservedExit, ObservedRun, Output, Retired, Sink, WorkCheck, text,
     verify_completion,
 };
 use crate::isolation::group::{retire, tree};
@@ -206,17 +206,25 @@ impl Session {
     /// Observe a verified workload PID, or request retirement before one is available.
     /// The observer must return promptly so the supervisor can enforce its deadlines.
     /// The startup deadline covers authorization. The worker owns its workload deadlines.
-    /// The workload's stdout goes to `report`, or nowhere without one; its stderr goes nowhere.
     pub fn run_redirected_observed(
         &self,
         command: &Command,
         startup_limit: Duration,
-        report: Option<std::fs::File>,
+        sink: Sink,
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
     ) -> ObservedRun {
-        let out = report.map_or_else(Stdio::null, Stdio::from);
-        let streams = [out, Stdio::null()];
+        let streams = match streams(sink) {
+            Ok(streams) => streams,
+            Err(why) => {
+                return ObservedRun {
+                    exit: Err(start(why)),
+                    wall: None,
+                    // Nothing was started, so nothing is left to retire.
+                    retired: Retired::Proved,
+                };
+            }
+        };
         let run = self.redirect(command, startup_limit, streams, check, Some(observe));
         #[cfg(feature = "test-isolation")]
         let run = unproved_for_test(command, run);
@@ -710,6 +718,15 @@ pub(in crate::process) fn stop_scopes() -> bool {
         }
     }
     proved
+}
+
+/// The workload's stdout and stderr for `sink`.
+fn streams(sink: Sink) -> io::Result<[Stdio; 2]> {
+    Ok(match sink {
+        Sink::Report(file) => [file.into(), Stdio::null()],
+        Sink::Both(file) => [file.try_clone()?.into(), file.into()],
+        Sink::Piped(pipe) => [pipe.try_clone()?.into(), pipe.into()],
+    })
 }
 
 fn start(error: impl std::fmt::Display) -> Failed {

@@ -1,5 +1,5 @@
 //! A listing, build or omitted case never borrows the case's private state.
-use super::{Batch, In, Request, ResourceGrant, Workers};
+use super::{Batch, In, Request, ResourceFault, ResourceGrant, Workers};
 mod native;
 use crate::process::Launcher;
 use fastgate_base::sync::lock;
@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 #[derive(Default)]
 pub(super) struct Retirement {
     pub(super) setup_uncertain: bool,
-    pub(super) faults: Vec<String>,
+    pub(super) faults: Vec<ResourceFault>,
+    pub(super) startup: Vec<ResourceFault>,
     pub(super) folders: Vec<(tempfile::TempDir, super::Claimed)>,
 }
 
@@ -89,6 +90,7 @@ impl<'a> Cases<'a> {
         }
         let mut workers = Workers::with_capture(self.capture.clone(), self.batch.until);
         workers.exports.clone_from(self.exports);
+        workers.remember(self.exports.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         workers.loss.extend_from_slice(self.loss);
         let mut instance = Instance {
             grant: self.batch.grant,
@@ -96,13 +98,24 @@ impl<'a> Cases<'a> {
             workers: Some(workers),
         };
         if let Err(why) = self.start(label, launcher, instance.active()) {
+            // Only the target owner can append command output after
+            // the runner closes its log. Keep the full, redacted fault.
+            let why = why.hide(&instance.active().published.borrow());
+            lock(self.retirement)
+                .startup
+                .push(why.within(|why| format!("resource for {label}: {why}")));
             instance.close(true);
-            return Err(failed(why));
+            return Err(failed("private setup failed".into()));
         }
         Ok(instance)
     }
 
-    fn start(&self, label: &str, launcher: &Launcher, workers: &mut Workers) -> Result<(), String> {
+    fn start(
+        &self,
+        label: &str,
+        launcher: &Launcher,
+        workers: &mut Workers,
+    ) -> Result<(), ResourceFault> {
         self.batch.check_ready(workers)?;
         for (name, proof) in self.deferred {
             self.batch

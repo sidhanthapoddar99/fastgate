@@ -85,6 +85,19 @@ pub type WorkCheck<'a> = &'a (
             + Sync
     );
 
+/// Where an observed workload's output goes. Its supervisor settles the exit without reading it, so
+/// whoever else still holds the output never changes how the command ended.
+#[derive(Debug)]
+pub enum Sink {
+    /// The workload's stdout is its report, and its stderr goes nowhere.
+    Report(std::fs::File),
+    /// Both streams, in the order they were written.
+    Both(std::fs::File),
+    /// Both streams, for a workload that may print for as long as it lives. The caller reads the
+    /// other end.
+    Piped(std::io::PipeWriter),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ObservedExit {
     Exited(Option<i32>),
