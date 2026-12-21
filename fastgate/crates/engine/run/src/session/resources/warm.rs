@@ -62,10 +62,7 @@ pub(super) fn acquire<'a>(
         .to_str()
         .ok_or("invalid service path")?
         .to_owned();
-    let pin = Pin {
-        service: entry.owner.run,
-        generation: entry.token,
-    };
+    let pin = Pin::for_service(&entry)?;
     Ok(Some(Locked {
         guard,
         pin,

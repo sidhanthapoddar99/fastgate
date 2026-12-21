@@ -273,6 +273,9 @@ pub(super) fn close(
     {
         Claimed::reopen_claim(&data, stop.data)?;
     }
+    if let Some(pin) = &entry.pin {
+        pin.returned(&Area::Resources.path(home))?;
+    }
     erase::claimed(parent.path(), stop.folder)
         .map_err(|_| "cannot clear private resource files without crossing a mount")?;
     journal.change(Some(&current), None)

@@ -47,10 +47,7 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
         .unwrap()
         .unwrap();
     let mut stale = second.owner("command/1").unwrap().intent("store", 1 << 30);
-    stale.pin = Some(Pin {
-        service: holder.owner().run.clone(),
-        generation: recorded.token.clone(),
-    });
+    stale.pin = Some(Pin::for_service(&recorded).unwrap());
     assert_eq!(handles, std::collections::BTreeSet::from([b]));
     queue
         .store
@@ -84,6 +81,18 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
 fn leave_pin(grant: &Grant<'_>, id: String) -> (fastgate_resources::Entry, String) {
     let service = grant.kept("store", 1 << 30).unwrap().unwrap();
     let mut recorded = service.owner().intent("store", 1 << 30);
+    assert_eq!(recorded.owner.run, id);
+    recorded.stop = Some(fastgate_resources::Stop {
+        folder: (1, 2),
+        data: (1, 3),
+        order: 0,
+        runner_memory: 128 << 20,
+        cleanup_scope: None,
+        retried: false,
+        phase: fastgate_resources::Phase::Ready {
+            digest: "0".repeat(64),
+        },
+    });
     recorded.kept = Some(fastgate_resources::Prepared {
         port: "1".into(),
         proof: Some("ready".into()),
@@ -94,10 +103,7 @@ fn leave_pin(grant: &Grant<'_>, id: String) -> (fastgate_resources::Entry, Strin
     let owner = grant.owner("command/1").unwrap();
     let create = || {
         let mut entry = owner.intent("store", 1 << 30);
-        entry.pin = Some(Pin {
-            service: id.clone(),
-            generation: recorded.token.clone(),
-        });
+        entry.pin = Some(Pin::for_service(&recorded).unwrap());
         entry.encode().unwrap()
     };
     let a = create();

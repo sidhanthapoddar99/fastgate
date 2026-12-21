@@ -112,6 +112,15 @@ impl Store {
         &self,
         prefix: &str,
     ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.abandoned_services_for(prefix, |_| true)
+    }
+
+    /// Ignore unrelated grants before inspecting or retiring any scopes.
+    pub fn abandoned_services_for(
+        &self,
+        prefix: &str,
+        relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
+    ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let lock = self.admission()?;
         let scan = self.scan()?;
         let mut abandoned = Vec::new();
@@ -120,6 +129,9 @@ impl Store {
             let Some(lease) = self.read_lease(&path)? else {
                 continue;
             };
+            if !relevant(&lease) {
+                continue;
+            }
             let registration = lease.ticket.registration();
             let launch = self.service_launch(&registration)?;
             if !launch

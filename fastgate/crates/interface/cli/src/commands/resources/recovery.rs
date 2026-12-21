@@ -1,7 +1,9 @@
 //! Recover one registration at a time. A later stop must never overlap
 //! a surviving helper from an interrupted collector.
+mod admission;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
+pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::Diagnostic;
 use fastgate_queue::{Lease, Store};
 use fastgate_resources::{Entry, Journal, cleanup::Engine};
@@ -63,6 +65,7 @@ struct Row {
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    pressure: bool,
     rows: Vec<Row>,
     errors: Vec<Diagnostic>,
     engine: std::cell::OnceCell<Result<Engine, String>>,
@@ -77,11 +80,22 @@ fn root(home: &Home) -> Result<&str, Failure> {
 impl Report {
     pub(super) fn collect(&mut self, store: &Store, home: &Home, gc: bool) -> Result<(), Failure> {
         let root = root(home)?;
-        let mut records = if gc {
+        let records = if gc {
             store.abandoned_services_matching(&Entry::home_prefix(root))?
         } else {
             store.registered_services()?
         };
+        self.process(store, root, records, gc)?;
+        Ok(())
+    }
+
+    fn process(
+        &mut self,
+        store: &Store,
+        root: &str,
+        mut records: Vec<(Registration, BTreeSet<String>)>,
+        gc: bool,
+    ) -> fastgate_diag::Result<()> {
         if gc {
             // A dead borrower must drop its copies before the generation
             // can be released in this same collection.
@@ -102,6 +116,10 @@ impl Report {
             if gc {
                 if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
                     self.inspect(root, &retired, current, true);
+                    if self.pressure && self.rows.iter().any(|r| r.state == "retired") {
+                        // Replan against actual capacity after every returned grant.
+                        break;
+                    }
                 }
             } else {
                 self.inspect(root, &retired, keys, false);
@@ -136,15 +154,25 @@ impl Report {
         }
         for mut entry in entries {
             if gc && let Some(kept) = &entry.kept {
-                if self.automatic && kept.proof.is_some() {
-                    continue;
-                }
                 match super::grant::kept::pinned(retired.store, &entry.owner) {
                     Ok(false) => {}
                     Ok(true) => continue,
                     Err(why) => {
                         self.errors.push(fault(why));
                         continue;
+                    }
+                }
+                if self.automatic && !self.pressure && kept.proof.is_some() {
+                    let area = fastgate_store::Area::Resources.path(root.as_ref());
+                    match fastgate_resources::Pin::for_service(&entry)
+                        .and_then(|pin| pin.idle(&area))
+                    {
+                        Ok(age) if age < std::time::Duration::from_secs(30 * 60) => continue,
+                        Ok(_) => {}
+                        Err(why) => {
+                            self.errors.push(fault(why));
+                            continue;
+                        }
                     }
                 }
             }

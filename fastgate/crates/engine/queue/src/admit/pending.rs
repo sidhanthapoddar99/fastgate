@@ -23,6 +23,7 @@ pub(super) struct Pending {
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
     last_wait: Option<String>,
+    may_recover: bool,
 }
 
 pub(super) enum Step {
@@ -174,6 +175,7 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
+            may_recover: false,
         })
     }
 
@@ -205,8 +207,9 @@ impl Queue {
         // runs whatever this waiter's own checks then find, within the waiter's deadline.
         fastgate_base::bounded_io::within(deadline, || self.store.sweep_orphans());
         // Probe disk outside the admission transaction.
-        let (disk, recovery_due) =
+        let (disk, recovery_due, may_recover) =
             fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
+        pending.may_recover = may_recover;
         disk.check(pending.ticket.disk.iter())?;
         waiting_for.check(run)?;
         let step = fastgate_base::bounded_io::within(deadline, || {
@@ -223,8 +226,9 @@ impl Queue {
         step
     }
 
-    fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
+    fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool, bool)> {
         let outside = self.store.scan()?;
+        let may_recover = !outside.unattended.is_empty() || !outside.retiring.is_empty();
         let returned: Vec<_> = outside.returned_tickets().collect();
         let disk = crate::disk::ProbeSet::for_launch(
             &pending.disk_reader,
@@ -235,7 +239,7 @@ impl Queue {
                 .chain(&returned)
                 .filter_map(|peer| peer.disk.as_ref()),
         );
-        Ok((disk, !outside.retiring.is_empty()))
+        Ok((disk, !outside.retiring.is_empty(), may_recover))
     }
 
     fn commit_offer(
@@ -302,6 +306,15 @@ impl Queue {
             }
         }
         let run = &pending.ticket.run;
+        waiting_for.check(run)?;
+        if pending.may_recover
+            && pending.ticket.allocation_parent().is_none()
+            && let Some((home, reclaim)) = &self.reclaim_services
+            && reclaim(&self.store, home, &pending.ticket, cause)?
+        {
+            pending.file.touch()?;
+            return Ok(None);
+        }
         waiting_for.check(run)?;
         let poll = waiting_for
             .mode()

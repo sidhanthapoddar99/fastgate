@@ -78,6 +78,53 @@ pub struct Prepared {
 pub struct Pin {
     pub service: String,
     pub generation: RunId,
+    folder: (u64, u64),
+}
+
+impl Pin {
+    pub fn for_service(entry: &Entry) -> Result<Self, String> {
+        let stop = entry
+            .stop
+            .as_ref()
+            .ok_or("missing prepared service folder")?;
+        Ok(Self {
+            service: entry.owner.run.clone(),
+            generation: entry.token.clone(),
+            folder: stop.folder,
+        })
+    }
+
+    fn directory(&self, area: &std::path::Path) -> Result<fastgate_base::fs::dir::Dir, String> {
+        let path = area.join(self.generation.as_str());
+        let dir = fastgate_base::fs::dir::Dir::open_unlinked(&path)
+            .map_err(|_| "cannot open the prepared service folder")?;
+        let id = dir
+            .id()
+            .map_err(|_| "cannot identify the prepared service folder")?;
+        if (id.device, id.inode) != self.folder {
+            return Err("prepared service folder changed".into());
+        }
+        Ok(dir)
+    }
+
+    // Set the idle clock before the pin disappears. Concurrent copies
+    // cannot age the service out while any of their receipts still exist.
+    pub fn returned(&self, area: &std::path::Path) -> Result<(), String> {
+        self.directory(area)?
+            .file()
+            .set_modified(std::time::SystemTime::now())
+            .map_err(|_| "cannot record prepared service use".into())
+    }
+
+    pub fn idle(&self, area: &std::path::Path) -> Result<std::time::Duration, String> {
+        let modified = self
+            .directory(area)?
+            .file()
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|_| "cannot check prepared service use")?;
+        Ok(modified.elapsed().unwrap_or_default())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

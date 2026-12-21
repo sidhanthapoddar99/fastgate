@@ -77,6 +77,13 @@ impl Probe {
     }
 }
 
+type Reclaim = fn(
+    &Store,
+    &fastgate_store::Home,
+    &Ticket,
+    &fastgate_schedule::schedule::Reason,
+) -> fastgate_diag::Result<bool>;
+
 /// The machine queue in one home, with the global config's limits.
 #[derive(Debug, Clone)]
 pub struct Queue {
@@ -101,6 +108,9 @@ pub struct Queue {
     pub disk_paths: Vec<PathBuf>,
     parent: Option<child::Parent>,
     application: Application,
+    /// Optional service owner. Called outside the admission lock, only
+    /// when a blocked request could benefit from returning a grant.
+    pub reclaim_services: Option<(fastgate_store::Home, Reclaim)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +142,7 @@ impl Queue {
             disk_paths: Vec::new(),
             parent: None,
             application: Application::Explicit,
+            reclaim_services: None,
         }
     }
 

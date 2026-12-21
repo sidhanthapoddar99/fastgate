@@ -65,6 +65,7 @@ fn concurrent(fail_probe: bool) {
             assert_eq!(entries(root, "start").len(), if fail_probe { 1 } else { 2 });
             assert_eq!(entries(root, "stop").len(), usize::from(!fail_probe));
             assert!(entries(root, "release").is_empty());
+            super::idle::age(p, root);
             conn.write_all(b"x").unwrap();
             let result = active.join().unwrap();
             assert!(
@@ -77,6 +78,13 @@ fn concurrent(fail_probe: bool) {
             run(p, RUN, env);
             assert_eq!(entries(root, "build").len(), 2);
             assert_eq!(entries(root, "release").len(), 1);
+        } else {
+            let generation = &entries(root, "build")[0];
+            let folder = p.home.path().join(".fastgate/resources").join(generation);
+            assert_ne!(
+                fs::metadata(folder).unwrap().modified().unwrap(),
+                std::time::SystemTime::UNIX_EPOCH
+            );
         }
         assert_eq!(fs::read_to_string(log).unwrap(), "one\none\n");
         run(p, GC, env);

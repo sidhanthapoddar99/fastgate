@@ -123,8 +123,7 @@ impl Grant<'_> {
             match (&entry.pin, held) {
                 (None, None) => {}
                 (Some(pin), Some(service))
-                    if pin.service == service.owner.run
-                        && pin.generation == service.token
+                    if *pin == fastgate_resources::Pin::for_service(service)?
                         && entry.name == service.name
                         && entry.memory == service.memory => {}
                 _ => return Err("a copy must pin the locked generation".into()),

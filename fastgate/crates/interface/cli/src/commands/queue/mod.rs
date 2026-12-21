@@ -118,6 +118,7 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
     if reserve.machine.is_some() {
         queue.override_reserve(limits(&reserve.effective)?);
     }
+    queue.reclaim_services = Some((home.clone(), super::resources::recovery::for_admission));
     queue.disk_paths.extend([
         home.root().to_path_buf(),
         Area::Cache.path(home.root()),
