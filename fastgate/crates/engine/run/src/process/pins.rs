@@ -201,36 +201,10 @@ fn one_start(slice: Option<Slice>) -> Vec<String> {
     std::mem::take(&mut *lock(&CALLS))
 }
 
-const CHILD_ENV: &str = "FG_TEST_PRODUCER_CALLS";
-
-/// Runs the test `name` alone in a fresh process of this binary, and fails with its output.
-fn in_child(name: &str) {
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .args(["--exact", name, "--nocapture", "--test-threads", "1"])
-        .env(CHILD_ENV, "1");
-    let output = fastgate_base::reaper::spawn(
-        command
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped()),
-    )
-    .expect("the child test starts")
-    .wait_with_output()
-    .expect("the child test ends");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{name}: {}\n{stdout}{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 #[test]
 fn a_group_producer_makes_the_pinned_calls_in_order() {
-    let name = "process::pins::a_group_producer_makes_the_pinned_calls_in_order";
-    if std::env::var_os(CHILD_ENV).is_none() {
-        return in_child(name);
+    if crate::test_process::reran() {
+        return;
     }
     let reaper = fastgate_exec::isolation::group::reaper::Reaper::start().expect("a reaper");
     let calls = one_start(None);
@@ -256,8 +230,8 @@ fn a_systemd_producer_makes_the_pinned_calls_in_order() {
         Ok(true) => {}
         other => return eprintln!("{name}: skipped, no user manager makes units: {other:?}"),
     }
-    if std::env::var_os(CHILD_ENV).is_none() {
-        return in_child(name);
+    if crate::test_process::reran() {
+        return;
     }
     let reaper = fastgate_exec::isolation::group::reaper::Reaper::start().expect("a reaper");
     let deadline = Instant::now() + Duration::from_secs(30);

@@ -173,6 +173,9 @@ mod tests {
 
     #[test]
     fn expiry_before_borrower_retirement_is_not_an_owner_stop() {
+        if crate::test_process::reran() {
+            return;
+        }
         use std::time::Duration;
         let capture = Arc::new(Session::new().unwrap());
         let mut child = Command::new("python3");
@@ -196,6 +199,9 @@ mod tests {
 
     #[test]
     fn panicking_supervisor_does_not_prove_resource_retirement() {
+        if crate::test_process::reran() {
+            return;
+        }
         let until = Instant::now() + std::time::Duration::from_secs(5);
         let mut workers = super::super::Workers::new(Session::new().unwrap(), until);
         workers
@@ -251,6 +257,9 @@ mod tests {
 
     #[test]
     fn a_server_that_ended_and_retires_slowly_is_one_fault_with_its_lines() {
+        if crate::test_process::reran() {
+            return;
+        }
         let workers = ended_after("the cause\n", std::time::Duration::from_millis(1500));
         let expected = ResourceFault::new(
             "the background resource at web.yaml:3:5 exited early",
@@ -274,6 +283,9 @@ mod tests {
 
     #[test]
     fn resource_stops_are_requested_before_either_join() {
+        if crate::test_process::reran() {
+            return;
+        }
         use std::time::Duration;
         let capture = Arc::new(Session::new().unwrap());
         let until = Instant::now() + Duration::from_secs(1);
