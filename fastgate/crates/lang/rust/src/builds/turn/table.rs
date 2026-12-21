@@ -141,12 +141,10 @@ impl Table {
                 return Err(format!("two builds wait at place {place}"));
             }
         }
-        if self.turn.is_none() {
-            if self.line.keys().next() == Some(&place) {
-                self.line.remove(&place);
-                let (member, phase) = (member.to_owned(), Phase::Collects);
-                self.turn = Some(Turn { member, phase });
-            }
+        if self.turn.is_none() && self.line.keys().next() == Some(&place) {
+            self.line.remove(&place);
+            let (member, phase) = (member.to_owned(), Phase::Collects);
+            self.turn = Some(Turn { member, phase });
         }
         let jobs = self.build_jobs(width);
         let room = self.allowance.memory.saturating_sub(self.held());
