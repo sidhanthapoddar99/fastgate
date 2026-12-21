@@ -67,17 +67,13 @@ impl Lease {
                 let lease = store
                     .read_lease(&path)?
                     .ok_or_else(|| unknown(&id, "kept service disappeared"))?;
-                if lease.grant.threads != 0
+                if !lease.kept_service()
                     || lease.grant.memory != cost
                     || lease.ticket.who.project != ticket.who.project
-                    || !lease.ticket.ask.claims_only()
-                    || lease.ticket.parent.is_some()
-                    || lease.ticket.ask.shared_memory.get(key) != Some(&cost)
                 {
                     return Err(unknown(&id, "kept service registration changed"));
                 }
-                drop(guard);
-                return store.claim_kept(&lease.ticket.registration());
+                return self.reclaim_kept(&guard, lease.ticket.registration(), cost);
             }
             _ => return Err(unknown(&id, "kept service is not verified")),
         }
@@ -126,20 +122,31 @@ impl Lease {
             initial: None,
         })
     }
-}
-
-impl Store {
-    fn claim_kept(&self, owner: &Registration) -> Result<Option<KeptService<'_>>> {
-        let Some((file, mut handles)) = self.claim_service_recovery(owner)? else {
+    // The previous holder can release the file after the liveness check.
+    // Keep admission until we either own the same receipt or install a successor.
+    pub(super) fn reclaim_kept(
+        &self,
+        guard: &Admission,
+        owner: Registration,
+        cost: u64,
+    ) -> Result<Option<KeptService<'_>>> {
+        let store = self.store();
+        let Some((file, mut handles)) = store.claim_service_recovery_locked(guard, &owner)? else {
             return Ok(None);
         };
+        let path = store.lease_path(&owner.run);
+        if handles.is_empty() {
+            drop(file);
+            store.reclaim(guard, &[path])?;
+            return self.new_kept(guard, owner.run, cost).map(Some);
+        }
         if handles.len() != 1 {
             return Err(unknown(&owner.run, "expected one kept service receipt"));
         }
         Ok(Some(KeptService {
-            store: self,
-            owner: owner.clone(),
-            _file: LeaseFile::from_lock(self.lease_path(&owner.run), file),
+            store,
+            owner,
+            _file: LeaseFile::from_lock(path, file),
             initial: handles.pop_first(),
         }))
     }

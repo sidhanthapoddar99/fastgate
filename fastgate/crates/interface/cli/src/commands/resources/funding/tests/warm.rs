@@ -69,7 +69,7 @@ fn warm_copy_places_are_atomic_across_runs() {
         panic!("second run acquired a partial batch")
     };
     assert!(
-        why.cause.contains("resource:p:store") && why.cause.contains("1 is free"),
+        why.cause.contains("resource:store:") && why.cause.contains("1 is free"),
         "{why:?}"
     );
     lease.release().unwrap();
@@ -146,4 +146,72 @@ fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
         session.claim(&loaded, &job("a")).unwrap();
         assert!(session.claim(&loaded, &job("b")).is_ok());
     }
+}
+
+#[test]
+fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
+    use fastgate_base::test_git::git;
+    let (dir, loaded, queue) = fixture("per-worker", 2, 3);
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "--", "fastgate.toml", ".fastgate"]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "user.name=Fixture",
+            "commit",
+            "-qm",
+            "config",
+        ],
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let peer = tmp.path().join("peer");
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", peer.to_str().unwrap()],
+    );
+    let funds = |settings: &Loaded, q: &Queue| request(settings, q, "asked", &["a"]).ask;
+    let original = funds(&loaded, &queue);
+    assert_eq!(original.shared_memory.len(), 1);
+    let mut changed_project = request(&loaded, &queue, "peer", &["a"]);
+    changed_project.project = "another".into();
+    changed_project.ask = Ask::resources(2, 1 << 30);
+    Budget::selected(&loaded, &["a".into()], None)
+        .unwrap()
+        .require(&mut changed_project, &queue, 0)
+        .unwrap();
+    assert_ne!(original.shared_memory, changed_project.ask.shared_memory);
+    let read = |path: &std::path::Path| {
+        fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(
+            path.join("fastgate.toml"),
+        )))
+        .unwrap()
+    };
+    let other = funds(&read(&peer), &queue);
+    assert_eq!(other.shared_memory, original.shared_memory);
+    assert_eq!(other.slots, original.slots);
+    let (_d, separate, other_home) = fixture("per-worker", 2, 3);
+    assert_ne!(
+        funds(&loaded, &other_home).shared_memory,
+        original.shared_memory
+    );
+    assert_ne!(
+        funds(&separate, &queue).shared_memory,
+        original.shared_memory
+    );
+    let nested = root.join("app");
+    for path in [
+        "fastgate.toml",
+        ".fastgate/resources/store.yaml",
+        ".fastgate/boundaries/api.toml",
+    ] {
+        fs::create_dir_all(nested.join(path).parent().unwrap()).unwrap();
+        fs::copy(root.join(path), nested.join(path)).unwrap();
+    }
+    let inner = funds(&read(&nested), &queue);
+    assert_ne!(inner.shared_memory, original.shared_memory);
+    assert_ne!(inner.slots, original.slots);
 }

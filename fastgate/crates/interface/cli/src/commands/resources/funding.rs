@@ -7,13 +7,35 @@ use fastgate_queue::Queue;
 use fastgate_run::session::resource_order::{Order, requests};
 use fastgate_schedule::{Request, model::Slot};
 use fastgate_workspace::config::Loaded;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(super) fn repository(root: &Path) -> Option<(PathBuf, String)> {
+    let repo = fastgate_workspace::git::Repo::open(root).ok()?;
+    Some((repo.common_dir().ok()?, repo.prefix))
+}
+
+/// This name only reserves capacity. A live handoff must independently
+/// confirm the inputs, identity, owner and health of the prepared service.
+pub(super) fn service_id(
+    store: &fastgate_queue::Store,
+    project: &str,
+    scope: (&Path, &str),
+    name: &str,
+    bytes: u64,
+) -> std::result::Result<String, String> {
+    let data = serde_json::to_vec(&("service/1", store.kept(), project, scope, name, bytes))
+        .map_err(|_| "cannot identify service reservation")?;
+    Ok(fastgate_base::hex::encode(Sha256::digest(data)))
+}
 
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     order: Option<(Order, u64)>,
-    pools: BTreeMap<String, Slot>,
+    pools: BTreeMap<String, Option<Slot>>,
+    root: PathBuf,
 }
 
 impl Budget {
@@ -49,6 +71,9 @@ impl Budget {
             let counts = claims.into_iter().map(|(_, claim)| claim.private);
             Self::for_counts(counts, loaded.container_memory())?
         };
+        if !pools.is_empty() {
+            budget.root = loaded.root.clone();
+        }
         budget.pools = pools;
         Ok(budget)
     }
@@ -59,25 +84,25 @@ impl Budget {
             fastgate_workspace::config::JobId,
             fastgate_run::session::resource_order::Claim,
         )],
-    ) -> BTreeMap<String, Slot> {
-        let mut pools = BTreeMap::<String, Slot>::new();
+    ) -> BTreeMap<String, Option<Slot>> {
+        let mut pools = BTreeMap::new();
         for (_, claim) in claims {
-            for name in claim.shared.iter().chain(claim.limited.keys()) {
+            for name in &claim.warm {
                 let spec = &loaded.project.resource[name].value;
-                let Some(limit) = &spec.max_copies else {
-                    continue;
-                };
-                let slot = pools.entry(name.clone()).or_insert(Slot {
-                    capacity: limit.value.get(),
-                    count: 0,
-                    per_thread: false,
+                let entry = pools.entry(name.clone()).or_insert_with(|| {
+                    spec.max_copies.as_ref().map(|limit| Slot {
+                        capacity: limit.value.get(),
+                        count: 0,
+                        per_thread: false,
+                    })
                 });
-                // A shared service uses one copy even with several clients.
-                let count = spec.copy_count();
-                if slot.count == 0
-                    || !claim.shared.contains(name) && slot.capacity - slot.count >= count
-                {
-                    slot.count += count;
+                if let Some(slot) = entry {
+                    let count = spec.copy_count();
+                    if slot.count == 0
+                        || !claim.shared.contains(name) && slot.capacity - slot.count >= count
+                    {
+                        slot.count += count;
+                    }
                 }
             }
         }
@@ -126,10 +151,31 @@ impl Budget {
         queue: &Queue,
         minimum: u64,
     ) -> std::result::Result<(), Failure> {
-        for (name, slot) in &self.pools {
-            let key = format!("resource:{}:{name}", request.project);
-            if request.ask.slots.insert(key, *slot).is_some() {
-                return Err(fault("duplicate resource slot request").into());
+        if !self.pools.is_empty()
+            && let Some((_, each)) = &self.order
+        {
+            let (dir, prefix) =
+                repository(&self.root).unwrap_or_else(|| (self.root.clone(), String::new()));
+            for (name, slot) in &self.pools {
+                let id = service_id(&queue.store, &request.project, (&dir, &prefix), name, *each)
+                    .map_err(fault)?;
+                if request
+                    .ask
+                    .shared_memory
+                    .insert(id.clone(), *each)
+                    .is_some()
+                {
+                    return Err(fault("duplicate prepared service").into());
+                }
+                if let Some(slot) = slot
+                    && request
+                        .ask
+                        .slots
+                        .insert(format!("resource:{name}:{id}"), *slot)
+                        .is_some()
+                {
+                    return Err(fault("duplicate resource slot request").into());
+                }
             }
         }
         if self.bytes == 0 {

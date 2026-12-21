@@ -8,6 +8,8 @@ const COST: u64 = 1 << 30;
 
 fn borrower(store: &Store, name: &str) -> Lease {
     let mut ticket = Ticket::fixture(name, 2, COST * 3);
+    (ticket.who.pid, ticket.who.pid_start) = crate::machine::procs::this_process().unwrap();
+    ticket.who.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
     ticket.ask.shared_memory.insert(KEY.into(), COST);
     ticket.ask.slots.insert(
         "copy".into(),
@@ -91,4 +93,51 @@ fn kept_generation_has_one_owner_and_recovers_by_exact_registration() {
     let peer = second.claim_kept_service(KEY).unwrap().unwrap();
     assert_eq!(peer.initial(), Some("next"));
     peer.change(Some("next"), None).unwrap();
+}
+
+#[test]
+fn kept_generation_reclaims_an_owner_dropped_before_its_first_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "one");
+    let other = borrower(&store, "two");
+    let pending = first.claim_kept_service(KEY).unwrap().unwrap();
+    let seen = pending.registration().clone();
+    assert!(other.claim_kept_service(KEY).unwrap().is_none());
+    let guard = store.admission().unwrap();
+    // The holder can unlock just after the other caller saw a live file.
+    assert_eq!(
+        store.lease_liveness(&store.lease_path(&seen.run)),
+        Liveness::Alive
+    );
+    drop(pending);
+    let next = other
+        .reclaim_kept(&guard, seen.clone(), COST)
+        .unwrap()
+        .unwrap();
+    assert_ne!(next.registration(), &seen);
+    assert!(next.initial().is_none());
+}
+
+#[test]
+fn kept_generation_is_recoverable_after_project_cancel_and_not_a_cancel_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "one");
+    let charge = first.claim_kept_service(KEY).unwrap().unwrap();
+    charge.change(None, Some("release")).unwrap();
+    let owner = charge.registration().clone();
+    drop(charge);
+    first.release().unwrap();
+    let worker = borrower(&store, "worker");
+    let queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    let cancelled = queue.cancel_project("p").unwrap();
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].run, *worker.run());
+    let error = queue.cancel(&owner.run).unwrap_err();
+    assert!(error.cause.contains("resources gc"), "{error:?}");
+    assert!(!store.cancelled(&owner).unwrap());
+    assert!(store.cancelled(&worker.registration()).unwrap());
+    let (_locked, receipts) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    assert_eq!(receipts, BTreeSet::from(["release".into()]));
 }

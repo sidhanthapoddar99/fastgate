@@ -238,7 +238,7 @@ impl Store {
     }
 
     /// The kept folder.
-    pub(crate) fn kept(&self) -> &Path {
+    pub fn kept(&self) -> &Path {
         &self.kept
     }
 

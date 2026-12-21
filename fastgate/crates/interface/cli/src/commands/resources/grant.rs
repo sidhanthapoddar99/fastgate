@@ -121,10 +121,7 @@ impl ResourceGrant for Grant<'_> {
     }
     fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)> {
         self.repository
-            .get_or_init(|| {
-                let repo = fastgate_workspace::git::Repo::open(root).ok()?;
-                Some((repo.common_dir().ok()?, repo.prefix))
-            })
+            .get_or_init(|| super::funding::repository(root))
             .as_ref()
     }
     fn project(&self) -> &fastgate_store::ProjectId {

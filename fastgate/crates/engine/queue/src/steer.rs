@@ -127,7 +127,8 @@ impl Queue {
                     scan.leases
                         .iter()
                         .filter(|l| {
-                            l.lease.ticket.supplemental_parent().is_none()
+                            !l.lease.kept_service()
+                                && l.lease.ticket.supplemental_parent().is_none()
                                 && l.lease.ticket.who.project == project
                         })
                         .map(|l| l.lease.run().clone()),
@@ -188,6 +189,10 @@ impl Queue {
         } else {
             None
         };
+        if lease.as_ref().is_some_and(|l| l.kept_service()) {
+            return Err(Diagnostic::error(&code::SIGNAL_FAILED,
+                format!("{run} holds a prepared resource. Use fastgate resources gc after its borrowers finish")).boxed());
+        }
         if let Some(parent) = lease.as_ref().and_then(|l| l.ticket.supplemental_parent()) {
             return Err(Box::new(Diagnostic::error(
                 &code::SIGNAL_FAILED,

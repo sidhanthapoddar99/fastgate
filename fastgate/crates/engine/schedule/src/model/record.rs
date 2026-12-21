@@ -443,4 +443,14 @@ impl Lease {
     pub fn run(&self) -> &RunId {
         &self.ticket.run
     }
+
+    /// A retained service owns memory without a runner or a launch to cancel.
+    pub fn kept_service(&self) -> bool {
+        self.grant.threads == 0
+            && self.grant.memory > 0
+            && self.ticket.parent.is_none()
+            && self.ticket.ask.claims_only()
+            && self.ticket.ask.shared_memory.len() == 1
+            && self.ticket.ask.shared_memory.get(self.run().as_str()) == Some(&self.grant.memory)
+    }
 }

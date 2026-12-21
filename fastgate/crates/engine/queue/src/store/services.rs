@@ -147,9 +147,16 @@ impl Store {
         &self,
         owner: &Registration,
     ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
+        self.claim_service_recovery_locked(&self.admission()?, owner)
+    }
+
+    fn claim_service_recovery_locked(
+        &self,
+        _guard: &super::Admission,
+        owner: &Registration,
+    ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
         use fastgate_base::fs::{file, record_lock::RecordLock, regular};
         let path = self.lease_path(&owner.run);
-        let _guard = self.admission()?;
         let Some(handle) =
             regular::open(&path).map_err(|_| unknown(&owner.run, "cannot open cleanup lease"))?
         else {
