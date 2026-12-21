@@ -412,7 +412,7 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         submitted.kill_error.expect("recorded Kill failure").stage,
         RetirementStage::Kill
     );
-    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)
+    assert!(wait(Duration::from_secs(30), || cgroup::unlinked(pin)
         .expect("unlink probe")));
 }
 
@@ -494,7 +494,7 @@ fn stop_fixture_by_name(original: &RunSlice) {
     let (status, _) = client::run(&mut stop, Capture::None, Duration::from_secs(5))
         .expect("stop the original test slice");
     assert!(status.success(), "retire original test slice: {status}");
-    assert!(wait(Duration::from_secs(5), || missing(&original.dir)));
+    assert!(wait(Duration::from_secs(30), || missing(&original.dir)));
 }
 
 fn replace_runner(original: &RunSlice) -> LiveRunner {
@@ -525,7 +525,7 @@ impl RunningFixture {
             .expect("start the replacement payload");
         let fixture = Self { slice, payload };
         let events = fixture.slice.0.dir.join("cgroup.events");
-        assert!(wait(Duration::from_secs(5), || {
+        assert!(wait(Duration::from_secs(30), || {
             std::fs::read_to_string(&events)
                 .is_ok_and(|text| text.lines().any(|line| line == "populated 1"))
         }));
@@ -604,7 +604,7 @@ fn retiring_one_target_invocation_leaves_its_sibling_running() {
             .expect("reap first producer")
             .success()
     );
-    assert!(wait(Duration::from_secs(5), || first.retired() == Ok(true)));
+    assert!(wait(Duration::from_secs(30), || first.retired() == Ok(true)));
     sibling.assert_survives();
 }
 

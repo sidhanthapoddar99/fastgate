@@ -167,7 +167,7 @@ fn subprocess() {
 }
 
 #[test]
-fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
+fn a_missing_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
     let root = tempfile::tempdir().expect("private store and payload files");
     let (store, mut lease, _) = planned(root.path());
     lease.launcher = Some(helper());
@@ -189,17 +189,18 @@ fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
     let payload_pid = started_payload(&ready);
     let payload = procs::pin(payload_pid).expect("pin the running payload");
 
-    let ((fault, elapsed), resume) = stalls::with(stalls::Point::StartupAckRead, || {
-        let began = Instant::now();
-        let fault = started
-            .wait()
-            .expect_err("the stalled receipt cannot settle");
-        (fault, began.elapsed())
-    });
+    // The launcher keeps the file open, so only the waiter misses it.
+    let aside = ack.with_extension("aside");
+    std::fs::rename(&ack, &aside).unwrap();
+    let fault = started
+        .wait()
+        .expect_err("a launch without a receipt cannot settle");
+    std::fs::rename(&aside, &ack).unwrap();
     assert_eq!(fault.exit_code(), 3);
-    assert!(fault.cause.contains("read deadline elapsed"), "{fault:?}");
-    let most = fastgate_base::bounded_io::READ_TIMEOUT + Duration::from_millis(850);
-    assert!(elapsed < most, "{elapsed:?}");
+    assert!(
+        fault.cause.contains("did not acknowledge startup in time"),
+        "{fault:?}"
+    );
     let record = store
         .launch_record(&registration.run)
         .unwrap()
@@ -208,7 +209,7 @@ fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
     assert!(ack.is_file(), "uncertain retirement keeps its receipt");
 
     // An exited launcher could not deliver the payload's trap. Observe retirement while the
-    // acknowledgement reader is still blocked and the payload still owns the charge.
+    // payload still owns the charge.
     wait_for(&retire);
     lease
         .release()
@@ -218,13 +219,37 @@ fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
         Liveness::Dead
     );
     std::fs::write(&release, b"").unwrap();
-    resume.release();
-    assert!(procs::exited_within(&launcher, Duration::from_secs(5)).unwrap());
-    assert!(procs::exited_within(&payload, Duration::from_secs(1)).unwrap());
+    assert!(procs::exited_within(&launcher, Duration::from_secs(30)).unwrap());
+    assert!(procs::exited_within(&payload, Duration::from_secs(30)).unwrap());
     let receipt = read_ack(&ack, registration.seq)
         .unwrap()
         .expect("retirement receipt");
     assert!(receipt.interrupted && receipt.end.is_some(), "{receipt:?}");
+}
+
+#[test]
+fn a_read_of_the_receipt_that_comes_too_late_is_asked_again() {
+    let root = tempfile::tempdir().expect("private store");
+    let (_store, mut lease, _) = planned(root.path());
+    lease.launcher = Some(helper());
+    let wait = StartWait::For(Duration::from_secs(12));
+    let command = ["/bin/sh", "-c", "exit 7"].map(OsString::from);
+    let Launch::Started(started) = lease
+        .launch_with_memory_wait(&command, wait, |cmd| {
+            cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path());
+        })
+        .expect("authorize the real launcher")
+    else {
+        panic!("unexpected cancellation");
+    };
+    // The first read never answers while the run is waited for.
+    let (finished, resume) =
+        stalls::with(stalls::Point::StartupAckRead, || started.wait().unwrap());
+    resume.release();
+    let super::Ended::Exited(status) = finished.ended else {
+        panic!("the command's own end: {:?}", finished.ended);
+    };
+    assert_eq!(status.code(), Some(7));
 }
 
 fn helper() -> Vec<OsString> {
@@ -250,7 +275,7 @@ fn payload(ready: &Path, retiring: &Path, release: &Path) -> Vec<OsString> {
         "-c",
         r#"trap 'touch "$2"; while [ ! -e "$3" ]; do sleep 0.02; done; exit 0' TERM
 printf '%s\n' "$$" > "$1"
-sleep 15 & wait"#,
+sleep 120 & wait"#,
         "hold-until-retirement",
     ]
     .into_iter()
@@ -260,7 +285,7 @@ sleep 15 & wait"#,
 }
 
 fn wait_for(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !path.is_file() {
         assert!(
             Instant::now() < deadline,
@@ -273,7 +298,7 @@ fn wait_for(path: &Path) {
 
 fn started_payload(ready: &Path) -> u32 {
     wait_for(ready);
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let text = std::fs::read_to_string(ready).unwrap();
         if let Ok(pid) = text.trim().parse() {

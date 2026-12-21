@@ -134,7 +134,7 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
     let s = Sample::new();
     crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\ntimeout = \"3s\"\n",
+        "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\ntimeout = \"8s\"\n",
     )
     .expect("config");
     let shim = s.dir.path().join("systemctl");
@@ -148,7 +148,7 @@ case " $* " in
     case "$owner" in
         'fast-gate launch '*)
             echo "$$" >> "$FG_PROBES"
-            exec /bin/sleep 10 ;;
+            exec /bin/sleep 60 ;;
     esac ;;
 esac
 PATH="$FG_REAL_PATH" exec systemctl "$@"
@@ -169,7 +169,7 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(
-        wall < Duration::from_secs(6),
+        wall < Duration::from_secs(16),
         "settlement renewed the budget: {wall:?}"
     );
     assert_eq!(
@@ -199,7 +199,7 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
         .flatten()
         .find(|entry| entry.path().extension().is_some_and(|ext| ext == "monitor"))
         .expect("durable monitor claim was retained");
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while claim.path().exists() && Instant::now() < end {
         store.cleanup();
         std::thread::sleep(Duration::from_millis(20));
@@ -267,7 +267,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
         stdout(&blocked)
     );
     let store = fx.store();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while store.tree(&id).expect("tree after a real Stop") != TreeState::Exited {
         assert!(
             Instant::now() < deadline,

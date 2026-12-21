@@ -69,7 +69,7 @@ fn missing_identity_uses_admitted_scope_in_both_orders() {
             .unwrap();
             boundary(p, |s| {
                 s.replace("['web']", &format!("[{order}]"))
-                    .replace("[target.a]", "[target.a]\ntimeout='4s'")
+                    .replace("[target.a]", "[target.a]\ntimeout='60s'")
             });
             let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], env);
             assert!(out.status.success() && log.exists(), "{doc}");

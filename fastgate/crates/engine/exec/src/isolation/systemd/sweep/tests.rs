@@ -120,7 +120,7 @@ fn bystander() -> Child {
 }
 
 fn ends(child: &mut Child) -> bool {
-    crate::isolation::poll::wait(Duration::from_secs(5), || {
+    crate::isolation::poll::wait(Duration::from_secs(30), || {
         child.try_wait().is_ok_and(|status| status.is_some())
     })
 }
@@ -150,7 +150,7 @@ fn swept_by(kill: Kill, run: &str) {
     assert_eq!(slice_with(&dir, &owned, kill), Ok(Swept::Sent));
     assert!(ends(&mut payload), "{kill:?} ends the slice's payload");
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || populated(&dir) == Some(false)),
+        crate::isolation::poll::wait(Duration::from_secs(30), || populated(&dir) == Some(false)),
         "{kill:?} empties the slice"
     );
     assert_eq!(

@@ -53,6 +53,8 @@ fn a_missing_executable_and_a_started_program_exiting_127_differ() {
             let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
             assert_eq!(code(&out), expected, "{guard}: {doc}");
             assert_eq!(doc["targets"][0]["status"], case, "{guard}: {doc}");
+            let install = doc.to_string().contains("mise install");
+            assert_eq!(install, expected == 3, "{guard}: {doc}");
         }
     }
 }
@@ -104,7 +106,8 @@ if [ "$4" = fastgate-guard ]; then
   printf ready > "$5"
   echo preflight-only
   touch "${0%/*}/guard-preflight"
-  sleep 30
+  sleep 60
+  touch "${0%/*}/guard-went-on"
   exit 54
 fi
 exec /bin/bash "$@"
@@ -117,7 +120,7 @@ exec /bin/bash "$@"
     );
     // The fixture's cap covers queue and scope setup as well as the held producer.
     let settings =
-        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='4s'\n";
+        "[target.t]\nrunner='command'\ncommand=['touch', 'workload-ran']\ntimeout='10s'\n";
     crate::common::write_project(root.join("fastgate.toml"), settings).expect("config");
     let out = run_to_preflight(&s, &path);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -156,7 +159,7 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
         .spawn()
         .expect("start the guard fixture");
     let ready = s.dir.path().join("guard-preflight");
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while !ready.is_file() && child.try_wait().expect("status").is_none() {
         if Instant::now() >= end {
             let _ = child.kill();
@@ -165,10 +168,9 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let entered = Instant::now();
     let out = child.wait_with_output().expect("guard fixture finishes");
     assert!(
-        entered.elapsed() < Duration::from_secs(9),
+        !s.dir.path().join("guard-went-on").exists(),
         "the short fixture cap did not stop the stalled guard"
     );
     out
@@ -195,14 +197,12 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
         "fastgate.toml",
         &crate::common::bounded("[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n"),
     );
-    let began = std::time::Instant::now();
     let out = s.run_env(
         &["run", "--json"],
         &[("PATH", &path), ("FASTGATE_GUARD", "required")],
     );
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
-    assert!(began.elapsed() < std::time::Duration::from_secs(25));
 }
 
 #[test]

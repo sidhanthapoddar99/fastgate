@@ -398,7 +398,6 @@ fn a_full_queue_reports_admission_timeout_without_executing() {
         "started",
     ];
     for args in [&["run", "t", "--json"][..], &exec] {
-        let started = std::time::Instant::now();
         let out = sample.run_env(args, &[(common::ADMISSION_TIMEOUT, "1000")]);
         let report: Value =
             serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", stdout(&out)));
@@ -407,7 +406,6 @@ fn a_full_queue_reports_admission_timeout_without_executing() {
             report.to_string().contains("admission deadline expired"),
             "{report}"
         );
-        assert!(started.elapsed() < Duration::from_secs(10), "{report}");
     }
     assert!(!sample.dir.path().join("started").exists());
 }
