@@ -16,6 +16,10 @@ Large projects
 
 Lint and type checks
 
+- **A Clippy unit no longer hides a finding of a crate that another unit built first.** In 0.5.0 and older, a finding could go missing, and the gate passed, when two Clippy units have the same `root` and at least one of them picks a package. Examples are `--package=a` beside `--package=b`, and `--package=a` beside a unit for the whole workspace. With `all-targets` on, which is the default, only findings in build scripts and in code left out of test builds were hidden. With `all-targets = false`, any finding could be.
+  - If your project has such units, run `fastgate gate --all` once after the update. It may name findings that were there before.
+  - Not affected: a `root` of its own for each package, one unit for the whole workspace, and units that all pick the same package.
+  - Clippy units build in new folders, so the first check after the update compiles everything once more.
 - On Linux, a package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check, and so does an install that also changes a folder a link leads through. An edit in place that also puts the file's old write time back can go unseen on a linked file.
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
