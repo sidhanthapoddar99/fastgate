@@ -16,7 +16,7 @@ Large projects
 
 Lint and type checks
 
-- A package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check. An edit in place that also puts the file's old write time back can go unseen on a linked file.
+- On Linux, a package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check, and so does an install that also changes a folder a link leads through. An edit in place that also puts the file's old write time back can go unseen on a linked file.
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
 

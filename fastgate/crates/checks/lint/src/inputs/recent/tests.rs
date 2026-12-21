@@ -52,9 +52,7 @@ fn the_scan_keeps_anchored_exclusions_and_ordered_exceptions_across_handoff() {
     let sees_fifo = |files: &[(&str, &str)]| {
         let sent = serde_json::to_vec(&declared(&root, files)).unwrap();
         let received = serde_json::from_slice(&sent).unwrap();
-        window((i64::MAX, 0), received)
-            .verify(&roots, &Trees::of(&roots))
-            .unwrap()
+        window((i64::MAX, 0), received).verify(&roots).unwrap()
     };
     let pipe = root.join("logs/keep");
     fs::create_dir(root.join("logs")).unwrap();
@@ -90,15 +88,9 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_
     let mut roots = Roots::default();
     roots.tree(project.clone());
     let left_out = declared(&project, &[(".fastignore", "pgdata")]);
-    assert!(
-        !window(not_before, left_out)
-            .verify(&roots, &Trees::of(&roots))
-            .unwrap()
-    );
+    assert!(!window(not_before, left_out).verify(&roots).unwrap());
     let restored = declared(&project, &[(".fastignore", "pgdata\n!/pgdata")]);
-    let error = window(not_before, restored)
-        .verify(&roots, &Trees::of(&roots))
-        .unwrap_err();
+    let error = window(not_before, restored).verify(&roots).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(failed_at(&error), Some(file.as_path()));
 }
@@ -120,17 +112,17 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     }
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots, &Trees::of(&roots));
+    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots);
     let left_out = window(
         (i64::MAX, 0),
         declared(project.path(), &[(".fastignore", "private")]),
     );
-    let incidental = left_out.verify(&roots, &Trees::of(&roots));
+    let incidental = left_out.verify(&roots);
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();
-    let linked = left_out.verify(&roots, &Trees::of(&roots));
+    let linked = left_out.verify(&roots);
     roots.tree(closed);
-    let direct = left_out.verify(&roots, &Trees::of(&roots));
+    let direct = left_out.verify(&roots);
     directory.set_permissions(original).unwrap();
 
     assert!(!incidental.unwrap());
@@ -169,12 +161,12 @@ fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    let incidental = window.verify(&roots, &Trees::of(&roots));
+    let incidental = window.verify(&roots);
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();
-    let linked = window.verify(&roots, &Trees::of(&roots));
+    let linked = window.verify(&roots);
     roots.tree(closed);
-    let direct = window.verify(&roots, &Trees::of(&roots));
+    let direct = window.verify(&roots);
     directory.set_permissions(original).unwrap();
 
     assert!(!incidental.unwrap());
@@ -209,7 +201,7 @@ fn searchable_cargo_scratch_can_hide_a_named_input() {
         .unwrap();
     let listing = open_directory(CWD, &hidden);
     let known_child = fs::read(&input);
-    let scanned = window.verify(&roots, &Trees::of(&roots));
+    let scanned = window.verify(&roots);
     directory.set_permissions(original).unwrap();
 
     assert_eq!(known_child.unwrap(), b"input");
@@ -249,7 +241,7 @@ fn closed_cargo_scratch_directories_still_observe_the_window() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    let result = window.verify(&roots, &Trees::of(&roots));
+    let result = window.verify(&roots);
     directory.set_permissions(original).unwrap();
     let changed = result.unwrap_err();
     assert_eq!(changed.kind(), io::ErrorKind::InvalidData);
@@ -269,9 +261,9 @@ fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    window.verify(&roots, &Trees::of(&roots)).unwrap();
+    window.verify(&roots).unwrap();
     roots.tree(link);
-    assert!(window.verify(&roots, &Trees::of(&roots)).is_err());
+    assert!(window.verify(&roots).is_err());
 }
 
 #[test]
@@ -306,5 +298,5 @@ fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    assert!(window.verify(&roots, &Trees::of(&roots)).is_err());
+    assert!(window.verify(&roots).is_err());
 }

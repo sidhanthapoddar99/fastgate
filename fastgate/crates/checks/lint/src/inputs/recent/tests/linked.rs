@@ -2,12 +2,13 @@
 
 use super::*;
 
-/// A project and, beside it, the folder of another checkout, with the start of a window that
-/// comes after every stamp the project carries.
+/// A project and, beside it, a folder its links can lead to and another checkout, with the start
+/// of a window that comes after every stamp they carry.
 struct Linked {
     _dir: tempfile::TempDir,
     project: PathBuf,
     elsewhere: PathBuf,
+    other: PathBuf,
     not_before: (i64, i64),
 }
 
@@ -19,7 +20,9 @@ impl Linked {
         let (project, elsewhere) = (root.join("project"), root.join("elsewhere"));
         let file = project.join("package/index.d.ts");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let other = root.join("other");
         fs::create_dir(&elsewhere).unwrap();
+        fs::create_dir(&other).unwrap();
         fs::write(&file, "one").unwrap();
         more(&project, &elsewhere);
         let mut stamped = vec![root.clone(), elsewhere.clone()];
@@ -40,6 +43,7 @@ impl Linked {
             _dir: dir,
             project,
             elsewhere,
+            other,
         };
         (linked, file)
     }
@@ -60,14 +64,14 @@ impl Linked {
     /// Another checkout's install links `file` into its own folder.
     fn link(&self, file: &Path) {
         self.until_it_shows(file, |round| {
-            fs::hard_link(file, self.elsewhere.join(format!("copy-{round}"))).unwrap();
+            fs::hard_link(file, self.other.join(format!("copy-{round}"))).unwrap();
         });
     }
 
     fn verify(&self) -> io::Result<bool> {
         let mut roots = Roots::default();
         roots.tree(self.project.clone());
-        window(self.not_before, LeftOut::default()).verify(&roots, &Trees::of(&roots))
+        window(self.not_before, LeftOut::default()).verify(&roots)
     }
 
     #[track_caller]
@@ -170,7 +174,7 @@ fn a_links_target_in_a_folder_left_out_passes_only_while_every_folder_above_it_h
         let mut roots = Roots::default();
         roots.tree(linked.project.clone());
         let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
-        window(linked.not_before, left_out).verify(&roots, &Trees::of(&roots))
+        window(linked.not_before, left_out).verify(&roots)
     };
     let store = |project: &Path, _: &Path| {
         two_packages(&project.join("store"));
@@ -209,7 +213,7 @@ fn a_swapped_folder_that_holds_a_link_back_into_the_tree_is_still_a_change() {
         let mut roots = Roots::default();
         roots.tree(linked.project.clone());
         let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
-        window(linked.not_before, left_out).verify(&roots, &Trees::of(&roots))
+        window(linked.not_before, left_out).verify(&roots)
     };
 
     let (linked, _) = Linked::new(|project, elsewhere| selectors(project, elsewhere));
@@ -228,4 +232,64 @@ fn a_swapped_folder_that_holds_a_link_back_into_the_tree_is_still_a_change() {
     linked.link(&used);
     swap(&linked.project.join("store"));
     assert_eq!(failed_at(&verify(&linked).unwrap_err()), Some(&*used));
+}
+
+/// One install can link a file and swap the folder a link goes through. The folder the link ends
+/// at then holds the file that was linked, and the tool may have read the other one.
+#[test]
+fn a_swapped_route_to_a_folder_of_the_tree_refuses_a_file_linked_at_that_moment() {
+    let routes = |project: &Path, folder: &Path, link: &str| {
+        for (name, package) in [("current", "a"), ("next", "b")] {
+            let package = project.join("lib").join(package);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("index.js"), name).unwrap();
+            fs::create_dir_all(folder.join(name)).unwrap();
+            symlink(package, folder.join(name).join("selector")).unwrap();
+        }
+        symlink(folder.join("current/selector"), project.join(link)).unwrap();
+    };
+    // The scan can meet the folder by its own path before or after it meets the link.
+    for link in ["a-first", "z-last"] {
+        for outside in [true, false] {
+            for swapped in [true, false] {
+                let store = |project: &Path, elsewhere: &Path| match outside {
+                    true => elsewhere.to_owned(),
+                    false => project.join("store"),
+                };
+                let (linked, _) = Linked::new(|project, elsewhere| {
+                    routes(project, &store(project, elsewhere), link);
+                });
+                let used = linked.project.join("lib/b/index.js");
+                linked.link(&used);
+                let store = store(&linked.project, &linked.elsewhere);
+                if swapped {
+                    fs::rename(store.join("current"), store.join("retired")).unwrap();
+                    fs::rename(store.join("next"), store.join("current")).unwrap();
+                }
+                let mut roots = Roots::default();
+                roots.tree(linked.project.clone());
+                let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
+                let checked = window(linked.not_before, left_out).verify(&roots);
+                match swapped {
+                    true => assert_eq!(failed_at(&checked.unwrap_err()), Some(&*used)),
+                    false => assert!(!checked.unwrap()),
+                }
+            }
+        }
+    }
+}
+
+/// A virtual environment links its interpreter from outside every tree.
+#[test]
+fn a_link_that_leaves_the_tree_for_good_does_not_refuse_a_linked_file() {
+    let (linked, file) = Linked::new(|project, elsewhere| {
+        fs::create_dir(elsewhere.join("bin")).unwrap();
+        fs::write(elsewhere.join("bin/python"), "one").unwrap();
+        symlink(elsewhere.join("bin/python"), project.join("python")).unwrap();
+        symlink(elsewhere.join("bin"), project.join("tools")).unwrap();
+        symlink("package", project.join("alias")).unwrap();
+        symlink(project, project.join("package/up")).unwrap();
+    });
+    linked.link(&file);
+    linked.verify().unwrap();
 }

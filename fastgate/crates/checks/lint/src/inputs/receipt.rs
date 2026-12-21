@@ -1,6 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
-use super::recent::{Ancestors, Roots, Trees, Window, at, changed};
+use super::recent::{Ancestors, Roots, Window, at, changed};
 pub use super::recent::{LeftOut, failed_at};
 use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 const MAX_FILES: usize = 20_000;
 const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
-pub(super) const MAX_LINKS: usize = 40;
+const MAX_LINKS: usize = 40;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct FileReceipt {
@@ -129,9 +129,8 @@ impl FileReceipt {
     /// from sharing its invocation with another rung.
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
-            let trees = Trees::of(&self.roots);
-            self.ancestors.verify(window, &trees)?;
-            return window.verify(&self.roots, &trees);
+            self.ancestors.verify(window)?;
+            return window.verify(&self.roots);
         }
         Ok(false)
     }
@@ -377,7 +376,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
     Err(invalid("a native input did not resolve to a regular file"))
 }
 
-pub(super) fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
+fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
     path.components().filter_map(|part| match part {
         Component::Normal(s) => Some(s.to_owned()),
         Component::ParentDir => Some("..".into()),

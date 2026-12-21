@@ -1,6 +1,6 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
-use super::{Roots, Trees, Window, at, changed, invalid, safe};
+use super::{Roots, Window, at, changed, invalid, safe};
 use fastgate_base::fs::file;
 #[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
@@ -12,7 +12,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 type Id = (u64, u64);
-type Watched<'a> = (&'a Window, &'a Trees<'a>);
 
 /// Whether a registered language's tools write their own locks into the folder.
 fn lock_dir(path: &Path) -> bool {
@@ -66,14 +65,22 @@ impl Ancestors {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, window: &Window, trees: &Trees<'_>) -> io::Result<()> {
+    pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
         for (path, id) in &self.directories {
             if at(path, directory(path))? != *id {
                 return Err(changed("a native input ancestor changed during the check"));
             }
         }
         for (path, before) in &self.names {
-            if !same_name(before, &at(path, observe(path, Some((window, trees))))?) {
+            let mut now = at(path, observe(path, Some(window)))?;
+            // The window excused a moved change time only for a link that another checkout made.
+            if let (Some(before), Some(now)) = (before, &mut now)
+                && now.entry.linked
+            {
+                now.entry.changed = before.entry.changed;
+                now.entry.linked = before.entry.linked;
+            }
+            if now != *before {
                 return Err(changed(
                     "a native input resolution name changed during the check",
                 ));
@@ -83,20 +90,24 @@ impl Ancestors {
     }
 
     pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
-        for (path, id) in other.directories {
-            if *self.directories.entry(path).or_insert(id) != id {
+        agree(&mut self.directories, other.directories)?;
+        agree(&mut self.names, other.names)
+    }
+}
+
+fn agree<T: Eq>(existing: &mut BTreeMap<PathBuf, T>, next: BTreeMap<PathBuf, T>) -> io::Result<()> {
+    for (path, value) in next {
+        match existing.entry(path) {
+            std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &value => {
                 return Err(invalid());
             }
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            _ => (),
         }
-        for (path, name) in other.names {
-            let name = match self.names.remove(&path) {
-                Some(first) => earlier_name(first, name).ok_or_else(invalid)?,
-                None => name,
-            };
-            self.names.insert(path, name);
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 fn directory(path: &Path) -> io::Result<Id> {
@@ -108,13 +119,13 @@ fn directory(path: &Path) -> io::Result<Id> {
     Ok((id.device, id.inode))
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct Name {
     entry: Stamp,
     target: Option<Stamp>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct Stamp {
     id: Id,
     size: u64,
@@ -139,57 +150,10 @@ impl Stamp {
             linked: false,
         }
     }
-
-    /// Whether `now` is the same state. A link another checkout made moves only the change time of
-    /// a file, so that alone is no change while the file has other names.
-    fn same(&self, now: &Self) -> bool {
-        let kept = |at: &Self| (at.id, at.size, at.mode, at.owner, at.modified);
-        kept(self) == kept(now) && (self.changed == now.changed || now.linked)
-    }
-
-    /// The earlier of two observations, or none when the later one saw another state.
-    fn earlier(self, other: Self) -> Option<Self> {
-        let (first, then) = match self.changed <= other.changed {
-            true => (self, other),
-            false => (other, self),
-        };
-        first.same(&then).then_some(first)
-    }
-}
-
-/// The earlier of two observations of one name, or none when they saw different states.
-fn earlier_name(one: Option<Name>, other: Option<Name>) -> Option<Option<Name>> {
-    match (one, other) {
-        (None, None) => Some(None),
-        (Some(one), Some(other)) => Some(Some(Name {
-            entry: one.entry.earlier(other.entry)?,
-            target: match (one.target, other.target) {
-                (None, None) => None,
-                (Some(one), Some(other)) => Some(one.earlier(other)?),
-                _ => return None,
-            },
-        })),
-        _ => None,
-    }
-}
-
-fn same_name(before: &Option<Name>, now: &Option<Name>) -> bool {
-    match (before, now) {
-        (None, None) => true,
-        (Some(before), Some(now)) => {
-            before.entry.same(&now.entry)
-                && match (&before.target, &now.target) {
-                    (None, None) => true,
-                    (Some(before), Some(now)) => before.same(now),
-                    _ => false,
-                }
-        }
-        _ => false,
-    }
 }
 
 #[cfg(target_os = "linux")]
-fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>> {
+fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     safe(path)?;
     let entry = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(entry) => entry,
@@ -200,8 +164,11 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
         match fastgate_base::path::canonical(path) {
             Ok(physical) => {
                 safe(&physical)?;
-                let target = statat(CWD, &physical, AtFlags::SYMLINK_NOFOLLOW)?;
-                Some(stamp(path, Some(&physical), &target, window)?)
+                Some(stamp(
+                    &statat(CWD, physical, AtFlags::SYMLINK_NOFOLLOW)?,
+                    window,
+                    None,
+                )?)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -213,21 +180,19 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
         // A tool creates its own locks here. Bind the directory and its config names.
         Stamp::identity((entry.st_dev, entry.st_ino))
     } else {
-        stamp(path, None, &entry, window)?
+        stamp(&entry, window, path.parent())?
     };
     Ok(Some(Name { entry, target }))
 }
 
-/// The state `path` shows, or the state of the file `end` that a link there leads to.
+/// A name in `folder` that another checkout links is no change while the folder did not change.
 #[cfg(target_os = "linux")]
-fn stamp(
-    path: &Path,
-    end: Option<&Path>,
-    st: &Stat,
-    window: Option<Watched<'_>>,
-) -> io::Result<Stamp> {
-    if let Some((window, trees)) = window {
-        window.check_at(st, || trees.lead(path, end, window))?;
+fn stamp(st: &Stat, window: Option<&Window>, folder: Option<&Path>) -> io::Result<Stamp> {
+    if let Some(window) = window {
+        window.check_file(st, || {
+            let folder = folder.and_then(|at| statat(CWD, at, AtFlags::empty()).ok());
+            folder.is_some_and(|folder| window.check(&folder).is_ok())
+        })?;
     }
     Ok(Stamp {
         id: (st.st_dev, st.st_ino),
@@ -241,7 +206,7 @@ fn stamp(
 }
 
 #[cfg(not(target_os = "linux"))]
-fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>> {
+fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     safe(path)?;
     let meta = match path.symlink_metadata() {
         Ok(meta) => meta,
@@ -253,7 +218,7 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
             Ok(physical) => {
                 safe(&physical)?;
                 let target = physical.symlink_metadata()?;
-                Some(stamp_path(path, Some(&physical), &target, window)?)
+                Some(stamp_path(&physical, &target, window)?)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -265,20 +230,15 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
         let id = file::id_at(path)?;
         Stamp::identity((id.device, id.inode))
     } else {
-        stamp_path(path, None, &meta, window)?
+        stamp_path(path, &meta, window)?
     };
     Ok(Some(Name { entry, target }))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn stamp_path(
-    path: &Path,
-    end: Option<&Path>,
-    meta: &std::fs::Metadata,
-    window: Option<Watched<'_>>,
-) -> io::Result<Stamp> {
-    if let Some((window, trees)) = window {
-        window.check_at(end.unwrap_or(path), meta, || trees.lead(path, end, window))?;
+fn stamp_path(path: &Path, meta: &std::fs::Metadata, window: Option<&Window>) -> io::Result<Stamp> {
+    if let Some(window) = window {
+        window.check(meta)?;
     }
     let id = file::id_at(path)?;
     Ok(Stamp {
@@ -298,13 +258,12 @@ mod tests {
     use crate::inputs::recent::Reader;
 
     fn compare(ancestors: &Ancestors) -> io::Result<()> {
-        let window = Window {
+        ancestors.verify(&Window {
             not_before: (i64::MAX, 0),
             threads: 1,
             reader: Reader::current()?,
             left_out: crate::inputs::recent::LeftOut::default(),
-        };
-        ancestors.verify(&window, &Trees::of(&Roots::default()))
+        })
     }
 
     #[test]
@@ -348,20 +307,18 @@ mod tests {
     }
     #[test]
     fn a_link_another_checkout_makes_to_a_resolution_name_is_no_change() {
+        use std::os::unix::fs::PermissionsExt;
         let fixture = tempfile::tempdir().unwrap();
         let package = fixture.path().join("package");
         let name = package.join("package.json");
         std::fs::create_dir(&package).unwrap();
         std::fs::write(&name, "{}").unwrap();
-        let observed = || {
-            let mut roots = Roots::default();
-            roots.tree(package.clone());
-            let mut ancestors = Ancestors::default();
-            ancestors.record(&roots).unwrap();
-            ancestors
-        };
-        let time = || file::changed(&name.metadata().unwrap());
-        let (mut first, also_first, before) = (observed(), observed(), time());
+        let mut roots = Roots::default();
+        roots.tree(package.clone());
+        let mut ancestors = Ancestors::default();
+        ancestors.record(&roots).unwrap();
+        let time = || file::changed(&name.metadata().unwrap()).unwrap();
+        let before = time();
         for round in 0..5_000 {
             std::fs::hard_link(&name, fixture.path().join(format!("copy-{round}"))).unwrap();
             if time() != before {
@@ -370,50 +327,37 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert_ne!(time(), before, "the link never showed");
-        let now = name.metadata().unwrap();
         let window = Window {
-            not_before: file::changed(&now).unwrap(),
+            not_before: time(),
             threads: 1,
             reader: Reader::current().unwrap(),
             left_out: crate::inputs::recent::LeftOut::default(),
         };
-        assert!(file::modified(&now) < window.not_before);
-        let mut roots = Roots::default();
-        roots.tree(package.clone());
-        let trees = Trees::of(&roots);
-        first.verify(&window, &trees).unwrap();
-        let mut later = observed();
-        first.add(observed()).unwrap();
-        later.add(also_first).unwrap();
-        later.verify(&window, &trees).unwrap();
-        first.verify(&window, &trees).unwrap();
-        let nowhere = Roots::default();
-        let outside = first.verify(&window, &Trees::of(&nowhere));
-        assert!(outside.is_err(), "no scanned tree holds the name");
-
         let written = name.metadata().unwrap().modified().unwrap();
-        std::fs::write(&name, "{ }").unwrap();
-        let open = std::fs::File::options().write(true).open(&name).unwrap();
-        open.set_modified(written).unwrap();
-        assert!(compare(&first).is_err(), "another size under the old time");
-    }
-    #[test]
-    fn a_linked_name_under_another_owner_is_a_change_in_either_order() {
-        let at = |changed, group| Stamp {
-            owner: (7, group),
-            changed: (changed, 0),
-            linked: true,
-            ..Stamp::identity((1, 2))
+        assert!(file::modified(&name.metadata().unwrap()) < window.not_before);
+        ancestors.verify(&window).unwrap();
+
+        let set_mode = |mode| std::fs::set_permissions(&name, PermissionsExt::from_mode(mode));
+        let mode = name.metadata().unwrap().permissions().mode();
+        set_mode(0o700).unwrap();
+        assert!(ancestors.verify(&window).is_err(), "another mode");
+        set_mode(mode).unwrap();
+        ancestors.verify(&window).unwrap();
+
+        let resize = |text: &str| {
+            std::fs::write(&name, text).unwrap();
+            let open = std::fs::File::options().write(true).open(&name).unwrap();
+            open.set_modified(written).unwrap();
         };
-        assert!(at(1, 3).same(&at(2, 3)));
-        assert!(!at(1, 3).same(&at(2, 4)));
-        for (one, other) in [(at(1, 3), at(2, 3)), (at(2, 3), at(1, 3))] {
-            assert_eq!(one.earlier(other).unwrap().changed, (1, 0));
-        }
-        let left = Stamp {
-            linked: false,
-            ..at(2, 3)
-        };
-        assert!(left.earlier(at(1, 3)).is_none(), "one name is left");
+        resize("{ }");
+        assert!(
+            ancestors.verify(&window).is_err(),
+            "another size under the old time"
+        );
+        resize("{}");
+        ancestors.verify(&window).unwrap();
+
+        std::fs::write(package.join("new"), "").unwrap();
+        assert!(ancestors.verify(&window).is_err(), "its folder changed too");
     }
 }
