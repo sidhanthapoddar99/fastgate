@@ -56,11 +56,12 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
 const REMOVAL_TIME: Duration = Duration::from_secs(30);
 
 /// Waits for Docker's word that the container `id` is gone, for at most [`REMOVAL_TIME`]. Docker
-/// repeats the events of the last minutes first, so a removal that ended before this call counts.
+/// repeats the events it still knows first, so a removal that ended before this call counts. They
+/// are asked for from the start of time, because a remote engine can have another clock.
 fn wait_removed(id: &str) {
     let mut command = Command::new("docker");
     let container = format!("container={id}");
-    command.args(["events", "--since", "10m", "--filter", &container]);
+    command.args(["events", "--since", "1", "--filter", &container]);
     command.args(["--filter", "event=destroy"]);
     wait_for_line(command, REMOVAL_TIME);
 }
