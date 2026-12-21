@@ -113,6 +113,16 @@ fn run(sample: &Sample, targets: &[&str]) -> Value {
     doc
 }
 
+/// A gate over every target with eight threads and `memory`.
+fn gate(sample: &Sample, memory: &str) {
+    let limits = ["--max-threads", "8", "--max-memory", memory];
+    let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
+    let home = sample.home.path().join("fastgate");
+    let settings = [FIXED_QUEUE, LIGHT_JOBS];
+    let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &settings);
+    assert_eq!(exit, 0, "{doc}");
+}
+
 /// `peer` has half the threads until six build jobs ended. Once it is done nothing else can use
 /// the cores, so the build that started beside it runs on all of them.
 #[test]
@@ -166,13 +176,72 @@ fn the_builds_of_a_gate_stay_within_the_jobs_its_memory_funds() {
         &[("alpha", 8, 1), ("beta", 8, 1)],
     );
     let root = sample.dir.path();
-    let limits = ["--max-threads", "8", "--max-memory", "9GiB"];
-    let args = [&["gate", "--test-all", "--json"], &limits[..]].concat();
-    let home = sample.home.path().join("fastgate");
-    let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, LIGHT_JOBS]);
-    assert_eq!(exit, 0, "{doc}");
+    gate(&sample, "9GiB");
     let jobs = spans(root, "build-times");
     assert_eq!((jobs.len(), most(&jobs, 0.0)), (16, 4), "{jobs:?}");
+}
+
+/// A case takes 1.5 GiB and a compiler job 2 GiB of one amount of memory, whichever of them
+/// started first. The cases of `early` run while `late` builds, and together they fit in it.
+#[test]
+fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
+    if guard_off() {
+        return;
+    }
+    let sample = workspace(
+        &format!("{}{}", rust("early"), rust("late")),
+        &[("early", 0, 24), ("late", 24, 1)],
+    );
+    let root = sample.dir.path();
+    gate(&sample, "9GiB");
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    let at = |spans: &[Span], moment: f64| {
+        let running = |span: &&Span| span.from <= moment && moment < span.to;
+        spans.iter().filter(running).count() as f64
+    };
+    let held = |moment: f64| 2.0 * at(&jobs, moment) + 1.5 * at(&cases, moment);
+    let starts = jobs.iter().chain(&cases).map(|span| span.from);
+    let most = starts.map(held).fold(0.0, f64::max);
+    assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
+}
+
+/// The build of `long` takes longer than `short` may take in all. Waiting for its turn is not a
+/// part of `short`'s own time.
+#[test]
+fn a_target_that_waits_for_its_turn_to_build_keeps_its_time_limit() {
+    let config = format!(
+        "[share]\ncpu = '8'\n{}{}timeout = '8s'\n",
+        rust("long"),
+        rust("short")
+    );
+    let sample = workspace(&config, &[("long", 88, 1), ("short", 1, 1)]);
+    run(&sample, &["long", "short"]);
+}
+
+/// Only the compile call is wide. `big` may use two threads for its cases, though it builds with
+/// all of the run's.
+#[test]
+fn a_wide_build_leaves_the_targets_own_cap_to_its_cases() {
+    let config = format!("[share]\ncpu = '8'\n{}threads = 2\n", rust("big"));
+    let sample = workspace(&config, &[("big", 16, 12)]);
+    let root = sample.dir.path();
+    run(&sample, &["big"]);
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert_eq!(most(&cases, 0.0), 2, "{cases:?}");
+    assert_eq!(most(&jobs, 0.0), SHARE, "{jobs:?}");
+}
+
+/// A project that asks for fewer compiler jobs than the run has threads gets what it asked for.
+#[test]
+fn a_smaller_job_count_of_the_project_stays() {
+    let config = format!(
+        "[share]\ncpu = '8'\n{}[target.big.env]\nCARGO_BUILD_JOBS = '3'\n",
+        rust("big")
+    );
+    let sample = workspace(&config, &[("big", 9, 1)]);
+    run(&sample, &["big"]);
+    let jobs = spans(sample.dir.path(), "build-times");
+    assert_eq!(most(&jobs, 0.0), 3, "{jobs:?}");
 }
 
 /// `early` has nothing slow to build, and its cases run while `late` still builds.
