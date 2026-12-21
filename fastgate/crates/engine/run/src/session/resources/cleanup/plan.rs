@@ -80,6 +80,26 @@ impl Step {
             .collect()
     }
 
+    fn programs(
+        root: &Path,
+        tool: &str,
+        args: &[String],
+        env: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<PathBuf, Option<inspect::Identity>>, String> {
+        let mut chain = Self::chain(root, tool, env)?;
+        let mut words = vec![tool.to_owned()];
+        words.extend_from_slice(args);
+        let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
+        for program in crate::verdict_cache::wrapped_tools(&words)? {
+            let inner = Self::chain(root, &program, env)?;
+            if inner.keys().any(|path| root.join(path).starts_with(dir)) {
+                return Err("a stop program cannot come from private state".into());
+            }
+            chain.extend(inner);
+        }
+        Ok(chain)
+    }
+
     fn check_operands(
         root: &Path,
         tool: &str,
@@ -139,7 +159,7 @@ impl Step {
         }
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
         Self::check_operands(root, &tool, &args, Path::new(dir), names)?;
-        let chain = Self::chain(root, &tool, &env)?;
+        let chain = Self::programs(root, &tool, &args, &env)?;
         Ok(Self {
             tool,
             args,
@@ -161,26 +181,25 @@ impl Step {
             .map_err(|_| CHANGED)?
             .into_string()
             .map_err(|_| CHANGED)?;
-        if Self::chain(snapshot, tool.to_str().ok_or(CHANGED)?, &env)? != self.chain {
+        let dir = self.env.get("FASTGATE_DIR").ok_or(CHANGED)?;
+        let mut args = self.args.clone();
+        for arg in &mut args {
+            let (flag, value) = crate::resource_command::operand(arg);
+            let path = Path::new(value);
+            if !path.starts_with(dir)
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                *arg = format!("{flag}{}", snapshot.join(relative).display());
+            }
+        }
+        if Self::programs(snapshot, tool.to_str().ok_or(CHANGED)?, &args, &env)? != self.chain {
             return Err(CHANGED.into());
         }
         let mut cmd = Command::new(tool);
         for (k, _) in std::env::vars_os() {
             cmd.env_remove(k);
         }
-        cmd.current_dir(snapshot).envs(env);
-        let dir = self.env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        for arg in &self.args {
-            let (flag, value) = crate::resource_command::operand(arg);
-            let path = Path::new(value);
-            if !path.starts_with(dir)
-                && let Ok(relative) = path.strip_prefix(root)
-            {
-                cmd.arg(format!("{flag}{}", snapshot.join(relative).display()));
-            } else {
-                cmd.arg(arg);
-            }
-        }
+        cmd.current_dir(snapshot).envs(env).args(args);
         Ok(cmd)
     }
 }

@@ -331,6 +331,10 @@ fn private_resource_receipts_are_outside_checkout_globs_but_real_matches_are_inp
 #[test]
 fn mutable_instance_data_cannot_supply_the_cleanup_script() {
     for cmd in [
+        "[env, '{dir}/retire']",
+        "[env, 'unresolved-cleanup-tool']",
+        "[python3, -W, error, '{dir}/stop.py']",
+        "[python3, -X, dev, '{dir}/stop.py']",
         "[sh, '{dir}/stop.sh']",
         "[python3, '-B', '{dir}/stop.py']",
         "[python3, '-O', '{dir}/stop.py']",
@@ -382,4 +386,24 @@ fn an_existing_private_file_is_not_a_checkout_script() {
             "{doc}"
         );
     });
+}
+
+#[test]
+fn verified_wrapper_and_python_option_values_keep_the_script_and_state_distinct() {
+    for option in ["-W, error", "-X, dev"] {
+        fixture(|p, path, env| {
+            fs::write(p.dir.path().join("stop.py"), "import os,sys\nassert sys.argv[1]==os.environ['FASTGATE_DIR']\nos.execv('/bin/sh',['sh','stop.sh'])\n").unwrap();
+            change(p, |s| {
+                s.replace(
+                    "[sh, stop.sh]",
+                    &format!("[env, python3, {option}, stop.py, '{{dir}}']"),
+                )
+            });
+            let (doc, out) = p.json(RUN, env);
+            assert!(
+                out.status.success() && !path.join("owner").exists(),
+                "{doc}"
+            );
+        });
+    }
 }

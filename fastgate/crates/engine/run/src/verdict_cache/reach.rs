@@ -17,6 +17,21 @@ pub(crate) fn shell_source(words: &[String]) -> Option<&str> {
     }
 }
 
+/// Also resolve the programs launched through transparent wrappers.
+/// An embedded shell can itself dispatch through env or exec.
+pub(crate) fn wrapped_tools(words: &[String]) -> Result<Vec<String>, String> {
+    let mut names: Vec<_> = argv::wrapped(words)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    if let Some(body) = shell_source(words) {
+        for call in shell::parse(body).calls {
+            names.extend(argv::wrapped(&call.words)?.into_iter().map(str::to_owned));
+        }
+    }
+    Ok(names)
+}
+
 /// File operands that an interpreter executes, distinct from the data
 /// arguments following a verified script.
 pub(crate) fn resource_scripts(words: &[String]) -> Result<Vec<&str>, String> {
