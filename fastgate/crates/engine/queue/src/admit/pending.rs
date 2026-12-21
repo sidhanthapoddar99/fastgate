@@ -1,5 +1,6 @@
 //! Ticket publication and one planning attempt.
 
+mod recovery;
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
@@ -24,7 +25,7 @@ pub(super) struct Pending {
     started: Instant,
     last_wait: Option<String>,
     inventory: Option<u64>,
-    tried: Option<(u64, std::mem::Discriminant<Reason>)>,
+    tried: Option<(u64, Instant)>,
 }
 
 pub(super) enum Step {
@@ -85,29 +86,6 @@ impl Queue {
                 }
             }
         }
-    }
-
-    // Cleanup has its own bounded retirement and journal window. Never
-    // inherit the waiting ticket's I/O deadline once a stop has begun.
-    fn reclaim(&self, pending: &mut Pending, waiting: WaitFor<'_>, reason: &Reason) -> Result<()> {
-        let Some((home, reclaim)) = &self.reclaim_services else {
-            return Ok(());
-        };
-        let check = || {
-            let run = &pending.ticket.run;
-            waiting.check(run)?;
-            if self.store.cancelled(&pending.ticket.registration())? {
-                return Err(cancelled(run));
-            }
-            pending.file.touch()
-        };
-        check()?;
-        if reclaim(&self.store, home, &pending.ticket, reason, &check)? {
-            pending.tried = None;
-        }
-        // Return to the outer attempt even on failure. A release may
-        // have changed the disk, the waiter order or the grants.
-        check()
     }
 
     /// Runs an agent starts together register a few milliseconds apart, and the first to plan would
@@ -347,16 +325,11 @@ impl Queue {
                 return Ok(None);
             }
         }
-        let run = &pending.ticket.run;
-        waiting_for.check(run)?;
-        if let Some(inventory) = pending.inventory {
-            let attempt = (inventory, std::mem::discriminant(cause));
-            if pending.tried != Some(attempt) {
-                pending.tried = Some(attempt);
-                return Ok(Some(Step::Recover(cause.clone())));
-            }
+        waiting_for.check(&pending.ticket.run)?;
+        if pending.recovery_due(cause, waiting_for.mode().poll().is_some()) {
+            return Ok(Some(Step::Recover(cause.clone())));
         }
-        waiting_for.check(run)?;
+        let run = &pending.ticket.run;
         let poll = waiting_for
             .mode()
             .poll()

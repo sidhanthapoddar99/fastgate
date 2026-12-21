@@ -92,6 +92,7 @@ fn kept_generation_has_one_owner_and_recovers_by_exact_registration() {
     assert_ne!(again.registration(), &initial);
     again.change(None, Some("next")).unwrap();
     drop(again);
+    assert!(store.claim_service_recovery(&initial).unwrap().is_none());
     assert!(
         store
             .services_retired(&initial, &BTreeSet::from(["next".into()]))
@@ -248,4 +249,51 @@ fn kept_generation_reads_a_single_registration_during_turnover() {
         );
         assert!(rx.recv().unwrap().unwrap().is_empty());
     });
+}
+
+#[test]
+fn a_blocked_ticket_rechecks_a_transient_recovery_miss_and_stays_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("queue")).unwrap();
+    let first = borrower(&store, "first");
+    first.register_service("return".into()).unwrap();
+    first.release().unwrap();
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: dir.path().join("home"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.cgroups.clear();
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(2, 16 * COST, 16 * COST));
+    queue.reclaim_services = Some((home, |store, home, ticket, _, _| {
+        if std::fs::create_dir(home.root().join("attempted")).is_ok() {
+            return Ok(false);
+        }
+        let (_send, wait) = std::sync::mpsc::channel::<()>();
+        let _ = wait.recv_timeout(Duration::from_millis(crate::store::STALL_MS + 200));
+        assert!(
+            store.scan()?.tickets.iter().any(|t| t.run == ticket.run),
+            "ticket stalled during cleanup"
+        );
+        let (reg, keys) = store.abandoned_services()?.pop().unwrap();
+        let (_guard, _) = store.claim_service_recovery(&reg)?.unwrap();
+        store.services_retired(&reg, &keys)?;
+        Ok(true)
+    }));
+    let req = crate::ticket::fixture(
+        fastgate_base::RunId::new("contender").unwrap(),
+        dir.path(),
+        "p",
+        "work",
+        1,
+        COST,
+    );
+    let end = std::time::Instant::now() + Duration::from_secs(9);
+    queue
+        .admit(req, fastgate_schedule::Wait::Until(end), &mut |_| {})
+        .unwrap()
+        .release()
+        .unwrap();
 }

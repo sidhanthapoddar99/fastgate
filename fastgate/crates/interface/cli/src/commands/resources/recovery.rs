@@ -134,26 +134,33 @@ impl Report {
             if gc {
                 if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
                     check()?;
-                    self.inspect(root, &retired, current, true);
+                    self.inspect(root, &retired, current, true, check)?;
                     if self.pressure && self.rows.iter().any(|r| r.state == "retired") {
                         // Replan against actual capacity after every returned grant.
                         break;
                     }
                 }
             } else {
-                self.inspect(root, &retired, keys, false);
+                self.inspect(root, &retired, keys, false, check)?;
             }
         }
         Ok(())
     }
 
-    fn inspect(&mut self, root: &str, retired: &Retired<'_>, keys: BTreeSet<String>, gc: bool) {
+    fn inspect(
+        &mut self,
+        root: &str,
+        retired: &Retired<'_>,
+        keys: BTreeSet<String>,
+        gc: bool,
+        check: &dyn Fn() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()> {
         let owner = retired.registration;
         if let Some(scope) = helper::scope(root, &keys) {
             if gc && let Err(why) = helper::finish(retired, &keys, scope) {
                 self.errors.push(fault(why));
             }
-            return;
+            return Ok(());
         }
         let mut entries = Vec::new();
         for key in keys {
@@ -163,7 +170,7 @@ impl Report {
                 Err(why) => {
                     self.errors.push(fault(why));
                     if gc {
-                        return;
+                        return Ok(());
                     }
                     continue;
                 }
@@ -175,13 +182,14 @@ impl Report {
         // that exhausted its retry. Drain every old scope before the batch.
         if gc && let Err(why) = retired.quiet(&entries) {
             self.errors.push(fault(why));
-            return;
+            return Ok(());
         }
         for mut entry in entries {
             if gc && !self.available(root, retired, &entry) {
                 continue;
             }
             let state = if gc {
+                check()?;
                 match self.retire(root, &mut entry, retired) {
                     Ok(()) => "retired",
                     Err(why) => {
@@ -191,7 +199,7 @@ impl Report {
                         )));
                         if let Err(why) = retired.confirm_after_failure(root) {
                             self.errors.push(fault(why));
-                            return;
+                            return Ok(());
                         }
                         "retained"
                     }
@@ -211,6 +219,7 @@ impl Report {
                 container: entry.instance.map(|i| i.id),
             });
         }
+        Ok(())
     }
 
     fn available(&mut self, root: &str, retired: &Retired<'_>, entry: &Entry) -> bool {
@@ -314,7 +323,7 @@ pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
         automatic: true,
         ..Default::default()
     };
-    report.inspect(root(&home)?, &retired, keys, true);
+    report.inspect(root(&home)?, &retired, keys, true, &|| Ok(()))?;
     report.checked()
 }
 

@@ -192,10 +192,22 @@ impl Store {
         if !file::id_from_file(held.file())
             .and_then(|id| file::id_at(&path).map(|f| f == id))
             .unwrap_or(false)
-            || self
-                .read_lease(&path)?
-                .is_none_or(|l| l.ticket.registration() != *owner)
         {
+            return Err(unknown(&owner.run, "cleanup lease changed"));
+        }
+        let Some(current) = self.read_lease(&path)? else {
+            return Ok(None);
+        };
+        let actual = current.ticket.registration();
+        if actual != *owner {
+            if actual.run == owner.run
+                && actual.ledger_root == owner.ledger_root
+                && actual.seq > owner.seq
+            {
+                // A new service occupied the name between the candidate
+                // scan and this claim. Its receipt belongs to a later scan.
+                return Ok(None);
+            }
             return Err(unknown(&owner.run, "cleanup lease changed"));
         }
         let launch = self.service_launch(owner)?;
