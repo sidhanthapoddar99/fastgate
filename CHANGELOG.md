@@ -20,6 +20,10 @@ Lint and type checks
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
 
+Databases
+
+- A pytest suite whose workers create and drop their own databases, on `[database.<name>]` or on the shipped PostgreSQL recipe, no longer ends with exit 3 after every test passed. It happened now and then, when PostgreSQL's own cleanup was working in a database that a worker dropped with `DROP DATABASE ... WITH (FORCE)`. If you copied `postgres.sh` into your project, copy it again.
+
 ## 0.5.0
 
 A test can now have a database, a container, a Compose stack or a server of its own. You describe it once, as plain commands in a file. fastgate starts it only for a test that must run, and removes it afterwards.
