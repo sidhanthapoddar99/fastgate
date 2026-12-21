@@ -88,3 +88,18 @@ fn find_asks_the_store_and_counts_against_every_run() {
     let screen = s.screen(120, 40);
     assert!(screen.contains("11 of 500 match"), "{screen}");
 }
+
+#[test]
+fn enter_opens_a_run_past_the_newest_the_document_lists() {
+    let mut doc = many();
+    commands(&mut doc).listed.limit = 10;
+    let mut s = Stage::new(doc);
+    s.press("2 end enter");
+    let crate::app::mode::Mode::Opened(opened) = &s.app().mode else {
+        panic!("the run opens: {:?}", s.app().notice);
+    };
+    let crate::app::opened::What::Run(run) = &opened.what else {
+        panic!("a run opens");
+    };
+    assert_eq!(run.id, format!("w{}", RUNS - 1));
+}
