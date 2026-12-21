@@ -6,6 +6,7 @@ mod memory;
 mod ordering;
 mod priority;
 mod sharing;
+mod warm;
 
 use super::*;
 use crate::model::{Cap, Class, Kept, LockMode, Slot};

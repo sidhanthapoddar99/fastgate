@@ -162,6 +162,13 @@ impl Ask {
 }
 
 impl Ask {
+    pub fn external_minimum(&self) -> u64 {
+        self.shared_memory
+            .values()
+            .copied()
+            .fold(0, u64::saturating_add)
+    }
+
     /// Whether this asks for named slots and locks alone: a claim under an enclosing run, which
     /// adds no load to the machine.
     pub fn claims_only(&self) -> bool {
@@ -182,6 +189,11 @@ pub struct Ask {
     pub temp: Option<TempLimits>,
     #[serde(default)]
     pub slots: BTreeMap<String, Slot>,
+    /// Named external allowances included in memory. Each root borrower
+    /// excludes the full amount from its own process limit. Older readers
+    /// count it again for every borrower, which can only reduce admission.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared_memory: BTreeMap<String, u64>,
     #[serde(default)]
     pub locks: BTreeMap<String, LockMode>,
     /// It starts only when no other run holds a lease, and nothing new starts beside it.

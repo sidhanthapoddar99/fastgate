@@ -1,8 +1,8 @@
 //! One pass over the waiters in order: each gets the room left after the runs before it, and a
 //! waiter that cannot start may hold back those after it.
 
-use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
+use super::{charges::Charges, room::Room};
 use crate::model::{CgroupMemory, LockMode, Ticket};
 use fastgate_base::RunId;
 use std::collections::BTreeMap;
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// For each cgroup a waiter names, what the running leases under it count against its limit: their
 /// grants, or what they use when that is more.
-pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathBuf, u64> {
+pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathBuf, Charges> {
     let mut spent = BTreeMap::new();
     for b in waiters.iter().flat_map(|w| &w.bounds) {
         if spent.contains_key(&b.dir) {
@@ -24,7 +24,10 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
             .filter(under)
-            .fold(0, |spent: u64, live| spent.saturating_add(live.charged()));
+            .fold(Charges::default(), |mut spent, live| {
+                spent.take(&live.lease.ticket, live.charged());
+                spent
+            });
         spent.insert(b.dir.clone(), charges);
     }
     spent
@@ -41,7 +44,7 @@ pub(super) struct Walk<'a> {
     /// Whether an earlier run waits for memory, so a run granted after it passes it.
     pub passing: bool,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
-    pub spent: BTreeMap<PathBuf, u64>,
+    pub spent: BTreeMap<PathBuf, Charges>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
     pub claims: std::rc::Rc<BTreeMap<String, Vec<Claim>>>,
     pub child_rooms: &'a BTreeMap<crate::model::Registration, Result<u64, String>>,
@@ -128,7 +131,7 @@ impl Walk<'_> {
         if w.ticket.allocation_parent().is_none() {
             for b in &w.bounds {
                 let charge = self.spent.entry(b.dir.clone()).or_default();
-                *charge = charge.saturating_add(memory);
+                charge.take(&w.ticket, memory);
             }
         }
     }
@@ -140,7 +143,7 @@ impl Walk<'_> {
             return self.room.settled(&w.ticket);
         }
         let bounds = w.bounds.iter().map(|b| {
-            let spent = self.spent.get(&b.dir).copied().unwrap_or_default();
+            let spent = self.spent.get(&b.dir).map_or(0, |s| s.other(&w.ticket));
             let room = b.read.as_ref().map_or(0, CgroupMemory::room);
             room.saturating_sub(spent)
         });
@@ -220,14 +223,14 @@ impl Walk<'_> {
 }
 
 /// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
-fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, u64>) -> Result<(), Reason> {
+fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>) -> Result<(), Reason> {
     let need = w.ticket.ask.memory;
     for b in w.bounds.iter().filter(|_| need > 0) {
         let m = b
             .read
             .as_ref()
             .map_err(|why| Reason::Unprobed { why: why.clone() })?;
-        let charged = spent.get(&b.dir).copied().unwrap_or_default();
+        let charged = spent.get(&b.dir).map_or(0, |s| s.other(&w.ticket));
         let room = m.room().saturating_sub(charged);
         if room < need {
             return Err(Reason::Cgroup {

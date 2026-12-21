@@ -481,6 +481,7 @@ fn explicit_exec_cutoff_child() {
             temp: None,
             locks: Default::default(),
             slots: Default::default(),
+            shared_memory: Default::default(),
             alone: false,
             grow: None,
         },

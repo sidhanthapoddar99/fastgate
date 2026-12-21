@@ -13,6 +13,7 @@ impl Ask {
             memory,
             temp: None,
             slots: Default::default(),
+            shared_memory: Default::default(),
             locks: Default::default(),
             alone: false,
             grow: None,
