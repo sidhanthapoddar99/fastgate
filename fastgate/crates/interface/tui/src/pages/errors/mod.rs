@@ -146,6 +146,10 @@ impl PageModel for Errors {
         Copied::cause(self.rows[at].cause.newest())
     }
 
+    fn linked_run(&self, cx: &Cx<'_>, at: usize) -> Option<String> {
+        detail::newest_run(cx, &self.rows[at]).map(|run| run.id.clone())
+    }
+
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)> {
         at.map_or_else(Vec::new, |at| {
             explain::explain(cx, &self.rows[at], self.capped)

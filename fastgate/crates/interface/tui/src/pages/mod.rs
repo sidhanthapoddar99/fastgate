@@ -267,6 +267,11 @@ pub(crate) trait PageModel {
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
+    /// The run the row came from, which `o` and the detail's open button show on the Runs page.
+    /// `None` where a row has none, or its run is no longer listed.
+    fn linked_run(&self, _cx: &Cx<'_>, _at: usize) -> Option<String> {
+        None
+    }
     /// What `?` says of the selected row: each unknown with its reason, each estimate's working.
     fn explain(&self, cx: &Cx<'_>, at: Option<usize>) -> Vec<(String, String)>;
 }

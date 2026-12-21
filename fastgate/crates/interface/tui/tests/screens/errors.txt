@@ -56,14 +56,14 @@
  │ Memory         65% │ │                                                                                             ▐
  │ ━━━━━━━━━━━╸────── │ │ Where     tests/sidebar.spec.ts:31:5 · web                                                  ▐
  │ 18.6/41.3/64.0 GiB │ │                                                                                             ▐
- │                    │ │ slot-3    failed 14:24, and no pass is kept                                                 ▐
- │ Writes    212 MB/s │ │                                                                                             ▐
+ │                    │ │ slot-3    failed 14:24, and no pass is kept                                                 │
+ │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │ Met       once                                                                              │
  │ fastgate slot-3    │ │                                                                                             │
  │ ○ this project     │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log                    │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 3 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -92,8 +92,8 @@
  │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps │
  │                    │ │                                                                        │ │ │ its width'                                             │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
+ │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3                            │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                             ? explain  q quit
 === a broken file, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -146,14 +146,14 @@
  │ Memory         65% │ │ │ 12 | total.min(limit)                                                                     ▐
  │ ━━━━━━━━━━━╸────── │ │ │ | ^^^^^ not found in this scope                                                           ▐
  │ 18.6/41.3/64.0 GiB │ │                                                                                             ▐
- │                    │ │ Where     crates/core/src/lib.rs:12:5 · api, web, worker and cli                            ▐
+ │                    │ │ Where     crates/core/src/lib.rs:12:5 · api, web, worker and cli                            │
  │ Writes    212 MB/s │ │                                                                                             │
  │                    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:27, and not passed since                │
  │ fastgate slot-3    │ │                                                                                             │
  │ ○ this project     │ │ Met       in at least 5 runs, first 13:12 at 90ad7f1                                        │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 5 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === some tests passed since, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -185,16 +185,16 @@
  │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
  │                    │ │ │ assertion `left == right` failed: create returns 201                                      ▐
  │ Memory         65% │ │ Compared  left   409                                                                        ▐
- │ ━━━━━━━━━━━╸────── │ │           right  201                                                                        ▐
+ │ ━━━━━━━━━━━╸────── │ │           right  201                                                                        │
  │ 18.6/41.3/64.0 GiB │ │                  ^ first difference                                                         │
  │                    │ │                                                                                             │
  │ Writes    212 MB/s │ │ Where     crates/api/tests/projects.rs:118:9 · api                                          │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:02, and not passed since                │
  │ ○ this project     │ │           Some tests passed since (14:07), but no full run has.                             │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 10 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Errors   What fails, how often, and since when?
@@ -308,7 +308,7 @@
  │                    │ │ │       "ok": true,                                                                         │
  │ fastgate slot-3    │ │ │       "exit_code": 0,                                                                     │
  │ ○ this project     │ │ │       "summary": {                                                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 16 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
 === a printed value, 160 by 48 ===
@@ -354,8 +354,8 @@
  │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leav │
  │                    │ │                                                                        │ │ │ es_no_result'                                          │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ │ fastgate slot-3    │ │                                                                        │ │ Its newest run is not among the runs listed.             │
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
  find: unix_wait▏   1 of 18 match
@@ -400,8 +400,8 @@
  │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast cli-tests --case                                      │
  │ Memory         65% │ │                                                                                                         │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'               │
  │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
- │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ Writes    212 MB/s │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
@@ -440,8 +440,8 @@
  │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast fastgate --case                                       │
  │                    │ │                                                                                                         │ │ │ 'unseen::spelled::a_prefix_matches_its_word'                                      │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
@@ -489,14 +489,14 @@
  │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
  │                    │ │ │ the committed contract names no change: {                                                 ▐
  │ Memory         65% │ │ │   "schema_version": 1,                                                                    ▐
- │ ━━━━━━━━━━━╸────── │ │ │   "command": "run",                                                                       ▐
+ │ ━━━━━━━━━━━╸────── │ │ │   "command": "run",                                                                       │
  │ 18.6/41.3/64.0 GiB │ │ │   "ok": true,                                                                             │
  │                    │ │ │   "exit_code": 0,                                                                         │
  │ Writes    212 MB/s │ │ │   "run_id": "1797757765804"                                                               │
  │                    │ │ │ }                                                                                         │
  │ fastgate slot-3    │ │                                                                                             │
  │ ○ this project     │ │ Where     crates/vector/tests/contract.rs:99:9 · vector                                     │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 9 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 12 below, J or the wheel ─╯
  find: contract▏   1 of 15 match
  ↑↓ move  Enter keep  Esc clear
 === an error value, 120 by 40 ===
@@ -531,12 +531,12 @@
  │                    │ │ │ called `Result::unwrap()` on an `Err` value: [                                            ▐
  │ Memory         65% │ │ │   Diagnostic {                                                                            ▐
  │ ━━━━━━━━━━━╸────── │ │ │     code: Code { id: "FG2060", exit: Usage },                                             ▐
- │ 18.6/41.3/64.0 GiB │ │ │     cause: "this config is older than 0.4.0"                                              ▐
+ │ 18.6/41.3/64.0 GiB │ │ │     cause: "this config is older than 0.4.0"                                              │
  │                    │ │ │   }                                                                                       │
  │ Writes    212 MB/s │ │ │ ]                                                                                         │
  │                    │ │                                                                                             │
  │ fastgate slot-3    │ │ Where     src/config/own_boundaries.rs:77:41 · rust                                         │
  │ ○ this project     │ │                                                                                             │
- ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
  find: FG2060▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear

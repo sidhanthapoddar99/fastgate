@@ -1,3 +1,4 @@
+mod link;
 mod truth;
 
 use crate::testing::{Stage, blank, busy, committed, fits, fresh, story};

@@ -72,8 +72,8 @@ impl Laid {
         self.lines.len().saturating_sub(self.rows())
     }
 
-    /// Whether `at` is on a copy button of the lines in view.
-    pub(crate) fn copies_at(&self, at: Position) -> bool {
+    /// The button of the lines in view under `at`.
+    pub(crate) fn button_at(&self, at: Position) -> Option<crate::widgets::details::Button> {
         let inner = panel::inner(self.area);
         crate::widgets::details::on_button(inner, &self.lines, self.top, at)
     }

@@ -179,14 +179,14 @@
  │       │ │                                                                                      ▐
  │       │ │ Where     tests/sidebar.spec.ts:31:5 · web                                           ▐
  │       │ │                                                                                      ▐
- │       │ │ slot-3    failed 14:24, and no pass is kept                                          ▐
- │       │ │                                                                                      ▐
+ │       │ │ slot-3    failed 14:24, and no pass is kept                                          │
+ │       │ │                                                                                      │
  │       │ │ Met       once                                                                       │
  │       │ │                                                                                      │
  │       │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log             │
- ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 3 below, J or the wheel ─╯
+ ╰───────╯ ╰────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range            ? explain  q quit
+ ↑↓ select  Enter open log  / find  c copy  o its run  p project  t range         ? explain  q quit
 === Errors at 150 by 45 ===
   ◆ fastgate  0.1.230                                                                         read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -215,8 +215,8 @@
  │                    │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar:   │
  │                    │ │                                                                  │ │ │ keeps its width'                                   │
  │                    │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │                                                      │
+ │                    │ │                                                                  │ │ ── Open the run ───────────────────── [open] o opens │
+ │                    │ │                                                                  │ │ 14:24: harbor · web in slot-3                        │
  │ Machine            │ │                                                                  │ │                                                      │
  │ Processor      72% │ │                                                                  │ │                                                      │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                  │ │                                                      │
@@ -232,7 +232,7 @@
  │ ○ this project     │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                              ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                   ? explain  q quit
 === Errors at 220 by 60 ===
   ◆ fastgate  0.1.230                                                                                                                                               read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -260,8 +260,8 @@
  │                    │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
  │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                 │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
+ │                    │ │                                                                                                         │ │ 14:24: harbor · web in slot-3                                                       │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -293,7 +293,7 @@
  │ ○ this project     │ │                                                                                                         │ │                                                                                     │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                                                                                                    ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                                                                                         ? explain  q quit
 === Speed at 100 by 40 ===
   ◆ fastgate  0.1.230                       read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Speed   What is slow, and is it getting slower?
