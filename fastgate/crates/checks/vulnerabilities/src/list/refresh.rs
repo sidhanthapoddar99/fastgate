@@ -32,6 +32,12 @@ const MOST_MEMORY: u64 = 2 << 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Every(pub u32);
 
+impl Default for Every {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
 /// When a refresh reads a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum When {

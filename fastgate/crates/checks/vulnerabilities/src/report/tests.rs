@@ -28,6 +28,7 @@ fn checked(matches: Vec<Match>) -> Checked {
         lockfiles: vec![Lockfile {
             path: "Cargo.lock".to_owned(),
             language: Language::Rust,
+            key: None,
             outcome: Outcome::Read {
                 packages: 9,
                 elsewhere: 0,

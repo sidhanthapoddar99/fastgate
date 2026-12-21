@@ -3,6 +3,7 @@
 
 use super::{fault, text};
 use crate::frame::spec::Failure;
+use crate::runview::project_id_of;
 use fastgate_base::time::now_ms;
 use fastgate_store::Home;
 use fastgate_vulnerabilities::{Accept, Every, Language, Policy, Report, Severity, Verdict};
@@ -17,6 +18,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Project {
     home: Home,
     root: PathBuf,
+    /// The ID the project gives itself.
+    id: Option<String>,
     rules: Vulnerabilities,
 }
 
@@ -37,6 +40,7 @@ impl Project {
         Self {
             home: home.clone(),
             root: loaded.root.clone(),
+            id: loaded.config.project_id.clone(),
             rules: loaded.config.vulnerabilities.clone(),
         }
     }
@@ -54,19 +58,26 @@ impl Project {
                     .to_owned(),
             ));
         }
+        let repo = Repo::open_kept(&self.root)?;
         let listed;
         let files = match files {
             Some(files) => files,
             None => {
                 // A run and a gate listed the checkout already. A lockfile that came since is in
                 // the next one's answer.
-                listed = Repo::open_kept(&self.root)?.first_candidates()?;
+                listed = repo.first_candidates()?;
                 &listed
             }
         };
         let excluded = |path: &str| self.rules.excludes(path);
         let checked = fastgate_vulnerabilities::check(&self.home, &self.root, files, excluded);
-        Ok(Report::new(checked.map_err(fault)?, &policy, now_ms()))
+        let (checked, now) = (checked.map_err(fault)?, now_ms());
+        let name = || {
+            let id = project_id_of(self.id.as_deref(), || Ok(repo.common_dir()?)).ok()?;
+            Some(id.as_str().to_owned())
+        };
+        fastgate_vulnerabilities::note(&self.home, &self.root, name, &checked, &policy, now);
+        Ok(Report::new(checked, &policy, now))
     }
 
     /// The same for a run or a gate, which has its own answer to give: whatever fails here is an

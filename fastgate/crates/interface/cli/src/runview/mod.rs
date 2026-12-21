@@ -229,7 +229,15 @@ pub(crate) fn project_id_with(
     loaded: &Loaded,
     common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
 ) -> Result<ProjectId, Failure> {
-    Ok(match &loaded.config.project_id {
+    project_id_of(loaded.config.project_id.as_deref(), common_dir)
+}
+
+/// The same from the `project.id` a project gives itself, for a caller without its config.
+pub(crate) fn project_id_of(
+    named: Option<&str>,
+    common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
+) -> Result<ProjectId, Failure> {
+    Ok(match named {
         Some(id) => ProjectId::explicit(id)?,
         None => ProjectId::from_git_common_dir(&common_dir()?),
     })

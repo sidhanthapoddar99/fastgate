@@ -3,7 +3,7 @@
 
 use crate::check::{Checked, Match, Outcome};
 use crate::language::Language;
-use crate::list::{Every, Kind};
+use crate::list::{Every, Kind, ListState};
 use crate::severity::Severity;
 use serde::{Deserialize, Serialize};
 
@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 pub const REFRESH: &str = "fastgate vulnerabilities refresh";
 
 /// The project's rules and this machine's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Policy {
     /// The least severity that makes a gate red. `None`: no finding does.
     pub fail_on: Option<Severity>,
     /// Whether a finding that only development needs can be red.
     pub development: bool,
     pub accept: Vec<Accept>,
+    /// This machine's, so it is not kept with a project's rules.
+    #[serde(skip)]
     pub every: Every,
 }
 
@@ -43,7 +45,7 @@ impl Default for Policy {
             fail_on: None,
             development: true,
             accept: Vec::new(),
-            every: Every(1),
+            every: Every::default(),
         }
     }
 }
@@ -109,6 +111,16 @@ pub struct List {
     pub refreshed_ms: Option<u64>,
     /// Why the last refresh failed.
     pub error: Option<String>,
+}
+
+impl From<(Language, ListState)> for List {
+    fn from((language, state): (Language, ListState)) -> Self {
+        Self {
+            language,
+            refreshed_ms: state.refreshed_ms,
+            error: state.error,
+        }
+    }
 }
 
 /// One lockfile that was read.
@@ -196,18 +208,13 @@ impl Report {
         } else {
             Verdict::Unknown
         };
-        let lists = checked.lists.into_iter().map(|(language, state)| List {
-            language,
-            refreshed_ms: state.refreshed_ms,
-            error: state.error,
-        });
         Self {
             verdict,
             fail_on: policy.fail_on,
             findings,
             unknown,
             lockfiles,
-            lists: lists.collect(),
+            lists: checked.lists.into_iter().map(List::from).collect(),
             excluded: checked.excluded,
             not_checked,
         }

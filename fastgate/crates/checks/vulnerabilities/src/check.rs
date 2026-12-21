@@ -45,6 +45,8 @@ pub struct Lockfile {
     /// From the project's folder.
     pub path: String,
     pub language: Language,
+    /// The name of what is kept of it. `None` when it could not be read.
+    pub(crate) key: Option<String>,
     pub outcome: Outcome,
 }
 
@@ -61,6 +63,16 @@ pub enum Outcome {
     NoList,
     /// Nothing is known about it, for this reason.
     Unknown(String),
+}
+
+impl Outcome {
+    pub(crate) fn of(lock: &Lock, matches: Vec<Match>) -> Self {
+        Self::Read {
+            packages: lock.packages.len(),
+            elsewhere: lock.elsewhere,
+            matches,
+        }
+    }
 }
 
 /// What a check of a project showed.
@@ -143,6 +155,7 @@ pub fn check(
                 checked.lockfiles.push(Lockfile {
                     path: found.path.clone(),
                     language: found.language,
+                    key: None,
                     outcome: Outcome::Unknown(why),
                 });
                 continue;
@@ -152,13 +165,10 @@ pub fn check(
         checked.lockfiles.push(Lockfile {
             path: found.path.clone(),
             language: found.language,
+            key: Some(read.key.clone()),
             outcome: match read.matches.as_ref().filter(|_| generation > 0) {
                 None => Outcome::NoList,
-                Some(matches) => Outcome::Read {
-                    packages: read.lock.packages.len(),
-                    elsewhere: read.lock.elsewhere,
-                    matches: matches.clone(),
-                },
+                Some(matches) => Outcome::of(&read.lock, matches.clone()),
             },
         });
         match read.used_ms {
@@ -173,15 +183,15 @@ pub fn check(
     }
     let used: Vec<&str> = used.iter().map(String::as_str).collect();
     table.used(&used, now);
+    // Before a list was ever read there is nothing to match, and the refresh that brings it
+    // matches what is kept here.
     let keep: Vec<_> = (fresh.iter())
-        .filter_map(|(read, language, generation)| {
-            Some(crate::list::Keep {
-                key: &read.key,
-                language: *language,
-                lock: &read.lock,
-                generation: *generation,
-                matches: read.matches.as_deref()?,
-            })
+        .map(|(read, language, generation)| crate::list::Keep {
+            key: &read.key,
+            language: *language,
+            lock: &read.lock,
+            generation: *generation,
+            matches: read.matches.as_deref().unwrap_or_default(),
         })
         .collect();
     table.keep(&keep, now);

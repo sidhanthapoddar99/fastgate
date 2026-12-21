@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS lockfile (
     generation INTEGER NOT NULL, matches TEXT NOT NULL,
     used_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS project (
+    root TEXT PRIMARY KEY, name TEXT NOT NULL,
+    checked_ms INTEGER NOT NULL, noted TEXT NOT NULL
+) WITHOUT ROWID;
 ";
 
 /// How long the first opening and a refresh wait for another writer. A check never waits.
@@ -349,12 +353,12 @@ impl Table {
         kept.map_err(unread)
     }
 
-    /// Notes that the lockfiles of these keys are still in use, once a day. It never waits either.
+    /// Notes that the lockfiles of these keys are still in use, once a day.
     pub(crate) fn used(&mut self, keys: &[&str], now: u64) {
-        if keys.is_empty() || self.conn.busy_timeout(Duration::ZERO).is_err() {
+        if keys.is_empty() {
             return;
         }
-        drop(self.write(|tx| {
+        self.try_write(|tx| {
             for key in keys {
                 tx.execute(
                     "UPDATE lockfile SET used_ms = ?2 WHERE key = ?1",
@@ -362,17 +366,57 @@ impl Table {
                 )?;
             }
             Ok(())
-        }));
+        });
+    }
+
+    /// Writes what the next check would write too, so it never waits for another writer.
+    fn try_write(&mut self, write: impl FnOnce(&Transaction<'_>) -> Sql<()>) {
+        if self.conn.busy_timeout(Duration::ZERO).is_ok() {
+            drop(self.write(write));
+        }
         drop(self.conn.busy_timeout(PATIENCE));
     }
 
-    /// Keeps what a check found. It never waits for another writer, because the next check finds
-    /// the same.
+    /// When the checkout at `root` was checked last, and what was noted of it.
+    pub(crate) fn noted(&self, root: &str) -> Result<Option<(u64, String)>, String> {
+        let sql = "SELECT checked_ms, noted FROM project WHERE root = ?1";
+        let read = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?));
+        let noted = self.conn.query_row(sql, [root], read).optional();
+        noted.map_err(unread)
+    }
+
+    /// Every checkout with its project's name, the one checked last first.
+    pub(crate) fn every_noted(&self) -> Result<Vec<(String, String, u64, String)>, String> {
+        let read = || -> Sql<Vec<_>> {
+            let sql = "SELECT root, name, checked_ms, noted FROM project ORDER BY checked_ms DESC";
+            let mut asked = self.conn.prepare(sql)?;
+            let row = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?));
+            asked.query_map([], row)?.collect()
+        };
+        read().map_err(unread)
+    }
+
+    pub(crate) fn note(&mut self, root: &str, project: &str, now: u64, noted: &str) {
+        self.try_write(|tx| {
+            let sql = "INSERT OR REPLACE INTO project VALUES (?1, ?2, ?3, ?4)";
+            tx.execute(sql, params![root, project, now, noted])
+                .map(drop)
+        });
+    }
+
+    pub(crate) fn forget(&mut self, root: &str) {
+        self.try_write(|tx| {
+            let sql = "DELETE FROM project WHERE root = ?1";
+            tx.execute(sql, [root]).map(drop)
+        });
+    }
+
+    /// Keeps what a check found.
     pub(crate) fn keep(&mut self, lockfiles: &[Keep<'_>], now: u64) {
-        if lockfiles.is_empty() || self.conn.busy_timeout(Duration::ZERO).is_err() {
+        if lockfiles.is_empty() {
             return;
         }
-        drop(self.write(|tx| {
+        self.try_write(|tx| {
             for kept in lockfiles {
                 tx.execute(
                     "INSERT OR REPLACE INTO lockfile VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -387,8 +431,7 @@ impl Table {
                 )?;
             }
             Ok(())
-        }));
-        drop(self.conn.busy_timeout(PATIENCE));
+        });
     }
 
     /// The lockfiles whose matches are older than their list, after those that no check read for
@@ -400,6 +443,7 @@ impl Table {
         self.write(|tx| {
             let old = now.saturating_sub(FORGOTTEN_MS);
             tx.execute("DELETE FROM lockfile WHERE used_ms < ?1", [old])?;
+            tx.execute("DELETE FROM project WHERE checked_ms < ?1", [old])?;
             let sql = "SELECT k.key, k.language, l.generation, k.packages FROM lockfile k
                        JOIN list l ON l.language = k.language WHERE k.generation != l.generation";
             let mut asked = tx.prepare(sql)?;

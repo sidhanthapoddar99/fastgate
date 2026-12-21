@@ -6,6 +6,7 @@ mod check;
 mod language;
 mod list;
 mod lockfile;
+mod projects;
 mod report;
 mod severity;
 /// A made-up list and its server, for the tests of the crates that use this one.
@@ -18,6 +19,7 @@ pub use language::Language;
 pub use list::{
     Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, due, refresh,
 };
+pub use projects::{Machine, Seen, note, projects};
 pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;
 
