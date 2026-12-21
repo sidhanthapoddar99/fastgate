@@ -8,10 +8,11 @@ use crate::ordinary::{Results, read, write_ordinary};
 use fastgate_base::fs::flock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// The list's name in the project's store. A new shape takes a new name.
-const NAME: &str = "compiled inputs outside the contract v1";
+/// The list's file in the project's store. A new shape takes a new name. Pruning takes the oldest
+/// notes and this is none of them, because passes that rest on the list may outlive its last write.
+const NAME: &str = "compiled-outside-v1.json";
 /// The most paths kept for one target. Past it, only what its last build read stays.
 const MOST: usize = 4096;
 
@@ -77,8 +78,7 @@ impl Results {
     }
 
     fn compiled_path(&self) -> PathBuf {
-        // No checkout: every one of the project shares the list.
-        self.memo_path(Path::new(""), NAME)
+        self.folder.join(NAME)
     }
 }
 
