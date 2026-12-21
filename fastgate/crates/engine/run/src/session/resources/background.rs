@@ -14,6 +14,7 @@ use std::{
 
 pub(super) struct Server {
     stopping: Arc<AtomicBool>,
+    until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
 }
 
@@ -49,6 +50,7 @@ impl Server {
             .map_err(|_| "cannot supervise background resource")?;
         let server = Self {
             stopping,
+            until,
             thread: Some(thread),
         };
         started
@@ -62,11 +64,15 @@ impl Server {
     }
 
     pub(super) fn close(&mut self) -> Result<(), String> {
+        let expired = Instant::now() >= self.until;
         self.stopping.store(true, Ordering::Release);
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
         let result = thread.join().map_err(|_| "resource supervisor failed")?;
+        if expired && result.retired == Retired::Proved {
+            return Err("resource deadline expired before the test retired".into());
+        }
         if result.retired != Retired::Proved || !matches!(result.exit, Ok(ObservedExit::Stopped)) {
             return Err("background resource exited early or could not retire".into());
         }
@@ -78,4 +84,18 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.close();
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn expiry_before_borrower_retirement_is_not_an_owner_stop() {
+    use std::time::Duration;
+    let capture = Arc::new(Session::new().unwrap());
+    let mut child = Command::new("python3");
+    child.args(["-c", "import signal; signal.pause()"]);
+    let until = Instant::now() + Duration::from_secs(1);
+    let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
+    let (_send, wait) = mpsc::channel::<()>();
+    let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
+    assert!(server.close().is_err());
 }

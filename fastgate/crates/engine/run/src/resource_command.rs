@@ -1,5 +1,5 @@
 //! Resource command construction shared by probes and launches.
-use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
+use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
 use std::{collections::BTreeMap, path::Path};
 
 const PASS: &[&str] = &[
@@ -60,17 +60,14 @@ pub(crate) fn command(
 }
 
 pub(crate) fn identity(
-    root: &Path,
-    cmd: &ResourceCommand,
-    program: &str,
-    env: &BTreeMap<String, String>,
-) -> Result<String, String> {
-    use fastgate_exec::process::capture::Session;
-    let command = command(root, cmd, program, env, &Bindings::default())?;
-    let session =
-        Session::under(None, |_| Ok(())).map_err(|_| "cannot supervise resource identity")?;
+    command: &std::process::Command,
+    session: &fastgate_exec::process::capture::Session,
+    remaining: std::time::Duration,
+    check: Option<fastgate_exec::process::capture::WorkCheck<'_>>,
+) -> Result<Option<String>, String> {
+    let limit = remaining.min(std::time::Duration::from_secs(10));
     let out = session
-        .run(&command, std::time::Duration::from_secs(10), 16384)
+        .run_checked(command, limit, 16384usize, check)
         .map_err(|_| "resource identity failed or exceeded its limit")?;
     let value = out
         .stdout
@@ -78,30 +75,26 @@ pub(crate) fn identity(
         .or_else(|| out.stdout.strip_suffix('\n'))
         .unwrap_or(&out.stdout);
     if out.code != Some(0) || value.is_empty() || value.contains(['\0', '\r', '\n']) {
-        return Err("resource identity must return one nonempty line".into());
+        return Ok(None);
     }
-    Ok(value.to_owned())
+    Ok(Some(value.to_owned()))
 }
 
-pub(crate) fn programs(
+pub(crate) fn program(
     root: &Path,
-    spec: &ResourceDef,
+    cmd: &ResourceCommand,
     env: &BTreeMap<String, String>,
-) -> Result<Vec<String>, String> {
-    spec.commands()
-        .map(|cmd| {
-            let tool = &cmd.run.value[0];
-            let search = cmd
-                .env
-                .get("PATH")
-                .map(|v| &v.value)
-                .or_else(|| env.get("PATH"))
-                .ok_or("unknown command PATH")?;
-            let path = fastgate_base::executable::which(root, search.as_ref(), tool)
-                .ok_or_else(|| format!("could not locate resource command `{tool}`"))?;
-            path.into_os_string()
-                .into_string()
-                .map_err(|_| "resource command path is not UTF-8".into())
-        })
-        .collect()
+) -> Result<String, String> {
+    let tool = &cmd.run.value[0];
+    let search = cmd
+        .env
+        .get("PATH")
+        .map(|v| &v.value)
+        .or_else(|| env.get("PATH"))
+        .ok_or("unknown command PATH")?;
+    let path = fastgate_base::executable::which(root, search.as_ref(), tool)
+        .ok_or_else(|| format!("could not locate resource command `{tool}`"))?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "resource command path is not UTF-8".into())
 }

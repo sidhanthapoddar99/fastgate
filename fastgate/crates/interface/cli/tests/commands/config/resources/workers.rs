@@ -133,40 +133,5 @@ echo "$SERVICE_PID" >> "$LOG"
     });
 }
 
-#[test]
-fn cancellation_retires_the_private_background_server() {
-    use std::net::{TcpListener, TcpStream};
-    with_fixture(SERVER, |p, log, env| {
-        let notice = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = notice.local_addr().unwrap();
-        let client = format!(
-            r#"set -eu
-echo "$SERVICE_PID" >> "$LOG"
-exec python3 -c "import socket; socket.create_connection(('127.0.0.1',{}),30).recv(1)"
-"#,
-            addr.port()
-        );
-        fs::write(p.dir.path().join("client.sh"), client).unwrap();
-        common::commit(p.dir.path(), "wait for cancellation");
-        std::thread::scope(|scope| {
-            let running = scope.spawn(|| {
-                let result = p.run(&["run", "a", "--json"], env);
-                let _ = TcpStream::connect(addr);
-                result
-            });
-            let (connection, _) = notice.accept().unwrap();
-            let (queue, out) = p.json(&["queue", "--json"], env);
-            assert!(out.status.success(), "{queue}");
-            let run = queue["queue"]["running"][0]["run"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{queue}"));
-            let (cancel, out) = p.json(&["queue", "cancel", run, "--json"], env);
-            assert!(out.status.success(), "{cancel}");
-            let result = running.join().unwrap();
-            drop(connection);
-            assert!(!result.status.success());
-            let pid = fs::read_to_string(log).unwrap();
-            assert!(!Path::new("/proc").join(pid.trim()).exists(), "{pid}");
-        });
-    });
-}
+mod cancellation;
+mod review;

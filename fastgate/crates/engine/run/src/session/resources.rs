@@ -14,7 +14,7 @@ use crate::verdict_cache::Run;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
@@ -46,7 +46,8 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 pub(super) struct Workers {
     servers: Vec<Server>,
     folders: Vec<tempfile::TempDir>,
-    pub(super) run: fastgate_workspace::config::Run,
+    pub(super) exports: std::collections::BTreeMap<String, String>,
+    pub(super) until: Instant,
     capture: Arc<Session>,
 }
 
@@ -73,7 +74,10 @@ impl Workers {
     pub(super) fn close(self, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         for why in self.retire() {
             leaf.report.diagnostics.push(diagnostic(t, why));
-            leaf.report.status = crate::TargetStatus::NotRun;
+            // A red test still disproves a previous pass when cleanup also fails.
+            if leaf.report.status != crate::TargetStatus::Failed {
+                leaf.report.status = crate::TargetStatus::NotRun;
+            }
             leaf.retired = false;
             leaf.outcome = Outcome::Failed(StopReason::CouldNotRun);
         }
@@ -109,11 +113,11 @@ pub(super) fn prepare(
         .ok_or("resource deadline overflow")?;
     let capture = Session::under(t.slice, |p| grant.scratch(p))
         .map_err(|_| "cannot supervise resource commands")?;
-    let stage = capture
-        .begin_staging()
-        .map_err(|_| "cannot stage private resources")?;
+    // The run already owns its scratch. The lease separately tracks capture
+    // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers {
-        run: t.run.clone(),
+        exports: Default::default(),
+        until,
         folders: Vec::new(),
         capture: Arc::new(capture),
         servers: Vec::new(),
@@ -122,7 +126,7 @@ pub(super) fn prepare(
         loaded,
         grant,
         until,
-        stage: &stage,
+        scratch: req.scratch,
     };
     if let Err(why) = batch.launch(t, cache, &mut workers) {
         let mut faults = vec![why];
@@ -136,7 +140,7 @@ struct Batch<'a> {
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
     until: Instant,
-    stage: &'a Path,
+    scratch: &'a fastgate_exec::scratch::Scratch,
 }
 
 impl Batch<'_> {
@@ -151,8 +155,10 @@ impl Batch<'_> {
             if !spec.supervised() {
                 return Err("resource launch is not yet supported".into());
             }
-            let folder =
-                tempfile::tempdir_in(self.stage).map_err(|_| "cannot claim resource scratch")?;
+            let folder = self
+                .scratch
+                .producer()
+                .map_err(|_| "cannot claim resource scratch")?;
             let dir = Claimed::claim(&folder.path().join("data"))?;
             workers.folders.push(folder);
             let mut worker = Worker {
@@ -169,32 +175,46 @@ impl Batch<'_> {
                     .map(|c| c.launch_identity(t.name, name))
                     .transpose()?
                     .flatten(),
-                &mut workers.run.env,
+                &mut workers.exports,
                 t,
             )?;
-            if let Some(database) = t
-                .run
-                .database
-                .as_ref()
-                .and_then(|n| self.loaded.project.database.get(n))
-                && database.value.env.keys().any(|k| {
-                    workers
-                        .run
-                        .env
-                        .keys()
-                        .any(|key| key.eq_ignore_ascii_case(k) && !t.run.env.contains_key(key))
-                })
-            {
-                return Err("resource output collides with a database binding".into());
-            }
         }
+        self.check_bindings(t, workers)?;
         if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
             return Err("resource startup interrupted".into());
         }
-        workers.run.timeout = self
-            .until
-            .checked_duration_since(Instant::now())
-            .ok_or("resource setup exceeded the test deadline")?;
+        if Instant::now() >= self.until {
+            return Err("resource setup exceeded the test deadline".into());
+        }
+        Ok(())
+    }
+
+    fn check_bindings(&self, t: &In<'_>, workers: &Workers) -> Result<(), String> {
+        if let Some(db) = t.run.database.as_ref() {
+            let database = self
+                .loaded
+                .project
+                .database
+                .get(db)
+                .ok_or("missing database binding")?;
+            let urls = self
+                .loaded
+                .project
+                .target
+                .get(t.name)
+                .and_then(|def| def.value.worker_urls_env.as_ref());
+            if workers.exports.iter().any(|(key, value)| {
+                fastgate_base::env::leads_to_database(&key.to_ascii_uppercase(), value)
+                    || database
+                        .value
+                        .env
+                        .keys()
+                        .any(|k| key.eq_ignore_ascii_case(k))
+                    || urls.is_some_and(|k| key.eq_ignore_ascii_case(&k.value))
+            }) {
+                return Err("resource output collides with a database binding".into());
+            }
+        }
         Ok(())
     }
 }

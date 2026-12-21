@@ -1,8 +1,9 @@
 //! A command resource needs fresh evidence before any consumer can reuse a pass.
 mod inputs;
 use super::Run;
-use crate::resource_command::{environment, identity, programs};
+use crate::resource_command::{command, environment, identity, program};
 use fastgate_cache::Unkeyable;
+use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
 use inputs::Inputs;
 pub use inputs::{check_resource_inputs, resource_changes};
@@ -21,7 +22,6 @@ struct Proof {
     digest: String,
     identity: Option<String>,
     files: Vec<PathBuf>,
-    programs: Vec<String>,
 }
 
 impl Run<'_> {
@@ -68,19 +68,66 @@ impl Run<'_> {
         Ok(proof.identity.as_deref())
     }
 
-    fn observe_resource(&self, spec: &ResourceDef, inputs: &Inputs) -> Result<Proof, String> {
-        if spec.cache.is_some() {
-            return Err("cache: never".into());
-        }
-        if inputs.moving && spec.identity.is_none() {
-            return Err("moving external input has no identity".into());
-        }
+    fn resource_tools(
+        &self,
+        spec: &ResourceDef,
+        env: &BTreeMap<String, String>,
+        identity: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        use fastgate_cache::declared;
         let root = &self.loaded.root;
-        let files = inputs.files(root)?;
-        let env = environment();
-        let programs = programs(root, spec, &env)?;
-        let identity = spec
-            .identity
+        let until = super::snapshot::until();
+        let mut paths = BTreeSet::new();
+        for cmd in spec.commands() {
+            let mut launched = env.clone();
+            let vars = Bindings {
+                identity,
+                ..Default::default()
+            };
+            // Per-instance data cannot choose a reusable toolchain. Only
+            // shims require a fully known environment to resolve a version.
+            let mut dynamic = false;
+            for (k, v) in &cmd.env {
+                match vars.expand(&v.value) {
+                    Ok(v) => {
+                        launched.insert(k.clone(), v);
+                    }
+                    Err(_) => dynamic = true,
+                }
+            }
+            let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
+            let which = super::around::which(&self.answers, root, (&effective, &launched));
+            let search = declared::search(&effective);
+            let tool = program(root, cmd, env)?;
+            paths.insert(PathBuf::from(&tool));
+            let chain = declared::interpreter_chain(&tool, until, |name| {
+                declared::program(root, &search, name, &|manager, tool| {
+                    if dynamic {
+                        return Err("variable tool environment".into());
+                    }
+                    which(manager, tool)
+                })
+            })
+            .map_err(|e| e.0)?;
+            paths.extend(chain);
+        }
+        paths
+            .into_iter()
+            .map(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| "invalid resource interpreter path".into())
+            })
+            .collect()
+    }
+
+    fn observe_identity(
+        &self,
+        spec: &ResourceDef,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Option<String>, String> {
+        let root = &self.loaded.root;
+        spec.identity
             .as_ref()
             .map(|cmd| {
                 let (_, grant) = self
@@ -90,11 +137,36 @@ impl Run<'_> {
                 if grant.cancelled() {
                     return Err("identity requires an active worker".into());
                 }
-                identity(root, cmd, &programs[0], &env)
+                let probe = command(
+                    root,
+                    cmd,
+                    &program(root, cmd, env)?,
+                    env,
+                    &Bindings::default(),
+                )?;
+                let capture = fastgate_exec::process::capture::Session::under(None, |_| Ok(()))
+                    .map_err(|_| "cannot supervise resource identity")?;
+                identity(&probe, &capture, std::time::Duration::from_secs(10), None)?
+                    .ok_or_else(|| "resource identity must return one nonempty line".to_string())
             })
-            .transpose()?;
+            .transpose()
+    }
+
+    fn observe_resource(&self, spec: &ResourceDef, inputs: &Inputs) -> Result<Proof, String> {
+        if spec.cache.is_some() {
+            return Err("cache: never".into());
+        }
+        if inputs.moving && spec.identity.is_none() {
+            return Err("moving external input has no identity".into());
+        }
+        let root = &self.loaded.root;
+        let mut files = inputs.files(root)?;
+        let env = environment();
+        let identity = self.observe_identity(spec, &env)?;
+        let programs = self.resource_tools(spec, &env, identity.as_deref())?;
+        files.extend(programs.iter().map(PathBuf::from));
         let state = (
-            1u8,
+            2u8,
             &identity,
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -110,7 +182,6 @@ impl Run<'_> {
             digest,
             identity,
             files,
-            programs,
         })
     }
 }
@@ -161,7 +232,6 @@ impl Batch {
             };
             files.push(loaded.root.join(loaded.resource_path(name)));
             files.extend(value.files.iter().cloned());
-            beside.required.extend(value.programs.iter().cloned());
             beside.reads.extend(self.inputs[name].reads.iter().cloned());
             facts.push((format!("resource {name}"), value.digest.clone()));
         }

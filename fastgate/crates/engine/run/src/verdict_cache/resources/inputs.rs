@@ -18,7 +18,7 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
-    pub fn new(root: &Path, spec: &ResourceDef) -> Self {
+    pub(super) fn new(root: &Path, spec: &ResourceDef) -> Self {
         let reads = spec
             .inputs
             .iter()
@@ -78,7 +78,7 @@ impl Inputs {
         PatternSet::new(&self.reads, "resource inputs", &mut Vec::new())
     }
 
-    pub fn files(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
+    pub(super) fn files(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
         let mut files = Vec::new();
         for rel in self.named.keys() {
             let Some(meta) =

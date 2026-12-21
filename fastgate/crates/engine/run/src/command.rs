@@ -91,7 +91,11 @@ impl Runner for CommandRunner<'_> {
             }
             return miss;
         }
-        let Some(deadline) = Instant::now().checked_add(ctx.run.timeout) else {
+        let Some(deadline) = ctx
+            .launcher
+            .resource_deadline
+            .or_else(|| Instant::now().checked_add(ctx.run.timeout))
+        else {
             let why = format!("target `{}`: its deadline overflowed", ctx.target);
             return Executed::stopped(Diagnostic::error(&code::CANNOT_START, why));
         };

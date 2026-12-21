@@ -168,6 +168,7 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
+    workers: Option<&mut super::resources::Workers>,
     (watch, programs, replay): (
         &LoadWatch,
         Option<&crate::contract::Programs>,
@@ -208,7 +209,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name, env) {
+    let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -493,6 +494,7 @@ fn launcher(
     t: &In<'_>,
     log_name: &str,
     mut env: BTreeMap<String, String>,
+    workers: Option<&mut super::resources::Workers>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -504,17 +506,7 @@ fn launcher(
         language.prepare_env(t.run, &mut env)?;
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
-    let mut redactor = super::run_redactor(req.config, req.filter);
-    if !t.run.resources.is_empty() {
-        let configured = &req.config.runs[t.name].env;
-        redactor = redactor.with_values(
-            t.run
-                .env
-                .iter()
-                .filter(|(k, _)| !configured.contains_key(*k))
-                .map(|(_, v)| v.clone()),
-        );
-    }
+    let redactor = super::run_redactor(req.config, req.filter);
     let launcher = super::environment::equipped(
         launcher,
         (req.config, req.languages),
@@ -525,10 +517,21 @@ fn launcher(
     )
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
-    let launcher = if t.run.resources.is_empty() {
-        launcher
+    let launcher = if let Some(workers) = workers {
+        if workers
+            .exports
+            .keys()
+            .any(|key| env.keys().any(|k| k.eq_ignore_ascii_case(key)))
+        {
+            return Err(Diagnostic::error(
+                &code::CANNOT_START,
+                "resource output collides with the test environment",
+            )
+            .boxed());
+        }
+        launcher.borrowing(std::mem::take(&mut workers.exports), workers.until)
     } else {
-        launcher.sharing_tree()
+        launcher
     };
     Ok((folder, launcher))
 }

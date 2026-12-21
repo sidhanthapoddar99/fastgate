@@ -67,7 +67,9 @@ impl Scratch {
             ),
         };
         try_sweep(&legacy, &mut warnings, open_run);
-        Self::start_claim(root, run, &mut warnings, open_run)
+        let scratch = Self::start_claim(root, run, &mut warnings, open_run)?;
+        crate::process::owned::track_capture(scratch.path());
+        Ok(scratch)
     }
 
     /// The private directory shared by a run's preparation steps and their consumers.
@@ -169,6 +171,7 @@ impl Drop for Scratch {
         if let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed)) {
             eprintln!("fastgate: private scratch could not be cleaned: {e}");
         }
+        crate::process::owned::forget_capture(&self.path);
     }
 }
 

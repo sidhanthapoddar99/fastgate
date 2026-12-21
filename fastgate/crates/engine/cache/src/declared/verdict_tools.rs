@@ -10,27 +10,39 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut exact = BTreeSet::new();
     for name in request.tools {
-        let mut name = name.clone();
-        for depth in 0..=4 {
-            probe::remaining(until).map_err(|_| refusal("the executable check timed out"))?;
-            let path = resolve(request, &name, &mut BTreeSet::new())?
-                .ok_or_else(|| refusal("a required executable was not found"))?;
-            let real = fastgate_base::path::canonical(&path)
-                .map_err(|_| refusal("an executable could not be resolved"))?;
-            if forbidden(&real) {
-                return Err(refusal("an executable resolves through a private path"));
-            }
-            exact.insert(path);
-            let Some(interpreter) = interpreter(&real)? else {
-                break;
-            };
-            if depth == 4 {
-                return Err(refusal(
-                    "the executable interpreter chain could not be bounded",
-                ));
-            }
-            name = interpreter;
+        exact.extend(interpreter_chain(name, until, |name| {
+            resolve(request, name, &mut BTreeSet::new())
+        })?);
+    }
+    Ok(exact)
+}
+
+/// Resolve a command and its interpreters in the same environment.
+pub fn interpreter_chain(
+    first: &str,
+    until: Instant,
+    mut resolve: impl FnMut(&str) -> Result<Option<PathBuf>, Unkeyable>,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let mut exact = BTreeSet::new();
+    let mut name = first.to_owned();
+    for depth in 0..=4 {
+        probe::remaining(until).map_err(|_| refusal("the executable check timed out"))?;
+        let path = resolve(&name)?.ok_or_else(|| refusal("a required executable was not found"))?;
+        let real = fastgate_base::path::canonical(&path)
+            .map_err(|_| refusal("an executable could not be resolved"))?;
+        if forbidden(&real) {
+            return Err(refusal("an executable resolves through a private path"));
         }
+        exact.insert(path);
+        let Some(interpreter) = interpreter(&real)? else {
+            break;
+        };
+        if depth == 4 {
+            return Err(refusal(
+                "the executable interpreter chain could not be bounded",
+            ));
+        }
+        name = interpreter;
     }
     Ok(exact)
 }

@@ -33,7 +33,7 @@ impl Redactor {
         self.with_values(values.into_iter().map(str::to_owned))
     }
 
-    pub(crate) fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {
+    fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {
         for value in values {
             if value.trim().is_empty() {
                 continue;
