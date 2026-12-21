@@ -157,3 +157,21 @@ fn ready_only_accepts_a_loopback_mapping_and_http_success() {
         assert!(!successful(line));
     }
 }
+
+#[test]
+fn warm_copy_receipt_cannot_be_reclassified_or_moved_to_another_service() {
+    let owner = Owner::new("home", "command", "run", 7);
+    let entry = owner.intent("store", 1024);
+    let id = "a".repeat(64);
+    let mut wire = serde_json::to_value(&entry).unwrap();
+    wire["pin"] = serde_json::json!({"service":id,"generation":"server-a"});
+    let entry: Entry = serde_json::from_value(wire).expect("a copy needs a generation pin");
+    let encoded = entry.encode().unwrap();
+    let prefix = Entry::home_prefix("home");
+    let pool = format!("{prefix}copy/{id}/");
+    assert!(encoded.starts_with(&pool));
+    let read = |text: &str| Entry::decode(text, "home", "run", 7);
+    assert!(read(&encoded).unwrap().is_some());
+    assert!(read(&encoded.replacen(&pool, &prefix, 1)).is_err());
+    assert!(read(&encoded.replacen(&id, &"b".repeat(64), 1)).is_err());
+}

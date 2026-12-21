@@ -24,7 +24,22 @@ use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
 use std::{sync::Arc, time::Instant};
 
+/// An exclusive service registration. Only its holder may add a new pin
+/// or begin release. Retiring workers can still return their own pins.
+pub trait GenerationGuard: Journal {
+    fn owner(&self) -> &Owner;
+    fn initial(&self) -> Option<&fastgate_resources::Entry>;
+    fn pinned(&self) -> Result<bool, String>;
+}
+
 pub trait ResourceGrant: Journal + Sync {
+    fn kept(
+        &self,
+        _name: &str,
+        _cost: u64,
+    ) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
+        Err("a prepared service needs its own registration".into())
+    }
     fn request(&self, _: std::time::Duration) -> Result<(), String> {
         Ok(())
     }

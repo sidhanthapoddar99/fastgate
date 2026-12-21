@@ -36,6 +36,7 @@ impl Owner {
             memory,
             instance: None,
             stop: None,
+            pin: None,
         }
     }
 }
@@ -56,6 +57,16 @@ pub struct Entry {
     /// Identity of the private folder and digest of the original stop plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Stop>,
+    /// A private copy pins this generation through successful retirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<Pin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub service: String,
+    pub generation: RunId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,7 +137,18 @@ impl Entry {
 
     pub fn encode(&self) -> Result<String, String> {
         let data = serde_json::to_string(self).map_err(|_| "cannot record resource intent")?;
-        Ok(format!("{}{}/{data}", Self::PREFIX, self.owner.home))
+        let prefix = match &self.pin {
+            None => format!("{}{}/", Self::PREFIX, self.owner.home),
+            Some(pin) if valid_id(&pin.service) && self.instance.is_none() => {
+                Self::pin_prefix(&self.owner.home, &pin.service)
+            }
+            Some(_) => return Err("invalid generation pin".into()),
+        };
+        Ok(format!("{prefix}{data}"))
+    }
+
+    pub fn pin_prefix(home_tag: &str, service: &str) -> String {
+        format!("{}{home_tag}/copy/{service}/", Self::PREFIX)
     }
 
     pub fn home_prefix(home: &str) -> String {
@@ -137,7 +159,10 @@ impl Entry {
         let Some(data) = key.strip_prefix(&Self::home_prefix(home)) else {
             return Ok(None);
         };
-        let entry: Self = serde_json::from_str(data).map_err(|_| "invalid container receipt")?;
+        // Re-encoding below must reproduce the exact prefix from the receipt.
+        let start = data.find('{').ok_or("missing resource receipt")?;
+        let entry: Self =
+            serde_json::from_str(&data[start..]).map_err(|_| "invalid container receipt")?;
         if entry.owner.run != run
             || entry.owner.seq != seq
             || entry.encode()? != key

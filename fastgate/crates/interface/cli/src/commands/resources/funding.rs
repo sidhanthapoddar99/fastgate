@@ -30,6 +30,10 @@ pub(super) fn service_id(
     Ok(fastgate_base::hex::encode(Sha256::digest(data)))
 }
 
+pub(super) fn pool(name: &str, id: &str) -> String {
+    format!("resource:{name}:{id}")
+}
+
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
@@ -168,11 +172,7 @@ impl Budget {
                     return Err(fault("duplicate prepared service").into());
                 }
                 if let Some(slot) = slot
-                    && request
-                        .ask
-                        .slots
-                        .insert(format!("resource:{name}:{id}"), *slot)
-                        .is_some()
+                    && request.ask.slots.insert(pool(name, &id), *slot).is_some()
                 {
                     return Err(fault("duplicate resource slot request").into());
                 }

@@ -3,7 +3,8 @@
 use crate::frame::worker::DatabaseWork;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
-use fastgate_run::session::ResourceGrant;
+use fastgate_run::session::{GenerationGuard, ResourceGrant};
+mod kept;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
@@ -17,12 +18,13 @@ pub(crate) struct Grant<'a> {
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
     slots: usize,
+    root: &'a std::path::Path,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
 }
 
 impl<'a> Grant<'a> {
     pub(crate) fn new(
-        loaded: &Loaded,
+        loaded: &'a Loaded,
         home: &'a Home,
         project: &'a fastgate_store::ProjectId,
         held: Option<(&'a Lease, Option<&DatabaseWork>)>,
@@ -36,6 +38,7 @@ impl<'a> Grant<'a> {
                 lease: None,
                 cancel: None,
                 slots: 0,
+                root: &loaded.root,
                 repository: Default::default(),
             };
         };
@@ -60,6 +63,7 @@ impl<'a> Grant<'a> {
             lease: Some(lease),
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
+            root: &loaded.root,
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
     }
@@ -71,6 +75,20 @@ impl<'a> Grant<'a> {
         self
     }
 
+    fn service_id(&self, name: &str, cost: u64) -> Result<String, String> {
+        let (root, prefix) = self
+            .repository(self.root)
+            .map(|(dir, prefix)| (dir.as_path(), prefix.as_str()))
+            .unwrap_or((self.root, ""));
+        super::funding::service_id(
+            self.lease()?.store(),
+            self.project.as_str(),
+            (root, prefix),
+            name,
+            cost,
+        )
+    }
+
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
             .filter(|_| self.slots > 0)
@@ -80,13 +98,50 @@ impl<'a> Grant<'a> {
 
 impl Journal for Grant<'_> {
     fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
-        self.lease()?
-            .change_service(Entry::PREFIX, self.slots, old, new)
+        let lease = self.lease()?;
+        let ask = &lease.record().ticket.ask;
+        let root = self.home.root().to_str().ok_or("unknown resource home")?;
+        let ordinary = || {
+            let mut prefix = Entry::home_prefix(root);
+            prefix.push('{');
+            (prefix, self.slots.saturating_sub(ask.shared_memory.len()))
+        };
+        if ask.shared_memory.is_empty() {
+            let (prefix, count) = ordinary();
+            return lease
+                .change_service(&prefix, count, old, new)
+                .map_err(|d| d.cause);
+        }
+        let owner = lease.registration();
+        let key = old.or(new).ok_or("missing service receipt")?;
+        let entry = Entry::decode(key, root, owner.run.as_str(), owner.seq)?
+            .ok_or("foreign resource home")?;
+        let (prefix, limit) = if let Some(pin) = entry.pin {
+            if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
+                || self.service_id(&entry.name, entry.memory)? != pin.service
+            {
+                return Err("unfunded prepared service".into());
+            }
+            let slot = super::funding::pool(&entry.name, &pin.service);
+            let limit = ask
+                .slots
+                .get(&slot)
+                .map_or(usize::MAX, |slot| slot.count as usize);
+            (Entry::pin_prefix(&entry.owner.home, &pin.service), limit)
+        } else {
+            ordinary()
+        };
+        lease
+            .change_service(&prefix, limit, old, new)
             .map_err(|d| d.cause)
     }
 }
 
 impl ResourceGrant for Grant<'_> {
+    fn kept(&self, name: &str, cost: u64) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
+        kept::claim(self, name, cost)
+    }
+
     fn request(&self, timeout: std::time::Duration) -> Result<(), String> {
         let Some(endpoint) = self.shared else {
             return Ok(());

@@ -193,11 +193,13 @@ fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
     let other = funds(&read(&peer), &queue);
     assert_eq!(other.shared_memory, original.shared_memory);
     assert_eq!(other.slots, original.slots);
-    let (_d, separate, other_home) = fixture("per-worker", 2, 3);
-    assert_ne!(
-        funds(&loaded, &other_home).shared_memory,
-        original.shared_memory
-    );
+    let (_d, separate, _) = fixture("per-worker", 2, 3);
+    let mut other_home = queue.clone();
+    other_home.store = Store::split(&root.join("queue"), &root.join("other")).unwrap();
+    assert_eq!(other_home.store.root(), queue.store.root());
+    let other = funds(&loaded, &other_home);
+    assert_ne!(other.shared_memory, original.shared_memory);
+    assert_ne!(other.slots, original.slots);
     assert_ne!(
         funds(&separate, &queue).shared_memory,
         original.shared_memory
@@ -214,4 +216,72 @@ fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
     let inner = funds(&read(&nested), &queue);
     assert_ne!(inner.shared_memory, original.shared_memory);
     assert_ne!(inner.slots, original.slots);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
+    use crate::commands::resources::Grant;
+    use fastgate_resources::{Journal, Pin};
+    use fastgate_run::session::ResourceGrant;
+    let (dir, loaded, mut queue) = fixture("per-worker", 2, 3);
+    if !Store::uses_private_fixture() {
+        let key = fastgate_base::env::PRIVATE_QUEUE_ENV;
+        assert!(std::env::var_os(key).is_none());
+        let status=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","commands::resources::funding::tests::warm::warm_copy_places_stay_pinned_until_their_owning_receipts_retire","--nocapture"])
+            .env(key,dir.path()).status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    queue.scopes = true;
+    assert!(queue.enclosing_for_run(false).unwrap().is_none());
+    let ask = request(&loaded, &queue, "pins", &["a"]);
+    let id = ask.ask.shared_memory.keys().next().unwrap().clone();
+    let mut lease = queue.admit(ask, Wait::No, &mut |_| {}).unwrap();
+    lease.reserve_external_memory(1 << 30).unwrap();
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: dir.path().join("home"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    let project = fastgate_store::ProjectId::explicit("p").unwrap();
+    let grant = Grant::new(&loaded, &home, &project, Some((&lease, None)));
+    let service = grant.kept("store", 1 << 30).unwrap().unwrap();
+    let recorded = service.owner().intent("store", 1 << 30);
+    let receipt = recorded.encode().unwrap();
+    service.change(None, Some(&receipt)).unwrap();
+    assert!(!service.pinned().unwrap());
+    let owner = grant.owner("command/1").unwrap();
+    let create = || {
+        let mut entry = owner.intent("store", 1 << 30);
+        entry.pin = Some(Pin {
+            service: id.clone(),
+            generation: recorded.token.clone(),
+        });
+        entry.encode().unwrap()
+    };
+    let a = create();
+    let b = create();
+    grant.change(None, Some(&a)).unwrap();
+    grant.change(None, Some(&b)).unwrap();
+    assert!(grant.change(None, Some(&create())).is_err());
+    let wrong = create().replace("\"store\"", "\"unfunded\"");
+    assert!(grant.change(None, Some(&wrong)).is_err());
+    assert!(
+        grant
+            .change(
+                None,
+                Some(&owner.intent("other", 1 << 30).encode().unwrap())
+            )
+            .is_err()
+    );
+    grant.change(Some(&a), None).unwrap();
+    drop(service);
+    let holder = grant.kept("store", 1 << 30).unwrap().unwrap();
+    assert!(holder.pinned().unwrap());
+    assert_eq!(holder.initial().unwrap().token, recorded.token);
+    grant.change(Some(&b), None).unwrap();
+    assert!(!holder.pinned().unwrap());
+    holder.change(Some(&receipt), None).unwrap();
 }
