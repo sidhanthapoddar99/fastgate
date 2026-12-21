@@ -36,30 +36,30 @@
  │▌Improve          7 │ │  # SUGGESTION                      STATUS        │ │ ~ marks an estimate. Savings overlap,  │
  │                    │ │▌ 1 Find what made it 41s slower    not started   │ │ so they do not add up. 3 projects were │
  │ Remote CI        · │ │  2 Find what made it 25s slower    not addressed │ │ not analysed yet.                      │
- │ Slop guard       · │ │  3 Delete builds unused for 9 days —             │ │                                        │
- │                    │ │  4 Split the longest test of prog… in progress   │ │ 1 Find what made it 41s slower         │
- │ Settings           │ │                                                  │ │                                        │
- │ In force         8 │ │                                                  │ │ Saves     ~5m 16s a day                │
- │ Global        !1 9 │ │                                                  │ │ Evidence  strong                       │
- │ Project          · │ │                                                  │ │ Seen      54 full runs · 2m 11s → 2m … │
- │ Project local    · │ │                                                  │ │ Status    not started   x sets it      │
- │ Export           · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Help             ? │ │                                                  │ │           target, up to ~5m 16s less   │
- │ Integrations     · │ │                                                  │ │                                        │
+ │ Slop guard       · │ │  3 Delete builds unused for 9 days —             │ │ 1 Find what made it 41s slower         │
+ │                    │ │  4 Split the longest test of prog… in progress   │ │ Saves     ~5m 16s a day                │
+ │ Settings           │ │                                                  │ │ Evidence  strong                       │
+ │ In force         8 │ │                                                  │ │ Seen      54 full runs · 2m 11s → 2m … │
+ │ Global        !1 9 │ │                                                  │ │ Status    not started   x sets it      │
+ │ Project          · │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ Project local    · │ │                                                  │ │           target, up to ~5m 16s less   │
+ │ Export           · │ │                                                  │ │ Days      ··············▃▃▃▃▃▃▃▅▅▅▆▆▆▆ │
+ │                    │ │                                                  │ │           The last 28 days, a cell     │
+ │ Help             ? │ │                                                  │ │           each: the middle full run, · │
+ │ Integrations     · │ │                                                  │ │           none. From 2m 11s to 3m 12s. │
  │                    │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
  │ Machine            │ │                                                  │ │           2m 11s the week before: 31%  │
  │ Processor      72% │ │                                                  │ │           more. On average a run       │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           builds for 1m 18s, and built │
  │ 18.8/23.1/32       │ │                                                  │ │           for 1m 05s before.           │
- │                    │ │                                                  │ │                                        │
- │ Memory         65% │ │                                                  │ │ ── Try ─────────────── [copy] c copies │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ │ fastgate times --slowest 20 --       │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ │ fastgate                             │
- │                    │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │           Lists its slowest tests,     │
+ │                    │ │                                                  │ │ ── Try ─────────────── [copy] c copies │
+ │ Memory         65% │ │                                                  │ │ │ fastgate times --slowest 20 --       │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │ │ fastgate                             │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │           Lists its slowest tests,     │
  │                    │ │                                                  │ │           with how each one's time     │
- │ fastgate slot-3    │ │                                                  │ │           changed.                     │
+ │ Writes    212 MB/s │ │                                                  │ │           changed.                     │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
@@ -87,19 +87,19 @@
  │ Export           · │ │                                                                        │ │ Time      25m 24s a day in this target, up to ~5m 16s    │
  │                    │ │                                                                        │ │           less                                           │
  │ Help             ? │ │                                                                        │ │                                                          │
- │ Integrations     · │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
+ │ Integrations     · │ │                                                                        │ │ Days      ················▃▃▃▃▃▃▃▅▅▅▆▆▆▆                 │
+ │                    │ │                                                                        │ │           The last 30 days, a cell each: the middle full │
+ │                    │ │                                                                        │ │           run, · none. From 2m 11s to 3m 12s.            │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ Why       Usually 2m 52s in full, and 2m 11s the week    │
  │                    │ │                                                                        │ │           before: 31% more. On average a run builds for  │
  │                    │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ ── Try ───────────────────────────────── [copy] c copies │
  │                    │ │                                                                        │ │ │ fastgate times --slowest 20 -- fastgate                │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
- │                    │ │                                                                        │ │           time changed.                                  │
- │                    │ │                                                                        │ │                                                          │
  │ Machine            │ │                                                                        │ │                                                          │
- │ Processor      72% │ │                                                                        │ │                                                          │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
+ │ Processor      72% │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │           time changed.                                  │
  │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Memory         65% │ │                                                                        │ │                                                          │
@@ -135,17 +135,17 @@
  │ Project local    · │ │                                                                                                         │ │                                                                                     │
  │ Export           · │ │                                                                                                         │ │ Time      ━━━━━━━━━━━━━━━━━━─────  25m 24s a day in this target, up to ~5m 16s less │
  │                    │ │                                                                                                         │ │                                                                                     │
- │ Help             ? │ │                                                                                                         │ │ Why       Usually 2m 52s in full, and 2m 11s the week before: 31% more. On average  │
- │ Integrations     · │ │                                                                                                         │ │           a run builds for 1m 18s, and built for 1m 05s before.                     │
+ │ Help             ? │ │                                                                                                         │ │ Days      ················▃▃▃▃▃▃▃▅▅▅▆▆▆▆                                            │
+ │ Integrations     · │ │                                                                                                         │ │           The last 30 days, a cell each: the middle full run, · none. From 2m 11s   │
+ │                    │ │                                                                                                         │ │           to 3m 12s.                                                                │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ Why       Usually 2m 52s in full, and 2m 11s the week before: 31% more. On average  │
+ │                    │ │                                                                                                         │ │           a run builds for 1m 18s, and built for 1m 05s before.                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────── [copy] c copies │
  │                    │ │                                                                                                         │ │ │ fastgate times --slowest 20 -- fastgate                                           │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │           Lists its slowest tests, with how each one's time changed.                │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
@@ -183,17 +183,17 @@
  │ Project          · │ │                                                                                                         │ │ Seen      6× since Tue                                                              │
  │ Project local    · │ │                                                                                                         │ │ Status    in progress   x sets it                                                   │
  │ Export           · │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ Days      ················▃▃▃▃▃▃▃▅▅▅▆▆▆▆                                            │
+ │ Help             ? │ │                                                                                                         │ │           The last 30 days, a cell each: the middle full run, · none. From 2m 11s   │
+ │ Integrations     · │ │                                                                                                         │ │           to 3m 12s.                                                                │
+ │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ Why       queue admission::a_full_machine_waits takes 14.2s. The target's other     │
- │ Help             ? │ │                                                                                                         │ │           programs can take as long, so nothing says how much a run would gain.     │
- │ Integrations     · │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │           programs can take as long, so nothing says how much a run would gain.     │
+ │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Try ──────────────────────────────────────────────────────────── [copy] c copies │
  │                    │ │                                                                                                         │ │ │ fastgate times --slowest 20 -- fastgate                                           │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │           Lists its slowest tests, with how each one's time changed.                │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
@@ -253,26 +253,26 @@
  │                    │ │  4 Delete builds unused for 9 days —             │ │ Status    —                            │
  │ Settings           │ │  5 Split the longest test of prog… in progress   │ │ Time      25m 24s a day in this        │
  │ In force         8 │ │                                                  │ │           target, up to ~8m 36s less   │
- │ Global        !1 9 │ │                                                  │ │ Why       It reused no pass this week, │
- │ Project          · │ │                                                  │ │           because any edit runs it     │
- │ Project local    · │ │                                                  │ │           again. Reuse skips 38% of    │
- │ Export           · │ │                                                  │ │           the full runs of this        │
- │                    │ │                                                  │ │           project's other targets.     │
- │ Help             ? │ │                                                  │ │ Add       cache-inputs = "declared"    │
- │ Integrations     · │ │                                                  │ │           under [target.fastgate] in   │
- │                    │ │                                                  │ │           fastgate.toml                │
- │ Machine            │ │                                                  │ │ ── Try ─────────────── [copy] c copies │
- │ Processor      72% │ │                                                  │ │ │ fastgate run --cache-shadow --json   │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ │ fastgate                             │
- │ 18.8/23.1/32       │ │                                                  │ │ ! Careful Use --no-cache until it has  │
+ │ Global        !1 9 │ │                                                  │ │ Days      ··············▃▃▃▃▃▃▃▅▅▅▆▆▆▆ │
+ │ Project          · │ │                                                  │ │           The last 28 days, a cell     │
+ │ Project local    · │ │                                                  │ │           each: the middle full run, · │
+ │ Export           · │ │                                                  │ │           none. From 2m 11s to 3m 12s. │
+ │                    │ │                                                  │ │ Why       It reused no pass this week, │
+ │ Help             ? │ │                                                  │ │           because any edit runs it     │
+ │ Integrations     · │ │                                                  │ │           again. Reuse skips 38% of    │
+ │                    │ │                                                  │ │           the full runs of this        │
+ │ Machine            │ │                                                  │ │           project's other targets.     │
+ │ Processor      72% │ │                                                  │ │ Add       cache-inputs = "declared"    │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           under [target.fastgate] in   │
+ │ 18.8/23.1/32       │ │                                                  │ │           fastgate.toml                │
+ │                    │ │                                                  │ │ ── Try ─────────────── [copy] c copies │
+ │ Memory         65% │ │                                                  │ │ │ fastgate run --cache-shadow --json   │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │ │ fastgate                             │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ! Careful Use --no-cache until it has  │
  │                    │ │                                                  │ │           agreed over some days of     │
- │ Memory         65% │ │                                                  │ │           real changes.                │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │           Without the line any edit    │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │           runs the target again. With  │
- │                    │ │                                                  │ │           it, a file that the target   │
- │ Writes    212 MB/s │ │                                                  │ │           reads but does not declare   │
- │                    │ │                                                  │ │           can change, and the old pass │
- │ fastgate slot-3    │ │                                                  │ │           would still count.           │
+ │ Writes    212 MB/s │ │                                                  │ │           real changes.                │
+ │                    │ │                                                  │ │                                        │
+ │ fastgate slot-3    │ │                                                  │ │                                        │
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 

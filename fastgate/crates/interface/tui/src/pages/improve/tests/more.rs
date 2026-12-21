@@ -117,3 +117,43 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     let found = screen.lines().find(|l| l.contains(with));
     found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
 }
+
+#[test]
+fn the_detail_draws_the_targets_days_and_a_folder_has_none() {
+    let mut s = Stage::new(story());
+    s.press("7");
+    let screen = s.screen(ROOMY.0, ROOMY.1);
+    let days = line(&screen, "│ Days ");
+    let strip: String = days.chars().filter(|c| "▁▂▃▄▅▆·".contains(*c)).collect();
+    assert_eq!(strip.chars().count(), 30, "{days}");
+    assert!(
+        said(&screen).contains("The last 30 days, a cell each"),
+        "{screen}"
+    );
+    let folder = rows(&screen).iter().position(|r| r.contains("Delete"));
+    for _ in 0..folder.expect("a folder") {
+        s.press("down");
+    }
+    let screen = s.screen(ROOMY.0, ROOMY.1);
+    assert!(!screen.contains("│ Days "), "{screen}");
+}
+
+#[test]
+fn each_day_of_a_target_takes_its_own_cell_the_oldest_first() {
+    let mut doc = story();
+    let c = super::commands(&mut doc);
+    let own = |d: &&fastgate_status::TargetDay| d.project == super::FASTGATE && d.kind == "test";
+    let ages: Vec<u32> = c
+        .targets
+        .iter()
+        .filter(own)
+        .filter(|d| !d.full_ms.is_empty())
+        .map(|d| d.age)
+        .collect();
+    let days: [Option<u64>; 30] =
+        crate::model::speed::daily(c, (super::FASTGATE, "test", "fastgate"));
+    for (at, day) in days.iter().enumerate() {
+        let age = (29 - at) as u32;
+        assert_eq!(day.is_some(), ages.contains(&age), "age {age}");
+    }
+}
