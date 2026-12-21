@@ -4,6 +4,7 @@
 mod access;
 mod ancestors;
 mod left_out;
+mod linked;
 #[cfg(not(target_os = "linux"))]
 mod portable;
 #[cfg(not(target_os = "linux"))]
@@ -13,7 +14,10 @@ mod roots;
 #[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
+#[cfg(target_os = "linux")]
+use fastgate_base::fs::file;
 pub use left_out::LeftOut;
+pub(crate) use linked::Trees;
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
 use rustix::fd::{AsFd, OwnedFd};
@@ -67,11 +71,12 @@ impl Window {
         })
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+    pub(crate) fn verify(&self, roots: &Roots, trees: &Trees<'_>) -> io::Result<bool> {
         let available = std::thread::available_parallelism().map_or(1, usize::from);
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
+            trees,
             closed_scratch: &roots.closed_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
@@ -83,7 +88,10 @@ impl Window {
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
             let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
-            at(&entry, self.check_at(&entry, &meta))?;
+            at(
+                &entry,
+                self.check_at(&meta, || trees.hold(entry.parent(), self)),
+            )?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
@@ -109,6 +117,7 @@ impl Window {
 #[cfg(target_os = "linux")]
 struct Scanner<'a> {
     window: &'a Window,
+    trees: &'a Trees<'a>,
     closed_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
@@ -140,6 +149,7 @@ impl Scanner<'_> {
         {
             return Ok(());
         }
+        let mut held = None;
         for entry in at(path, Dir::read_from(&fd))? {
             let entry = at(path, entry)?;
             let name = entry.file_name();
@@ -159,7 +169,8 @@ impl Scanner<'_> {
             {
                 continue;
             }
-            at(&child, self.window.check_at(&child, &meta))?;
+            let same = || *held.get_or_insert_with(|| self.trees.hold(Some(path), self.window));
+            at(&child, self.window.check_at(&meta, same))?;
             match kind {
                 FileType::Directory => {
                     if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
@@ -208,7 +219,8 @@ impl Scanner<'_> {
             return Ok(());
         };
         let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(&target, self.window.check_at(&target, &meta))?;
+        let held = || self.trees.hold(target.parent(), self.window);
+        at(&target, self.window.check_at(&meta, held))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -276,30 +288,24 @@ impl Window {
         self.reader.check(meta)
     }
 
-    /// Checks what `path` leads to, where a link another checkout made is no change. A package
-    /// manager links one stored file into every checkout, and each link moves the file's change
-    /// time while its bytes stay. So a moved change time alone passes on a regular file that has
-    /// other names, when the folder that holds `path` did not change either: a folder that did not
-    /// change still leads to the same file.
-    ///
-    /// Two changes to such a file slip through, because the window knows its start and no earlier
-    /// state: bytes written in place during the check by a writer that then puts the old write
-    /// time back, and a new mode or owner. An ordinary edit moves the write time. A receipt of the
-    /// inputs a check names still compares their size and mode.
-    fn check_at(&self, path: &Path, meta: &Stat) -> io::Result<()> {
-        let written = (meta.st_mtime, meta.st_mtime_nsec as i64);
-        if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile
-            || meta.st_nlink < 2
-            || written >= self.not_before
-        {
-            return self.check(meta);
+    /// Checks an input, where a link that another checkout made is no change. `held` says whether
+    /// the path still leads to the same file, and only a moved change time asks it.
+    fn check_at(&self, meta: &Stat, held: impl FnOnce() -> bool) -> io::Result<()> {
+        let excused = || {
+            FileType::from_raw_mode(meta.st_mode) == FileType::RegularFile
+                && meta.st_nlink > 1
+                && (meta.st_mtime, meta.st_mtime_nsec as i64) < self.not_before
+        };
+        match unchanged(meta, self.not_before) {
+            Err(why) if !(excused() && held()) => Err(why),
+            _ => self.reader.check(meta),
         }
-        if let Err(moved) = unchanged(meta, self.not_before) {
-            let folder = path.parent().ok_or_else(invalid)?;
-            let folder = statat(CWD, folder, AtFlags::empty())?;
-            unchanged(&folder, self.not_before).map_err(|_| moved)?;
-        }
-        self.reader.check(meta)
+    }
+
+    /// Whether nothing about `meta` moved since the window started.
+    fn still(&self, meta: &std::fs::Metadata) -> bool {
+        let changed = file::changed(meta).unwrap_or_default();
+        changed < self.not_before && file::modified(meta) < self.not_before
     }
 }
 

@@ -83,3 +83,14 @@ fn a_file_linked_into_another_checkout_while_a_check_runs_leaves_the_verdict() {
     project.write(".git/during", &edit);
     refused(&project, "index.d.ts");
 }
+
+/// A unit's own source is no package file, so any moved stamp on it still stops the verdict.
+#[test]
+fn a_source_of_the_unit_linked_elsewhere_while_it_runs_still_stops_the_verdict() {
+    let project = Project::new();
+    let other = tempfile::tempdir().unwrap();
+    let link = format!("ln a.py '{}/copy'\n", other.path().display());
+    project.write(".git/during", &link);
+    refused(&project, "changed");
+    assert!(other.path().join("copy").exists(), "the tool made the link");
+}

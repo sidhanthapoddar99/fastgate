@@ -1,6 +1,6 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
-use super::recent::{Ancestors, Roots, Window, at, changed};
+use super::recent::{Ancestors, Roots, Trees, Window, at, changed};
 pub use super::recent::{LeftOut, failed_at};
 use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
@@ -38,9 +38,12 @@ enum Kind {
 #[derive(Debug, Deserialize, Serialize)]
 struct Stamp {
     kind: Kind,
-    /// The path's links, and the identity, mode, size and write time of the file they lead to.
+    /// The path's links, and the identity, mode, owner, size and write time of the file they lead
+    /// to.
     digest: [u8; 32],
     changed: (i64, i64),
+    /// The folder that holds the file. It moves when the file is put aside, even for a moment.
+    folder: Option<[u64; 9]>,
     /// Whether it was a regular file with other names too.
     linked: bool,
 }
@@ -49,10 +52,11 @@ impl Stamp {
     /// Whether `now` is the same input. A package manager links one stored file into every
     /// checkout, which moves the file's change time and no other fact here, so that alone is no
     /// change while the file has other names. Bytes written in place by a writer that then puts
-    /// the old write time back slip through when they are as many as before.
+    /// the old write time back slip through when they are as many as before, and so does a new
+    /// access list.
     fn same(&self, now: &Self) -> bool {
         (self.kind, self.digest) == (now.kind, now.digest)
-            && (self.changed == now.changed || now.linked)
+            && (self.changed == now.changed || now.linked && self.folder == now.folder)
     }
 }
 
@@ -125,8 +129,9 @@ impl FileReceipt {
     /// from sharing its invocation with another rung.
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
-            self.ancestors.verify(window)?;
-            return window.verify(&self.roots);
+            let trees = Trees::of(&self.roots);
+            self.ancestors.verify(window, &trees)?;
+            return window.verify(&self.roots, &trees);
         }
         Ok(false)
     }
@@ -199,11 +204,12 @@ impl FileReceipts {
             .all
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
-        if receipt
-            .files
-            .iter()
-            .any(|(name, stamp)| all.files.get(name).is_some_and(|first| !first.same(stamp)))
-        {
+        if receipt.files.iter().any(|(name, stamp)| {
+            all.files.get(name).is_some_and(|first| {
+                // Either may be the earlier one, and only the later one need show the link.
+                !first.same(stamp) && !stamp.same(first)
+            })
+        }) {
             return Err(invalid(
                 "native checks observed different versions of one input",
             ));
@@ -297,6 +303,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
                     kind,
                     digest: digest.finalize().into(),
                     changed: (0, 0),
+                    folder: None,
                     linked: false,
                 });
             }
@@ -312,16 +319,13 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
                 return Err(invalid("too many links in a native input path"));
             }
             let target = at.read_link()?;
-            let before = (facts(&at, &metadata)?, changed_at(&metadata));
-            let now = at.symlink_metadata()?;
-            if before != (facts(&at, &now)?, changed_at(&now)) {
+            let before = state(&at, &metadata)?;
+            if before != state(&at, &at.symlink_metadata()?)? {
                 return Err(invalid("a native input link changed during resolution"));
             }
-            for number in before.0 {
+            for number in before {
                 digest.update(number.to_le_bytes());
             }
-            digest.update(before.1.0.to_le_bytes());
-            digest.update(before.1.1.to_le_bytes());
             let bytes = target.as_os_str().as_encoded_bytes();
             digest.update(bytes.len().to_le_bytes());
             digest.update(bytes);
@@ -341,10 +345,15 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
             for number in facts(&at, &metadata)? {
                 digest.update(number.to_le_bytes());
             }
+            let folder = match at.parent().filter(|_| kind == Kind::File) {
+                Some(folder) => Some(state(folder, &folder.symlink_metadata()?)?),
+                None => None,
+            };
             return Ok(Stamp {
                 kind,
                 digest: digest.finalize().into(),
                 changed: changed_at(&metadata),
+                folder,
                 linked: file::has_other_names(&metadata),
             });
         } else if !metadata.is_dir() {
@@ -366,14 +375,23 @@ fn changed_at(meta: &Metadata) -> (i64, i64) {
     file::changed(meta).unwrap_or_default()
 }
 
+/// What identifies a file and its state, with its change time.
+fn state(path: &Path, meta: &Metadata) -> io::Result<[u64; 9]> {
+    let [a, b, c, d, e, f, g] = facts(path, meta)?;
+    let (seconds, nanos) = changed_at(meta);
+    Ok([a, b, c, d, e, f, g, seconds as u64, nanos as u64])
+}
+
 /// What identifies a file and its state, but its change time.
-fn facts(path: &Path, meta: &Metadata) -> io::Result<[u64; 6]> {
+fn facts(path: &Path, meta: &Metadata) -> io::Result<[u64; 7]> {
     let id = file::id_with_metadata(path, meta)?;
     let modified = file::modified(meta);
+    let (user, group) = file::owner(meta);
     Ok([
         id.device,
         id.inode,
         u64::from(file::attributes(meta)),
+        u64::from(user) << 32 | u64::from(group),
         meta.len(),
         modified.0 as u64,
         modified.1 as u64,
@@ -417,7 +435,8 @@ mod tests {
     fn package() -> (tempfile::TempDir, PathBuf, String) {
         let dir = tempfile::tempdir().unwrap();
         let root = fastgate_base::path::canonical(dir.path()).unwrap();
-        let file = root.join("index.d.ts");
+        let file = root.join("package/index.d.ts");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "one").unwrap();
         let name = file.to_str().unwrap().to_owned();
         (dir, root, name)
@@ -455,10 +474,46 @@ mod tests {
 
         // Two checks of one command, with the link made between them.
         let next = FileReceipt::take([file.as_str()]).unwrap();
-        let receipts = FileReceipts::default();
-        receipts.add(first).unwrap();
-        receipts.add(next).unwrap();
-        receipts.finish().unwrap().verify().unwrap();
+        for (one, other) in [(&first, &next), (&next, &first)] {
+            let receipts = FileReceipts::default();
+            for receipt in [one, other] {
+                let sent = serde_json::to_vec(receipt).unwrap();
+                receipts
+                    .add(serde_json::from_slice(&sent).unwrap())
+                    .unwrap();
+            }
+            receipts.finish().unwrap().verify().unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_input_moved_away_and_put_back_is_still_a_change() {
+        let (_dir, root, file) = package();
+        link_elsewhere(&root, &file);
+        let receipt = FileReceipt::take([file.as_str()]).unwrap();
+        until_it_shows(&file, |_| {
+            std::fs::rename(&file, root.join("aside")).unwrap();
+            std::fs::write(&file, "two").unwrap();
+            std::fs::rename(root.join("aside"), &file).unwrap();
+        });
+        assert!(receipt.verify().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_input_given_to_another_group_is_still_a_change() {
+        let own = rustix::process::getegid();
+        let groups = rustix::process::getgroups().unwrap();
+        let Some(&other) = groups.iter().find(|&&group| group != own) else {
+            // An account with one group cannot give a file to another.
+            return;
+        };
+        let (_dir, root, file) = package();
+        link_elsewhere(&root, &file);
+        let receipt = FileReceipt::take([file.as_str()]).unwrap();
+        rustix::fs::chown(file.as_str(), None, Some(other)).unwrap();
+        assert!(receipt.verify().is_err());
     }
 
     #[cfg(unix)]

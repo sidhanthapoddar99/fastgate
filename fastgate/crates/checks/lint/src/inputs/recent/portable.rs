@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
 //! `LeftOut` names, as on Linux.
 
-use super::{LeftOut, Roots, at, changed, invalid, safe};
+use super::{LeftOut, Roots, Trees, at, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -39,37 +39,43 @@ impl Window {
         Ok(())
     }
 
-    /// Checks what `path` leads to, where a link another checkout made is no change. A package
-    /// manager links one stored file into every checkout, and each link moves the file's change
-    /// time while its bytes stay. So a moved change time alone passes on a regular file that has
-    /// other names, when the folder that holds `path` did not change either: a folder that did not
-    /// change still leads to the same file.
-    ///
-    /// Two changes to such a file slip through, because the window knows its start and no earlier
-    /// state: bytes written in place during the check by a writer that then puts the old write
-    /// time back, and a new mode or owner. An ordinary edit moves the write time. A receipt of the
-    /// inputs a check names still compares their size and mode.
-    pub(super) fn check_at(&self, path: &Path, meta: &Metadata) -> io::Result<()> {
+    /// Checks the input at `path`, where a link that another checkout made is no change. `held`
+    /// says whether the path still leads to the same file, and only a moved change time asks it.
+    pub(super) fn check_at(
+        &self,
+        path: &Path,
+        meta: &Metadata,
+        held: impl FnOnce() -> bool,
+    ) -> io::Result<()> {
         let checked = self.check(meta);
         if checked.is_ok() || !file::has_other_names(meta) || meta.modified()? >= self.started {
             return checked;
         }
-        let folder = path.parent().ok_or_else(invalid)?;
-        self.check(&folder.metadata()?).or(checked)
+        if !held() {
+            return checked;
+        }
+        // The change time can also move with the mode, so the file must still be readable.
+        std::fs::File::open(path).map(drop)
     }
 
-    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+    /// Whether nothing about `meta` moved since the window started.
+    pub(super) fn still(&self, meta: &Metadata) -> bool {
+        self.check(meta).is_ok()
+    }
+
+    pub(crate) fn verify(&self, roots: &Roots, trees: &Trees<'_>) -> io::Result<bool> {
         let mut scan = Scan {
             window: self,
+            held: trees,
             seen: HashSet::new(),
             fifo: false,
         };
-        let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
+        let mut todo = roots.trees.iter().cloned().collect::<Vec<_>>();
         for entry in &roots.entries {
-            scan.visit(entry, &mut trees, false)?;
+            scan.visit(entry, &mut todo, false)?;
         }
-        while let Some(path) = trees.pop() {
-            scan.tree(&path, &mut trees)?;
+        while let Some(path) = todo.pop() {
+            scan.tree(&path, &mut todo)?;
         }
         Ok(scan.fifo)
     }
@@ -77,6 +83,7 @@ impl Window {
 
 struct Scan<'a> {
     window: &'a Window,
+    held: &'a Trees<'a>,
     seen: HashSet<FileId>,
     fifo: bool,
 }
@@ -119,7 +126,8 @@ impl Scan<'_> {
         if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
             return Ok(());
         }
-        self.window.check_at(path, &meta)?;
+        let held = |path: &Path| self.held.hold(path.parent(), self.window);
+        self.window.check_at(path, &meta, || held(path))?;
         let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;
             let target = match physical(path) {
@@ -131,7 +139,7 @@ impl Scan<'_> {
                 return Err(changed("a native input link changed during the check"));
             }
             let meta = target.symlink_metadata()?;
-            self.window.check_at(&target, &meta)?;
+            self.window.check_at(&target, &meta, || held(&target))?;
             (target, meta)
         } else {
             (path.to_owned(), meta)
@@ -158,4 +166,39 @@ fn physical(path: &Path) -> io::Result<PathBuf> {
     let physical = fastgate_base::path::canonical(path)?;
     safe(&physical)?;
     Ok(physical)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_made_elsewhere_is_no_change_and_an_edit_or_a_closed_file_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(dir.path()).unwrap();
+        let project = root.join("project");
+        let input = project.join("index.d.ts");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(&input, "one").unwrap();
+        // The clock and the file stamps can differ by a tick.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let window = Window::start(1, LeftOut::default()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut roots = Roots::default();
+        roots.tree(project);
+        let verify = || window.verify(&roots, &Trees::of(&roots));
+        std::fs::hard_link(&input, root.join("copy")).unwrap();
+        assert!(window.check(&input.metadata().unwrap()).is_err());
+        verify().unwrap();
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| std::fs::set_permissions(&input, PermissionsExt::from_mode(mode));
+        mode(0o000).unwrap();
+        if std::fs::File::open(&input).is_err() {
+            assert!(verify().is_err(), "a file the check can no longer read");
+        }
+        mode(0o600).unwrap();
+        std::fs::write(&input, "two").unwrap();
+        assert!(verify().is_err(), "an edit in place");
+    }
 }

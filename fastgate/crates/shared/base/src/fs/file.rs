@@ -257,6 +257,20 @@ pub fn attributes(meta: &Metadata) -> u32 {
     }
 }
 
+/// The user and the group that own the file, or zeros where the platform has neither.
+pub fn owner(meta: &Metadata) -> (u32, u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.uid(), meta.gid())
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        (0, 0)
+    }
+}
+
 /// Whether `meta` is a regular file that more than one name leads to. A platform that keeps no
 /// change time answers no, because only a moved change time makes the question matter.
 pub fn has_other_names(meta: &Metadata) -> bool {

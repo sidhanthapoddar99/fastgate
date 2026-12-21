@@ -50,7 +50,9 @@ fn the_scan_keeps_anchored_exclusions_and_ordered_exceptions_across_handoff() {
     let sees_fifo = |files: &[(&str, &str)]| {
         let sent = serde_json::to_vec(&declared(&root, files)).unwrap();
         let received = serde_json::from_slice(&sent).unwrap();
-        window((i64::MAX, 0), received).verify(&roots).unwrap()
+        window((i64::MAX, 0), received)
+            .verify(&roots, &Trees::of(&roots))
+            .unwrap()
     };
     let pipe = root.join("logs/keep");
     fs::create_dir(root.join("logs")).unwrap();
@@ -86,9 +88,15 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_
     let mut roots = Roots::default();
     roots.tree(project.clone());
     let left_out = declared(&project, &[(".fastignore", "pgdata")]);
-    assert!(!window(not_before, left_out).verify(&roots).unwrap());
+    assert!(
+        !window(not_before, left_out)
+            .verify(&roots, &Trees::of(&roots))
+            .unwrap()
+    );
     let restored = declared(&project, &[(".fastignore", "pgdata\n!/pgdata")]);
-    let error = window(not_before, restored).verify(&roots).unwrap_err();
+    let error = window(not_before, restored)
+        .verify(&roots, &Trees::of(&roots))
+        .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(failed_at(&error), Some(file.as_path()));
 }
@@ -110,17 +118,17 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     }
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots);
+    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots, &Trees::of(&roots));
     let left_out = window(
         (i64::MAX, 0),
         declared(project.path(), &[(".fastignore", "private")]),
     );
-    let incidental = left_out.verify(&roots);
+    let incidental = left_out.verify(&roots, &Trees::of(&roots));
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();
-    let linked = left_out.verify(&roots);
+    let linked = left_out.verify(&roots, &Trees::of(&roots));
     roots.tree(closed);
-    let direct = left_out.verify(&roots);
+    let direct = left_out.verify(&roots, &Trees::of(&roots));
     directory.set_permissions(original).unwrap();
 
     assert!(!incidental.unwrap());
@@ -159,12 +167,12 @@ fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    let incidental = window.verify(&roots);
+    let incidental = window.verify(&roots, &Trees::of(&roots));
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();
-    let linked = window.verify(&roots);
+    let linked = window.verify(&roots, &Trees::of(&roots));
     roots.tree(closed);
-    let direct = window.verify(&roots);
+    let direct = window.verify(&roots, &Trees::of(&roots));
     directory.set_permissions(original).unwrap();
 
     assert!(!incidental.unwrap());
@@ -199,7 +207,7 @@ fn searchable_cargo_scratch_can_hide_a_named_input() {
         .unwrap();
     let listing = open_directory(CWD, &hidden);
     let known_child = fs::read(&input);
-    let scanned = window.verify(&roots);
+    let scanned = window.verify(&roots, &Trees::of(&roots));
     directory.set_permissions(original).unwrap();
 
     assert_eq!(known_child.unwrap(), b"input");
@@ -239,7 +247,7 @@ fn closed_cargo_scratch_directories_still_observe_the_window() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    let result = window.verify(&roots);
+    let result = window.verify(&roots, &Trees::of(&roots));
     directory.set_permissions(original).unwrap();
     let changed = result.unwrap_err();
     assert_eq!(changed.kind(), io::ErrorKind::InvalidData);
@@ -259,9 +267,9 @@ fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    window.verify(&roots).unwrap();
+    window.verify(&roots, &Trees::of(&roots)).unwrap();
     roots.tree(link);
-    assert!(window.verify(&roots).is_err());
+    assert!(window.verify(&roots, &Trees::of(&roots)).is_err());
 }
 
 #[test]
@@ -296,7 +304,7 @@ fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
         reader: Reader::current().unwrap(),
         left_out: LeftOut::default(),
     };
-    assert!(window.verify(&roots).is_err());
+    assert!(window.verify(&roots, &Trees::of(&roots)).is_err());
 }
 
 /// A project and, beside it, the folder of another checkout, with the start of a window that
@@ -364,7 +372,7 @@ impl Linked {
     fn verify(&self) -> io::Result<bool> {
         let mut roots = Roots::default();
         roots.tree(self.project.clone());
-        window(self.not_before, LeftOut::default()).verify(&roots)
+        window(self.not_before, LeftOut::default()).verify(&roots, &Trees::of(&roots))
     }
 
     #[track_caller]
@@ -431,4 +439,55 @@ fn an_older_linked_file_put_in_the_place_of_a_links_target_is_still_a_change() {
         fs::rename(&next, &used).unwrap();
     });
     linked.refused(&used);
+}
+
+/// Puts `next`, whose file another checkout links at that moment, in the place of `current`. The
+/// file's own folder does not change.
+fn swap_an_outer_folder(linked: &Linked, folder: &Path) -> PathBuf {
+    let file = |at: &str| folder.join(at).join("lib/index.js");
+    linked.link(&file("next"));
+    fs::rename(folder.join("current"), folder.join("retired")).unwrap();
+    fs::rename(folder.join("next"), folder.join("current")).unwrap();
+    file("current")
+}
+
+fn two_packages(folder: &Path) {
+    for name in ["current", "next"] {
+        fs::create_dir_all(folder.join(name).join("lib")).unwrap();
+        fs::write(folder.join(name).join("lib/index.js"), name).unwrap();
+    }
+}
+
+#[test]
+fn an_outer_folder_put_in_the_place_of_a_links_target_is_still_a_change() {
+    let (linked, _) = Linked::new(|project, elsewhere| {
+        two_packages(elsewhere);
+        symlink(elsewhere.join("current/lib/index.js"), project.join("bin")).unwrap();
+    });
+    let used = swap_an_outer_folder(&linked, &linked.elsewhere);
+    linked.refused(&used);
+}
+
+/// The scan does not list a folder that is left out, so it cannot see one put in its place.
+#[test]
+fn a_links_target_in_a_folder_left_out_passes_only_while_every_folder_above_it_holds() {
+    let left_out = |linked: &Linked| {
+        let mut roots = Roots::default();
+        roots.tree(linked.project.clone());
+        let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
+        window(linked.not_before, left_out).verify(&roots, &Trees::of(&roots))
+    };
+    let store = |project: &Path, _: &Path| {
+        two_packages(&project.join("store"));
+        symlink("store/current/lib/index.js", project.join("bin")).unwrap();
+    };
+    let (linked, _) = Linked::new(store);
+    let used = linked.project.join("store/current/lib/index.js");
+    linked.link(&used);
+    left_out(&linked).unwrap();
+
+    let (linked, _) = Linked::new(store);
+    let used = swap_an_outer_folder(&linked, &linked.project.join("store"));
+    let error = left_out(&linked).unwrap_err();
+    assert_eq!(failed_at(&error), Some(used.as_path()));
 }

@@ -1,6 +1,6 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
-use super::{Roots, Window, at, changed, invalid, safe};
+use super::{Roots, Trees, Window, at, changed, invalid, safe};
 use fastgate_base::fs::file;
 #[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
@@ -12,6 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 type Id = (u64, u64);
+type Watched<'a> = (&'a Window, &'a Trees<'a>);
 
 /// Whether a registered language's tools write their own locks into the folder.
 fn lock_dir(path: &Path) -> bool {
@@ -65,14 +66,14 @@ impl Ancestors {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
+    pub(crate) fn verify(&self, window: &Window, trees: &Trees<'_>) -> io::Result<()> {
         for (path, id) in &self.directories {
             if at(path, directory(path))? != *id {
                 return Err(changed("a native input ancestor changed during the check"));
             }
         }
         for (path, before) in &self.names {
-            if !same_name(before, &at(path, observe(path, Some(window)))?) {
+            if !same_name(before, &at(path, observe(path, Some((window, trees))))?) {
                 return Err(changed(
                     "a native input resolution name changed during the check",
                 ));
@@ -83,7 +84,10 @@ impl Ancestors {
 
     pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
         agree(&mut self.directories, other.directories, Id::eq)?;
-        agree(&mut self.names, other.names, same_name)
+        // Either may be the earlier one, and only the later one need show the other checkout's link.
+        agree(&mut self.names, other.names, |one, other| {
+            same_name(one, other) || same_name(other, one)
+        })
     }
 }
 
@@ -126,6 +130,7 @@ struct Stamp {
     id: Id,
     size: u64,
     mode: u32,
+    owner: (u32, u32),
     changed: (i64, i64),
     modified: (i64, i64),
     /// Whether it was a regular file with other names too.
@@ -139,6 +144,7 @@ impl Stamp {
             id,
             size: 0,
             mode: 0,
+            owner: (0, 0),
             changed: (0, 0),
             modified: (0, 0),
             linked: false,
@@ -148,7 +154,7 @@ impl Stamp {
     /// Whether `now` is the same state. A link another checkout made moves only the change time of
     /// a file, so that alone is no change while the file has other names.
     fn same(&self, now: &Self) -> bool {
-        let kept = |stamp: &Self| (stamp.id, stamp.size, stamp.mode, stamp.modified);
+        let kept = |at: &Self| (at.id, at.size, at.mode, at.owner, at.modified);
         kept(self) == kept(now) && (self.changed == now.changed || now.linked)
     }
 }
@@ -169,7 +175,7 @@ fn same_name(before: &Option<Name>, now: &Option<Name>) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
+fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>> {
     safe(path)?;
     let entry = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(entry) => entry,
@@ -199,14 +205,15 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
 }
 
 #[cfg(target_os = "linux")]
-fn stamp(path: &Path, st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
-    if let Some(window) = window {
-        window.check_at(path, st)?;
+fn stamp(path: &Path, st: &Stat, window: Option<Watched<'_>>) -> io::Result<Stamp> {
+    if let Some((window, trees)) = window {
+        window.check_at(st, || trees.hold(path.parent(), window))?;
     }
     Ok(Stamp {
         id: (st.st_dev, st.st_ino),
         size: st.st_size as u64,
         mode: st.st_mode,
+        owner: (st.st_uid, st.st_gid),
         changed: (st.st_ctime, st.st_ctime_nsec as i64),
         modified: (st.st_mtime, st.st_mtime_nsec as i64),
         linked: FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_nlink > 1,
@@ -214,7 +221,7 @@ fn stamp(path: &Path, st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
+fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>> {
     safe(path)?;
     let meta = match path.symlink_metadata() {
         Ok(meta) => meta,
@@ -244,15 +251,20 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn stamp_path(path: &Path, meta: &std::fs::Metadata, window: Option<&Window>) -> io::Result<Stamp> {
-    if let Some(window) = window {
-        window.check_at(path, meta)?;
+fn stamp_path(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    window: Option<Watched<'_>>,
+) -> io::Result<Stamp> {
+    if let Some((window, trees)) = window {
+        window.check_at(path, meta, || trees.hold(path.parent(), window))?;
     }
     let id = file::id_at(path)?;
     Ok(Stamp {
         id: (id.device, id.inode),
         size: meta.len(),
         mode: file::attributes(meta),
+        owner: file::owner(meta),
         changed: file::changed(meta).unwrap_or_default(),
         modified: file::modified(meta),
         linked: file::has_other_names(meta),
@@ -265,12 +277,13 @@ mod tests {
     use crate::inputs::recent::Reader;
 
     fn compare(ancestors: &Ancestors) -> io::Result<()> {
-        ancestors.verify(&Window {
+        let window = Window {
             not_before: (i64::MAX, 0),
             threads: 1,
             reader: Reader::current()?,
             left_out: crate::inputs::recent::LeftOut::default(),
-        })
+        };
+        ancestors.verify(&window, &Trees::of(&Roots::default()))
     }
 
     #[test]
@@ -327,16 +340,35 @@ mod tests {
             ancestors
         };
         let time = || file::changed(&name.metadata().unwrap());
-        let (mut first, before) = (observed(), time());
-        for round in 0.. {
+        let (mut first, also_first, before) = (observed(), observed(), time());
+        for round in 0..5_000 {
             std::fs::hard_link(&name, fixture.path().join(format!("copy-{round}"))).unwrap();
             if time() != before {
                 break;
             }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        compare(&first).unwrap();
+        assert_ne!(time(), before, "the link never showed");
+        let now = name.metadata().unwrap();
+        let window = Window {
+            not_before: file::changed(&now).unwrap(),
+            threads: 1,
+            reader: Reader::current().unwrap(),
+            left_out: crate::inputs::recent::LeftOut::default(),
+        };
+        assert!(file::modified(&now) < window.not_before);
+        let mut roots = Roots::default();
+        roots.tree(package.clone());
+        let trees = Trees::of(&roots);
+        first.verify(&window, &trees).unwrap();
+        let mut later = observed();
         first.add(observed()).unwrap();
-        compare(&first).unwrap();
+        later.add(also_first).unwrap();
+        later.verify(&window, &trees).unwrap();
+        first.verify(&window, &trees).unwrap();
+        let nowhere = Roots::default();
+        let outside = first.verify(&window, &Trees::of(&nowhere));
+        assert!(outside.is_err(), "no scanned tree holds the name");
 
         let written = name.metadata().unwrap().modified().unwrap();
         std::fs::write(&name, "{ }").unwrap();
