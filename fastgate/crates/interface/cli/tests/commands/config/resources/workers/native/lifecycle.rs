@@ -23,6 +23,11 @@ fn warm_cases_obey_the_generation_limit_and_keep_the_server() {
         let (doc, out) = p.json(RUN, env);
         assert!(out.status.success(), "{doc}");
         assert_eq!(warm::entries(root, "build").len(), 1);
+        assert_eq!(
+            warm::entries(root, "probe").len(),
+            1,
+            "one health check per generation for the file group"
+        );
         let log = fs::read_to_string(root.join("log")).unwrap();
         let phases: Vec<_> = log
             .lines()

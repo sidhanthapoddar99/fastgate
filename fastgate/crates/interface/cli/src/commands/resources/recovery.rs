@@ -327,6 +327,40 @@ impl Report {
     }
 }
 
+/// A generation can start draining after the admission sweep, and its
+/// borrower can die while we wait. Collect that registration only, with
+/// the usual proof that its tree and previous cleanup helpers have ended.
+pub(super) fn return_copies(
+    store: &Store,
+    root: &str,
+    prefix: &str,
+    owner: &Registration,
+    interrupted: impl Fn() -> bool,
+) -> Result<(), String> {
+    let records = store
+        .abandoned_services_for(prefix, |lease| {
+            !lease.kept_service() && lease.ticket.registration() == *owner
+        })
+        .map_err(|why| why.cause)?;
+    let mut report = Report {
+        automatic: true,
+        ..Default::default()
+    };
+    report
+        .process(store, root, records, true, &|| {
+            if interrupted() {
+                Err(fault("generation drain interrupted").boxed())
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|why| why.cause)?;
+    if let Some(error) = report.errors.into_iter().next() {
+        return Err(error.cause);
+    }
+    Ok(())
+}
+
 pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
     if lease.external_memory() == 0 {
         return Ok(());

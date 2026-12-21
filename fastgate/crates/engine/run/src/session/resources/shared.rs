@@ -195,7 +195,10 @@ impl Workers {
             None,
             ready,
             Some(cancel),
-            parent.into(),
+            super::warm::Scope {
+                parent: parent.into(),
+                cases: None,
+            },
         )?;
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))

@@ -297,6 +297,7 @@ pub(super) fn prepare(
 }
 
 struct Batch<'a> {
+    checked: warm::Checks,
     check: Option<crate::machine::WorkCheck>,
     slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
@@ -316,6 +317,7 @@ impl<'a> Batch<'a> {
         Self {
             check: t.share.work_check(),
             slice: t.slice.into(),
+            checked: Default::default(),
             loaded,
             grant,
             until,
@@ -392,7 +394,10 @@ impl<'a> Batch<'a> {
             verified,
             self.until,
             None,
-            self.slice,
+            warm::Scope {
+                parent: self.slice,
+                cases: Some((&self.checked, workers)),
+            },
         )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.
