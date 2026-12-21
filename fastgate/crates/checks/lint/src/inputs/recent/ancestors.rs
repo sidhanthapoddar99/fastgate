@@ -65,20 +65,31 @@ impl Ancestors {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
+    /// Compares every folder and name. It gives the names whose moved change time the window
+    /// excused, so that the scan can ask more of the folders above them.
+    pub(crate) fn verify(&self, window: &Window) -> io::Result<Vec<PathBuf>> {
+        let mut excused = Vec::new();
         for (path, id) in &self.directories {
             if at(path, directory(path))? != *id {
                 return Err(changed("a native input ancestor changed during the check"));
             }
         }
         for (path, before) in &self.names {
-            if at(path, observe(path, Some(window)))? != *before {
+            let mut now = at(path, observe(path, Some(window)))?;
+            if let (Some(before), Some(now)) = (before, &mut now)
+                && now.entry.excused
+            {
+                now.entry.changed = before.entry.changed;
+                now.entry.excused = false;
+                excused.push(path.clone());
+            }
+            if now != *before {
                 return Err(changed(
                     "a native input resolution name changed during the check",
                 ));
             }
         }
-        Ok(())
+        Ok(excused)
     }
 
     pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
@@ -120,8 +131,28 @@ struct Name {
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct Stamp {
     id: Id,
+    size: u64,
+    mode: u32,
+    owner: (u32, u32),
     changed: (i64, i64),
     modified: (i64, i64),
+    /// Whether the window let a moved change time pass as a link that another checkout made.
+    excused: bool,
+}
+
+impl Stamp {
+    /// A folder a tool writes its own locks in, which only its identity binds.
+    fn identity(id: Id) -> Self {
+        Self {
+            id,
+            size: 0,
+            mode: 0,
+            owner: (0, 0),
+            changed: (0, 0),
+            modified: (0, 0),
+            excused: false,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -139,6 +170,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
                 Some(stamp(
                     &statat(CWD, physical, AtFlags::SYMLINK_NOFOLLOW)?,
                     window,
+                    None,
                 )?)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -149,26 +181,31 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     };
     let entry = if lock_dir(path) && FileType::from_raw_mode(entry.st_mode) == FileType::Directory {
         // A tool creates its own locks here. Bind the directory and its config names.
-        Stamp {
-            id: (entry.st_dev, entry.st_ino),
-            changed: (0, 0),
-            modified: (0, 0),
-        }
+        Stamp::identity((entry.st_dev, entry.st_ino))
     } else {
-        stamp(&entry, window)?
+        stamp(&entry, window, Some(path))?
     };
     Ok(Some(Name { entry, target }))
 }
 
+/// A `name` that another checkout links is no change while its folder did not change.
 #[cfg(target_os = "linux")]
-fn stamp(st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
+fn stamp(st: &Stat, window: Option<&Window>, name: Option<&Path>) -> io::Result<Stamp> {
+    let mut excused = false;
     if let Some(window) = window {
-        window.check(st)?;
+        window.check_file(st, || {
+            excused = name.is_some_and(|name| window.folder_held(name));
+            excused
+        })?;
     }
     Ok(Stamp {
         id: (st.st_dev, st.st_ino),
+        size: st.st_size as u64,
+        mode: st.st_mode,
+        owner: (st.st_uid, st.st_gid),
         changed: (st.st_ctime, st.st_ctime_nsec as i64),
         modified: (st.st_mtime, st.st_mtime_nsec as i64),
+        excused,
     })
 }
 
@@ -195,11 +232,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     };
     let entry = if lock_dir(path) && meta.is_dir() {
         let id = file::id_at(path)?;
-        Stamp {
-            id: (id.device, id.inode),
-            changed: (0, 0),
-            modified: (0, 0),
-        }
+        Stamp::identity((id.device, id.inode))
     } else {
         stamp_path(path, &meta, window)?
     };
@@ -214,8 +247,12 @@ fn stamp_path(path: &Path, meta: &std::fs::Metadata, window: Option<&Window>) ->
     let id = file::id_at(path)?;
     Ok(Stamp {
         id: (id.device, id.inode),
+        size: meta.len(),
+        mode: file::attributes(meta),
+        owner: file::owner(meta),
         changed: file::changed(meta).unwrap_or_default(),
         modified: file::modified(meta),
+        excused: false,
     })
 }
 
@@ -224,12 +261,13 @@ mod tests {
     use super::*;
     use crate::inputs::recent::Reader;
 
-    fn compare(ancestors: &Ancestors) -> io::Result<()> {
+    fn compare(ancestors: &Ancestors) -> io::Result<Vec<PathBuf>> {
         ancestors.verify(&Window {
             not_before: (i64::MAX, 0),
             threads: 1,
             reader: Reader::current()?,
             left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
         })
     }
 
@@ -271,5 +309,74 @@ mod tests {
         compare(&ancestors).unwrap();
         std::fs::create_dir(fixture.path().join("node_modules")).unwrap();
         assert!(compare(&ancestors).is_err());
+    }
+    #[test]
+    fn a_link_another_checkout_makes_to_a_resolution_name_is_no_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = tempfile::tempdir().unwrap();
+        let package = fixture.path().join("package");
+        let name = package.join("package.json");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(&name, "{}").unwrap();
+        let mut roots = Roots::default();
+        roots.tree(package.clone());
+        let mut ancestors = Ancestors::default();
+        ancestors.record(&roots).unwrap();
+        let time = || file::changed(&name.metadata().unwrap()).unwrap();
+        let before = time();
+        for round in 0..5_000 {
+            std::fs::hard_link(&name, fixture.path().join(format!("copy-{round}"))).unwrap();
+            if time() != before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_ne!(time(), before, "the link never showed");
+        let window = Window {
+            not_before: time(),
+            threads: 1,
+            reader: Reader::current().unwrap(),
+            left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
+        };
+        let written = name.metadata().unwrap().modified().unwrap();
+        assert!(file::modified(&name.metadata().unwrap()) < window.not_before);
+        assert_eq!(
+            ancestors.verify(&window).unwrap(),
+            std::slice::from_ref(&name)
+        );
+
+        let set_mode = |mode| std::fs::set_permissions(&name, PermissionsExt::from_mode(mode));
+        let mode = name.metadata().unwrap().permissions().mode();
+        set_mode(0o700).unwrap();
+        assert!(ancestors.verify(&window).is_err(), "another mode");
+        set_mode(mode).unwrap();
+        ancestors.verify(&window).unwrap();
+
+        let resize = |text: &str| {
+            std::fs::write(&name, text).unwrap();
+            let open = std::fs::File::options().write(true).open(&name).unwrap();
+            open.set_modified(written).unwrap();
+        };
+        resize("{ }");
+        assert!(
+            ancestors.verify(&window).is_err(),
+            "another size under the old time"
+        );
+        resize("{}");
+        ancestors.verify(&window).unwrap();
+
+        // A change from before the window started is one the window never looked at.
+        let later = Window {
+            not_before: (i64::MAX, 0),
+            threads: 1,
+            reader: Reader::current().unwrap(),
+            left_out: crate::inputs::recent::LeftOut::default(),
+            checkout: PathBuf::new(),
+        };
+        assert!(ancestors.verify(&later).is_err(), "no window excused it");
+
+        std::fs::write(package.join("new"), "").unwrap();
+        assert!(ancestors.verify(&window).is_err(), "its folder changed too");
     }
 }
