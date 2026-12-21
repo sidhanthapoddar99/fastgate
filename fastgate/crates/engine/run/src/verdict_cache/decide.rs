@@ -20,6 +20,7 @@ use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
+use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -455,7 +456,13 @@ impl<'a> Run<'a> {
         let run = self.loaded.config.runs.get(target)?;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
-        let action = action(self.loaded, (target, run), &steps, Built::Alone)?;
+        let inherits = self.inherits(run, &steps)?;
+        let action = action(
+            self.loaded,
+            (target, run),
+            (&steps, &inherits),
+            Built::Alone,
+        )?;
         let effective = effective_environment(environment, &run.env);
         let keyed = KeyedRun {
             action: &action,
@@ -467,6 +474,29 @@ impl<'a> Run<'a> {
             facts: &[],
         };
         Some(self.store.verdict_key(self.scope(), target, keyed).selector)
+    }
+
+    /// What `steps` inherit under the own `env` of `run`. Each step's environment is read once per
+    /// run. `None` when it cannot be read, so the target has no key and runs fresh.
+    pub(super) fn inherits(
+        &self,
+        run: &TargetRun,
+        steps: &[(&str, &Step)],
+    ) -> Option<around::Inherits> {
+        let mut read = self
+            .step_environments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (config, root) = (&self.loaded.config, &self.loaded.root);
+        around::inherits(run, steps, |name, step| {
+            read.entry(name.to_owned())
+                .or_insert_with(|| {
+                    crate::session::inherited((config, self.languages), root, &step.env)
+                        .map(Arc::new)
+                })
+                .clone()
+        })
+        .ok()
     }
 
     /// Where every key of the run is made: the checkout, the repository's shared Git directory and
@@ -490,6 +520,7 @@ impl<'a> Run<'a> {
         let run = &self.loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
+        let inherits = self.inherits(run, &steps)?;
         let environment = written_environment(self.loaded, target, environment);
         let shared = SharedParts {
             environment: &environment,
@@ -501,7 +532,7 @@ impl<'a> Run<'a> {
         // Every key below differs only in its action and settings, so the rest is hashed once.
         let hashed = self.store.keyed_inputs(self.scope(), shared);
         let keyed = |run, built| {
-            let action = action(self.loaded, (target, run), &steps, built)?;
+            let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
             Some(hashed.key(target, &action, &settings(run)))
         };
         let part = self.scoped.get(target);

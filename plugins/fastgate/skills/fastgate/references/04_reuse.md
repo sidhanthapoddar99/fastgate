@@ -170,6 +170,7 @@ Here `/logs/` leaves `bench-data/logs/expected.json` available. Bare `logs` woul
 **Programs and settings.**
 
 - the target’s settings and effective environment, including any thread count set by the project. A scheduling grant alone leaves the key unchanged.
+- for each step that runs before the target, its own or one of the `parts` target above it, the value it inherits for each variable that the target's own `env` sets and the step's own `env` does not. The target's value hides the inherited one from the target, but the step still reads it, so a change to it alone runs the target and its step again. A step that sets the variable in its own `env` keeps the pass;
 - the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
 - for a command, also each common tool on `PATH`: shells, Git, compilers, `make`, `cmake`, `ninja`, `node`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `tsc`, `python`, `uv`, `go`, `cargo`, `rustc`, `java`, `mvn`, `dotnet`, `swift`, `ruby`, `perl`, `php`, `just` and `mise`;
 - the state of Git, when a script of the command, a step or a wrapper mentions `git`. Such a target runs again after each commit;

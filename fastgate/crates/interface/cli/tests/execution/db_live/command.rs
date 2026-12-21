@@ -122,8 +122,22 @@ fn a_connection_no_launch_sees_keeps_the_pass() {
 /// so a change to them alone reruns the command and its step.
 #[test]
 fn a_connection_a_parent_step_reads_stays_in_the_key() {
+    a_parent_step_reads_the_connection(false);
+}
+
+/// The child's own `PGSERVICE` hides the inherited one from the child, but not from the step.
+#[test]
+fn a_connection_a_parent_step_reads_under_the_child_s_own_stays_in_the_key() {
+    a_parent_step_reads_the_connection(true);
+}
+
+/// `masked`: the child `whole` sets a `PGSERVICE` of its own.
+fn a_parent_step_reads_the_connection(masked: bool) {
     let project = Project::new();
     commands(&project);
+    if masked {
+        project.configure("{ OWN = \"own\"", "{ PGSERVICE = \"fixed\", OWN = \"own\"");
+    }
     let suite = "[target.suite]\nboundary = 'fixture'\nrunner = 'parts'\nparts = ['whole']\n\
         needs = ['check']\n[step.check]\ncommand = ['sh', '-c', 'test \"$PGSERVICE\" = first']\n\n[cache]";
     project.configure("[cache]", suite);

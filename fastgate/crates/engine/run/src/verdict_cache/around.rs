@@ -9,7 +9,7 @@ use fastgate_workspace::{
     config::{Config, Loaded, Run, RunKind, Step, StepPath, SuiteTool},
     select::Pattern,
 };
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, path::Path, sync::Arc};
 
 /// Programs a command is likely to start without naming them. A system upgrade can replace one in
 /// its place, and then no other part of a command's key changes.
@@ -44,6 +44,49 @@ pub(super) fn steps<'a>(
         }
     }
     steps
+}
+
+/// What each step inherits, by step name: the value of each name that the target's own `env` sets
+/// and the step's own does not, as the step sees it. The target's own value hides these from the
+/// target's environment, so only the step's part of the key holds them.
+pub(super) type Inherits = BTreeMap<String, BTreeMap<String, Option<String>>>;
+
+/// The environment each step starts with, by step name, or why it cannot be read.
+pub(super) type StepEnvironments = BTreeMap<String, Result<Arc<BTreeMap<String, String>>, String>>;
+
+/// What each of `steps` inherits under the own `env` of `run`, from `environment`, which gives the
+/// environment a step starts with. A name of the run's lease differs between two runs of the same
+/// files, so it stays out, as it does from every key. An error says why the environment cannot be
+/// read, and then the target has no key.
+pub(super) fn inherits<'s>(
+    run: &Run,
+    steps: &[(&'s str, &'s Step)],
+    mut environment: impl FnMut(&'s str, &'s Step) -> Result<Arc<BTreeMap<String, String>>, String>,
+) -> Result<Inherits, String> {
+    let mut inherits = Inherits::new();
+    if run.env.is_empty() {
+        return Ok(inherits);
+    }
+    let fold = |name: &String| fastgate_base::env::fold_name(name.clone());
+    for (name, step) in steps {
+        let own: Vec<String> = step.env.keys().map(fold).collect();
+        let hidden: Vec<String> = run
+            .env
+            .keys()
+            .map(fold)
+            .filter(|name| !own.contains(name) && !super::key::env_is_unkeyed(name, &step.env))
+            .collect();
+        if hidden.is_empty() {
+            continue;
+        }
+        let env = environment(name, step)?;
+        let seen = hidden.into_iter().map(|name| {
+            let value = env.get(&name).cloned();
+            (name, value)
+        });
+        inherits.insert((*name).to_owned(), seen.collect());
+    }
+    Ok(inherits)
 }
 
 /// What one target's inputs hold beside its declaration.

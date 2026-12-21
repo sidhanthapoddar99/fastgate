@@ -252,7 +252,8 @@ mod tests {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
         let steps = around::steps(&loaded.config, &[], run);
-        let act = action(loaded, ("t", run), &steps, super::Built::Alone)
+        let none = around::Inherits::new();
+        let act = action(loaded, ("t", run), (&steps, &none), super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -469,7 +470,7 @@ mod tests {
             action(
                 &parts,
                 ("t", &parts.config.runs["t"]),
-                &[],
+                (&[], &around::Inherits::new()),
                 super::Built::Alone
             )
             .is_none()

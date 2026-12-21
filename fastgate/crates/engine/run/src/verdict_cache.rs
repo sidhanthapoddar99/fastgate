@@ -98,6 +98,8 @@ pub struct Run<'a> {
     answers: tools::Answers,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
+    /// The environment each step starts with, by step name, read once per run.
+    step_environments: std::sync::Mutex<around::StepEnvironments>,
     reload: Reload<'a>,
     run_id: &'a str,
     dir: &'a fastgate_base::fs::claimed::Claimed,
@@ -277,6 +279,7 @@ impl<'a> Run<'a> {
             languages: run.languages,
             answers: tools::Answers::new(keys),
             redactor: std::sync::OnceLock::new(),
+            step_environments: Default::default(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
