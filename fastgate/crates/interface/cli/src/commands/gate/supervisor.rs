@@ -325,6 +325,7 @@ impl Coordinator<'_, '_> {
             &left.targets,
             None,
             !admission.test_only,
+            0,
             &mut lease,
         )?;
         report.lease = Some(id.to_string());

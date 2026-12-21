@@ -26,7 +26,7 @@ mod machine;
 mod reuse;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
-pub(super) use machine::{cap_clear, fault, queue_fault, selected_leaves, sweep_after_worker};
+pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_request};
 mod checkout;

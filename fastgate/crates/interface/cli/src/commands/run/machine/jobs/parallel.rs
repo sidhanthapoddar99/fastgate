@@ -697,7 +697,15 @@ impl Driver<'_, '_> {
                 id.clone(),
                 kind,
                 order::service_share(self.work.loaded, &batch.times, id),
-                self.work.loaded.copy_width(&config.runs[name]),
+                self.ctx
+                    .run_worker
+                    .as_ref()
+                    .and_then(|p| p.databases())
+                    .and_then(|work| work.copies.get(name))
+                    .map_or_else(
+                        || self.work.loaded.copy_width(&config.runs[name]),
+                        |count| count - 1,
+                    ),
             )
         });
         let folder = |id: &JobId| match &batch.build_pools[id] {

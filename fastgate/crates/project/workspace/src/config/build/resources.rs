@@ -3,7 +3,7 @@
 use super::{names, values};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
-use crate::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
+use crate::config::keys::resource::{Bindings, Copies, ResourceCommand, ResourceDef, Share};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,18 +46,44 @@ pub(super) fn pytest_batch(
     run: &crate::config::Run,
     faults: &mut Vec<Diagnostic>,
 ) {
-    let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) else {
-        return;
-    };
     let list = target.resources.as_deref().unwrap_or_default();
-    for binding in list {
-        let Some(resource) = file.resource.get(&binding.value) else {
+    let width = run.kind.suite().and_then(|s| s.pytest_batch_width());
+    let private = || {
+        list.iter().filter_map(|binding| {
+            let def = &file.resource.get(&binding.value)?.value;
+            (def.share == Share::PerWorker).then_some((binding, def.copies()))
+        })
+    };
+    if let Some((binding, min)) = private().find_map(|(binding, copies)| match copies {
+        Copies::Range { min, .. } => Some((binding, min)),
+        Copies::Exact(_) => None,
+    }) {
+        if width.is_none()
+            || run.database.is_some()
+            || private().count() != 1
+            || crate::config::SuiteTool::sets_worker_count(target)
+            || crate::config::SuiteTool::restarts_workers(target)
+        {
+            faults.push(binding.diagnostic(&code::BAD_VALUE,
+                "a copies range needs whole-suite pytest with split = false, one private resource and no explicit worker count, restart or loop"));
+        } else if run
+            .kind
+            .thread_cap()
+            .is_some_and(|n| n.get() < min.saturating_sub(1))
+        {
+            faults.push(binding.diagnostic(
+                &code::BAD_VALUE,
+                "threads must cover the minimum copies minus the pytest controller",
+            ));
+        }
+        return;
+    }
+    let Some(width) = width else { return };
+    for (binding, copies) in private() {
+        let Copies::Exact(copies) = copies else {
             continue;
         };
-        if resource.value.share != crate::config::keys::resource::Share::PerWorker {
-            continue;
-        }
-        let copies = resource.value.copy_count();
+        let copies = copies.get();
         if copies != width {
             let hint = if copies == 1 {
                 "omit xdist for a single copy".to_owned()
@@ -97,8 +123,17 @@ pub(super) fn references(
 
 fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
     if let Some(n) = &def.copies
-        && n.value.get() > 1
-        && (def.share != crate::config::keys::resource::Share::PerWorker || def.ready.is_empty())
+        && let Copies::Range { min, max } = n.value
+        && (min < 2 || min > max || def.release.is_some() || def.max_copies.is_some())
+    {
+        faults.push(n.diagnostic(
+            &code::BAD_VALUE,
+            "a copies range needs 2 <= min <= max and no release or max-copies",
+        ));
+    }
+    if let Some(n) = &def.copies
+        && def.fixed_copies() != Some(1)
+        && (def.share != Share::PerWorker || def.ready.is_empty())
     {
         faults.push(n.diagnostic(
             &code::BAD_VALUE,
@@ -159,7 +194,10 @@ fn generation(def: &ResourceDef, bound: &Bindings<'_>, faults: &mut Vec<Diagnost
         if def.release.is_none() {
             faults
                 .push(limit.diagnostic(&code::BAD_VALUE, "max-copies requires a release command"));
-        } else if limit.value.get() < def.copy_count() {
+        } else if def
+            .fixed_copies()
+            .is_some_and(|count| limit.value.get() < count)
+        {
             faults.push(limit.diagnostic(&code::BAD_VALUE, "copies exceeds max-copies"));
         }
     }

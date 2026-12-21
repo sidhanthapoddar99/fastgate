@@ -4,6 +4,40 @@ use super::fault::Result;
 use fastgate_base::{fs::claimed::Claimed, process::Identity};
 use std::{collections::BTreeMap, process::Command};
 
+/// A fixed batch needs a thread for each process. A funded pytest pool
+/// gives the controller its own memory but counts only worker threads.
+pub(super) fn launch_count(
+    loaded: &fastgate_workspace::config::Loaded,
+    grant: &dyn super::ResourceGrant,
+    t: &super::In<'_>,
+    assigned: u32,
+) -> Result<u32> {
+    use fastgate_workspace::config::RunKind;
+    let (count, needed) = if let Some((min, max)) = loaded.copy_range(t.run) {
+        let n = grant
+            .pool_copies(t.name)
+            .filter(|n| (min..=max).contains(n))
+            .ok_or("missing or inconsistent resource pool grant")?;
+        (n, n - 1)
+    } else {
+        let count = loaded.copy_width(t.run);
+        (count, count)
+    };
+    if count > 1
+        && matches!(t.run.kind, RunKind::Suite(_))
+        && (t.filter.is_some() || t.run.left_out().next().is_some())
+    {
+        return Err("pytest-xdist requires the full test selection".into());
+    }
+    let width = crate::width::leaf_width(&t.run.kind).min(assigned);
+    if needed > width {
+        return Err(
+            format!("{count} copies require at least {needed} threads, granted {width}").into(),
+        );
+    }
+    Ok(count)
+}
+
 type Env = BTreeMap<String, String>;
 
 pub(super) struct Copies<'a> {

@@ -209,8 +209,14 @@ pub struct Ask {
 
 /// Memory that follows the threads a run is granted, because a run on a quarter of the machine's
 /// threads needs about a quarter of the memory. The run waits only for `Ask::memory`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Growth {
+    /// The indivisible part of the request, even when a forecast may settle lower.
+    #[serde(default)]
+    pub min_memory: u64,
+    /// Fixed overhead in addition to the per-thread allowance.
+    #[serde(default)]
+    pub base: u64,
     pub per_thread: u64,
     pub most: u64,
 }

@@ -17,7 +17,7 @@ stop:
 const BEGIN: &str = r#"set -eu
 test -z "${FASTGATE_MANIFEST-}${DATABASE_URL-}"
 test "$FASTGATE_COPIES" = 3
-echo "$FASTGATE_ID $FASTGATE_OWNER_PID $FASTGATE_OWNER_BIRTH $FASTGATE_COPY" > "$FASTGATE_DIR/owner"
+echo "$FASTGATE_ID $FASTGATE_OWNER_PID $FASTGATE_OWNER_BIRTH $FASTGATE_COPY $FASTGATE_COPIES" > "$FASTGATE_DIR/owner"
 echo "start$FASTGATE_COPY" >> "$STATE/events"
 test ! -e "$STATE/fail$FASTGATE_COPY"
 printf 'MAIL_TOKEN=opaque-private-%s\nDATABASE_URL=endpoint-%s\nBATCH_ID=%s\nBATCH_PATH=%s\n' "$FASTGATE_COPY" "$FASTGATE_COPY" "$FASTGATE_ID" "$FASTGATE_DIR" > "$FASTGATE_ENV"
@@ -45,7 +45,7 @@ const END: &str = r#"set -eu
 test -f "$FASTGATE_DIR/owner" || exit 0
 test -z "${FASTGATE_MANIFEST-}${DATABASE_URL-}"
 test "$FASTGATE_COPIES" = 3
-test "$(cat "$FASTGATE_DIR/owner")" = "$FASTGATE_ID $FASTGATE_OWNER_PID $FASTGATE_OWNER_BIRTH $FASTGATE_COPY"
+test "$(cat "$FASTGATE_DIR/owner")" = "$FASTGATE_ID $FASTGATE_OWNER_PID $FASTGATE_OWNER_BIRTH $FASTGATE_COPY $FASTGATE_COPIES"
 test ! -e "$STATE/blocked$FASTGATE_COPY"
 echo "stop$FASTGATE_COPY" >> "$STATE/events"
 rm "$FASTGATE_DIR/owner"
@@ -208,8 +208,19 @@ except TimeoutError:
 #[test]
 fn a_dead_worker_leaves_all_copies_for_reverse_recovery() {
     fixture(3, |p, root, log, env| {
-        let code = format!(
-            r#"{READY}
+        kill_and_recover_three(p, root, log, env, env);
+    });
+}
+
+fn kill_and_recover_three(
+    p: &Project,
+    root: &Path,
+    log: &Path,
+    launch: &[(&str, &str)],
+    recovery: &[(&str, &str)],
+) {
+    let code = format!(
+        r#"{READY}
 import signal
 owner=int(env["FASTGATE_OWNER_PID"])
 assert owner == os.getppid()
@@ -217,26 +228,38 @@ assert os.readlink("/proc/%d/exe" % owner) == "{}"
 pathlib.Path("{}/crash").write_text(str(path))
 os.kill(owner, signal.SIGKILL)
 "#,
-            env!("CARGO_BIN_EXE_fastgate"),
-            root.display()
-        );
-        common::write(
-            p.dir.path(),
-            ".fastgate/resources/scripts/publish.py",
-            &code,
-        );
-        common::commit(p.dir.path(), "worker death during final ready");
-        let out = p.run(RUN, env);
-        assert!(!out.status.success() && !log.exists(), "{}", stderr(&out));
-        let path = fs::read_to_string(root.join("crash"))
-            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stdout)));
-        let (gc, out) = p.json(&["resources", "gc", "--json"], env);
-        assert!(out.status.success() && !Path::new(&path).exists(), "{gc}");
-        assert_eq!(
-            fs::read_to_string(root.join("events")).unwrap(),
-            "start0\nstart1\nstart2\nstop2\nstop1\nstop0\n"
-        );
-    });
+        env!("CARGO_BIN_EXE_fastgate"),
+        root.display()
+    );
+    common::write(
+        p.dir.path(),
+        ".fastgate/resources/scripts/publish.py",
+        &code,
+    );
+    common::commit(p.dir.path(), "worker death during final ready");
+    // The starter attempts immediate recovery. Keep each copy pending
+    // until a separate collector arrives with its own queue settings.
+    let blocked = [0, 1, 2].map(|i| root.join(format!("blocked{i}")));
+    for marker in &blocked {
+        fs::write(marker, "").unwrap();
+    }
+    let out = p.run(RUN, launch);
+    assert!(!out.status.success() && !log.exists(), "{}", stderr(&out));
+    let path = fs::read_to_string(root.join("crash"))
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stdout)));
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "start0\nstart1\nstart2\n"
+    );
+    for marker in blocked {
+        fs::remove_file(marker).unwrap();
+    }
+    let (gc, out) = p.json(&["resources", "gc", "--json"], recovery);
+    assert!(out.status.success() && !Path::new(&path).exists(), "{gc}");
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "start0\nstart1\nstart2\nstop2\nstop1\nstop0\n"
+    );
 }
 
 #[test]
