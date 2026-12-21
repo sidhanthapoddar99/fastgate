@@ -2,25 +2,27 @@
 //! neither its runs nor the home that started it: a temporary home deleted after a run takes its
 //! records with it, and no later command could reach the server again.
 //!
-//! The proof lives in the server, never in the home. Each run that registers holds a connection of
-//! its own in the management database, as `fastgate_holder`, with a shared advisory lock on
-//! [`KEY`]. A process that dies ends its connection, and PostgreSQL lets its lock go. The server's
-//! last use is a row there too: a run that joins or lets go marks it now.
+//! The proof lives in the server, never in the home. Every process that joins the server, the run's
+//! starter and the command it admits alike, holds a connection of its own in the management
+//! database, as `fastgate_holder`, with a shared advisory lock on [`KEY`], from its join until it
+//! lets go. A process that dies ends its connection, and PostgreSQL lets its lock go. The server's
+//! last use is a row there too: a process that joins or lets go marks it now.
 //!
 //! A watcher inside each shard's container asks the server when it may stop: never while a run
 //! holds the lock, and only once the idle time has passed since the last use. It then marks the
 //! server retiring in the same transaction that proved it free, and stops PostgreSQL, so Docker
-//! removes the container and its memory. A run that joins reads that mark under the same row lock,
-//! so it never joins a server that is going: it waits for the container to stop and starts another.
+//! removes the container and its memory. A process that joins reads that mark under the same row
+//! lock, so it never joins a server that is going: it waits for the shards that stop and starts the
+//! server again.
 
 use crate::docker;
-use crate::server::{Record, Server, Shard, USER, sql_error};
-use crate::wire::{Conn, Target, literal};
+use crate::server::{Record, USER, sql_error};
+use crate::wire::{Conn, PgError, Target, literal};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::time::Duration;
 
 /// The login a run holds the server with. It may only connect to the management database and call
-/// [`HOLD`] and the release; it is no superuser, so it never takes a slot the broker keeps.
+/// the hold and the release; it is no superuser, so it never takes a slot the broker keeps.
 pub(crate) const HOLDER: &str = "fastgate_holder";
 
 /// The advisory lock every holder takes shared and the watcher exclusive: `fastgate` in ASCII.
@@ -30,7 +32,7 @@ pub(crate) const KEY: i64 = 0x0066_6173_7467_6174;
 pub(crate) const DEFAULT_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// The owners' row and the functions that read and write it, in the management database. Safe to
-/// run again. `idle` is the server's idle time until a run joins with its own.
+/// run again. `idle` is the server's idle time until a run holds it with its own.
 pub(crate) fn schema_sql(idle: Duration) -> String {
     let key = KEY;
     format!(
@@ -41,16 +43,13 @@ pub(crate) fn schema_sql(idle: Duration) -> String {
            retiring boolean NOT NULL DEFAULT false
          );
          INSERT INTO fastgate_owner (idle_seconds) VALUES ({idle}) ON CONFLICT DO NOTHING;
-         CREATE OR REPLACE FUNCTION fastgate_join(idle integer) RETURNS boolean
-           LANGUAGE sql SET search_path = pg_catalog, public AS $f$
-             UPDATE fastgate_owner SET used_at = now(), idle_seconds = idle
-             WHERE NOT retiring RETURNING true
-           $f$;
-         CREATE OR REPLACE FUNCTION fastgate_hold() RETURNS boolean
+         CREATE OR REPLACE FUNCTION fastgate_hold(idle integer) RETURNS boolean
            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $f$
            BEGIN
              IF NOT pg_try_advisory_lock_shared({key}) THEN RETURN false; END IF;
-             UPDATE fastgate_owner SET used_at = now() WHERE NOT retiring;
+             UPDATE fastgate_owner
+               SET used_at = now(), idle_seconds = coalesce(idle, idle_seconds)
+               WHERE NOT retiring;
              IF NOT FOUND THEN
                PERFORM pg_advisory_unlock_shared({key});
                RETURN false;
@@ -78,8 +77,8 @@ pub(crate) fn schema_sql(idle: Duration) -> String {
              UPDATE fastgate_owner SET retiring = true;
              RETURN 0;
            END $f$;
-         REVOKE ALL ON FUNCTION fastgate_join(integer), fastgate_hold(), fastgate_release(),
-           fastgate_retire() FROM PUBLIC;",
+         REVOKE ALL ON FUNCTION fastgate_hold(integer), fastgate_release(), fastgate_retire()
+           FROM PUBLIC;",
         idle = seconds(idle),
     )
 }
@@ -92,7 +91,7 @@ pub(crate) fn holder_sql(password: &str) -> String {
     format!(
         "CREATE ROLE {h} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD {pw};
          GRANT CONNECT ON DATABASE {m} TO {h};
-         GRANT EXECUTE ON FUNCTION fastgate_hold(), fastgate_release() TO {h};",
+         GRANT EXECUTE ON FUNCTION fastgate_hold(integer), fastgate_release() TO {h};",
         pw = literal(password),
     )
 }
@@ -101,19 +100,8 @@ fn seconds(idle: Duration) -> i32 {
     i32::try_from(idle.as_secs()).unwrap_or(i32::MAX)
 }
 
-/// Marks the server used by a run that joins it, with that run's idle time, on a connection the
-/// broker already holds. `false` when the server is retiring, and the run must not use it.
-pub(crate) fn join(conn: &mut Conn, idle: Duration) -> Result<bool, crate::wire::PgError> {
-    let rows = conn.query(&format!("SELECT fastgate_join({})", seconds(idle)))?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.first())
-        .and_then(Option::as_deref)
-        == Some("t"))
-}
-
-/// A run's hold on every shard of its server, from its registration until it ends. Dropping it
-/// marks the server used and lets go; a process that dies lets go without the mark.
+/// A process's hold on every shard of its server, from its join until it lets go. Dropping it marks
+/// the server used and lets go; a process that dies lets go without the mark.
 pub(crate) struct Holder(Vec<Conn>);
 
 impl std::fmt::Debug for Holder {
@@ -122,39 +110,94 @@ impl std::fmt::Debug for Holder {
     }
 }
 
+/// What a process that joins a server finds.
+pub(crate) enum Hold {
+    /// Held on every shard; `None` for a server made for one run alone, which that run stops.
+    Held(Option<Holder>),
+    /// These shards' containers stopped themselves, or are stopping, so the server cannot be held.
+    Retiring(Vec<String>),
+}
+
 impl Holder {
-    /// Hold `server` on each shard. A server made for one run alone is that run's to stop, and is
-    /// not held.
-    pub(crate) fn take(server: &Server) -> fastgate_diag::Result<Option<Self>> {
-        if server.record.dedicated {
-            return Ok(None);
+    /// Hold the server of `record` on each shard, with the process's `idle` time, or the one the
+    /// server has when `None`. A hold that some shards refuse holds none. A shard with no free
+    /// connection is waited for as cases end, as a run waits for room.
+    pub(crate) fn take(
+        record: &Record,
+        password: &str,
+        idle: Option<Duration>,
+    ) -> fastgate_diag::Result<Hold> {
+        if record.dedicated {
+            return Ok(Hold::Held(None));
         }
-        let mut held = Vec::with_capacity(server.record.shards.len());
-        for shard in &server.record.shards {
-            let mut conn = Conn::connect(&target(shard, &server.password))
-                .map_err(|e| sql_error("hold the test server for this run", &e))?;
-            let rows = conn
-                .query("SELECT fastgate_hold()")
-                .map_err(|e| sql_error("hold the test server for this run", &e))?;
-            if rows
-                .first()
-                .and_then(|r| r.first())
-                .and_then(Option::as_deref)
-                != Some("t")
-            {
-                return Err(Diagnostic::error(
-                    &code::SERVER_NOT_READY,
-                    format!(
-                        "{} stopped itself while this run joined it",
-                        shard.container
-                    ),
-                )
-                .boxed());
-            }
-            held.push(conn);
-        }
-        Ok(Some(Self(held)))
+        crate::capacity::when_free(None, || Self::try_take(record, password, idle))
     }
+
+    fn try_take(
+        record: &Record,
+        password: &str,
+        idle: Option<Duration>,
+    ) -> fastgate_diag::Result<Hold> {
+        let call = format!(
+            "SELECT fastgate_hold({})",
+            idle.map_or_else(|| "NULL".into(), |idle| seconds(idle).to_string())
+        );
+        let mut held = Vec::with_capacity(record.shards.len());
+        let mut retiring = Vec::new();
+        for shard in &record.shards {
+            match hold(shard, password, &call)? {
+                Shard::Held(conn) => held.push(conn),
+                Shard::Retiring => retiring.push(shard.container_id.clone()),
+                Shard::Full => {
+                    return Err(Diagnostic::error(
+                        &code::SERVER_FULL,
+                        format!("{} has no free connection to hold it with", shard.container),
+                    )
+                    .boxed());
+                }
+            }
+        }
+        if !retiring.is_empty() {
+            return Ok(Hold::Retiring(retiring));
+        }
+        Ok(Hold::Held(Some(Self(held))))
+    }
+}
+
+/// One shard's answer to a hold.
+enum Shard {
+    Held(Conn),
+    Retiring,
+    Full,
+}
+
+fn hold(shard: &crate::server::Shard, password: &str, call: &str) -> fastgate_diag::Result<Shard> {
+    let what = "hold the test server for this run";
+    let mut conn = match Conn::connect(&target(shard, password)) {
+        Ok(conn) => conn,
+        // A server that stopped itself refuses new connections while it shuts down, in English,
+        // because the broker starts it with `lc_messages=C`. The same code while it starts up is
+        // not that.
+        Err(PgError::Server { code, message })
+            if code == "57P03" && message.contains("shutting down") =>
+        {
+            return Ok(Shard::Retiring);
+        }
+        // Every connection a non-superuser may take is in use.
+        Err(PgError::Server { code, .. }) if code == "53300" => return Ok(Shard::Full),
+        Err(e) => return Err(sql_error(what, &e)),
+    };
+    let rows = conn.query(call).map_err(|e| sql_error(what, &e))?;
+    let held = rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(Option::as_deref)
+        == Some("t");
+    Ok(if held {
+        Shard::Held(conn)
+    } else {
+        Shard::Retiring
+    })
 }
 
 impl Drop for Holder {
@@ -167,7 +210,7 @@ impl Drop for Holder {
     }
 }
 
-fn target(shard: &Shard, password: &str) -> Target {
+fn target(shard: &crate::server::Shard, password: &str) -> Target {
     let mut target = crate::server::target(shard.port, password, crate::ident::MANAGEMENT_DB);
     target.user = HOLDER.into();
     target
@@ -227,6 +270,5 @@ mod tests {
         let sql = holder_sql("p");
         assert!(sql.contains("NOSUPERUSER"));
         assert!(!sql.contains("fastgate_retire"), "{sql}");
-        assert!(!sql.contains("fastgate_join"), "{sql}");
     }
 }

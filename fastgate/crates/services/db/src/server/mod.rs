@@ -13,12 +13,12 @@ use files::{RECORD_FORMAT, write_private};
 pub(crate) use files::{has_run_files, run_paths};
 pub use files::{read_password, read_record, sql_error, state_error, touch};
 pub use found::{Found, found};
-use found::{Joined, found_to_join};
 use start::start;
 
 use crate::docker;
 use crate::ident::{self, Identity};
 use crate::lock::{self, Held, Mode};
+use crate::owners::{Hold, Holder};
 use crate::wire::{Conn, Target};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use serde::{Deserialize, Serialize};
@@ -128,9 +128,9 @@ pub struct Server {
     pub identity: Identity,
     pub record: Record,
     pub password: String,
-    /// The run's hold on the server, from its registration on, which keeps the server from
-    /// stopping itself.
-    holder: std::sync::Mutex<Option<crate::owners::Holder>>,
+    /// This process's hold on the server, from its join on, which keeps the server from stopping
+    /// itself. In a mutex, so a server is shared between threads as before.
+    _holder: std::sync::Mutex<Option<crate::owners::Holder>>,
     _lock: Held,
 }
 
@@ -144,16 +144,6 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
-    /// Holds the server for a run that has registered on it, until the server is dropped.
-    pub(crate) fn hold(&self) -> fastgate_diag::Result<()> {
-        let holder = crate::owners::Holder::take(self)?;
-        *self
-            .holder
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = holder;
-        Ok(())
-    }
-
     /// A connection to the management database of shard `index`, as the broker.
     pub fn management(&self, index: usize) -> Result<Conn, crate::wire::PgError> {
         management(self.record.shards[index].port, &self.password)
@@ -205,10 +195,6 @@ pub fn home_tag(db_dir: &Path) -> String {
 /// shared while they use it.
 const EXCLUSIVE_WAIT: Duration = Duration::from_secs(600);
 
-/// How long a run waits for a server that stopped itself to be gone. PostgreSQL's fast shutdown
-/// takes a second or two.
-const RETIRING_WAIT: Duration = Duration::from_secs(60);
-
 /// Hold the server again inside the admitted command. A dead starter cannot release this lock.
 pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
     let dir = file
@@ -236,13 +222,16 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
                 .copied()
                 .eq(record.shards.iter().map(|shard| shard.port)) =>
         {
-            Ok(Server::new(
-                dir.to_owned(),
-                identity,
-                record,
-                password,
-                held,
-            ))
+            // The command holds the server itself, so the server outlives a starter that died.
+            match Holder::take(&record, &password, None)? {
+                Hold::Held(holder) => Ok(Server::new(
+                    dir.to_owned(),
+                    identity,
+                    (record, password, holder),
+                    held,
+                )),
+                Hold::Retiring(_) => Err(held_degraded(&identity)),
+            }
         }
         _ => Err(held_degraded(&identity)),
     }
@@ -312,17 +301,8 @@ fn ensure_running(
     loop {
         let shared = lock::acquire(&lock_path, Mode::Shared)
             .map_err(|e| state_error(&lock_path, "locked", &e))?;
-        let degraded = match found_to_join(db_dir, &dir, identity.as_str(), idle)? {
-            Joined::Retiring(record) => {
-                // The server stopped itself as this run came: wait for its containers to go, then
-                // look again, so the next round starts a new one.
-                drop(shared);
-                for shard in &record.shards {
-                    docker::wait_stopped(&shard.container_id, RETIRING_WAIT);
-                }
-                continue;
-            }
-            Joined::Found(Found::Ready(record, password)) => {
+        let degraded = match found(db_dir, &dir, identity.as_str())? {
+            Found::Ready(record, password) => {
                 if !started && queue.and_then(|q| q.funding).is_some() {
                     return Err(Diagnostic::error(
                         &code::SERVER_FULL,
@@ -330,11 +310,28 @@ fn ensure_running(
                     )
                     .boxed());
                 }
+                let holder = match Holder::take(&record, &password, Some(idle))? {
+                    Hold::Held(holder) => holder,
+                    Hold::Retiring(containers) => {
+                        // Those shards stopped themselves as this run came: wait for them alone
+                        // to go, then look again, so the next round starts the server again.
+                        drop(shared);
+                        for id in &containers {
+                            docker::wait_stopped(id, found::STOP_WAIT);
+                        }
+                        continue;
+                    }
+                };
                 touch(&dir)?;
-                return Ok(Server::new(dir, identity, record, password, shared));
+                return Ok(Server::new(
+                    dir,
+                    identity,
+                    (record, password, holder),
+                    shared,
+                ));
             }
-            Joined::Found(Found::Gone) => false,
-            Joined::Found(Found::Degraded { .. }) => true,
+            Found::Gone => false,
+            Found::Degraded { .. } => true,
         };
         drop(shared);
         if started {
@@ -439,13 +436,18 @@ fn still_waiting(
 }
 
 impl Server {
-    fn new(dir: PathBuf, identity: Identity, record: Record, password: String, lock: Held) -> Self {
+    fn new(
+        dir: PathBuf,
+        identity: Identity,
+        (record, password, holder): (Record, String, Option<Holder>),
+        lock: Held,
+    ) -> Self {
         Self {
             dir,
             identity,
             record,
             password,
-            holder: std::sync::Mutex::new(None),
+            _holder: std::sync::Mutex::new(holder),
             _lock: lock,
         }
     }

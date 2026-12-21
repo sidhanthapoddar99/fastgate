@@ -276,11 +276,6 @@ impl Session {
         let room = (grant.reserved, grant.case);
         let until = within.as_ref().map(|within| within.until);
         crate::capacity::when_free(within.as_ref(), || record(server, &row, room, until))?;
-        // The registration's own connection is the run's hold on the server, which keeps it from
-        // stopping itself until the run ends, or its process does.
-        if let Err(e) = server.hold() {
-            return Err(undo_record(server, &run, server.record.shards.len(), e));
-        }
         let (mut file, run_file) = match write_run_file(
             server,
             db,
