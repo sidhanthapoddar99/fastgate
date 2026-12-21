@@ -371,10 +371,22 @@ pub(super) fn return_copies(
             }
         })
         .map_err(|why| why.cause)?;
-    if let Some(error) = report.errors.into_iter().next() {
-        return Err(error.into());
-    }
-    Ok(())
+    matching_stops(report.errors)
+}
+
+fn matching_stops(errors: Vec<Diagnostic>) -> Result<(), ResourceFault> {
+    ResourceFault::any(errors.into_iter().map(ResourceFault::from).collect())
+}
+
+#[test]
+fn a_drain_keeps_all_matching_stop_reasons() {
+    let stops =
+        ["one", "two"].map(|case| fault(format!("stop for {case}")).note(format!("failed {case}")));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.notes, ["failed one", "failed two"]);
+    assert!(error.cause.contains("stop for one") && error.cause.contains("stop for two"));
 }
 
 pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {

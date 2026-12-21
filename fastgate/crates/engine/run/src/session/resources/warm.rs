@@ -32,20 +32,8 @@ struct Checked {
     mask: Mask,
 }
 
-#[derive(Clone)]
-pub(super) enum Mask {
-    Known(std::sync::Arc<super::Redactor>),
-    Unknown,
-}
-
-impl Mask {
-    pub(super) fn protect(&self, why: ResourceFault) -> ResourceFault {
-        match self {
-            Self::Known(mask) => why.hide(mask),
-            Self::Unknown => why.withheld(cleanup::WITHHELD),
-        }
-    }
-}
+mod mask;
+pub(super) use mask::Mask;
 
 pub(super) struct Scope<'a> {
     pub(super) parent: fastgate_exec::process::capture::Parent<'a>,
@@ -102,27 +90,11 @@ pub(super) fn acquire<'a>(
         let capture = Session::under(scope.parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise generation")?;
         let mut workers = Workers::new(capture, until);
-        let private = guard.initial().filter(|entry| {
-            Pin::for_service(entry)
-                .and_then(|pin| {
-                    pin.prepared_folder(&fastgate_store::Area::Resources.path(grant.home()))
-                })
-                .and_then(|parent| cleanup::may_have_published(&parent))
-                .unwrap_or(true)
-        });
-        let obtained = setup.obtain(&mut workers).map_err(|why| {
-            if private.is_some() {
-                why.withheld(cleanup::WITHHELD)
-            } else {
-                workers.protect(why)
-            }
-        })?;
-        if let Some(result) = obtained {
-            let mask = if private.is_some_and(|prior| prior.token == result.0.token) {
-                Mask::Unknown
-            } else {
-                Mask::Known(std::sync::Arc::new(workers.published.take()))
-            };
+        if let Some(result) = setup
+            .obtain(&mut workers)
+            .map_err(|why| workers.protect(why))?
+        {
+            let mask = Mask::capture(grant, &result.0, &workers)?;
             break (guard, result, mask);
         }
         // Another run can need this lock to unwind a conflicting batch.
@@ -259,6 +231,9 @@ impl Setup<'_> {
                 && matches!(stop.phase, Phase::Ready { .. })
                 && stop.cleanup_scope.is_none()
             {
+                if let Some(prior) = Mask::begin_probe(self.grant, kept)? {
+                    workers.generations.push(prior);
+                }
                 let dir = data(self.grant, kept)?;
                 let worker = self.worker(workers, &dir);
                 let (identity, current) = self.evidence(&worker, self.verified)?;
@@ -287,6 +262,9 @@ impl Setup<'_> {
                 return Ok(None);
             }
             self.release(&retiring, workers)?;
+            // A replacement has a new folder and publications of its own.
+            workers.generations.clear();
+            workers.published.take();
         }
         self.build(workers).map(Some)
     }

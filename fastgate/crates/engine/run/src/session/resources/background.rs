@@ -146,6 +146,20 @@ impl Server {
     }
 }
 
+impl super::Workers {
+    pub(super) fn stop_servers(&mut self) -> Vec<ResourceFault> {
+        let retired_at = Instant::now();
+        // Every server is asked before the first is waited for.
+        let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
+        self.servers
+            .iter_mut()
+            .zip(live)
+            .rev()
+            .filter_map(|(server, live)| server.join(retired_at, live).err())
+            .collect()
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let live = self.request_stop();

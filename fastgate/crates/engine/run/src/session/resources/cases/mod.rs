@@ -33,15 +33,19 @@ impl Retirement {
             state.folders.append(&mut workers.folders);
         }
         let uncertain = workers.uncertain.clone();
-        let faults = workers.finish(grant, gone, false);
+        let (proved, faults) = workers.finish_proved(grant, gone, false);
         let unknown = uncertain.load(std::sync::atomic::Ordering::Acquire);
         if unknown || !faults.is_empty() || startup.is_some() {
             let mut state = lock(owner);
             state.setup_uncertain |= unknown;
+            let errors = if proved {
+                &mut state.startup
+            } else {
+                &mut state.faults
+            };
             match startup {
-                Some(why) if faults.is_empty() => state.startup.push(why),
-                Some(why) => state.faults.push(why.then(faults)),
-                None => state.faults.extend(faults),
+                Some(why) => errors.push(why.then(faults)),
+                None => errors.extend(faults),
             }
         }
     }

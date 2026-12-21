@@ -241,6 +241,15 @@ mod retirement;
 
 #[test]
 fn clean_retirement_after_private_setup_failure_allows_the_next_serial_file() {
+    serial_private_failure(false);
+}
+
+#[test]
+fn a_proved_early_server_exit_allows_the_next_serial_file() {
+    serial_private_failure(true);
+}
+
+fn serial_private_failure(server: bool) {
     service(|p, root, env| {
         let dir = p.dir.path();
         common::write(
@@ -270,6 +279,21 @@ stop:
         );
         for name in ["a", "b"] {
             common::write(dir, &format!("cases/{name}.txt"), name);
+        }
+        if server {
+            common::write(
+                dir,
+                ".fastgate/resources/copy.yaml",
+                r#"inputs: []
+start:
+  - run: [mkfifo, "{dir}/ready"]
+  - run: [sh, -c, 'read go < "$FASTGATE_DIR/ready"; if test "$FASTGATE_CASE" = cases/a.txt; then echo "private ready failed"; exit 1; fi; exec python3 -c "import signal;signal.pause()"']
+    background: true
+ready:
+  - run: [sh, -c, 'echo x > "$FASTGATE_DIR/ready"; if test "$FASTGATE_CASE" = cases/a.txt; then exec python3 -c "import signal;signal.pause()"; fi']
+stop: []
+"#,
+            );
         }
         common::commit(dir, "serial failure with a clean stop");
         let (doc, out) = p.json(

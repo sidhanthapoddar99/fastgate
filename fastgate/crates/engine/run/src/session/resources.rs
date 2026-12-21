@@ -176,11 +176,20 @@ impl Workers {
     }
 
     fn finish(
-        mut self,
+        self,
         grant: Option<&dyn ResourceGrant>,
         borrower_gone: bool,
         case: bool,
     ) -> Vec<ResourceFault> {
+        self.finish_proved(grant, borrower_gone, case).1
+    }
+
+    fn finish_proved(
+        mut self,
+        grant: Option<&dyn ResourceGrant>,
+        borrower_gone: bool,
+        case: bool,
+    ) -> (bool, Vec<ResourceFault>) {
         let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
         self.folders.append(&mut state.folders);
         if state.setup_uncertain {
@@ -188,12 +197,8 @@ impl Workers {
                 .store(true, std::sync::atomic::Ordering::Release);
         }
         let mut faults = state.faults;
-        let retired_at = Instant::now();
-        // Every server is asked before the first is waited for.
-        let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
-        for (server, live) in self.servers.iter_mut().zip(live).rev() {
-            faults.extend(server.join(retired_at, live).err());
-        }
+        // A server can exit early and still prove its tree gone.
+        let server_faults = self.stop_servers();
         let (retired, why) = if case {
             crate::process::finish_case_group()
         } else {
@@ -229,10 +234,17 @@ impl Workers {
                 faults.push("could not remove private resource files".into());
             }
         }
-        faults
-            .into_iter()
-            .map(|fault| self.protect(fault))
-            .collect()
+        let proved = borrower_gone
+            && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
+            && faults.is_empty();
+        (
+            proved,
+            server_faults
+                .into_iter()
+                .chain(faults)
+                .map(|fault| self.protect(fault))
+                .collect(),
+        )
     }
 }
 

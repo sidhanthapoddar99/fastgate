@@ -395,3 +395,54 @@ fn warm_cases_recheck_an_external_answer_before_the_next_start() {
         run(p, GC, env);
     });
 }
+
+#[test]
+fn a_peer_health_probe_invalidates_an_earlier_borrowers_masks() {
+    warm(SERVICE, |p, root, _, env| {
+        let (notice, hold) = barrier();
+        let dir = p.dir.path();
+        let api = dir.join(".fastgate/boundaries/api.toml");
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("runner='command'", "runner='command'\nthreads=1"),
+        )
+        .unwrap();
+        let helper=TOOL.replace("echo \"probe $g\"",r#"if test -f "$s/latest"; then value=peer-secret-value; else value=first-secret-value; fi
+        echo "ADMIN_TOKEN=$value" > "$FASTGATE_ENV"
+        echo "$value" > "$s/latest"
+        echo "probe $g""#).replace("stop)",r#"stop)
+    if test -e "$EVENTS/refuse"; then cat "$s/latest" >&2; exit 1; fi"#);
+        common::write(dir, ".fastgate/resources/scripts/service.sh", &helper);
+        common::write(
+            dir,
+            "client.sh",
+            &format!("{CLIENT}\nif mkdir \"$LOG.first\" 2>/dev/null; then {hold}; fi"),
+        );
+        common::commit(dir, "refresh generation secret");
+        let mut settings = env.to_vec();
+        settings.push(common::FIXED_QUEUE);
+        let env = &settings[..];
+        std::thread::scope(|scope| {
+            let active = scope.spawn(|| cancellation::launch(p, &notice, env, false));
+            let mut conn = wait(&notice);
+            run(p, &["run", "b", "--json"], env);
+            fs::write(root.join("refuse"), "").unwrap();
+            conn.write_all(b"x").unwrap();
+            let out = active.join().unwrap();
+            assert!(!out.status.success());
+            let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+            for text in [doc["diagnostics"].to_string(), log] {
+                assert!(
+                    !text.contains("peer-secret-value"),
+                    "peer secret reached output"
+                );
+                assert!(text.contains("may hold a secret"), "{text}");
+            }
+        });
+        fs::remove_file(root.join("refuse")).unwrap();
+        run(p, GC, env);
+    });
+}

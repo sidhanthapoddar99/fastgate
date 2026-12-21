@@ -299,3 +299,27 @@ fn a_warm_case_hides_the_preparation_secret_on_new_and_reopened_generations() {
         run(p, GC, env);
     })
 }
+
+#[test]
+fn a_new_preparation_failure_keeps_its_reason_after_a_private_generation() {
+    warm(SERVICE, |p, root, _, env| {
+        let script=TOOL.replace("test ! -f \"$EVENTS/broken\"",r#"if test -f "$EVENTS/broken"; then echo "replacement failed" >&2; echo private-build-input >&2; exit 1; fi"#);
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &script,
+        );
+        common::commit(p.dir.path(), "generation replacement failure");
+        run(p, RUN, env);
+        fs::write(root.join("unhealthy"), "").unwrap();
+        fs::write(root.join("broken"), "").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(!out.status.success());
+        let text = doc["diagnostics"].to_string();
+        assert!(
+            !text.contains("private-build-input") && text.contains("replacement failed"),
+            "{text}"
+        );
+        run(p, GC, env);
+    })
+}
