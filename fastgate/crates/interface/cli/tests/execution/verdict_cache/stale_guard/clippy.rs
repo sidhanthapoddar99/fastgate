@@ -8,6 +8,7 @@ use crate::commands::schemas::{bundled, check, validator};
 use crate::common::cargo::write_workspace;
 use crate::common::{self, Sample};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -267,4 +268,75 @@ fn clippy_for_a_target_the_toolchain_lacks_could_not_run() {
             .contains("rustup target add x86_64-nowhere-none"),
         "{doc}"
     );
+}
+
+/// A finding in a build script, which every sample has.
+const BUILD_SCRIPT: &str = "fn main() { assert!(std::env::args().count() + 0 > 0); }\n";
+/// A finding in code that no test build holds. The first is a warning, so the crate still builds and
+/// Cargo repeats it later. Clippy denies the second, so the crate's build fails.
+const WARNED: (&str, &str) = ("clippy::needless_return", "i32 { return x; }");
+const DENIED: (&str, &str) = ("clippy::eq_op", "bool { x == x }");
+
+/// A workspace with a profile override for one of its crates, and one lint unit at its root for
+/// each of `selections`, each a list of Clippy arguments.
+fn units_at_one_root(all_targets: bool, body: &str, selections: [&str; 2]) -> Sample {
+    let sample = clippy_workspace("", "pub fn check() -> i32 { mathlib::value() }\n");
+    let root = sample.dir.path();
+    let library = format!(
+        "#[cfg(not(test))]\npub fn same(x: i32) -> {body}\npub fn value() -> i32 {{ 3 }}\n"
+    );
+    fs::write(root.join("mathlib/build.rs"), BUILD_SCRIPT).unwrap();
+    fs::write(root.join("mathlib/src/lib.rs"), library).unwrap();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let profile = "\n[profile.dev.package.mathlib]\nopt-level = 1\n";
+    fs::write(root.join("Cargo.toml"), manifest + profile).unwrap();
+    let (before, _) = CLIPPY_CONFIG.split_once("[target.clippy]").unwrap();
+    let unit = |(at, args): (usize, &str)| {
+        format!(
+            "[target.lint-{at}]\nboundary = \"sources\"\nrunner = \"clippy\"\nrung = \"lint\"\nargs = [{args}]\nfollows = [\"test\"]\ntimeout = \"30s\"\nversion = \"0.1.100\"\n"
+        )
+    };
+    let units: String = selections.into_iter().enumerate().map(unit).collect();
+    let config = format!("[rust]\nall-targets = {all_targets}\n{before}{units}");
+    crate::common::write_test_project(root.join("fastgate.toml"), config).unwrap();
+    commit_workspace(root);
+    sample
+}
+
+/// Each unit's status and the Clippy rules it found, in the order of the units.
+fn lints(doc: &Value) -> Vec<(&str, BTreeSet<&str>)> {
+    let mut units = Vec::new();
+    for unit in doc["units"].as_array().unwrap() {
+        let findings = unit["findings"].as_array().unwrap().iter();
+        let rules = findings.filter_map(|finding| finding["rule"].as_str());
+        let clippy = rules.filter(|rule| rule.starts_with("clippy::"));
+        units.push((unit["status"].as_str().unwrap(), clippy.collect()));
+    }
+    units
+}
+
+/// Clippy with `--no-deps` skips the lints of a crate that it builds only for another one, and
+/// Cargo then calls that build fresh for the crate's own unit.
+#[test]
+fn a_finding_shows_in_its_own_unit_alone_whichever_unit_builds_the_crate_first() {
+    let (of_leaf, of_math) = ("\"--package=leaf\"", "\"--package=mathlib\"");
+    for (all_targets, (rule, body), selections, math_at) in [
+        (true, WARNED, [of_leaf, of_math], 1),
+        (false, WARNED, [of_leaf, of_math], 1),
+        (true, WARNED, [of_leaf, ""], 1),
+        (false, WARNED, [of_leaf, ""], 1),
+        (false, DENIED, [of_leaf, of_math], 1),
+        (true, DENIED, [of_math, of_leaf], 0),
+    ] {
+        let mut expected = [("passed", BTreeSet::new()), ("passed", BTreeSet::new())];
+        expected[math_at] = ("failed", BTreeSet::from([rule, "clippy::identity_op"]));
+        let sample = units_at_one_root(all_targets, body, selections);
+        // The second run finds every crate built.
+        for _ in 0..2 {
+            let (rc, doc) = run_native_json(&sample, &["lint", "--changed", "HEAD~1"]);
+            let case = format!("all-targets {all_targets}, {rule}, {selections:?}: {doc}");
+            assert_eq!(rc, 1, "{case}");
+            assert_eq!(lints(&doc), expected, "{case}");
+        }
+    }
 }

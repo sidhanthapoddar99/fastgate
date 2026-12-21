@@ -39,14 +39,19 @@ pub fn run(
             .collect::<Vec<_>>(),
     )?;
     let mut words = argv.words(&unit.args, &[]);
-    if !unit.args.iter().any(|arg| arg.starts_with("--package=")) {
-        if cwd == workspace.workspace_root {
-            words.push("--workspace".into());
-        } else {
-            words.push(format!("--package={}", packages[0].name));
-        }
+    let mut asked: BTreeSet<_> = (unit.args.iter())
+        .filter(|arg| arg.starts_with("--package="))
+        .cloned()
+        .collect();
+    if asked.is_empty() {
+        let own = match cwd == workspace.workspace_root {
+            true => "--workspace".to_owned(),
+            false => format!("--package={}", packages[0].name),
+        };
+        words.push(own.clone());
+        asked.insert(own);
     }
-    let target_dir = build_dir(unit, ctx)?;
+    let target_dir = build_dir(unit, ctx, &workspace.workspace_root, &asked)?;
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
@@ -222,9 +227,23 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
     }
 }
 
-fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
+/// The folder that a unit builds in, which it shares with the units that ask for the same packages
+/// of the workspace. Clippy skips the lints of a crate that it builds only for another one, and
+/// Cargo would call that build fresh for a unit that asks for the crate itself, so its finding
+/// would be gone. In one folder a crate is always asked for, or never.
+fn build_dir(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    workspace_root: &Path,
+    asked: &BTreeSet<String>,
+) -> invoke::Result<String> {
     // Cargo is allowed to write its artifacts. The checkout scan must see only inputs.
-    let key = Sha256::digest(unit.cwd(ctx.root).as_os_str().as_encoded_bytes());
+    let mut key = Sha256::new_with_prefix(workspace_root.as_os_str().as_encoded_bytes());
+    for package in asked {
+        key.update([0]);
+        key.update(package);
+    }
+    let key = key.finalize();
     let key = u128::from_be_bytes(key[..16].try_into().expect("digest prefix"));
     let dir =
         build_dir_named(ctx, &format!("rust-checkout-{key:032x}")).map_err(
