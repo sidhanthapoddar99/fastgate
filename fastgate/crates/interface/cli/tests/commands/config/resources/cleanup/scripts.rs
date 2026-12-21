@@ -223,3 +223,77 @@ fn successful_stop_is_recorded_before_local_snapshot_cleanup() {
         );
     });
 }
+
+#[test]
+fn absolute_shell_operands_and_equals_in_outside_filenames_are_refused_before_start() {
+    for shell in [false, true] {
+        fixture(|p, path, env| {
+            let file = path.join("stop=blue.sh");
+            fs::write(&file, "exit 0").unwrap();
+            let cmd = if shell {
+                format!("[sh, -c, 'exec sh {}/stop.sh']", p.dir.path().display())
+            } else {
+                format!("[sh, '{}']", file.display())
+            };
+            change(p, |s| s.replace("[sh, stop.sh]", &cmd));
+            let (doc, out) = p.json(RUN, env);
+            assert!(
+                !out.status.success() && !path.join("events").exists(),
+                "{doc}"
+            );
+        });
+    }
+}
+
+#[test]
+fn state_under_the_project_is_not_a_snapshot_operand() {
+    fixture(|p, path, env| {
+        let start = p.dir.path().join("start.sh");
+        let text = fs::read_to_string(&start).unwrap();
+        fs::write(
+            start,
+            format!("{text}\necho \"$FASTGATE_ID\" > \"$FASTGATE_DIR/handle\"\n"),
+        )
+        .unwrap();
+        let stop = p.dir.path().join("stop.sh");
+        let text = fs::read_to_string(&stop).unwrap();
+        fs::write(
+            stop,
+            format!("test \"$1\" = \"--state=$FASTGATE_DIR\" && test \"$(cat \"$2\")\" = \"$FASTGATE_ID\" || exit 0\n{text}"),
+        )
+        .unwrap();
+        change(p, |s| {
+            s.replace(
+                "[sh, stop.sh]",
+                "[sh, stop.sh, '--state={dir}', '{dir}/handle']",
+            )
+        });
+        let home = p.dir.path().join("state/private-home");
+        let mut env = env.to_vec();
+        env.push(("FASTGATE_HOME", home.to_str().unwrap()));
+        let (doc, out) = p.json(&["run", "leaf", "--no-cache", "--json"], &env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+fn escaped_shell_operands_are_part_of_the_pass() {
+    fixture(|p, _, env| {
+        let file = p.dir.path().join("seed-{blue}.sh");
+        fs::write(&file, "exit 0").unwrap();
+        change(p, |s| {
+            s.replace(
+                "start:\n",
+                "start:\n  - run: [sh, -c, 'sh \"seed-{{blue}}.sh\"']\n",
+            )
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(out.status.success(), "{doc}");
+        common::assert_reused(&p.json(RUN, env).0, &["leaf"]);
+        fs::write(file, "exit 1").unwrap();
+        assert!(!p.run(RUN, env).status.success());
+    });
+}

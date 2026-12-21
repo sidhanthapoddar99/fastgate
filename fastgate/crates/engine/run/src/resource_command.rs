@@ -108,3 +108,16 @@ pub(crate) fn program(
         .into_string()
         .map_err(|_| "resource command path is not UTF-8".into())
 }
+
+/// Only an option assignment splits at equals. A positional filename
+/// such as stop=blue.sh is one path, including the equals sign.
+pub(crate) fn operand(arg: &str) -> (&str, &str) {
+    if let Some((flag, value)) = arg.split_once('=')
+        && flag.starts_with('-')
+        && !flag.contains(['/', '\\', ' '])
+    {
+        (&arg[..flag.len() + 1], value)
+    } else {
+        ("", arg)
+    }
+}

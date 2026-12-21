@@ -35,20 +35,7 @@ impl Inputs {
             named: BTreeMap::new(),
             moving: false,
         };
-        for cmd in spec.commands() {
-            let Some(at) = cmd.run.source.location(&cmd.run.key) else {
-                continue;
-            };
-            for word in &cmd.run.value {
-                this.name(root, word, &at);
-            }
-            for words in resource_calls(&cmd.run.value) {
-                this.moving |= moving(&words);
-                for word in words {
-                    this.name(root, &word, &at);
-                }
-            }
-        }
+        this.expanded(root, spec, &Default::default());
         this
     }
 
@@ -62,14 +49,18 @@ impl Inputs {
             let Some(at) = cmd.run.source.location(&cmd.run.key) else {
                 continue;
             };
-            for word in cmd
+            let words: Vec<_> = cmd
                 .run
                 .value
                 .iter()
-                .skip(1)
-                .filter(|s| s.contains(['{', '}']))
-            {
-                if let Ok(word) = vars.expand(word) {
+                .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
+                .collect();
+            for word in &words {
+                self.name(root, word, &at);
+            }
+            for call in resource_calls(&words) {
+                self.moving |= moving(&call);
+                for word in call {
                     self.name(root, &word, &at);
                 }
             }

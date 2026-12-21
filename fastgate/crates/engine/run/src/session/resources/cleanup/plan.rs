@@ -82,23 +82,26 @@ impl Step {
     fn check_operands(root: &Path, tool: &str, args: &[String], dir: &Path) -> Result<(), String> {
         let mut words = vec![tool.to_owned()];
         words.extend_from_slice(args);
-        for arg in crate::verdict_cache::resource_calls(&words)
-            .iter()
-            .flatten()
-            .chain(args)
-        {
-            if arg == tool {
-                continue;
-            }
-            let value = arg.split_once('=').map_or(arg.as_str(), |(_, v)| v);
+        let portable = |word: &str, inline: bool| {
+            let (_, value) = crate::resource_command::operand(word);
             let path = Path::new(value);
-            if path
+            !path
                 .components()
                 .any(|p| p == std::path::Component::ParentDir)
-                || path.is_absolute() && !path.starts_with(root) && !path.starts_with(dir)
-            {
-                return Err("stop must use scripts and inputs inside the project".into());
-            }
+                && (!path.is_absolute()
+                    || !inline && (path.starts_with(root) || path.starts_with(dir)))
+        };
+        if !args.iter().all(|arg| portable(arg, false)) {
+            return Err("stop must use scripts and inputs inside the project".into());
+        }
+        if let Some(body) = crate::verdict_cache::shell_source(&words)
+            && (body.contains(root.to_str().ok_or(CHANGED)?)
+                || !crate::verdict_cache::resource_calls(&words)
+                    .iter()
+                    .flatten()
+                    .all(|arg| portable(arg, true)))
+        {
+            return Err("use relative project paths in stop shell commands".into());
         }
         Ok(())
     }
@@ -149,13 +152,13 @@ impl Step {
             cmd.env_remove(k);
         }
         cmd.current_dir(snapshot).envs(env);
+        let dir = self.env.get("FASTGATE_DIR").ok_or(CHANGED)?;
         for arg in &self.args {
-            let (flag, value) = arg
-                .split_once('=')
-                .filter(|(k, _)| k.starts_with('-'))
-                .map_or(("", arg.as_str()), |(k, v)| (&arg[..k.len() + 1], v));
+            let (flag, value) = crate::resource_command::operand(arg);
             let path = Path::new(value);
-            if let Ok(relative) = path.strip_prefix(root) {
+            if !path.starts_with(dir)
+                && let Ok(relative) = path.strip_prefix(root)
+            {
                 cmd.arg(format!("{flag}{}", snapshot.join(relative).display()));
             } else {
                 cmd.arg(arg);

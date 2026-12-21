@@ -172,6 +172,16 @@ impl Store {
         Ok(Some((held, launch.external_services)))
     }
 
+    /// Recheck the current receipts under the already-held recovery lease.
+    pub fn recovering_services(&self, owner: &Registration) -> Result<BTreeSet<String>> {
+        let _lock = self.admission()?;
+        let current = self.service_launch(owner)?;
+        if self.launch_presence(&current) != Presence::Absent {
+            return Err(unknown(&owner.run, "service worker still present"));
+        }
+        Ok(current.external_services)
+    }
+
     /// The starter died before removing its empty slice. Stop only its verified
     /// activation outside admission, then prove the same grant is still abandoned.
     fn retire_service_slice(

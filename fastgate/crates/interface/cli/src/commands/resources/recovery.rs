@@ -1,5 +1,5 @@
-//! A worker may die before it records the container ID. Persist it before
-//! removal so that another interruption cannot lose the volume identities.
+//! Recover one registration at a time. A later stop must never overlap
+//! a surviving helper from an interrupted collector.
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::Diagnostic;
@@ -14,6 +14,28 @@ use std::fmt::Write;
 struct Retired<'a> {
     store: &'a Store,
     registration: &'a Registration,
+}
+
+impl Retired<'_> {
+    fn quiet(&self, entries: &[Entry]) -> Result<(), String> {
+        for entry in entries {
+            if let Some(scope) = entry.stop.as_ref().and_then(|s| s.cleanup_scope.as_ref()) {
+                fastgate_exec::process::capture::Session::recover_scope(scope)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn confirm_after_failure(&self, root: &str) -> Result<(), String> {
+        let owner = self.registration;
+        let mut entries = Vec::new();
+        for key in self.store.recovering_services(owner).map_err(|d| d.cause)? {
+            if let Some(entry) = Entry::decode(&key, root, owner.run.as_str(), owner.seq)? {
+                entries.push(entry);
+            }
+        }
+        self.quiet(&entries)
+    }
 }
 
 impl Journal for Retired<'_> {
@@ -85,12 +107,21 @@ impl Report {
                 Ok(Some(entry)) => entry,
                 Err(why) => {
                     self.errors.push(fault(why));
+                    if gc {
+                        return;
+                    }
                     continue;
                 }
             };
             entries.push(entry);
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.stop.as_ref().map(|s| s.order)));
+        // A killed collector may have run any entry, including one
+        // that exhausted its retry. Drain every old scope before the batch.
+        if gc && let Err(why) = retired.quiet(&entries) {
+            self.errors.push(fault(why));
+            return;
+        }
         for mut entry in entries {
             let state = if gc {
                 match self.retire(root, &mut entry, retired) {
@@ -100,6 +131,10 @@ impl Report {
                             "resource {} remains charged: {why}",
                             entry.name
                         )));
+                        if let Err(why) = retired.confirm_after_failure(root) {
+                            self.errors.push(fault(why));
+                            return;
+                        }
                         "retained"
                     }
                 }

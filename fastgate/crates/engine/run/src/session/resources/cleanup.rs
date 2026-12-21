@@ -210,12 +210,8 @@ fn close(
             next.cleanup_scope = Some(capture.recovery_scope()?);
         }
         let now = done.encode()?;
-        // The compare-and-swap rejects a stale collector even after it
-        // obtains the directory lock. Only this owner can retire a prior slice.
-        if let Some(scope) = &stop.cleanup_scope {
-            journal.change(Some(&current), Some(&current))?;
-            Session::recover_scope(scope)?;
-        }
+        // Register the new scope before any helper can run. A stale
+        // collector must fail even if it obtained the directory lock.
         journal.change(Some(&current), Some(&now))?;
         current = now;
         execute(&parent, digest, capture, &*check(current.clone())?)?;
