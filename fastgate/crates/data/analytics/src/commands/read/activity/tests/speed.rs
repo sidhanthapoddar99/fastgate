@@ -102,24 +102,36 @@ fn store_speed() {
     let written = began.elapsed();
     drop(store);
     let file = std::fs::metadata(dir.path().join("store.sqlite")).map_or(0, |m| m.len());
+    eprintln!(
+        "{count} commands written in {written:?}, {:?} each; file {} MB",
+        written / u32::try_from(count).expect("small"),
+        file / 1_000_000
+    );
     let reader = reader(dir.path());
     let (activity, analytics) = seven(|| activity(&reader, NOW).expect("read").expect("kept"));
+    eprintln!(
+        "analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets",
+        activity.hours.len(),
+        activity.days.len()
+    );
     let (kept, commands) = seven(|| {
-        let read = read(&reader, NOW, (Listing::all(1_000), 50)).expect("read");
+        let read = read(&reader, NOW, (Listing::all(1_000), 0)).expect("read");
         read.expect("kept")
     });
     eprintln!(
-        "{count} commands written in {written:?}, {:?} each; file {} MB\n\
-         analytics read (fastest, median, slowest): {analytics:?}; {} hour and {} day buckets\n\
-         commands read: {commands:?}; {} listed, {} causes, {} command days, {} target days",
-        written / u32::try_from(count).expect("small"),
-        file / 1_000_000,
-        activity.hours.len(),
-        activity.days.len(),
+        "commands read without causes: {commands:?}; {} listed, {} command days, {} target days",
         kept.commands.len(),
-        kept.causes.len(),
         kept.command_days.len(),
-        kept.days.len(),
+        kept.days.len()
+    );
+    let began = Instant::now();
+    let causes = read(&reader, NOW, (Listing::all(0), 50))
+        .expect("read")
+        .expect("kept");
+    eprintln!(
+        "commands read with 50 causes, once: {:?}; {} causes",
+        began.elapsed(),
+        causes.causes.len()
     );
     let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
     assert_eq!(runs, u64::try_from(count).expect("small"));

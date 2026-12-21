@@ -1,7 +1,7 @@
 //! Reading the kept commands, causes, day totals and disk days, for a status document.
 
 mod activity;
-mod causes;
+pub(in crate::commands) mod causes;
 mod days;
 mod recent;
 mod targets;
