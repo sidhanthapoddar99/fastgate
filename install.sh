@@ -131,8 +131,10 @@ base_of() { # <tag>
 # latest/download/ to the release's own address, which names its tag, and that one to a store whose
 # address names no version. So every redirect counts, not only the last address.
 redirected() {
-  tr -d '\r' < "$work/headers" |
-    sed -n 's|^[A-Za-z]*: .*/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/SHA256SUMS$|\1|p' | tail -n 1
+  [ -f "$work/headers" ] || return 0
+  LC_ALL=C tr -d '\r' < "$work/headers" | LC_ALL=C sed -n \
+    's|^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:.*/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/SHA256SUMS$|\1|p' |
+    tail -n 1
 }
 
 # Whether a SHA256SUMS file names the archive.
