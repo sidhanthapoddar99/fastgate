@@ -108,55 +108,58 @@ impl Drop for Server {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[test]
-fn expiry_before_borrower_retirement_is_not_an_owner_stop() {
-    use std::time::Duration;
-    let capture = Arc::new(Session::new().unwrap());
-    let mut child = Command::new("python3");
-    child.args(["-c", "import signal; signal.pause()"]);
-    let until = Instant::now() + Duration::from_secs(1);
-    let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
-    let (_send, wait) = mpsc::channel::<()>();
-    let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
-    server.request_stop();
-    assert!(server.join(Instant::now()).is_err());
-}
+mod tests {
+    use super::*;
 
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn resource_stops_are_requested_before_either_join() {
-    use std::time::Duration;
-    let capture = Arc::new(Session::new().unwrap());
-    let until = Instant::now() + Duration::from_secs(1);
-    let first = Arc::new(AtomicBool::new(false));
-    let slow = first.clone();
-    let fake = |wait: bool, stopping: Arc<AtomicBool>| {
-        let signal = slow.clone();
-        Server {
-            stopping,
-            exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
+    #[test]
+    fn expiry_before_borrower_retirement_is_not_an_owner_stop() {
+        use std::time::Duration;
+        let capture = Arc::new(Session::new().unwrap());
+        let mut child = Command::new("python3");
+        child.args(["-c", "import signal; signal.pause()"]);
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
+        let (_send, wait) = mpsc::channel::<()>();
+        let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
+        server.request_stop();
+        assert!(server.join(Instant::now()).is_err());
+    }
+
+    #[test]
+    fn resource_stops_are_requested_before_either_join() {
+        use std::time::Duration;
+        let capture = Arc::new(Session::new().unwrap());
+        let until = Instant::now() + Duration::from_secs(1);
+        let first = Arc::new(AtomicBool::new(false));
+        let slow = first.clone();
+        let fake = |wait: bool, stopping: Arc<AtomicBool>| {
+            let signal = slow.clone();
+            Server {
+                stopping,
+                exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
+                until,
+                thread: Some(thread::spawn(move || {
+                    if wait {
+                        let (_tx, rx) = mpsc::channel::<()>();
+                        let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
+                        assert!(signal.load(Ordering::Acquire));
+                    }
+                    ObservedRun {
+                        retired: Retired::Proved,
+                        exit: Ok(ObservedExit::Stopped),
+                        wall: None,
+                    }
+                })),
+            }
+        };
+        let workers = super::super::Workers {
+            held: Vec::new(),
+            servers: vec![fake(false, first), fake(true, Arc::default())],
+            folders: vec![],
+            exports: Default::default(),
             until,
-            thread: Some(thread::spawn(move || {
-                if wait {
-                    let (_tx, rx) = mpsc::channel::<()>();
-                    let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
-                    assert!(signal.load(Ordering::Acquire));
-                }
-                ObservedRun {
-                    retired: Retired::Proved,
-                    exit: Ok(ObservedExit::Stopped),
-                    wall: None,
-                }
-            })),
-        }
-    };
-    let workers = super::Workers {
-        held: Vec::new(),
-        servers: vec![fake(false, first), fake(true, Arc::default())],
-        folders: vec![],
-        exports: Default::default(),
-        until,
-        capture,
-    };
-    assert!(workers.retire(None, true).is_empty());
+            capture,
+        };
+        assert!(workers.retire(None, true).is_empty());
+    }
 }

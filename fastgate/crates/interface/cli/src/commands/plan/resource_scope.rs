@@ -1,4 +1,3 @@
-
 use super::*;
 use fastgate_workspace::config::{Find, LoadOptions, RustScope, load};
 use std::fs;
@@ -6,14 +5,7 @@ use std::fs;
 fn resource_membership_widens_only_the_bound_rust_part() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    assert!(
-        std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(root)
-            .status()
-            .unwrap()
-            .success()
-    );
+    fastgate_base::test_git::git(root, &["init", "-q"]);
     let folder = root.join(".fastgate");
     fs::create_dir_all(folder.join("resources")).unwrap();
     fs::create_dir_all(folder.join("boundaries")).unwrap();

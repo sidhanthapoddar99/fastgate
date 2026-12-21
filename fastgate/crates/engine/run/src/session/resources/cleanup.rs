@@ -287,36 +287,40 @@ fn execute(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-#[test]
-fn resource_staging_crash_only_erases_the_claimed_private_files() {
-    struct Record(std::cell::Cell<bool>);
-    impl Journal for Record {
-        fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
-            assert!(old.is_some() && new.is_none());
-            self.0.set(true);
-            Ok(())
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_staging_crash_only_erases_the_claimed_private_files() {
+        struct Record(std::cell::Cell<bool>);
+        impl Journal for Record {
+            fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+                assert!(old.is_some() && new.is_none());
+                self.0.set(true);
+                Ok(())
+            }
         }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(Area::Resources.path(home.path())).unwrap();
+        let mut entry =
+            fastgate_resources::Owner::new("home", "commands", "test", 1).intent("service", 1);
+        let parent = Claimed::claim(&path(home.path(), &entry)).unwrap();
+        let data = parent.claim_child("data").unwrap();
+        entry.stop = Some(Stop {
+            folder: parent.identity(),
+            data: data.identity(),
+            order: 0,
+            runner_memory: 128 << 20,
+            cleanup_scope: None,
+            retried: false,
+            phase: Phase::Staging,
+        });
+        parent.write_once(RECORD, b"incomplete record").unwrap();
+        let journal = Record(std::cell::Cell::new(false));
+        recover_resource(home.path(), &entry, &journal, false, |_| {
+            panic!("staging ran a command")
+        })
+        .unwrap();
+        assert!(journal.0.get() && !parent.path().exists());
     }
-    let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(Area::Resources.path(home.path())).unwrap();
-    let mut entry =
-        fastgate_resources::Owner::new("home", "commands", "test", 1).intent("service", 1);
-    let parent = Claimed::claim(&path(home.path(), &entry)).unwrap();
-    let data = parent.claim_child("data").unwrap();
-    entry.stop = Some(Stop {
-        folder: parent.identity(),
-        data: data.identity(),
-        order: 0,
-        runner_memory: 128 << 20,
-        cleanup_scope: None,
-        retried: false,
-        phase: Phase::Staging,
-    });
-    parent.write_once(RECORD, b"incomplete record").unwrap();
-    let journal = Record(std::cell::Cell::new(false));
-    recover_resource(home.path(), &entry, &journal, false, |_| {
-        panic!("staging ran a command")
-    })
-    .unwrap();
-    assert!(journal.0.get() && !parent.path().exists());
 }
