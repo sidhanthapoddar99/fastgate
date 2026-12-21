@@ -369,10 +369,10 @@ fn a_target_that_waits_for_threads_gets_them_before_the_run_lends_them() {
     );
 }
 
-/// `long` has a case that ends only once `third` ran, and more cases waiting, so it wants a second
-/// slot all along. Those cases end soon while `quick` may still need the slot it lent to them, and
-/// wait for `third` from two seconds after `quick` tested. `third` can start only on a thread that
-/// comes back to the run, and as a command it lends none of its own. So `quick` must give its thread back to the run, not lend it
+/// `long` has cases that end only once `third` ran, more than its one slot, so it wants a second
+/// slot all along. It starts once `quick` built, so it holds none of `quick`'s slot then, and
+/// `quick`'s case ends well after `long` runs its first, when `third` waits. `third` can start only
+/// on a thread that comes back to the run, and as a command it lends none of its own. So `quick` must give its thread back to the run, not lend it
 /// to `long`, or `third` never starts and `long` waits for it until its cases fail.
 #[test]
 fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
@@ -380,30 +380,24 @@ fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
         format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{more}")
     };
     let config = format!(
-        "[share]\ncpu = '2'\n{}{}\
-         [target.third]\nrunner = 'command'\n\
-         command = ['sh', '-c', 'mkdir -p case-marks && touch case-marks/third']\n",
-        rust("long", "threads = 2\n"),
+        "[share]\ncpu = '2'\n\
+         [step.built]\ncommand = ['sh', '-c', 'until [ -e case-marks/quick ]; do sleep 0.05; done']\n\
+         [step.wanted]\ncommand = ['sh', '-c', 'until [ -e case-marks/long ]; do sleep 0.05; done']\n\
+         {}{}[target.third]\nrunner = 'command'\nneeds = ['wanted']\n\
+         command = ['sh', '-c', 'touch case-marks/third']\n",
+        rust("long", "threads = 2\nneeds = ['built']\n"),
         rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
     );
-    let more: String = (0..200)
-        .map(|n| format!("#[test] fn more_{n:03}() {{ soon(); }}\n"))
+    let long: String = (0..4)
+        .map(|n| format!("#[test] fn waits_{n}() {{ marks::mark_and_wait(\"long\", 3); }}\n"))
         .collect();
-    let long = format!(
-        "#[test] fn a_waits() {{ marks::wait_for(2); }}\n\
-         fn soon() {{\n\
-             let marks = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../case-marks/quick\");\n\
-             let made = std::fs::metadata(marks).and_then(|mark| mark.modified()).ok();\n\
-             let age = made.and_then(|made| made.elapsed().ok()).unwrap_or_default();\n\
-             if age.as_secs() >= 2 {{ marks::wait_for(2); }}\n\
-             std::thread::sleep(std::time::Duration::from_millis(50));\n\
-         }}\n{more}"
-    );
-    let quick = "#[test] fn done() { marks::mark_and_wait(\"quick\", 1); }\n";
+    let quick = "#[test] fn done() {\n\
+                 marks::mark_and_wait(\"quick\", 2);\n\
+                 std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
     let sample = workspace(&config, &[("long", long.as_str()), ("quick", quick)]);
     let (doc, exit) = run(&sample, &["long", "quick", "third"]);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 203, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
 }
 
 /// `atail` has every case claimed while its slow case still runs, and `third` waits for threads all

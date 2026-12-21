@@ -20,8 +20,8 @@ use std::time::Duration;
 /// How often a target with a case waiting and no free slot looks for a lent one.
 const BORROW_TICK: Duration = Duration::from_millis(10);
 
-/// Starts the worker of own slot `slot`: it runs the target's cases on that slot until none is
-/// left, then lends the slot. With `doctests` it first runs the target's doctest call, which a
+/// Starts the worker of own slot `slot`: once the slot is back, it runs the target's cases on it
+/// until none is left, then lends the slot. With `doctests` it first runs the target's doctest call, which a
 /// stop of the cases ends too.
 pub(super) fn home<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
@@ -33,6 +33,14 @@ pub(super) fn home<'s, 'e: 's>(
     std::thread::Builder::new()
         .name(format!("rust-case-{slot}"))
         .spawn_scoped(scope, move || {
+            // Taken before the first claim, so no case waits for this slot while another is free.
+            if !pool.member.take_unless(slot, &|| queue.finished()) {
+                if !queue.finished() {
+                    lock(&counts.faults).push(not_back(pool));
+                    queue.stop();
+                }
+                return;
+            }
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
                 // Without its memory the call does not run here, and runs after the cases.
                 if let Ok(Some(_memory)) = pool.member.memory(true, &|| queue.stopped()) {
@@ -51,18 +59,7 @@ pub(super) fn home<'s, 'e: 's>(
                 && let Some(case) = queue.claim_wait(pool.deadline)
             {
                 if !held && !pool.member.take(slot) {
-                    let why = crate::runner::remaining(pool.ctx, pool.deadline)
-                        .err()
-                        .map_or_else(
-                            || {
-                                Diagnostic::error(
-                                    &code::INTERRUPTED,
-                                    "a Rust case worker could not take back its own test slot",
-                                )
-                            },
-                            |why| *why,
-                        );
-                    stopped(queue, &send, why, &case);
+                    stopped(queue, &send, not_back(pool), &case);
                     break;
                 }
                 held = true;
@@ -85,6 +82,21 @@ pub(super) fn home<'s, 'e: 's>(
             }
         })
         .map(drop)
+}
+
+/// Why a worker's own slot did not come back: the target's time is up, or the slot's file failed.
+fn not_back(pool: &Pool<'_, '_>) -> Diagnostic {
+    crate::runner::remaining(pool.ctx, pool.deadline)
+        .err()
+        .map_or_else(
+            || {
+                Diagnostic::error(
+                    &code::INTERRUPTED,
+                    "a Rust case worker could not take back its own test slot",
+                )
+            },
+            |why| *why,
+        )
 }
 
 /// One own slot's worker that may run a case, counted until it leaves or this is dropped.

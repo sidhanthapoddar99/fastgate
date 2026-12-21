@@ -404,8 +404,8 @@ fn fresh(
 
 /// Waits for the lock of a record or of a build folder's retries until the target's own deadline;
 /// `None` when the lock file cannot be opened, so the target builds without it. While another
-/// target holds it, a pool member's test slots are lent to the run, and they are taken back before
-/// it goes on, because its cases run on them without another look. `sleep` says whose time the
+/// target holds it, a pool member's test slots are lent to the run, and the first is taken back
+/// before it goes on. `sleep` says whose time the
 /// wait is: a wait for another target of this run leaves the target's own clock alone.
 pub(super) fn hold(
     ctx: &RunCtx<'_>,
@@ -421,15 +421,16 @@ pub(super) fn hold(
     held
 }
 
-/// Takes the slots back that `member` lent while the target waited.
+/// Waits for the first of the slots `member` lent while the target waited, and gives how many are
+/// back. Each case worker waits for its own slot, so the others may come back later.
 pub(super) fn take_back(
     ctx: &RunCtx<'_>,
     member: &Member,
     deadline: Instant,
-) -> fastgate_diag::Result<()> {
+) -> fastgate_diag::Result<usize> {
     member.reclaim();
-    if member.take_all() {
-        return Ok(());
+    if let Some(held) = member.take_some() {
+        return Ok(held);
     }
     super::remaining(ctx, deadline)?;
     Err(super::incomplete(

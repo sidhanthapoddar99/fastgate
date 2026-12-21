@@ -138,6 +138,30 @@ fn a_member_takes_its_slot_back_once_the_lent_case_ends() {
 }
 
 #[test]
+fn a_member_goes_on_with_the_first_slot_that_is_back() {
+    let dir = pool();
+    let owner = member(dir.path(), 2);
+    let other = member(dir.path(), 1);
+    owner.give_all();
+    let borrowed = other.borrow().expect("a lent slot");
+    assert_eq!(
+        owner.take_some(),
+        Some(1),
+        "one of the two still runs a case"
+    );
+    let back = owner.held_slots().expect("the slots");
+    assert_eq!(back.len(), 1);
+    let missing = 1 - back[0];
+    assert!(
+        !owner.take_unless(missing, &|| true),
+        "nothing is left to run on it"
+    );
+    drop(borrowed);
+    assert!(owner.take(missing));
+    assert_eq!(owner.take_some(), Some(2));
+}
+
+#[test]
 fn taking_a_slot_back_stops_at_the_deadline() {
     let dir = pool();
     let a = member_until(dir.path(), 1, Instant::now() + Duration::from_millis(60));

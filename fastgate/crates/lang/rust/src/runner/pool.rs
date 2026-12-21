@@ -167,9 +167,9 @@ impl Feed<'_, '_> {
                 .is_some_and(|doctests| doctests.alone <= longest.max(sum / width))
     }
 
-    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. With
-    /// `doctests` one more slot runs the target's doctest call before any case. The target must
-    /// hold its own slots: its build and listing are done.
+    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. The slots
+    /// that are back come first, and the worker of another waits for it. With `doctests` one more
+    /// slot runs the target's doctest call before any case. The target's build and listing are done.
     pub(super) fn start_home(&self, requested: u32, jobs: usize, doctests: bool) {
         let member = self.pool.member;
         // The target now runs on its own slots, so it borrows none of them back.
@@ -178,15 +178,18 @@ impl Feed<'_, '_> {
         let width = (requested as usize).min(jobs).min(member.width());
         *lock(&self.counts.started) = Some(Instant::now());
         self.counts.home.store(width, Ordering::Release);
-        for slot in width..member.width() {
+        let back = member.held_slots().unwrap_or_default();
+        let mut slots: Vec<usize> = (0..member.width()).collect();
+        slots.sort_by_key(|slot| !back.contains(slot));
+        for slot in slots.split_off(width) {
             member.give(slot);
         }
-        for slot in 0..width {
+        for (nth, slot) in slots.into_iter().enumerate() {
             if let Err(error) = workers::home(
                 self.scope,
                 self.pool,
                 (self.queue, self.counts),
-                (slot, doctests && slot == 0),
+                (slot, doctests && nth == 0),
                 self.send.clone(),
             ) {
                 lock(&self.counts.faults).push(Diagnostic::error(

@@ -274,33 +274,71 @@ impl Member {
     /// target's deadline. `false` when the deadline came first. The member is busy meanwhile, so
     /// the borrower starts no further case on the slot and it comes back once the case ends.
     pub(in crate::runner) fn take(&self, slot: usize) -> bool {
-        let mut own = lock(&self.own[slot]);
-        let _taking = matches!(*own, Own::Lent(_)).then(|| Taking::start(self));
-        loop {
-            let state = std::mem::replace(&mut *own, Own::Alone);
-            *own = match state {
-                Own::Lent(file) => match FileLock::try_exclusive(file) {
-                    Ok(held) => Own::Held(held),
-                    Err(TryLockError::WouldBlock) => {
-                        // `try_exclusive` consumed the file; open it again for the next try.
-                        match self.reopen(slot) {
-                            Some(file) => Own::Lent(file),
-                            None => return false,
-                        }
-                    }
-                    Err(TryLockError::Error(_)) => return false,
-                },
-                held => held,
-            };
-            if !matches!(*own, Own::Lent(_)) {
-                return true;
+        self.take_unless(slot, &|| false)
+    }
+
+    /// [`Self::take`], which also gives up once `stop` says so.
+    pub(in crate::runner) fn take_unless(&self, slot: usize, stop: &dyn Fn() -> bool) -> bool {
+        self.until(stop, || self.look(slot).map(|held| held.then_some(())))
+            .is_some()
+    }
+
+    /// Waits until at least one own slot is back and gives how many are, or `None` when the
+    /// target's deadline came first. One long case on a lent slot then holds up that slot alone.
+    pub(in crate::runner) fn take_some(&self) -> Option<usize> {
+        self.until(&|| false, || {
+            let held = self.held_slots()?.len();
+            Some((held > 0).then_some(held))
+        })
+    }
+
+    /// The own slots that are back now, each taken if nobody runs a case on it. `None` when a slot
+    /// cannot be looked at.
+    pub(in crate::runner) fn held_slots(&self) -> Option<Vec<usize>> {
+        let mut held = Vec::new();
+        for slot in 0..self.own.len() {
+            if self.look(slot)? {
+                held.push(slot);
             }
-            if clock::now() >= self.deadline {
-                return false;
+        }
+        Some(held)
+    }
+
+    /// Asks `look` until it has an answer. `None` when `look` cannot go on, `stop` says so or the
+    /// target's deadline came. The member is busy while it waits.
+    fn until<T>(&self, stop: &dyn Fn() -> bool, look: impl Fn() -> Option<Option<T>>) -> Option<T> {
+        let mut taking = None;
+        loop {
+            if let Some(answer) = look()? {
+                return Some(answer);
+            }
+            if taking.is_none() {
+                taking = Some(Taking::start(self));
+                continue;
+            }
+            if stop() || clock::now() >= self.deadline {
+                return None;
             }
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(TICK);
         }
+    }
+
+    /// Takes own slot `slot` if nobody runs a case on it: whether the member holds it now, or
+    /// `None` when its file cannot be locked.
+    fn look(&self, slot: usize) -> Option<bool> {
+        let mut own = lock(&self.own[slot]);
+        let state = std::mem::replace(&mut *own, Own::Alone);
+        *own = match state {
+            Own::Lent(file) => match FileLock::try_exclusive(file) {
+                Ok(held) => Own::Held(held),
+                // `try_exclusive` consumed the file; open it again for the next try.
+                Err(TryLockError::WouldBlock) => Own::Lent(self.reopen(slot)?),
+                Err(TryLockError::Error(_)) => return None,
+            },
+            held => held,
+        };
+        Some(!matches!(*own, Own::Lent(_)))
     }
 
     /// Lends own slot `slot` to the run's other targets.

@@ -213,7 +213,15 @@ impl RustRunner<'_> {
             let own = |_: &crate::jobs::Funding| tests;
             let funding = self.funding.as_ref();
             let turn = super::shared::turn::fund(ctx, funding, own, member, planned.deadline)?;
+            // The call runs up to `tests` doctests at once, so it needs every slot.
             super::shared::take_back(ctx, member, planned.deadline)?;
+            if !member.take_all() {
+                remaining(ctx, planned.deadline)?;
+                return Err(incomplete(
+                    ctx,
+                    "could not take back the target's own test slots",
+                ));
+            }
             Ok(turn)
         };
         let turns = docs::Turns { tests, take: &take };
@@ -254,7 +262,7 @@ impl RustRunner<'_> {
         let (built, started) = self.build_following(feed, early, planned);
         // From here the target's own work, listing and cases, runs on its own slots, which the
         // run's other targets may have used while it waited for its turn to build.
-        super::shared::take_back(ctx, early.member, deadline)?;
+        let slots = super::shared::take_back(ctx, early.member, deadline)?;
         let cargo::BuiltTarget { build, proof } = built?;
         let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,
@@ -277,6 +285,7 @@ impl RustRunner<'_> {
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
             let _runs = super::clock::running();
+            let width = width.min(u32::try_from(slots).unwrap_or(u32::MAX));
             harness::discover(ctx, &binaries, early.choice, width, deadline)?
         };
         match started {
