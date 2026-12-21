@@ -289,7 +289,7 @@ pub(crate) fn excluded(exclude: &fastgate_workspace::config::FastIgnore, path: &
 
 /// `root` with its links resolved as far as it exists, and the rest as named. A root with `..`
 /// in the part that does not exist yet cannot be placed, so it is no root.
-fn resolved(root: &Path) -> Option<PathBuf> {
+pub fn resolved(root: &Path) -> Option<PathBuf> {
     if !root.is_absolute() {
         return None;
     }

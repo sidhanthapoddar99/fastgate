@@ -153,6 +153,8 @@ pub struct Run<'a> {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
+    /// Whether a coordinator, whose looks this run's are compared with, started this run.
+    is_worker: bool,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
     /// older than it.
@@ -353,6 +355,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
+            is_worker: false,
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
@@ -383,6 +386,7 @@ impl<'a> Run<'a> {
         digest: Option<String>,
         started_at: Option<(i64, i64)>,
     ) {
+        self.is_worker = true;
         // Even a part excluded from pass lookup can have a shared recipe
         // whose post-step snapshot the worker must verify.
         let target = target.into();
@@ -1083,11 +1087,7 @@ impl Run<'_> {
             return Decided::default();
         }
         let mut decided = self.decide_all(&once);
-        // A worker's looks are compared with those of its coordinator, which made the folders.
-        let own = |(target, _): &(String, _)| !self.starting_snapshots.contains_key(target);
-        if self.revisions.is_none() && once.iter().all(own) {
-            self.make_build_folders(&once, &mut decided);
-        }
+        self.make_build_folders(&once, &mut decided);
         decided
     }
 

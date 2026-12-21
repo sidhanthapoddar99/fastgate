@@ -7,22 +7,27 @@
 //! Every name made after that look still counts, so nothing that a command does is let through.
 
 use super::Run;
+use super::boundary::Watch;
 use super::decide::Decided;
 use super::snapshot::{Snapshot, handoff};
+use fastgate_cache::outputs::resolved;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 type Asked = [(String, BTreeMap<String, String>)];
 
-/// Those of the folders `named` by a target's build tool that are below the checkout `root` and
-/// not there yet. Any other folder holds no stamp that making it would move.
+/// Those of the folders `named` by a target's build tool that are really below the resolved
+/// checkout `root`, whatever links or `..` their names hold, and not there yet. Any other folder
+/// holds no stamp that making it would move, so making it is left to the build.
 pub(super) fn absent(named: &[PathBuf], root: &Path) -> Vec<PathBuf> {
-    let gone = |folder: &Path| {
+    let gone = |folder: &PathBuf| {
         let found = folder.symlink_metadata();
         found.is_err_and(|why| fastgate_base::fs::file::is_absent(&why))
     };
-    let named = named.iter().filter(|folder| folder.starts_with(root));
-    named.filter(|folder| gone(folder)).cloned().collect()
+    let named = named.iter().filter_map(|folder| resolved(folder));
+    named
+        .filter(|folder| folder.starts_with(root) && gone(folder))
+        .collect()
 }
 
 impl Run<'_> {
@@ -37,15 +42,21 @@ impl Run<'_> {
     }
 
     /// Makes the missing build folders of the targets in `asked` that `decided` left to run, then
-    /// looks at all of them again, so what they start from holds the new folders. Only a run may
-    /// ask this, before its first command. It costs nothing when no folder is missing.
+    /// looks at all of them again, so what they start from holds the new folders. Only a run asks
+    /// this, before the commands of `asked`. It costs nothing when no folder is missing. A worker
+    /// makes none, because its coordinator did, and a new folder would move the stamps of the
+    /// targets that run beside it.
     pub(super) fn make_build_folders(&mut self, asked: &Asked, decided: &mut Decided) {
+        let mut unbuilt = std::mem::take(&mut self.unbuilt);
+        if self.is_worker {
+            return;
+        }
         let mut made = false;
-        for (target, folders) in std::mem::take(&mut self.unbuilt) {
-            if decided.reused.contains_key(&target) {
+        for (target, _) in asked {
+            if decided.reused.contains_key(target) {
                 continue;
             }
-            for folder in folders {
+            for folder in unbuilt.remove(target).unwrap_or_default() {
                 // The build itself says why a folder cannot be made.
                 made |= std::fs::create_dir_all(folder).is_ok();
             }
@@ -58,7 +69,10 @@ impl Run<'_> {
             return;
         };
         let jobs = self.prepare_jobs(asked);
+        let first = self.take_preparation();
         let taken = self.take(&jobs, &listing);
+        self.unbuilt.clear();
+        self.keep_moved(first);
         for (job, now) in jobs.iter().zip(taken) {
             if let Ok(now) = now {
                 self.start_from(&job.target, now, &mut decided.snapshots);
@@ -79,25 +93,25 @@ impl Run<'_> {
 
     /// Replaces the look that `target` starts from with `now`. The key of a target that runs comes
     /// from its first look. When an input moved since, that look stays, and the look after the
-    /// commands refuses the pass.
+    /// commands refuses the pass. The watch is planned again, because an ignored file that the key
+    /// leaves out may be new in `now`.
     fn start_from(
         &mut self,
         target: &str,
         now: Snapshot,
         snapshots: &mut BTreeMap<String, String>,
     ) {
-        if !snapshots.contains_key(target) {
-            return;
-        }
-        if let Some(pending) = self.pending.get(target)
-            && handoff(pending.before.key()) != handoff(now.key())
-        {
+        let first = snapshots.get(target);
+        if first.is_none_or(|first| handoff(first) != handoff(now.key())) {
             return;
         }
         self.start_folders.remove(target);
         self.note_start(target, &now, snapshots);
-        if let Some(pending) = self.pending.get_mut(target) {
+        if let Some(mut pending) = self.pending.remove(target) {
             pending.before = now;
+            pending.watch = Watch::Idle;
+            self.plan_watch(target, &mut pending);
+            self.pending.insert(target.to_owned(), pending);
         }
     }
 }

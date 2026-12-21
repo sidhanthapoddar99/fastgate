@@ -574,3 +574,33 @@ fn a_stopped_consumer_that_names_no_path_says_why() {
         "every file and folder of its proof matches the coordinator's",
     );
 }
+
+/// The steps' proof starts from the look that its consumer starts from: the one after the build
+/// folder is made, or the first one when an input moved between them.
+#[test]
+fn the_steps_baseline_stays_with_the_look_its_consumer_keeps() {
+    for moves in [false, true] {
+        let c = consumers();
+        let lang = StubRust {
+            builds: Some(c.loaded.root.join("out")),
+            ..StubRust::default()
+        };
+        let (dir, languages) = (c.claim("run"), Languages::new().with(&lang));
+        let mut run = c.run(&c.home, &dir, &languages);
+        run.capture_preparation();
+        let asked = c.asked(&["native".to_owned()]);
+        let mut decided = run.decide_all(&asked);
+        let first = decided.snapshots["native"].clone();
+        if moves {
+            c.write("native/lib.rs", "// moved\n");
+        }
+        run.make_build_folders(&asked, &mut decided);
+        assert!(c.loaded.root.join("out").is_dir());
+        let kept = &decided.snapshots["native"];
+        assert_eq!(run.worker_revision("native").unwrap().snapshot, *kept);
+        assert_eq!(run.pending["native"].before.key(), kept);
+        if moves {
+            assert_eq!(*kept, first);
+        }
+    }
+}
