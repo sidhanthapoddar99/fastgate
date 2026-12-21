@@ -93,16 +93,6 @@ impl Slice {
             .unwrap_or(false)
     }
 
-    /// Kills every process in the slice and leaves the slice itself, so what it counted can still
-    /// be read. A kernel that cannot do that gets [`Slice::kill`].
-    pub(crate) fn empty(&self) -> bool {
-        self.with_group(Instant::now() + PROBE_LIMIT, |pin| {
-            pin.map_or(Ok(()), |pin| scope_kills::kill(&pin))
-        })
-        .is_ok()
-            || self.kill()
-    }
-
     /// Explicitly create the target slice while its first producer is still gated. A wrapper
     /// may put sibling scopes in it, so the target slice itself needs an invocation.
     pub fn prepare(&self, deadline: Option<Instant>) -> Result<(), String> {

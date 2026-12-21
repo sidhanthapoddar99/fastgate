@@ -732,6 +732,7 @@ mod tests {
             snapshots: Default::default(),
             start_folders: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
+            allowance: None,
             warnings: Vec::new(),
             started_at: None,
             times: BTreeMap::new(),

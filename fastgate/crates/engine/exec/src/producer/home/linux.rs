@@ -226,20 +226,12 @@ impl LinuxHome {
     }
 
     pub(super) fn kill(&self) -> Result<(), String> {
-        self.kill_with(Slice::kill)
-    }
-
-    pub(super) fn empty(&self) -> Result<(), String> {
-        self.kill_with(Slice::empty)
-    }
-
-    fn kill_with(&self, kill: impl Fn(&Slice) -> bool) -> Result<(), String> {
         if let Some(slice) = &self.slice {
             // The manager removes a stopped slice with its counts, so they are read before. A
             // kill for memory that made the tree hang until its cap is counted by then.
             let said = self.unread_checks();
             lock(&self.stopped).extend(said);
-            return if kill(slice) {
+            return if slice.kill() {
                 Ok(())
             } else {
                 Err(SLICE_NOT_RETIRED.to_owned())

@@ -1,59 +1,50 @@
-//! The memory that a run's suites of other runners hold beside its Rust builds and cases, and what
-//! the end of a target frees.
+//! What a run's coordinator writes into the run's memory table: the memory of the suites of other
+//! runners, which run beside the Rust builds and cases, and what the end of each target frees.
 
 use fastgate_base::fs::claimed::Claimed;
-use fastgate_lang_rust::builds::turn::{Held, Turns};
-use fastgate_workspace::config::JobId;
-use std::collections::BTreeMap;
+use fastgate_lang_rust::builds::turn::Turns;
+use fastgate_run::machine::Allowance;
 
-/// The run's build turn and memory as its coordinator sees them.
+/// The run's memory table as its coordinator sees it.
 #[derive(Default)]
 pub(super) struct Suites {
     /// `None` until the run's memory is known, just before its first target starts.
     turns: Option<Turns>,
-    held: BTreeMap<JobId, Held>,
+    /// A target's processes were not shown gone, so nothing of the run may start any more.
+    lost: bool,
 }
 
 impl Suites {
-    /// The run in folder `dir` may take `memory` bytes, or has no limit of its own.
-    pub(super) fn open(&mut self, dir: &Claimed, memory: Option<u64>) -> Result<(), String> {
-        self.turns = Some(Turns::open(dir, memory)?);
+    /// The run in folder `dir` shares `allowance`.
+    pub(super) fn open(&mut self, dir: &Claimed, allowance: Allowance) -> Result<(), String> {
+        self.turns = Some(Turns::open(dir, allowance)?);
         Ok(())
     }
 
-    /// Takes `bytes` for the suite `id`, or all the run has when that is less. `false` while they
-    /// are not free.
-    pub(super) fn begin(&mut self, id: &JobId, bytes: u64) -> Result<bool, String> {
+    /// Takes the memory of the suite whose worker's run is `run`, for `processes` that take at most
+    /// `each` bytes, or all the run has when that is less. `false` while it is not free.
+    pub(super) fn begin(&mut self, run: &str, processes: u32, each: u64) -> Result<bool, String> {
         let Some(turns) = &self.turns else {
             return Err("a target cannot start before the run's memory is known".into());
         };
+        // The run ends once its last worker did, and this suite then counts as not run.
+        if self.lost {
+            return Ok(false);
+        }
         // A runner whose processes have no known size is held by the run's hard limit alone.
-        if bytes == 0 {
+        if each == 0 {
             return Ok(true);
         }
-        let Some(held) = turns.suite(bytes)? else {
-            return Ok(false);
-        };
-        self.held.insert(id.clone(), held);
-        self.publish()?;
-        Ok(true)
+        turns.suite(run, processes, each)
     }
 
-    /// The worker of `id`, whose run was `run`, ended. A suite whose processes are not shown `gone`
-    /// keeps its memory, and a build it left behind keeps the run's later builds from starting.
-    pub(super) fn end(&mut self, id: &JobId, run: &str, gone: bool) -> Result<(), String> {
-        if let Some(turns) = &self.turns {
-            turns.ended(run, gone)?;
-        }
-        if gone && self.held.remove(id).is_some() {
-            self.publish()?;
-        }
-        Ok(())
-    }
-
-    fn publish(&self) -> Result<(), String> {
+    /// The worker whose run was `run` ended. All it held is free again once its processes are shown
+    /// gone. `unretired` says why that could not be shown: they may still take that memory, so
+    /// nothing more of the run starts.
+    pub(super) fn end(&mut self, run: &str, unretired: Option<&str>) -> Result<(), String> {
+        self.lost |= unretired.is_some();
         match &self.turns {
-            Some(turns) => turns.suites(self.held.values()),
+            Some(turns) => turns.settle(run, unretired),
             None => Ok(()),
         }
     }

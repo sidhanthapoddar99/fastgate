@@ -20,6 +20,7 @@ use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
+use fastgate_run::machine::Allowance;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
@@ -141,6 +142,8 @@ struct Batch {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
+    /// The memory that the run's builds and test processes share, once it is known.
+    allowance: Option<Allowance>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
     /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
@@ -201,6 +204,7 @@ impl Driver<'_, '_> {
             snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
+            allowance: None,
             warnings: Vec::new(),
             started_at,
             times: BTreeMap::new(),
@@ -225,8 +229,11 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let memory = super::super::run_memory(self.lease, &batch.builds);
-        batch.suites.open(&dir, Some(memory)).map_err(fault)?;
+        let (plan, selection) = (self.ctx.run_worker.as_ref(), self.work.selection);
+        let copies = super::super::shared_copies(self.lease, plan, self.work.loaded, selection);
+        let allowance = super::super::allowance(self.lease, &batch.builds, copies);
+        batch.allowance = Some(allowance);
+        batch.suites.open(&dir, allowance).map_err(fault)?;
         let driven = self.drive(&mut batch, &dir, steps);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
@@ -292,7 +299,7 @@ impl Driver<'_, '_> {
             let result = (|| {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
-                    let job = self.steps_job(&steps, width, (logs, &batch.builds))?;
+                    let job = self.steps_job(&steps, width, (logs, batch))?;
                     let check = self.check_steps(batch);
                     let (send, abort) = (send.clone(), &abort);
                     thread::Builder::new()
@@ -451,7 +458,13 @@ impl Driver<'_, '_> {
         mut launch: impl FnMut(JobId, TargetJob, Option<services::Demand>) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let config = &self.work.loaded.config;
+        let allowance = batch.allowance;
+        let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
         let mut ready = self.widths(batch);
+        let runs: BTreeMap<JobId, RunId> = ready
+            .keys()
+            .map(|id| (id.clone(), RunId::generate()))
+            .collect();
         let mut waits = Vec::new();
         for (id, threads) in &ready {
             let run = &config.runs[id.run_name()];
@@ -459,16 +472,14 @@ impl Driver<'_, '_> {
             if borrows_slots(&run.kind) {
                 continue;
             }
-            let bytes = crate::languages::case_bytes(run).saturating_mul((*threads).into());
-            if !batch.suites.begin(id, bytes).map_err(fault)? {
+            let processes = self.processes(id.run_name(), *threads);
+            let each = crate::languages::case_bytes(run);
+            let begun = batch.suites.begin(runs[id].as_str(), processes, each);
+            if !begun.map_err(fault)? {
                 waits.push(id.clone());
             }
         }
         ready.retain(|id, _| !waits.contains(id));
-        let runs: BTreeMap<JobId, RunId> = ready
-            .keys()
-            .map(|id| (id.clone(), RunId::generate()))
-            .collect();
         // All pending leaves compete in the first plan, and those that need the shared steps in
         // the first plan after them. Later waves waited for width or for the single supervisor on
         // a host without parallel retirement.
@@ -549,6 +560,7 @@ impl Driver<'_, '_> {
                         },
                     ),
                     builds: batch.builds.clone(),
+                    allowance,
                     logs,
                     sample: batch.sampled.contains(id.run_name()),
                     shared_metadata: handoff.then(|| batch.shared_metadata.clone()).flatten(),
@@ -567,7 +579,7 @@ impl Driver<'_, '_> {
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
                     Err(_) => {
-                        batch.suites.end(id, run.as_str(), true).map_err(fault)?;
+                        batch.suites.end(run.as_str(), None).map_err(fault)?;
                         ShareMove::Unlaunched
                     }
                 };
@@ -605,9 +617,24 @@ impl Driver<'_, '_> {
         if !batch.active.keys().any(can_borrow) || self.startable(batch) {
             return;
         }
-        let memory = super::super::run_memory(self.lease, &batch.builds);
-        let cases = fastgate_lang_rust::jobs::cases(batch.width, Some(memory));
+        let case = fastgate_lang_rust::jobs::CASE_BYTES;
+        let cases = batch
+            .allowance
+            .map_or(0, |all| all.width(batch.width, case));
         batch.lend_unclaimed(cases);
+    }
+
+    /// How many processes the suite `name` starts on `threads` threads. A pool of pytest workers
+    /// has a controller beside them. A fixed batch counts it among its threads, a batch of a range
+    /// has its count in the plan, and any other pool has a thread for each worker alone.
+    fn processes(&self, name: &str, threads: u32) -> u32 {
+        let loaded = self.work.loaded;
+        let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
+        if let Some(copies) = plan.and_then(|work| work.copies.get(name)) {
+            return *copies;
+        }
+        let fixed = loaded.copy_width(&loaded.config.runs[name]) > 1;
+        threads + u32::from(threads > 1 && !fixed)
     }
 
     /// Takes the lent spare threads back once a ready target could start on the run's free width.
@@ -741,8 +768,8 @@ impl Driver<'_, '_> {
                     return Err(fault("the report did not name an active worker"));
                 }
                 let gone = unretired.is_none();
+                let settled = batch.suites.end(run.as_str(), unretired.as_deref());
                 batch.settle_share(&id, unretired)?;
-                let settled = batch.suites.end(&id, run.as_str(), gone);
                 settled.map_err(fault)?;
                 let mut completion = result.completion();
                 if matches!(result, Settled::Expired(_)) && batch.services.includes(&id) {

@@ -1,7 +1,7 @@
 //! How much of a lease one Rust test process and one Cargo compiler job take, and the compiler
 //! job count a target gets from it.
 
-use fastgate_run::machine::Share;
+use fastgate_run::machine::{Allowance, Share};
 use std::collections::BTreeMap;
 
 // Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.
@@ -14,10 +14,10 @@ const JOBS: &str = "CARGO_BUILD_JOBS";
 /// share says what memory the run has. A smaller positive value the checkout or its environment asks
 /// for stays.
 pub fn limit(share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, String>) {
-    if !queue_job && share.run_memory().is_none() {
+    if !queue_job && share.allowance().is_none() {
         return;
     }
-    let width = funded(share.width(), share.run_memory());
+    let width = funded(share.width(), share.allowance().map(|all| all.memory));
     // Stay within this job's grant even if a checkout or its environment asks for more.
     let jobs = env.get(JOBS).map_or(width, |configured| {
         asked(configured).map_or(width, |jobs| jobs.min(width))
@@ -26,18 +26,11 @@ pub fn limit(share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, Stri
 }
 
 /// The compiler jobs `width` threads fund within the run's memory, and at least one.
-pub fn funded(width: u32, run_memory: Option<u64>) -> u32 {
-    let width = run_memory.map_or(width, |memory| {
+pub fn funded(width: u32, memory: Option<u64>) -> u32 {
+    let width = memory.map_or(width, |memory| {
         u32::try_from((memory / JOB_BYTES).min(u64::from(width))).unwrap_or(width)
     });
     width.max(1)
-}
-
-/// The test cases `width` threads run at once within the run's memory.
-pub fn cases(width: u32, run_memory: Option<u64>) -> u32 {
-    run_memory.map_or(width, |memory| {
-        u32::try_from(memory / CASE_BYTES).map_or(width, |cases| cases.min(width))
-    })
 }
 
 /// How the run funds a target's Cargo builds, which take turns with the run's other builds.
@@ -50,8 +43,8 @@ pub struct Funding {
     /// The target's place in the order the run started its targets. Of the builds that wait, the
     /// first goes next.
     pub place: u32,
-    /// The run's memory limit, which its builds and cases share, when it has one.
-    pub memory: Option<u64>,
+    /// The memory that the run's builds and cases share, when a lease says it.
+    pub allowance: Option<Allowance>,
 }
 
 /// The compiler jobs a funded build runs: the funded jobs, or fewer when the target's own
@@ -76,16 +69,8 @@ fn asked(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CASE_BYTES, JOB_BYTES, cases, funded, variable, within};
+    use super::{JOB_BYTES, funded, variable, within};
     use std::collections::BTreeMap;
-
-    #[test]
-    fn the_cases_a_width_runs_stay_within_the_runs_memory() {
-        assert_eq!(cases(8, None), 8);
-        assert_eq!(cases(8, Some(3 * CASE_BYTES)), 3);
-        assert_eq!(cases(8, Some(CASE_BYTES - 1)), 0);
-        assert_eq!(cases(8, Some(u64::MAX)), 8);
-    }
 
     #[test]
     fn the_jobs_a_width_funds_stay_within_the_runs_memory() {

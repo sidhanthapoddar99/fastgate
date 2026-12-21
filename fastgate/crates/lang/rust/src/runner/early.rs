@@ -212,7 +212,7 @@ impl Early<'_, '_> {
             }
             // It holds neither while it waits for the other.
             if let Some(slot) = self.member.borrow()
-                && let Some(memory) = self.member.memory(false, &|| true).ok()?
+                && let Some(memory) = self.member.memory(crate::jobs::CASE_BYTES, &|| true).ok()?
             {
                 break (slot, memory);
             }

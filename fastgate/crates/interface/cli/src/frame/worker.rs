@@ -146,6 +146,8 @@ pub(crate) struct TargetJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<BuildShare>,
     pub builds: BuildFolder,
+    /// The memory that all of the run's builds and test processes share.
+    pub allowance: fastgate_run::machine::Allowance,
     pub logs: LogDirectory,
     /// Whether the target runs fresh to verify a matching verified pass, because its coordinator
     /// drew it for a verification sample when it decided reuse for the whole run.
@@ -258,13 +260,13 @@ pub(crate) struct BuildShare {
 }
 
 impl TargetJob {
-    /// How this leaf's Rust builds take their turn, in a run with the memory limit `memory`.
-    pub(crate) fn funding(&self, memory: Option<u64>) -> Option<fastgate_lang_rust::jobs::Funding> {
+    /// How this leaf's Rust builds take their turn.
+    pub(crate) fn funding(&self) -> Option<fastgate_lang_rust::jobs::Funding> {
         self.build.map(|build| fastgate_lang_rust::jobs::Funding {
             member: self.run.as_str().to_owned(),
             width: build.threads,
             place: build.place,
-            memory,
+            allowance: Some(self.allowance),
         })
     }
 }
@@ -408,6 +410,10 @@ mod tests {
             target: "second".into(),
             part: None,
             builds: BuildFolder::Disk("no budget".into()),
+            allowance: fastgate_run::machine::Allowance {
+                memory: 1 << 30,
+                most: None,
+            },
             registration: Registration {
                 run: fastgate_base::RunId::new("test").unwrap(),
                 seq: 1,

@@ -6,6 +6,7 @@ mod mimic;
 mod parallel;
 mod prefixes;
 
+use super::pool::slots::Member;
 use super::{
     cargo::{Binary, path_text},
     incomplete, pretty, remaining,
@@ -57,12 +58,12 @@ pub(super) fn discover(
     ctx: &RunCtx<'_>,
     binaries: &[Arc<Binary>],
     choice: Choice<'_>,
-    width: u32,
+    (width, member): (u32, &Member),
     deadline: Instant,
 ) -> fastgate_diag::Result<Inventory> {
     let mut inventory = Inventory::default();
     let mut modules = prefixes::Modules::new(choice.prefixes);
-    let mut listed = listed(ctx, binaries, width, deadline).into_iter();
+    let mut listed = listed(ctx, binaries, (width, member), deadline).into_iter();
     for binary in binaries {
         let mut next = || judged(ctx, binary, listed.next().flatten());
         let all = next()?;
@@ -179,14 +180,14 @@ struct Listed {
 }
 
 /// Lists every binary twice, all cases and then the ignored ones, with up to `width` calls at
-/// once. The result keeps that order: two slots per binary. A call that failed stops every later
+/// once, each with the memory of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
 /// call: one not yet started never starts, so its slot stays empty, and one already running is
 /// stopped and gives an error. Only slots after a failure can be empty or stopped, and judging
 /// ends at that failure, so neither is ever read.
 fn listed(
     ctx: &RunCtx<'_>,
     binaries: &[Arc<Binary>],
-    width: u32,
+    (width, member): (u32, &Member),
     deadline: Instant,
 ) -> Vec<Option<fastgate_diag::Result<Listed>>> {
     let calls: Vec<_> = binaries
@@ -195,7 +196,13 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = list(ctx, binary, ignored, deadline, stop);
+        let result = match member.memory(crate::jobs::CASE_BYTES, stop) {
+            Ok(Some(_memory)) => list(ctx, binary, ignored, deadline, stop),
+            Ok(None) => Err(remaining(ctx, deadline)
+                .err()
+                .unwrap_or_else(|| incomplete(ctx, "a listing was stopped before it started"))),
+            Err(why) => Err(incomplete(ctx, why)),
+        };
         let failed = !matches!(result, Ok(Listed { names: Ok(_), .. }));
         (result, failed)
     });

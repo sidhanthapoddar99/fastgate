@@ -2,120 +2,135 @@ use super::*;
 
 const GIB: u64 = 1 << 30;
 
-fn turns(memory: Option<u64>) -> (tempfile::TempDir, Turns) {
-    let dir = tempfile::tempdir().expect("a run folder");
+fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
+    let dir = tempfile::tempdir().expect("a folder");
     let run = Folder::claim(&dir.path().join("run")).expect("claimed");
-    let turns = Turns::open(&run, memory).expect("made");
-    (dir, turns)
+    let turns = Turns::open(&run, Allowance { memory, most: None }).expect("made");
+    (dir, run, turns)
+}
+
+fn full(turns: &Turns) -> bool {
+    turns.launch("other", GIB / 2).expect("an answer").is_none()
 }
 
 #[test]
-fn one_build_has_the_turn_and_the_first_started_target_in_line_goes_next() {
-    let (_dir, turns) = turns(None);
-    let (second, first) = (turns.wait(2).unwrap(), turns.wait(1).unwrap());
-    assert!(
-        second.take("b").unwrap().is_none(),
-        "the first in line goes first"
-    );
-    let turn = first.take("a").unwrap().expect("the turn is free");
-    drop(first);
-    assert!(second.take("b").unwrap().is_none(), "a builds");
-    turn.end();
-    assert!(second.take("b").unwrap().is_some());
-}
-
-/// A worker that died frees its lock, but its compilers may still run.
-#[test]
-fn a_build_whose_worker_died_keeps_the_next_one_out_until_its_processes_are_gone() {
-    let (_dir, turns) = turns(Some(16 * GIB));
-    drop(turns.take("a").unwrap().expect("the turn is free"));
-    assert!(turns.take("b").unwrap().is_none());
-    assert!(turns.one(false).unwrap().is_none(), "nor does a case start");
-    turns.ended("other", true).unwrap();
-    assert!(turns.take("b").unwrap().is_none(), "another target ended");
-    turns.ended("a", true).unwrap();
-    assert!(turns.one(false).unwrap().is_some());
-    drop(turns.take("b").unwrap().expect("a's processes are gone"));
-    turns.ended("b", false).unwrap();
-    assert!(turns.take("c").is_err(), "b's processes may run for ever");
-    assert!(turns.one(false).is_err());
-}
-
-#[test]
-fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
-    let (_dir, turns) = turns(Some(9 * GIB));
-    let cases = [turns.one(false).unwrap(), turns.one(false).unwrap()];
-    assert!(cases.iter().all(Option::is_some));
-    let mut build = turns.collect();
-    assert_eq!(
-        build.ready(8).unwrap(),
-        None,
-        "the cases hold what it needs"
-    );
-    assert!(turns.one(false).unwrap().is_none(), "no case takes it away");
-    drop(cases);
-    assert_eq!(build.ready(8).unwrap(), Some(4), "9 GiB fund four jobs");
-    let held = build.done();
-    assert!(turns.one(false).unwrap().is_none(), "1 GiB is left");
-    drop(held);
-    assert!(turns.one(false).unwrap().is_some());
-}
-
-#[test]
-fn a_build_takes_the_jobs_that_fit_beside_the_suites() {
-    let (_dir, turns) = turns(Some(16 * GIB));
-    let suite = turns.suite(6 * GIB).unwrap().expect("6 GiB are free");
-    turns.suites([&suite].into_iter()).unwrap();
-    let mut build = turns.collect();
-    assert_eq!(build.ready(8).unwrap(), Some(5));
+fn a_grant_goes_back_when_it_is_dropped_and_stays_when_it_is_kept() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let build = turns.line("a", 0).ready(8).unwrap().expect("all is free");
+    assert_eq!(build.jobs(), Some(2));
+    assert!(full(&turns));
     drop(build);
-    let all = turns.suite(100 * GIB).unwrap();
-    assert!(all.is_none(), "a suite that wants everything waits");
-    drop(suite);
-    let all = turns
-        .suite(100 * GIB)
+    assert!(!full(&turns));
+    turns
+        .line("a", 0)
+        .ready(8)
         .unwrap()
-        .expect("and gets all there is");
-    turns.suites([&all].into_iter()).unwrap();
-    let mut build = turns.collect();
-    assert_eq!(build.ready(8).unwrap(), None, "a build waits for the suite");
+        .expect("free again")
+        .keep();
+    assert!(full(&turns), "its processes may still run");
+    turns.settle("a", None).unwrap();
+    assert!(!full(&turns));
 }
 
-/// The build waits for a suite, not for the cases, so what is left is theirs meanwhile.
 #[test]
-fn cases_go_on_while_suites_leave_no_room_for_a_build() {
-    let (_dir, turns) = turns(Some(8 * GIB));
-    let suite = turns
-        .suite(13 * GIB / 2)
-        .unwrap()
-        .expect("6.5 GiB are free");
-    turns.suites([&suite].into_iter()).unwrap();
-    let mut build = turns.collect();
-    assert_eq!(build.ready(8).unwrap(), None);
-    let case = turns.one(false).unwrap().expect("1.5 GiB are left");
-    drop(suite);
-    turns.suites(std::iter::empty()).unwrap();
-    assert_eq!(
-        build.ready(8).unwrap(),
-        None,
-        "the case holds what it needs"
-    );
-    assert!(turns.one(false).unwrap().is_none(), "now no case starts");
+fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let case = turns.launch("b", GIB).unwrap().expect("free");
+    let mut first = turns.line("a", 0);
+    assert!(first.ready(8).unwrap().is_none(), "it waits for the case");
+    let mut second = turns.line("c", 1);
+    assert!(second.ready(1).unwrap().is_none(), "a has the turn");
+    drop(first);
+    assert!(second.ready(1).unwrap().is_some());
     drop(case);
-    assert_eq!(build.ready(8).unwrap(), Some(4));
+}
+
+/// A second process of the run opens the same table, and a loss ends it for both.
+#[test]
+fn a_loss_is_final_for_everyone() {
+    let (_dir, run, turns) = turns(4 * GIB);
+    let unlike = Allowance {
+        memory: 0,
+        most: None,
+    };
+    let other = Turns::open(&run, unlike).expect("the same table");
+    assert!(!full(&other));
+    turns
+        .settle("a", Some("its processes may still run"))
+        .unwrap();
+    turns.settle("a", None).unwrap();
+    let refused = other.launch("b", GIB).expect_err("nothing starts");
+    assert_eq!(refused, "its processes may still run");
 }
 
 #[test]
-fn memory_for_less_than_one_job_is_an_error_and_no_limit_needs_none() {
-    let (_dir, tight) = turns(Some(JOB_BYTES - 1));
-    let mut build = tight.collect();
-    assert!(
-        build
-            .ready(8)
-            .unwrap_err()
-            .contains("cannot fund one compiler job")
-    );
-    let (_dir, free) = turns(None);
-    let _all: Vec<_> = (0..50).map(|_| free.one(true).unwrap().unwrap()).collect();
-    assert_eq!(free.collect().ready(8).unwrap(), Some(8));
+fn a_table_that_cannot_be_trusted_is_an_error() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let text = |turns: &Turns| turns.folder.read(TABLE).unwrap().expect("a table");
+    let good = String::from_utf8(text(&turns)).expect("text");
+    for bad in ["", "{", &good.replacen("\"version\":1", "\"version\":2", 1)] {
+        turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
+        assert!(turns.launch("a", GIB).is_err(), "{bad}");
+        assert!(turns.line("a", 0).ready(1).is_err(), "{bad}");
+    }
+    turns.folder.remove(TABLE).unwrap();
+    assert!(turns.launch("a", GIB).is_err());
+}
+
+/// Threads of two workers take and give back at once, and never more than there is.
+#[test]
+fn many_at_once_never_hold_more_than_the_memory() {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let (now, most) = (AtomicU64::new(0), AtomicU64::new(0));
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let (turns, now, most) = (&turns, &now, &most);
+            scope.spawn(move || {
+                let member = if n % 2 == 0 { "a" } else { "b" };
+                for _ in 0..25 {
+                    let grant = loop {
+                        if let Some(grant) = turns.launch(member, GIB).unwrap() {
+                            break grant;
+                        }
+                        std::thread::yield_now();
+                    };
+                    most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                    now.fetch_sub(1, SeqCst);
+                    drop(grant);
+                }
+            });
+        }
+    });
+    assert!(most.load(SeqCst) <= 4);
+    assert!(turns.launch("c", 4 * GIB).unwrap().is_some(), "all is back");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn whoever_holds_a_grant_may_not_wait() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let panics = || std::panic::catch_unwind(|| turns.waits("a slot")).is_err();
+    let case = turns.launch("a", GIB).unwrap().expect("free");
+    let build = turns.line("a", 0).ready(1).unwrap().expect("free");
+    assert!(panics());
+    drop(case);
+    assert!(panics(), "it still holds the build");
+    std::thread::scope(|scope| {
+        let other = scope.spawn(|| turns.waits("a slot"));
+        assert_eq!(other.join().expect("no panic"), Ok(()));
+    });
+    drop(build);
+    assert!(!panics());
+}
+
+/// It would wait for what its own processes hold.
+#[test]
+fn a_worker_that_kept_a_grant_waits_for_nothing_more() {
+    let (_dir, _run, first) = turns(4 * GIB);
+    let (_dir, _run, other) = turns(4 * GIB);
+    first.line("a", 0).ready(1).unwrap().expect("free").keep();
+    let why = first.waits("a slot").expect_err("it ends");
+    assert!(why.contains("could not be shown to have ended"), "{why}");
+    assert_eq!(other.waits("a slot"), Ok(()), "another run goes on");
 }

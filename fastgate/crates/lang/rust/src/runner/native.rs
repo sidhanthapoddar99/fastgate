@@ -250,9 +250,6 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<Fed> {
         let (ctx, width, deadline) = (early.ctx, planned.width, planned.deadline);
         let (built, started) = self.build_following(feed, early, planned);
-        // From here the target's own work, listing and cases, runs on its own slots, which the
-        // run's other targets may have used while it waited for its turn to build.
-        let slots = super::shared::take_back(ctx, early.member, deadline)?;
         let cargo::BuiltTarget { build, proof } = built?;
         let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,
@@ -264,6 +261,9 @@ impl RustRunner<'_> {
                 });
             }
         };
+        // From here the target's own work, listing and cases, runs on its own slots, which the
+        // run's other targets may have used while it waited for its turn to build.
+        let slots = super::shared::take_back(ctx, early.member, deadline)?;
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
         let binaries: Vec<_> = binaries
@@ -276,7 +276,13 @@ impl RustRunner<'_> {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
             let _runs = super::clock::running();
             let width = width.min(u32::try_from(slots).unwrap_or(u32::MAX));
-            harness::discover(ctx, &binaries, early.choice, width, deadline)?
+            harness::discover(
+                ctx,
+                &binaries,
+                early.choice,
+                (width, early.member),
+                deadline,
+            )?
         };
         match started {
             Some(started) => self.start_rest(feed, early, width, (&started, &binaries), &inventory),

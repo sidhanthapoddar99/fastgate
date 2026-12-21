@@ -168,18 +168,6 @@ impl Home {
         each_arm!(&self.os, arm => arm.kill())
     }
 
-    /// [`Home::kill`], for a producer that is stopped while its target goes on: the home's unit
-    /// stays where its backend would end it too. A unit that is being stopped takes no new process,
-    /// so the target's next one could not start in it.
-    pub fn empty(&self) -> Result<(), String> {
-        match &self.os {
-            #[cfg(target_os = "linux")]
-            HomeOs::Linux(home) => home.empty(),
-            #[allow(unreachable_patterns)]
-            _ => self.kill(),
-        }
-    }
-
     /// Asks every process of this home to end without waiting, returning `true` when the platform
     /// sent a polite stop or `false` when it has none (so the caller escalates to [`Home::kill`]).
     pub fn request_polite_stop(&self) -> bool {

@@ -99,7 +99,7 @@ impl Runner for CommandRunner<'_> {
             return Executed::stopped(Diagnostic::error(&code::CANNOT_START, why));
         };
         // The whole command is one launch, so it runs on one fresh copy of the target's database.
-        let database = TargetDatabase::of(ctx, self.databases, deadline);
+        let database = TargetDatabase::of(ctx, self.databases, move || deadline);
         let (ended, dropped) = {
             let _run = fastgate_base::trace::target_span("command_run", ctx.target);
             let launch = |copy: Option<&crate::database::Copy>| {

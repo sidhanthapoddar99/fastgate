@@ -6,6 +6,7 @@
 
 use fastgate_exec::capabilities::{PeakKind, Probed};
 use fastgate_exec::isolation::host;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -34,9 +35,8 @@ pub trait Share {
     }
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
-    /// The memory, in bytes, that everything the run starts shares: its builds and its test
-    /// processes. `None` where no lease says it.
-    fn run_memory(&self) -> Option<u64> {
+    /// The memory that everything the run starts shares. `None` where no lease says it.
+    fn allowance(&self) -> Option<Allowance> {
         None
     }
     /// Runtime bindings supplied by the verified lease.
@@ -58,12 +58,29 @@ pub trait Share {
     fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>>;
 }
 
-/// How many slots of `bytes_per_slot` the share funds: its width, within the run's memory.
-pub fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
-    let width = share.width();
-    share.run_memory().map_or(width, |memory| {
-        (memory / bytes_per_slot).min(u64::from(width)) as u32
-    })
+/// The memory that a run's builds and test processes share, and what one process of it is charged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Allowance {
+    pub memory: u64,
+    /// The most a test process is charged, whatever its language's size for one. A gate has none:
+    /// it runs no more processes than its memory holds at their full size. A plain run charges a
+    /// process at most its thread's part of the memory, so its memory never leaves a thread idle
+    /// while nothing builds, and its hard limit holds processes that grow past that.
+    pub most: Option<u64>,
+}
+
+impl Allowance {
+    /// What a process that may take `each` bytes is charged.
+    pub fn charge(&self, each: u64) -> u64 {
+        self.most.map_or(each, |most| each.min(most))
+    }
+
+    /// How many processes of `each` bytes run at once on `width` threads.
+    pub fn width(&self, width: u32, each: u64) -> u32 {
+        let fit = self.memory / self.charge(each).max(1);
+        width.min(u32::try_from(fit).unwrap_or(u32::MAX))
+    }
 }
 
 /// The machine counts as over-full when the one-minute load average per CPU passes this, because

@@ -20,7 +20,7 @@ use fastgate_run::contract::{
 };
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
-use fastgate_run::process::{Beside, Captured};
+use fastgate_run::process::{Apart, Captured, Launcher, Stop};
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -199,10 +199,8 @@ pub(super) struct Begun {
     took: Duration,
     /// Whether the guard already found every library of the call good.
     verified: bool,
-    /// Whether its processes are gone, once that was asked.
-    frozen: Option<fastgate_diag::Result<Retire>>,
-    /// Held until its processes are gone.
-    turn: Funded,
+    /// Whether its processes are gone.
+    retired: fastgate_diag::Result<Retire>,
 }
 
 impl Begun {
@@ -211,11 +209,8 @@ impl Begun {
         ctx: &RunCtx<'_>,
         call: &Call<'_>,
         step: &Step<'_>,
-        beside: Option<Beside<'_>>,
+        (turn, stop): (Funded, Option<Stop<'_>>),
     ) -> fastgate_diag::Result<Self> {
-        // Before the compiler is asked and the folder is read, so both follow the build before.
-        let turn = (step.turn)()?;
-        let (argv, environment) = invocation(settings, ctx, call, step, &turn);
         let (target_dir, build_dir) =
             crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
         let compiler = step
@@ -226,14 +221,13 @@ impl Begun {
         let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
         guard.compiler = compiler;
         let began = Instant::now();
-        let captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, beside)?;
+        let (captured, retired) = run_doc_once(settings, ctx, call, step, turn, stop)?;
         Ok(Self {
             captured,
             guard,
             took: began.elapsed(),
             verified: false,
-            frozen: None,
-            turn,
+            retired,
         })
     }
 
@@ -290,20 +284,18 @@ fn run_call(
 ) -> fastgate_diag::Result<Option<Executed>> {
     let begun = match begun {
         Some(begun) => begun,
-        None => Begun::first(settings, ctx, call, step, None)?,
+        // Before the compiler is asked and the folder is read, so both follow the build before.
+        None => Begun::first(settings, ctx, call, step, ((step.turn)()?, None))?,
     };
     let Begun {
         mut captured,
         mut guard,
         mut took,
         verified,
-        frozen,
-        turn,
+        retired: gone,
     } = begun;
     let not_run = |why: String| call.problem(&code::NOT_RUN, ctx.target, None, &why);
-    let frozen = frozen.unwrap_or_else(|| ctx.launcher.freeze());
-    turn.settle(&frozen);
-    let mut retirement = retired(ctx, call, captured.end.killed, frozen);
+    let mut retirement = retired(ctx, call, captured.end.killed, gone);
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         if verified || captured.end.killed || retirement.is_some() {
@@ -324,13 +316,11 @@ fn run_call(
             break;
         }
         let turn = (step.turn)()?;
-        let (argv, environment) = invocation(settings, ctx, call, step, &turn);
         let began = Instant::now();
-        captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
+        let gone;
+        (captured, gone) = run_doc_once(settings, ctx, call, step, turn, None)?;
         took = began.elapsed();
-        let frozen = ctx.launcher.freeze();
-        turn.settle(&frozen);
-        retirement = retired(ctx, call, captured.end.killed, frozen);
+        retirement = retired(ctx, call, captured.end.killed, gone);
     }
     guard.record();
     drop(retry_lock);
@@ -399,17 +389,21 @@ fn run_call(
     Ok(Some(executed))
 }
 
+/// Runs the call once on what `turn` holds, until `stop` says so, and says how it ended and whether
+/// its processes are gone.
 fn run_doc_once(
+    settings: &RustTest,
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
-    argv: &[String],
-    environment: &[(String, String)],
-    deadline: Instant,
-    beside: Option<Beside<'_>>,
-) -> fastgate_diag::Result<Captured> {
+    step: &Step<'_>,
+    turn: Funded,
+    stop: Option<Stop<'_>>,
+) -> fastgate_diag::Result<(Captured, fastgate_diag::Result<Retire>)> {
     let _runs = super::clock::running();
-    let environment = &super::cargo::asking_only(environment);
-    let cap = deadline
+    let (argv, environment) = invocation(settings, ctx, call, step, &turn);
+    let environment = &super::cargo::asking_only(&environment);
+    let cap = step
+        .deadline
         .checked_duration_since(super::clock::now())
         .filter(|cap| !cap.is_zero())
         .ok_or_else(|| {
@@ -420,17 +414,21 @@ fn run_doc_once(
                 "the target deadline elapsed before doctests started",
             )
         })?;
-    ctx.launcher.testing(|| {
-        super::lock_wait::watched(ctx, |watch| match beside {
-            Some(beside) => {
-                ctx.launcher
-                    .run_beside(argv, environment, cap, MAX_OUTPUT, watch, beside)
-            }
-            None => ctx
-                .launcher
-                .run_bounded(argv, environment, cap, MAX_OUTPUT, None, watch),
+    let run = |launcher: &Launcher| {
+        super::lock_wait::watched(ctx, |watch| match stop {
+            Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
+            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, None, watch),
         })
-    })
+    };
+    let until = super::clock::real(step.deadline);
+    // Nothing else of the target runs beside a call that could not be shown gone apart.
+    let apart = || ctx.launcher.apart(until, run, || {});
+    let Apart { ran, retired } = ctx.launcher.testing(apart);
+    turn.settle(&retired);
+    match (ran, retired) {
+        (Ok(captured), retired) => Ok((captured, retired)),
+        (Err(_), Err(why)) | (Err(why), Ok(_)) => Err(why),
+    }
 }
 
 fn retired(

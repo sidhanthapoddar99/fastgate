@@ -52,7 +52,7 @@ impl Launcher {
         extra: &[(String, String)],
         copy: Option<&'c crate::database::Copy>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
-        let copy = copy.or(self.connections.as_ref());
+        let copy = copy.or(self.connections.as_deref());
         let mut extra = extra.to_vec();
         extra.extend(self.exports.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(copy) = copy {
@@ -162,14 +162,9 @@ impl Launcher {
             .start_composed(&composed, &self.root, &mut gate, self.hold_unit)
     }
 
-    /// Retires the target invocation, or the owned descendants of an unguarded run. A target that
-    /// `goes_on` keeps its invocation.
-    pub(super) fn kill_tree(&self, goes_on: bool) {
-        let killed = match goes_on {
-            true => self.home.empty(),
-            false => self.home.kill(),
-        };
-        if let Err(why) = killed {
+    /// Retires the target invocation, or the owned descendants of an unguarded run.
+    pub(super) fn kill_tree(&self) {
+        if let Err(why) = self.home.kill() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
     }

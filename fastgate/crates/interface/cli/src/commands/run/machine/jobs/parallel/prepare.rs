@@ -110,7 +110,7 @@ impl Driver<'_, '_> {
         &self,
         steps: &Steps<'_>,
         width: u32,
-        (logs, builds): (LogDirectory, &super::BuildFolder),
+        (logs, batch): (LogDirectory, &super::Batch),
     ) -> Result<TargetJob, Failure> {
         let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = logs;
         let (target, part) = steps.leaf.names();
@@ -126,7 +126,10 @@ impl Driver<'_, '_> {
             run: RunId::generate(),
             threads: width,
             build: None,
-            builds: builds.clone(),
+            builds: batch.builds.clone(),
+            allowance: batch
+                .allowance
+                .ok_or_else(|| fault("the run's memory is not known yet"))?,
             logs: LogDirectory::Invocation(identity),
             sample: false,
             shared_metadata: None,

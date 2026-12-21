@@ -19,7 +19,7 @@
 mod kept;
 pub(super) mod turn;
 
-use super::cargo::{GuardedBuild, Stream, capture, capture_streamed, guarded_build};
+use super::cargo::{GuardedBuild, Stream, capture, guarded_build, run_build};
 use super::pool::slots::Member;
 use crate::jobs::Funding;
 use crate::metadata::{proof, runner::Metadata};
@@ -389,10 +389,10 @@ fn fresh(
     }
     let captured = if let Some(member) = member {
         let funded = turn::fund(ctx, funding, turn::whole_run(ctx), Some(member), deadline)?;
-        capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?
+        run_build(ctx, argv, extra_env, funded, deadline, stream, None)?
     } else {
         // A question compiles nothing, so it waits for no build and has the run's own priority.
-        capture(ctx, argv, extra_env, deadline, MAX_OUTPUT, false)?
+        capture(ctx, argv, extra_env, deadline, MAX_OUTPUT)?
     };
     Ok(GuardedBuild {
         captured,
@@ -433,6 +433,7 @@ pub(super) fn wait_for(
     (deadline, sleep): (Instant, fn(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
     use fastgate_base::fs::flock::open_lock_file;
+    crate::builds::turn::holds_none("a lock");
     loop {
         let Ok(file) = open_lock_file(path) else {
             return Ok(None);

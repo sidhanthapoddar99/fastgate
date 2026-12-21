@@ -2,15 +2,15 @@
 //! the run lends, started by the dispatcher while the target has a case waiting.
 
 use super::queue::Queue;
-use super::slots::Borrowed;
+use super::slots::{Borrowed, Memory};
 use super::{Counts, Msg, Pool};
+use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_run::database::TargetDatabase;
-use fastgate_run::process::Beside;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
@@ -43,12 +43,13 @@ pub(super) fn home<'s, 'e: 's>(
             }
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
                 // Without its memory the call does not run here, and runs after the cases.
-                if let Ok(Some(_memory)) = pool.member.memory(true, &|| queue.stopped()) {
+                let stop = || queue.stopped();
+                if let Ok(Some(memory)) = pool.member.memory(JOB_BYTES, &stop) {
                     let _runs = clock::running();
-                    doctests.run(Beside {
-                        stop: &|| queue.stopped(),
-                        alone: &|| until_no_case(queue, counts),
-                    });
+                    if let Some(why) = doctests.run(memory, &stop) {
+                        lock(&counts.faults).push(why);
+                        queue.stop();
+                    }
                 }
             }
             // Counted before the first claim, so a claimed case is never missed.
@@ -63,7 +64,10 @@ pub(super) fn home<'s, 'e: 's>(
                     break;
                 }
                 held = true;
-                if !one(pool, (queue, counts), &case, &send) {
+                let Some(memory) = room(pool, queue, &case, &send) else {
+                    break;
+                };
+                if !one(pool, (queue, counts), &case, memory, &send) {
                     break;
                 }
                 if !queue.has_waiting() && !queue.finished() {
@@ -116,16 +120,6 @@ impl Drop for Working<'_> {
         if let Some(count) = self.0.take() {
             count.fetch_sub(1, Ordering::AcqRel);
         }
-    }
-}
-
-/// Waits until no case of the target runs and none can start. Every case ends by its own cap.
-fn until_no_case(queue: &Queue<'_, Arc<Case>>, counts: &Counts) {
-    while !queue.finished()
-        || counts.working.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire) > 0
-    {
-        fastgate_base::trace::record_poll_wakeup();
-        std::thread::sleep(BORROW_TICK);
     }
 }
 
@@ -199,6 +193,19 @@ fn run_lent(
         if busy > pool.cap {
             break;
         }
+        // The memory comes before the gate and the case, so whoever waits behind the gate waits
+        // only for cases that run, and no case waits here while another slot is free for it.
+        let over = || !slot.usable() || !queue.has_waiting() || pool.quiet.paused();
+        let memory = match pool.member.memory(CASE_BYTES, &over) {
+            Ok(Some(memory)) => memory,
+            Ok(None) => break,
+            Err(why) => {
+                if queue.stop() {
+                    lock(&counts.faults).push(*incomplete(pool.ctx, why));
+                }
+                break;
+            }
+        };
         let Some(_active) = pool.quiet.enter() else {
             break;
         };
@@ -209,35 +216,42 @@ fn run_lent(
         if lock(&counts.started).is_none() {
             counts.early.fetch_add(1, Ordering::Relaxed);
         }
-        if !one(pool, (queue, counts), &case, send) {
+        if !one(pool, (queue, counts), &case, memory, send) {
             break;
         }
     }
 }
 
-/// Runs one claimed case and sends its result. `false` when the worker must stop.
+/// The memory of the claimed `case`, or `None` when the worker must stop, with its reason sent.
+fn room(
+    pool: &Pool<'_, '_>,
+    queue: &Queue<'_, Arc<Case>>,
+    case: &Case,
+    send: &mpsc::SyncSender<Msg>,
+) -> Option<Memory> {
+    let ctx = pool.ctx;
+    let why = match pool.member.memory(CASE_BYTES, &|| queue.stopped()) {
+        Ok(Some(memory)) => return Some(memory),
+        Ok(None) if queue.stopped() => return None,
+        Ok(None) => crate::runner::remaining(ctx, pool.deadline)
+            .err()
+            .unwrap_or_else(|| incomplete(ctx, "no memory came free for a case")),
+        Err(why) => incomplete(ctx, why),
+    };
+    stopped(queue, send, *why, case);
+    None
+}
+
+/// Runs one claimed case, which holds `_memory` until it is gone, and sends its result. `false`
+/// when the worker must stop.
 fn one(
     pool: &Pool<'_, '_>,
     (queue, counts): (&Queue<'_, Arc<Case>>, &Counts),
     case: &Case,
+    _memory: Memory,
     send: &mpsc::SyncSender<Msg>,
 ) -> bool {
     let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
-    // Held until the case is gone.
-    let _memory = match pool.member.memory(false, &|| queue.stopped()) {
-        Ok(Some(memory)) => memory,
-        Ok(None) if queue.stopped() => return false,
-        Ok(None) => {
-            let why = crate::runner::remaining(ctx, deadline).err();
-            let why = why.unwrap_or_else(|| incomplete(ctx, "no memory came free for a case"));
-            stopped(queue, send, *why, case);
-            return false;
-        }
-        Err(why) => {
-            stopped(queue, send, *incomplete(ctx, why), case);
-            return false;
-        }
-    };
     let _runs = clock::running();
     counts.ran.fetch_add(1, Ordering::AcqRel);
     if clock::now() >= deadline {

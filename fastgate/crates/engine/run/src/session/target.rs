@@ -11,7 +11,7 @@ use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::judge::said::{self, Folders, Reached};
 use crate::language::Languages;
-use crate::machine::{LoadWatch, memory_width};
+use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::skips::SkipList;
 use crate::verdict;
@@ -41,10 +41,11 @@ pub(super) struct In<'a> {
 
 impl In<'_> {
     pub(super) fn case_width(&self, req: &Request<'_>) -> u32 {
-        match req.languages.case_memory(self.run) {
-            Some(memory) => memory_width(self.share, memory.bytes),
-            None => self.share.width(),
-        }
+        let width = self.share.width();
+        let memory = req.languages.case_memory(self.run);
+        memory
+            .zip(self.share.allowance())
+            .map_or(width, |(each, all)| all.width(width, each.bytes))
     }
 
     pub(super) fn lease_value(&self, name: &str) -> Option<String> {

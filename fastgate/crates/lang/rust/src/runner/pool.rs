@@ -260,8 +260,6 @@ pub(super) fn execute_fed<R: Send>(
     let discarded = reader.unvouched(result.is_some());
     run.faults
         .extend(std::mem::take(&mut *lock(&counts.faults)));
-    // Before the group is proved retired, because the call's own child is reaped here.
-    run.faults.extend(pool.doctests.and_then(Doctests::retire));
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts);
     }

@@ -25,7 +25,7 @@
 //! borrower, until it reclaims them.
 
 use crate::builds::child;
-use crate::builds::turn::{Held, Turns};
+use crate::builds::turn::{Grant, Turns};
 use crate::runner::clock;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
@@ -180,9 +180,13 @@ pub(in crate::runner) struct Member {
     deadline: Instant,
     /// Set once the member stops running its own cases on its own lent slots.
     reclaimed: Arc<AtomicBool>,
-    /// The memory the run's cases and builds share, when the run has a limit.
-    turns: Option<Turns>,
+    /// The memory the run's cases and builds share, and this target's name in it.
+    turns: Option<(Turns, String)>,
 }
+
+/// The memory of one launch, given back when this is dropped. None where the run shares none.
+#[derive(Debug, Default)]
+pub(in crate::runner) struct Memory(pub Option<Grant>);
 
 /// What this member tells the others through its `wants` and `busy` files.
 struct Signals {
@@ -313,6 +317,9 @@ impl Member {
                 return Some(answer);
             }
             if taking.is_none() {
+                if !self.may_wait("a test slot") {
+                    return None;
+                }
                 taking = Some(Taking::start(self));
                 continue;
             }
@@ -400,26 +407,36 @@ impl Member {
         }
     }
 
+    /// This thread is about to wait for `what`, which another part of the run may hold. `false`
+    /// when it may not, because the target could not show a build of its own gone: it ends then.
+    #[track_caller]
+    fn may_wait(&self, what: &str) -> bool {
+        self.turns
+            .as_ref()
+            .is_none_or(|(turns, _)| turns.waits(what).is_ok())
+    }
+
     /// The member, whose cases take their memory from `turns`.
-    pub(in crate::runner) fn sharing(mut self, turns: Option<Turns>) -> Self {
+    pub(in crate::runner) fn sharing(mut self, turns: Option<(Turns, String)>) -> Self {
         self.turns = turns;
         self
     }
 
-    /// Waits for the memory of one case, which is free again once the case is gone, or of one
-    /// compiler `job` beside the cases. `None` when the target's deadline came first or `stop` says
-    /// so. Whatever holds the memory is the run's other work, or work of this target that runs.
+    /// Waits for the memory of one launch that takes at most `each` bytes, which the caller holds
+    /// until the launch is gone. `None` when the target's deadline came first or `stop` says so.
+    /// Whatever holds the memory is the run's other work, or work of this target that runs.
     pub(in crate::runner) fn memory(
         &self,
-        job: bool,
+        each: u64,
         stop: &dyn Fn() -> bool,
-    ) -> Result<Option<Held>, String> {
-        let Some(turns) = &self.turns else {
-            return Ok(Some(Held::default()));
+    ) -> Result<Option<Memory>, String> {
+        let Some((turns, member)) = &self.turns else {
+            return Ok(Some(Memory::default()));
         };
+        turns.waits("memory")?;
         loop {
-            if let Some(held) = turns.one(job)? {
-                return Ok(Some(held));
+            if let Some(grant) = turns.launch(member, each)? {
+                return Ok(Some(Memory(Some(grant))));
             }
             if stop() || clock::now() >= self.deadline {
                 return Ok(None);
@@ -487,7 +504,7 @@ impl Member {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;
         };
-        if lock(&self.member).is_none() || self.run_waits() {
+        if lock(&self.member).is_none() || !self.may_wait("other targets") || self.run_waits() {
             return Duration::ZERO;
         }
         let woken = match waiter(dir, spawn) {

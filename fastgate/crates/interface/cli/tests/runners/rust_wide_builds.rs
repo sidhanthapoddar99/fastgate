@@ -205,6 +205,38 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
 }
 
+/// A plain run's builds start no more jobs than its memory funds. Its cases keep the run's threads,
+/// because each one is charged no more than its thread's part of that memory.
+#[test]
+fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("[share]\ncpu = '8'\nmemory = '4GiB'\n{}", rust("big"));
+    let sample = workspace(&config, &[("big", 8, 8)]);
+    let root = sample.dir.path();
+    run(&sample, &["big"]);
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 2), "{jobs:?}");
+    assert_eq!((cases.len(), most(&cases, 0.0)), (8, SHARE), "{cases:?}");
+}
+
+/// A project may cap its runs below the size one compiler job is charged. A small build takes far
+/// less than that, so such a run still builds, one job at a time.
+#[test]
+fn a_plain_run_with_less_memory_than_one_compiler_job_still_builds() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("[share]\ncpu = '8'\nmemory = '1GiB'\n{}", rust("big"));
+    let sample = workspace(&config, &[("big", 3, 3)]);
+    let root = sample.dir.path();
+    run(&sample, &["big"]);
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (3, 1), "{jobs:?}");
+    assert_eq!((cases.len(), most(&cases, 0.0)), (3, 3), "{cases:?}");
+}
+
 /// Everything grows at once: each compiler job fills 1.1 GiB of its 2 and each case 0.8 of its
 /// 1.5, on threads for eight of each. The run's hard limit holds less than three of them, so it
 /// passes only when what does not fit waits.
