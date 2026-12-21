@@ -187,7 +187,8 @@ fastgate vulnerabilities refresh --clear    # removes the lists from this machin
 fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one advisory
 ```
 
-- Run `refresh` once on a new machine and in CI, because without a list every answer is unknown.
+- Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
+- The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
 - "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
 - Raise the package to the version after the arrow to end a finding, then run the project's tests. "Brought in by" names the package to raise when the project does not name this one itself.
 - `13_static-checks.md` § Known vulnerabilities says what the check does not see.

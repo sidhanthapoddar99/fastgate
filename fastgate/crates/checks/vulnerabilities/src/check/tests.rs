@@ -92,7 +92,7 @@ fn an_unchanged_lockfile_answers_from_what_is_kept_and_a_refresh_brings_it_up_to
     let table = Table::open(&home).expect("a table");
     let generation = table.state(Rust).expect("read").expect("a list").generation;
     let kept = table.kept(&key, generation).expect("read").expect("kept");
-    assert_eq!(kept.1.expect("matched with this list").len(), 2);
+    assert_eq!(kept.matches.expect("matched with this list").len(), 2);
     assert_eq!(found(&project.check(&home)).len(), 2);
 }
 
@@ -144,10 +144,32 @@ fn records_that_name_each_other_are_one_finding_with_the_severity_any_of_them_gi
 }
 
 #[test]
+fn the_fix_ends_every_range_of_an_advisory_or_none_is_named() {
+    let (osv, (_keep, home)) = (Osv::new(), home());
+    let ranges = |ends: &[(&str, &str)]| {
+        let one = |(kind, end): &(&str, &str)| json!({ "type": "SEMVER", "events": [{ "introduced": "0" }, { *kind: end }] });
+        json!(ends.iter().map(one).collect::<Vec<_>>())
+    };
+    let mut two = record("GHSA-1", Rust, "web", "1.2.0", 1);
+    two["affected"][0]["ranges"] = ranges(&[("fixed", "1.2.0"), ("fixed", "2.0.0")]);
+    osv.put(Rust, two);
+    let mut open = record("GHSA-2", Rust, "deep", "1.2.0", 1);
+    open["affected"][0]["ranges"] = ranges(&[("fixed", "1.2.0"), ("last_affected", "3.0.0")]);
+    osv.put(Rust, open);
+    let lock = cargo_lock(&[("web", "1.0.0"), ("deep", "1.0.0")]);
+    let project = Project::new(&[("Cargo.lock", &lock)]);
+    project.check(&home);
+    refresh(&home, &Source::at(&osv.serve()), &[], false, When::Now).expect("a refresh");
+    let checked = project.check(&home);
+    let expected = [("deep", "GHSA-2", None), ("web", "GHSA-1", Some("2.0.0"))];
+    assert_eq!(found(&checked), expected);
+}
+
+#[test]
 fn a_version_nobody_can_compare_is_uncertain_and_never_safe() {
     let (osv, (_keep, home)) = (Osv::new(), home());
     osv.put(Npm, record("GHSA-1", Npm, "web", "1.2.0", 1));
-    let lock = r#"{ "packages": { "": {}, "node_modules/web": { "version": "1.x-odd" } } }"#;
+    let lock = r#"{ "lockfileVersion": 3, "packages": { "": {}, "node_modules/web": { "version": "1.x-odd" } } }"#;
     let project = Project::new(&[("package-lock.json", lock)]);
     project.check(&home);
     refresh(&home, &Source::at(&osv.serve()), &[], false, When::Now).expect("a refresh");

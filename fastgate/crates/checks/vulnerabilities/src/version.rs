@@ -137,9 +137,19 @@ pub(crate) fn within(language: Language, version: &Version, range: &Range) -> Wi
         };
         events.push((at, *edge, text));
     }
-    events.sort_by(|(a, ..), (b, ..)| match (a, b) {
-        (Some(a), Some(b)) => a.compare(b).unwrap_or(Ordering::Equal),
-        (a, b) => a.is_some().cmp(&b.is_some()),
+    // At one version, the end of one range comes before the start of the next, and a range that
+    // starts and ends there holds that version alone.
+    let rank = |edge: &Edge| match edge {
+        Edge::Fixed | Edge::Before => 0,
+        Edge::Introduced => 1,
+        Edge::Last => 2,
+    };
+    events.sort_by(|(a, x, _), (b, y, _)| {
+        let versions = match (a, b) {
+            (Some(a), Some(b)) => a.compare(b).unwrap_or(Ordering::Equal),
+            (a, b) => a.is_some().cmp(&b.is_some()),
+        };
+        versions.then(rank(x).cmp(&rank(y)))
     });
     let mut affected = false;
     let mut fix = None;
@@ -263,6 +273,15 @@ mod tests {
         assert_eq!(at("1.4.0", &last), Within::Yes(None));
         assert_eq!(at("1.4.1", &last), Within::No);
         assert_eq!(at("0.9.0", &last), Within::No);
+        let single = range(&[(Last, "1.2.0"), (Introduced, "1.2.0")]);
+        assert_eq!(at("1.2.0", &single), Within::Yes(None));
+        assert_eq!(at("1.2.1", &single), Within::No);
+        let next = range(&[
+            (Introduced, "1.2.0"),
+            (Fixed, "1.2.0"),
+            (Introduced, "1.0.0"),
+        ]);
+        assert_eq!(at("1.2.0", &next), Within::Yes(None), "the next range");
         let known = range(&[(Introduced, "0"), (Before, "1.4.0")]);
         assert_eq!(at("1.3.0", &known), Within::Yes(None));
         assert_eq!(at("1.4.0", &known), Within::No);

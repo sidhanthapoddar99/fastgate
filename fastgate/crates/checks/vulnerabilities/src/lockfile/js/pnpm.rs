@@ -15,21 +15,23 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
     }
     let empty = Map::new();
     // Version 9 keeps each package with its peers apart from what the registry says of it.
-    let packages = file["snapshots"]
-        .as_object()
-        .or(file["packages"].as_object());
-    let packages = packages.unwrap_or(&empty);
+    let packages = match (&file["snapshots"], &file["packages"]) {
+        (Value::Null, Value::Null) => &empty,
+        (Value::Null, map) | (map, _) => map
+            .as_object()
+            .ok_or("its packages are not a list of names")?,
+    };
     let (mut graph, mut at) = (Graph::default(), HashMap::new());
-    for (key, entry) in packages {
+    for key in packages.keys() {
         let spec = key.trim_start_matches('/');
+        // No version holds a `_`, which starts the hash of a patch.
         let plain = spec.split('(').next().unwrap_or(spec);
+        let plain = plain.split("_patch_hash").next().unwrap_or(plain);
         let (name, version, from) = match split(plain) {
             Some((name, version)) if registry_version(version) => (name, version, From::Registry),
             Some((name, version)) => (name, version, From::Elsewhere),
             // One from an address has that address as its key.
-            None if entry["resolution"]["integrity"].is_null()
-                && entry["resolution"].is_object() =>
-            {
+            None if !key.starts_with('/') && plain.contains(['/', ':']) => {
                 (plain, "", From::Elsewhere)
             }
             None => return Err(format!("it holds `{key}` without a version")),
@@ -61,11 +63,14 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         }
     }
     // A project of one package in version 6 has its needs at the top.
-    let alone = Map::from_iter([(".".to_owned(), file.clone())]);
-    let importers = file["importers"]
-        .as_object()
-        .or(file["projects"].as_object());
-    let importers = importers.unwrap_or(&alone);
+    let alone;
+    let importers = match (file["importers"].as_object()).or(file["projects"].as_object()) {
+        Some(importers) => importers,
+        None => {
+            alone = Map::from_iter([(".".to_owned(), file.clone())]);
+            &alone
+        }
+    };
     let mut members = Vec::new();
     for (folder, importer) in importers {
         let by = graph.add(folder, "", From::Project);
@@ -76,14 +81,14 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         ] {
             link(&mut graph, by, &importer[field], development);
         }
-        members.push(folder.trim_start_matches('.').to_owned());
+        members.push(crate::lockfile::member(folder));
     }
     Ok(graph.lock(Some(members)))
 }
 
 /// Whether a need is a folder of the project, which is read as a part of its own.
 fn local(version: &str) -> bool {
-    ["link:", "workspace:", "file:"]
+    ["link:", "workspace:"]
         .iter()
         .any(|kind| version.starts_with(kind))
 }

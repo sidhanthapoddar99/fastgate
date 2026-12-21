@@ -60,6 +60,8 @@ fn a_project_is_unknown_until_a_refresh_which_names_no_package() {
     assert!(stderr(&before).contains("fastgate vulnerabilities refresh"));
     assert!(osv.asked().is_empty(), "a check never asks");
 
+    let shown = sample.run(&["vulnerabilities", "show", "GHSA-web1"]);
+    assert_eq!(code(&shown), 3, "{}", stdout(&shown));
     let read = refresh(&sample, &address, &["--json"]);
     let doc: Value = serde_json::from_slice(&read.stdout).expect("JSON");
     assert_eq!(code(&read), 0, "{doc:#}");
@@ -110,6 +112,10 @@ fn show_names_an_advisory_by_any_of_its_ids_or_says_what_was_looked_through() {
         (&one["id"], &one["severity"]),
         (&json!("GHSA-web1"), &json!("high"))
     );
+    for pattern in ["%", "CVE-2026-_", " "] {
+        let out = sample.run(&["vulnerabilities", "show", pattern]);
+        assert_eq!(code(&out), 3, "{pattern}: {}", stdout(&out));
+    }
     let none = sample.run(&["vulnerabilities", "show", "CVE-1"]);
     assert_eq!(code(&none), 3);
     assert!(stderr(&none).contains("for Rust"), "{}", stderr(&none));
@@ -210,4 +216,22 @@ fn a_machine_that_checks_nothing_says_so_and_never_says_safe() {
     let quiet = refresh(&sample, &address, &["--if-due"]);
     assert_eq!(code(&quiet), 0, "{}", stderr(&quiet));
     assert!(osv.asked().is_empty());
+}
+
+#[test]
+fn a_refresh_in_a_folder_of_the_project_reads_the_lists_of_the_whole_checkout() {
+    let (sample, _osv, address) = project();
+    sample.write("src/lib.rs", "");
+    let env = [
+        ("FASTGATE_ADVISORIES", address.as_str()),
+        ("no_proxy", "127.0.0.1"),
+    ];
+    let folder = sample.dir.path().join("src");
+    let read = sample.run_in(&folder, &["vulnerabilities", "refresh"], &env);
+    assert_eq!(code(&read), 0, "{}", stderr(&read));
+    assert!(
+        stdout(&read).contains("Rust: read 2 records"),
+        "{}",
+        stdout(&read)
+    );
 }

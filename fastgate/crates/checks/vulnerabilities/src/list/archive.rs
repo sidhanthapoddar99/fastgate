@@ -37,7 +37,6 @@ pub(crate) fn read(
     malware: Malware,
 ) -> Result<Records, String> {
     let mut records = Records::default();
-    let mut last = String::new();
     loop {
         let entry = read_zipfile_from_stream(&mut answer.body);
         let Some(entry) = entry.map_err(|e| format!("the list could not be read: {e}"))? else {
@@ -49,20 +48,20 @@ pub(crate) fn read(
         let name = name.into_owned();
         let harmful = name.starts_with(MALWARE);
         if malware == Malware::LeaveAndStop {
-            if name <= last {
-                return Err(OUT_OF_ORDER.to_owned());
-            }
             if harmful {
                 break;
             }
         }
-        last = name;
         if harmful && malware != Malware::Take {
             continue;
         }
         let mut bytes = Vec::new();
-        (entry.take(LONGEST_RECORD).read_to_end(&mut bytes))
-            .map_err(|e| format!("{last} could not be read: {e}"))?;
+        // One byte more, so the read comes to the entry's end, where its CRC is checked.
+        (entry.take(LONGEST_RECORD + 1).read_to_end(&mut bytes))
+            .map_err(|e| format!("{name} could not be read: {e}"))?;
+        if bytes.len() as u64 > LONGEST_RECORD {
+            return Err(format!("{name} is too long for a record"));
+        }
         match Advisory::read(language, &bytes) {
             Ok(advisory) => records.advisories.push(advisory),
             Err(_) => records.unread += 1,
@@ -74,17 +73,41 @@ pub(crate) fn read(
     }
 }
 
-/// Said by [`read`] when it cannot stop early.
-pub(crate) const OUT_OF_ORDER: &str = "the list's records are not in order";
+/// Where a zip's directory is: its first byte and its length, from the zip's last bytes. `None` when
+/// they do not say, as in a zip of more than 4 GB.
+pub(crate) fn directory(end: &[u8]) -> Option<(u32, u32)> {
+    const LAST: &[u8] = b"PK\x05\x06";
+    let at = end.windows(LAST.len()).rposition(|bytes| bytes == LAST)?;
+    let number = |from: usize| {
+        let bytes = end.get(at + from..at + from + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let (size, start) = (number(12)?, number(16)?);
+    (size != u32::MAX && start != u32::MAX && size > 0).then_some((start, size))
+}
 
-/// Whether the end of a zip names malware records alone. The directory at a zip's end lists its
-/// entries in their own order.
-pub(crate) fn ends_in_malware(end: &[u8]) -> bool {
+/// Whether every malware record comes after every other one, by a zip's whole directory of `size`
+/// bytes. The zip holds its entries in the order of that directory.
+pub(crate) fn malware_comes_last(directory: &mut impl Read, size: u32) -> std::io::Result<bool> {
     const ENTRY: &[u8] = b"PK\x01\x02";
-    const NAME_AT: usize = 46;
-    let mut names = (end.windows(ENTRY.len()).enumerate())
-        .filter(|(_, bytes)| *bytes == ENTRY)
-        .filter_map(|(at, _)| end.get(at + NAME_AT..))
-        .peekable();
-    names.peek().is_some() && names.all(|name| name.starts_with(MALWARE.as_bytes()))
+    let (mut left, mut harmful) = (u64::from(size), false);
+    while left > 0 {
+        let mut head = [0; 46];
+        directory.read_exact(&mut head)?;
+        let long = |at: usize| u64::from(u16::from_le_bytes([head[at], head[at + 1]]));
+        let (name, rest) = (long(28), long(30) + long(32));
+        if !head.starts_with(ENTRY) {
+            return Ok(false);
+        }
+        let mut text = Vec::new();
+        directory.by_ref().take(name).read_to_end(&mut text)?;
+        std::io::copy(&mut directory.by_ref().take(rest), &mut std::io::sink())?;
+        let one = text.starts_with(MALWARE.as_bytes());
+        if harmful && !one {
+            return Ok(false);
+        }
+        harmful |= one;
+        left = left.saturating_sub(head.len() as u64 + name + rest);
+    }
+    Ok(harmful)
 }

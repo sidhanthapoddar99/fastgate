@@ -6,13 +6,25 @@ use crate::lockfile::graph::{From, Graph};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+/// The newest form of the file this program knows.
+const NEWEST: u64 = 2;
+
 pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
     let file: Value =
         jsonc_parser::parse_to_serde_value(text, &jsonc_parser::ParseOptions::default())
             .map_err(|e| format!("it is not JSON: {e}"))?;
+    let version = file["lockfileVersion"].as_u64();
+    if version.is_none_or(|version| version > NEWEST) {
+        return Err("its version is not one fastgate reads".to_owned());
+    }
     let empty = Map::new();
-    let map = |name: &str| file[name].as_object().unwrap_or(&empty);
-    let (workspaces, packages) = (map("workspaces"), map("packages"));
+    let map = |name: &str| match &file[name] {
+        Value::Null => Ok(&empty),
+        map => map
+            .as_object()
+            .ok_or_else(|| format!("its `{name}` is not a list of names")),
+    };
+    let (workspaces, packages) = (map("workspaces")?, map("packages")?);
     if workspaces.is_empty() {
         return Err("it names no workspace".to_owned());
     }
@@ -34,8 +46,12 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         // A Git package has one part fewer before its needs.
         let needs = (entry.as_array().into_iter().flatten()).find(|part| part.is_object());
         for need in needs.into_iter().flat_map(|needs| names(needs, &NEEDS)) {
-            if let Some(to) = nearest(&at, path, need) {
-                graph.link(at[path.as_str()], to, false);
+            match nearest(&at, path, need) {
+                Some(to) => graph.link(at[path.as_str()], to, false),
+                None if needs.is_some_and(|needs| !needs["dependencies"][need].is_null()) => {
+                    graph.lose();
+                }
+                None => {}
             }
         }
     }
@@ -43,10 +59,14 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
     for (folder, workspace) in workspaces {
         let name = workspace["name"].as_str().unwrap_or_default();
         let by = graph.add(name, "", From::Project);
+        // A package can have the name of the project itself, whose own needs are at the top.
+        let start = if folder.is_empty() { "" } else { name };
         for (fields, development) in [(&NEEDS[..], false), (&["devDependencies"][..], true)] {
             for need in names(workspace, fields) {
-                if let Some(to) = nearest(&at, name, need) {
-                    graph.link(by, to, development);
+                match nearest(&at, start, need) {
+                    Some(to) => graph.link(by, to, development),
+                    None if !workspace["dependencies"][need].is_null() => graph.lose(),
+                    None => {}
                 }
             }
         }

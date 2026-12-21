@@ -8,7 +8,7 @@ use crate::lockfile::graph::{From, Graph};
 use std::collections::HashMap;
 
 pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
-    match text.contains("\n__metadata:") {
+    match text.lines().any(|line| line == "__metadata:") {
         true => later(text),
         false => first(text),
     }
@@ -70,7 +70,7 @@ fn later(text: &str) -> Result<Lock, String> {
             split(resolution).ok_or_else(|| format!("it holds `{key}` without a resolution"))?;
         let version = entry["version"].as_str().unwrap_or_default();
         let from = if let Some(folder) = place.strip_prefix("workspace:") {
-            members.push(folder.trim_start_matches('.').to_owned());
+            members.push(crate::lockfile::member(folder));
             From::Project
         } else if (place.starts_with("npm:") || place.starts_with("patch:"))
             && registry_version(version)

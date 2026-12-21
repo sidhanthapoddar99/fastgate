@@ -15,6 +15,8 @@ use crate::language::Language;
 use js::{bun, npm, pnpm, yarn};
 use python::{poetry, requirements, uv};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Raised when a reader gives another answer for the same lockfile, so no older answer is used.
 pub(crate) const READERS: u32 = 1;
@@ -46,6 +48,37 @@ pub(crate) struct Lock {
     /// The folders whose manifests the lockfile covers, beside its own, when it names them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) members: Option<Vec<String>>,
+}
+
+impl Lock {
+    /// Each version of a package once, by the spelling `name` gives it. Production wins.
+    pub(crate) fn once(mut self, name: impl Fn(&str) -> String) -> Self {
+        let mut seen: HashMap<(String, String), usize> = HashMap::new();
+        let mut kept: Vec<Package> = Vec::with_capacity(self.packages.len());
+        for package in self.packages {
+            match seen.entry((name(&package.name), package.version.clone())) {
+                Entry::Vacant(new) => {
+                    new.insert(kept.len());
+                    kept.push(package);
+                }
+                Entry::Occupied(at) => {
+                    let first = &mut kept[*at.get()];
+                    if first.development && !package.development {
+                        *first = package;
+                    }
+                }
+            }
+        }
+        self.packages = kept;
+        self
+    }
+}
+
+/// The folder a lockfile names as a member, from the lockfile's own: `.` and `./web` are the ways
+/// to say the folder itself and `web`.
+fn member(folder: &str) -> String {
+    let folder = folder.strip_prefix("./").unwrap_or(folder);
+    if folder == "." { "" } else { folder }.to_owned()
 }
 
 /// A format of lockfile. Each has one file name, but the two of npm and Python's requirements.

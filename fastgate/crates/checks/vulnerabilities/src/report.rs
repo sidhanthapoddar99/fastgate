@@ -299,14 +299,14 @@ fn judged(found: Match, language: Language, lockfile: &str, policy: &Policy) -> 
     finding
 }
 
-/// A finding that would be red or not, if only somebody knew.
+/// A finding nobody can judge: whether the version is affected, or, for a project with a rule, how
+/// bad it is.
 fn undecided(finding: &Finding, policy: &Policy) -> Option<Unknown> {
-    policy.fail_on?;
     let found = &finding.found;
-    let why = match (found.certain, found.severity) {
-        (false, _) => "nobody can say whether this version is affected",
-        (true, None) => "no source gives its severity",
-        (true, Some(_)) => return None,
+    let why = match (found.certain, found.severity, policy.fail_on) {
+        (false, ..) => "nobody can say whether this version is affected",
+        (true, None, Some(_)) => "no source gives its severity",
+        _ => return None,
     };
     let id = found.ids.first()?;
     counts(finding, policy).then(|| Unknown {

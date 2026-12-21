@@ -9,33 +9,36 @@ const COMPLETE: (u32, u32) = (1, 17);
 
 pub(super) fn read(text: &str) -> Result<Lock, String> {
     let (mut needs, mut replaced) = (Vec::new(), HashMap::new());
-    let mut go = None;
-    let mut block = String::new();
-    for line in text.lines() {
-        let (line, comment) = line.split_once("//").unwrap_or((line, ""));
-        let line = line.trim();
-        if line == ")" {
-            block.clear();
-            continue;
-        }
-        if let Some(name) = line.strip_suffix('(') {
-            name.trim().clone_into(&mut block);
-            continue;
-        }
-        let mut words: Vec<&str> = line
-            .split_whitespace()
-            .map(|w| w.trim_matches('"'))
-            .collect();
-        if block.is_empty() && !words.is_empty() {
-            let verb = words.remove(0);
-            if verb == "go" {
-                go = words.first().and_then(|version| two(version));
+    let (mut go, mut module) = (None, false);
+    let mut block = None;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let (words, comment) = words(line)?;
+        let (verb, words) = match (&words[..], block) {
+            ([], _) => continue,
+            ([")"], Some(_)) => {
+                block = None;
                 continue;
             }
-            directive(verb, &words, comment, &mut needs, &mut replaced);
-        } else {
-            directive(&block, &words, comment, &mut needs, &mut replaced);
+            ([verb, "("], None) => {
+                block = Some(*verb);
+                continue;
+            }
+            (words, Some(verb)) => (verb, words),
+            ([verb, words @ ..], None) => (*verb, words),
+        };
+        match verb {
+            "module" => module = true,
+            "go" => go = words.first().and_then(|version| two(version)),
+            "require" | "replace" => {
+                directive(verb, words, comment, &mut needs, &mut replaced)
+                    .ok_or_else(|| format!("`{}` is not a line Go reads", line.trim()))?;
+            }
+            "toolchain" | "godebug" | "exclude" | "retract" | "tool" | "ignore" => {}
+            _ => return Err(format!("fastgate does not know its `{verb}`")),
         }
+    }
+    if !module || block.is_some() {
+        return Err("it is not a whole go.mod".to_owned());
     }
     if go.is_none_or(|go| go < COMPLETE) && !needs.is_empty() {
         return Err("it asks for a Go before 1.17, so it names only the direct modules".to_owned());
@@ -61,6 +64,31 @@ pub(super) fn read(text: &str) -> Result<Lock, String> {
     Ok(lock)
 }
 
+/// The words of a line and the comment after them. A word in quotes can hold spaces.
+fn words(line: &str) -> Result<(Vec<&str>, &str), String> {
+    let (mut words, mut rest) = (Vec::new(), line.trim());
+    while let Some(first) = rest.chars().next() {
+        if let Some(comment) = rest.strip_prefix("//") {
+            return Ok((words, comment));
+        }
+        let long = if matches!(first, '"' | '`') {
+            let inside = &rest[1..];
+            let end = inside.find(first);
+            let end = end.ok_or_else(|| format!("`{line}` ends inside a quote"))?;
+            words.push(&inside[..end]);
+            end + 2
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            // A comment needs no space before it.
+            let end = rest[..end].find("//").unwrap_or(end);
+            words.push(&rest[..end]);
+            end
+        };
+        rest = rest[long..].trim_start();
+    }
+    Ok((words, ""))
+}
+
 type Module<'a> = (&'a str, &'a str);
 
 fn directive<'a>(
@@ -69,33 +97,37 @@ fn directive<'a>(
     comment: &str,
     needs: &mut Vec<(&'a str, &'a str, bool)>,
     replaced: &mut HashMap<Module<'a>, Module<'a>>,
-) {
+) -> Option<()> {
     match (verb, words) {
         ("require", [name, version]) => {
             needs.push((name, version, !comment.trim_start().starts_with("indirect")));
         }
         // A folder has no version, and leaves nothing a list could name.
         ("replace", [name, "=>", to @ ..]) => {
-            replaced.insert((name, ""), pair(to));
+            replaced.insert((name, ""), pair(to)?);
         }
         ("replace", [name, version, "=>", to @ ..]) => {
-            replaced.insert((name, version), pair(to));
+            replaced.insert((name, version), pair(to)?);
         }
-        _ => {}
+        _ => return None,
     }
+    Some(())
 }
 
-fn pair<'a>(to: &[&'a str]) -> Module<'a> {
+fn pair<'a>(to: &[&'a str]) -> Option<Module<'a>> {
     match to {
-        [name, version] => (name, version),
-        _ => ("", ""),
+        [name, version] => Some((name, version)),
+        [_folder] => Some(("", "")),
+        _ => None,
     }
 }
 
-/// The first two numbers of a version such as `1.24.3`.
+/// The first two numbers of a version such as `1.24.3` or `1.24rc1`.
 fn two(version: &str) -> Option<(u32, u32)> {
-    let mut numbers = version.split('.').map(|n| n.parse().ok());
-    Some((numbers.next()??, numbers.next().flatten().unwrap_or(0)))
+    let (first, rest) = version.split_once('.').unwrap_or((version, "0"));
+    let end = rest.find(|c: char| !c.is_ascii_digit());
+    let second = &rest[..end.unwrap_or(rest.len())];
+    Some((first.parse().ok()?, second.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -141,6 +173,27 @@ replace (
         ];
         assert_eq!(seen, expected);
         assert_eq!(lock.elsewhere, 1);
+    }
+
+    #[test]
+    fn a_line_is_read_as_go_reads_it() {
+        let lock = read(
+            "\u{feff}module \"example.com/app\"\ngo 1.24rc1\nrequire `example.com/a` v1.0.0//indirect\n\
+             require example.com/b v1.0.0\nreplace example.com/b => \"../my dir\"\n",
+        );
+        let lock = lock.expect("reads");
+        assert_eq!(lock.packages.len(), 1);
+        assert_eq!(lock.packages[0].name, "example.com/a");
+        assert_eq!((lock.packages[0].by.as_ref(), lock.elsewhere), (None, 1));
+        for strange in [
+            "",
+            "garbage text",
+            "module a\nrequire (\n",
+            "module a\ngo 1.20\nrequire ( b v1.0.0 )\n",
+            "module a\ngo 1.20\nrequire (\nb v1.0.0 )\n",
+        ] {
+            assert!(read(strange).is_err(), "{strange}");
+        }
     }
 
     #[test]

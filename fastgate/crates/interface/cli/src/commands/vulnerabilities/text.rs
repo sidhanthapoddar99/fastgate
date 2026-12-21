@@ -1,7 +1,10 @@
 //! What a person reads: the findings by package, what is unknown and how to settle it, and how old
 //! the lists are.
 
-use fastgate_diag::{Diagnostic, codes::home::VULNERABILITIES_UNKNOWN};
+use fastgate_diag::{
+    Code, Diagnostic,
+    codes::home::{VULNERABILITIES_UNKNOWN, VULNERABLE},
+};
 use fastgate_vulnerabilities::{About, Detail, Finding, Kind, Refreshed, Report, Severity, Table};
 use std::fmt::Write as _;
 
@@ -140,12 +143,24 @@ fn brief(finding: &Finding) -> String {
     format!("{} {} ({id}){fix}", found.package, found.version)
 }
 
-/// What could not be checked, as the errors that stop a pass.
-pub(super) fn unknown(report: &Report) -> impl Iterator<Item = Diagnostic> {
-    report.unknown.iter().map(|unknown| {
+/// The findings the project calls red, as the errors that fail it.
+pub(super) fn red(report: &Report) -> impl Iterator<Item = Diagnostic> {
+    let red = report.findings.iter().filter(|finding| finding.red);
+    red.map(|finding| {
+        let cause = format!("{}: {}", finding.lockfile, brief(finding));
+        Diagnostic::error(&VULNERABLE, cause)
+    })
+}
+
+/// What could not be checked: the errors that stop a pass, or warnings beside a red finding.
+pub(super) fn unknown(
+    report: &Report,
+    make: impl Fn(&'static Code, String) -> Diagnostic,
+) -> impl Iterator<Item = Diagnostic> {
+    report.unknown.iter().map(move |unknown| {
         let place = unknown.path.as_ref().map(|path| format!("{path}: "));
         let cause = format!("{}{}", place.unwrap_or_default(), unknown.why);
-        Diagnostic::error(&VULNERABILITIES_UNKNOWN, cause).note(&unknown.settle)
+        make(&VULNERABILITIES_UNKNOWN, cause).note(&unknown.settle)
     })
 }
 
@@ -277,8 +292,12 @@ pub(super) fn refreshed(done: &[Refreshed], table: &Table, source: &str, now: u6
             }
         };
     }
+    let wanted = table.languages().unwrap_or_default();
     match done.is_empty() {
-        true => "No project on this machine uses a language with a list.\n".to_owned(),
+        true if wanted.is_empty() => {
+            "No project on this machine uses a language with a list.\n".to_owned()
+        }
+        true => "Another refresh just read the lists.\n".to_owned(),
         false => format!("{out}Source: {source}\n"),
     }
 }

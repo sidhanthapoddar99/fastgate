@@ -131,9 +131,11 @@ pub(super) fn machine(home: &Home) -> Result<GlobalVulnerabilitiesSection, Failu
     Ok(loaded.global.vulnerabilities)
 }
 
-/// The languages of the lockfiles in the checkout at `folder`, or none where there is no checkout.
+/// The languages of the lockfiles in the whole checkout around `folder`, or none where there is no
+/// checkout.
 pub(super) fn languages(folder: &Path) -> Vec<Language> {
-    let files = Repo::open(folder).and_then(|repo| repo.file_candidates());
+    let top = Repo::open(folder).and_then(|repo| Repo::open(&repo.top));
+    let files = top.and_then(|repo| repo.file_candidates());
     fastgate_vulnerabilities::languages(&files.unwrap_or_default())
 }
 

@@ -156,11 +156,10 @@ fn whatever_was_not_checked_is_unknown_and_names_its_way_out() {
     );
     let mut odd = found("GHSA-1", Some(Severity::Low));
     odd.certain = false;
-    assert!(
-        unknown(checked(vec![odd]), &fail_on(Severity::Low))
-            .0
-            .contains("affected")
-    );
+    for policy in [plain, fail_on(Severity::Low)] {
+        let (why, _) = unknown(checked(vec![odd.clone()]), &policy);
+        assert!(why.contains("affected"), "{why}");
+    }
 }
 
 #[test]

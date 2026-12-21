@@ -3,6 +3,7 @@
 
 use fastgate_base::env::ADVISORIES_ENV;
 use fastgate_base::launch;
+use fastgate_base::secret::{MASK, url_password_spans};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 
@@ -30,12 +31,14 @@ impl Source {
                 "this is a development build, which reads no list by itself; set {ADVISORIES_ENV} \
                  to an address"
             )),
-            _ if named.starts_with("https://") || named.starts_with("http://") => {
-                Ok(Self::at(named))
-            }
-            _ => Err(format!(
-                "{ADVISORIES_ENV} is `{named}`, which does not start with https:// or http://"
+            _ if !named.starts_with("https://") && !named.starts_with("http://") => Err(format!(
+                "{ADVISORIES_ENV} does not start with https:// or http://"
             )),
+            // `curl` reads several addresses as a config of its own, where these end one.
+            _ if named.contains(|c: char| c.is_control() || matches!(c, ' ' | '"' | '\\')) => Err(
+                format!("{ADVISORIES_ENV} holds a character that no address has"),
+            ),
+            _ => Ok(Self::at(named)),
         }
     }
 
@@ -44,11 +47,18 @@ impl Source {
         Self { base }
     }
 
-    /// The host the lists come from, or the whole address of one a person named.
-    pub fn name(&self) -> &str {
+    /// The host the lists come from, or the address a person named, without its password.
+    pub fn name(&self) -> String {
         match self.base == OSV {
-            true => "osv.dev",
-            false => &self.base,
+            true => "osv.dev".to_owned(),
+            false => match url_password_spans(&self.base).next() {
+                Some(password) => {
+                    let mut shown = self.base.clone();
+                    shown.replace_range(password, MASK);
+                    shown
+                }
+                None => self.base.clone(),
+            },
         }
     }
 
@@ -56,7 +66,10 @@ impl Source {
         let mut curl = Command::new("curl");
         // A plain address is only ever a mirror that a person named.
         let plain = self.base.starts_with("http://");
-        curl.args(["--proto", if plain { "=http" } else { "=https" }])
+        // The user's own `.curlrc` could add a header, a cookie or output this does not expect. The
+        // proxy variables still count.
+        curl.arg("-q")
+            .args(["--proto", if plain { "=http" } else { "=https" }])
             .args(["-sS", "--no-location", "--globoff"])
             .args(["--connect-timeout", "10", "--max-time", LONGEST])
             .stdin(Stdio::null())
@@ -65,28 +78,29 @@ impl Source {
         curl
     }
 
-    /// Asks for one file. `known` is the ETag of the copy already read, and `last` asks for that
-    /// many bytes of its end alone.
+    /// Asks for one file. `known` is the ETag of the copy already read, and `part` asks for those
+    /// bytes alone, as an HTTP range.
     pub(crate) fn open(
         &self,
         file: &str,
         known: Option<&str>,
-        last: Option<u32>,
+        part: Option<&str>,
     ) -> Result<Answer, String> {
         let url = format!("{}/{file}", self.base);
+        let shown = format!("{}/{file}", self.name());
         let mut curl = self.curl();
         curl.args(["--include", "--suppress-connect-headers"]);
         if let Some(etag) = known {
             curl.arg("--header").arg(format!("If-None-Match: {etag}"));
         }
-        if let Some(last) = last {
-            curl.arg("--range").arg(format!("-{last}"));
+        if let Some(part) = part {
+            curl.arg("--range").arg(part);
         }
         let mut body = Body::start(curl.arg(&url))?;
         match head(&mut body.from) {
             Ok(Some((status, etag))) => Ok(Answer { status, etag, body }),
-            Ok(None) => Err(format!("{url}: {}", body.why())),
-            Err(e) => Err(format!("{url}: {e}")),
+            Ok(None) => Err(format!("{shown}: {}", body.why())),
+            Err(e) => Err(format!("{shown}: {e}")),
         }
     }
 
@@ -130,6 +144,17 @@ impl Body {
             from: BufReader::with_capacity(1 << 16, out),
             child,
         })
+    }
+
+    /// Reads to the end, and fails when the transfer broke off before it. A text cut at the end of
+    /// a line looks whole, so only `curl` can say.
+    pub(crate) fn finish(&mut self) -> Result<(), String> {
+        let failed = |e: io::Error| format!("the transfer could not be read: {e}");
+        io::copy(&mut self.from, &mut io::sink()).map_err(failed)?;
+        match self.child.wait().map_err(failed)?.success() {
+            true => Ok(()),
+            false => Err(self.why()),
+        }
     }
 
     /// Why the transfer ended early, in `curl`'s words. Only for one that has ended.
@@ -187,7 +212,8 @@ fn head(from: &mut impl BufRead) -> io::Result<Option<(u16, Option<String>)>> {
             } else if let Some((name, value)) = line.split_once(':')
                 && name.eq_ignore_ascii_case("etag")
             {
-                etag = Some(value.trim().to_owned());
+                let value = value.trim();
+                etag = (!value.contains(char::is_control)).then(|| value.to_owned());
             }
         }
         match status {
@@ -221,7 +247,7 @@ mod tests {
     fn osv_is_read_over_https_alone_and_a_mirror_as_it_was_named() {
         let proto = |source: &Source| {
             let curl = source.curl();
-            curl.get_args().nth(1).map(|a| a.to_owned())
+            curl.get_args().nth(2).map(|a| a.to_owned())
         };
         assert_eq!(proto(&Source::at(OSV)), Some("=https".into()));
         assert_eq!(
@@ -229,5 +255,11 @@ mod tests {
             Some("=http".into())
         );
         assert_eq!(Source::at(OSV).name(), "osv.dev");
+    }
+
+    #[test]
+    fn a_mirror_shows_no_password() {
+        let source = Source::at("https://me:secret@mirror.example/osv");
+        assert!(!source.name().contains("secret"), "{}", source.name());
     }
 }

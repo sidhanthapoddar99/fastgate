@@ -5,8 +5,16 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct File {
+    metadata: Option<Metadata>,
     #[serde(default)]
     package: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Metadata {
+    /// Missing before poetry 1.0.
+    lock_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -29,14 +37,25 @@ struct Origin {
 
 pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
     let file: File = toml::from_str(text).map_err(|e| e.message().to_owned())?;
-    let mut lock = Lock::default();
+    let metadata = file.metadata.ok_or("it is not a poetry lockfile")?;
+    if let Some(version) = &metadata.lock_version
+        && !version.starts_with("1.")
+        && !version.starts_with("2.")
+    {
+        return Err(format!("its version {version} is not one fastgate reads"));
+    }
+    let mut lock = Lock {
+        members: Some(Vec::new()),
+        ..Lock::default()
+    };
     for entry in file.package {
         let kind = entry.source.and_then(|source| source.kind);
         if matches!(kind.as_deref(), Some("git" | "url" | "file" | "directory")) {
             lock.elsewhere += 1;
             continue;
         }
-        let groups = !entry.groups.is_empty() && !entry.groups.iter().any(|group| group == "main");
+        let groups =
+            !entry.groups.is_empty() && entry.groups.iter().all(|group| super::development(group));
         lock.packages.push(Package {
             name: entry.name,
             version: entry.version,
@@ -76,6 +95,12 @@ version = "1.0"
 [package.source]
 type = "git"
 url = "https://example.com/fork"
+[[package]]
+name = "job"
+version = "1.0"
+groups = ["worker"]
+[metadata]
+lock-version = "2.1"
 "#,
         )
         .expect("reads");
@@ -88,9 +113,13 @@ url = "https://example.com/fork"
                 ("web", false),
                 ("test", true),
                 ("old", true),
-                ("unsaid", false)
+                ("unsaid", false),
+                ("job", false)
             ]
         );
         assert_eq!(lock.elsewhere, 1);
+        for strange in ["", "[tool.poetry]", "[metadata]\nlock-version = \"3.0\""] {
+            assert!(read(strange).is_err(), "{strange}");
+        }
     }
 }

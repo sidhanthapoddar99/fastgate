@@ -46,7 +46,12 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         ));
     }
     let (mut graph, mut names) = (Graph::default(), Names::default());
+    let mut members = Vec::new();
     for entry in &file.package {
+        for folder in ["editable", "virtual", "directory"] {
+            let folder = entry.source.get(folder).and_then(toml::Value::as_str);
+            members.extend(folder.map(crate::lockfile::member));
+        }
         let is = |kind: &str| entry.source.contains_key(kind);
         let from = if is("registry") {
             From::Registry
@@ -55,6 +60,9 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         } else {
             From::Elsewhere
         };
+        if from == From::Registry && entry.version.is_empty() {
+            return Err(format!("it holds `{}` without a version", entry.name));
+        }
         let at = graph.add(&entry.name, &entry.version, from);
         names.add(&entry.name, &entry.version, at);
     }
@@ -67,16 +75,20 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
             .map(|need| (need, false));
         let development = entry
             .dev_dependencies
-            .values()
-            .flatten()
-            .map(|need| (need, true));
+            .iter()
+            .flat_map(|(group, needs)| needs.iter().map(|need| (need, super::development(group))));
         for (need, development) in always.chain(development) {
+            let mut found = false;
             for to in names.meant(&need.name, need.version.as_deref()) {
                 graph.link(by, to, development);
+                found = true;
+            }
+            if !found && !development {
+                graph.lose();
             }
         }
     }
-    Ok(graph.lock(None))
+    Ok(graph.lock(Some(members)))
 }
 
 #[cfg(test)]
@@ -133,6 +145,7 @@ fast = [{ name = "deep" }]
         ];
         assert_eq!(seen, expected);
         assert_eq!(lock.elsewhere, 1);
+        assert_eq!(lock.members, Some(vec![String::new()]));
         assert!(read("version = 2").is_err());
     }
 }

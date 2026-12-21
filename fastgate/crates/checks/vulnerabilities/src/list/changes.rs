@@ -23,7 +23,7 @@ pub(crate) enum Changes {
 /// Reads the index until the records it names are the ones `known` holds, by ID with the time of
 /// their last change.
 pub(crate) fn read(
-    index: impl BufRead,
+    index: &mut impl BufRead,
     known: &HashMap<String, String>,
     malware: bool,
 ) -> Result<Changes, String> {
@@ -65,6 +65,7 @@ pub(crate) fn read(
 /// may not. In this form, a later time is also a later text.
 pub(crate) fn moment(time: &str) -> &str {
     let time = time.trim_end_matches('Z');
+    let time = time.strip_suffix("+00:00").unwrap_or(time);
     match time.contains('.') {
         true => time.trim_end_matches('0').trim_end_matches('.'),
         false => time,
@@ -91,7 +92,7 @@ mod tests {
         );
         let few = |malware, ids: &[&str]| {
             let ids = ids.iter().map(|id| (*id).to_owned()).collect();
-            let read = read(index.as_bytes(), &known, malware).expect("read");
+            let read = read(&mut index.as_bytes(), &known, malware).expect("read");
             assert_eq!(read, Changes::Few(ids));
         };
         few(false, &["GHSA-new", "GHSA-late"]);
@@ -102,10 +103,13 @@ mod tests {
     fn many_changes_ask_for_the_whole_list_and_a_strange_index_is_an_error() {
         let (_, index) = known(MOST + 1);
         let none = HashMap::new();
-        let many = read(index.as_bytes(), &none, false).expect("read");
+        let many = read(&mut index.as_bytes(), &none, false).expect("read");
         assert_eq!(many, Changes::TooMany);
         for strange in ["", "one", "2026,../x", "2026,"] {
-            assert!(read(strange.as_bytes(), &none, false).is_err(), "{strange}");
+            assert!(
+                read(&mut strange.as_bytes(), &none, false).is_err(),
+                "{strange}"
+            );
         }
     }
 
@@ -114,6 +118,10 @@ mod tests {
         assert_eq!(moment("2026-01-01T00:00:00.120Z"), "2026-01-01T00:00:00.12");
         assert_eq!(moment("2026-01-01T00:00:00.000Z"), "2026-01-01T00:00:00");
         assert_eq!(moment("2026-01-01T00:00:10Z"), "2026-01-01T00:00:10");
+        assert_eq!(
+            moment("2026-01-01T00:00:10.50+00:00"),
+            "2026-01-01T00:00:10.5"
+        );
         assert!(moment("2026-01-01T00:00:00.1Z") > moment("2026-01-01T00:00:00Z"));
     }
 }

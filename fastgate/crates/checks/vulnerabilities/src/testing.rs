@@ -27,6 +27,8 @@ struct State {
     records: BTreeMap<(&'static str, String), Value>,
     /// Answered once in the place of a file: its status and its bytes.
     broken: BTreeMap<String, (u16, Vec<u8>)>,
+    /// Files whose next answer ends this many bytes early.
+    cut: BTreeMap<String, usize>,
     asked: Vec<String>,
     ranges: bool,
 }
@@ -67,6 +69,12 @@ impl Osv {
     /// The next answer for `file`.
     pub fn once(&self, file: &str, status: u16, bytes: Vec<u8>) {
         self.with(|state| state.broken.insert(file.to_owned(), (status, bytes)));
+    }
+
+    /// The next answer for `file` is `bytes`, broken off before the end the server announced.
+    pub fn cut(&self, file: &str, bytes: Vec<u8>) {
+        self.with(|state| state.cut.insert(file.to_owned(), 100));
+        self.once(file, 200, bytes);
     }
 
     pub fn without_ranges(&self) {
@@ -157,11 +165,14 @@ impl Osv {
     fn answer(&self, mut stream: &TcpStream) -> std::io::Result<()> {
         let mut lines = BufReader::new(stream).lines();
         let asked = lines.next().transpose()?.unwrap_or_default();
-        let (mut last, mut known) = (None, None);
+        let (mut part, mut known) = (None, None);
         while let Some(line) = lines.next().transpose()?.filter(|line| !line.is_empty()) {
             let lower = line.to_lowercase();
-            if let Some(range) = lower.strip_prefix("range: bytes=-") {
-                last = range.parse::<usize>().ok();
+            if let Some(range) = lower.strip_prefix("range: bytes=") {
+                part = range.split_once('-').map(|(from, to)| {
+                    let number = |text: &str| text.parse::<usize>().ok();
+                    (number(from), number(to))
+                });
             }
             if let Some(etag) = line.strip_prefix("If-None-Match: ") {
                 known = Some(etag.to_owned());
@@ -185,11 +196,18 @@ impl Osv {
         );
         if known.as_ref() == Some(&etag) {
             (status, body) = (304, Vec::new());
-        } else if let Some(last) = last.filter(|_| status == 200 && self.with(|s| s.ranges)) {
-            let start = body.len().saturating_sub(last);
-            (status, body) = (206, body.split_off(start));
+        } else if let Some(part) = part.filter(|_| status == 200 && self.with(|s| s.ranges)) {
+            let (start, end) = match part {
+                (Some(from), Some(to)) => (from, body.len().min(to + 1)),
+                (from, to) => (
+                    from.unwrap_or_else(|| body.len().saturating_sub(to.unwrap_or(0))),
+                    body.len(),
+                ),
+            };
+            (status, body) = (206, body[start..end].to_vec());
         }
-        let long = body.len();
+        // A cut answer says how long the whole is, and ends before that.
+        let long = body.len() + self.with(|state| state.cut.remove(&path)).unwrap_or(0);
         write!(
             stream,
             "HTTP/1.1 {status} x\r\nETag: {etag}\r\nContent-Length: {long}\r\nConnection: close\r\n\r\n"

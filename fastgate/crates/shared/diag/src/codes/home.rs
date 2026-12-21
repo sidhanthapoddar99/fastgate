@@ -236,6 +236,18 @@ commit the lockfile, leave the file out with `exclude`, or accept the advisory b
     next: Some("fastgate vulnerabilities"),
 };
 
+pub const VULNERABLE: Code = Code {
+    id: "FG5022",
+    exit: ExitClass::Failed,
+    title: "a package has a vulnerability the project calls red",
+    explain: "The project's `fail-on` names the least severity that fails it, and a package in one \
+of its lockfiles has a known vulnerability that is as bad or worse. Each line names the package, \
+the advisory and the first version without it. Move to that version and commit the lockfile. Where \
+that is not possible yet, accept the advisory for a time with a reason and an end date in \
+`[[vulnerabilities.accept]]`.",
+    next: Some("fastgate vulnerabilities"),
+};
+
 pub const ALL: &[&Code] = &[
     &EMPTY_HOME,
     &RELATIVE_HOME,
@@ -258,4 +270,5 @@ pub const ALL: &[&Code] = &[
     &TIMINGS_OMITTED,
     &VULNERABILITY_LISTS,
     &VULNERABILITIES_UNKNOWN,
+    &VULNERABLE,
 ];

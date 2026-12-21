@@ -16,7 +16,7 @@ mod version;
 pub use check::{Checked, Lockfile, Match, Outcome, check};
 pub use language::Language;
 pub use list::{
-    Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, refresh,
+    Detail, Every, Kind, ListState, Refreshed, Source, Table, When, clear, confine, due, refresh,
 };
 pub use report::{About, Accept, Finding, List, Policy, REFRESH, Read, Report, Unknown, Verdict};
 pub use severity::Severity;

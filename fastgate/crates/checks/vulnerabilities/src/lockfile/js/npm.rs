@@ -33,7 +33,7 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         return Err("npm 6 wrote it; npm 7 or later writes one fastgate reads".to_owned());
     };
     let mut graph = Graph::default();
-    let (mut at, mut members) = (HashMap::new(), Vec::new());
+    let (mut at, mut members, mut links) = (HashMap::new(), Vec::new(), Vec::new());
     for (path, entry) in packages {
         let Some(folder) = path.rfind(FOLDER) else {
             // The project's own folder, or one of its workspaces.
@@ -42,6 +42,7 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
             continue;
         };
         if entry["link"] == true {
+            links.push((path, entry["resolved"].as_str().unwrap_or_default()));
             continue;
         }
         let own = &path[folder + FOLDER.len()..];
@@ -55,14 +56,23 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
         };
         at.insert(path.as_str(), graph.add(name, version, from));
     }
+    // A link leads to a workspace, which is there under its own folder.
+    for (path, folder) in links {
+        if let Some(&to) = at.get(folder) {
+            at.insert(path, to);
+        }
+    }
     for (path, entry) in packages {
         let Some(&by) = at.get(path.as_str()) else {
             continue;
         };
         for (fields, development) in [(&NEEDS[..], false), (&["devDependencies"][..], true)] {
             for need in names(entry, fields) {
-                if let Some(to) = nearest(&at, path, need) {
-                    graph.link(by, to, development);
+                match nearest(&at, path, need) {
+                    Some(to) => graph.link(by, to, development),
+                    // npm leaves out what is optional and does not fit the machine.
+                    None if !entry["dependencies"][need].is_null() => graph.lose(),
+                    None => {}
                 }
             }
         }

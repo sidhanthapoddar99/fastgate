@@ -5,7 +5,6 @@ use super::{check, fault};
 use crate::frame::spec::{Failure, Outcome};
 use crate::version::EMBEDDED;
 use fastgate_base::env::LEASE_ENV;
-use fastgate_base::time::now_ms;
 use fastgate_store::Home;
 use fastgate_vulnerabilities::{Every, Source, Table, When};
 use std::process::{Command, Stdio};
@@ -38,12 +37,13 @@ fn due(home: &Home) -> bool {
         return false;
     };
     let every = Every(machine.refresh_days);
+    let malware = machine.npm_malware;
     let Ok(table) = Table::open(home) else {
         return false;
     };
     let is_due = |language| {
         let state = table.state(language).ok().flatten();
-        every.due(state.as_ref(), now_ms())
+        fastgate_vulnerabilities::due(every, language, state.as_ref(), malware)
     };
     machine.enabled && (table.languages().unwrap_or_default().into_iter()).any(is_due)
 }

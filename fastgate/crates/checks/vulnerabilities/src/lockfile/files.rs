@@ -73,6 +73,7 @@ fn manifest(name: &str) -> Option<Language> {
         // `go.mod` is its own lockfile.
         _ => {
             let project = [".csproj", ".fsproj", ".vbproj"];
+            let name = name.to_ascii_lowercase();
             let project = project.iter().any(|end| name.ends_with(end));
             project.then_some(Language::Dotnet)
         }
@@ -107,8 +108,11 @@ impl Manifest {
     /// Whether it names a package from a registry. One that cannot be read may.
     pub(crate) fn needs_packages(&self, root: &Path) -> bool {
         let read = fastgate_base::fs::regular::read(&root.join(&self.path), LONGEST_MANIFEST);
-        let Some(bytes) = read.unwrap_or_default() else {
-            return true;
+        let bytes = match read {
+            Ok(Some(bytes)) => bytes,
+            // It was deleted, and Git does not know yet.
+            Ok(None) => return false,
+            Err(_) => return true,
         };
         let text = String::from_utf8_lossy(&bytes);
         match self.language {
@@ -129,7 +133,10 @@ impl Manifest {
 /// Whether a table of dependencies in a `Cargo.toml` or a `pyproject.toml` holds one.
 fn names_a_package(file: &toml::Table, language: Language) -> bool {
     let holds = |value: &toml::Value| match value {
-        toml::Value::Table(table) => table.keys().any(|name| name != "python"),
+        // Poetry names the Python it needs as if it were a package.
+        toml::Value::Table(table) => {
+            (table.keys()).any(|name| language != Language::Python || name != "python")
+        }
         toml::Value::Array(list) => !list.is_empty(),
         _ => false,
     };

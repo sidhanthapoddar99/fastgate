@@ -16,6 +16,8 @@ use std::path::Path;
 /// The longest lockfile read.
 const LONGEST: usize = 256 << 20;
 
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// One package of a lockfile that an advisory names, with every record that says the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Match {
@@ -107,6 +109,8 @@ pub fn check(
         });
     }
     let mut table = Table::open(home)?;
+    // One state of the lists for the whole answer, also while a refresh changes them.
+    table.hold()?;
     let mut checked = Checked {
         excluded: left_out,
         of_others,
@@ -120,11 +124,11 @@ pub fn check(
         }
         checked.lists.push((language, state.unwrap_or_default()));
     }
-    if !new.is_empty() {
-        table.want(&new)?;
-    }
-    let mut covers: Vec<_> = left.iter().map(|found| (found, None)).collect();
-    let mut fresh = Vec::new();
+    // Nobody knows which folders one that is left out covers beside its own.
+    let mut covers: Vec<_> = (left.iter())
+        .map(|found| (found, Some(Vec::new())))
+        .collect();
+    let (mut fresh, mut used, now) = (Vec::new(), Vec::new(), now_ms());
     for found in &found {
         let state = checked
             .lists
@@ -157,10 +161,18 @@ pub fn check(
                 },
             },
         });
-        if read.fresh {
-            fresh.push((read, found.language, generation));
+        match read.used_ms {
+            None => fresh.push((read, found.language, generation)),
+            Some(at) if now.saturating_sub(at) > DAY_MS => used.push(read.key),
+            Some(_) => {}
         }
     }
+    table.release()?;
+    if !new.is_empty() {
+        table.want(&new)?;
+    }
+    let used: Vec<&str> = used.iter().map(String::as_str).collect();
+    table.used(&used, now);
     let keep: Vec<_> = (fresh.iter())
         .filter_map(|(read, language, generation)| {
             Some(crate::list::Keep {
@@ -172,7 +184,7 @@ pub fn check(
             })
         })
         .collect();
-    table.keep(&keep, now_ms());
+    table.keep(&keep, now);
     for manifest in manifests {
         let covered =
             (covers.iter()).any(|(found, members)| manifest.covered_by(found, members.as_deref()));
@@ -190,8 +202,8 @@ struct Read {
     key: String,
     lock: Lock,
     matches: Option<Vec<Match>>,
-    /// Not kept yet in this form.
-    fresh: bool,
+    /// When a check last used what is kept. `None`: it is not kept yet in this form.
+    used_ms: Option<u64>,
 }
 
 /// `None` when the file is gone from the disk.
@@ -210,31 +222,33 @@ fn read_one(
     };
     let content = fastgate_base::hex::encode(Sha256::digest(&bytes));
     let key = format!("{}-{}-{content}", found.format.id(), lockfile::READERS);
-    let (lock, matches) = match table.kept(&key, generation)? {
-        Some((lock, Some(matches))) => {
-            let matches = Some(matches);
+    let lock = match table.kept(&key, generation)? {
+        Some(kept) if kept.matches.is_some() => {
             return Ok(Some(Read {
                 key,
-                lock,
-                matches,
-                fresh: false,
+                lock: kept.lock,
+                matches: kept.matches,
+                used_ms: Some(kept.used_ms),
             }));
         }
-        Some((lock, None)) => (lock, None),
+        Some(kept) => kept.lock,
+        // It may not be text at all.
+        None if found.format == lockfile::Format::Unread => found.format.read("")?,
         None => {
             let text = std::str::from_utf8(&bytes).map_err(|_| "it is not UTF-8")?;
-            (found.format.read(text)?, None)
+            let lock = found.format.read(text)?;
+            lock.once(|name| found.language.name(name))
         }
     };
     let matches = match generation {
-        0 => matches,
+        0 => None,
         _ => Some(self::matches(table, found.language, &lock)?),
     };
     Ok(Some(Read {
         key,
         lock,
         matches,
-        fresh: true,
+        used_ms: None,
     }))
 }
 
@@ -270,14 +284,14 @@ struct Hit {
 fn hit(language: Language, package: &Package, detail: Detail, versions: &Versions) -> Option<Hit> {
     let version = Version::read(language, &package.version);
     let mut certain = true;
-    let found = |fixed| (fixed, true);
     let single = versions.single.iter().any(|text| {
         text == &package.version
             || version
                 .as_ref()
                 .is_some_and(|version| same(language, version, text))
     });
-    let mut affected = single.then(|| found(None));
+    let mut affected = single;
+    let mut fixes = Vec::new();
     for range in &versions.ranges {
         let within = match &version {
             Some(version) => within(language, version, range),
@@ -285,22 +299,31 @@ fn hit(language: Language, package: &Package, detail: Detail, versions: &Version
         };
         match within {
             Within::Yes(fixed) => {
-                affected = Some(found(fixed));
-                break;
+                affected = true;
+                fixes.extend(fixed);
             }
             Within::Unknown => certain = false,
             Within::No => {}
         }
     }
-    let (fixed, certain) = match affected {
-        Some(affected) => affected,
-        None if certain => return None,
-        None => (None, false),
+    if !affected && certain {
+        return None;
+    }
+    // A version that ends one range may still be in another.
+    let still = |fix: &String| {
+        let fix = Version::read(language, fix);
+        fix.is_none_or(|fix| {
+            let mut each = versions.ranges.iter().map(|r| within(language, &fix, r));
+            each.any(|within| within != Within::No)
+        })
     };
+    let fixed = (fixes.into_iter())
+        .reduce(|a, b| later(language, a, b))
+        .filter(|fix| affected && !still(fix));
     Some(Hit {
         detail,
         fixed,
-        certain,
+        certain: affected,
     })
 }
 

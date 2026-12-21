@@ -71,6 +71,11 @@ fn a_red_finding_ends_a_green_gate_whose_checks_are_all_reused() {
     let text = stdout(&sample.run(&["gate", "--all"]));
     assert!(text.contains(said) && text.contains("(exit 1)"), "{text}");
 
+    let (doc, command) = sample.json(&["vulnerabilities"]);
+    assert_eq!(code(&command), 1, "{doc:#}");
+    conforms(&sample, &["vulnerabilities"], &doc);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG5022", "{doc:#}");
+
     let accept = "id = \"GHSA-web1\"\nreason = \"never reached\"\nuntil = 2099-01-01\n";
     with(&sample, &format!("[[vulnerabilities.accept]]\n{accept}"));
     let green = gate(&sample, &["--all"], 0);

@@ -109,13 +109,13 @@ pub(crate) struct Raw {
     id: String,
     modified: String,
     withdrawn: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     aliases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     summary: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     severity: Vec<RawSeverity>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     affected: Vec<RawAffected>,
     #[serde(default, deserialize_with = "or_default")]
     database_specific: RawWord,
@@ -165,7 +165,7 @@ struct RawPackage {
 struct RawRange {
     #[serde(rename = "type")]
     kind: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     events: Vec<serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -181,14 +181,22 @@ fn text<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::
 }
 
 impl RawAffected {
-    /// `None` when the entry names no version of the registry, only commits.
+    /// `None` when the entry names no version at all. One that names commits alone gets a range
+    /// that never compares, because it says that some versions are affected.
     fn keep(self, language: Language) -> Option<Affected> {
         let known = self.database_specific.last_known_affected_version_range;
         let known = known.as_deref().and_then(upper_bound);
+        let commits = self.ranges.iter().any(|range| range.kind == "GIT");
         let mut ranges: Vec<Range> = (self.ranges.into_iter())
             .filter(|range| range.kind != "GIT")
-            .map(|range| range.events.into_iter().flatten().map(event).collect())
+            .map(|range| match range.kind.as_str() {
+                "SEMVER" | "ECOSYSTEM" => range.events.into_iter().flatten().map(event).collect(),
+                _ => vec![NOBODY_KNOWS],
+            })
             .collect();
+        if commits && ranges.is_empty() && self.versions.is_empty() {
+            ranges.push(vec![NOBODY_KNOWS]);
+        }
         for range in &mut ranges {
             let open = range.iter().all(|(edge, _)| *edge == Edge::Introduced);
             if let Some(known) = known.as_ref().filter(|_| open) {
@@ -221,9 +229,12 @@ fn event((key, value): (String, serde_json::Value)) -> (Edge, String) {
         "fixed" => (Edge::Fixed, text),
         "last_affected" => (Edge::Last, text),
         "limit" => (Edge::Before, text),
-        _ => (Edge::Before, "?".to_owned()),
+        _ => NOBODY_KNOWS,
     }
 }
+
+/// A bound that never compares.
+const NOBODY_KNOWS: (Edge, String) = (Edge::Before, String::new());
 
 fn upper_bound(range: &str) -> Option<(Edge, String)> {
     let range = range.trim();
@@ -270,7 +281,11 @@ mod tests {
         assert_eq!(read.title, "First line");
         assert_eq!(read.severity, Some(Severity::Medium));
         assert_eq!(read.kind, Kind::Vulnerability);
-        assert_eq!(read.affected.len(), 1, "{read:?}");
+        // Only commits say nothing about a version, so nobody knows.
+        assert_eq!(read.affected.len(), 2, "{read:?}");
+        let version = Version::read(Language::Rust, "1.0.0").expect("a version");
+        let commits = &read.affected[1].versions.ranges[0];
+        assert_eq!(within(Language::Rust, &version, commits), Within::Unknown);
         assert_eq!(read.affected[0].name, "a-b");
         // 1.0.0 is in the range. 1.2.0 is named beside it, and `odd` cannot be compared.
         assert_eq!(read.affected[0].versions.single, ["1.2.0", "odd"]);
@@ -320,6 +335,15 @@ mod tests {
             &json!({ "withdrawn": "2026-01-01T00:00:00Z" }),
         );
         assert!(withdrawn.affected.is_empty());
+    }
+
+    #[test]
+    fn a_field_that_is_null_is_a_field_that_is_not_there() {
+        let record = json!({
+            "id": "GHSA-1", "modified": "", "aliases": null, "summary": null, "severity": null,
+            "affected": null, "database_specific": null, "withdrawn": null,
+        });
+        assert!(read(Language::Npm, &record).affected.is_empty());
     }
 
     #[test]

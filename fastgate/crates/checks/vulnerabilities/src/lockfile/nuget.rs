@@ -9,11 +9,17 @@ pub(super) fn read(text: &str) -> Result<Lock, String> {
     // Visual Studio can write a byte order mark.
     let text = text.trim_start_matches('\u{feff}');
     let file: Value = serde_json::from_str(text).map_err(|e| format!("it is not JSON: {e}"))?;
+    let version = file["version"].as_u64();
+    if !matches!(version, Some(1 | 2)) {
+        return Err("its version is not one fastgate reads".to_owned());
+    }
     let frameworks = file["dependencies"]
         .as_object()
         .ok_or("it lists no framework")?;
     let mut graph = Graph::default();
-    for packages in frameworks.values().filter_map(Value::as_object) {
+    for (framework, packages) in frameworks {
+        let packages = (packages.as_object())
+            .ok_or_else(|| format!("its packages for `{framework}` are not a list of names"))?;
         let project = graph.add("", "", From::Project);
         let mut at = HashMap::new();
         for (name, entry) in packages {
@@ -66,6 +72,12 @@ mod tests {
             .map(|p| (p.name.as_str(), p.by.as_deref()))
             .collect();
         assert_eq!(seen, [("Deep", Some("Web")), ("Web", Some("Web"))]);
-        assert!(read("{}").is_err());
+        for strange in [
+            "{}",
+            r#"{ "version": 3, "dependencies": {} }"#,
+            r#"{ "version": 1, "dependencies": { "net8.0": "x" } }"#,
+        ] {
+            assert!(read(strange).is_err(), "{strange}");
+        }
     }
 }

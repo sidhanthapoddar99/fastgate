@@ -95,8 +95,9 @@ fn files(home: &Home) -> [PathBuf; 3] {
     [at(""), at("-wal"), at("-shm")]
 }
 
-/// Removes the table. The next refresh reads the lists again.
+/// Removes the table, after a refresh that runs now. The next refresh reads the lists again.
 pub fn clear(home: &Home) -> Result<(), String> {
+    let _turn = super::refresh::turn(home)?;
     for file in files(home) {
         match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -286,12 +287,25 @@ impl Table {
         read().map_err(unread)
     }
 
+    /// Shows this table one state of the lists until [`Table::release`], also while a refresh
+    /// changes them.
+    pub(crate) fn hold(&self) -> Result<(), String> {
+        self.conn.execute_batch("BEGIN").map_err(unread)
+    }
+
+    pub(crate) fn release(&self) -> Result<(), String> {
+        self.conn.execute_batch("COMMIT").map_err(unread)
+    }
+
     /// The advisory called `id`, in any language that has it.
     pub fn find(&self, id: &str) -> Result<Vec<Detail>, String> {
+        if id.is_empty() || id.contains(' ') {
+            return Ok(Vec::new());
+        }
         let read = || -> Sql<Vec<_>> {
             let sql = "SELECT language, id, aliases, title, severity, kind FROM advisory
                        WHERE id = ?1 COLLATE NOCASE
-                       OR ' ' || aliases || ' ' LIKE '% ' || ?1 || ' %'";
+                       OR instr(' ' || lower(aliases) || ' ', ' ' || lower(?1) || ' ') > 0";
             let mut asked = self.conn.prepare(sql)?;
             asked.query_map([id], detail)?.collect()
         };
@@ -324,11 +338,32 @@ impl Table {
                 true => Some(json(&row.get::<_, String>(2)?)?),
                 false => None,
             };
-            Ok((json(&row.get::<_, String>(0)?)?, matches))
+            Ok(Kept {
+                lock: json(&row.get::<_, String>(0)?)?,
+                matches,
+                used_ms: row.get(3)?,
+            })
         };
-        let sql = "SELECT packages, generation, matches FROM lockfile WHERE key = ?1";
+        let sql = "SELECT packages, generation, matches, used_ms FROM lockfile WHERE key = ?1";
         let kept = self.conn.query_row(sql, [key], read).optional();
         kept.map_err(unread)
+    }
+
+    /// Notes that the lockfiles of these keys are still in use, once a day. It never waits either.
+    pub(crate) fn used(&mut self, keys: &[&str], now: u64) {
+        if keys.is_empty() || self.conn.busy_timeout(Duration::ZERO).is_err() {
+            return;
+        }
+        drop(self.write(|tx| {
+            for key in keys {
+                tx.execute(
+                    "UPDATE lockfile SET used_ms = ?2 WHERE key = ?1",
+                    params![key, now],
+                )?;
+            }
+            Ok(())
+        }));
+        drop(self.conn.busy_timeout(PATIENCE));
     }
 
     /// Keeps what a check found. It never waits for another writer, because the next check finds
@@ -358,41 +393,56 @@ impl Table {
 
     /// The lockfiles whose matches are older than their list, after those that no check read for
     /// long are forgotten.
-    pub(crate) fn behind(&mut self, now: u64) -> Result<Vec<(String, Language, Lock)>, String> {
+    pub(crate) fn behind(
+        &mut self,
+        now: u64,
+    ) -> Result<Vec<(String, Language, u64, Lock)>, String> {
         self.write(|tx| {
             let old = now.saturating_sub(FORGOTTEN_MS);
             tx.execute("DELETE FROM lockfile WHERE used_ms < ?1", [old])?;
-            let sql = "SELECT k.key, k.language, k.packages FROM lockfile k
+            let sql = "SELECT k.key, k.language, l.generation, k.packages FROM lockfile k
                        JOIN list l ON l.language = k.language WHERE k.generation != l.generation";
             let mut asked = tx.prepare(sql)?;
             let rows = asked.query_map([], |row| {
                 let language = Language::named(&row.get::<_, String>(1)?);
-                Ok((row.get(0)?, language, json(&row.get::<_, String>(2)?)?))
+                Ok((
+                    row.get(0)?,
+                    language,
+                    row.get(2)?,
+                    json(&row.get::<_, String>(3)?)?,
+                ))
             })?;
-            let rows: Vec<(String, Option<Language>, Lock)> = rows.collect::<Sql<_>>()?;
+            let rows: Vec<(String, Option<Language>, u64, Lock)> = rows.collect::<Sql<_>>()?;
             Ok((rows.into_iter())
-                .filter_map(|(key, language, lock)| Some((key, language?, lock)))
+                .filter_map(|(key, language, now, lock)| Some((key, language?, now, lock)))
                 .collect())
         })
     }
 
-    /// Puts new matches beside a lockfile that is kept already.
-    pub(crate) fn matched(
-        &mut self,
-        key: &str,
-        generation: u64,
-        matches: &[Match],
-    ) -> Result<(), String> {
+    /// Puts new matches beside lockfiles that are kept already: the key of each, the generation of
+    /// the list they were made with, and the matches.
+    pub(crate) fn matched(&mut self, all: &[(String, u64, Vec<Match>)]) -> Result<(), String> {
+        if all.is_empty() {
+            return Ok(());
+        }
         self.write(|tx| {
             let sql = "UPDATE lockfile SET generation = ?2, matches = ?3 WHERE key = ?1";
-            tx.execute(sql, params![key, generation, text(matches)?])
-                .map(drop)
+            let mut put = tx.prepare(sql)?;
+            for (key, generation, matches) in all {
+                put.execute(params![key, generation, text(matches)?])?;
+            }
+            Ok(())
         })
     }
 }
 
-/// What a check kept of a lockfile: what it installs, and its matches unless the list changed since.
-pub(crate) type Kept = (Lock, Option<Vec<Match>>);
+/// What a check kept of a lockfile.
+pub(crate) struct Kept {
+    pub(crate) lock: Lock,
+    /// `None` when the list changed since.
+    pub(crate) matches: Option<Vec<Match>>,
+    pub(crate) used_ms: u64,
+}
 
 /// One lockfile to keep.
 pub(crate) struct Keep<'a> {
@@ -405,7 +455,7 @@ pub(crate) struct Keep<'a> {
 
 fn insert(tx: &Transaction<'_>, language: Language, advisories: &[Advisory]) -> Sql<()> {
     let mut row = tx.prepare(
-        "INSERT INTO advisory (language, id, aliases, modified, title, severity, kind)
+        "INSERT OR REPLACE INTO advisory (language, id, aliases, modified, title, severity, kind)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
     let mut part = tx.prepare("INSERT INTO affected VALUES (?1, ?2, ?3, ?4)")?;

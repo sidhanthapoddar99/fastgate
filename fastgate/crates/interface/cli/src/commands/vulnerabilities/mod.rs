@@ -29,6 +29,9 @@ const VARS: &[EnvVar] = &{
     [home, config, dir, tier, budget, ADVISORIES_VAR]
 };
 
+/// What the check itself reads. Only a refresh asks the source of the lists.
+const OWN_VARS: &[EnvVar] = CONFIG_VARS.first_chunk::<5>().expect("five");
+
 const EXIT_CODES: &[(u8, &str)] = &[
     (
         0,
@@ -51,16 +54,23 @@ pub(crate) const SPEC: Spec = Spec {
     docs: &[
         Doc {
             path: "vulnerabilities",
-            examples: &[Example {
-                run: "fastgate vulnerabilities --all --config fastgate.toml --tier heavy --budget 1m",
-                does: "Check the project's lockfiles; --all lists every record, with notices and accepted ones",
-            }],
+            examples: &[
+                Example {
+                    run: "fastgate vulnerabilities --help",
+                    does: "Show the help; without --help it checks the project's lockfiles",
+                },
+                Example {
+                    run: "fastgate vulnerabilities --all --config fastgate.toml --tier heavy --budget 1m",
+                    does: "Check the project's lockfiles; --all lists every record, with notices and accepted ones",
+                },
+            ],
             failing: &[Example {
                 run: "fastgate vulnerabilities --config no-such-file.toml",
                 does: "Exit 2: the project file is missing",
             }],
             related: &["doctor", "check"],
             exit_codes: EXIT_CODES,
+            env: Some(OWN_VARS),
             schema: Some(include_str!(
                 "../../../../../../schemas/commands/vulnerabilities.json"
             )),
@@ -188,14 +198,19 @@ fn check(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let mut outcome = Outcome::new()
         .text(text::report(&report, m.get_flag("all"), now))
         .field("vulnerabilities", &report)
+        .diagnostics(home.warnings().iter().cloned())
         .diagnostics(loaded.warnings);
     if stale(&report) {
         outcome = outcome.next(fastgate_vulnerabilities::REFRESH);
     }
+    // A red finding decides the exit, and what is unknown beside it is still said.
     Ok(match report.verdict {
         Verdict::Passed => outcome,
-        Verdict::Red => outcome.exit(Exit::Failed),
-        Verdict::Unknown => outcome.diagnostics(text::unknown(&report)),
+        Verdict::Red => outcome
+            .exit(Exit::Failed)
+            .diagnostics(text::red(&report))
+            .diagnostics(text::unknown(&report, Diagnostic::warning)),
+        Verdict::Unknown => outcome.diagnostics(text::unknown(&report, Diagnostic::error)),
     })
 }
 
@@ -205,10 +220,14 @@ fn stale(report: &Report) -> bool {
 }
 
 fn refresh(clear: bool) -> Result<Outcome, Failure> {
-    let home = Home::open(&fastgate_store::locate()?)?;
+    let located = fastgate_store::locate()?;
     if clear {
-        let bytes = Table::size(&home);
-        fastgate_vulnerabilities::clear(&home).map_err(fault)?;
+        let home = Home::existing(&located)?;
+        let home = home.map(|home| (Table::size(&home), home));
+        let bytes = home.as_ref().map_or(0, |(bytes, _)| *bytes);
+        if let Some((1.., home)) = &home {
+            fastgate_vulnerabilities::clear(home).map_err(fault)?;
+        }
         return Ok(Outcome::new()
             .text(format!(
                 "Removed the lists of known vulnerabilities, {}.\n",
@@ -217,6 +236,7 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
             .field("cleared_bytes", bytes)
             .field("lists", json!([])));
     }
+    let home = Home::open(&located)?;
     let source = Source::of_this_process(EMBEDDED).map_err(fault)?;
     // The project here may use a language no project used before.
     let here = std::env::current_dir().map_or_else(|_| Vec::new(), |here| check::languages(&here));
@@ -236,7 +256,8 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
         .collect();
     let now = fastgate_base::time::now_ms();
     let outcome = Outcome::new()
-        .text(text::refreshed(&done, &table, source.name(), now))
+        .diagnostics(home.warnings().iter().cloned())
+        .text(text::refreshed(&done, &table, &source.name(), now))
         .field("source", source.name())
         .field("cleared_bytes", None::<u64>)
         .field("lists", lists);
@@ -250,7 +271,10 @@ fn refresh(clear: bool) -> Result<Outcome, Failure> {
 }
 
 fn show(id: &str) -> Result<Outcome, Failure> {
-    let home = Home::open(&fastgate_store::locate()?)?;
+    // A look makes no home and no table.
+    let home = Home::existing(&fastgate_store::locate()?)?;
+    let home = home.filter(|home| Table::size(home) > 0);
+    let home = home.ok_or_else(|| fault("no list was read here yet"))?;
     let table = Table::open(&home).map_err(fault)?;
     let found = table.find(id).map_err(fault)?;
     if found.is_empty() {
@@ -275,6 +299,7 @@ fn show(id: &str) -> Result<Outcome, Failure> {
         })
         .collect();
     Ok(Outcome::new()
+        .diagnostics(home.warnings().iter().cloned())
         .text(text::shown(&found))
         .field("advisories", advisories))
 }

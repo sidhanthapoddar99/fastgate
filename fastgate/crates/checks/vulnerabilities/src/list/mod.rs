@@ -10,7 +10,7 @@ mod table;
 
 pub use fetch::Source;
 pub use record::Kind;
-pub use refresh::{Every, Refreshed, When, confine, refresh};
+pub use refresh::{Every, Refreshed, When, confine, due, refresh};
 pub use table::{Detail, ListState, Table, clear};
 
 pub(crate) use record::Versions;

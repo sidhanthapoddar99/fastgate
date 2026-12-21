@@ -48,7 +48,7 @@ impl Language {
     pub(crate) fn name(self, name: &str) -> String {
         match self {
             Self::Npm | Self::Go => name.to_owned(),
-            Self::Rust => name.replace('_', "-"),
+            Self::Rust => name.replace('_', "-").to_lowercase(),
             Self::Dotnet => name.to_lowercase(),
             Self::Python => {
                 let parts = name.split(['-', '_', '.']).filter(|part| !part.is_empty());

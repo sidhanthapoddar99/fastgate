@@ -122,7 +122,11 @@ fn npms_malware_is_left_out_and_taken_in_by_the_setting() {
     osv.put(Npm, record("MAL-2", Npm, "web", "1.0.0", 2));
     want(&home, Npm);
     assert_eq!(read(&home, &source, false), [Ok(1)]);
-    assert_eq!(osv.asked(), ["npm/all.zip", "npm/all.zip"], "its end first");
+    assert_eq!(
+        osv.asked(),
+        ["npm/all.zip"; 3],
+        "its end and directory first"
+    );
     osv.put(Npm, record("MAL-3", Npm, "web", "1.0.0", 3));
     assert_eq!(read(&home, &source, false), [Ok(0)]);
     assert_eq!(read(&home, &source, true), [Ok(3)], "read whole again");
@@ -145,6 +149,38 @@ fn a_record_after_npms_malware_is_never_missed() {
     clear_and_want(&home);
     assert_eq!(read(&home, &source, false), [Ok(1)]);
     assert_eq!(ids(&home, Npm, "web"), ["ZZZ-3"]);
+}
+
+#[test]
+fn an_index_cut_at_the_end_of_a_line_is_no_answer() {
+    let (osv, (_keep, home)) = (Osv::new(), home());
+    let source = Source::at(&osv.serve());
+    osv.put(Rust, record("GHSA-1", Rust, "web", "1.0.0", 1));
+    want(&home, Rust);
+    assert_eq!(read(&home, &source, false), [Ok(1)]);
+    let before = state(&home, Rust);
+    osv.put(Rust, record("GHSA-2", Rust, "web", "1.0.0", 2));
+    // The known line comes, and the changed one after it does not.
+    let known = b"2026-01-01T00:00:00.1Z,GHSA-1\n".to_vec();
+    osv.cut("crates.io/modified_id.csv", known);
+    assert!(read(&home, &source, false)[0].is_err());
+    assert_eq!(state(&home, Rust).refreshed_ms, before.refreshed_ms);
+    assert_eq!(read(&home, &source, false), [Ok(1)]);
+}
+
+#[test]
+fn a_changed_setting_for_malware_is_due_at_once() {
+    let long_ago = now_ms() - 2 * HOUR_MS;
+    let state = |malware| ListState {
+        refreshed_ms: Some(long_ago),
+        tried_ms: Some(long_ago),
+        malware,
+        ..ListState::default()
+    };
+    let due = |language, state, malware| due(Every(1), language, Some(&state), malware);
+    assert!(!due(Npm, state(false), false) && due(Npm, state(false), true));
+    assert!(due(Npm, state(true), false));
+    assert!(!due(Rust, state(true), false), "it always has them");
 }
 
 fn clear_and_want(home: &Home) {

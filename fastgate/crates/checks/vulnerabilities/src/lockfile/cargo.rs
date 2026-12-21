@@ -10,8 +10,12 @@ const CRATES_IO: [&str; 2] = [
     "sparse+https://index.crates.io/",
 ];
 
+/// The newest form of the file. The first two forms have no number.
+const NEWEST: u32 = 4;
+
 #[derive(Deserialize)]
 struct File {
+    version: Option<u32>,
     #[serde(default)]
     package: Vec<Entry>,
 }
@@ -27,6 +31,13 @@ struct Entry {
 
 pub(super) fn read(text: &str) -> Result<Lock, String> {
     let file: File = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+    if let Some(version) = file.version.filter(|version| *version > NEWEST) {
+        return Err(format!("its version {version} is not one fastgate reads"));
+    }
+    // The project's own packages are always in it.
+    if file.package.is_empty() {
+        return Err("it holds no package".to_owned());
+    }
     let (mut graph, mut names) = (Graph::default(), Names::default());
     for entry in &file.package {
         let from = match entry.source.as_deref() {
@@ -93,6 +104,8 @@ dependencies = ["ident"]
         ];
         assert_eq!(seen, expected);
         assert_eq!(lock.elsewhere, 1);
-        assert!(read("package = 1").is_err());
+        for strange in ["package = 1", "", "[workspace]", "version = 99"] {
+            assert!(read(strange).is_err(), "{strange}");
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Brings the lists up to date. One process does it at a time, and only this module writes a list.
 
-use super::archive::{self, Malware, OUT_OF_ORDER, Records};
+use super::archive::{self, Malware, Records};
 use super::changes::{self, Changes};
 use super::fetch::Source;
 use super::record::{Advisory, Raw};
@@ -10,7 +10,7 @@ use fastgate_base::fs::flock::{FileLock, open_lock_file_nonblocking};
 use fastgate_base::time::now_ms;
 use fastgate_store::{Area, Home};
 use std::fs::TryLockError;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::time::{Duration, Instant};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
@@ -20,8 +20,8 @@ const DAY_MS: u64 = 24 * HOUR_MS;
 /// source took away.
 const WHOLE_MS: u64 = 30 * DAY_MS;
 
-/// The bytes of a zip's end that show the order of its records.
-const END: u32 = 64 << 10;
+/// The bytes of a zip's end that say where its directory is.
+const END: u32 = 1 << 10;
 
 /// The longest a refresh by itself may take, and the most memory it may map.
 const LONGEST: Duration = Duration::from_secs(30 * 60);
@@ -89,8 +89,11 @@ pub fn refresh(
         let state = table.state(language)?.unwrap_or_default();
         let read = match when {
             // Another refresh may have read it while this one waited for its turn.
-            When::Now => state.refreshed_ms.is_none_or(|at| at < asked),
-            When::Due(every) => every.due(Some(&state), now_ms()),
+            When::Now => {
+                state.refreshed_ms.is_none_or(|at| at < asked)
+                    || state.malware != takes_malware(language, malware)
+            }
+            When::Due(every) => due(every, language, Some(&state), malware),
         };
         if !read {
             continue;
@@ -101,12 +104,41 @@ pub fn refresh(
         }
         done.push(Refreshed { language, outcome });
     }
-    for (key, language, lock) in table.behind(now_ms())? {
-        let generation = table.state(language)?.unwrap_or_default().generation;
-        let matches = crate::check::matches(&table, language, &lock)?;
-        table.matched(&key, generation, &matches)?;
+    let mut again = Vec::new();
+    for (key, language, generation, lock) in table.behind(now_ms())? {
+        again.push((
+            key,
+            generation,
+            crate::check::matches(&table, language, &lock)?,
+        ));
     }
+    table.matched(&again)?;
     Ok(done)
+}
+
+/// Whether a refresh by itself reads the list of `language` now: it is old, or it was read with
+/// another setting for malware.
+pub fn due(every: Every, language: Language, state: Option<&ListState>, malware: bool) -> bool {
+    let now = now_ms();
+    let other = |state: &ListState| {
+        state.refreshed_ms.is_some() && state.malware != takes_malware(language, malware)
+    };
+    // A list that was never refreshed is due for its age, so only the last try counts.
+    let asked = state.filter(|state| other(state)).map(|state| ListState {
+        refreshed_ms: None,
+        ..state.clone()
+    });
+    every.due(asked.as_ref().or(state), now)
+}
+
+/// Only npm's malware is so much that it is left out.
+fn takes_malware(language: Language, malware: bool) -> bool {
+    malware || language != Language::Npm
+}
+
+/// The turn of a refresh or of a clear, which waits for the one that has it.
+pub(super) fn turn(home: &Home) -> Result<Option<FileLock>, String> {
+    only_one(home, When::Now)
 }
 
 /// The turn of this process, or `None` when another refresh has it and this one need not wait.
@@ -135,8 +167,7 @@ fn one(
     state: &ListState,
     malware: bool,
 ) -> Result<usize, String> {
-    // Only npm's malware is so much that it is left out.
-    let malware = malware || language != Language::Npm;
+    let malware = takes_malware(language, malware);
     let now = now_ms();
     let fresh = (state.full_ms).is_some_and(|full| now >= full && now - full < WHOLE_MS);
     if fresh
@@ -162,19 +193,24 @@ fn changed(
     language: Language,
     malware: bool,
 ) -> Result<Option<Vec<Advisory>>, String> {
-    let index = source.open(&format!("{}/modified_id.csv", language.osv()), None, None)?;
+    let mut index = source.open(&format!("{}/modified_id.csv", language.osv()), None, None)?;
     if index.status != 200 {
         return Ok(None);
     }
-    let Changes::Few(ids) = changes::read(index.body, &table.known(language)?, malware)? else {
+    let Changes::Few(ids) = changes::read(&mut index.body, &table.known(language)?, malware)?
+    else {
         return Ok(None);
     };
+    // An index that was read to its end must be whole.
+    if index.body.fill_buf().map_or(true, <[u8]>::is_empty) {
+        index.body.finish()?;
+    }
     if ids.is_empty() {
         return Ok(Some(Vec::new()));
     }
     let files = ids.iter().map(|id| format!("{}/{id}.json", language.osv()));
-    let body = source.open_each(files)?;
-    let records = serde_json::Deserializer::from_reader(body).into_iter::<Raw>();
+    let mut body = source.open_each(files)?;
+    let records = serde_json::Deserializer::from_reader(&mut body).into_iter::<Raw>();
     let read: Vec<Advisory> = (records.map_while(Result::ok))
         .map(|raw| Advisory::from_raw(language, raw))
         .collect();
@@ -190,38 +226,68 @@ fn whole(
     known: Option<&str>,
 ) -> Result<Option<(Records, Option<String>)>, String> {
     let file = format!("{}/all.zip", language.osv());
-    let mut take = match malware {
-        true => Malware::Take,
-        false => match ends_in_malware(source, &file)? {
-            true => Malware::LeaveAndStop,
-            false => Malware::Leave,
-        },
+    let order = match malware {
+        true => Order::Unknown,
+        false => order(source, &file, known)?,
     };
-    loop {
-        let mut answer = source.open(&file, known, None)?;
-        match answer.status {
-            200 => {}
-            304 => return Ok(None),
-            status => return Err(format!("{}: the server answered {status}", source.name())),
-        }
-        match archive::read(language, &mut answer, take) {
-            Err(why) if why == OUT_OF_ORDER => take = Malware::Leave,
-            Err(why) => return Err(why),
-            Ok(list) => return Ok(Some((list, answer.etag))),
-        }
+    if order == Order::Same {
+        return Ok(None);
     }
+    let mut answer = source.open(&file, known, None)?;
+    match answer.status {
+        200 => {}
+        304 => return Ok(None),
+        status => return Err(format!("{}: the server answered {status}", source.name())),
+    }
+    let take = match order {
+        _ if malware => Malware::Take,
+        // What was said of another zip says nothing about this one.
+        Order::MalwareLast(etag) if answer.etag.as_ref() == Some(&etag) => Malware::LeaveAndStop,
+        _ => Malware::Leave,
+    };
+    let list = archive::read(language, &mut answer, take)?;
+    Ok(Some((list, answer.etag)))
 }
 
-fn ends_in_malware(source: &Source, file: &str) -> Result<bool, String> {
-    let answer = source.open(file, None, Some(END))?;
-    let mut end = Vec::new();
-    // A server that does not know ranges sends the whole file, which this must not read.
-    if answer.status != 206 {
-        return Ok(false);
+/// What a zip's own directory says before the zip is read.
+#[derive(Debug, PartialEq, Eq)]
+enum Order {
+    /// It is the zip that was read last.
+    Same,
+    /// In the zip with this ETag every malware record comes after every other one. In npm's list
+    /// they are nine tenths of the bytes, so a read that stops there saves the most.
+    MalwareLast(String),
+    Unknown,
+}
+
+fn order(source: &Source, file: &str, known: Option<&str>) -> Result<Order, String> {
+    let mut answer = source.open(file, known, Some(&format!("-{END}")))?;
+    if answer.status == 304 {
+        return Ok(Order::Same);
     }
-    let read = answer.body.take(u64::from(END) * 2).read_to_end(&mut end);
-    read.map_err(|e| format!("{}: {e}", source.name()))?;
-    Ok(archive::ends_in_malware(&end))
+    // A server that does not know ranges sends the whole file, which this must not read.
+    let (206, Some(etag)) = (answer.status, answer.etag.take()) else {
+        return Ok(Order::Unknown);
+    };
+    let mut end = Vec::new();
+    let read = answer.body.by_ref().take(u64::from(END) * 2);
+    { read }
+        .read_to_end(&mut end)
+        .map_err(|e| format!("{}: {e}", source.name()))?;
+    answer.body.finish()?;
+    let Some((start, size)) = archive::directory(&end) else {
+        return Ok(Order::Unknown);
+    };
+    let last = u64::from(start) + u64::from(size) - 1;
+    let mut directory = source.open(file, None, Some(&format!("{start}-{last}")))?;
+    if directory.status != 206 || directory.etag.as_ref() != Some(&etag) {
+        return Ok(Order::Unknown);
+    }
+    let read = archive::malware_comes_last(&mut directory.body, size);
+    match read.map_err(|e| format!("{}: {e}", source.name()))? {
+        true => Ok(Order::MalwareLast(etag)),
+        false => Ok(Order::Unknown),
+    }
 }
 
 /// Makes this process one that nobody waits for: a session of its own, so a signal to the run that
