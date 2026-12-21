@@ -57,6 +57,10 @@ impl Actions for Nothing {
         Err("the story saves nothing".to_owned())
     }
 
+    fn set_suggestion(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+        Err("the story saves nothing".to_owned())
+    }
+
     fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {
         Ok(fastgate_base::sync::lock(&self.choices).clone())
     }

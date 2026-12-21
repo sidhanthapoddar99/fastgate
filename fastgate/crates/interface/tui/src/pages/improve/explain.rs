@@ -27,6 +27,17 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Disk a day",
         "So much less written on an average day. With once it is the room that a folder gives back.",
     ),
+    (
+        "Seen",
+        "How often the project's analysis found it and since when, or the runs Speed measured it \
+         over.",
+    ),
+    (
+        "Status",
+        "Where a stored suggestion stands. x sets it: in progress, fixed, dropped, then open \
+         again. fastgate calls one fixed when 10 analyses in a row miss it, and not addressed \
+         is one called fixed that came back. One this page works out from the week has none.",
+    ),
     ("strong", "Measured on this target itself."),
     (
         "fair",

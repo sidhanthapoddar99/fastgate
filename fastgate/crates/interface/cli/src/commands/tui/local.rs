@@ -194,6 +194,20 @@ impl fastgate_tui::Actions for Local {
         self.stop.requested()
     }
 
+    fn set_suggestion(&self, project: &str, key: &str, status: &str) -> Result<String, String> {
+        use fastgate_analytics::insights::{self, track};
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        let status =
+            track::Status::of_word(status).ok_or_else(|| format!("no status `{status}`"))?;
+        let project = fastgate_store::ProjectId::explicit(project).map_err(|d| d.cause)?;
+        let home = fastgate_store::Home::open(located).map_err(|d| d.cause)?;
+        match insights::set_status(&home, &project, track::Named::Key(key), status) {
+            Ok(Some(entry)) => Ok(entry.id()),
+            Ok(None) => Err("fastgate no longer tracks this suggestion".into()),
+            Err(d) => Err(d.cause),
+        }
+    }
+
     fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
         super::save(located, scheme.name())
@@ -274,6 +288,54 @@ mod tests {
         assert_eq!((end.text.as_str(), end.whole), ("nd line\nthird\n", 29));
         let all = tail(&path, 1000).expect("read");
         assert_eq!(all.text, "first line\nsecond line\nthird\n");
+    }
+
+    #[test]
+    fn the_view_sets_a_stored_suggestions_status_by_its_key() {
+        use fastgate_tui::Actions;
+        let dir = tempfile::tempdir().expect("a folder");
+        let located = fastgate_store::Located {
+            path: dir.path().join("fastgate"),
+            source: fastgate_store::Source::Variable,
+        };
+        let home = fastgate_store::Home::open(&located).expect("a home");
+        let key = "FG6918:test:cli-tests:";
+        fastgate_analytics::Store::open(&home)
+            .expect("the store")
+            .batch(|tx| {
+                tx.execute(
+                    "INSERT INTO suggestion (project, key, first_ms, last_seen_ms, seen, missing, \
+                     status) VALUES ('demo', ?1, 1, 5, 3, 0, 'not-started')",
+                    [key],
+                )
+            })
+            .expect("a row");
+        let local = Local {
+            located: Ok(located),
+            stop: Arc::new(Interrupt::manual()),
+            watch: crate::commands::update::Watch::new(),
+        };
+        let id = local
+            .set_suggestion("demo", key, "in-progress")
+            .expect("set");
+        assert_eq!(id.len(), 8, "{id}");
+        let reader = fastgate_analytics::timings::open_reader_at(&dir.path().join("fastgate"))
+            .expect("a reader");
+        let reader = reader.expect("the store exists");
+        let rows = fastgate_analytics::insights::track::read(&reader, "demo").expect("the rows");
+        assert_eq!(rows[0].status.word(), "in-progress");
+        // A key the store forgot since the view drew it is kept as a person's choice.
+        local
+            .set_suggestion("demo", "FG6910:test:api:", "dropped")
+            .expect("kept");
+        let rows = fastgate_analytics::insights::track::read(&reader, "demo").expect("the rows");
+        let kept = rows
+            .iter()
+            .find(|r| r.key == "FG6910:test:api:")
+            .expect("added");
+        assert_eq!(kept.status.word(), "dropped");
+        let word = local.set_suggestion("demo", key, "not-addressed");
+        assert!(word.is_err(), "only a person's statuses are set");
     }
 
     #[cfg(feature = "schema")]

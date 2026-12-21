@@ -1,6 +1,6 @@
 //! What a saving is counted over, what the advice proves, and what an empty page says.
 
-use super::{FASTGATE, ROOMY, all_stored, at, commands, reusing, rows, said, stored};
+use super::{FASTGATE, ROOMY, WIDEST, all_stored, at, commands, reusing, rows, said, stored};
 use crate::testing::story;
 use fastgate_status::{Part, Status};
 
@@ -21,7 +21,7 @@ fn only_full_runs_are_in_the_saving_of_a_slower_target() {
         // The short runs are in the measured time of now, and change no saving.
         (with_short_runs(story()), "32m 04s a day"),
     ] {
-        let screen = at(&doc, "7", ROOMY);
+        let screen = at(&doc, "7", WIDEST);
         assert!(rows(&screen)[0].contains("~5m 16s"), "{screen}");
         assert!(screen.contains(now), "{screen}");
         assert!(screen.contains("saves ~5m 16s a day"), "{screen}");

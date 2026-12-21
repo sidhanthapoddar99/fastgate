@@ -57,6 +57,10 @@ impl Actions for Does {
         self.saved.fetch_add(1, Ordering::Relaxed);
         Ok("tui.toml".into())
     }
+
+    fn set_suggestion(&self, _: &str, _: &str, _: &str) -> Result<String, String> {
+        Err("the world tracks no suggestions".into())
+    }
     fn setup_choices(&self) -> Result<Vec<crate::setup::Choice>, String> {
         Ok(Vec::new())
     }

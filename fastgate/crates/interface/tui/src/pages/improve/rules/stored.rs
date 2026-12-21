@@ -1,28 +1,79 @@
 //! What each project's own analysis stored when its last run ended. A test that the others wait
 //! for has a saving that can be worked out; the rest stay as they are, without a number.
 
-use super::{Saved, Suggestion, Try, Unit, Week, about};
+use super::{Followed, Saved, Suggestion, Try, Unit, Week, about};
 use crate::copy::quote;
 use crate::fmt;
-use fastgate_status::{Insight, UnitKind};
+use fastgate_status::{Insight, InsightProject, UnitKind};
 
 const LONG_POLE: &str = "FG6910";
 const TREND: &str = "FG6914";
+const SPLIT: &str = "FG6918";
+
+/// Why most stored suggestions have no saving.
+const NAMES_ONLY: &str = "This analysis names what to look at. It measures no saving.";
+/// Why a long test has none: its numbers miss what the others would take, or the full runs.
+const POLE_UNKNOWN: &str = "Nothing measured says what the other tests would take without it.";
+/// Why a split has none.
+const SPLIT_PAYS: &str = "A split pays off when a change reaches only some of the groups, so \
+                          what it saves depends on what changes.";
 
 pub(super) fn all(week: &Week<'_>) -> Vec<Suggestion> {
     let Ok(stored) = week.cx.insights() else {
         return Vec::new();
     };
     let shown = stored.projects.iter().filter(|p| week.cx.shows(&p.project));
-    let each = shown.flat_map(|p| p.suggestions.iter().map(|s| (p.project.as_str(), s)));
+    let each = shown.flat_map(|p| p.suggestions.iter().map(move |s| (p, s)));
     // Speed compares weeks and this analysis compares runs, so one target would be named twice,
     // with two numbers.
     let twice = |project: &str, s: &Insight| {
         s.code == TREND && week.is_slower(project, kind(s.kind), &s.target)
     };
-    each.filter(|(project, s)| !twice(project, s))
-        .map(|(project, s)| one(week, project, s))
+    each.filter(|(p, s)| !twice(&p.project, s))
+        .map(|(p, s)| {
+            let mut made = one(week, &p.project, s);
+            follow(week, p, s, &mut made);
+            made
+        })
         .collect()
+}
+
+/// The history of the analysis' own slowdown of `unit`, which Speed's slowdown stands for, so
+/// one target keeps one history and one status.
+pub(super) fn trend_of(week: &Week<'_>, unit: &Unit, made: &mut Suggestion) {
+    let Ok(stored) = week.cx.insights() else {
+        return;
+    };
+    let mut projects = stored.projects.iter().filter(|p| p.project == unit.project);
+    let found = projects.find_map(|p| {
+        let mut trends = p.suggestions.iter().filter(|s| s.code == TREND);
+        let s = trends.find(|s| kind(s.kind) == unit.kind && s.target == unit.target)?;
+        Some((p, s))
+    });
+    if let Some((p, s)) = found {
+        let seen = made.seen.take();
+        follow(week, p, s, made);
+        // Speed's own numbers say more than a count of analyses.
+        made.seen = seen.or(made.seen.take());
+    }
+}
+
+/// Its history, when the store keeps one: how often an analysis held it, since when, and its
+/// status.
+fn follow(week: &Week<'_>, p: &InsightProject, s: &Insight, made: &mut Suggestion) {
+    let key = s.key();
+    let Some(tracked) = p.tracked.iter().find(|t| t.key == key) else {
+        return;
+    };
+    let since = i64::try_from(tracked.first_ms).map(|ms| week.cx.facts.time.short(ms));
+    made.seen = Some(match since {
+        Ok(since) => format!("{}× since {since}", tracked.seen),
+        Err(_) => format!("{}×", tracked.seen),
+    });
+    made.followed = Some(Followed {
+        project: p.project.clone(),
+        tracked: tracked.clone(),
+    });
 }
 
 fn kind(kind: UnitKind) -> &'static str {
@@ -53,6 +104,13 @@ fn one(week: &Week<'_>, project: &str, s: &Insight) -> Suggestion {
     };
     if s.code == LONG_POLE {
         split(week, s, &unit, &mut made);
+    }
+    if made.saves.time.is_none() {
+        made.unknown = Some(match s.code.as_str() {
+            SPLIT => SPLIT_PAYS,
+            LONG_POLE => POLE_UNKNOWN,
+            _ => NAMES_ONLY,
+        });
     }
     made
 }

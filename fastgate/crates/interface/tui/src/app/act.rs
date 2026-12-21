@@ -5,6 +5,7 @@ mod catalogue;
 mod deeper;
 mod export;
 mod file;
+mod mark;
 mod mouse;
 mod moves;
 mod setting;
@@ -43,6 +44,8 @@ pub(crate) enum Act {
     Range,
     /// Show or hide the runs given `--filter` or `--case`.
     Narrowed,
+    /// Move the selected suggestion's status on.
+    Mark,
     Copy,
     Target(i8),
     /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
@@ -122,6 +125,7 @@ impl App {
             Act::Project => self.pick(),
             Act::Range => self.range(),
             Act::Narrowed => self.narrowed(),
+            Act::Mark => return self.mark(),
             Act::Copy => return self.copy(),
             Act::Target(by) => return self.turn_target(by),
             Act::Side(by) => self.side(by),

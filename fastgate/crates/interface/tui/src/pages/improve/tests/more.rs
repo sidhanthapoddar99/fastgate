@@ -89,7 +89,7 @@ fn without_stored_suggestions_the_others_still_stand() {
 }
 
 #[test]
-fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
+fn beside_the_detail_the_list_keeps_the_change_and_its_status_and_the_detail_the_rest() {
     let screen = at(&reusing(), "7 down", (120, 40));
     line(&screen, "╭ Suggestions");
     let detail = said(&screen);
@@ -98,8 +98,10 @@ fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
         rows[1].starts_with("2 Find what made it 41s slower"),
         "{screen}"
     );
-    assert!(rows[1].ends_with("~5m 16s"), "{screen}");
-    assert!(rows[3].ends_with("31 GB once"), "{screen}");
+    // Beside the detail the row keeps what to change and its status.
+    assert!(rows[1].ends_with("not started"), "{screen}");
+    assert!(rows[3].starts_with("4 Delete builds unused"), "{screen}");
+    assert!(rows[3].ends_with('—'), "{screen}");
     // The words that stood above the table, then the time and the disk a day, and how sure.
     let intro = "~ marks an estimate. Savings overlap, so they do not add up.";
     assert!(detail.contains(intro), "{screen}");

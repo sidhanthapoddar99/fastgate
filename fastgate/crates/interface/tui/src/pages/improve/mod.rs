@@ -10,13 +10,13 @@ mod tiles;
 
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{
-    Column, Copied, Detail, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section, Sort, Tile,
-    Val, tiles,
+    Column, Copied, Detail, Enter, Fixed, Item, Mark, Page, PageModel, Room, RowKey, Section, Sort,
+    Tile, Val, tiles,
 };
 use crate::say;
 use crate::theme::Role;
-use crate::widgets::{dash, dotted, wrapped};
-use cells::{evidence, place};
+use crate::widgets::{dash, wrapped};
+use cells::evidence;
 use ratatui::text::Line;
 use rules::{Suggestion, Week, reuse};
 
@@ -29,8 +29,21 @@ struct Improve {
     empty: Vec<Line<'static>>,
 }
 
-const SORTS: &[Sort] = &[Sort::up("Where"), Sort::down(TIME), Sort::down(DISK)];
+const SORTS: &[Sort] = &[
+    Sort::up(PROJECT),
+    Sort::down(TIME),
+    Sort::down(DISK),
+    Sort::up(STATUS),
+];
+const PROJECT: &str = "Project";
+const STATUS: &str = "Status";
 const TIME: &str = "Time a day";
+const TEST: &str = "Test";
+const SUGGESTION: &str = "Suggestion";
+const SEEN: &str = "Seen";
+const EVIDENCE: &str = "Evidence";
+/// From this many cells inside the list, what each saves a day has its bar.
+const SAVES_ROOM: u16 = 170;
 const DISK: &str = "Disk a day";
 
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
@@ -52,6 +65,38 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         rows,
     };
     (fixed, Box::new(improve))
+}
+
+/// The columns for the room the list has: what to change and its status first, then the place,
+/// how often it was seen and how sure it is, then what it saves a day.
+fn columns(cx: &Cx<'_>) -> Vec<Column> {
+    let mut columns = vec![Column::right("#", 2)];
+    if cx.narrow() {
+        // Beside the detail, which says the rest.
+        columns.extend([Column::rest(SUGGESTION), Column::left(STATUS, 13)]);
+        return columns;
+    }
+    let (project, test) = match cx.width {
+        Width::Compact | Width::Full => (10, 12),
+        Width::Wide => (16, 18),
+    };
+    columns.extend([
+        Column::left(PROJECT, project),
+        Column::left(TEST, test),
+        Column::rest(SUGGESTION),
+    ]);
+    if cx.width != Width::Compact {
+        columns.extend([Column::left(SEEN, 18), Column::left(EVIDENCE, 8)]);
+    }
+    columns.push(Column::left(STATUS, 13));
+    if cx.width == Width::Wide {
+        // With room, each number has its bar beside it.
+        columns.extend(match cx.list >= SAVES_ROOM {
+            true => [Column::left(TIME, 20), Column::left(DISK, 17)],
+            false => [Column::right(TIME, 10), Column::right(DISK, 10)],
+        });
+    }
+    columns
 }
 
 /// Nothing was found, and what was not read and may hide something.
@@ -82,14 +127,17 @@ fn nothing(cx: &Cx<'_>, week: &Week<'_>) -> Vec<Line<'static>> {
 
 fn item(s: &Suggestion) -> Item {
     let num = |n: Option<u64>| n.map_or(Val::Missing, Val::Num);
+    let status = s.state().words().unwrap_or_default();
+    let find = [&s.change, &s.place, s.evidence.word(), status].map(|w| w.to_lowercase());
     Item {
         key: s.key.clone(),
         group: 0,
-        find: format!("{} {} {}", s.change, s.place, s.evidence.word()).to_lowercase(),
+        find: find.join(" "),
         vals: vec![
-            Val::Text(s.place.clone()),
+            Val::Text(s.project.clone().unwrap_or_else(|| s.place.clone())),
             num(s.saves.time),
             num(s.saves.bytes.or(s.saves.once)),
+            num(cells::rank(s.state())),
         ],
     }
 }
@@ -101,70 +149,31 @@ impl PageModel for Improve {
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
         let title = Some("Suggestions".to_owned());
-        let mut columns = vec![Column::right("#", 2), Column::rest("Change")];
-        if cx.narrow() {
-            // Beside the detail, which says where, what each day saves and how sure it is.
-            columns.push(Column::right("Saves", 10));
-            return vec![Section::new(title, true, columns)];
-        }
-        columns.extend(match cx.width {
-            Width::Compact => vec![
-                Column::left("Where", 14),
-                Column::right(TIME, 10),
-                Column::right(DISK, 10),
-            ],
-            Width::Full => vec![
-                Column::left("Where", 21),
-                Column::left(TIME, 20),
-                Column::left(DISK, 17),
-                Column::left("Evidence", 8),
-            ],
-            Width::Wide => vec![
-                Column::left("Where", 24),
-                Column::left(TIME, 20),
-                Column::left(DISK, 17),
-                Column::left("Evidence", 8),
-                Column::left("First step", 40),
-            ],
-        });
-        vec![Section::new(title, true, columns)]
+        vec![Section::new(title, true, columns(cx))]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
         let s = &self.rows[at];
+        let columns = columns(cx);
         let width = |i: usize| widths.get(i).copied().unwrap_or(0);
-        let rank = Line::from(cx.theme.span(Role::Dim, (at + 1).to_string()));
-        if cx.narrow() {
-            return vec![
-                rank,
-                Line::raw(s.change.clone()),
-                self.saves(cx, s, width(2)),
-            ];
-        }
-        let mut cells = vec![
-            rank,
-            Line::raw(s.change.clone()),
-            match &s.unit {
-                Some(unit) => {
-                    let dot = Some(cx.theme.project(&unit.project));
-                    dotted(dot, place(s, width(2).saturating_sub(2)))
-                }
-                None => Line::raw(place(s, width(2))),
-            },
-            self.time(cx, s, width(3)),
-            self.written(cx, s, width(4)),
-        ];
-        if cx.width != Width::Compact {
-            cells.push(evidence(cx, s.evidence));
-        }
-        if cx.width == Width::Wide {
-            let command = s.first.as_ref().map(|first| first.command.clone());
-            let folder = || s.folder.as_deref().map(|path| cx.facts.names.path(path));
-            let first = s.add.as_ref().map(|_| reuse::LINE.to_owned());
-            let first = first.or(command).or_else(folder);
-            cells.push(first.map_or_else(|| Line::from(dash(cx.theme)), Line::raw));
-        }
-        cells
+        let cells = columns
+            .iter()
+            .enumerate()
+            .map(|(i, column)| match column.name {
+                "#" => Line::from(cx.theme.span(Role::Dim, (at + 1).to_string())),
+                PROJECT => self.project(cx, s, width(i)),
+                TEST => Line::raw(s.test.clone()),
+                SUGGESTION => Line::raw(s.change.clone()),
+                SEEN => s
+                    .seen
+                    .clone()
+                    .map_or_else(|| Line::from(dash(cx.theme)), Line::raw),
+                EVIDENCE => evidence(cx, s.evidence),
+                STATUS => cells::status(cx, s.state()),
+                TIME => self.time(cx, s, width(i)),
+                _ => self.written(cx, s, width(i)),
+            });
+        cells.collect()
     }
 
     fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {
@@ -178,9 +187,6 @@ impl PageModel for Improve {
         let mut first = Vec::new();
         if let Some(intro) = explain::intro(&self.missing, true) {
             first.extend(wrapped(cx.theme, Role::Dim, &intro, room.width));
-        }
-        if cx.narrow() {
-            first.extend(Self::beside(cx, s));
         }
         detail::of(cx, (at + 1, s), first, room)
     }
@@ -226,6 +232,22 @@ impl PageModel for Improve {
             (None, None) => {
                 Copied::Nothing("No command looks into this. Speed shows how it changed.".into())
             }
+        }
+    }
+
+    fn mark(&self, _: &Cx<'_>, at: usize) -> Result<Mark, String> {
+        let s = &self.rows[at];
+        match (&s.followed, s.state().next()) {
+            (Some(followed), Some(status)) => Ok(Mark {
+                project: followed.project.clone(),
+                key: followed.tracked.key.clone(),
+                status,
+            }),
+            _ => Err(
+                "This one is worked out from the week's runs each time, so it has no status. It \
+                 goes when the runs no longer show it."
+                    .into(),
+            ),
         }
     }
 

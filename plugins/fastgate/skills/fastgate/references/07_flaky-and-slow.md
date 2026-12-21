@@ -36,5 +36,5 @@ A preparation step has its own `timeout`. From 0.4.2, FG6025 names the exceeded 
 - `fastgate improve` lists each suggestion the store follows, with an id, a status, how many gate refreshes saw it and, while a gate still finds it, its message. One that stopped keeps its row with its key, such as `FG6918:test:cli-tests:`. `fastgate status --machine --json` carries the id, key, status and counts under `insights.projects[].tracked`.
 
 - A suggestion never changes the verdict or the selection.
-- The Improve page of `fastgate tui` lists the saved ones.
+- The Improve page of `fastgate tui` lists the saved ones with the page's own, one row each: the project, the test target, what to change, how often it was seen, how sure that is and its status, and on a wide screen what it saves a day. A person moves a stored one's status with `x`, which saves it as `fastgate improve set` does. A suggestion the page works out from the week's runs has no status, and its Details say so. Details say what a suggestion saves, or why nothing measured says.
 - `show-insights = false` under `[general]` hides them in the terminal.

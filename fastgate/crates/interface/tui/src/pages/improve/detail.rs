@@ -44,7 +44,7 @@ pub(super) fn of(
 /// Every part with its rank, in the order in which a person reads them.
 fn parts(cx: &Cx<'_>, s: &Suggestion, width: u16) -> Vec<Part> {
     let t = cx.theme;
-    let mut parts = Vec::new();
+    let mut parts = vec![(1, super::cells::facts(cx, s, width))];
     if let Some((now, saved)) = s.now.zip(s.saves.time) {
         parts.push((3, target_time(cx, now, saved, width)));
     }

@@ -278,6 +278,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "x",
+        "Improve: set the suggestion's status: in progress, fixed, dropped, open again",
+        &[(Char('x'), Act::Mark)],
+    ),
+    key(
+        PAGE,
         "m",
         "Analytics: count runs, tests run, time or processor hours",
         &[(Char('m'), Act::Measure)],

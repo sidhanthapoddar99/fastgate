@@ -1,13 +1,13 @@
 //! The cells of a row: what it saves with its bar, where it is, and how sure that is.
 
 use super::Improve;
-use super::rules::{self, Evidence, Suggestion};
+use super::rules::{self, Evidence, State, Suggestion};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::pages::Side;
 use crate::theme::Role;
 use crate::widgets::bar::bar;
-use crate::widgets::{dash, filled, label};
+use crate::widgets::{dash, dotted, filled, label};
 use ratatui::text::{Line, Span};
 
 /// A number, and a bar on the scale of the largest one in its column.
@@ -58,54 +58,89 @@ impl Improve {
     }
 }
 
-impl Improve {
-    /// What a narrow list leaves to the detail: the time and the disk it saves, and how sure
-    /// that is.
-    pub(super) fn beside(cx: &Cx<'_>, s: &Suggestion) -> Vec<Line<'static>> {
-        let t = cx.theme;
-        let names = super::detail::NAMES;
-        let time = s
-            .saves
-            .time
-            .map(|ms| format!("~{} a day", rules::about(ms)));
-        let disk = match (s.saves.bytes, s.saves.once) {
-            (Some(bytes), _) => Some(format!("~{} a day", fmt::disk(rules::about_bytes(bytes)))),
-            (None, Some(once)) => Some(format!("{} once", fmt::disk(once))),
-            (None, None) => None,
-        };
-        let mut said: Vec<Span<'static>> = Vec::new();
-        for text in time.into_iter().chain(disk) {
-            if !said.is_empty() {
-                said.push(t.span(Role::Dim, ", "));
-            }
-            said.push(Span::raw(text));
+/// The facts of a suggestion in the detail: what it saves or why nothing says, how sure that is,
+/// how often it was seen, and its status with the key that moves it.
+pub(super) fn facts(cx: &Cx<'_>, s: &Suggestion, width: u16) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let names = super::detail::NAMES;
+    let time = s
+        .saves
+        .time
+        .map(|ms| format!("~{} a day", rules::about(ms)));
+    let disk = match (s.saves.bytes, s.saves.once) {
+        (Some(bytes), _) => Some(format!("~{} a day", fmt::disk(rules::about_bytes(bytes)))),
+        (None, Some(once)) => Some(format!("{} once", fmt::disk(once))),
+        (None, None) => None,
+    };
+    let saves: Vec<String> = time.into_iter().chain(disk).collect();
+    let mut lines = match (saves.is_empty(), s.unknown) {
+        (false, _) => vec![label(t, "Saves", names, vec![Span::raw(saves.join(", "))])],
+        (true, why) => {
+            let why = why.unwrap_or("Nothing measured says how much.");
+            let text = format!("{}. {why}", fmt::UNKNOWN);
+            let said = crate::widgets::wrapped(t, Role::Dim, &text, width.saturating_sub(names));
+            crate::widgets::under(t, ("Saves", names), said)
         }
-        if said.is_empty() {
-            said.push(dash(t));
-        }
-        vec![
-            label(t, "Saves", names, said),
-            label(t, "Evidence", names, evidence(cx, s.evidence).spans),
-        ]
+    };
+    lines.push(label(t, "Evidence", names, evidence(cx, s.evidence).spans));
+    if let Some(seen) = &s.seen {
+        lines.push(label(t, "Seen", names, vec![Span::raw(seen.clone())]));
     }
+    let mut status = status(cx, s.state()).spans;
+    if s.state().next().is_some() {
+        status.push(t.span(Role::Dim, "   x sets it"));
+    }
+    lines.push(label(t, "Status", names, status));
+    lines
+}
 
-    /// The one number of a narrow row: the time it saves a day, else the disk.
-    pub(super) fn saves(&self, cx: &Cx<'_>, s: &Suggestion, width: u16) -> Line<'static> {
-        match s.saves.time {
-            Some(_) => self.time(cx, s, width),
-            None => self.written(cx, s, width),
+impl Improve {
+    /// The project's name after its dot, as every list that names it.
+    pub(super) fn project(&self, cx: &Cx<'_>, s: &Suggestion, width: u16) -> Line<'static> {
+        match (&s.unit, &s.project) {
+            (Some(unit), Some(name)) => {
+                let dot = Some(cx.theme.project(&unit.project));
+                dotted(dot, fit(name, width.saturating_sub(2)))
+            }
+            // The dot's room stays, so every name starts in one column.
+            (None, Some(name)) => dotted(None, fit(name, width.saturating_sub(2))),
+            (_, None) => Line::from(dash(cx.theme)),
         }
     }
 }
 
-/// The target alone, or the worktree alone, when the project does not fit beside it. The detail
-/// names both.
-pub(super) fn place(s: &Suggestion, width: u16) -> String {
-    if fmt::cells(&s.place) <= width.into() {
-        return s.place.clone();
-    }
-    let parts = s.place.split_once(" · ").or(s.place.split_once(", "));
-    parts.map_or_else(|| s.place.clone(), |(_, own)| own.to_owned())
+/// A name cut to the room with an ellipsis, so a cut name never reads as another.
+fn fit(name: &str, width: u16) -> String {
+    fmt::fit(name, width.into())
+}
+
+/// Its status in words: open ones in the colour of what is left to do, closed ones dim. One worked
+/// out by this page has none.
+pub(super) fn status(cx: &Cx<'_>, state: State) -> Line<'static> {
+    let Some(words) = state.words() else {
+        return Line::from(dash(cx.theme));
+    };
+    let role = match state {
+        State::NotAddressed => Role::Warn,
+        State::InProgress => Role::Info,
+        State::Fixed => Role::Ok,
+        State::Dropped | State::Unknown => Role::Dim,
+        State::NotStarted | State::Live => Role::Text,
+    };
+    Line::from(cx.theme.span(role, words))
+}
+
+/// The order the Status sort takes: what needs a person first, then what is open, then closed.
+pub(super) fn rank(state: State) -> Option<u64> {
+    Some(match state {
+        State::Live => return None,
+        State::NotAddressed => 0,
+        State::InProgress => 1,
+        State::NotStarted => 2,
+        State::Unknown => 3,
+        State::Fixed => 4,
+        State::Dropped => 5,
+    })
 }
 
 pub(super) fn evidence(cx: &Cx<'_>, of: Evidence) -> Line<'static> {

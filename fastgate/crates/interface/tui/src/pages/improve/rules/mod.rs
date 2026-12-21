@@ -12,7 +12,7 @@ use crate::model::speed::{Change, SpeedRow, speed_rows};
 use crate::model::sum::Sum;
 use crate::model::totals::{Range, Window, covered, days, outcomes, total, wholes};
 use crate::pages::RowKey;
-use fastgate_status::{Commands, InsightProject};
+use fastgate_status::{Commands, InsightProject, Tracked};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -71,12 +71,30 @@ pub(super) struct Saved {
     pub(super) once: Option<u64>,
 }
 
+/// A stored suggestion's history, which `x` moves on.
+#[derive(Clone)]
+pub(super) struct Followed {
+    /// The project's ID, as the store names it.
+    pub(super) project: String,
+    pub(super) tracked: Tracked,
+}
+
 pub(super) struct Suggestion {
     pub(super) key: RowKey,
     /// What to change.
     pub(super) change: String,
     /// The target, as `harbor · api`, or the folder.
     pub(super) place: String,
+    /// The project's name, when it belongs to one.
+    pub(super) project: Option<String>,
+    /// The target, or the worktree of a folder.
+    pub(super) test: String,
+    /// How often it was seen and what, in a few words: `12 full runs · 1.5s → 4.9s`.
+    pub(super) seen: Option<String>,
+    /// Its history and status, for a suggestion the project's own analysis stored.
+    pub(super) followed: Option<Followed>,
+    /// Why nothing says what it saves, when nothing does.
+    pub(super) unknown: Option<&'static str>,
     pub(super) unit: Option<Unit>,
     pub(super) saves: Saved,
     /// What all its runs take in a day now, in milliseconds, as measured.
@@ -105,6 +123,11 @@ impl Suggestion {
             key: RowKey(format!("improve:{rule}:{project}:{kind}:{target}")),
             change,
             place,
+            project: None,
+            test: target.clone(),
+            seen: None,
+            followed: None,
+            unknown: None,
             unit: Some(unit.clone()),
             saves: Saved::default(),
             now: None,
@@ -203,6 +226,12 @@ pub(super) fn suggestions(week: &Week<'_>) -> Vec<Suggestion> {
     all.extend(slower::all(week));
     all.extend(stored::all(week));
     all.extend(unused::all(week.cx));
+    let names = &week.cx.facts.names;
+    for s in &mut all {
+        if let Some(unit) = &s.unit {
+            s.project = Some(names.project(&unit.project));
+        }
+    }
     // The larger part of a day comes first, then what is saved once, then what has no number.
     let share = |s: &Suggestion| {
         let part = |saved: Option<u64>, whole: u64| match saved {
@@ -212,10 +241,13 @@ pub(super) fn suggestions(week: &Week<'_>) -> Vec<Suggestion> {
         let written = week.written.known / u64::from(week.days);
         part(s.saves.time, week.time).max(part(s.saves.bytes, written))
     };
+    // One that is fixed or dropped goes after those still open.
     all.sort_by(|a, b| {
         let once = |s: &Suggestion| s.saves.once.unwrap_or(0);
-        share(b)
-            .total_cmp(&share(a))
+        a.state()
+            .closed()
+            .cmp(&b.state().closed())
+            .then_with(|| share(b).total_cmp(&share(a)))
             .then_with(|| once(b).cmp(&once(a)))
             .then_with(|| a.key.cmp(&b.key))
     });
@@ -246,4 +278,71 @@ pub(super) fn about(ms: u64) -> String {
         return fmt::took(ms);
     }
     fmt::took((ms + 500) / 1_000 * 1_000)
+}
+
+/// Where a suggestion stands, as its row shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum State {
+    /// Worked out by this page from the week's runs, so it has no history and no status.
+    Live,
+    NotStarted,
+    InProgress,
+    Fixed,
+    Dropped,
+    /// A person called it fixed, and an analysis since found it again.
+    NotAddressed,
+    /// A word this view does not know, from a newer fastgate.
+    Unknown,
+}
+
+impl State {
+    fn of(word: &str) -> Option<Self> {
+        Some(match word {
+            "not-started" => Self::NotStarted,
+            "in-progress" => Self::InProgress,
+            "fixed" => Self::Fixed,
+            "dropped" => Self::Dropped,
+            "not-addressed" => Self::NotAddressed,
+            _ => return None,
+        })
+    }
+
+    /// The words of its cell; `None` for one that has no status.
+    pub(super) fn words(self) -> Option<&'static str> {
+        match self {
+            Self::Live => None,
+            Self::NotStarted => Some("not started"),
+            Self::InProgress => Some("in progress"),
+            Self::Fixed => Some("fixed"),
+            Self::Dropped => Some("dropped"),
+            Self::NotAddressed => Some("not addressed"),
+            Self::Unknown => Some(crate::fmt::UNKNOWN),
+        }
+    }
+
+    /// The status `x` sets next, as the program takes it: started, then fixed, then dropped,
+    /// then open again.
+    pub(super) fn next(self) -> Option<&'static str> {
+        match self {
+            Self::Live => None,
+            Self::NotStarted | Self::NotAddressed | Self::Unknown => Some("in-progress"),
+            Self::InProgress => Some("fixed"),
+            Self::Fixed => Some("dropped"),
+            Self::Dropped => Some("not-started"),
+        }
+    }
+
+    /// Fixed and dropped are closed, and their rows come last.
+    pub(super) fn closed(self) -> bool {
+        matches!(self, Self::Fixed | Self::Dropped)
+    }
+}
+
+impl Suggestion {
+    pub(super) fn state(&self) -> State {
+        let word = self.followed.as_ref().map(|f| f.tracked.status.as_str());
+        word.map_or(State::Live, |word| {
+            State::of(word).unwrap_or(State::Unknown)
+        })
+    }
 }

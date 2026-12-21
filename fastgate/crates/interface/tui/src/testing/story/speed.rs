@@ -4,7 +4,7 @@
 use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, HARBOR, MINUTE, NOW, tree};
 use fastgate_status::{
     Analytics, Builds, CaseLists, CaseTimes, Insight, InsightProject, Part, ProjectInsights,
-    Timings, UnitKind, WorktreeBuild,
+    Timings, Tracked, UnitKind, WorktreeBuild,
 };
 use std::collections::BTreeMap;
 
@@ -137,11 +137,39 @@ pub(super) fn insights() -> ProjectInsights {
         next: times("fastgate"),
         strength: 14_200,
     };
-    let of = |project: &str, suggestions| InsightProject {
+    // Each with a history: one in progress, one never looked at, one called fixed that came back.
+    let followed = |s: &Insight, id: &str, status: &str, (seen, days): (u64, u64)| Tracked {
+        key: s.key(),
+        id: id.into(),
+        status: status.into(),
+        seen,
+        first_ms: READ - days * 86_400_000,
+        last_seen_ms: Some(READ),
+    };
+    let tracked = [
+        followed(&split, "5a1c09e2", "in-progress", (6, 4)),
+        followed(
+            &slower("fastgate", 152, 192),
+            "0b7d4f13",
+            "not-started",
+            (3, 2),
+        ),
+        followed(
+            &slower("api", 116, 152),
+            "c3e8a2d0",
+            "not-addressed",
+            (9, 6),
+        ),
+    ];
+    let of = |project: &str, suggestions: Vec<Insight>| InsightProject {
         project: project.into(),
         read_at_ms: READ,
+        tracked: tracked
+            .iter()
+            .filter(|t| suggestions.iter().any(|s| s.key() == t.key))
+            .cloned()
+            .collect(),
         suggestions,
-        tracked: Vec::new(),
     };
     ProjectInsights {
         projects: vec![
