@@ -20,6 +20,15 @@ Lint and type checks
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
 
+Cargo
+
+- `fastgate check` names a Rust target that builds into a folder outside the checkout, through `target-dir`, `CARGO_TARGET_DIR` or Cargo's own config. Several checkouts that build into one folder compile each other's crates again and replace each other's programs. It is a hint, and nothing is refused.
+
+Queue
+
+- A short pause of the machine while fastgate read the CPU could make a running run look busier than it was, so work outside fastgate went unseen and the next run got too many threads.
+- Cancel marks from before a restart, and folders that a launch left when it died early, no longer stay in the queue's folder.
+
 ## 0.5.0
 
 A test can now have a database, a container, a Compose stack or a server of its own. You describe it once, as plain commands in a file. fastgate starts it only for a test that must run, and removes it afterwards.

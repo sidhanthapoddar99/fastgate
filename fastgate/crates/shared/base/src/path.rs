@@ -15,6 +15,22 @@ pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)
 }
 
+/// `path` with each `.` dropped and each `..` taking off the name before it, without asking the
+/// file system.
+pub fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Maximum symlink hops followed while resolving a path component by component.
 const MAX_LINK_HOPS: usize = 40;
 
