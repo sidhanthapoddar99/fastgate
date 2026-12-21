@@ -70,9 +70,15 @@ pub(crate) const SPEC: Spec = Spec {
         related: &["lint", "typecheck", "run", "check"],
         exit_codes: &[
             (0, "all requested checks passed"),
-            (1, "a rung failed and stopped the ladder"),
+            (
+                1,
+                "a rung failed and stopped the ladder, or a package has a vulnerability that `[vulnerabilities] fail-on` calls red",
+            ),
             (2, "the command line is invalid"),
-            (3, "one or more required checks could not run"),
+            (
+                3,
+                "one or more required checks could not run, or with `fail-on` a package could not be checked",
+            ),
             (130, "the ladder was interrupted"),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/gate.json")),
@@ -97,7 +103,7 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, typecheck unit and Clippy unit, unless `[cache] reuse = false` [default]",
+            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless `[cache] reuse = false` [default]",
         ))
         .arg(
             toggle(

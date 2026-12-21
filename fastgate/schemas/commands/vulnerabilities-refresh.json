@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate vulnerabilities refresh --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Where the lists come from: osv.dev, or the address FASTGATE_ADVISORIES names."
+        },
+        "cleared_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The size of the lists that --clear removed; null without it."
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "language",
+              "records",
+              "error"
+            ],
+            "properties": {
+              "language": {
+                "enum": [
+                  "rust",
+                  "npm",
+                  "python",
+                  "go",
+                  "dotnet"
+                ]
+              },
+              "records": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "How many records were read: all of them, or the changed ones. null: it failed."
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "description": "The lists that were read. The others were read a moment ago by another refresh."
+        }
+      }
+    }
+  ]
+}

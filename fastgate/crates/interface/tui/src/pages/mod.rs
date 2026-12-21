@@ -16,6 +16,7 @@ pub(crate) mod said;
 mod setup;
 mod soon;
 mod speed;
+mod vulnerabilities;
 mod which;
 pub(crate) use act::{Copied, Enter};
 
@@ -35,6 +36,8 @@ pub enum Page {
     Disk,
     Analytics,
     Improve,
+    /// What the public lists say of each project's packages.
+    Vulnerabilities,
     /// Every setting in force here, with where it comes from. It changes nothing.
     InForce,
     /// What this machine lets fastgate do, and the settings kept for every project on it.
@@ -53,7 +56,7 @@ pub enum Page {
 
 impl Page {
     /// In the order of the side menu, which the menu's arrows follow.
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -61,6 +64,7 @@ impl Page {
         Page::Disk,
         Page::Analytics,
         Page::Improve,
+        Page::Vulnerabilities,
         Page::RemoteCi,
         Page::SlopGuard,
         Page::InForce,
@@ -80,6 +84,7 @@ impl Page {
             Self::Disk => "Disk",
             Self::Analytics => "Analytics",
             Self::Improve => "Improve",
+            Self::Vulnerabilities => "Vulnerabilities",
             Self::InForce => "In force",
             Self::Global => "Global",
             Self::Project => "Project",
@@ -91,9 +96,12 @@ impl Page {
         }
     }
 
-    /// Its name in the side menu, which has 15 cells for it.
+    /// Its name in the side menu, which has 15 cells for it, and fewer beside a count.
     pub(crate) fn menu_name(self) -> &'static str {
-        self.title()
+        match self {
+            Self::Vulnerabilities => "Vulnerable",
+            _ => self.title(),
+        }
     }
 
     /// What the page answers.
@@ -106,6 +114,7 @@ impl Page {
             Self::Disk => "What writes to my disk, and how much?",
             Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
+            Self::Vulnerabilities => "Which packages have a known vulnerability?",
             Self::Global => "What may fastgate use on this machine?",
             Self::Project => "What does this project set for everyone?",
             Self::Local => "What do you set for yourself here?",
@@ -167,7 +176,8 @@ impl Page {
     }
 
     /// The digit that opens it, in the order of the side menu. A page past the ninth or coming
-    /// soon has none, because `0` beside a name reads as a count; Tab and a click reach it.
+    /// soon has none, because `0` beside a name reads as a count; Tab and a click reach it. Nor
+    /// has Vulnerabilities, so every other page keeps the digit people know it by.
     pub(crate) fn key(self) -> Option<char> {
         Some(match self {
             Page::Now => '1',
@@ -179,7 +189,8 @@ impl Page {
             Page::Improve => '7',
             Page::InForce => '8',
             Page::Global => '9',
-            Page::Project
+            Page::Vulnerabilities
+            | Page::Project
             | Page::Local
             | Page::Export
             | Page::Integrations
@@ -196,6 +207,11 @@ impl Page {
         let at = at.rem_euclid(Self::ALL.len() as i8);
         Self::ALL[usize::try_from(at).unwrap_or(0)]
     }
+}
+
+/// How many findings on Vulnerabilities the menu points at.
+pub(crate) fn vulnerable(cx: &Cx<'_>) -> Result<usize, Gap> {
+    vulnerabilities::needs_a_look(cx)
 }
 
 /// What a page says once, when it is made.
@@ -589,6 +605,7 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Speed => speed::model(cx),
         Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
+        Page::Vulnerabilities => vulnerabilities::model(cx),
         Page::Global => setup::model(cx, setup::Shelf::Machine),
         Page::Project => setup::model(cx, setup::Shelf::Project),
         Page::Local => setup::model(cx, setup::Shelf::Local),

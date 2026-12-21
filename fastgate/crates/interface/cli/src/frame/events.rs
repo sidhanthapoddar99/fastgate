@@ -18,6 +18,7 @@ pub(crate) use log::{Place as LogPlace, report_text, save};
 pub(crate) use observe::Plan;
 
 use super::emit::{self, Printed};
+use crate::commands::vulnerabilities::{self, Judged};
 use crate::frame::render;
 use crate::runview::{
     costs,
@@ -93,6 +94,8 @@ struct State {
     show_insights: bool,
     /// The look for a newer fastgate beside a person's run.
     daily: Option<crate::commands::update::daily::Daily>,
+    /// The check of the project's packages beside the run.
+    packages: Option<JoinHandle<Judged>>,
     progress: observe::Progress,
 }
 
@@ -147,6 +150,15 @@ impl Stream {
         if let Some(failure) = failures::first_reported(&doc) {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
+        let packages = self.live.lock().packages.take();
+        // Nobody waits for more after an interrupt.
+        let packages = packages.filter(|_| printed.exit != 130);
+        let packages = packages.and_then(|check| check.join().ok());
+        if let Some(judged) = &packages
+            && doc["command"] == "run"
+        {
+            doc["vulnerabilities"] = judged.document.clone();
+        }
         let elapsed_ms = self.live.elapsed_ms();
         let (written, timings, advice) = {
             let _report = fastgate_base::trace::span("report");
@@ -166,6 +178,12 @@ impl Stream {
         };
         let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         printed.stdout.push_str(&advice);
+        if self.live.mode == Mode::Live
+            && let Some(line) = packages.and_then(|judged| judged.line)
+        {
+            printed.stdout.push_str(&line);
+            printed.stdout.push('\n');
+        }
         let daily = self.live.lock().daily.take();
         if let Some(daily) = daily {
             printed.stdout.push_str(&daily.finish(printed.exit));
@@ -304,6 +322,13 @@ impl Live {
 
     pub(crate) fn daily(&self, daily: Option<crate::commands::update::daily::Daily>) {
         self.lock().daily = daily;
+    }
+
+    /// Checks the project's packages beside the run.
+    pub(crate) fn packages(&self, project: vulnerabilities::Project) {
+        let check = move || project.judge(None);
+        let started = std::thread::Builder::new().name("packages".into());
+        self.lock().packages = started.spawn(check).ok();
     }
 
     pub(crate) fn run_id(&self, run_id: &str) {

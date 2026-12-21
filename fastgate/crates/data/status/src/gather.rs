@@ -16,13 +16,14 @@ mod insights;
 mod local;
 mod roots;
 mod stored_parts;
+mod vulnerabilities;
 mod window;
 
 pub use commands::Runs;
 
 use crate::doc::{
     BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, Disks, FORMAT, Listed,
-    NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Status,
+    NOT_READ, Part, Point, ProjectInsights, Remote, RunsAsk, Status, Vulnerabilities,
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
@@ -31,6 +32,7 @@ use fastgate_base::time::{millis, now_ms};
 use fastgate_queue::CpuWindow;
 use fastgate_schedule::Limits;
 use fastgate_workspace::config::LoadOptions;
+use fastgate_workspace::config::keys::vulnerabilities::GlobalVulnerabilitiesSection;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,6 +105,7 @@ pub struct Gatherer {
     cases: Option<Stored<CaseLists>>,
     cases_wanted: bool,
     insights: insights::Reader,
+    vulnerabilities: vulnerabilities::Reader,
     commands: commands::Reader,
     /// Whose newest commands the document lists, and how many: `[retention] listed-runs`.
     listed: Listed,
@@ -130,6 +133,7 @@ struct Live {
     builds: Part<Builds>,
     disks: Part<Disks>,
     insights: Part<ProjectInsights>,
+    vulnerabilities: Part<Vulnerabilities>,
 }
 
 /// Whether a run that held a lease is there no more.
@@ -146,6 +150,7 @@ fn one_left(before: &Part<crate::doc::QueueView>, now: &Part<crate::doc::QueueVi
 struct Slow {
     at: Instant,
     limits: Result<Limits, String>,
+    vulnerabilities: Result<GlobalVulnerabilitiesSection, String>,
     config: read::config::Read,
 }
 
@@ -165,6 +170,7 @@ impl Gatherer {
             failures: fastgate_analytics::timings::KnownFailures::default(),
             cases: None,
             insights: insights::Reader::default(),
+            vulnerabilities: vulnerabilities::Reader::default(),
             commands: commands::Reader::default(),
             activity: activity::Reader::default(),
             runs_window: window::Reader::default(),
@@ -187,6 +193,7 @@ impl Gatherer {
         self.failures = fastgate_analytics::timings::KnownFailures::default();
         self.cases = None;
         self.insights = insights::Reader::default();
+        self.vulnerabilities = vulnerabilities::Reader::default();
         self.commands = commands::Reader::default();
         self.activity.forget();
         self.disks = disks::Reader::default();
@@ -239,6 +246,8 @@ impl Gatherer {
         let disks = self.disks.get(&folders, self.commands.disks(), now, at_ms);
         let config = self.slow.as_ref().map(|s| &s.config);
         let insights = self.insights.get(&self.setup.home, config, now, at_ms);
+        let set = self.slow.as_ref().map(|s| &s.vulnerabilities);
+        let vulnerabilities = (self.vulnerabilities).get(&self.setup.home, set, now, at_ms);
         let live = Live {
             machine,
             queue: look.queue,
@@ -246,6 +255,7 @@ impl Gatherer {
             builds,
             disks,
             insights,
+            vulnerabilities,
         };
         let status = self.document(live, now, at_ms);
         self.remember(status)
@@ -275,6 +285,7 @@ impl Gatherer {
                 Err(why) => Part::Unknown { why },
             },
             insights: Some(live.insights),
+            vulnerabilities: Some(live.vulnerabilities),
             commands: Some(self.commands.part()),
             disks: Some(live.disks),
             activity: self.activity.part(),
@@ -392,6 +403,8 @@ impl Gatherer {
                 parsed.starve_after,
             ))
         });
+        let vulnerabilities = global.as_ref().map_err(Clone::clone);
+        let vulnerabilities = vulnerabilities.map(|global| global.global.vulnerabilities.clone());
         if self.setup.runs == Runs::Setting {
             self.listed.limit = commands::listed_runs(global.as_ref().ok());
         }
@@ -404,6 +417,7 @@ impl Gatherer {
         self.slow = Some(Slow {
             at: now,
             limits,
+            vulnerabilities,
             config,
         });
     }

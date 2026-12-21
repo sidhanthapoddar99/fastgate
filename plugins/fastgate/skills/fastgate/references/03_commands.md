@@ -90,7 +90,7 @@ Runs four rungs in order, under one share of the machine:
 | test | the selected test targets, as `fastgate run` would |
 | check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
 
-A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy` or `ty` unit reuses its pass, and from 0.5.2 a Clippy unit does too, on either rung (`04_reuse.md` § Typecheck and Clippy units). Other native lint and format units run every time.
+A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy` or `ty` unit reuses its pass, and from 0.5.2 a Clippy unit does too, on either rung, and a rustfmt unit that checks its full scope (`04_reuse.md` § Typecheck, Clippy and rustfmt units). Other native lint and format units run every time.
 
 | A rung ends as | Meaning | The gate |
 |---|---|---|
@@ -174,6 +174,24 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 `fastgate drift --base main` looks at the branch's diff for two signs that an agent drifted: a change that weakens a test, such as a new skip or a looser numeric bound (FG1017), and five or more fix or revert commits in a day that keep growing one folder (FG1018). It exits 1 when it finds either, 0 when it finds none and 3 when Git cannot be read. Bare `fastgate drift` compares with `HEAD`, so it sees only uncommitted edits.
 
 Run it before you hand over a branch, beside `fastgate gate --delta main`. A finding is a question to answer in your reply, not a failure to hide: say why the test changed, or undo the change.
+
+## `fastgate vulnerabilities`
+
+`fastgate vulnerabilities`, short `fastgate vulns`, checks the exact versions in the project's lockfiles against the lists of known vulnerabilities on this machine: Cargo, npm, Bun, pnpm, yarn, uv, Poetry, pinned `requirements*.txt`, `go.mod` and NuGet. It never asks the network, and no package name leaves the machine. It exits 0 when everything was checked, 1 when a finding is as bad as the project's `fail-on`, and 3 when something is unknown (FG5021).
+
+```sh
+fastgate vulnerabilities                    # the findings by package, what is unknown, and how old the lists are
+fastgate vulnerabilities --all              # every record on its own, with notices and accepted ones
+fastgate vulnerabilities refresh            # reads the lists again now, and waits; the one part that uses the network
+fastgate vulnerabilities refresh --clear    # removes the lists from this machine
+fastgate vulnerabilities show CVE-2021-44906   # what the lists here say of one advisory
+```
+
+- Every `fastgate run` and `fastgate gate` does the same check and ends with one line when there is something to say. `02_config.md` § Known vulnerabilities says how a project makes a gate red for it.
+- The lists refresh by themselves once a day, in a process of their own that starts after a run's answer, so nothing waits for it. CI never does this, so run `refresh` in a step there. Run it by hand on a new machine when you want an answer at once.
+- "Not known" is not "safe". Each line names what settles it. Never report a project as free of vulnerabilities while a line is left there.
+- Raise the package to the version after the arrow to end a finding, then run the project's tests. "Brought in by" names the package to raise when the project does not name this one itself.
+- `13_static-checks.md` § Known vulnerabilities says what the check does not see.
 
 ## Updating fastgate
 

@@ -8,16 +8,16 @@
  │ 5     │ │ in 1 project │ │ 2 projects │ │ was 9% ▲     │ │ 1 today         │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
  │ 7     │ ╭ Causes ──────────────────────────────────────────────── 4 of 15 ─╮
- │ ·     │ │    SINCE      KIND       TEST                WHERE          LAST │
+ │ · !2  │ │    SINCE      KIND       TEST                WHERE          LAST │
  │ ·     │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │
- │ 8     │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │
- │ 9 !1  │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │
- │ ·     │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │
+ │ ·     │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │
+ │ 8     │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │
+ │ 9 !1  │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
- │ ?     │ │ Test      sidebar: keeps its width                               │
- │ ·     │ │ │ timed out after 30s waiting for .sidebar                       │
- │       │ │ ── Run it again ──────────────────────────────── [copy] c copies │
+ │ ·     │ │ Test      sidebar: keeps its width                               │
+ │ ?     │ │ │ timed out after 30s waiting for .sidebar                       │
+ │ ·     │ │ ── Run it again ──────────────────────────────── [copy] c copies │
  │       │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its     │
  │       │ │ │ width'                                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -34,7 +34,7 @@
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
  │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 15, all passing now ─╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
- │                    │ │▌✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
+ │ Vulnerable    !2 · │ │▌✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
  │ Remote CI        · │ │ ✗ failing     new 13:12  assertion  create_returns_201        ● harbor · api          14:02 │
  │ Slop guard       · │ │ ! not run     new 13:48  not run    uv was not found on PATH  ● lumen · gate          13:48 │
  │                    │ │ ~ sometimes   2 Dec      failed     a_full_machine_waits      ● fastgate · fastgate   11:08 │
@@ -75,20 +75,20 @@
  │ Disk             5 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────╯
  │ Analytics        6 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────── ✗ failing ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      sidebar: keeps its width                       │
- │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web      14:24 │ │ Kind      failed                                         │
- │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api      14:02 │ │                                                          │
- │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate      13:48 │ │ ── Why ───────────────────────────────────────────────── │
- │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate          11:08 │ │ │ timed out after 30s waiting for .sidebar               │
- │ Settings           │ │ ~  9 Dec      failed     binds_once          ● lumen · unit        Thu │ │                                                          │
- │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api        Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web               │
- │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint     Fri │ │                                                          │
- │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api        Fri │ │ slot-3    failed 14:24, and no pass is kept              │
- │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate            Fri │ │                                                          │
- │ Export           · │ │ ✓  10 Dec     failed     case                ● harbor · types      Thu │ │ Met       once                                           │
- │                    │ │ ✓  10 Dec     failed     case                ● build               Thu │ │                                                          │
- │ Help             ? │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Integrations     · │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
- │                    │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────── [copy] c copies │
+ │ Vulnerable    !2 · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web      14:24 │ │ Kind      failed                                         │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api      14:02 │ │                                                          │
+ │ Remote CI        · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate      13:48 │ │ ── Why ───────────────────────────────────────────────── │
+ │ Slop guard       · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate          11:08 │ │ │ timed out after 30s waiting for .sidebar               │
+ │                    │ │ ~  9 Dec      failed     binds_once          ● lumen · unit        Thu │ │                                                          │
+ │ Settings           │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api        Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web               │
+ │ In force         8 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint     Fri │ │                                                          │
+ │ Global        !1 9 │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api        Fri │ │ slot-3    failed 14:24, and no pass is kept              │
+ │ Project          · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate            Fri │ │                                                          │
+ │ Project local    · │ │ ✓  10 Dec     failed     case                ● harbor · types      Thu │ │ Met       once                                           │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● build               Thu │ │                                                          │
+ │                    │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Help             ? │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────── [copy] c copies │
  │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps │
  │                    │ │                                                                        │ │ │ its width'                                             │
  │                    │ │                                                                        │ │                                                          │
@@ -124,7 +124,7 @@
  │ Disk             5 │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯
  │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 16, all passing now ─╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                  WHERE                        LAST │
- │                    │ │▌✗ failing     new 13:12  failed     error[E0425]: canno…  ● harbor · api and 3 more   14:27 │
+ │ Vulnerable    !2 · │ │▌✗ failing     new 13:12  failed     error[E0425]: canno…  ● harbor · api and 3 more   14:27 │
  │ Remote CI        · │ │ ✗ failing     new 14:24  failed     sidebar: keeps its …  ● harbor · web              14:24 │
  │ Slop guard       · │ │ ✗ failing     new 13:12  assertion  create_returns_201    ● harbor · api              14:02 │
  │                    │ │ ! not run     new 13:48  not run    uv was not found on…  ● lumen · gate              13:48 │
@@ -165,7 +165,7 @@
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
  │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 15, all passing now ─╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
- │                    │ │ ✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
+ │ Vulnerable    !2 · │ │ ✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
  │ Remote CI        · │ │▌✗ failing     new 13:12  assertion  create_returns_201        ● harbor · api          14:02 │
  │ Slop guard       · │ │ ! not run     new 13:48  not run    uv was not found on PATH  ● lumen · gate          13:48 │
  │                    │ │ ~ sometimes   2 Dec      failed     a_full_machine_waits      ● fastgate · fastgate   11:08 │
@@ -205,7 +205,8 @@
  │ 5     │ │              │ │            │ │              │ │                 │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
  │ 7     │ ╭ Causes ──────────────────────────────────────────────────────────╮
- │ ·     │ │ The kept runs are unknown: the store is locked.                  │
+ │ · ?   │ │ The kept runs are unknown: the store is locked.                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ 9     │ │                                                                  │
@@ -214,7 +215,6 @@
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -232,6 +232,7 @@
  │ 7     │ ╭ Causes ──────────────────────────────────────────────────────────╮
  │ ·     │ │ No run in the last 7 days. Start one with `fastgate run` in a    │
  │ ·     │ │ project.                                                         │
+ │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -239,7 +240,6 @@
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -255,16 +255,16 @@
  │ 5     │ │ in 1 project │ │ 2 projects │ │ not counted before │ │ 1 today   │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰────────────────────╯ ╰───────────╯
  │ 7     │ ╭ Causes ──────────────────────────────────────────────────────────╮
- │ ·     │ │    SINCE      KIND       TEST                WHERE          LAST │
+ │ · !2  │ │    SINCE      KIND       TEST                WHERE          LAST │
  │ ·     │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests   3 Dec │
+ │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ 9 !1  │ │                                                                  │
- │ ·     │ │                                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ────────────────────────────────────────── ✓ passes now ─╮
- │ ?     │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leav… │
- │ ·     │ │                                                                  │
- │       │ │ │ assertion `left != right` failed: Output { and 9 more lines    │
+ │ ·     │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leav… │
+ │ ?     │ │                                                                  │
+ │ ·     │ │ │ assertion `left != right` failed: Output { and 9 more lines    │
  │       │ │ Compared  left   Some(0) and 2 more lines                        │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -281,7 +281,7 @@
  │ Disk             5 │ ╰────────────────────╯ ╰───────────────────╯ ╰────────────────────────╯ ╰─────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                   WHERE                       LAST │
- │                    │ │▌✓ passes now  3 Dec      assertion  an_interrupted_audit…  ● fastgate · cli-tests     3 Dec │
+ │ Vulnerable    !2 · │ │▌✓ passes now  3 Dec      assertion  an_interrupted_audit…  ● fastgate · cli-tests     3 Dec │
  │ Remote CI        · │ │                                                                                             │
  │ Slop guard       · │ │                                                                                             │
  │                    │ │                                                                                             │
@@ -322,20 +322,20 @@
  │ Disk             5 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────╯
  │ Analytics        6 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────── ✓ passes now ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud │
- │                    │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            │
- │ Remote CI        · │ │                                                                        │ │ Kind      assertion                                      │
- │ Slop guard       · │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── │
- │ Settings           │ │                                                                        │ │ │ assertion `left != right` failed: Output {             │
- │ In force         8 │ │                                                                        │ │ │   status: ExitStatus(unix_wait_status(0)),             │
- │ Global        !1 9 │ │                                                                        │ │ │   stdout:                                              │
- │ Project          · │ │                                                                        │ │ │     {                                                  │
- │ Project local    · │ │                                                                        │ │ │       "schema_version": 1,                             │
- │ Export           · │ │                                                                        │ │ │       "command": "check",                              │
- │                    │ │                                                                        │ │ │       "ok": true,                                      │
- │ Help             ? │ │                                                                        │ │ │       "exit_code": 0,                                  │
- │ Integrations     · │ │                                                                        │ │ │       "summary": {                                     │
- │                    │ │                                                                        │ │ │         "file": "/tmp/.fastgate-1000…                  │
+ │ Vulnerable    !2 · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            │
+ │                    │ │                                                                        │ │ Kind      assertion                                      │
+ │ Remote CI        · │ │                                                                        │ │                                                          │
+ │ Slop guard       · │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── │
+ │                    │ │                                                                        │ │ │ assertion `left != right` failed: Output {             │
+ │ Settings           │ │                                                                        │ │ │   status: ExitStatus(unix_wait_status(0)),             │
+ │ In force         8 │ │                                                                        │ │ │   stdout:                                              │
+ │ Global        !1 9 │ │                                                                        │ │ │     {                                                  │
+ │ Project          · │ │                                                                        │ │ │       "schema_version": 1,                             │
+ │ Project local    · │ │                                                                        │ │ │       "command": "check",                              │
+ │ Export           · │ │                                                                        │ │ │       "ok": true,                                      │
+ │                    │ │                                                                        │ │ │       "exit_code": 0,                                  │
+ │ Help             ? │ │                                                                        │ │ │       "summary": {                                     │
+ │ Integrations     · │ │                                                                        │ │ │         "file": "/tmp/.fastgate-1000…                  │
  │                    │ │                                                                        │ │ Compared  left   Some(0)                                 │
  │                    │ │                                                                        │ │           right  Some(0)                                 │
  │                    │ │                                                                        │ │                  the two are equal                       │
@@ -371,20 +371,20 @@
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result         │
- │                    │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests            interrupted.rs            1   3 Dec │ │ Kind      assertion                                                                 │
- │ Remote CI        · │ │                                                                                                         │ │                                                                                     │
- │ Slop guard       · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
- │                    │ │                                                                                                         │ │ │ assertion `left != right` failed: Output {                                        │
- │ Settings           │ │                                                                                                         │ │ │   status: ExitStatus(unix_wait_status(0)),                                        │
- │ In force         8 │ │                                                                                                         │ │ │   stdout:                                                                         │
- │ Global        !1 9 │ │                                                                                                         │ │ │     {                                                                             │
- │ Project          · │ │                                                                                                         │ │ │       "schema_version": 1,                                                        │
- │ Project local    · │ │                                                                                                         │ │ │       "command": "check",                                                         │
- │ Export           · │ │                                                                                                         │ │ │       "ok": true,                                                                 │
- │                    │ │                                                                                                         │ │ │       "exit_code": 0,                                                             │
- │ Help             ? │ │                                                                                                         │ │ │       "summary": {                                                                │
- │ Integrations     · │ │                                                                                                         │ │ │         "file": "/tmp/.fastgate-1000…                                             │
- │                    │ │                                                                                                         │ │ Compared  left   Some(0)                                                            │
+ │ Vulnerable    !2 · │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests            interrupted.rs            1   3 Dec │ │ Kind      assertion                                                                 │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Remote CI        · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │ Slop guard       · │ │                                                                                                         │ │ │ assertion `left != right` failed: Output {                                        │
+ │                    │ │                                                                                                         │ │ │   status: ExitStatus(unix_wait_status(0)),                                        │
+ │ Settings           │ │                                                                                                         │ │ │   stdout:                                                                         │
+ │ In force         8 │ │                                                                                                         │ │ │     {                                                                             │
+ │ Global        !1 9 │ │                                                                                                         │ │ │       "schema_version": 1,                                                        │
+ │ Project          · │ │                                                                                                         │ │ │       "command": "check",                                                         │
+ │ Project local    · │ │                                                                                                         │ │ │       "ok": true,                                                                 │
+ │ Export           · │ │                                                                                                         │ │ │       "exit_code": 0,                                                             │
+ │                    │ │                                                                                                         │ │ │       "summary": {                                                                │
+ │ Help             ? │ │                                                                                                         │ │ │         "file": "/tmp/.fastgate-1000…                                             │
+ │ Integrations     · │ │                                                                                                         │ │ Compared  left   Some(0)                                                            │
  │                    │ │                                                                                                         │ │           right  Some(0)                                                            │
  │                    │ │                                                                                                         │ │                  the two are equal                                                  │
  │                    │ │                                                                                                         │ │                                                                                     │
@@ -420,20 +420,20 @@
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      unseen::spelled::a_prefix_matches_its_word                                │
- │                    │ │▌✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │ Kind      assertion                                                                 │
- │ Remote CI        · │ │                                                                                                         │ │                                                                                     │
- │ Slop guard       · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
- │                    │ │                                                                                                         │ │ │ assertion `left == right` failed                                                  │
- │ Settings           │ │                                                                                                         │ │ Compared  left   ["s"]                                                              │
- │ In force         8 │ │                                                                                                         │ │           right  ["s", "t"]                                                         │
- │ Global        !1 9 │ │                                                                                                         │ │                      ^ first difference                                             │
- │ Project          · │ │                                                                                                         │ │                                                                                     │
- │ Project local    · │ │                                                                                                         │ │ Where     crates/workspace/tests/unseen/spelled.rs:144:5 · fastgate                 │
- │ Export           · │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ slot-1    failed Fri 10:30, passed again Fri 11:00                                  │
- │ Help             ? │ │                                                                                                         │ │                                                                                     │
- │ Integrations     · │ │                                                                                                         │ │ Met       in 2 runs, first 11 Dec                                                   │
+ │ Vulnerable    !2 · │ │▌✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │ Kind      assertion                                                                 │
  │                    │ │                                                                                                         │ │                                                                                     │
+ │ Remote CI        · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │ Slop guard       · │ │                                                                                                         │ │ │ assertion `left == right` failed                                                  │
+ │                    │ │                                                                                                         │ │ Compared  left   ["s"]                                                              │
+ │ Settings           │ │                                                                                                         │ │           right  ["s", "t"]                                                         │
+ │ In force         8 │ │                                                                                                         │ │                      ^ first difference                                             │
+ │ Global        !1 9 │ │                                                                                                         │ │                                                                                     │
+ │ Project          · │ │                                                                                                         │ │ Where     crates/workspace/tests/unseen/spelled.rs:144:5 · fastgate                 │
+ │ Project local    · │ │                                                                                                         │ │                                                                                     │
+ │ Export           · │ │                                                                                                         │ │ slot-1    failed Fri 10:30, passed again Fri 11:00                                  │
+ │                    │ │                                                                                                         │ │                                                                                     │
+ │ Help             ? │ │                                                                                                         │ │ Met       in 2 runs, first 11 Dec                                                   │
+ │ Integrations     · │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
@@ -469,7 +469,7 @@
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
- │                    │ │▌✓ passes now  8 Dec      failed     names_no_change           ● harbor · vector         Tue │
+ │ Vulnerable    !2 · │ │▌✓ passes now  8 Dec      failed     names_no_change           ● harbor · vector         Tue │
  │ Remote CI        · │ │                                                                                             │
  │ Slop guard       · │ │                                                                                             │
  │                    │ │                                                                                             │
@@ -510,7 +510,7 @@
  │ Disk             5 │ ╰────────────────────╯ ╰───────────────────╯ ╰────────────────────────╯ ╰─────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
  │ Improve          7 │ │ NOW           SINCE      KIND       TEST                   WHERE                       LAST │
- │                    │ │▌✓ passes now  1 Dec      panic      this_repository_loads  ● notebook · rust          1 Dec │
+ │ Vulnerable    !2 · │ │▌✓ passes now  1 Dec      panic      this_repository_loads  ● notebook · rust          1 Dec │
  │ Remote CI        · │ │                                                                                             │
  │ Slop guard       · │ │                                                                                             │
  │                    │ │                                                                                             │

@@ -46,6 +46,8 @@ pub(crate) enum Act {
     Narrowed,
     /// Move the selected suggestion's status on.
     Mark,
+    /// Read the lists of known vulnerabilities again.
+    ReadLists,
     Copy,
     /// The run the selected row came from, on the Runs page.
     OpenRun,
@@ -128,6 +130,7 @@ impl App {
             Act::Range => self.range(),
             Act::Narrowed => self.narrowed(),
             Act::Mark => return self.mark(),
+            Act::ReadLists => return self.read_lists(),
             Act::Copy => return self.copy(),
             Act::OpenRun => {
                 self.open_linked_run();
@@ -251,6 +254,9 @@ impl App {
                 Page::Improve => {
                     "Improve always looks at 7 days, because one day holds too few runs."
                 }
+                Page::Vulnerabilities => {
+                    "Vulnerabilities shows what the lists say now, so it has no time range."
+                }
                 page if page.is_setup() => "Settings have no time range.",
                 _ => "This page is coming soon and has no time range.",
             };
@@ -262,7 +268,7 @@ impl App {
 
     /// Shows or hides narrowed runs on every page with the filter line.
     fn narrowed(&mut self) {
-        if !filter::has_line(self.page) || self.page.is_setup() {
+        if !filter::counts_runs(self.page) {
             self.say("This page has no runs to hide.");
             return;
         }
@@ -276,6 +282,16 @@ impl App {
             false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
         });
         self.need = Need::Person;
+    }
+
+    /// The page keeps the old lists until the new ones are here.
+    fn read_lists(&mut self) -> Vec<Effect> {
+        if self.page != Page::Vulnerabilities {
+            self.say("Only Vulnerabilities has lists to read again.");
+            return Vec::new();
+        }
+        self.say("Reading the lists again. The page follows when they are here.");
+        vec![Effect::ReadLists]
     }
 
     /// The days every page counts. Analytics alone has 92 days; the other pages keep the days

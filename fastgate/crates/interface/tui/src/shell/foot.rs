@@ -145,6 +145,10 @@ fn deeper(app: &App) -> String {
         Enter::Go {
             page: Page::Speed, ..
         } => "its times",
+        Enter::Go {
+            page: Page::Vulnerabilities,
+            ..
+        } => "its findings",
         Enter::Go { .. } => "its runs",
         Enter::Runs { project, .. } => {
             let name = app.cx().map(|cx| cx.facts.names.project(&project));
@@ -191,6 +195,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         }
         if app.page.has_range() {
             hints.push(at(Act::Range, "range", 5));
+        }
+        if app.page == Page::Vulnerabilities {
+            hints.push(at(Act::ReadLists, "read lists", 8));
         }
         if app.page == Page::Analytics {
             hints.push(at(Act::Tab(1), "tab", 2));

@@ -60,6 +60,8 @@ pub(super) fn run(
     };
     let mut warnings = supervise(ctx, args, mode, &locked, report)?;
     warnings.extend(local);
+    // Under the lock and before the last look at the commit, so it is the tree the rungs saw.
+    report.judge_packages();
     report.exact = super::exact::confirm(args, &locked.selection.inputs.repo)?;
     Ok(warnings)
 }
@@ -201,6 +203,11 @@ fn supervise(
         picked: Vec::new(),
         saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
+    report.packages = Some(crate::commands::vulnerabilities::Project::of(
+        &home,
+        &inputs.loaded,
+        Some(&project),
+    ));
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
     warnings.extend(crate::commands::cache::record_limit(
         &home,

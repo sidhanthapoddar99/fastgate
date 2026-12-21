@@ -122,6 +122,9 @@ pub const NO_TUI_ENV: &str = "FASTGATE_NO_TUI";
 /// A folder or an address laid out as GitHub's releases, where updates come from instead.
 pub const RELEASES_ENV: &str = "FASTGATE_RELEASES";
 
+/// An address laid out as OSV's, where the lists of known vulnerabilities come from instead.
+pub const ADVISORIES_ENV: &str = "FASTGATE_ADVISORIES";
+
 // What a run gives its commands.
 
 /// The memory guard: `required`, or `off` on a machine with no user systemd.
@@ -194,7 +197,7 @@ pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
 pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 37] = [
+pub const ALL: [&str; 38] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -210,6 +213,7 @@ pub const ALL: [&str; 37] = [
     TMPFS_DIR_ENV,
     NO_TUI_ENV,
     RELEASES_ENV,
+    ADVISORIES_ENV,
     GUARD_ENV,
     SLICE_ENV,
     JUNIT_ENV,

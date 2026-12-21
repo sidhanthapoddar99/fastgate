@@ -1,0 +1,174 @@
+//! Vulnerabilities as a person sees it.
+
+use crate::app::Effect;
+use crate::pages::Page;
+use crate::testing::{Stage, blank, committed, fits, fresh, story};
+use fastgate_status::{Part, Status, Vulnerabilities};
+
+const HARBOR: &str = "harbor-3c1d2e4f5a6b";
+/// No digit opens the page: it is the one after Improve.
+const OPEN: &str = "7 esc tab enter";
+
+fn seen(doc: &mut Status) -> &mut Vulnerabilities {
+    match &mut doc.vulnerabilities {
+        Some(Part::Read(seen)) => seen,
+        _ => panic!("the story has packages"),
+    }
+}
+
+/// The page over `doc`, of every project or of the one of this name, after these keys.
+fn stage(doc: Status, project: Option<&str>, keys: &str, size: (u16, u16)) -> Stage {
+    let mut s = Stage::new(doc);
+    s.styled(size.0, size.1);
+    s.press(OPEN);
+    assert_eq!(s.app().page, Page::Vulnerabilities);
+    if let Some(name) = project {
+        s.press(&format!("p {name} enter"));
+    }
+    s.press(keys);
+    s
+}
+
+fn at(doc: Status, project: Option<&str>, keys: &str, size: (u16, u16)) -> String {
+    stage(doc, project, keys, size).screen(size.0, size.1)
+}
+
+const WIDE: (u16, u16) = (160, 48);
+
+#[test]
+fn a_project_nobody_checked_has_no_numbers() {
+    let mut doc = story();
+    seen(&mut doc).projects.retain(|p| p.project != HARBOR);
+    let screen = at(doc, Some("harbor"), "", (120, 40));
+    let tiles: Vec<&str> = screen.lines().skip(4).take(3).collect();
+    let tiles = tiles.join("\n");
+    assert!(!tiles.contains(" 0 "), "{tiles}");
+    assert_eq!(tiles.matches("none checked").count(), 3, "{tiles}");
+    assert!(screen.contains("harbor was not checked yet"), "{screen}");
+}
+
+#[test]
+fn the_committed_screens() {
+    let one = Some("harbor");
+    let mut off = story();
+    seen(&mut off).projects.clear();
+    off.vulnerabilities = Some(Part::None {
+        why: "this machine checks no project, because `enabled = false`".into(),
+    });
+    let mut never = story();
+    for list in &mut seen(&mut never).lists {
+        (list.refreshed_ms, list.error) = (None, None);
+    }
+    let screens = [
+        ("every project at 80 by 24", at(story(), None, "", (80, 24))),
+        (
+            "every project at 120 by 40",
+            at(story(), None, "", (120, 40)),
+        ),
+        ("every project at 160 by 48", at(story(), None, "", WIDE)),
+        ("one project at 80 by 24", at(story(), one, "", (80, 24))),
+        ("one project at 120 by 40", at(story(), one, "", (120, 40))),
+        ("one project at 160 by 48", at(story(), one, "", WIDE)),
+        (
+            "what could not be checked",
+            at(story(), one, "down down down down", (120, 40)),
+        ),
+        ("an accepted finding", at(story(), one, "end up", (120, 40))),
+        ("the lists were never read", at(never, None, "", (120, 40))),
+        (
+            "a machine that checks nothing",
+            at(off, None, "", (120, 40)),
+        ),
+        ("the help", at(story(), None, "?", WIDE)),
+    ];
+    committed(
+        "vulnerabilities",
+        &screens.map(|(name, screen)| (name.to_owned(), screen)),
+    );
+}
+
+#[test]
+fn it_fits_at_every_size_in_every_theme() {
+    let mut deep = story();
+    let projects = &mut seen(&mut deep).projects;
+    let harbor = projects.iter_mut().find(|p| p.project == HARBOR);
+    let harbor = harbor.expect("harbor");
+    harbor.findings[0].package = "@a-long-scope/a-package-with-a-very-long-name".into();
+    harbor.findings[0].version = "10.20.30-beta.400+build.5000".into();
+    harbor.findings[0].title = "a long title ".repeat(20);
+    for doc in [story(), blank(), fresh(), deep] {
+        fits(&doc, OPEN);
+        fits(&doc, &format!("{OPEN} enter"));
+    }
+}
+
+#[test]
+fn what_needs_a_person_stands_first() {
+    let screen = at(story(), None, "", WIDE);
+    let line = |name: &str| {
+        let mut lines = screen.lines().skip_while(|l| !l.contains(" PROJECT "));
+        let found = lines.position(|l| l.split('│').nth(3).is_some_and(|l| l.contains(name)));
+        found.unwrap_or_else(|| panic!("no {name}:\n{screen}"))
+    };
+    let order = ["harbor", "notebook", "lumen", "docs-site", "fastgate"].map(line);
+    assert!(order.is_sorted(), "{order:?}\n{screen}");
+}
+
+#[test]
+fn nothing_unknown_reads_as_safe() {
+    let lumen = at(story(), Some("lumen"), "", WIDE);
+    assert!(lumen.contains("never read here"), "{lumen}");
+    assert!(!lumen.contains("No known vulnerability"), "{lumen}");
+    let mut one = story();
+    let harbor = seen(&mut one);
+    harbor.projects.retain(|p| p.project == HARBOR);
+    harbor.projects[0].findings.retain(|f| f.severity.is_none());
+    let harbor = at(one, None, "", WIDE);
+    assert!(harbor.contains("1 of unknown severity"), "{harbor}");
+    let clean = at(story(), Some("docs"), "", WIDE);
+    assert!(
+        clean.contains("No known vulnerability in the 97 packages"),
+        "{clean}"
+    );
+}
+
+#[test]
+fn enter_shows_a_projects_findings_and_esc_every_project_again() {
+    let mut s = stage(story(), None, "enter", WIDE);
+    assert_eq!(s.app().scope.project.as_deref(), Some(HARBOR));
+    let screen = s.screen(WIDE.0, WIDE.1);
+    assert!(screen.contains("GHSA-aaaa-2222-bbbb"), "{screen}");
+    s.press("esc");
+    assert_eq!(s.app().scope.project, None);
+    assert_eq!(s.app().page, Page::Vulnerabilities);
+}
+
+#[test]
+fn c_copies_the_advisorys_address() {
+    let s = stage(story(), Some("harbor"), "c", WIDE);
+    let copied = Effect::Copy("https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb".into());
+    assert!(s.did.contains(&copied), "{:?}", s.did);
+}
+
+#[test]
+fn u_reads_the_lists_on_this_page_alone() {
+    let mut s = stage(story(), None, "u", WIDE);
+    assert!(s.did.contains(&Effect::ReadLists), "{:?}", s.did);
+    assert!(s.screen(WIDE.0, WIDE.1).contains("Reading the lists again"));
+    let mut elsewhere = Stage::new(story());
+    elsewhere.press("2 enter u");
+    assert!(!elsewhere.did.contains(&Effect::ReadLists));
+    s.send(crate::app::Msg::ListsNotAsked("no network".into()));
+    let screen = s.screen(WIDE.0, WIDE.1);
+    assert!(
+        screen.contains("The lists are not read: no network"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn the_menu_counts_only_what_is_high_or_worse() {
+    let screen = Stage::new(story()).screen(120, 40);
+    let line = screen.lines().find(|l| l.contains("Vulnerable"));
+    assert!(line.expect("its entry").contains("!2"), "{screen}");
+}

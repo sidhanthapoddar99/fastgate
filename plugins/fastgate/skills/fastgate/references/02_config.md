@@ -11,6 +11,7 @@
 - The project's `.fastgate/` folder, and which file takes which key
 - A project with the older layout
 - Skip one case until a day
+- Known vulnerabilities
 - Boundaries, filters and warnings
 - Targets
 - Preparation steps
@@ -79,6 +80,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | Keys and values it adds |
 |---|---|
+| 0.5.2 | `[vulnerabilities]` and `[[vulnerabilities.accept]]` |
 | 0.5.0 | `resources` on a boundary or a target, and the files in `.fastgate/resources/` |
 | 0.4.3 | `[gate.without-paths]` |
 | 0.4.2 | root and nested `.fastignore` files, `runner = "bun-check"` and `[typescript.typecheck] checker` |
@@ -126,6 +128,8 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[share]`, `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
 | `all-targets`, `no-deps` under `[rust]`, `[rust.lint]`, `[rust.typecheck]` | yes | included files only | no (FG2018) | no | no |
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
+| `[vulnerabilities]` `fail-on`, `exclude`, `development`, `accept` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no (FG2018) |
+| `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
 | `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
@@ -170,6 +174,50 @@ owner = "payments"                       # optional
 - FG6039 warns when a full run finds no case of that ID, such as after a rename. The target stores no pass until you fix the entry.
 - `rust`, `pytest`, `cmake` and `command` with `per-file` can leave out exactly one case. With any other runner, and for a Rust doctest, the entry is an error (FG2041), because their patterns could hide another test too. Skip the case in the test's own code there. Under pytest-xdist the run stops.
 - In CMake, a test that sets up a fixture for others, or that shares its name with another, cannot be skipped. The run then stops with exit 3.
+
+## Known vulnerabilities
+
+fastgate checks every project's lockfiles without any setting, and a run and a gate end with one line when there is something to say (`03_commands.md` § `fastgate vulnerabilities`). Set this section when a finding must stop the gate. From 0.5.2.
+
+```toml
+# fastgate.toml
+[vulnerabilities]
+fail-on = "high"                         # low, medium, high or critical; "none", the default, only warns
+exclude = ["examples/**"]                # lockfiles, and manifests without a lockfile, to leave out
+development = false                      # a finding that only development needs never makes the gate red
+
+[[vulnerabilities.accept]]
+id = "GHSA-xvch-5gv4-984h"               # any ID of the finding, such as its CVE number
+package = "minimist"                     # optional: without it, every package the advisory names
+reason = "only the build script reads it, with our own arguments"
+until = 2027-03-01                       # it counts again from this day
+```
+
+- With `fail-on`, a gate exits 1 for a finding as bad or worse, also when every check answered from its last pass. `fastgate run`, and a gate of tests alone, keep their own exit and only show the line.
+- With `fail-on`, a gate also exits 3 for anything that could not be checked: a list never read on this machine, a lockfile that cannot be read, a manifest without a lockfile, or a finding without a severity. Each has a way out: a refresh, a commit, `exclude`, or `accept`.
+- A CI machine is new each time and never reads a list by itself, so its first gate exits 3 until a step before it runs `fastgate vulnerabilities refresh` (`09_wiring.md` § In CI).
+- Ask the user before you accept a finding or widen `exclude`, because both hide a risk that is theirs. An accepted finding stays in the output with its reason and its day. Without a reason or a day it is an error.
+- `development = false` trusts the lockfile. Cargo, Go, NuGet, yarn and `requirements.txt` do not say what only development needs, so there every finding counts.
+- No personal file sets these keys, so everybody's gate gives the same answer.
+
+To make a project's gate stop at findings, take these steps in this order, because the gate exits 3 while anything is unknown:
+
+1. Run `fastgate vulnerabilities refresh`, then `fastgate vulnerabilities`. Read every finding and every line under "Not known".
+2. Raise the packages that have a fix, and run the project's tests. Commit the lockfile that a manifest misses, or list the manifest in `exclude` when nothing there is installed.
+3. For each finding that stays, ask the user whether to accept it, and until when.
+4. Add `fail-on`, set `min-version = "0.5.2"` under `[general]`, and run `fastgate vulnerabilities` again. It must exit 0.
+5. Add the refresh to CI before the gate, and keep the lists between jobs (`09_wiring.md` § In CI). Update every CI runner and machine to 0.5.2 first, because an older fastgate stops at the new section.
+6. Remove the project's own `cargo audit`, `npm audit`, `bun audit` or `pip-audit` unit, because it asks the same lists and sends the package names out. `13_static-checks.md` § Known vulnerabilities says when to keep a scanner.
+
+The machine's owner sets how the lists are kept, in the global config:
+
+```toml
+# fastgate.toml in fastgate's home
+[vulnerabilities]
+enabled = true          # false checks nothing here, so a project with `fail-on` cannot pass its gate on this machine
+refresh-days = 1        # 0 to 30; 0 never reads by itself, for a machine without a network
+npm-malware = false     # true keeps npm's history of malicious packages too, about 220,000 records
+```
 
 ## Boundaries, filters and warnings
 
@@ -911,6 +959,7 @@ reads = ["api/input"]
 | `[external.<name>]` | a folder outside Git that targets read, as `root = "~/models"` with `targets = ["inference"]`. Each listed target never reuses a pass and is selected by every run over a change. `root` must exist as a folder when the config loads, else every command stops (FG2013), so a machine without it cannot load the project |
 | `config-dir` | the folder of the machine settings instead of fastgate's home, for one checkout. It warns on every load (FG2028), the folder must hold a readable `fastgate.toml` (FG2027), and a `[reserve]` there has no effect (FG2029). Prefer `--config-dir` or `FASTGATE_CONFIG_DIR` in CI |
 | `[beta]` | `intelligence.enabled` is reserved and changes nothing yet |
+| `[vulnerabilities]` | what a known vulnerability does to a gate, and in the global config how the lists are kept (§ Known vulnerabilities) |
 | `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes`, `old-builds-after-days`, `old-builds-keep` and `listed-runs`, the newest runs each live view document carries for its other pages; the Runs page lists every kept run in windows (default 1,000, 100 to 10,000; `06_queue-and-status.md`). `clean-old-builds = false` loads as `old-builds-after-days = 0`, with a warning that names the new key; write `old-builds-after-days` |
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last (from 0.4.4). Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |

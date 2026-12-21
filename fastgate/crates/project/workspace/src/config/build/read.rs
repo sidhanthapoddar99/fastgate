@@ -29,6 +29,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         typecheck: section(top, "typecheck", sink),
         gate: section(top, "gate", sink),
         merge: section(top, "merge", sink),
+        vulnerabilities: section(top, "vulnerabilities", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
         retention: section(top, "retention", sink),

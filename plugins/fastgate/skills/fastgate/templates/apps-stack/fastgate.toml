@@ -23,7 +23,9 @@
 #   fastgate run api-fuzz web-fuzz engine-fuzz      property tests and fuzzing
 #   fastgate run api-perf engine-bench              benchmarks: read the numbers, the exit says only that they ran
 #   fastgate run knip api-deptry                    dead code
-#   fastgate run gitleaks api-bandit api-audit web-audit engine-audit   secrets, risky patterns, vulnerable dependencies
+#   fastgate run gitleaks api-bandit                secrets, risky patterns
+# Known-vulnerable dependencies need no unit: from 0.5.2 `fastgate vulnerabilities` reads the
+# lockfiles, and `fail-on` under `[vulnerabilities]` makes a finding stop the gate.
 #   fastgate run clones                             copy-pasted code
 
 [general]

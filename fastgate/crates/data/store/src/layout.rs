@@ -36,10 +36,11 @@ pub enum Area {
     Tui,
     Reports,
     Update,
+    Vulnerabilities,
 }
 
 impl Area {
-    pub const ALL: [Area; 12] = [
+    pub const ALL: [Area; 13] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -52,6 +53,7 @@ impl Area {
         Self::Tui,
         Self::Reports,
         Self::Update,
+        Self::Vulnerabilities,
     ];
 
     /// The entry's name inside the home.
@@ -69,6 +71,7 @@ impl Area {
             Self::Tui => "tui.toml",
             Self::Reports => "reports",
             Self::Update => "update.json",
+            Self::Vulnerabilities => "vulnerabilities",
         }
     }
 
@@ -76,7 +79,12 @@ impl Area {
         match self {
             Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
-            Self::Queue | Self::Tools | Self::Db | Self::Resources | Self::Reports => Kind::Dir,
+            Self::Queue
+            | Self::Tools
+            | Self::Db
+            | Self::Resources
+            | Self::Reports
+            | Self::Vulnerabilities => Kind::Dir,
         }
     }
 
@@ -93,6 +101,7 @@ impl Area {
             Self::Db => "fastgate-db",
             Self::Tui | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
+            Self::Vulnerabilities => "fastgate-vulnerabilities",
         }
     }
 
@@ -124,6 +133,9 @@ impl Area {
                  its maintainers only when the person says yes"
             }
             Self::Update => "when fastgate last looked for a newer release, and what it found",
+            Self::Vulnerabilities => {
+                "the public lists of known vulnerabilities, for every project here, in SQLite"
+            }
         }
     }
 

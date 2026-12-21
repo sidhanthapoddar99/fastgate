@@ -38,13 +38,3 @@ runner = "vitest"
 cwd = "apps/web"
 paths = ["tests/fuzz"]
 selection = "opt-in"
-
-# Known-vulnerable packages in bun.lock, at high severity and above.
-[target.web-audit]
-description = "The web app's dependency advisories"
-runner = "command"
-rung = "check"
-cwd = "apps/web"
-command = ["bun", "audit", "--audit-level=high"]
-cache-inputs = "never"
-selection = "opt-in"

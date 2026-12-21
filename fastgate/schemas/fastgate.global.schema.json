@@ -120,6 +120,15 @@
         "listed-runs": 1000
       }
     },
+    "vulnerabilities": {
+      "$ref": "#/$defs/GlobalVulnerabilitiesSection",
+      "description": "How this machine keeps the lists of known vulnerabilities.",
+      "default": {
+        "enabled": true,
+        "refresh-days": 1,
+        "npm-malware": false
+      }
+    },
     "db": {
       "$ref": "#/$defs/DbSection",
       "description": "Resource budgets for the broker’s test PostgreSQL servers.",
@@ -863,6 +872,31 @@
         }
       },
       "description": "`[retention]`: retention in the fastgate home. Sizes are in bytes."
+    },
+    "GlobalVulnerabilitiesSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Check projects on this machine. Turned off, nothing is read or downloaded, and a project\nwith `fail-on` cannot pass its gate here, because nobody knows then.",
+          "default": true
+        },
+        "refresh-days": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "After how many days the lists are read again, beside a run and never in its way. Zero never\nreads them by itself, for a machine without a network.",
+          "maximum": 30,
+          "default": 1
+        },
+        "npm-malware": {
+          "type": "boolean",
+          "description": "Keep npm's history of malicious packages too, about 220,000 records. The registry removes\nsuch a package within days, so this finds old lockfiles.",
+          "default": false
+        }
+      },
+      "description": "`[vulnerabilities]` of the global config: how this machine keeps the lists of known\nvulnerabilities, which every project here shares."
     },
     "DbSection": {
       "type": "object",

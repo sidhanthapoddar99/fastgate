@@ -63,6 +63,9 @@ pub struct GlobalFile {
     /// Retention of reusable cache entries.
     #[serde(default)]
     pub retention: RetentionSection,
+    /// How this machine keeps the lists of known vulnerabilities.
+    #[serde(default)]
+    pub vulnerabilities: super::vulnerabilities::GlobalVulnerabilitiesSection,
     /// Resource budgets for the broker’s test PostgreSQL servers.
     #[serde(default)]
     pub db: super::database::DbSection,
@@ -311,6 +314,7 @@ pub const GLOBAL_KEYS: &[&str] = &[
     "ram",
     "reserve",
     "retention",
+    "vulnerabilities",
     "db",
     "resources",
 ];

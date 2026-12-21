@@ -8,16 +8,16 @@
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
  │ 7     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
- │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ · !2  │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
  │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
- │ 8     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
- │ 9 !1  │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
- │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
+ │ ·     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ 8     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
+ │ 9 !1  │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │ ?     │ │ Time         2m 41s  no usual time yet                           │
- │ ·     │ │ Project      harbor                                              │
- │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │ ·     │ │ Time         2m 41s  no usual time yet                           │
+ │ ?     │ │ Project      harbor                                              │
+ │ ·     │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  │       │ │ Started      14:27, by Claude Code                               │
  │       │ │ Ran on       this machine, dev-desktop                           │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -34,7 +34,7 @@
  │ Disk             5 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
  │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
+ │ Vulnerable    !2 · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
  │ Remote CI        · │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
  │ Slop guard       · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░█████████████████████▒ │
  │                    │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░ ! │
@@ -75,20 +75,20 @@
  │ Disk             5 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
  │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT                   WROTE    REUSED │
- │                    │ │ 14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
- │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
- │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
- │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░░████████████████████████████▒    300 MB    3 of 4 │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ !         —         — │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░░░████████████████████████▒▒▒    1.0 GB    1 of 2 │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒         —    6 of 6 │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    7.3 GB    0 of 1 │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒    6.2 GB    0 of 1 │
- │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,395   11.4 GB    3 of 5 │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░██████████████████▒ ✗ plan.rs:88      0 GB         — │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │ Vulnerable    !2 · │ │ 14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
+ │ Remote CI        · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
+ │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
+ │                    │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
+ │ Settings           │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░░████████████████████████████▒    300 MB    3 of 4 │
+ │ In force         8 │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ !         —         — │
+ │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░░░████████████████████████▒▒▒    1.0 GB    1 of 2 │
+ │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒         —    6 of 6 │
+ │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    7.3 GB    0 of 1 │
+ │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒    6.2 GB    0 of 1 │
+ │                    │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,395   11.4 GB    3 of 5 │
+ │ Help             ? │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░██████████████████▒ ✗ plan.rs:88      0 GB         — │
+ │ Integrations     · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
  │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3    ● Agy        2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
  │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3    ● Agy        2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
  │                    │ │                                                                                                                                     │
@@ -124,20 +124,20 @@
  │ Disk             5 │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
  │ Analytics        6 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────────── ✗ 3 of 1,395 tests failed ─╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                  │ │ Project      harbor                                                        │
- │                    │ │ 14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           │
- │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓████████▒ ✗ 1 of 183 │ │ Started      Fri 16:48, by Antigravity                                     │
- │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Ran on       this machine, dev-desktop                                     │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   │
- │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░██████████████████████▒ │ │ Why          assertion: rename returns 200                                 │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │              crates/api/tests/projects.rs:161                              │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░███████████████████▒▒ │ │ ID           harbor-3c1d2e4f5a6b                                           │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │ Reused       3 of 5                                                        │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ ── Run it again ────────────────────────────────────────── [copy] c copies │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ │ fastgate gate                                                            │
- │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │                                                                            │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ ── Where the time went ───────────────────────────────────── 3m 26s in all │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
+ │ Vulnerable    !2 · │ │ 14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓████████▒ ✗ 1 of 183 │ │ Started      Fri 16:48, by Antigravity                                     │
+ │ Remote CI        · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Ran on       this machine, dev-desktop                                     │
+ │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   │
+ │                    │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             │
+ │ Settings           │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░██████████████████████▒ │ │ Why          assertion: rename returns 200                                 │
+ │ In force         8 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │              crates/api/tests/projects.rs:161                              │
+ │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░███████████████████▒▒ │ │ ID           harbor-3c1d2e4f5a6b                                           │
+ │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │ Reused       3 of 5                                                        │
+ │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ ── Run it again ────────────────────────────────────────── [copy] c copies │
+ │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ │ fastgate gate                                                            │
+ │                    │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │                                                                            │
+ │ Help             ? │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ ── Where the time went ───────────────────────────────────── 3m 26s in all │
+ │ Integrations     · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
  │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   │
  │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ ▒ finished up 4s                                                           │
  │                    │ │                                                                                              │ │                                                                            │
@@ -170,7 +170,8 @@
  │ 5     │ │              │ │            │ │                │ │               │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰────────────────╯ ╰───────────────╯
  │ 7     │ ╭ Runs ────────────────────────────────────────────────────────────╮
- │ ·     │ │ The kept runs are unknown: the store is locked.                  │
+ │ · ?   │ │ The kept runs are unknown: the store is locked.                  │
+ │ ·     │ │                                                                  │
  │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ 9     │ │                                                                  │
@@ -179,7 +180,6 @@
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -197,6 +197,7 @@
  │ 7     │ ╭ Runs ────────────────────────────────────────────────────────────╮
  │ ·     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
@@ -204,7 +205,6 @@
  │ ·     │ │                                                                  │
  │ ?     │ │                                                                  │
  │ ·     │ │                                                                  │
- │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯

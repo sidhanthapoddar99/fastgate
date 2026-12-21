@@ -47,6 +47,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "gate" => check_fields::<crate::config::keys::gate::GateSection>(node, name, &sink),
             "merge" => check_fields::<crate::config::keys::merge::MergeSection>(node, name, &sink),
+            "vulnerabilities" => vulnerabilities(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
@@ -181,6 +182,16 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["retention"]) {
         retention(node, &mut faults);
     }
+    if let Some(node) = tree.at(&["vulnerabilities"]) {
+        use crate::config::keys::vulnerabilities::{GlobalVulnerabilitiesSection, REFRESH_DAYS};
+        check_fields::<GlobalVulnerabilitiesSection>(node, "vulnerabilities", &sink);
+        ranges(
+            node,
+            "vulnerabilities",
+            &[("refresh-days", REFRESH_DAYS)],
+            &mut faults,
+        );
+    }
     if let Some(node) = tree.at(&["resources"]) {
         use crate::config::keys::resource::{Limits, memory};
         check_fields::<Limits>(node, "resources", &sink);
@@ -228,15 +239,25 @@ fn amounts(node: &Node, section: &str, forms: &[(&str, Unit)], faults: &mut Vec<
     }
 }
 
-/// `[retention]`: the old Rust builds cleanup's numbers and the listed runs are in their ranges. A value of the wrong
-/// type was reported already.
+/// `[retention]`: the old Rust builds cleanup's numbers and the listed runs are in their ranges.
 fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
     use crate::config::keys::global::{LISTED_RUNS, OLD_BUILDS_AFTER_DAYS, OLD_BUILDS_KEEP};
-    for (name, range) in [
+    let each = [
         ("old-builds-after-days", OLD_BUILDS_AFTER_DAYS),
         ("old-builds-keep", OLD_BUILDS_KEEP),
         ("listed-runs", LISTED_RUNS),
-    ] {
+    ];
+    ranges(node, "retention", &each, faults);
+}
+
+/// Each number of a section is in its range. A value of the wrong type was reported already.
+fn ranges(
+    node: &Node,
+    section: &str,
+    each: &[(&str, std::ops::RangeInclusive<u32>)],
+    faults: &mut Vec<Diagnostic>,
+) {
+    for (name, range) in each {
         if let Some(value) = node.at(&[name])
             && let Value::Integer(n) = value.value
             && !u32::try_from(n).is_ok_and(|n| range.contains(&n))
@@ -247,7 +268,7 @@ fn retention(node: &Node, faults: &mut Vec<Diagnostic>) {
                     &codes::config::BAD_VALUE,
                     format!("{n} is out of range; use {low} to {high}"),
                 ),
-                &join_key("retention", name),
+                &join_key(section, name),
             ));
         }
     }
@@ -453,6 +474,15 @@ fn per_file_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         && let Err(why) = file_matcher(&globs.value)
     {
         faults.push(globs.diagnostic(&codes::config::BAD_VALUE, why));
+    }
+}
+
+/// Each accepted finding is checked on its own, so one with a fault hides no other.
+fn vulnerabilities(node: &Node, key: &str, sink: &Sink) {
+    use crate::config::keys::vulnerabilities::{AcceptDef, VulnerabilitiesSection};
+    check_fields_except::<VulnerabilitiesSection>(node, key, &["accept"], sink);
+    if let Some(accept) = node.at(&["accept"]) {
+        each_element::<AcceptDef>(accept, &join_key(key, "accept"), sink);
     }
 }
 

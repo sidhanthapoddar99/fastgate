@@ -7,7 +7,7 @@ use std::time::Instant;
 
 impl Gatherer {
     /// The store, the config and what fastgate can use here. The machine, the queue, the share,
-    /// the disks, the build folders and the suggestions say [`NOT_READ`]: the processor's use
+    /// the disks, the build folders, the suggestions and the vulnerabilities say [`NOT_READ`]: the processor's use
     /// needs two readings a moment apart, and each of the others may wait for another program.
     pub fn first(&mut self) -> Status {
         let now = Instant::now();
@@ -21,6 +21,7 @@ impl Gatherer {
             builds: not_read(),
             disks: not_read(),
             insights: not_read(),
+            vulnerabilities: not_read(),
         };
         self.document(live, now, at_ms)
     }

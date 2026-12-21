@@ -10,6 +10,7 @@ mod insights;
 mod machine;
 mod project;
 mod queue;
+mod vulnerabilities;
 mod window;
 
 pub use activity::{Activity, Bucket, StarterSums};
@@ -28,6 +29,10 @@ pub use machine::{
 };
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
+pub use vulnerabilities::{
+    AcceptedFinding, FindingKind, KnownVulnerability, NotKnown, PackageVerdict,
+    ProjectVulnerabilities, Severity, Vulnerabilities, VulnerabilityList,
+};
 pub use window::{RunWindow, RunsAnchor, RunsAsk, RunsBy};
 
 use serde::{Deserialize, Serialize};
@@ -67,6 +72,9 @@ pub struct Status {
     /// Older status documents have no insight part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insights: Option<Part<ProjectInsights>>,
+    /// Older status documents have no part for known vulnerabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vulnerabilities: Option<Part<Vulnerabilities>>,
     /// Every kept command with its cost and causes. Older status documents have neither this nor
     /// the disks.
     #[serde(default, skip_serializing_if = "Option::is_none")]

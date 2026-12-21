@@ -9,6 +9,7 @@
       "type": "object",
       "properties": {
         "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" } },
+        "vulnerabilities": { "$ref": "envelope.json#/$defs/packages" },
         "verdict": { "$ref": "#/$defs/verdict" },
         "next_action": { "$ref": "#/$defs/next_action" },
         "root": {

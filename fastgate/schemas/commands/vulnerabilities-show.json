@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate vulnerabilities show --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "advisories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "language",
+              "aliases",
+              "title",
+              "severity",
+              "kind",
+              "url"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "language": {
+                "enum": [
+                  "rust",
+                  "npm",
+                  "python",
+                  "go",
+                  "dotnet"
+                ]
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "title": {
+                "type": "string"
+              },
+              "severity": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical",
+                  null
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "notice",
+                  "vulnerability",
+                  "malware"
+                ],
+                "description": "notice: the package is unmaintained or unsound, or its authors say something else about it; it never makes a gate red. malware: the package was published to do harm."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

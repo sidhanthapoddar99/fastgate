@@ -44,13 +44,3 @@ cache-inputs = "never"
 tier = "heavy"
 budget = "10m"
 selection = "opt-in"
-
-# Known-vulnerable crates in Cargo.lock, from an advisory database that changes without a commit.
-[target.engine-audit]
-description = "The engine's dependency advisories"
-runner = "command"
-rung = "check"
-cwd = "apps/engine"
-command = ["cargo", "audit"]
-cache-inputs = "never"
-selection = "opt-in"

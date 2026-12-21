@@ -50,6 +50,26 @@ struct Evidence {
     typed: Typed,
 }
 
+/// What a CI server sets in every job. Most set `CI`; the others set only their own.
+const CI: [&str; 5] = [
+    "CI",
+    "TF_BUILD",
+    "JENKINS_URL",
+    "TEAMCITY_VERSION",
+    "CODEBUILD_BUILD_ID",
+];
+
+/// Whether the variables say that a CI job runs this, also when an agent started it there.
+fn named_ci<T: AsRef<str>>(value: impl Fn(&str) -> Option<T>) -> bool {
+    let on = |value: T| !matches!(value.as_ref(), "" | "0" | "false");
+    CI.iter().any(|name| value(name).is_some_and(on))
+}
+
+/// The same of this process's own variables.
+pub fn in_ci() -> bool {
+    named_ci(|name| std::env::var(name).ok())
+}
+
 impl Evidence {
     fn read() -> Self {
         let (above, whole) = process::ancestors();
@@ -60,12 +80,11 @@ impl Evidence {
         if told.is_empty() && Path::new(DEVIN_FOLDER).is_dir() {
             told.push("Devin".into());
         }
-        let on = |value: &str| !matches!(value, "" | "0" | "false");
         Self {
             above,
             whole,
             told,
-            ci: variables.iter().any(|(n, v)| n == "CI" && on(v)),
+            ci: named_ci(|name| Some(&variables.iter().find(|(n, _)| n == name)?.1)),
             typed: terminal::typed(),
         }
     }

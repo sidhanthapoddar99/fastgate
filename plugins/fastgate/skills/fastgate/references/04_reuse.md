@@ -61,7 +61,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
-| a native Clippy unit | yes, from 0.5.2 (§ Typecheck and Clippy units) |
+| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Typecheck, Clippy and rustfmt units) |
 | another native lint or format unit | no, it runs each time |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
@@ -377,7 +377,7 @@ fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when 
 
 Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
-## Typecheck and Clippy units
+## Typecheck, Clippy and rustfmt units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
@@ -400,6 +400,8 @@ From 0.5.2 a Clippy unit keeps its pass too, under the same conditions, and star
 - the name of every other file in the checkout, as for `tsc`, so a new file of any kind makes the unit run.
 
 Trap: Cargo knows what a build script reads only from its `cargo::rerun-if-changed` and `cargo::rerun-if-env-changed` lines. A script that names one file and reads another keeps a pass that the other file cannot end, and Cargo itself would not run it again either. Name each file, or give the unit `cache-inputs = "never"`.
+
+From 0.5.2 a rustfmt unit keeps its pass when it checked its full scope, as in `fastgate gate --all`, and found nothing. Its `.rs` files count, with each rustfmt config that applies to them, your own in the home included, the Cargo manifests that give the edition, the toolchain, the unit's settings, every variable, and the name of every other file in the checkout. A check of the changed files alone keeps no pass and uses none, but a finding there ends the pass of the full scope.
 
 For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ignore = true` leaves nothing out.
 

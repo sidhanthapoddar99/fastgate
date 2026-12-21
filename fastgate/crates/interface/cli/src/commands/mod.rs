@@ -41,6 +41,7 @@ pub(crate) mod tui;
 pub(crate) mod typecheck;
 pub(crate) mod uninstall;
 pub(crate) mod update;
+pub(crate) mod vulnerabilities;
 pub(crate) mod why;
 pub(crate) mod wrap_db;
 
@@ -63,6 +64,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &drift::SPEC,
     &lint::SPEC,
     &typecheck::SPEC,
+    &vulnerabilities::SPEC,
     &init::SPEC,
     &config::SPEC,
     &doctor::SPEC,

@@ -1,0 +1,71 @@
+//! What `?` says of the page, its lists and the selected row.
+
+use super::rows::Row;
+use crate::cx::Cx;
+
+pub(super) const ABOUT: &str = "The exact versions in each project's lockfiles, held against the \
+                                public lists of known vulnerabilities on this machine. No package \
+                                name leaves it.";
+
+pub(super) const WORDS: &[(&str, &str)] = &[
+    (
+        "Checked",
+        "When a run, a gate or fastgate vulnerabilities read the project's lockfiles last. The \
+         answer is by the lists as they are now, so a new finding shows without a run.",
+    ),
+    (
+        "unknown",
+        "Something could not be checked: a list was never read or is too old, a lockfile could \
+         not be read, or a manifest has none. It never means that nothing is there.",
+    ),
+    (
+        "Gate",
+        "warns: no finding makes it red. A project sets a severity with fail-on, and then a \
+         finding from it on makes the gate red, and anything unknown stops it.",
+    ),
+    (
+        "accepted",
+        "The project accepts the finding until a day, with a reason. Then it counts again.",
+    ),
+    (
+        "Lists",
+        "u reads them again from the internet, beside the view. fastgate does so by itself after \
+         a run when they are old.",
+    ),
+    (
+        "OSV",
+        "The lists come from osv.dev, under CC BY 4.0 and CC0, cut down for fastgate.",
+    ),
+];
+
+pub(super) fn of(cx: &Cx<'_>, row: Option<&Row>) -> Vec<(String, String)> {
+    let mut said = Vec::new();
+    let mut say = |name: &str, text: String| said.push((name.to_owned(), text));
+    match row {
+        Some(Row::Finding(f)) if f.severity.is_none() => {
+            say("Severity", "No source gives this finding one.".into());
+        }
+        Some(Row::Project(p)) => {
+            for unknown in &p.unknown {
+                let place = unknown.path.as_deref().unwrap_or("A list");
+                let text = format!("{}: {}", unknown.why, unknown.settle);
+                say(place, super::detail::sentence(&text));
+            }
+        }
+        _ => {}
+    }
+    let Ok(all) = cx.vulnerabilities() else {
+        return said;
+    };
+    for list in &all.lists {
+        let read = match list.refreshed_ms {
+            Some(ms) => format!("Read {}.", cx.facts.time.ago(ms as i64)),
+            None => "Never read here.".into(),
+        };
+        let failed = list.error.as_ref();
+        let failed = failed.map(|why| format!(" The last try failed: {why}."));
+        let name = format!("List of {}", list.language);
+        say(&name, format!("{read}{}", failed.unwrap_or_default()));
+    }
+    said
+}

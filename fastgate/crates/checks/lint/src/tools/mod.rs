@@ -154,9 +154,11 @@ pub struct PassReads {
     pub node: bool,
     /// Whether it reads those of a Python environment.
     pub python: bool,
-    /// Whether it is a build. Then every file of the packages it builds counts, whatever its kind,
-    /// and the build says what else it read.
+    /// Whether only the files that the unit rests on count. With no `endings`, each of them does,
+    /// whatever its kind.
     pub own_files: bool,
+    /// Whether it is a build, which says what else it read.
+    pub builds: bool,
 }
 
 /// What a pass of `tool` reads. `None` for a tool whose passes are not kept: the linters of single

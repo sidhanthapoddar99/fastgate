@@ -34,6 +34,8 @@ static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
 pub(super) struct Ground<'a> {
     loaded: Loaded,
     checks: BTreeMap<String, Check>,
+    /// Those of `checks` that are a build, whose passes need what the build says it read.
+    builds: BTreeSet<String>,
     environment: BTreeMap<String, String>,
     languages: Languages<'a>,
     dir: Folder,
@@ -112,6 +114,7 @@ impl<'a> Ground<'a> {
         let mut ground = Self {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
+            builds: BTreeSet::new(),
             environment: environment()?,
             languages: Languages::new(),
             dir: Folder::open_private(&scope.1.project_dir(Area::Logs, scope.2).ok()?.0).ok()?,
@@ -183,8 +186,17 @@ impl<'a> Ground<'a> {
             let own_files = basis.reads.own_files.then(|| {
                 let prefix = Path::new(&self.repo.prefix);
                 let files = observed.baseline().units.get(name).into_iter().flatten();
-                files.map(|file| prefix.join(file)).collect()
+                let files = files.map(|file| prefix.join(file));
+                let endings = std::mem::take(&mut basis.reads.endings);
+                let counts = |file: &PathBuf| {
+                    let ending = file.extension().and_then(|ending| ending.to_str());
+                    endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
+                };
+                files.filter(counts).collect()
             });
+            if basis.reads.builds {
+                self.builds.insert(name.clone());
+            }
             let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
             self.loaded.config.runs.insert(name.clone(), run);
             self.checks.insert(name.clone(), check);
@@ -265,15 +277,16 @@ impl<'a> Ground<'a> {
             return Settled::default();
         };
         let ran = ran.into_iter();
-        let ran = ran.filter_map(|(name, mut checked)| {
-            let is_build = self.checks.get(&name)?.opens.within.is_some();
-            if let Some(clean) = checked.clean.as_mut().filter(|_| is_build) {
+        let ran = ran.filter(|(name, _)| self.checks.contains_key(name));
+        let ran = ran.map(|(name, mut checked)| {
+            let builds = self.builds.contains(&name);
+            if let Some(clean) = checked.clean.as_mut().filter(|_| builds) {
                 clean.built.get_or_insert_with(|| CompiledInputs {
                     refusal: Some("the build did not say what it read".into()),
                     ..CompiledInputs::default()
                 });
             }
-            Some((name, checked))
+            (name, checked)
         });
         let finished = verdicts.finish_checks(ran.collect(), cap_clear(self.scope.0));
         Settled {
