@@ -156,7 +156,8 @@ fn origin(ctx: &Ctx, loaded: &Loaded, checkout: &Checkout, selected: &Selected<'
             project: Some(begun.project.clone()),
             root: loaded.root.clone(),
             commit: begun.commit.clone(),
-            filter: filter.map(|filter| session::kept_filter(&loaded.config, filter)),
+            filter: filter
+                .map(|filter| session::kept_filter(&loaded.config, filter).shown(str::to_owned)),
             args: runview::costs::own_args("run", session::run_redactor(&loaded.config, filter)),
             grant_bytes: None,
             grant_threads: None,

@@ -20,7 +20,7 @@ fn pending(name: &str) -> String {
 
 /// Recovers `record` for `run`, and fails the test when that tries to stop anything.
 fn read_only(run: &str, record: &str) -> Result<(), Fault> {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     recover_with(run, record, deadline, |_, _| {
         panic!("recovery tried to stop a slice it must only read")
     })

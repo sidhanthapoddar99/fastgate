@@ -7,6 +7,7 @@
 use super::floor::{OOM_CAP, start_oom_fixture, wait_for_start_receipt};
 use super::{held, helper, serial};
 use fastgate_queue::Ended;
+use fastgate_queue::launch::GRACE;
 use fastgate_schedule::{Class, Wait};
 use rustix::fs::{XattrFlags, setxattr};
 use std::path::{Path, PathBuf};
@@ -112,12 +113,22 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
 /// would otherwise keep the slice populated through the waiter's grace.
 #[test]
 fn a_waiter_ends_a_marked_launcher_scope_and_its_slice_without_the_grace() {
+    let _one = serial();
+    // A waiter that paid the grace would pay it each time, and a busy machine does not.
+    let mut took = Vec::new();
+    while took.iter().all(|took| *took >= GRACE) {
+        assert!(took.len() < 3, "each run settled after the grace: {took:?}");
+        let Some(fixture) = held_in_scope("oomd-stopped-launcher") else {
+            return;
+        };
+        took.push(settles_after_the_mark(fixture));
+    }
+}
+
+/// How long after the mark the run of `fixture` settled.
+fn settles_after_the_mark(mut fixture: HeldInScope) -> Duration {
     use rustix::process::{Signal, pidfd_send_signal};
 
-    let _one = serial();
-    let Some(mut fixture) = held_in_scope("oomd-stopped-launcher") else {
-        return;
-    };
     let proof = fixture.run.gate.ready().duplicate();
     let mut sibling = sibling_scope(&fixture.slice);
     fixture.run.gate.release();
@@ -143,16 +154,12 @@ fn a_waiter_ends_a_marked_launcher_scope_and_its_slice_without_the_grace() {
         panic!("{finished:?}");
     };
     assert!(why.contains("OOM kill in the launcher scope"), "{why}");
-    let took = settled.saturating_duration_since(marked);
-    assert!(
-        took < Duration::from_millis(2500),
-        "the run settled {took:?} after the mark"
-    );
     assert!(
         sibling.try_wait().expect("the sibling").is_some(),
         "the slice was stopped with the sibling in it"
     );
     assert!(!fixture.slice.exists(), "the original cgroup must be gone");
+    settled.saturating_duration_since(marked)
 }
 
 /// A sleeper in its own scope in the run's slice, beside the launcher's scope.

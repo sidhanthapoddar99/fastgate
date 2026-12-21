@@ -29,7 +29,7 @@ fn fixture(recipe: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
         .replace("'STATE", "'ROOT")
         .replace("ROOT", root.to_str().unwrap());
     let p = Project::new(&[
-        ("fastgate.toml", ""),
+        ("fastgate.toml", "[share]\nmemory = \"512MiB\"\n"),
         ("build.sh", BUILD),
         ("seed/one.txt", "one\n"),
         (".fastgate/resources/store.yaml", &text),
@@ -39,6 +39,14 @@ fn fixture(recipe: &str, check: impl FnOnce(&Project, &Path, &[(&str, &str)])) {
         ),
     ]);
     common::commit(p.dir.path(), "prepared resource");
+    // Both copies and the runner fit a small part of the memory these tests share.
+    let home = p.home.path().join(".fastgate");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        home.join("fastgate.toml"),
+        "[resources]\ncontainer-memory='64MiB'",
+    )
+    .unwrap();
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [

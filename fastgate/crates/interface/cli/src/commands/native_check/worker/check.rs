@@ -13,13 +13,9 @@ use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{Loaded, Reuse};
 use fastgate_workspace::git::Repo;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
 /// copies the pass only once it is charged.
@@ -167,9 +163,7 @@ pub(in crate::commands::native_check) fn check(
     let start = |left_out| {
         observed
             .receipts
-            .start_scan(&loaded.root, threads, left_out, || {
-                cargo_test_scratch(&loaded.root, repo, pick, &jobs)
-            })
+            .start_scan(&loaded.root, threads, left_out)
     };
     let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone()).and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
@@ -279,32 +273,6 @@ fn twins<'a>(jobs: &[Job<'a>]) -> BTreeMap<&'a str, &'a str> {
     let first = |at: usize| jobs[..at].iter().find(|job| same(job, &jobs[at]));
     (0..jobs.len())
         .filter_map(|at| Some((jobs[at].unit.name.as_str(), first(at)?.unit.name.as_str())))
-        .collect()
-}
-
-fn cargo_test_scratch(
-    root: &Path,
-    repo: &Repo,
-    pick: &Pick,
-    jobs: &[Job<'_>],
-) -> BTreeSet<PathBuf> {
-    let candidates: BTreeSet<_> = jobs
-        .iter()
-        .filter(|job| matches!(job.unit.tool, Tool::Rustfmt | Tool::Clippy))
-        .map(|job| job.unit.cwd(root).join("target/tmp"))
-        .collect();
-    candidates
-        .into_iter()
-        .filter(|path| {
-            let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
-                return false;
-            };
-            !pick
-                .tracked
-                .iter()
-                .any(|tracked| Path::new(tracked).starts_with(relative))
-                && repo.ignores(relative).ok() == Some(true)
-        })
         .collect()
 }
 

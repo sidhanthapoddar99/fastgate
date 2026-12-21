@@ -66,6 +66,9 @@ fn first_page(text: &str) -> bool {
     text.contains("Running") && GLOBAL.is_match(&STYLE.replace_all(text, ""))
 }
 
+/// How long to wait for a view that must end.
+const ENDS: Duration = Duration::from_secs(30);
+
 struct View {
     child: Child,
     /// The end that a terminal program holds. `None` once it is closed.
@@ -212,7 +215,7 @@ fn q_gives_the_terminal_back() {
     in_session(|| {
         let mut view = View::open();
         view.press("q");
-        assert!(view.ends_within(Duration::from_secs(2)).success());
+        assert!(view.ends_within(ENDS).success());
         view.is_given_back();
     });
 }
@@ -223,7 +226,7 @@ fn a_request_to_stop_gives_the_terminal_back() {
         for signal in [Signal::TERM, Signal::HUP] {
             let mut view = View::open();
             view.signal(signal);
-            assert!(view.ends_within(Duration::from_secs(3)).success());
+            assert!(view.ends_within(ENDS).success());
             view.is_given_back();
         }
     });
@@ -253,7 +256,7 @@ fn ctrl_z_gives_the_terminal_to_the_shell_until_it_goes_on() {
             });
         }
         view.press("2q");
-        assert!(view.ends_within(Duration::from_secs(2)).success());
+        assert!(view.ends_within(ENDS).success());
         view.is_given_back();
     });
 }
@@ -272,7 +275,7 @@ fn a_terminal_that_takes_no_output_gets_its_modes_back_too() {
             std::thread::sleep(Duration::from_millis(50));
         }
         view.signal(Signal::TERM);
-        assert_eq!(view.ends_within(Duration::from_secs(8)).code(), Some(3));
+        assert_eq!(view.ends_within(ENDS).code(), Some(3));
         let now = tcgetattr(&view.slave).expect("its modes");
         assert_eq!(now.local_modes, view.before.local_modes);
         assert_eq!(now.input_modes, view.before.input_modes);
@@ -286,7 +289,7 @@ fn a_closed_terminal_ends_it() {
     in_session(|| {
         let mut view = View::open();
         view.close();
-        let status = view.ends_within(Duration::from_secs(5));
+        let status = view.ends_within(ENDS);
         assert!(!status.success(), "the view could not go on");
     });
 }

@@ -2,6 +2,7 @@
 //! the slice is confirmed empty before the run is recorded as ended. The launcher keeps the floor
 //! and ends the tree on a cancel, so this side only reads what it wrote.
 
+use super::ack::{Unread, read_ack_until};
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
 use crate::history::Measured;
 use crate::machine;
@@ -199,7 +200,8 @@ impl Started {
                 return Err(d);
             }
         };
-        let ack = read_ack(&self.ack, self.registration.seq).map_err(|why| self.unknown(&why))?;
+        let ack = read_ack_until(&self.ack, self.registration.seq, Instant::now() + SETTLE)
+            .map_err(|why| self.unknown(&why.to_string()))?;
         let startup_deadline = match ack.as_ref().map(|ack| &ack.start) {
             Some(Start::Started(..)) => None,
             _ => Some(startup_end),
@@ -464,7 +466,7 @@ impl Started {
             return Ok(true);
         }
         if super::ack::launcher_ready(&self.ack, self.registration.seq)
-            .map_err(|why| self.unknown(&why))?
+            .map_err(|why| self.unknown(&why.to_string()))?
         {
             // Once the handler is ready, the watcher can stop the launcher without admission.
             self.signal_launcher(pidfd)?;
@@ -492,9 +494,13 @@ impl Started {
         memory: Option<Instant>,
     ) -> fastgate_diag::Result<(Startup, Option<(u32, u64)>)> {
         let watchdog = startup.deadline().and_then(MonotonicDeadline::from_instant);
-        let ack =
-            bounded_io::within_cutoff(watchdog, || read_ack(&self.ack, self.registration.seq))
-                .map_err(|why| self.unknown(&why))?;
+        let read =
+            bounded_io::within_cutoff(watchdog, || read_ack(&self.ack, self.registration.seq));
+        let ack = match read {
+            // Nothing learnt. The next look asks again, for as long as this phase may last.
+            Err(Unread::Late(_)) => None,
+            read => read.map_err(|why| self.unknown(&why.to_string()))?,
+        };
         let start = ack.as_ref().map(|a| &a.start);
         let now = Instant::now();
         let startup = startup.observe(start, memory, now);

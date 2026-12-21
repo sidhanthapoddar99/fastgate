@@ -1,20 +1,19 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
+use super::follow::Follow;
 use super::recent::{Ancestors, Roots, Window, at, changed};
 pub use super::recent::{LeftOut, failed_at};
-use fastgate_base::fs::{file, inspect};
+use fastgate_base::fs::file;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::OsString;
+use std::collections::BTreeMap;
 use std::fs::Metadata;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::Mutex;
 
 const MAX_FILES: usize = 20_000;
 const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
-const MAX_LINKS: usize = 40;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct FileReceipt {
@@ -130,7 +129,8 @@ impl FileReceipt {
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
             let names = self.ancestors.verify(window)?;
-            return window.verify(&self.roots, &names);
+            let inputs: Vec<_> = self.files.keys().map(Path::new).collect();
+            return window.verify(&self.roots, &names, &inputs);
         }
         Ok(false)
     }
@@ -174,20 +174,13 @@ pub struct FileReceipts {
 
 impl FileReceipts {
     /// Starts the one scan window of a command over the checkout at `root`, which leaves out
-    /// what `left_out` names.
-    pub fn start_scan(
-        &self,
-        root: &Path,
-        threads: usize,
-        left_out: LeftOut,
-        closed_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
-    ) -> io::Result<()> {
+    /// what `left_out` passes by.
+    pub fn start_scan(&self, root: &Path, threads: usize, left_out: LeftOut) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
         let window = Window::start(root, threads, left_out)?;
-        roots.closed_scratch = closed_scratch();
         self.add(FileReceipt {
             roots,
             ancestors,
@@ -298,16 +291,9 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
     {
         return Err(invalid("an invalid native input path"));
     }
-    let mut at = inspect::split_absolute(name)?.0.to_path_buf();
-    let mut remaining: VecDeque<_> = parts(name).collect();
+    let mut way = Follow::new(name)?;
     let mut digest = Sha256::new();
-    let mut links = 0;
-    while let Some(part) = remaining.pop_front() {
-        if part == ".." {
-            at.pop();
-            continue;
-        }
-        at.push(part);
+    while let Some(at) = way.step().map(Path::to_owned) {
         let metadata = match at.symlink_metadata() {
             Ok(metadata) => metadata,
             Err(error) if kind == Kind::Missing && error.kind() == io::ErrorKind::NotFound => {
@@ -327,10 +313,6 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
         digest.update(id.inode.to_le_bytes());
         digest.update(file::attributes(&metadata).to_le_bytes());
         if metadata.is_symlink() {
-            links += 1;
-            if links > MAX_LINKS {
-                return Err(invalid("too many links in a native input path"));
-            }
             let target = at.read_link()?;
             let before = state(&at, &metadata)?;
             if before != state(&at, &at.symlink_metadata()?)? {
@@ -342,14 +324,8 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
             let bytes = target.as_os_str().as_encoded_bytes();
             digest.update(bytes.len().to_le_bytes());
             digest.update(bytes);
-            at.pop();
-            if target.is_absolute() {
-                at = inspect::split_absolute(&target)?.0.to_path_buf();
-            }
-            for part in parts(&target).rev() {
-                remaining.push_front(part);
-            }
-        } else if remaining.is_empty() {
+            way.through(target)?;
+        } else if way.ended() {
             if !(kind == Kind::File && metadata.is_file()
                 || kind == Kind::Directory && metadata.is_dir())
             {
@@ -374,14 +350,6 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
         }
     }
     Err(invalid("a native input did not resolve to a regular file"))
-}
-
-fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
-    path.components().filter_map(|part| match part {
-        Component::Normal(s) => Some(s.to_owned()),
-        Component::ParentDir => Some("..".into()),
-        _ => None,
-    })
 }
 
 fn changed_at(meta: &Metadata) -> (i64, i64) {

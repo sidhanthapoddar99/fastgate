@@ -26,7 +26,7 @@ fn an_input_that_changed_or_went_missing_is_named() {
 }
 /// A package's file and the folder of another checkout beside it.
 #[cfg(unix)]
-fn package() -> (tempfile::TempDir, PathBuf, String) {
+fn package() -> (tempfile::TempDir, std::path::PathBuf, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let file = root.join("package/index.d.ts");

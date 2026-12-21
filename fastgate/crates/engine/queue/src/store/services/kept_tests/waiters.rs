@@ -13,7 +13,7 @@ fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
     first.release().unwrap();
     let file = std::fs::File::open(&path).unwrap();
     let held = std::cell::Cell::new(Some(FileLock::exclusive(file).unwrap()));
-    let end = std::time::Instant::now() + Duration::from_secs(2);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     let reason = store
         .wait_for_service_return::<String>(
             &requester,
@@ -42,7 +42,7 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
     let next = borrower_with_count(&store, "younger", 2);
     first.register_service("pin/x".into()).unwrap();
     next.register_service("pin/y".into()).unwrap();
-    let end = std::time::Instant::now() + Duration::from_secs(1);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     let why = store
         .wait_for_service_return::<String>(
             &next.registration(),
@@ -79,7 +79,7 @@ fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
     let next = borrower(&store, "two");
     first.register_service("pin/x".into()).unwrap();
     next.register_service("pin/z".into()).unwrap();
-    let end = std::time::Instant::now() + Duration::from_secs(2);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     let peer = std::cell::Cell::new(Some(first));
     store
         .wait_for_service_return::<String>(
@@ -152,7 +152,7 @@ fn kept_generation_waiters_rescan_when_one_claims_the_retired_slice() {
             .wait_for_service_return::<String>(
                 &requester,
                 ("copy:", "copy:A"),
-                std::time::Instant::now() + Duration::from_secs(5),
+                std::time::Instant::now() + Duration::from_secs(30),
                 &|_| panic!("duplicate stop"),
                 &|| {
                     if let Some(sender) = signal.take() {

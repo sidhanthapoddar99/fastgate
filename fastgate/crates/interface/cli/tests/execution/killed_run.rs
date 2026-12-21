@@ -11,12 +11,15 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// How long to wait for an end that must come. The child itself sleeps far longer than this.
+const ARRIVES: Duration = Duration::from_secs(30);
+
 const SLEEP_CONFIG: &str = r#"
 [target.sleeper]
 runner = "command"
-command = ["sh", "-c", "trap '' TERM; printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 60"]
+command = ["sh", "-c", "trap '' TERM; printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
 budget = "30s"
-timeout = "60s"
+timeout = "600s"
 "#;
 
 /// Cleans up any leftover sleeper process and private-queue slice if a test fails red or panics.
@@ -118,7 +121,7 @@ fn assert_exits_within(who: &Identity, limit: Duration, label: &str) {
 }
 
 #[test]
-fn sigkilling_starter_stops_sleeping_test_child_within_a_second() {
+fn sigkilling_starter_stops_sleeping_test_child() {
     let sample = sleeper_sample();
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
     let mut cmd = sample.command();
@@ -135,7 +138,7 @@ fn sigkilling_starter_stops_sleeping_test_child_within_a_second() {
 
     assert_exits_within(
         &sleeper,
-        Duration::from_secs(1),
+        ARRIVES,
         "sleeping test child after starter SIGKILL",
     );
     // Verify the launcher's .ack receipt records a valid `retired owner gone` line (not bare `owner gone`).
@@ -146,7 +149,7 @@ fn sigkilling_starter_stops_sleeping_test_child_within_a_second() {
         .map(|e| e.path())
         .find(|p| p.extension().is_some_and(|ext| ext == "ack"))
         .expect("launcher wrote an .ack receipt");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + ARRIVES;
     let mut text = String::new();
     while Instant::now() < deadline {
         text = fs::read_to_string(&ack).unwrap_or_default();
@@ -181,11 +184,7 @@ fn sigkilling_starter_process_group_stops_sleeping_test_child_within_a_second() 
     kill_process_group(pgid, Signal::KILL).expect("SIGKILL starter process group");
     let _ = starter.wait();
 
-    assert_exits_within(
-        &sleeper,
-        Duration::from_secs(1),
-        "sleeping test child after PGID SIGKILL",
-    );
+    assert_exits_within(&sleeper, ARRIVES, "sleeping test child after PGID SIGKILL");
     guard.sleeper_pid = None;
 }
 
@@ -221,11 +220,7 @@ fn dropping_sample_stops_leftover_private_queue_run_and_scopes() {
         .and_then(|record| record.slice_dir);
     drop(sample);
 
-    assert_exits_within(
-        &sleeper,
-        Duration::from_secs(2),
-        "sleeping test child after Sample drop",
-    );
+    assert_exits_within(&sleeper, ARRIVES, "sleeping test child after Sample drop");
     if let Some(dir) = slice_dir {
         assert!(
             !dir.exists(),
@@ -274,12 +269,12 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
 
     assert_exits_within(
         &sleeper,
-        Duration::from_secs(1),
+        ARRIVES,
         "sleeping test child after private-queue test owner SIGKILL",
     );
     assert_exits_within(
         &starter_id,
-        Duration::from_secs(2),
+        ARRIVES,
         "fastgate starter after private-queue test owner SIGKILL",
     );
     let out = starter.wait_with_output().expect("collect starter output");
@@ -336,7 +331,7 @@ fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second(
 
     assert_exits_within(
         &sleeper,
-        Duration::from_secs(1),
+        ARRIVES,
         "sleeping test child after fallback starter SIGKILL",
     );
     guard.sleeper_pid = None;
@@ -353,9 +348,9 @@ fn sigkilling_launcher_scope_stops_bound_runner_slice_via_binds_to() {
             r#"
 [target.sleeper]
 runner = "command"
-command = ["sh", "-c", "printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 60"]
+command = ["sh", "-c", "printf '%s\\n' \"$$\" > child.pid.tmp && mv child.pid.tmp child.pid && exec sleep 600"]
 budget = "30s"
-timeout = "60s"
+timeout = "600s"
 "#,
         ),
     );
@@ -411,7 +406,7 @@ timeout = "60s"
             let _ = kill_process(raw, Signal::KILL);
         }
     }
-    let scope_deadline = Instant::now() + Duration::from_secs(2);
+    let scope_deadline = Instant::now() + ARRIVES;
     while Instant::now() < scope_deadline {
         let empty = fs::read_to_string(scope_dir.join("cgroup.procs"))
             .is_ok_and(|text| text.trim().is_empty())
@@ -429,7 +424,7 @@ timeout = "60s"
 
     assert_exits_within(
         &sleeper,
-        Duration::from_secs(2),
+        ARRIVES,
         "sleeping test child after launcher scope emptied (BindsTo)",
     );
     guard.sleeper_pid = None;

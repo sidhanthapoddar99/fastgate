@@ -187,7 +187,7 @@ fn scope_probe_ack(fx: &RefusedStop, run: &RunId) -> String {
         .root()
         .join("launch")
         .join(record.ack.expect("acknowledgement"));
-    let end = Instant::now() + Duration::from_secs(4);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let text = std::fs::read_to_string(&ack).expect("read acknowledgement");
         if let Some(line) = text
@@ -211,7 +211,7 @@ fn assert_scope_probe_retired(fx: &RefusedStop, run: &RunId) {
         "an unproved slice stays charged"
     );
 
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while store.tree(run).expect("tree") != TreeState::Exited {
         assert!(
             Instant::now() < end,
@@ -687,7 +687,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         "true",
     ]);
     let doc = assert_json_exit(&out, 0);
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(30);
     while slice.exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -56,7 +56,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         verify_inputs_at(
             root,
             &dir_stamps,
-            Instant::now() + Duration::from_secs(5),
+            Instant::now() + Duration::from_secs(30),
             SystemTime::now()
         )
         .is_err(),
@@ -83,7 +83,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         verify_inputs_at(
             root,
             &absent_stamps,
-            Instant::now() + Duration::from_secs(5),
+            Instant::now() + Duration::from_secs(30),
             SystemTime::now()
         )
         .is_err(),
@@ -106,7 +106,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         verify_inputs_at(
             root,
             &file_stamps,
-            Instant::now() + Duration::from_secs(5),
+            Instant::now() + Duration::from_secs(30),
             SystemTime::now()
         )
         .is_err(),

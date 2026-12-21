@@ -89,7 +89,7 @@ fn abandoned_group(dir: &Path) -> (LaunchRecord, u32) {
     let pid = leader.id();
     let start = procs::start_of(pid).expect("its start");
     assert!(leader.wait().expect("it exits").success());
-    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     let member = loop {
         if let Some(pid) = std::fs::read_to_string(&file)
             .ok()

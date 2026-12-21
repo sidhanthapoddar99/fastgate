@@ -1,11 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.5.2
+
+Queue
+
+- A run whose waiting time ends while it reads the queue's files now says that its time ran out, with FG8011 and the reason it waited. Before, it could say that a queue file could not be read, FG8002. The exit is still 3.
+
+Runs
+
+- The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
 
 Lint and type checks
 
 - **An unchanged Clippy unit answers from its last pass and starts no Cargo**, on the lint and the typecheck rung and in every worktree. The pass ends with an edit to anything the build read: a file of its packages or of a local package below them, a file that `include_str!` or a build script takes from elsewhere, `clippy.toml`, a feature, a variable that a build script names, or the toolchain. A new file anywhere in the checkout ends it too.
 - `fastgate lint` takes `--no-cache`, as `fastgate typecheck` does.
+- A `fastgate run` that builds Rust no longer stops a lint or type check of the same checkout with FG9013. The check now passes by Cargo's build folder, when Git ignores all of it and tracks nothing in it. A file in there that a tool names as its input still counts. A check that reads one without naming it does not notice a change to it; `!/target/` in `.fastignore` has the folder watched as before.
+
+Busy machines
+
+- One slow read of a small file no longer costs a run its result with FG8011, "read deadline elapsed". A read may now take up to 10 seconds when its run has the time, and the launcher's note of how the command ended is asked for again.
+- FG6024 says "run mise install" only when a program is not there. Any other cause, such as systemd that did not answer in time, points at the log.
 
 ## 0.5.1
 

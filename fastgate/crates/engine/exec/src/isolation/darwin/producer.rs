@@ -78,12 +78,8 @@ impl Groups {
         let deadline = gate.deadline;
         let mut spawn = || -> fastgate_diag::Result<()> {
             refuse_if_stopped(deadline)?;
-            let group = Group::spawn(&mut command, budget).map_err(|e| {
-                Diagnostic::error(
-                    &code::CANNOT_START,
-                    format!("`{}` could not be started: {e}", spec.argv[0]),
-                )
-            })?;
+            let group = Group::spawn(&mut command, budget)
+                .map_err(|e| crate::producer::texts::start_fault(&spec.argv[0], &e))?;
             started = Some(group);
             Ok(())
         };
