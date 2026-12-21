@@ -193,7 +193,32 @@ fn missing_shell_fallback_does_not_hide_a_resolved_tool() {
     path_edit("[sh, -c, 'serve || missing-fallback']");
 }
 
+#[test]
+fn rejected_wrapper_preserves_its_own_tool() {
+    path_edit("[uv, run, serve]");
+}
+
+#[test]
+fn nested_shell_preserves_outer_tools() {
+    path_edit("[sh, -c, 'serve || sh -c missing-fallback']");
+}
+
+#[test]
+fn nested_shell_keeps_the_executable_inside_it() {
+    path_edit("[sh, -c, 'sh -c serve']");
+}
+
+#[test]
+fn environment_wrapper_keeps_the_selected_program() {
+    path_edit("[env, MODE=test, serve]");
+}
+
 fn path_edit(start: &str) {
+    let tool = if start.starts_with("[uv,") {
+        "uv"
+    } else {
+        "serve"
+    };
     let recipe = r#"share: run
 inputs: []
 identity:
@@ -207,10 +232,10 @@ stop: []
     with_fixture(&recipe.replace("[serve]", start), |p, log, env| {
         let bin = p.dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
-        common::write_script(&bin.join("serve"), "#!/bin/sh\nexit 0\n");
+        common::write_script(&bin.join(tool), "#!/bin/sh\nexit 0\n");
         fs::write(
             p.dir.path().join("client.sh"),
-            "echo used >> \"$LOG\"\necho '# changed' >> bin/serve\n",
+            format!("echo used >> \"$LOG\"\necho '# changed' >> bin/{tool}\n"),
         )
         .unwrap();
         common::commit(p.dir.path(), "mutable PATH tool");

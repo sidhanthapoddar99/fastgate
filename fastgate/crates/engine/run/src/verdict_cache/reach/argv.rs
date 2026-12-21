@@ -19,8 +19,10 @@ fn wrapper(first: &str, rest: &[String]) -> Option<usize> {
 
 /// A wrapper can select another program. Only a direct handoff has
 /// the same search path, working directory and arguments on replay.
-pub(super) fn wrapped(mut words: &[String]) -> Result<Vec<&str>, String> {
-    let mut tools = Vec::new();
+pub(super) fn wrapped(
+    mut words: &[String],
+    tools: &mut std::collections::BTreeSet<String>,
+) -> Result<(), String> {
     while let Some((first, rest)) = words.split_first() {
         if wrapper(first, rest).is_none() {
             break;
@@ -38,10 +40,10 @@ pub(super) fn wrapped(mut words: &[String]) -> Result<Vec<&str>, String> {
                 "use a fixed stop program without wrapper options or environment changes".into(),
             );
         }
-        tools.push(next.as_str());
+        tools.insert(next.clone());
         words = rest;
     }
-    Ok(tools)
+    Ok(())
 }
 
 pub(super) fn program(mut words: &[String]) -> &[String] {

@@ -15,6 +15,49 @@ pub(super) fn fitting(jobs: &Requests, limit: usize) -> Result<Option<Vec<JobId>
         members.push(id);
     }
     let groups: Vec<_> = groups.into_iter().collect();
+    let mut result = Vec::new();
+    for component in connected(groups) {
+        let Some(order) = solve(&component, limit)? else {
+            return Ok(None);
+        };
+        result.extend(order);
+    }
+    Ok(Some(result))
+}
+
+// Disconnected jobs can always run in sequence. Avoid exploring all
+// subsets of unrelated work when one service group needs backtracking.
+fn connected(groups: Vec<Group<'_>>) -> Vec<Vec<Group<'_>>> {
+    let mut users = BTreeMap::new();
+    for (id, (names, _)) in groups.iter().enumerate() {
+        for name in *names {
+            users.entry(name).or_insert_with(Vec::new).push(id);
+        }
+    }
+    let mut remaining: Vec<_> = groups.into_iter().map(Some).collect();
+    let mut components = Vec::new();
+    for root in 0..remaining.len() {
+        if remaining[root].is_none() {
+            continue;
+        }
+        let mut stack = vec![root];
+        let mut component = Vec::new();
+        while let Some(id) = stack.pop() {
+            if let Some(group) = remaining[id].take() {
+                for name in group.0 {
+                    if let Some(ids) = users.remove(name) {
+                        stack.extend(ids);
+                    }
+                }
+                component.push(group);
+            }
+        }
+        components.push(component);
+    }
+    components
+}
+
+fn solve(groups: &[Group<'_>], limit: usize) -> Result<Option<Vec<JobId>>, String> {
     let mut path: Vec<usize> = Vec::new();
     let mut choices = vec![0];
     let mut used = vec![false; groups.len()];
@@ -28,7 +71,7 @@ pub(super) fn fitting(jobs: &Requests, limit: usize) -> Result<Option<Vec<JobId>
             }
             return Ok(Some(jobs));
         }
-        let live = live_services(&groups, &used);
+        let live = live_services(groups, &used);
         let next = (*first..groups.len()).find(|&i| {
             let (shared, (private, _)) = &groups[i];
             !used[i] && live.union(shared).count() + private <= limit

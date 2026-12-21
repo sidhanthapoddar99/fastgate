@@ -49,7 +49,7 @@ impl Worker<'_> {
         for tools in tools
             .iter()
             .flatten()
-            .flat_map(|commands| commands.values().flatten())
+            .flat_map(|(_, commands)| commands.values().flatten())
         {
             names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         }

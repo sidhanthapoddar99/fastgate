@@ -27,13 +27,44 @@ pub(crate) fn inner_tools(
     search: &std::ffi::OsStr,
     words: &[String],
 ) -> Result<BTreeSet<String>, String> {
-    let mut names: BTreeSet<_> = argv::wrapped(words)?
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut names = BTreeSet::new();
+    collect_tools(root, search, words, &mut names)?;
+    Ok(names)
+}
+
+/// Preserve the known names even if a later operand makes the full
+/// discovery incomplete. Only a run-local generation can use that subset.
+pub(crate) fn collect_tools(
+    root: &std::path::Path,
+    search: &std::ffi::OsStr,
+    words: &[String],
+    names: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    inspect(root, search, words, names, super::super::DEEPEST)
+}
+
+fn wrappers(words: &[String], names: &mut BTreeSet<String>) -> Result<(), String> {
+    let result = argv::wrapped(words, names);
+    if result.is_err()
+        && let Some(tool) = argv::program(words).first()
+    {
+        names.insert(tool.clone());
+    }
+    result
+}
+
+fn inspect(
+    root: &std::path::Path,
+    search: &std::ffi::OsStr,
+    words: &[String],
+    names: &mut BTreeSet<String>,
+    depth: u8,
+) -> Result<(), String> {
+    let mut complete = wrappers(words, names);
     let Some(body) = shell_source(words) else {
-        return Ok(names);
+        return complete;
     };
+
     let parsed = shell::parse_with_settings(body);
     let unstable =
         "resource shell commands must keep the project directory and tool search path fixed";
@@ -41,7 +72,7 @@ pub(crate) fn inner_tools(
         || !parsed.computed.is_empty()
         || parsed.settings.iter().any(|s| s.starts_with("PATH="))
     {
-        return Err(unstable.into());
+        complete = Err(unstable.into());
     }
     for call in parsed.calls {
         let inner = argv::program(&call.words);
@@ -53,9 +84,15 @@ pub(crate) fn inner_tools(
         }) || shell_source(inner).is_some()
             || call.words.iter().any(|s| s.starts_with("PATH="))
         {
-            return Err(unstable.into());
+            complete = Err(unstable.into());
         }
-        names.extend(argv::wrapped(&call.words)?.into_iter().map(str::to_owned));
+        if depth > 0 && shell_source(inner).is_some() {
+            // A nested shell remains ineligible for replay. Retain any
+            // executable evidence it does supply for this live handoff.
+            let _ = inspect(root, search, &call.words, names, depth - 1);
+        } else {
+            complete = complete.and(wrappers(&call.words, names));
+        }
         if let Some(tool) = call.words.first()
             && (!shell_builtin(tool)
                 || fastgate_base::executable::which(root, search, tool).is_some())
@@ -63,7 +100,7 @@ pub(crate) fn inner_tools(
             names.insert(tool.clone());
         }
     }
-    Ok(names)
+    complete
 }
 
 /// File operands that an interpreter executes, distinct from the data
