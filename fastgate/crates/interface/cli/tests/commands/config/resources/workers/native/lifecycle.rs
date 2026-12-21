@@ -159,7 +159,6 @@ fn two_serial_cases_with_file_resources_can_use_exclusive_capture() {
 
 #[test]
 fn concurrent_rust_borrowers_recheck_private_state_while_both_are_live() {
-    use std::io::{Read, Write};
     use std::net::TcpListener;
     if common::guard_off() {
         return;
@@ -184,25 +183,7 @@ fn concurrent_rust_borrowers_recheck_private_state_while_both_are_live() {
         );
         common::write(p.dir.path(), "src/lib.rs", &source);
         common::commit(p.dir.path(), "two simultaneous copies");
-        std::thread::scope(|scope| {
-            let run = scope.spawn(|| cancellation::launch(p, &notice, env, false));
-            let mut live = vec![];
-            for _ in 0..2 {
-                let (mut stream, _) = notice.accept().unwrap();
-                let mut mark = [0];
-                stream.read_exact(&mut mark).unwrap();
-                assert_eq!(mark, [b'x']);
-                live.push(stream);
-            }
-            let log = fs::read_to_string(log).unwrap();
-            assert_eq!(log.matches("ready ").count(), 2, "{log}");
-            assert!(!log.contains("stop "), "{log}");
-            for mut stream in live {
-                stream.write_all(b"y").unwrap();
-            }
-            let out = run.join().unwrap();
-            assert!(out.status.success(), "{}", common::stdout(&out));
-        })
+        barrier_clients(p, log, env, &notice);
     })
 }
 
@@ -268,5 +249,45 @@ signal.pause()
             !Path::new("/proc").join(pid).exists() && !Path::new(path).exists(),
             "{text}"
         );
+    })
+}
+
+fn barrier_clients(p: &Project, log: &Path, env: &[(&str, &str)], notice: &std::net::TcpListener) {
+    use std::io::{Read, Write};
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| cancellation::launch(p, notice, env, false));
+        let mut live = vec![];
+        for _ in 0..2 {
+            let (mut stream, _) = notice.accept().unwrap();
+            let mut mark = [0];
+            stream.read_exact(&mut mark).unwrap();
+            assert_eq!(mark, [b'x']);
+            live.push(stream);
+        }
+        let log = fs::read_to_string(log).unwrap();
+        assert_eq!(log.matches("ready ").count(), 2, "{log}");
+        assert!(!log.contains("stop "), "{log}");
+        for mut stream in live {
+            stream.write_all(b"y").unwrap();
+        }
+        let out = run.join().unwrap();
+        assert!(out.status.success(), "{}", common::stdout(&out));
+    })
+}
+
+#[test]
+fn both_files_can_hold_separate_copies_at_the_same_time() {
+    if common::guard_off() {
+        return;
+    }
+    fixture(FILES, 2, |p, log, env| {
+        let notice = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = notice.local_addr().unwrap().port();
+        let script=CLIENT.replace("echo dirty", &format!(r#"python3 -c "import socket; s=socket.create_connection(('127.0.0.1',{port}),30); s.sendall(b'x'); assert s.recv(1)==b'y'"
+test "$(cat "$PRIVATE_FILE")" = "$label"
+echo dirty"#));
+        common::write(p.dir.path(), "client.sh", &script);
+        common::commit(p.dir.path(), "two simultaneous files");
+        barrier_clients(p, log, env, &notice);
     })
 }

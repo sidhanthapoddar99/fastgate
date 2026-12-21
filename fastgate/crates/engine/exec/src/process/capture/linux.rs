@@ -65,6 +65,26 @@ fn oom_killed() -> String {
 
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
+/// A serial job may leave independently scoped services for later jobs.
+/// Case retirement must still account for adopted children outside them.
+pub(crate) fn only_captures() -> bool {
+    let children = owned::children();
+    if children.is_empty() {
+        return false;
+    }
+    let slices = lock(&SLICES);
+    if slices.is_empty()
+        || !children.iter().all(|pid| {
+            crate::isolation::systemd::cgroup::of_process(*pid as u32)
+                .is_ok_and(|dir| slices.values().any(|slice| dir.starts_with(&slice.dir)))
+        })
+    {
+        return false;
+    }
+    drop(slices);
+    tree::only_children(&children) && owned::children() == children
+}
+
 impl Session {
     /// Whether this capture can own a child while the caller runs other children.
     pub fn can_overlap(&self) -> bool {

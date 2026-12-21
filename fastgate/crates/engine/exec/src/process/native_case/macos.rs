@@ -5,9 +5,6 @@ use super::{Finished, Outcome, Request, pipes};
 use crate::isolation::darwin::group::Group;
 use crate::isolation::stop::StopStep;
 use crate::process::owned;
-use nix::errno::Errno;
-use nix::sys::signal::{self, Signal};
-use nix::unistd::Pid;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -39,7 +36,9 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .stdin
         .take()
         .expect("the supervisor has a control pipe");
-    let pid = Pid::from_raw(child.id() as i32);
+    let stop = |child: &mut std::process::Child| {
+        super::transport::stop_supervisor(child, super::CLEANUP, &report, owned::block_launches)
+    };
     let pipes = pipes::output_pipes(
         child.stdout.take().expect("case stdout is a pipe"),
         child.stderr.take().expect("case stderr is a pipe"),
@@ -48,26 +47,26 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let (stdout, stderr) = match pipes {
         Ok(pipes) => pipes,
         Err(error) => {
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(error);
         }
     };
     let exit = loop {
         if owned::stopping() {
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(io::ErrorKind::Interrupted.into());
         }
         if request.stop.is_some_and(|stop| stop()) {
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(super::stopped());
         }
-        if let Some(exit) = child.try_wait()? {
+        if let Some(exit) = child.try_wait().inspect_err(|_| owned::block_launches())? {
             break exit;
         }
         if Instant::now() >= limit {
             // Ask the helper to retire its own group before it exits.
             owned::block_launches();
-            stop_supervisor(&mut child, pid)?;
+            stop(&mut child)?;
             return Err(io::Error::other(
                 "case supervisor exceeded the retirement deadline",
             ));
@@ -88,21 +87,6 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let stdout = pipes::finish(stdout, read_until)?;
     let stderr = pipes::finish(stderr, read_until)?;
     Ok(super::finished(outcome, stdout, stderr))
-}
-
-fn stop_supervisor(child: &mut std::process::Child, pid: Pid) -> io::Result<()> {
-    match signal::kill(pid, Signal::SIGTERM) {
-        Ok(()) | Err(Errno::ESRCH) => {}
-        Err(error) => return Err(error.into()),
-    }
-    let limit = Instant::now() + super::CLEANUP;
-    while child.try_wait()?.is_none() {
-        if Instant::now() >= limit {
-            return Err(io::Error::other("the case supervisor did not retire"));
-        }
-        std::thread::sleep(TICK);
-    }
-    Ok(())
 }
 
 pub(super) fn supervise(

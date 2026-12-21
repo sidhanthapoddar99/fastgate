@@ -397,7 +397,9 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
         if let Err(why) = retire_idle() {
             return (Retire::Unknown, Some(why));
         }
-        if owned::children().is_empty() && tree::no_children() == Ok(true) {
+        if (owned::children().is_empty() && tree::no_children() == Ok(true))
+            || super::capture::only_captures()
+        {
             return (Retire::Clean, None);
         }
         let (retired, why) = retire::tree(grace, || {});

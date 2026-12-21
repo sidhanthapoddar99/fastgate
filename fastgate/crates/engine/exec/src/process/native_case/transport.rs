@@ -59,3 +59,72 @@ pub(super) fn receive(command: &mut Command, isolated: bool) {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn stop_supervisor(
+    child: &mut std::process::Child,
+    wait: std::time::Duration,
+    report: &Path,
+    blocked: impl FnOnce(),
+) -> io::Result<()> {
+    let result = wait_for_supervisor(child, wait).and_then(|status| {
+        if !status.success() || super::report::read(report)?.survivors {
+            return Err(io::Error::other(
+                "the stopped case supervisor did not prove retirement",
+            ));
+        }
+        Ok(())
+    });
+    result.inspect_err(|_| blocked())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn wait_for_supervisor(
+    child: &mut std::process::Child,
+    wait: std::time::Duration,
+) -> io::Result<std::process::ExitStatus> {
+    use nix::{
+        errno::Errno,
+        sys::signal::{self, Signal},
+        unistd::Pid,
+    };
+    use std::time::{Duration, Instant};
+    const TICK: Duration = Duration::from_millis(2);
+    let pid = Pid::from_raw(child.id() as i32);
+    match signal::kill(pid, Signal::SIGTERM) {
+        Ok(()) | Err(Errno::ESRCH) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let limit = Instant::now() + wait;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= limit {
+            return Err(io::Error::other("the case supervisor did not retire"));
+        }
+        std::thread::sleep(TICK);
+    }
+}
+
+#[test]
+fn a_held_native_supervisor_cannot_prove_retirement_on_stop() {
+    use std::io::Read;
+    let mut child = Command::new("sh")
+        .args(["-c", "trap '' TERM; printf x; read line"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+    let mut blocked = false;
+    let result = stop_supervisor(
+        &mut child,
+        std::time::Duration::ZERO,
+        Path::new("unused"),
+        || blocked = true,
+    );
+    drop(child.stdin.take());
+    let _ = child.wait().unwrap();
+    assert!(result.is_err() && blocked);
+}

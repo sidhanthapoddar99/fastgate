@@ -24,6 +24,8 @@ pub(super) use home::stop_scopes;
 #[cfg(target_os = "linux")]
 pub use linux::Session;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::only_captures;
+#[cfg(target_os = "linux")]
 pub(super) use linux::stop_scopes;
 #[cfg(all(test, target_os = "linux"))]
 use linux::*;

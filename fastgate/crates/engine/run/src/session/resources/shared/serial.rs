@@ -11,6 +11,7 @@ pub(in crate::session) struct Serial {
     services: RunServices,
     faults: Vec<Diagnostic>,
     uncertain: bool,
+    background: bool,
 }
 
 impl Serial {
@@ -66,7 +67,11 @@ impl Serial {
         }
         let (loaded, grant) = req.languages.resources.ok_or("missing resource grant")?;
         match self.services.claim(loaded, &id(t))? {
-            Some(request) => request.acquire(loaded, t.slice, grant),
+            Some(request) => {
+                let tickets = request.acquire(loaded, t.slice, grant)?;
+                self.background |= tickets.values().any(|ticket| !ticket.loss.is_empty());
+                Ok(tickets)
+            }
             None => Ok(Default::default()),
         }
     }
@@ -88,6 +93,15 @@ impl Serial {
             && let Err(why) = self.services.close(grant, !self.uncertain)
         {
             self.faults.push(Diagnostic::error(&CANNOT_START, why));
+        }
+        if self.background {
+            let (retired, why) = crate::process::finish_case_group();
+            if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
+                self.faults.push(Diagnostic::error(
+                    &CANNOT_START,
+                    why.unwrap_or_else(|| "a shared resource left a live child".into()),
+                ));
+            }
         }
         self.faults
     }
