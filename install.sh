@@ -107,10 +107,9 @@ download() { # <url> <file>
 
 # 0 when the file came, 1 when the server says it is not there (HTTP 404, or no such local file);
 # any other failure stops the install, because a release that cannot be read is not a missing one.
-# `landed` is the address it came from after redirects, which names the newest release's tag.
+# It leaves the headers of every answer on the way, so a redirect's address can be read.
 probe() { # <url> <file>
-  got=$(curl -sL --retry 3 -w '%{http_code} %{url_effective}' -o "$2" "$1") && status=0 || status=$?
-  code=${got%% *} landed=${got#* }
+  code=$(curl -sL --retry 3 -D "$work/headers" -w '%{http_code}' -o "$2" "$1") && status=0 || status=$?
   case $status:$code in
     0:200|0:000) return 0 ;;
     0:404|37:*) return 1 ;;
@@ -126,6 +125,14 @@ family() { # <target>
 # The folder of one release's files.
 base_of() { # <tag>
   echo "$releases/download/$1"
+}
+
+# The version of the newest release, from the headers `probe` left, or nothing. GitHub redirects
+# latest/download/ to the release's own address, which names its tag, and that one to a store whose
+# address names no version. So every redirect counts, not only the last address.
+redirected() {
+  tr -d '\r' < "$work/headers" |
+    sed -n 's|^[A-Za-z]*: .*/download/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)/SHA256SUMS$|\1|p' | tail -n 1
 }
 
 # Whether a SHA256SUMS file names the archive.
@@ -225,8 +232,9 @@ main() {
     names "$work/SHA256SUMS" "$archive" ||
       die "fastgate $version has no $(family "$target") build ($archive); pick another version with --version"
   elif probe "$releases/latest/download/SHA256SUMS" "$work/SHA256SUMS" && names "$work/SHA256SUMS" "$archive"; then
-    base=$releases/latest/download
-    version=$(printf '%s\n' "$landed" | sed -n 's|.*/download/v\([0-9][0-9.]*\)/SHA256SUMS$|\1|p')
+    version=$(redirected) || version=''
+    # The rest comes from that one release, also when a newer one is published meanwhile.
+    if [ -n "$version" ]; then base=$(base_of "v$version"); else base=$releases/latest/download; fi
   else
     walk_back
   fi
@@ -251,7 +259,9 @@ main() {
   cp "$work/$program" "$new" || die "could not write to $to"
   chmod 755 "$new"
   said=$("$new" --version 2>&1) || die "the program does not start here: $said"
-  if [ -n "$version" ] && [ "$said" != "fastgate ${version#v}" ]; then
+  if [ -z "$version" ]; then
+    say "could not read the newest release's version, so it was not checked against the program's"
+  elif [ "$said" != "fastgate ${version#v}" ]; then
     die "the release holds $said, not ${version#v}"
   fi
   mv -f "$new" "$to/$program" || die "could not replace $to/$program; end the fastgate that is running, then try again"

@@ -1,10 +1,11 @@
-# The repository's own scripts: the bench harness, the release checks and ctl's source checks. Their
-# Bun tests read the scripts and the release workflow, so an edit to either runs them again, and a
+# The repository's own scripts: the bench harness, the release checks, ctl's source checks and the
+# installer. Their Bun tests read them and the release workflow, so an edit to any runs them again, and a
 # change to a script can no longer leave its test failing unseen. Paths count from the repository's
 # root.
 paths = [
     "scripts/**",
     ".github/workflows/**",
+    "install.sh",
 ]
 
 # `--no-env-file`, because Bun loads the root `.env` by default and the tests must neither read the
