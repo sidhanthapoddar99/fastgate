@@ -242,11 +242,12 @@ exit: Some(0)
         {
           "age": 0,
           "project": "<project-name>-<hex>",
+          "narrowed": false,
           "passed": 1,
           "failed": 0,
           "not_run": 0,
           "interrupted": 0,
-          "whole_ms": <live>,
+          "whole": <live>,
           "parts": {
             "waited_ms": <live>,
             "ready_ms": <live>,
@@ -265,6 +266,7 @@ exit: Some(0)
           "kind": "test",
           "target": "pass",
           "worktree": "<project>",
+          "narrowed": false,
           "runs": 1,
           "failed": 0,
           "wall_ms": <live>,
@@ -280,7 +282,7 @@ exit: Some(0)
           "test_ms": 0,
           "phases_unknown": 0,
           "first_commit": "<hex>",
-          "full_ms": <live>
+          "full": <live>
         }
       ],
       "read_at_ms": <live>
