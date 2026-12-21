@@ -3,22 +3,38 @@
 #
 # The shared level, once per set of inputs:
 #   server <image> [server settings...]  start a server in Docker, export DATABASE_URL
-#   seal                                 keep the database the steps before it filled as the template
+#   each [NAME=text...] <command...>     run a command once for each schema, with its DATABASE_URL
+#   seal                                 keep the database those steps filled as the template
 #   release                              remove the server
 # The copy level, for each test:
 #   copy [NAME=text...]                  clone the template, export DATABASE_URL and each NAME
 #   drop                                 drop the clone
 #   ready                                check a kept server before it is used again
+# For a command around the clone, such as one that fills a bucket:
+#   clone, open [NAME=text...]           the two halves of `copy`: after `clone` the schemas still
+#                                        have the template's names, and `open` renames them
+#   with [NAME=text...] <command...>     run a command with the clone's DATABASE_URL, in `start` or
+#                                        in `stop`; it does nothing when no clone was made
+#   settle                               end transactions the test left prepared, before a `with`
+#                                        in `stop` that writes to the clone
+# For a runner with its own workers:
+#   workers <NAME>                       the first copy's URL in DATABASE_URL, the others in NAME
+#
+# In a resource with no `prepare` every copy has a server of its own: run `server`, `each`, `seal`
+# and `copy` in `start`, and `release` in `stop`. `server` then exports nothing.
 #
 # Settings, as variables of the step:
 #   SCHEMAS      schemas of the template, separated by spaces. Each clone gets them under new names.
 #                Without it a clone keeps every schema as it is.
 #   CONNECTIONS  the most connections one clone may hold (default 16)
+#   CREATEDB     1 lets the clone's login create databases. Only for a server of its own.
+#   CASES        for `with`: the test names it runs for, as patterns separated by spaces
 #   MEMORY       the server's memory limit (default 3g)
 #   DATA         the size of its data folder, which is in memory (default 2g)
 #   IDLE         seconds the server lives on with no clone (default 1800)
 #
-# {url}, {url:N}, {urls}, {base-url}, {schema}, {schema:N} and {database} are filled in a NAME's text.
+# {url}, {url:N}, {urls}, {base-url}, {schema}, {schema:N}, {database}, {container} and {root} are
+# filled in a NAME's text and in a command's arguments. Double the braces in the resource file.
 set -eu
 umask 077
 
@@ -31,8 +47,9 @@ plain() {
 
 random() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
 
-# The server's private file: container, port, password, schemas.
-state=${FASTGATE_PREPARED:?run by fastgate}/server
+# The server's private file: container, port, password, schemas. It belongs to the shared level, or
+# to the copy where nothing is shared.
+state=${FASTGATE_PREPARED:-${FASTGATE_DIR:?run by fastgate}}/server
 load() {
   [ -f "$state" ] || return 1
   { read -r container; read -r port; read -r password; read -r SCHEMAS; } < "$state"
@@ -43,8 +60,9 @@ sql() {
   docker exec -i "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
 }
 
+# Whether Docker answered that the server does not exist. No answer is no proof.
 gone() {
-  [ -z "$(docker ps -aq --no-trunc --filter "id=$container")" ]
+  left=$(docker ps -aq --no-trunc --filter "id=$container") && [ -z "$left" ]
 }
 
 # url <user> <password> <database> [schema]
@@ -126,16 +144,20 @@ SQL
     now=$(psql -XAtqU postgres -c "SELECT last_value, (SELECT count(*) FROM pg_database WHERE datname LIKE '\''copy\_%'\'') FROM used")
     [ "$now" = "$last" ] && [ "${now#*|}" = 0 ] || left=$1
     last=$now; done; kill -INT 1' watch "$idle" $(((idle + 9) / 10))
+  [ -n "${FASTGATE_PREPARED:-}" ] || return 0
   first=${SCHEMAS:-}; first=${first%% *}
   printf 'DATABASE_URL=%s\n' "$(url builder "$password" build "$first")" > "$FASTGATE_ENV"
 }
 
-# Runs a project's own command once for each schema, with that schema's DATABASE_URL.
+# Runs a project's own command once for each schema, on the database the template is made from.
 each() {
   load || fail "no server"
+  user=builder name=build secret=$password
   for s in $SCHEMAS; do
-    DATABASE_URL=$(url builder "$password" build "$s") "$@"
+    fresh=$s; values
+    (run_filled "$@")
   done
+  [ -n "$SCHEMAS" ] || { fresh=; values; (run_filled "$@"); }
 }
 
 seal() {
@@ -192,58 +214,139 @@ replace() {
   printf '%s' "$out$rest"
 }
 
-copy() {
+# The clone's private file: login and password, then its schemas. `made` stands beside it once the
+# clone exists.
+clone_file=${FASTGATE_DIR:-}/clone
+of_clone() {
+  load && [ -f "$clone_file" ] || return 1
+  { read -r name; read -r secret; read -r fresh; } < "$clone_file"
+  user=$name; values
+}
+
+# The addresses of $name for $user, with the schemas $fresh.
+values() {
+  base=$(url "$user" "$secret" "$name")
+  first=${fresh%% *}
+  main=$(url "$user" "$secret" "$name" "$first")
+}
+
+new_clone() {
   load || fail "no server"
   plain "$FASTGATE_ID"
-  name=copy_$FASTGATE_ID
-  secret=$(random)
   fresh=
   for s in $SCHEMAS; do fresh="$fresh${fresh:+ }test_$(random)"; done
-  {
-    cat <<SQL
+  printf '%s\n%s\n%s\n' "copy_$FASTGATE_ID" "$(random)" "$fresh" > "$clone_file"
+  of_clone
+}
+
+clone_sql() {
+  # A login that creates databases must own them alone, so it shares no role.
+  rights='IN ROLE tests'; [ -z "${CREATEDB:-}" ] || rights=CREATEDB
+  cat <<SQL
 SELECT nextval('used') \\g /dev/null
-CREATE ROLE "$name" NOLOGIN PASSWORD '$secret' CONNECTION LIMIT ${CONNECTIONS:-16} IN ROLE tests;
-CREATE DATABASE "$name" TEMPLATE seed;
+CREATE ROLE "$name" LOGIN PASSWORD '$secret' CONNECTION LIMIT ${CONNECTIONS:-16} $rights;
+CREATE DATABASE "$name" TEMPLATE seed ALLOW_CONNECTIONS false;
 REVOKE ALL ON DATABASE "$name" FROM PUBLIC;
 GRANT ALL ON DATABASE "$name" TO "$name";
 ALTER DATABASE "$name" ALLOW_CONNECTIONS true;
 SQL
-    if [ -n "$SCHEMAS" ]; then printf '\\connect "%s"\n' "$name"; rename_sql $fresh; fi
-    # No one signs in before the clone is complete.
-    printf 'ALTER ROLE "%s" LOGIN;\n' "$name"
-  } | sql
-  base=$(url "$name" "$secret" "$name")
-  first=${fresh%% *}
-  main=$(url "$name" "$secret" "$name" "$first")
+  [ -z "${CREATEDB:-}" ] || cat <<SQL
+GRANT SET ON PARAMETER session_replication_role, deadlock_timeout, track_functions TO "$name";
+\\connect "$name"
+REASSIGN OWNED BY tests TO "$name";
+SQL
+}
+
+open_sql() {
+  [ -z "$fresh" ] || { printf '\\connect "%s"\n' "$name"; rename_sql $fresh; }
+}
+
+# fill <text>: the text with the clone's values
+fill() {
+  text=$(replace "$1" '{url}' "$main")
+  text=$(replace "$text" '{base-url}' "$base")
+  text=$(replace "$text" '{schema}' "$first")
+  text=$(replace "$text" '{database}' "$name")
+  text=$(replace "$text" '{container}' "$container")
+  text=$(replace "$text" '{root}' "$PWD")
+  n=0; urls=
+  for s in $fresh; do
+    of_s=$(url "$user" "$secret" "$name" "$s")
+    text=$(replace "$text" "{url:$n}" "$of_s")
+    text=$(replace "$text" "{schema:$n}" "$s")
+    urls="$urls${urls:+ }$of_s"; n=$((n+1))
+  done
+  replace "$text" '{urls}' "${urls:-$main}"
+}
+
+export_clone() {
   {
     printf 'DATABASE_URL=%s\nPGHOST=127.0.0.1\nPGPORT=%s\nPGDATABASE=%s\nPGUSER=%s\nPGPASSWORD=%s\n' \
       "$main" "$port" "$name" "$name" "$secret"
     [ -z "$first" ] || printf 'PGOPTIONS=-c search_path=%s\n' "$first"
-    for pair in "$@"; do
-      text=${pair#*=}
-      text=$(replace "$text" '{url}' "$main")
-      text=$(replace "$text" '{base-url}' "$base")
-      text=$(replace "$text" '{schema}' "$first")
-      text=$(replace "$text" '{database}' "$name")
-      n=0; urls=
-      for s in $fresh; do
-        each=$(url "$name" "$secret" "$name" "$s")
-        text=$(replace "$text" "{url:$n}" "$each")
-        text=$(replace "$text" "{schema:$n}" "$s")
-        urls="$urls${urls:+ }$each"; n=$((n+1))
-      done
-      printf '%s=%s\n' "${pair%%=*}" "$(replace "$text" '{urls}' "$urls")"
-    done
+    for pair in "$@"; do printf '%s=%s\n' "${pair%%=*}" "$(fill "${pair#*=}")"; done
   } > "$FASTGATE_ENV"
 }
 
-drop() {
-  # No server file, no server: `copy` could not have made anything.
-  load || return 0
-  plain "$FASTGATE_ID"
-  name=copy_$FASTGATE_ID
-  # A transaction the test left prepared holds locks that not even a forced drop ends.
-  sql -v "name=$name" <<'SQL' || { gone && return 0; fail "could not drop $name"; }
+copy() {
+  new_clone
+  { clone_sql; open_sql; } | sql
+  : > "$FASTGATE_DIR/made"
+  export_clone "$@"
+}
+
+clone() {
+  new_clone
+  clone_sql | sql
+  : > "$FASTGATE_DIR/made"
+}
+
+open() {
+  of_clone || fail "no clone"
+  open_sql | sql
+  export_clone "$@"
+}
+
+with() {
+  [ -f "$FASTGATE_DIR/made" ] && of_clone || return 0
+  if [ -n "${CASES:-}" ]; then
+    wanted=
+    set -f
+    for pattern in $CASES; do
+      # shellcheck disable=SC2254 # the pattern is meant to match
+      case ${FASTGATE_CASE:-} in $pattern) wanted=1 ;; esac
+    done
+    set +f
+    [ -n "$wanted" ] || return 0
+  fi
+  run_filled "$@"
+}
+
+# Runs a command with the current database's variables. Leading NAME=text words become variables,
+# so no address stands in a process list.
+run_filled() {
+  export DATABASE_URL="$main" PGHOST=127.0.0.1 PGPORT="$port" PGDATABASE="$name" PGUSER="$user" \
+    PGPASSWORD="$secret" PGOPTIONS="${first:+-c search_path=$first}"
+  while :; do
+    case ${1:?a command} in
+      [A-Za-z_]*=*) value=$(fill "${1#*=}"); export "${1%%=*}=$value"; shift ;;
+      *) break ;;
+    esac
+  done
+  # Fill each argument, and keep it one argument.
+  count=$#
+  while [ "$count" -gt 0 ]; do
+    filled=$(fill "$1"); shift
+    set -- "$@" "$filled"
+    count=$((count-1))
+  done
+  "$@"
+}
+
+# A transaction the test left prepared holds its locks until it is rolled back. Not even a forced
+# drop ends it.
+settle_sql() {
+  cat <<'SQL'
 SET client_min_messages = warning;
 SELECT EXISTS (SELECT FROM pg_prepared_xacts WHERE database = :'name') AS prepared \gset
 \if :prepared
@@ -252,9 +355,35 @@ SELECT format('ROLLBACK PREPARED %L', gid) FROM pg_prepared_xacts WHERE database
 \connect postgres
 SET client_min_messages = warning;
 \endif
-DROP DATABASE IF EXISTS :"name" WITH (FORCE);
-DROP ROLE IF EXISTS :"name";
 SQL
+}
+
+# Runs SQL that cleans up. A server that is gone took its clones with it.
+clean() {
+  sql -v "name=copy_$FASTGATE_ID" || gone || fail "could not clean up copy_$FASTGATE_ID"
+}
+
+settle() {
+  # No server file, no server: nothing could have been made.
+  load || return 0
+  settle_sql | clean
+}
+
+drop() {
+  load || return 0
+  plain "$FASTGATE_ID"
+  { settle_sql
+    printf 'DROP DATABASE IF EXISTS :"name" WITH (FORCE);\nDROP ROLE IF EXISTS :"name";\n'
+  } | clean
+}
+
+workers() {
+  # Only the last copy sees every copy's values. The kept server's check has no copy at all.
+  [ -n "${FASTGATE_COPY:-}" ] && [ "$FASTGATE_COPY" -eq $((FASTGATE_COPIES - 1)) ] || return 0
+  urls=$(grep -o '"DATABASE_URL" *: *"[^"]*"' "$FASTGATE_MANIFEST" | sed 's/.*"\([^"]*\)"$/\1/')
+  first=$(printf '%s\n' "$urls" | sed -n 1p)
+  rest=$(printf '%s\n' "$urls" | sed 1d | tr '\n' ' ')
+  printf 'DATABASE_URL=%s\n%s=%s\n' "$first" "$1" "${rest% }" > "$FASTGATE_ENV"
 }
 
 release() {
@@ -267,6 +396,6 @@ release() {
 
 verb=${1:?a verb}; shift
 case $verb in
-  server|each|seal|ready|copy|drop|release) "$verb" "$@" ;;
+  server|each|seal|ready|copy|clone|open|with|settle|drop|workers|release) "$verb" "$@" ;;
   *) fail "unknown verb $verb" ;;
 esac

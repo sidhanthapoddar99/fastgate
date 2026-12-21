@@ -1,0 +1,20 @@
+# For a runner that starts its own workers, such as pytest with `-n 2`: a private PostgreSQL server
+# for the runner and one for each worker, whose tests may create databases. The runner gets its own
+# in DATABASE_URL and the workers' in WORKER_DATABASE_URLS, in worker order, separated by spaces.
+inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
+# The servers run this exact image. Pull it once: docker pull postgres:19.0-alpine
+identity:
+  run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
+
+copies: 3                       # the runner and its two workers
+start:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}"]
+    env: { MEMORY: 512m, DATA: 512m }
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, each, sqlx, migrate, run, --source, migrations]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, seal]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, copy]
+    env: { CREATEDB: "1" }
+ready:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, workers, WORKER_DATABASE_URLS]
+stop:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, release]
