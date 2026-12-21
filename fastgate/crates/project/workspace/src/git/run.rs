@@ -104,8 +104,10 @@ pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<
 /// Whether Git ignores all of `folder` and tracks nothing in it. Git then names the folder itself and
 /// does not list it, so the answer costs the same for any size.
 pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
-    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name().and_then(|it| it.to_str()))
-    else {
+    let (Some(parent), Some(name)) = (
+        folder.parent(),
+        folder.file_name().and_then(|it| it.to_str()),
+    ) else {
         return Ok(false);
     };
     let (whole, literal) = (format!("{name}/"), format!(":(literal){name}/"));
@@ -120,7 +122,10 @@ pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
         &literal,
     ];
     let listed = git(parent, &args, &[])?;
-    Ok(listed.stdout.split(|byte| *byte == 0).any(|it| it == whole.as_bytes()))
+    Ok(listed
+        .stdout
+        .split(|byte| *byte == 0)
+        .any(|it| it == whole.as_bytes()))
 }
 
 pub(super) fn git_with(

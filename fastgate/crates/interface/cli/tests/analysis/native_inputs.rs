@@ -191,7 +191,10 @@ fn a_file_that_tsc_names_in_cargos_build_folder_still_stops_the_check_when_it_ch
     let (report, exit) = while_tsc_reads_a_generated_file(edit);
     assert_eq!(exit, 3, "the generated file: {report}");
     let text = report.to_string();
-    assert!(text.contains("FG9013") && text.contains("target/gen/types.ts"), "{report}");
+    assert!(
+        text.contains("FG9013") && text.contains("target/gen/types.ts"),
+        "{report}"
+    );
 }
 
 const ROOT_VARIANTS: [(&str, &str); 3] = [

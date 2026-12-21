@@ -5,7 +5,6 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::inputs::receipt::{FileReceipt, FileReceipts, LeftOut};
 use fastgate_lint::{Control, Ctx};
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 fn formatter() -> Project {

@@ -2,9 +2,7 @@
 //! dep-info only for a visible file, never on the strength of a folder stamp.
 use super::around;
 use crate::process::redact::Redactor;
-use fastgate_cache::{
-    declared::may_read_ignored, ordinary::PreparationChange,
-};
+use fastgate_cache::{declared::may_read_ignored, ordinary::PreparationChange};
 use fastgate_workspace::{
     boundary::Scope,
     config::{Loaded, RunKind},

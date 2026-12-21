@@ -54,7 +54,9 @@ fn the_scan_keeps_anchored_exclusions_and_ordered_exceptions_across_handoff() {
     let sees_fifo = |files: &[(&str, &str)]| {
         let sent = serde_json::to_vec(&declared(&root, files)).unwrap();
         let received = serde_json::from_slice(&sent).unwrap();
-        window((i64::MAX, 0), received).verify(&roots, &[], &[]).unwrap()
+        window((i64::MAX, 0), received)
+            .verify(&roots, &[], &[])
+            .unwrap()
     };
     let pipe = root.join("logs/keep");
     fs::create_dir(root.join("logs")).unwrap();
@@ -90,7 +92,11 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_
     let mut roots = Roots::default();
     roots.tree(project.clone());
     let left_out = declared(&project, &[(".fastignore", "pgdata")]);
-    assert!(!window(not_before, left_out).verify(&roots, &[], &[]).unwrap());
+    assert!(
+        !window(not_before, left_out)
+            .verify(&roots, &[], &[])
+            .unwrap()
+    );
     let restored = declared(&project, &[(".fastignore", "pgdata\n!/pgdata")]);
     let error = window(not_before, restored)
         .verify(&roots, &[], &[])

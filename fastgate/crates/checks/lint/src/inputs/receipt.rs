@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::Metadata;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::Mutex;
 
 const MAX_FILES: usize = 20_000;
@@ -176,12 +176,7 @@ pub struct FileReceipts {
 impl FileReceipts {
     /// Starts the one scan window of a command over the checkout at `root`, which leaves out
     /// what `left_out` passes by.
-    pub fn start_scan(
-        &self,
-        root: &Path,
-        threads: usize,
-        left_out: LeftOut,
-    ) -> io::Result<()> {
+    pub fn start_scan(&self, root: &Path, threads: usize, left_out: LeftOut) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();

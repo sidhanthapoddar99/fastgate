@@ -12,13 +12,9 @@ use fastgate_lint::{Control, Job, Scope, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_run::verdict::TargetStatus;
 use fastgate_run::verdict_cache::Checked as Proved;
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{Loaded, Reuse};
 use fastgate_workspace::git::Repo;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A unit that the lint rung's pass answers: that pass, and the name it is shown under. The run
 /// copies the pass only once it is charged.
