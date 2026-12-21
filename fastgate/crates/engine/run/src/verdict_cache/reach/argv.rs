@@ -44,38 +44,6 @@ fn next(words: &[String]) -> Option<&[String]> {
     None
 }
 
-pub(super) fn wrapped<'a>(
-    mut words: &'a [String],
-    search: &mut &'a str,
-    tools: &mut std::collections::BTreeSet<(String, String)>,
-) -> Result<(), String> {
-    let mut complete = Ok(());
-    while let Some((first, rest)) = words.split_first() {
-        if wrapper(first, rest).is_none() || rest.is_empty() {
-            break;
-        }
-        if !matches!(
-            base(first),
-            "env" | "exec" | "command" | "time" | "nice" | "nohup"
-        ) || rest[0].starts_with('-')
-            || rest[0].contains(['=', '$'])
-        {
-            complete = Err(
-                "use a fixed stop program without wrapper options or environment changes".into(),
-            );
-        }
-        let Some(inner) = next(words) else { break };
-        for arg in &rest[..rest.len() - inner.len()] {
-            if let Some(path) = arg.strip_prefix("PATH=") {
-                *search = path;
-            }
-        }
-        tools.insert(((*search).to_owned(), inner[0].clone()));
-        words = inner;
-    }
-    complete
-}
-
 pub(super) fn program(mut words: &[String]) -> &[String] {
     while let Some(inner) = next(words) {
         words = inner;

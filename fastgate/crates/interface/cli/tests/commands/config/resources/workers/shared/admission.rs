@@ -233,6 +233,21 @@ fn inline_search_path_keeps_the_program_it_finds() {
     path_edit("[sh, -c, 'PATH=alt:/usr/bin:/bin serve']", "alt/serve");
 }
 
+#[test]
+fn split_strings_and_directory_changes_keep_the_effective_program() {
+    path_edit("[env, -S, serve]", "serve");
+    path_edit("[env, '--split-string=MODE=test serve']", "serve");
+    path_edit("[env, -C, alt, PATH=.:/usr/bin:/bin, serve]", "alt/serve");
+    path_edit(
+        "[env, --chdir=alt, PATH=.:/usr/bin:/bin, sh, -c, serve]",
+        "alt/serve",
+    );
+    path_edit(
+        "[sh, -c, 'cd alt && PATH=.:/usr/bin:/bin serve']",
+        "alt/serve",
+    );
+}
+
 fn path_edit(start: &str, tool: &str) {
     let (dir, tool) = tool.split_once('/').unwrap_or(("bin", tool));
     let recipe = r#"share: run

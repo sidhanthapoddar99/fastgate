@@ -37,85 +37,8 @@ pub(crate) fn inner_tools(
     Ok(names.into_iter().map(|(_, name)| name).collect())
 }
 
-/// Preserve the known names even if a later operand makes the full
-/// discovery incomplete. Only a run-local generation can use that subset.
-pub(crate) fn collect_tools(
-    root: &std::path::Path,
-    search: &str,
-    words: &[String],
-    names: &mut BTreeSet<(String, String)>,
-) -> Result<(), String> {
-    inspect(root, search, words, names, super::super::DEEPEST)
-}
-
-fn inspect(
-    root: &std::path::Path,
-    search: &str,
-    words: &[String],
-    names: &mut BTreeSet<(String, String)>,
-    depth: u8,
-) -> Result<(), String> {
-    let mut search = search;
-    let mut complete = argv::wrapped(words, &mut search, names);
-    let Some(body) = shell_source(words) else {
-        return complete;
-    };
-
-    let parsed = shell::parse_with_settings(body);
-    let unstable =
-        "resource shell commands must keep the project directory and tool search path fixed";
-    if parsed.unknown
-        || !parsed.computed.is_empty()
-        || parsed.settings.iter().any(|s| s.starts_with("PATH="))
-    {
-        complete = Err(unstable.into());
-    }
-    // A shell can change PATH in a branch. Keep the observed paths as
-    // candidates without treating a dynamic search as replayable.
-    let paths = std::iter::once(search).chain(
-        parsed
-            .settings
-            .iter()
-            .filter_map(|s| s.strip_prefix("PATH=")),
-    );
-    for search in paths {
-        for call in &parsed.calls {
-            let inner = argv::program(&call.words);
-            if inner.first().is_some_and(|cmd| {
-                matches!(
-                    cmd.as_str(),
-                    "cd" | "pushd"
-                        | "popd"
-                        | "eval"
-                        | "."
-                        | "source"
-                        | "alias"
-                        | "hash"
-                        | "builtin"
-                )
-            }) || shell_source(inner).is_some()
-                || call.words.iter().any(|s| s.starts_with("PATH="))
-            {
-                complete = Err(unstable.into());
-            }
-            if depth > 0 && shell_source(inner).is_some() {
-                // A nested shell remains ineligible for replay. Retain any
-                // executable evidence it does supply for this live handoff.
-                let _ = inspect(root, search, &call.words, names, depth - 1);
-            } else {
-                let mut call_path = search;
-                complete = complete.and(argv::wrapped(&call.words, &mut call_path, names));
-            }
-            if let Some(tool) = call.words.first()
-                && (!shell_builtin(tool)
-                    || fastgate_base::executable::which(root, search.as_ref(), tool).is_some())
-            {
-                names.insert((search.to_owned(), tool.clone()));
-            }
-        }
-    }
-    complete
-}
+mod lookup;
+pub(crate) use lookup::collect_tools;
 
 /// File operands that an interpreter executes, distinct from the data
 /// arguments following a verified script.
