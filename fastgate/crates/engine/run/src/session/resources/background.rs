@@ -164,6 +164,7 @@ mod tests {
             held: Vec::new(),
             servers: vec![fake(false, first), fake(true, Arc::default())],
             folders: vec![],
+            secrets: Vec::new(),
             exports: Default::default(),
             until,
             capture,

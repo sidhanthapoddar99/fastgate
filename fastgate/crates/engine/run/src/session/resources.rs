@@ -73,6 +73,7 @@ pub(super) struct Workers {
     servers: Vec<Server>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
+    pub(super) secrets: Vec<String>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -194,6 +195,7 @@ pub(super) fn prepare(
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers {
         loss: Vec::new(),
+        secrets: Vec::new(),
         exports: Default::default(),
         held: Vec::new(),
         until,
@@ -221,7 +223,11 @@ pub(super) fn prepare(
     };
     if let Err(why) = batch.launch(t, cache, &mut workers, stage.as_ref()) {
         let mut faults = vec![why];
-        faults.extend(workers.retire(Some(grant), true));
+        let cleanup = workers.retire(Some(grant), true);
+        if !cleanup.is_empty() {
+            serial.block_admission();
+            faults.extend(cleanup);
+        }
         return Err(faults.join(". "));
     }
     workers
@@ -259,31 +265,7 @@ impl Batch<'_> {
             if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
                 return Err("missing shared resource ticket".into());
             }
-            let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
-            for _ in 0..spec.copy_count() {
-                let (intent, dir) = self.claim(name, workers.held.len(), &mut workers.folders)?;
-                let mut worker = Worker {
-                    servers: &mut workers.servers,
-                    held: &mut workers.held,
-                    root: &self.loaded.root,
-                    file: self.loaded.resource_path(name),
-                    grant: self.grant,
-                    capture: &workers.capture,
-                    until: self.until,
-                    server_until: self.until,
-                    cancelled: None,
-                    dir: &dir,
-                };
-                worker.start(
-                    intent,
-                    spec,
-                    verified,
-                    &mut copies,
-                    t.share
-                        .work_check()
-                        .ok_or("missing worker admission check")?,
-                )?;
-            }
+            self.start_private(name, t, verified, workers, stage)?;
         }
         self.check_bindings(t, workers)?;
         if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
@@ -295,12 +277,59 @@ impl Batch<'_> {
         Ok(())
     }
 
+    fn start_private(
+        &self,
+        name: &str,
+        t: &In<'_>,
+        verified: Option<&str>,
+        workers: &mut Workers,
+        stage: Option<&Claimed>,
+    ) -> Result<(), String> {
+        let spec = &self.loaded.project.resource[name].value;
+        let check = t
+            .share
+            .work_check()
+            .ok_or("missing worker admission check")?;
+        let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
+        // A failed stop on another worker can still hold a slot.
+        // Secure the entire batch before the first external effect.
+        let claims = (0..spec.copy_count())
+            .map(|index| {
+                self.claim(
+                    name,
+                    workers.held.len() + index as usize,
+                    &mut workers.folders,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (intent, dir) in claims {
+            let mut worker = Worker {
+                servers: &mut workers.servers,
+                held: &mut workers.held,
+                root: &self.loaded.root,
+                file: self.loaded.resource_path(name),
+                grant: self.grant,
+                capture: &workers.capture,
+                until: self.until,
+                server_until: self.until,
+                cancelled: None,
+                dir: &dir,
+            };
+            worker.start(intent, spec, verified, &mut copies, check.clone())?;
+        }
+        workers.secrets.extend(copies.secrets());
+        Ok(())
+    }
+
     fn claim(
         &self,
         name: &str,
         held: usize,
         folders: &mut Vec<(tempfile::TempDir, Claimed)>,
     ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
+        if self.grant.cancelled() || Instant::now() >= self.until {
+            return Err("resource reservation interrupted".into());
+        }
         let intent = (!self.loaded.project.resource[name].value.supervised())
             .then(|| {
                 // The coordinator acquires all shared services before private ones.

@@ -45,6 +45,19 @@ impl<'a> Copies<'a> {
         }
     }
 
+    /// A client may print a single credential from a combined output.
+    /// Keep its mask even though the individual row is never exported.
+    pub(super) fn secrets(&self) -> impl Iterator<Item = String> {
+        let pairs = self
+            .rows
+            .iter()
+            .flatten()
+            .map(|(k, v)| (k.as_str(), v.as_str()));
+        fastgate_base::secret::values(pairs)
+            .into_iter()
+            .map(str::to_owned)
+    }
+
     pub(super) fn run(
         &mut self,
         child: Command,

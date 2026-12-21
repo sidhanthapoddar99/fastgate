@@ -20,7 +20,7 @@ test "$FASTGATE_COPIES" = 3
 echo "$FASTGATE_ID $FASTGATE_OWNER_PID $FASTGATE_OWNER_BIRTH $FASTGATE_COPY" > "$FASTGATE_DIR/owner"
 echo "start$FASTGATE_COPY" >> "$STATE/events"
 test ! -e "$STATE/fail$FASTGATE_COPY"
-printf 'DATABASE_URL=endpoint-%s\nBATCH_ID=%s\nBATCH_PATH=%s\n' "$FASTGATE_COPY" "$FASTGATE_ID" "$FASTGATE_DIR" > "$FASTGATE_ENV"
+printf 'MAIL_TOKEN=opaque-private-%s\nDATABASE_URL=endpoint-%s\nBATCH_ID=%s\nBATCH_PATH=%s\n' "$FASTGATE_COPY" "$FASTGATE_COPY" "$FASTGATE_ID" "$FASTGATE_DIR" > "$FASTGATE_ENV"
 "#;
 
 const READY: &str = r#"import json, os, pathlib
@@ -39,7 +39,7 @@ assert len(set(c["BATCH_PATH"] for c in copies)) == 3
 for j,c in enumerate(copies):
     assert c["DATABASE_URL"] == "endpoint-%d" % j
     assert (pathlib.Path(c["BATCH_PATH"]) / "owner").read_text().startswith(c["BATCH_ID"])
-pathlib.Path(env["FASTGATE_ENV"]).write_text("DATABASE_URL=" + ",".join(c["DATABASE_URL"] for c in copies) + "\n")
+pathlib.Path(env["FASTGATE_ENV"]).write_text("DATABASE_URL=" + ",".join(c["DATABASE_URL"] for c in copies) + "\nWORKER_TOKENS=" + ",".join(c["MAIL_TOKEN"] for c in copies) + "\n")
 "#;
 const END: &str = r#"set -eu
 test -f "$FASTGATE_DIR/owner" || exit 0
@@ -53,6 +53,9 @@ rm "$FASTGATE_DIR/owner"
 const TEST: &str = r#"set -eu
 test "$DATABASE_URL" = endpoint-0,endpoint-1,endpoint-2
 test -z "${FASTGATE_MANIFEST-}${FASTGATE_COPY-}${BATCH_ID-}${BATCH_PATH-}"
+test -z "${MAIL_TOKEN-}"
+IFS=,
+for value in $WORKER_TOKENS; do echo "worker reports $value"; done
 echo used >> "$LOG"
 "#;
 fn fixture(threads: u32, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
@@ -91,7 +94,14 @@ fn private_copies_publish_once_in_order_and_retire_in_reverse() {
     fixture(3, |p, root, log, env| {
         let (doc, out) = p.json(RUN, env);
         assert!(out.status.success(), "{doc}");
-        assert!(!doc.to_string().contains("endpoint-0"));
+        let saved = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.matches("worker reports").count(), 3, "{saved}");
+        for text in [doc.to_string(), saved] {
+            assert!(
+                !text.contains("opaque-private-") && !text.contains("endpoint-0"),
+                "{text}"
+            );
+        }
         assert_eq!(
             fs::read_to_string(root.join("events")).unwrap(),
             "start0\nstart1\nstart2\nstop2\nstop1\nstop0\n"
@@ -149,7 +159,7 @@ fn copy_recovery_keeps_the_recorded_index_and_owner() {
 
 #[test]
 fn cancelling_the_final_ready_command_removes_the_manifest_and_all_copies() {
-    use std::io::BufRead;
+    use std::io::{BufRead, Read};
     fixture(3, |p, root, log, env| {
         let notice = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = notice.local_addr().unwrap().port();
@@ -158,7 +168,10 @@ fn cancelling_the_final_ready_command_removes_the_manifest_and_all_copies() {
 import socket
 s=socket.create_connection(('127.0.0.1',{port}),30)
 s.sendall(os.fsencode(path)+b'\n')
-assert s.recv(1)
+try: assert s.recv(1)
+except TimeoutError:
+    s.sendall(b"timeout")
+    raise
 "#
         );
         common::write(
@@ -169,12 +182,19 @@ assert s.recv(1)
         common::commit(p.dir.path(), "hold final handoff");
         std::thread::scope(|scope| {
             let run = scope.spawn(|| cancellation::launch(p, &notice, env, false));
-            let (conn, _) = notice.accept().unwrap();
+            let (mut conn, _) = notice.accept().unwrap();
             let mut path = String::new();
             std::io::BufReader::new(&conn).read_line(&mut path).unwrap();
             let manifest = Path::new(path.trim_end());
             assert!(manifest.is_file());
             cancellation::cancel(p, env);
+            conn.set_read_timeout(Some(std::time::Duration::from_secs(15)))
+                .unwrap();
+            assert_eq!(
+                conn.read(&mut [0u8; 1]).unwrap(),
+                0,
+                "ready helper timed out"
+            );
             let out = run.join().unwrap();
             assert!(!out.status.success() && !manifest.exists() && !log.exists());
             assert_eq!(
@@ -258,4 +278,61 @@ stop: []
         assert!(out.status.success(), "{doc}");
         assert_eq!(fs::read_to_string(log).unwrap(), "2\n3\n");
     });
+}
+
+#[test]
+fn serial_batches_continue_after_a_failed_start_only_if_cleanup_succeeded() {
+    for stranded in [false, true] {
+        fixture(3, |p, root, log, env| {
+            let dir = p.dir.path();
+            let api = dir.join(".fastgate/boundaries/api.toml");
+            fs::write(
+                &api,
+                fs::read_to_string(&api)
+                    .unwrap()
+                    .replace("[target.b]", "[target.b]\nthreads=3")
+                    .replace("['web']", "['shared','web']"),
+            )
+            .unwrap();
+            common::write(
+                dir,
+                ".fastgate/resources/shared.yaml",
+                "inputs: []\nshare: run\nstart: [{run: ['true']}]\nstop: [{run: ['true']}]\n",
+            );
+            let once = BEGIN.replace(r#"test ! -e "$STATE/fail$FASTGATE_COPY""#, r#"if test "$FASTGATE_COPY" = 1 && test ! -f "$STATE/failed"; then touch "$STATE/failed"; exit 1; fi"#);
+            common::write(dir, ".fastgate/resources/scripts/acquire.sh", &once);
+            common::commit(dir, "two serial copy batches");
+            if stranded {
+                fs::write(root.join("blocked1"), "").unwrap();
+            }
+            let (doc, out) = p.json(
+                &[
+                    "run",
+                    "a",
+                    "b",
+                    "--write-cap",
+                    "1073741824",
+                    "--no-fail-fast",
+                    "--json",
+                ],
+                env,
+            );
+            assert!(!out.status.success(), "{doc}");
+            let events =
+                fs::read_to_string(root.join("events")).unwrap_or_else(|_| panic!("{doc}"));
+            if stranded {
+                fs::remove_file(root.join("blocked1")).unwrap();
+                assert!(p.run(&["resources", "gc", "--json"], env).status.success());
+                assert_eq!(events, "start0\nstart1\nstop0\n", "{doc}");
+                assert!(!log.exists());
+            } else {
+                assert_eq!(
+                    events,
+                    "start0\nstart1\nstop1\nstop0\nstart0\nstart1\nstart2\nstop2\nstop1\nstop0\n",
+                    "{doc}"
+                );
+                assert_eq!(fs::read_to_string(log).unwrap(), "used\n");
+            }
+        });
+    }
 }

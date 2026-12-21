@@ -142,6 +142,7 @@ impl SharedService {
             servers: Vec::new(),
             held: Vec::new(),
             folders: Vec::new(),
+            secrets: Vec::new(),
             exports: Default::default(),
             until,
             capture: Arc::new(capture),
