@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
 //! `LeftOut` names, as on Linux.
 
-use super::{LeftOut, Roots, at, changed, invalid, safe};
+use super::{Builds, LeftOut, Roots, at, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -39,15 +39,35 @@ impl Window {
         Ok(())
     }
 
-    pub(crate) fn verify(&self, roots: &Roots, _: &[PathBuf]) -> io::Result<bool> {
+    pub(crate) fn verify(
+        &self,
+        roots: &Roots,
+        _: &[PathBuf],
+        inputs: &[&Path],
+    ) -> io::Result<bool> {
         let mut scan = Scan {
             window: self,
             seen: HashSet::new(),
             fifo: false,
+            builds: Builds::default(),
         };
         let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
         for entry in &roots.entries {
             scan.visit(entry, &mut trees, false)?;
+        }
+        while let Some(path) = trees.pop() {
+            scan.tree(&path, &mut trees)?;
+        }
+        let named = self.left_out.named(inputs, &scan.builds)?;
+        for step in &named.steps {
+            at(step, step.symlink_metadata().and_then(|it| self.check(&it)))?;
+        }
+        for input in named.inputs {
+            match scan.visit(input, &mut trees, false) {
+                // The receipt holds what a tool looked for and did not find.
+                Err(why) if why.kind() == io::ErrorKind::NotFound => (),
+                seen => seen?,
+            }
         }
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
@@ -60,6 +80,7 @@ struct Scan<'a> {
     window: &'a Window,
     seen: HashSet<FileId>,
     fifo: bool,
+    builds: Builds,
 }
 
 impl Scan<'_> {
@@ -97,7 +118,12 @@ impl Scan<'_> {
     fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
         safe(path)?;
         let meta = path.symlink_metadata()?;
-        if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
+        if listed
+            && self
+                .window
+                .left_out
+                .leaves_out(path, meta.is_dir(), &self.builds)
+        {
             return Ok(());
         }
         self.window.check(&meta)?;

@@ -3,6 +3,7 @@ use std::fs::{self, File, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+mod builds;
 mod linked;
 
 /// The later of a stat's change and write times.
@@ -53,7 +54,9 @@ fn the_scan_keeps_anchored_exclusions_and_ordered_exceptions_across_handoff() {
     let sees_fifo = |files: &[(&str, &str)]| {
         let sent = serde_json::to_vec(&declared(&root, files)).unwrap();
         let received = serde_json::from_slice(&sent).unwrap();
-        window((i64::MAX, 0), received).verify(&roots, &[]).unwrap()
+        window((i64::MAX, 0), received)
+            .verify(&roots, &[], &[])
+            .unwrap()
     };
     let pipe = root.join("logs/keep");
     fs::create_dir(root.join("logs")).unwrap();
@@ -89,10 +92,14 @@ fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_a_later_rule_
     let mut roots = Roots::default();
     roots.tree(project.clone());
     let left_out = declared(&project, &[(".fastignore", "pgdata")]);
-    assert!(!window(not_before, left_out).verify(&roots, &[]).unwrap());
+    assert!(
+        !window(not_before, left_out)
+            .verify(&roots, &[], &[])
+            .unwrap()
+    );
     let restored = declared(&project, &[(".fastignore", "pgdata\n!/pgdata")]);
     let error = window(not_before, restored)
-        .verify(&roots, &[])
+        .verify(&roots, &[], &[])
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     assert_eq!(failed_at(&error), Some(file.as_path()));
@@ -115,17 +122,17 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
     }
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots, &[]);
+    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots, &[], &[]);
     let left_out = window(
         (i64::MAX, 0),
         declared(project.path(), &[(".fastignore", "private")]),
     );
-    let incidental = left_out.verify(&roots, &[]);
+    let incidental = left_out.verify(&roots, &[], &[]);
     let link = project.path().join("input-link");
     symlink(&closed, link).unwrap();
-    let linked = left_out.verify(&roots, &[]);
+    let linked = left_out.verify(&roots, &[], &[]);
     roots.tree(closed);
-    let direct = left_out.verify(&roots, &[]);
+    let direct = left_out.verify(&roots, &[], &[]);
     directory.set_permissions(original).unwrap();
 
     assert!(!incidental.unwrap());
@@ -137,121 +144,6 @@ fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert!(error.to_string().contains("volumes/private"));
     }
-}
-
-#[test]
-fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
-    let project = tempfile::tempdir().unwrap();
-    let scratch = project.path().join("target/tmp");
-    let closed = scratch.join("private");
-    fs::create_dir_all(&closed).unwrap();
-    let directory = File::open(&closed).unwrap();
-    let original = directory.metadata().unwrap().permissions();
-    directory
-        .set_permissions(Permissions::from_mode(0o000))
-        .unwrap();
-    if open_directory(CWD, &closed).is_ok() {
-        // This user has permission to read through the closed mode.
-        directory.set_permissions(original).unwrap();
-        return;
-    }
-    let mut roots = Roots::default();
-    roots.tree(project.path().to_owned());
-    roots.closed_scratch.insert(scratch);
-    let window = Window {
-        not_before: (i64::MAX, 0),
-        threads: 2,
-        reader: Reader::current().unwrap(),
-        left_out: LeftOut::default(),
-        checkout: PathBuf::new(),
-    };
-    let incidental = window.verify(&roots, &[]);
-    let link = project.path().join("input-link");
-    symlink(&closed, link).unwrap();
-    let linked = window.verify(&roots, &[]);
-    roots.tree(closed);
-    let direct = window.verify(&roots, &[]);
-    directory.set_permissions(original).unwrap();
-
-    assert!(!incidental.unwrap());
-    for error in [linked.unwrap_err(), direct.unwrap_err()] {
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(error.to_string().contains("target/tmp/private"));
-    }
-}
-
-#[test]
-fn searchable_cargo_scratch_can_hide_a_named_input() {
-    let project = tempfile::tempdir().unwrap();
-    let scratch = project.path().join("target/tmp");
-    let hidden = scratch.join("private");
-    fs::create_dir_all(&hidden).unwrap();
-    let input = hidden.join("fixture");
-    fs::write(&input, b"input").unwrap();
-    let directory = File::open(&hidden).unwrap();
-    let original = directory.metadata().unwrap().permissions();
-    let mut roots = Roots::default();
-    roots.tree(project.path().to_owned());
-    roots.closed_scratch.insert(scratch);
-    let window = Window {
-        not_before: (i64::MAX, 0),
-        threads: 2,
-        reader: Reader::current().unwrap(),
-        left_out: LeftOut::default(),
-        checkout: PathBuf::new(),
-    };
-
-    directory
-        .set_permissions(Permissions::from_mode(0o300))
-        .unwrap();
-    let listing = open_directory(CWD, &hidden);
-    let known_child = fs::read(&input);
-    let scanned = window.verify(&roots, &[]);
-    directory.set_permissions(original).unwrap();
-
-    assert_eq!(known_child.unwrap(), b"input");
-    match listing {
-        // A reader using an effective DAC override can still verify the full directory.
-        Ok(_) => assert!(!scanned.unwrap()),
-        Err(why) => {
-            assert_eq!(why, rustix::io::Errno::ACCESS);
-            let error = scanned.unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-            assert!(error.to_string().contains("target/tmp/private"));
-        }
-    }
-}
-
-#[test]
-fn closed_cargo_scratch_directories_still_observe_the_window() {
-    let project = tempfile::tempdir().unwrap();
-    let scratch = project.path().join("target/tmp");
-    let closed = scratch.join("private");
-    fs::create_dir_all(&closed).unwrap();
-    let directory = File::open(&closed).unwrap();
-    let original = directory.metadata().unwrap().permissions();
-    directory
-        .set_permissions(Permissions::from_mode(0o000))
-        .unwrap();
-    let now = std::time::SystemTime::now();
-    let deadline = now + std::time::Duration::from_secs(10);
-    directory.set_modified(deadline).unwrap();
-    let cutoff = deadline.duration_since(std::time::UNIX_EPOCH).unwrap();
-    let mut roots = Roots::default();
-    roots.tree(project.path().to_owned());
-    roots.closed_scratch.insert(scratch);
-    let window = Window {
-        not_before: (cutoff.as_secs().try_into().unwrap(), 0),
-        threads: 2,
-        reader: Reader::current().unwrap(),
-        left_out: LeftOut::default(),
-        checkout: PathBuf::new(),
-    };
-    let result = window.verify(&roots, &[]);
-    directory.set_permissions(original).unwrap();
-    let changed = result.unwrap_err();
-    assert_eq!(changed.kind(), io::ErrorKind::InvalidData);
-    assert!(changed.to_string().contains("target/tmp/private"));
 }
 
 #[test]
@@ -268,9 +160,9 @@ fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
         left_out: LeftOut::default(),
         checkout: PathBuf::new(),
     };
-    window.verify(&roots, &[]).unwrap();
+    window.verify(&roots, &[], &[]).unwrap();
     roots.tree(link);
-    assert!(window.verify(&roots, &[]).is_err());
+    assert!(window.verify(&roots, &[], &[]).is_err());
 }
 
 #[test]
@@ -306,5 +198,5 @@ fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
         left_out: LeftOut::default(),
         checkout: PathBuf::new(),
     };
-    assert!(window.verify(&roots, &[]).is_err());
+    assert!(window.verify(&roots, &[], &[]).is_err());
 }

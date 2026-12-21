@@ -10,6 +10,10 @@ Runs
 
 - The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
 
+Lint and type checks
+
+- A `fastgate run` that builds Rust no longer stops a lint or type check of the same checkout with FG9013. The check now passes by Cargo's build folder, when Git ignores all of it and tracks nothing in it. A file in there that a tool names as its input still counts. A check that reads one without naming it does not notice a change to it; `!/target/` in `.fastignore` has the folder watched as before.
+
 ## 0.5.1
 
 Files compiled into a program

@@ -78,7 +78,7 @@ impl Linked {
     fn verify(&self) -> io::Result<bool> {
         let mut roots = Roots::default();
         roots.tree(self.project.clone());
-        self.window(LeftOut::default()).verify(&roots, &[])
+        self.window(LeftOut::default()).verify(&roots, &[], &[])
     }
 
     #[track_caller]
@@ -189,7 +189,7 @@ fn a_links_target_in_a_folder_left_out_passes_only_while_every_folder_above_it_h
         let mut roots = Roots::default();
         roots.tree(linked.project.clone());
         let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
-        linked.window(left_out).verify(&roots, &[])
+        linked.window(left_out).verify(&roots, &[], &[])
     };
     let store = |project: &Path, _: &Path| {
         two_packages(&project.join("store"));
@@ -228,7 +228,7 @@ fn a_swapped_folder_that_holds_a_link_back_into_the_tree_is_still_a_change() {
         let mut roots = Roots::default();
         roots.tree(linked.project.clone());
         let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
-        linked.window(left_out).verify(&roots, &[])
+        linked.window(left_out).verify(&roots, &[], &[])
     };
 
     let (linked, _) = Linked::new(|project, elsewhere| selectors(project, elsewhere));
@@ -287,7 +287,7 @@ fn a_swapped_route_to_a_folder_of_the_tree_refuses_a_file_linked_at_that_moment(
                 let mut roots = Roots::default();
                 roots.tree(linked.project.clone());
                 let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
-                let checked = linked.window(left_out).verify(&roots, &[]);
+                let checked = linked.window(left_out).verify(&roots, &[], &[]);
                 match swapped {
                     true => assert_eq!(failed_at(&checked.unwrap_err()), Some(&*used)),
                     false => assert!(!checked.unwrap()),
@@ -323,7 +323,7 @@ fn an_excused_name_under_a_folder_that_changed_is_a_change() {
         roots.tree(linked.project.clone());
         linked
             .window(LeftOut::default())
-            .verify(&roots, std::slice::from_ref(&name))
+            .verify(&roots, std::slice::from_ref(&name), &[])
     };
     verify(&linked).unwrap();
     swap_an_outer_folder(&linked, &linked.elsewhere);
