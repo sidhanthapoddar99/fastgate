@@ -99,17 +99,12 @@ impl Starter<'_> {
         }
         let role = launch_role(work, graph);
         let history = forecast::load(queue, work, &mut request)?;
-        let runner = history
-            .as_ref()
-            .and_then(WorkloadHistory::needs)
-            .unwrap_or(0)
-            .min(request.ask.memory);
         self.runner = crate::commands::db::workers::require_room(
             work.loaded,
             &work.picked.targets,
             work.filter,
             false,
-            runner,
+            history.as_ref(),
             &mut request,
             queue,
         )?;
