@@ -170,6 +170,21 @@ fn a_shared_twin_edited_during_typecheck_commands_withdraws_the_shared_pass() {
     withdrawn(&sample);
 }
 
+/// A lint command unit that adds a Rust file after the gate chose the typecheck rung's work.
+const ADDS_EXTRA: &str = "[target.lint-command]\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"sh\", \"-c\", \"printf 'pub fn extra() {}\\\\n' > src/extra.rs\"]\nboundary = 'lane-test'\n";
+
+/// The typecheck rung's work was chosen before the lint rung ran, so a file that a lint process
+/// added makes the rung choose again, and the gate stops on the move rather than pass without it.
+#[test]
+fn a_file_that_a_lint_command_unit_adds_stops_the_typecheck_rung() {
+    let sample = lint_clippy_with(ADDS_EXTRA);
+    sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
+    let (doc, _) = counted(&sample, &["gate", "--changed"], 3);
+    let rung = typecheck(&doc);
+    assert_eq!(rung["status"], "could-not-run", "{doc:#}");
+    assert!(rung.to_string().contains("FG9013"), "{rung}");
+}
+
 /// The gate whose typecheck command unit moved `src/child.rs` stops that rung with FG9013.
 fn withdrawn(sample: &Sample) {
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");

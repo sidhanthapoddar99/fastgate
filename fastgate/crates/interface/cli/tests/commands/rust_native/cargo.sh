@@ -107,6 +107,10 @@ case "$1" in
     fi
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
     case " $* " in *' -- '*) exit 2 ;; esac
+    # Before any failure, so a check can both fail and move its source.
+    if grep -q 'change-during-check' src/lib.rs; then
+      printf '// modified by fixture compiler\n' >> src/lib.rs
+    fi
     if grep -q 'bad-type' src/lib.rs ||
       { grep -q 'include_bytes!("flag.bin")' src/lib.rs && [ "$(wc -c < src/flag.bin)" -ne 1 ]; }; then
       type_error src/lib.rs
@@ -121,9 +125,6 @@ case "$1" in
     fi
     if grep -q 'warning-only' src/lib.rs; then
       printf '%s\n' '{"reason":"compiler-message","message":{"message":"function is unused","code":{"code":"dead_code"},"level":"warning","spans":[{"file_name":"src/lib.rs","line_start":1,"column_start":1,"is_primary":true}]}}'
-    fi
-    if grep -q 'change-during-check' src/lib.rs; then
-      printf '// modified by fixture compiler\n' >> src/lib.rs
     fi
     if ! grep -q 'no-package' src/lib.rs; then
       package=$(package_name)

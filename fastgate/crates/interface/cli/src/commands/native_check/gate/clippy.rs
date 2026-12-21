@@ -107,11 +107,6 @@ impl<'a> SharedClippy<'a> {
         self.moved.set(true);
     }
 
-    /// Whether the evidence must be observed again before a rung relies on it.
-    pub(in crate::commands) fn moved(&self) -> bool {
-        self.moved.get()
-    }
-
     /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
     pub(in crate::commands) fn lent(&self) -> bool {
         self.lent
@@ -141,12 +136,10 @@ impl<'a> SharedClippy<'a> {
         };
         let binding = observed.binding(loaded, self.lint, reference);
         let jobs = self.lint.jobs(loaded);
-        let holds = binding.is_ok_and(|binding| binding == evidence.binding)
-            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored);
-        if holds {
-            self.moved.set(false);
-        }
-        holds
+        // Only the lint rung's own look clears the flag, because a caller may hold a plan older than
+        // the process that ran.
+        binding.is_ok_and(|binding| binding == evidence.binding)
+            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
     }
 
     /// What the typecheck rung takes from the lint rung: each exact twin's result, once its

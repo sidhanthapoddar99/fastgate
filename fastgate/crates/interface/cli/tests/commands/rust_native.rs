@@ -199,6 +199,21 @@ fn rust_native_refuses_cargo_source_drift() {
     );
 }
 
+/// A gate's rung looks again after its tools ran even when every one of them failed, because a
+/// failure on a moved source says nothing of the source the gate was asked about.
+#[test]
+fn a_gate_refuses_a_failed_check_whose_source_moved_while_it_ran() {
+    let sample = project();
+    sample.write(
+        "src/lib.rs",
+        &format!("{LIB}// change-during-check bad-type\n"),
+    );
+    let doc = report(&sample, &["gate", "--changed"], 3);
+    let lint = &doc["rungs"][0];
+    assert_eq!(lint["status"], "could-not-run", "{doc:#}");
+    assert!(lint.to_string().contains("FG9013"), "{doc:#}");
+}
+
 #[test]
 fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
     let sample = project();

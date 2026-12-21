@@ -267,16 +267,22 @@ fn the_workspace_of_a_package_outside_the_checkout_counts() {
 /// the rung's own commands have ended. Git names neither file.
 #[test]
 fn a_file_of_the_build_that_moves_during_the_typecheck_rung_withdraws_the_lent_pass() {
-    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("typecheck");
+    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("typecheck", 3);
 }
 
 #[test]
 fn a_file_of_the_build_that_moves_after_the_lint_look_withdraws_the_lent_pass() {
-    // The lint rung's command unit runs after its look, so typecheck must look again.
-    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("lint");
+    // The lint rung's command unit runs after its look, so the typecheck rung's own Clippy checks
+    // the build again, and the build fails on the moved file.
+    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("lint", 1);
 }
 
-fn a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass(rung: &str) {
+/// The typecheck rung never passes over a file that a command unit of `rung` moved: it stops on
+/// the moved evidence (exit 3) or checks the build again, which fails on the file (exit 1).
+fn a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass(
+    rung: &str,
+    expected: i32,
+) {
     let away = tempfile::tempdir().unwrap();
     let sample = workspace();
     let root = sample.dir.path();
@@ -300,16 +306,15 @@ fn a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass(rung: &
         let (exit, doc) = run_native_json_with(&sample, &args, &[]);
         assert_eq!(exit, 0, "{doc:#}");
         fs::write(root.join("move.sh"), format!("echo bad > {file:?}\n")).unwrap();
-        let (exit, doc) = run_native_json_with(&sample, &args, &[]);
+        let (code, doc) = run_native_json_with(&sample, &args, &[]);
         let lent = &doc["rungs"][0]["details"]["units"][0]["reused"];
         assert!(!lent.is_null(), "{doc:#}");
-        // Typecheck never passes over the moved file: it either finds its lint evidence moved or
-        // checks the build again, which fails on the file.
-        let typecheck = doc["rungs"][1]["status"].as_str();
-        assert!(matches!(exit, 1 | 3), "{file:?}: {doc:#}");
-        assert!(
-            matches!(typecheck, Some("could-not-run" | "failed")),
-            "{doc:#}"
-        );
+        assert_eq!(code, expected, "{file:?}: {doc:#}");
+        let status = if expected == 3 {
+            "could-not-run"
+        } else {
+            "failed"
+        };
+        assert_eq!(doc["rungs"][1]["status"], status, "{doc:#}");
     }
 }

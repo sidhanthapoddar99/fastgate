@@ -245,12 +245,12 @@ impl Work<'_, '_> {
             pick,
             (self.lease, self.home, self.project),
             clippy,
-            || {
+            (self.moved.get(), || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;
                 let (checked, _) = current.chosen(&pick)?;
                 Ok((checked, current.repo, pick))
-            },
+            }),
         )
         .map(|(outcome, ran)| {
             if ran {
