@@ -155,7 +155,41 @@ fn a_stack_that_never_gets_healthy_fails_and_leaves_nothing() {
 }
 
 #[test]
-fn cancelling_a_run_removes_its_servers() {
+fn each_stop_can_run_again_after_nothing_is_left() {
+    let live = Live::new(&RECIPES, "");
+    let root = live.p.dir.path();
+    let loaded = load_project(root);
+    for name in RECIPES {
+        let spec = &loaded.project.resource[name].value;
+        assert!(!spec.stop.is_empty(), "{name}");
+        for step in spec.stop.iter().chain(&spec.stop) {
+            let words: Vec<_> = step
+                .run
+                .value
+                .iter()
+                .map(|word| word.replace("{id}", "recipe-none"))
+                .collect();
+            let mut command = Command::new(&words[0]);
+            command.current_dir(root).args(&words[1..]);
+            for (key, value) in &step.env {
+                command.env(key, &value.value);
+            }
+            let out = command.output().unwrap();
+            assert!(out.status.success(), "{name}: {}", stderr(&out));
+        }
+    }
+}
+
+fn load_project(root: &Path) -> fastgate_workspace::config::Loaded {
+    use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
+    load(&LoadOptions::files_only(Find::File(
+        root.join(PROJECT_FILE),
+    )))
+    .unwrap()
+}
+
+#[test]
+fn another_checkout_leaves_a_stack_alone_and_a_cancelled_run_removes_it() {
     let notice = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = notice.local_addr().unwrap();
     let live = Live::new(&["compose"], &format!(", NOTICE = '{}'", addr.port()));
@@ -166,6 +200,10 @@ fn cancelling_a_run_removes_its_servers() {
             result
         });
         let (socket, _) = notice.accept().unwrap();
+        let other = Live::new(&["compose"], "");
+        let (doc, out) = other.json(&["run", "--json"]);
+        assert!(out.status.success(), "{doc:#}");
+        assert_eq!(other.retired(), ["compose"]);
         assert_eq!(live.containers(), 1);
         let (queue, _) = live.json(&["queue", "--json"]);
         let run = queue["queue"]["running"][0]["run"].as_str().unwrap();
