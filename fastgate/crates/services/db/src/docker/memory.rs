@@ -54,11 +54,21 @@ pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {
 /// A start goes from create to start in seconds.
 const UNSTARTED: &str = "10m";
 
+/// Every container made before the prune, on every Docker: a cut a second ahead of now. Docker
+/// before 29 rounds a duration's cut down to the whole second, so `0s` keeps a container made
+/// earlier in the same second.
+#[cfg(test)]
+const EVERY: &str = "-1s";
+
 /// Removes the broker's containers that are not running and were made more than `older` ago, of
 /// any home, with every label of `labels` as well: a start cut off between create and start leaves
 /// a container that reserves memory but can never run, and whose home may be gone. Docker removes
 /// a container that ran when it stops, so a running server is never touched. Housekeeping only: a
 /// prune that fails, as when Docker is running another, leaves them for the next start.
+///
+/// Docker before 29 rounds the cut of a duration down to the whole second, so a container up to a
+/// second older than `older` may stay until the next prune. The cut errs early on every version,
+/// so a younger container is never removed.
 fn prune_unstarted(labels: &[&str], older: &str) -> bool {
     let mut args = vec![
         "container".to_owned(),
@@ -190,9 +200,10 @@ mod tests {
     fn a_start_cut_off_before_its_container_ran_is_removed_and_a_running_server_stays() {
         let fixture = crate::test_fixture::Fixture::new().expect("fixture");
         let label = fixture.label();
-        let cut_off = container(&label, false);
         let running = container(&label, true);
-        assert!(prune_unstarted(&[&label], "0s"));
+        // Made last, just before the prune, in the same second on a fast machine.
+        let cut_off = container(&label, false);
+        assert!(prune_unstarted(&[&label], EVERY));
         assert!(super::super::inspect(&cut_off).unwrap().is_none());
         assert!(super::super::inspect(&running).unwrap().is_some());
         assert!(docker(&["rm", "-f", &running]).unwrap().status.success());
