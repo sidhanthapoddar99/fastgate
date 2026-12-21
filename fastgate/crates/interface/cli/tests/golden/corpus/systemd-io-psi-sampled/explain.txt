@@ -223,6 +223,9 @@ Every error code, its exit code and its title:
   FG5017  3  a write may not survive a power cut
   FG5018  2  the live view's settings file cannot be used
   FG5019  3  timing history was omitted
+  FG5020  3  the lists of known vulnerabilities could not be used
+  FG5021  3  not everything could be checked for known vulnerabilities
+  FG5022  1  a package has a vulnerability the project calls red
   FG6001  2  a target needs a step that is not declared
   FG6002  2  a key is set that this target's runner does not read
   FG6003  2  a heavy-tier target sets no budget

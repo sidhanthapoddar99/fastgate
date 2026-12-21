@@ -123,6 +123,13 @@ exit: Some(0)
     "scratch_limit_bytes": 53687091
   },
   "write_cap": "sampled",
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "green",
     "reason": "",
@@ -162,7 +169,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 8,
+    "git_processes": 9,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,

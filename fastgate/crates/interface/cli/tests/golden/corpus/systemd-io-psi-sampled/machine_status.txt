@@ -919,6 +919,36 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "vulnerabilities.development",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.enabled",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.fail-on",
+          "value": "none",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.npm-malware",
+          "value": "false",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "vulnerabilities.refresh-days",
+          "value": "1",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "warnings.force-include",
           "value": "true",
           "source": "built-in default",

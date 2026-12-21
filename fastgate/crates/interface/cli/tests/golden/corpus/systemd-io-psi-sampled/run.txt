@@ -122,6 +122,13 @@ exit: Some(0)
     "tmpdir_limit_bytes": 134217728,
     "scratch_limit_bytes": 53687091
   },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "green",
     "reason": "",
@@ -161,7 +168,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 8,
+    "git_processes": 9,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -359,6 +366,13 @@ exit: Some(1)
     "tmpdir_limit_bytes": 134217728,
     "scratch_limit_bytes": 53687091
   },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "red",
     "reason": "fail / fail — the command exited 1",
@@ -419,7 +433,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 11,
+    "git_processes": 12,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -657,6 +671,13 @@ exit: Some(1)
     "tmpdir_limit_bytes": 335544320,
     "scratch_limit_bytes": 134217728
   },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "red",
     "reason": "fail / fail — the command exited 1",
@@ -717,7 +738,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 13,
+    "git_processes": 14,
     "config_loads": 5,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -855,6 +876,13 @@ exit: Some(0)
   "next": [
     "fastgate times --slowest 10"
   ],
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "green",
     "reason": "",
@@ -894,7 +922,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 12,
+    "git_processes": 13,
     "config_loads": 2,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -1162,6 +1190,13 @@ exit: Some(0)
     "tmpdir_limit_bytes": 134217728,
     "scratch_limit_bytes": 53687091
   },
+  "vulnerabilities": {
+    "verdict": "passed",
+    "fail_on": null,
+    "findings": {},
+    "unknown": 0,
+    "line": null
+  },
   "verdict": {
     "state": "green",
     "reason": "",
@@ -1201,7 +1236,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 8,
+    "git_processes": 9,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,

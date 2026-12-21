@@ -58,7 +58,9 @@ impl Project {
         let files = match files {
             Some(files) => files,
             None => {
-                listed = Repo::open(&self.root)?.file_candidates()?;
+                // A run and a gate listed the checkout already. A lockfile that came since is in
+                // the next one's answer.
+                listed = Repo::open_kept(&self.root)?.first_candidates()?;
                 &listed
             }
         };
