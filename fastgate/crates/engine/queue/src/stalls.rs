@@ -9,6 +9,7 @@ pub(crate) enum Point {
     StartupAck,
     StageFlush,
     GrantDirFlush,
+    LeaseFlush,
     StartupAckRead,
 }
 
@@ -36,7 +37,7 @@ pub(crate) fn hold(stall: Option<Stall>) {
     if let Some(stall) = stall {
         stall.entered.send(()).expect("report the blocked write");
         let fixture_limit = match stall.point {
-            Point::StageFlush | Point::GrantDirFlush => Duration::from_secs(10),
+            Point::StageFlush | Point::GrantDirFlush | Point::LeaseFlush => Duration::from_secs(10),
             _ => Duration::from_secs(3),
         };
         stall

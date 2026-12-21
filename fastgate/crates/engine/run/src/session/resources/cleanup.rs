@@ -92,14 +92,7 @@ impl<'a> Intent<'a> {
             folder: parent.identity(),
             data: data.identity(),
             order,
-            // A live generation may need release after its entire
-            // build grant has ended. Keep recovery small enough to fit
-            // beside an idle server, and cap its scope at the same size.
-            runner_memory: if entry.kept.is_some() {
-                grant.runner_memory()?.min(256 << 20)
-            } else {
-                grant.runner_memory()?
-            },
+            runner_memory: grant.runner_memory()?,
             cleanup_scope: None,
             retried: false,
             phase: Phase::Staging,
@@ -210,7 +203,7 @@ pub fn recover_resource(
     if let Some(stop) = &entry.stop
         && matches!(stop.phase, Phase::Ready { .. })
     {
-        capture.cap_recovery(stop.runner_memory)?;
+        capture.cap_recovery(stop.recovery_memory(entry.kept.is_some()))?;
     }
     close(home, entry, journal, capture, Some(automatic), |key| {
         Ok(check(key))

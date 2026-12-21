@@ -10,6 +10,7 @@ impl crate::Queue {
         memory: u64,
         handle: String,
         area: &std::path::Path,
+        parent: &std::path::Path,
     ) -> Result<Lease> {
         let service = self
             .store
@@ -30,6 +31,20 @@ impl crate::Queue {
             memory_estimate: None,
             pace: None,
         };
-        self.grant_cleanup(request, area, handle)
+        let lease = self.grant_cleanup(request, area, parent)?;
+        // Only publish the marker after the locked lease itself has
+        // been flushed. An interrupted unmarked grant is reclaimable.
+        self.store
+            .update_services(&lease.registration(), true, |record| {
+                if !record.before_launch()
+                    || !record.external_services.is_empty()
+                    || handle.is_empty()
+                {
+                    return Err(unknown(lease.run(), "cleanup grant changed"));
+                }
+                record.external_services.insert(handle.clone());
+                Ok(())
+            })?;
+        Ok(lease)
     }
 }

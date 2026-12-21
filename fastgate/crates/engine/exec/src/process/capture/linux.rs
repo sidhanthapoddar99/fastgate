@@ -98,6 +98,12 @@ impl Session {
         crate::isolation::systemd::lease::verify_memory_cap(&slice.dir, bytes).map(|_| ())
     }
 
+    pub fn recovery_parent(&self) -> Result<&Path, String> {
+        self.capture_root()
+            .and_then(Path::parent)
+            .ok_or_else(|| "missing recovery manager".to_owned())
+    }
+
     pub fn recovery_scope(&self) -> Result<String, String> {
         let slice = self
             .slice

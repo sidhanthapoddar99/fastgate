@@ -168,13 +168,17 @@ fn warm_copy_receipt_cannot_be_reclassified_or_moved_to_another_service() {
         folder: (1, 2),
         data: (1, 3),
         order: 0,
-        runner_memory: 1024,
+        runner_memory: 8 << 30,
         cleanup_scope: None,
         retried: false,
         phase: Phase::Ready {
             digest: "f".repeat(64),
         },
     });
+    assert_eq!(
+        service.stop.as_ref().unwrap().recovery_memory(true),
+        256 << 20
+    );
     entry.pin = Some(Pin::for_service(&service).unwrap());
     let encoded = entry.encode().unwrap();
     let prefix = Entry::home_prefix("home");

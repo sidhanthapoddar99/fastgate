@@ -313,8 +313,16 @@ impl Store {
             .ok()
             .flatten()
             .ok_or_else(|| unknown(&owner.run, "missing service lease"))?;
-        file.sync_all()
+        let cutoff = fastgate_base::bounded_io::cutoff_for(deadline)
             .map_err(|e| super::io(&lease, "flushed", &e))?;
+        #[cfg(test)]
+        let stall = crate::stalls::take(crate::stalls::Point::LeaseFlush);
+        fastgate_base::bounded_io::write_before(cutoff, move || {
+            #[cfg(test)]
+            crate::stalls::hold(stall);
+            file.sync_all()
+        })
+        .map_err(|e| super::io(&lease, "flushed", &e))?;
         loop {
             let before = self.service_launch(owner)?;
             let mut after = before.clone();

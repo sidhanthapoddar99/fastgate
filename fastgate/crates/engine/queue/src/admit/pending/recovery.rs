@@ -98,7 +98,7 @@ impl Queue {
         &self,
         mut req: super::Request,
         area: &std::path::Path,
-        handle: String,
+        parent: &std::path::Path,
     ) -> Result<crate::Lease> {
         use fastgate_schedule::model;
         let start = Instant::now();
@@ -107,15 +107,27 @@ impl Queue {
         // Charge the original project and checkout, but check space in
         // the sealed recovery area where commands actually run.
         ticket.who.worktree = checkout;
+        for dir in
+            std::iter::once(parent.to_owned()).chain(crate::machine::cgroup::ancestors(parent))
+        {
+            if !ticket.bounds.contains(&dir) {
+                ticket.bounds.push(dir);
+            }
+        }
         ticket.needs.push(model::SERVICE_RELEASE.into());
+        {
+            let guard = self.store.admission()?;
+            self.register(&guard, &ticket.run)?;
+            ticket.seq = self.store.next_seq(&guard)?;
+        }
+        ticket.ledger_root = Some(self.store.root_id().to_owned());
+        ticket.registered_tick = crate::clock::boot_ms();
+        ticket.asked_at_ms = fastgate_base::time::now_ms();
+        let pending = self.store.stage_cleanup_owner(&ticket)?;
         let disk = crate::disk::ProbeSet::observe(ticket.disk.iter());
         disk.check(ticket.disk.iter())?;
         let guard = self.store.admission()?;
         self.register(&guard, &ticket.run)?;
-        ticket.seq = self.store.next_seq(&guard)?;
-        ticket.ledger_root = Some(self.store.root_id().to_owned());
-        ticket.registered_tick = crate::clock::boot_ms();
-        ticket.asked_at_ms = fastgate_base::time::now_ms();
         let (_, plan, machine) = self.plan_with(&guard, &ticket, false, &disk)?;
         let (threads, memory, reserve) = match plan.verdict(&ticket.run).cloned() {
             Some(super::Verdict::Granted {
@@ -141,11 +153,8 @@ impl Queue {
             reserve,
         }
         .record(self.store.next_seq(&guard)?);
-        let mut launch = crate::store::LaunchRecord::for_ticket(&lease.ticket);
-        launch.external_services.insert(handle);
-        let file = self
-            .store
-            .write_lease_with_launch(&guard, &lease, &launch)?;
+        let file = pending.commit(&guard, &lease)?;
+        drop(guard);
         Ok(crate::Lease::held(
             self,
             lease,

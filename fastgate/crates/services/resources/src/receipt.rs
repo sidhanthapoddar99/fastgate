@@ -140,6 +140,16 @@ pub struct Stop {
     pub phase: Phase,
 }
 
+impl Stop {
+    pub fn recovery_memory(&self, generation: bool) -> u64 {
+        if generation {
+            self.runner_memory.min(256 << 20)
+        } else {
+            self.runner_memory
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {

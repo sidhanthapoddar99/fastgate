@@ -322,7 +322,7 @@ fn kept_generation_cleanup_can_free_the_memory_a_starved_waiter_needs() {
     drop(guard);
     let (_lock, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
     let helper = queue
-        .admit_service_cleanup(&owner, COST / 4, "marker".into(), dir.path())
+        .admit_service_cleanup(&owner, COST / 4, "marker".into(), dir.path(), dir.path())
         .unwrap();
     assert!(
         queue
@@ -338,4 +338,74 @@ fn kept_generation_cleanup_can_free_the_memory_a_starved_waiter_needs() {
             .cause
             .contains("cleanup")
     );
+}
+
+#[test]
+fn kept_generation_release_debits_the_capture_manager() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("queue")).unwrap();
+    let first = borrower(&store, "starter");
+    let service = first.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("release")).unwrap();
+    let owner = service.registration().clone();
+    drop(service);
+    first.release().unwrap();
+    let (_guard, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(8, 8 * COST, 8 * COST));
+    queue.cgroups.clear();
+    let parent = dir.path().join("manager");
+    std::fs::create_dir(&parent).unwrap();
+    std::fs::write(parent.join("memory.max"), (COST / 2).to_string()).unwrap();
+    std::fs::write(parent.join("memory.current"), (COST * 3 / 8).to_string()).unwrap();
+    std::fs::write(parent.join("memory.stat"), "inactive_file 0").unwrap();
+    let grant =
+        || queue.admit_service_cleanup(&owner, COST / 4, "cleanup".into(), dir.path(), &parent);
+    assert!(
+        grant().is_err(),
+        "release exceeded the sibling manager limit"
+    );
+    std::fs::write(parent.join("memory.current"), "0").unwrap();
+    let lease = grant().unwrap();
+    assert!(lease.record().ticket.bounds.contains(&parent));
+    queue.cgroups.push(parent);
+    let req = crate::ticket::fixture(
+        fastgate_base::RunId::new("rival").unwrap(),
+        dir.path(),
+        "p",
+        "work",
+        1,
+        COST / 2,
+    );
+    assert!(
+        queue
+            .admit(req, fastgate_schedule::Wait::No, &mut |_| {})
+            .is_err()
+    );
+}
+
+#[test]
+fn kept_generation_cannot_launch_after_an_incomplete_helper_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(&dir.path().join("queue")).unwrap();
+    let first = borrower(&store, "starter");
+    let service = first.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("release")).unwrap();
+    let owner = service.registration().clone();
+    drop(service);
+    first.release().unwrap();
+    let (_guard, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(8, 8 * COST, 8 * COST));
+    queue.cgroups.clear();
+    let (result, resume) = crate::stalls::with(crate::stalls::Point::LeaseFlush, || {
+        queue.admit_service_cleanup(&owner, COST / 4, "cleanup".into(), dir.path(), dir.path())
+    });
+    resume.release();
+    assert!(result.is_err());
+    let scan = store.scan().unwrap();
+    assert!(scan.damaged.is_empty());
+    assert_eq!(store.registered_services().unwrap().len(), 1);
 }
