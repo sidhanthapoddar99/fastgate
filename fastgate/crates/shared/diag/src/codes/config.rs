@@ -271,6 +271,7 @@ pub const ALL: &[&Code] = &[
     &SKIP_NOT_EXACT,
     &SKIP_OVER,
     &UNUSED_RESOURCE,
+    &RESOURCE_INPUT,
     &PROJECT_REQUIRED,
     &OUTSIDE_BOUNDARIES,
     &OTHER_BOUNDARY,
@@ -373,6 +374,14 @@ pub const SKIP_NOT_EXACT: Code = Code {
     title: "the target's runner cannot leave out exactly one case",
     explain: "A `[[skip]]` entry leaves out the one case it names and no other. The Rust, pytest and CMake runners can do that, and so can a command with `per-file`. The other tools choose cases by a pattern that may match another case too, or start the whole suite, so fastgate refuses the entry. Skip the case in the test's own code, or move it to a target with `selection = \"opt-in\"`.",
     next: Some("fastgate help config-files"),
+};
+
+pub const RESOURCE_INPUT: Code = Code {
+    id: "FG2062",
+    exit: ExitClass::Usage,
+    title: "a resource command names an undeclared file",
+    explain: "The resource key includes a file that a command names. List the file in inputs so the full dependency list is visible.",
+    next: Some("fastgate check"),
 };
 
 pub const UNUSED_RESOURCE: Code = Code {

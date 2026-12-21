@@ -332,7 +332,7 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 
 ## Named test resources
 
-Use `fastgate plan --changed main` to check which targets require a command resource. A resource edit reaches its consumers and parts parents. A consumer with no verified resource evidence cannot reuse a pass. Keep `container-images` for images that the tests start themselves.
+Use `fastgate plan --changed main` to check which targets require a command resource. A resource edit reaches its consumers and parts parents. List every checkout file a recipe reads in `inputs`. Fastgate adds files named by the commands, even inside a shell command. `fastgate check` warns with FG2062 if you missed one. A changed input makes the whole consumer run. A consumer with no verified resource evidence cannot reuse a pass. Plan and check do not run an identity command. An admitted worker can use its one-line output to identify an immutable dependency. Keep credentials out of that output. Use `cache: never` for a download whose content cannot be pinned. Keep `container-images` for images that the tests start themselves.
 
 ## Containers
 

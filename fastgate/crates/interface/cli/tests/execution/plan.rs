@@ -397,3 +397,40 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
         "{doc}"
     );
 }
+
+#[test]
+fn resource_reasons_keep_deleted_inputs_and_names_from_shell_commands() {
+    let p = Sample::new();
+    let root = p.dir.path();
+    common::write(root, "fastgate.toml", "");
+    common::write(
+        root,
+        ".fastgate/boundaries/fixture.toml",
+        "paths=['app/**']\nresources=['mail']\n[target.client]\nrunner='command'\ncommand=['true']\n[target.other]\nrunner='command'\ncommand=['true']\nresources=[]",
+    );
+    common::write(
+        root,
+        ".fastgate/resources/mail.yaml",
+        "inputs: ['seed/*.sql']\nidentity: {run: [touch, plan-invoked]}\nstart: [{run: [sh, -c, 'cat implicit.txt']}]\nstop: []",
+    );
+    write(root, "seed/one.sql");
+    write(root, "implicit.txt");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "fixtures"]);
+    for path in ["seed/one.sql", "implicit.txt"] {
+        fs::remove_file(root.join(path)).unwrap();
+        let (doc, out) = p.json(&["plan", "--changed", "HEAD"]);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(names(&doc, "targets"), ["client"], "{doc}");
+        assert!(
+            doc["targets"][0]["reasons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["path"] == path),
+            "{doc}"
+        );
+        assert!(!root.join("plan-invoked").exists());
+        write(root, path);
+    }
+}

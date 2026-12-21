@@ -9,6 +9,19 @@ mod judge;
 mod proof;
 pub use proof::check_data_names;
 mod shell;
+
+/// Use the same shell parser for literal resource arguments as for target commands.
+pub(super) fn resource_calls(argv: &[String]) -> Vec<Vec<String>> {
+    let program = argv::program(argv);
+    if let argv::Action::Shell(body) = argv::action(program) {
+        let parsed = shell::parse(body);
+        let mut calls: Vec<_> = parsed.calls.into_iter().map(|call| call.words).collect();
+        calls.push(parsed.possible);
+        calls
+    } else {
+        vec![program.to_vec()]
+    }
+}
 mod source;
 pub(super) use source::Sources;
 mod recipes;

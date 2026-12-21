@@ -47,17 +47,14 @@ pub(crate) fn unproved(
     }
     let mut selected = BTreeMap::new();
     let mut candidates = Vec::new();
-    let changed: BTreeSet<_> = changes.paths.iter().map(String::as_str).collect();
+    let changed = fastgate_run::verdict_cache::resource_changes(loaded, &changes.paths);
     for (&leaf, parents) in &routes {
         let resources = &loaded.config.runs[leaf].resources;
         let path = |name: &String| {
             let file = loaded.resource_path(name);
             fastgate_base::path::slashes(file).unwrap_or_else(|| file.display().to_string())
         };
-        let movement = resources
-            .iter()
-            .map(path)
-            .find(|p| changed.contains(p.as_str()));
+        let movement = resources.iter().find_map(|name| changed.get(name).cloned());
         if movement.is_none() && parents.len() == 1 {
             candidates.push((leaf, parents[0]));
         }

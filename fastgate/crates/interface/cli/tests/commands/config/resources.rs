@@ -180,3 +180,25 @@ fn a_superseded_container_declaration_cannot_create_a_service() {
     assert!(stderr(&out).contains("web.yaml"), "{}", stderr(&out));
     assert!(!p.dir.path().join("ran").exists());
 }
+
+#[test]
+fn check_warns_once_per_added_resource_file_without_running_commands() {
+    let p = example();
+    let root = p.dir.path();
+    std::fs::write(root.join("seed.sql"), "select 1").unwrap();
+    std::fs::write(root.join(".fastgate/resources/mail.yaml"),"inputs: []\nidentity: {run: [touch, invoked]}\nstart: [{run: [cat, seed.sql, seed.sql]}]\nstop: []").unwrap();
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(out.status.success(), "{doc}");
+    let added = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| {
+            d["cause"]
+                .as_str()
+                .is_some_and(|s| s.contains("seed.sql") && s.contains("inputs"))
+        })
+        .count();
+    assert_eq!(added, 1, "{doc}");
+    assert!(!root.join("invoked").exists());
+}

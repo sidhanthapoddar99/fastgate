@@ -187,7 +187,7 @@ pub(super) fn paths(def: &DatabaseDef, root: &Path) -> crate::select::DatabasePa
         let named = command
             .value
             .iter()
-            .filter_map(|word| project_path(root, word));
+            .filter_map(|word| fastgate_base::path::project_path(root, word));
         for file in named.filter_map(|path| pattern(path, command)) {
             if !files.iter().any(|known| known.glob == file.glob) {
                 files.push(file);
@@ -198,30 +198,6 @@ pub(super) fn paths(def: &DatabaseDef, root: &Path) -> crate::select::DatabasePa
         globs: globs.collect(),
         files,
     }
-}
-
-/// `word` as a path relative to `root` with `/` between its folders, its `.` components and each
-/// `..` with the folder before it removed, or `None` when it names no path under `root`. An
-/// absolute word counts when its components start with those of `root`.
-fn project_path(root: &Path, word: &str) -> Option<String> {
-    use std::path::Component;
-    let path = Path::new(word);
-    let rest = match path.is_absolute() {
-        true => path.strip_prefix(root).ok()?,
-        false => path,
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for component in rest.components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_str()?),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,
