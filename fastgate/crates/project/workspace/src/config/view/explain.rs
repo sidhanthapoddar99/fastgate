@@ -67,7 +67,7 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
     let opt = option(&dotted);
     let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
     if dotted == "resource" || dotted.starts_with("resource.") {
-        files = vec![".fastgate/resources/<name>.toml"];
+        files = vec![".fastgate/resources/<name>.yaml"];
     } else if dotted.ends_with(".resources") {
         files = vec![".fastgate/boundaries/<name>.toml"];
     }

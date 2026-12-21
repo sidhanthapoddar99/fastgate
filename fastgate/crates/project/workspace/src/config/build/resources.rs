@@ -52,7 +52,7 @@ pub(super) fn references(
         if !file.resource.contains_key(name) {
             faults.push(binding.diagnostic(
                 &code::BAD_VALUE,
-                format!("unknown resource `{name}`, define it in .fastgate/resources/{name}.toml"),
+                format!("unknown resource `{name}`, define it in .fastgate/resources/{name}.yaml"),
             ));
         } else if !seen.insert(name) {
             faults

@@ -239,8 +239,8 @@ mod resource_replay {
             "[step.pre]\ncommand=['true']\ninputs=['x']",
         );
         put(
-            ".fastgate/resources/mail.toml",
-            "kind='container'\nimage='mail:1'\nport=80\nhealth={tcp=true}",
+            ".fastgate/resources/mail.yaml",
+            "kind: container\nimage: 'mail:1'\nport: 80\nhealth: {tcp: true}",
         );
         put(
             ".fastgate/boundaries/api.toml",

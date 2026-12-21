@@ -264,8 +264,8 @@ fn unavailable_resources_stop_gate_selection_before_reuse() {
         let folder = dir.path().join("project/.fastgate");
         fs::create_dir(folder.join("resources")).unwrap();
         fs::write(
-            folder.join("resources/mail.toml"),
-            "kind='container'\nimage='mail:1'\nport=8025\nhealth={tcp=true}",
+            folder.join("resources/mail.yaml"),
+            "kind: container\nimage: 'mail:1'\nport: 8025\nhealth: {tcp: true}",
         )
         .unwrap();
         fs::write(

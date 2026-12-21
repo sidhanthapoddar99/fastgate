@@ -84,7 +84,7 @@ impl Images {
 
 fn project(image: &str, log: &Path) -> Project {
     let service = format!(
-        "kind='container'\nimage='{image}:current'\nport=8080\ncommand=['/server']\nhealth={{http='/ready',timeout='10s'}}\ncontainer-env={{MODE='fixture'}}\nenv={{ENDPOINT='{{endpoint}}', HOST='{{host}}', PORT='{{port}}'}}"
+        "kind: container\nimage: '{image}:current'\nport: 8080\ncommand: ['/server']\nhealth: {{http: '/ready', timeout: '10s'}}\ncontainer-env: {{MODE: 'fixture'}}\nenv: {{ENDPOINT: '{{endpoint}}', HOST: '{{host}}', PORT: '{{port}}'}}"
     );
     let run = format!(
         "runner='command'\ncommand=['python3','client.py']\ncache-inputs='declared'\nreads=['client.py']\nenv={{LOG='{}'}}",
@@ -95,7 +95,7 @@ fn project(image: &str, log: &Path) -> Project {
     let p = Project::new(&[
         ("fastgate.toml", ""),
         ("client.py", CLIENT),
-        (".fastgate/resources/web.toml", &service),
+        (".fastgate/resources/team/web.yaml", &service),
         (".fastgate/boundaries/api.toml", &targets),
     ]);
     common::commit(p.dir.path(), "service");
@@ -198,9 +198,9 @@ fn a_prebuilt_container_is_private_and_a_hit_never_starts_one() {
 #[test]
 fn a_missing_local_image_is_pulled_only_on_launch_then_the_pass_reuses() {
     with_service(|p, images, log, calls, env| {
-        let service = p.dir.path().join(".fastgate/resources/web.toml");
+        let service = p.dir.path().join(".fastgate/resources/team/web.yaml");
         let text = fs::read_to_string(&service).unwrap();
-        fs::write(&service, text.replace("http='/ready'", "tcp=true")).unwrap();
+        fs::write(&service, text.replace("http: '/ready'", "tcp: true")).unwrap();
         common::commit(p.dir.path(), "tcp");
         checked(Command::new("docker").args(["image", "rm", &format!("{}:current", images.0)]));
         let (plan, out) = p.json(&["plan", "--changed", "HEAD", "--json"], env);
@@ -265,7 +265,7 @@ fn daemon_failure_and_probe_timeout_do_not_run_the_consumer() {
             "{events}"
         );
         fs::remove_file(offline).unwrap();
-        let file = p.dir.path().join(".fastgate/resources/web.toml");
+        let file = p.dir.path().join(".fastgate/resources/team/web.yaml");
         let text = fs::read_to_string(&file).unwrap();
         fs::write(
             file,

@@ -251,6 +251,14 @@ impl Loaded {
             .is_some_and(|setting| !setting.value)
     }
 
+    /// The project-relative file behind a validated binding, including any subfolders.
+    pub fn resource_path(&self, name: &str) -> &Path {
+        self.project.resource[name]
+            .source
+            .file()
+            .expect("only a project resource file can define a resource")
+    }
+
     /// Resource definitions are config for trust checks, but inputs only of their own consumers.
     pub fn resource_file(&self, file: &Path) -> bool {
         folder::Part::of(&self.root, file) == Some(folder::Part::Resource)

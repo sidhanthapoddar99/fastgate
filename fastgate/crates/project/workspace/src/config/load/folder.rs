@@ -28,7 +28,7 @@ pub const FASTIGNORE: &str = ".fastignore";
 pub(in crate::config) const OLD_FASTIGNORE: &str = ".fastgate/.fastignore";
 
 const BOUNDARIES: &str = ".fastgate/boundaries/*.toml";
-pub(super) const RESOURCES: &str = ".fastgate/resources/*.toml";
+pub(super) const RESOURCES: &str = ".fastgate/resources/**/*.yaml";
 const SKIPS: &str = ".fastgate/skip.toml";
 const LOCALS: &str = ".fastgate/local/*.toml";
 
@@ -50,7 +50,7 @@ impl Part {
     pub(in crate::config) fn of(root: &Path, file: &Path) -> Option<Self> {
         let inside = file.strip_prefix(root).ok()?;
         let parent = inside.parent()?;
-        if parent == Path::new(".fastgate/resources") && inside.extension()? == "toml" {
+        if parent.starts_with(".fastgate/resources") && inside.extension()? == "yaml" {
             Some(Self::Resource)
         } else if inside == Path::new(SKIPS) {
             Some(Self::Skips)

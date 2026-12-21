@@ -196,7 +196,7 @@ fn schema_command() -> Command {
                 .long("resource")
                 .action(ArgAction::SetTrue)
                 .conflicts_with_all(["global", "fragment", "boundary"])
-                .help("The schema of .fastgate/resources/<name>.toml"),
+                .help("The schema of .fastgate/resources/<name>.yaml"),
         )
         .arg(
             Arg::new("boundary")

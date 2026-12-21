@@ -4,8 +4,8 @@ fn example() -> Project {
     Project::new(&[
         ("fastgate.toml", ""),
         (
-            ".fastgate/resources/mail.toml",
-            "kind='container'\nimage='mail:1'\nport=8025\nhealth={tcp=true}\nenv={MAIL='{endpoint}'}",
+            ".fastgate/resources/mail.yaml",
+            "kind: container\nimage: 'mail:1'\nport: 8025\nhealth: {tcp: true}\nenv: {MAIL: '{endpoint}'}",
         ),
         (
             ".fastgate/boundaries/api.toml",
@@ -78,9 +78,9 @@ fn an_unselected_resource_does_not_block_a_plain_target() {
 #[test]
 fn resource_explanation_tracks_override_and_hides_sensitive_service_values() {
     let p = example();
-    let source = p.dir.path().join(".fastgate/resources/mail.toml");
+    let source = p.dir.path().join(".fastgate/resources/mail.yaml");
     let mut text = std::fs::read_to_string(&source).unwrap();
-    text.push_str("\ncontainer-env={API_TOKEN='hidden-fixture-token'}\n");
+    text.push_str("\ncontainer-env: {API_TOKEN: 'hidden-fixture-token'}\n");
     std::fs::write(source, text).unwrap();
     let (doc, out) = p.json(&["config", "show", "--effective", "--json"], &[]);
     assert!(out.status.success() && !doc.to_string().contains("hidden-fixture-token"));

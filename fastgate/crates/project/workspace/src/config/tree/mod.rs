@@ -1,4 +1,4 @@
-//! A config document as a tree of values, each with its source. Every layer (a TOML file, the extra
+//! A config document as a tree of values, each with its source. Every layer (a TOML or YAML file, the extra
 //! JSON, the environment, the flags) becomes one tree, the layers merge into one, and only then are
 //! the typed structs read from it, so every leaf of the result still knows where it came from.
 
@@ -10,6 +10,7 @@ mod json_strict;
 pub mod merge;
 pub mod source;
 pub mod toml_doc;
+pub(in crate::config) mod yaml_doc;
 
 /// One value and where it was written.
 #[derive(Debug, Clone, PartialEq)]

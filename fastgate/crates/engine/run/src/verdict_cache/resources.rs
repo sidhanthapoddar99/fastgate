@@ -188,7 +188,7 @@ impl Batch {
     pub(super) fn append(
         &self,
         bindings: &[String],
-        root: &std::path::Path,
+        loaded: &fastgate_workspace::config::Loaded,
         files: &mut Vec<PathBuf>,
         facts: &mut Vec<(String, String)>,
     ) -> Result<(), Unkeyable> {
@@ -203,10 +203,7 @@ impl Batch {
                 Some(Err(why)) => return Err(Unkeyable(format!("resource `{name}`: {why}"))),
                 None => return Err(Unkeyable(format!("resource `{name}` was not inspected"))),
             };
-            files.push(
-                root.join(".fastgate/resources")
-                    .join(format!("{name}.toml")),
-            );
+            files.push(loaded.root.join(loaded.resource_path(name)));
             facts.push((format!("resource {name}"), value.clone()));
         }
         Ok(())

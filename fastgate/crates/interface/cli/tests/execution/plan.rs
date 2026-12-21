@@ -341,13 +341,13 @@ fn a_plan_names_the_targets_that_run_only_by_name() {
 fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parents() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let mail = ".fastgate/resources/mail.toml";
+    let mail = ".fastgate/resources/team/mail.yaml";
     common::write(
         root,
         ".fastgate/boundaries/fixture.toml",
         "paths=['unrelated/**']\n[target.t]\nrunner='command'\ncommand=['true']",
     );
-    let service = "kind='container'\nimage='mail:1'\nport=80\nhealth={tcp=true}";
+    let service = "kind: container\nimage: mail:1\nport: 80\nhealth: {tcp: true}";
     common::write(root, "fastgate.toml", "");
     common::write(root, mail, service);
     common::write(
@@ -363,6 +363,18 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
         let mut got = names(&doc, "targets");
         got.sort();
         assert_eq!(got, ["client", "suite"], "{doc}");
+        if root.join(mail).exists() {
+            for target in doc["targets"].as_array().unwrap() {
+                assert!(
+                    target["reasons"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|reason| reason["path"] == mail),
+                    "{doc}"
+                );
+            }
+        }
     };
     selected();
     common::write(root, mail, &service.replace("mail:1", "mail:2"));

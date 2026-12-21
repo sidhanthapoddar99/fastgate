@@ -41,7 +41,7 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
         tree,
         "resource",
         what,
-        ".fastgate/resources/<name>.toml",
+        ".fastgate/resources/<name>.yaml",
         found,
     );
     if matches!(kind, LayerKind::Local | LayerKind::Extra) {

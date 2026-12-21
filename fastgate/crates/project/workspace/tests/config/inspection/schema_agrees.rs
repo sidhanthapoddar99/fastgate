@@ -408,25 +408,35 @@ fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
 
 #[test]
 fn container_resource_schema_and_loader_agree() {
-    let schema = schema::resource();
+    use serde_json::json;
+    let validator = jsonschema::validator_for(&schema::resource()).expect("resource schema");
     for (probe, allowed) in [
-        ("health = {tcp=true}", true),
-        ("health = {http='/ready',timeout='5s'}", true),
-        ("health = {tcp=false}", false),
-        ("health = {tcp=true,http='/ready'}", false),
-        ("health = {http='//example.test'}", false),
-        ("health = {http='/bad path'}", false),
-        ("health = {tcp=true,timeout='0s'}", false),
-        ("health = {tcp=true}\nenv={URL='{wrong}'}", false),
-        ("health = {tcp=true}\ncommand=[]", false),
-        ("health = {tcp=true}\nextra=true", false),
+        (json!({"health":{"tcp":true}}), true),
+        (json!({"health":{"http":"/ready","timeout":"5s"}}), true),
+        (json!({"health":{"tcp":false}}), false),
+        (json!({"health":{"tcp":true,"http":"/ready"}}), false),
+        (json!({"health":{"http":"//example.test"}}), false),
+        (json!({"health":{"http":"/bad path"}}), false),
+        (json!({"health":{"tcp":true,"timeout":"0s"}}), false),
+        (
+            json!({"health":{"tcp":true},"env":{"URL":"{wrong}"}}),
+            false,
+        ),
+        (json!({"health":{"tcp":true},"command":[]}), false),
+        (json!({"health":{"tcp":true},"extra":true}), false),
     ] {
-        let text = format!("kind='container'\nimage='mail:1'\nport=8025\n{probe}");
-        assert_eq!(valid(&schema, &text), allowed, "{text}");
+        let mut document = json!({"kind":"container","image":"mail:1","port":8025});
+        document
+            .as_object_mut()
+            .unwrap()
+            .extend(probe.as_object().unwrap().clone());
+        assert_eq!(validator.is_valid(&document), allowed, "{document}");
+        // JSON flow mappings are valid YAML 1.2. Both readers see the same data.
+        let text = document.to_string();
         assert_eq!(
             loads(&[
                 ("fastgate.toml", TARGET),
-                (".fastgate/resources/mail.toml", &text)
+                (".fastgate/resources/mail.yaml", &text)
             ]),
             allowed,
             "{text}"

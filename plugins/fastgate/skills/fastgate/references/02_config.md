@@ -95,13 +95,13 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 | Path | Holds | Git |
 |---|---|---|
 | `.fastgate/boundaries/<name>.toml` | one boundary and the targets that test it. The file's name is the boundary's name | keeps it |
-| `.fastgate/resources/<name>.toml` | one self-contained test service, named after its file | keeps it |
+| `.fastgate/resources/**/*.yaml` | one self-contained test service, named after its file | keeps it |
 | `.fastgate/skip.toml` | the skip list and nothing else (FG2018) | keeps it |
 | `.fastgate/reads.toml` | inputs of single packages and test files (`04_reuse.md` § The reads table) | keeps it |
 | `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
 | `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
 
-- Keep `fastgate.toml`, each boundary file and each `.fastignore` in Git. Leave `.fastgate/local/` ignored. If a Git rule such as `.*` hides a shared file, run `git check-ignore -v -- path/to/file` to find the rule. Remove that rule or use `git add -f -- path/to/file` and commit the file. Once Git tracks it, it applies even if an ignore pattern still matches.
+- Keep `fastgate.toml`, each boundary, each resource file and each `.fastignore` in Git. Leave `.fastgate/local/` ignored. If a Git rule such as `.*` hides a shared file, run `git check-ignore -v -- path/to/file` to find the rule. Remove that rule or use `git add -f -- path/to/file` and commit the file. Once Git tracks it, it applies even if an ignore pattern still matches.
 - FG2059 warns when Git ignores a known project config path. One `git check-ignore` call checks the root config, boundary files and paths fastgate already sees. Fastgate never searches ignored trees for hidden files. An untracked `.fastignore` hidden by Git is inactive and can go unnoticed.
 - Boundaries and targets go only in `.fastgate/boundaries/`. fastgate does not start when one stands in `fastgate.toml` or in a file that it includes (FG2057).
 - A target is `default` unless it says otherwise. Give a slow suite `selection = "opt-in"`, so that a plain run leaves it out. It then runs by name, through its boundary or with `fastgate run --all`. `fastgate plan` names the opt-in targets it leaves out.
@@ -114,15 +114,19 @@ Use a named resource when a command test needs a self-contained service. The fir
 
 This example assumes a prebuilt `orders-mail:test` image with a `mail serve` command that listens on port 8025 and returns HTTP 200 from `/ready`. The project’s tests read `MAIL_API`.
 
-```toml
-# .fastgate/resources/mail.toml
-kind = "container"
-image = "orders-mail:test"
-port = 8025
-health = { http = "/ready", timeout = "20s" }
-command = ["mail", "serve"]
-container-env = { MODE = "test" }
-env = { MAIL_API = "http://{endpoint}" }
+```yaml
+# .fastgate/resources/orders/mail.yaml
+kind: container
+image: orders-mail:test
+port: 8025
+health:
+  http: /ready
+  timeout: 20s
+command: [mail, serve]
+container-env:
+  MODE: test
+env:
+  MAIL_API: "http://{endpoint}"
 ```
 
 ```toml
@@ -140,10 +144,11 @@ command = ["pytest", "orders/unit"]
 resources = []
 ```
 
-- Commit each `resource` as a regular file. Use letters, digits, underscores and hyphens, starting with a letter or digit. Avoid names differing only by case. No links, subfolders, includes or local overrides.
+- Put one YAML 1.2 mapping in each regular `.yaml` file under `.fastgate/resources/`. Subfolders group files. The name comes from the filename alone, so `orders/mail.yaml` supplies `mail`. Use a unique name across all folders, even when ignoring case. Start with a letter or digit. Letters, digits, underscores and hyphens are allowed. Links, includes and local overrides are refused.
+- Quote globs that start with `*`, such as `'*.sql'`, because YAML reads a leading star as an alias. Plain `on` and `no` are strings. Quote `"true"` or `"123"` when a string is required. Fastgate reports anchors, aliases, duplicate keys and unknown keys at the file and line.
 - A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
 - The only `kind` is `container`. Give a prebuilt `image` and one internal TCP `port` from 1 to 65535. The service must be self-contained. If its answer depends on a live upstream, use `cache-inputs = "never"` on the consumer because an image ID cannot describe that upstream.
-- Choose one `health` probe, either `http` with a local path for a 2xx GET without redirects or `tcp = true` for a connection. The default `timeout` is 30 seconds within the run deadline.
+- Choose one `health` probe, either `http` with a local path for a 2xx GET without redirects or `tcp: true` for a connection. The default `timeout` is 30 seconds within the run deadline.
 - Optional `command` replaces the image command and keeps the entrypoint. `container-env` holds literal nonsecret service variables. `env` sets test variables. Only `{host}`, `{port}` and `{endpoint}` expand there. The endpoint is always loopback host and assigned port without a scheme. Avoid reserved names and collisions with another resource, database or target.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
 

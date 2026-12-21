@@ -66,8 +66,8 @@ impl Walk {
         Ok(())
     }
 
-    /// Check the listing already observed by a flat config glob, including unmatched entries.
-    pub(super) fn invalid_toml_entry(&self) -> Option<PathBuf> {
+    /// Check the listing already observed by the resource glob, including unmatched entries.
+    pub(super) fn invalid_resource_entry(&self) -> Option<PathBuf> {
         if let Some(link) = self.links.first() {
             return Some(link.clone());
         }
@@ -77,8 +77,9 @@ impl Walk {
             };
             files.iter().find_map(|(name, kind)| {
                 let path = Path::new(name);
-                (!kind.is_file() || path.extension().is_none_or(|ext| ext != "toml"))
-                    .then(|| dir.join(name))
+                (!kind.is_dir()
+                    && (!kind.is_file() || path.extension().is_none_or(|ext| ext != "yaml")))
+                .then(|| dir.join(name))
             })
         })
     }

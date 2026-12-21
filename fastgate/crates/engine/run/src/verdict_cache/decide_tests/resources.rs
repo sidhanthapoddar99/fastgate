@@ -6,10 +6,10 @@ fn fixture() -> Checkout {
         vec!["mail".into(), "copy".into(), "plain".into()],
         |_| "note",
     );
-    fs::create_dir(c.loaded.root.join(".fastgate/resources")).unwrap();
+    fs::create_dir_all(c.loaded.root.join(".fastgate/resources/team")).unwrap();
     c.write(
-        ".fastgate/resources/inbox.toml",
-        "kind='container'\nimage='mail:1'\nport=80\nhealth={tcp=true}\nenv={INBOX='{endpoint}'}",
+        ".fastgate/resources/team/inbox.yaml",
+        "kind: container\nimage: mail:1\nport: 80\nhealth: {tcp: true}\nenv: {INBOX: '{endpoint}'}",
     );
     for name in ["mail", "copy"] {
         let file = format!(".fastgate/boundaries/{name}-src.toml");
@@ -102,7 +102,7 @@ fn image_moves_between_looks_and_before_publication_are_not_passes() {
 fn an_edit_to_a_resource_file_spares_the_unrelated_receipt() {
     let mut c = fixture();
     c.prime(&c.names);
-    c.write(".fastgate/resources/inbox.toml","kind='container'\nimage='mail:1'\nport=80\nhealth={tcp=true}\nenv={INBOX='http://{endpoint}'}");
+    c.write(".fastgate/resources/team/inbox.yaml","kind: container\nimage: 'mail:1'\nport: 80\nhealth: {tcp: true}\nenv: {INBOX: 'http://{endpoint}'}");
     super::super::tests::committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();
     assert_eq!(reused(&c, "edit", || {}), ["plain"]);
@@ -158,8 +158,8 @@ fn missing_image_in_a_batch_does_not_disable_a_known_peer() {
             .replace("inbox", "other"),
     );
     c.write(
-        ".fastgate/resources/other.toml",
-        "kind='container'\nimage='absent:1'\nport=80\nhealth={tcp=true}",
+        ".fastgate/resources/other.yaml",
+        "kind: container\nimage: 'absent:1'\nport: 80\nhealth: {tcp: true}",
     );
     super::super::tests::committed_checkout(&c.loaded.root);
     c.loaded = load(&c.loaded.options).unwrap();

@@ -325,7 +325,7 @@ impl Reader<'_> {
         let moment = Arc::clone(listing.files());
         facts.extend(self.database_fact(run, check.is_some(), &moment)?);
         self.resources
-            .append(&run.resources, &loaded.root, &mut files, &mut facts)?;
+            .append(&run.resources, loaded, &mut files, &mut facts)?;
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));

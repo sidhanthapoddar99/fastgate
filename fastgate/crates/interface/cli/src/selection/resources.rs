@@ -50,7 +50,10 @@ pub(crate) fn unproved(
     let changed: BTreeSet<_> = changes.paths.iter().map(String::as_str).collect();
     for (&leaf, parents) in &routes {
         let resources = &loaded.config.runs[leaf].resources;
-        let path = |name: &String| format!(".fastgate/resources/{name}.toml");
+        let path = |name: &String| {
+            let file = loaded.resource_path(name);
+            fastgate_base::path::slashes(file).unwrap_or_else(|| file.display().to_string())
+        };
         let movement = resources
             .iter()
             .map(path)

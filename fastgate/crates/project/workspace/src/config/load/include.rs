@@ -44,12 +44,12 @@ fn checked_folder(
         && g.value == super::folder::RESOURCES
         && let Some(walk) = &result.walk
     {
-        if let Some(path) = walk.invalid_toml_entry() {
+        if let Some(path) = walk.invalid_resource_entry() {
             return Err(g
                 .diagnostic(
                     &codes::config::BAD_INCLUDE,
                     format!(
-                        "{}: resources must be regular TOML files without links or subfolders",
+                        "{}: resources must be regular .yaml files without links",
                         path.display()
                     ),
                 )
