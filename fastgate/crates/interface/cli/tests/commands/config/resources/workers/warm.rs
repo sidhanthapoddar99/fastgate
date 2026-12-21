@@ -239,6 +239,7 @@ mod faults;
 mod idle;
 mod overlap;
 mod pressure;
+mod recovery;
 
 fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
     let runtime = env

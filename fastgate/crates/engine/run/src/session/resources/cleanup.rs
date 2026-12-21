@@ -297,15 +297,14 @@ pub(super) fn close(
         let retry = match &mut done.kept {
             Some(kept) => {
                 kept.proof = None;
-                std::mem::replace(&mut kept.releasing, true)
+                kept.releasing
             }
             None => true,
         };
         let next = done.stop.as_mut().ok_or("missing receipt")?;
         // An ordinary stop remains inside the worker's already recorded
         // queue tree. Only a separate collector needs a new slice claim.
-        if let Some(automatic) = recovery {
-            next.retried |= automatic && retry;
+        if recovery.is_some() {
             next.cleanup_scope = Some(capture.recovery_scope()?);
         }
         let now = done.encode()?;
@@ -313,26 +312,43 @@ pub(super) fn close(
         // collector must fail even if it obtained the directory lock.
         journal.change(Some(&current), Some(&now))?;
         current = now;
-        execute(&parent, digest, capture, &*check(current.clone())?).or_else(|why| {
+        let generation = entry
+            .pin
+            .as_ref()
+            .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
+            .transpose()?;
+        if let Err(why) = execute(
+            &parent,
+            digest,
+            generation.as_ref(),
+            capture,
+            &*check(current.clone())?,
+        ) {
+            // A killed collector leaves a scope to drain, not a completed
+            // attempt. Only a reported failure consumes the automatic retry.
+            if let Some(kept) = done.kept.as_mut() {
+                kept.releasing = true;
+            }
+            if retry && recovery == Some(true) {
+                done.stop.as_mut().ok_or("missing receipt")?.retried = true;
+            }
+            let failed = done.encode()?;
+            if failed != current {
+                journal.change(Some(&current), Some(&failed))?;
+            }
             // The run that published a secret hides it. A later one cannot know what to hide.
-            if recovery.is_some() {
-                let generation = entry
-                    .pin
-                    .as_ref()
-                    .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
-                    .transpose()?;
-                if may_have_published(&parent)?
+            if recovery.is_some()
+                && (may_have_published(&parent)?
                     || generation
                         .as_ref()
                         .map(may_have_published)
                         .transpose()?
-                        .unwrap_or(false)
-                {
-                    return Err(why.withheld(WITHHELD));
-                }
+                        .unwrap_or(false))
+            {
+                return Err(why.withheld(WITHHELD));
             }
-            Err(why)
-        })?;
+            return Err(why);
+        }
         let completed = done.stop.as_mut().ok_or("missing receipt")?;
         completed.phase = Phase::Stopped;
         completed.cleanup_scope = None;
@@ -358,6 +374,7 @@ pub(super) fn close(
 fn execute(
     parent: &Claimed,
     expected: &str,
+    generation: Option<&Claimed>,
     capture: &Session,
     check: fastgate_exec::process::capture::WorkCheck<'_>,
 ) -> Result<(), ResourceFault> {
@@ -371,7 +388,7 @@ fn execute(
     let until = Instant::now() + Duration::from_secs(60);
     let (mut failed, mut said) = (false, Vec::new());
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
-    for cmd in plan.commands(parent, &copy) {
+    for cmd in plan.commands(parent, &copy, generation) {
         let cmd = match cmd {
             Ok(cmd) => cmd,
             Err(why) => {

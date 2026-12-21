@@ -206,12 +206,17 @@ impl Plan {
             names.retain(|name| !name.starts_with(area));
         }
         let mut steps = Vec::new();
-        let commands = if retained.is_some() {
-            &spec.release.as_ref().ok_or("missing release")?.value
+        let (commands, copy_stops) = if retained.is_some() {
+            (
+                &spec.release.as_ref().ok_or("missing release")?.value,
+                spec.stop.as_slice(),
+            )
         } else {
-            &spec.stop
+            (&spec.stop, &[][..])
         };
-        for cmd in commands {
+        // The retained tree also supplies each copy's stop. A checkout
+        // tool found through PATH may not be named by an input pattern.
+        for cmd in commands.iter().chain(copy_stops) {
             let tool = program(root, cmd, &env, vars)?;
             let child = command(root, cmd, &tool, &env, vars)?;
             steps.push(Step::pin(root, tool, child, &names)?);
@@ -224,6 +229,8 @@ impl Plan {
                 .iter()
                 .flat_map(|step| step.chain.keys().filter(|p| p.is_relative()).cloned()),
         );
+        // Only the copy's own receipt can run its bound stop commands.
+        steps.truncate(commands.len());
         names.push(
             loaded
                 .resource_path(name)
@@ -256,9 +263,6 @@ impl Plan {
     }
 
     fn digest(&self, root: &Path, copy: Option<&Path>) -> Result<String, String> {
-        if self.retained.is_none() && checkout(&self.root)? != self.checkout {
-            return Err(CHANGED.into());
-        }
         let patterns: Vec<_> = self
             .globs
             .iter()
@@ -276,17 +280,30 @@ impl Plan {
         &self,
         dir: &Claimed,
         snapshot: &Claimed,
+        generation: Option<&Claimed>,
     ) -> impl Iterator<Item = Result<Command, String>> {
         self.steps.iter().enumerate().map(move |(index, step)| {
+            if generation.is_none()
+                && self.retained.is_none()
+                && checkout(&self.root)? != self.checkout
+            {
+                return Err(CHANGED.into());
+            }
             Claimed::reopen_claim(&dir.path().join("data"), self.data)?;
             Claimed::reopen_claim(snapshot.path(), snapshot.identity())?;
             // Reconstruct exactly the checkout files being verified. After
             // this point a changed checkout cannot supply the actual script.
             let digest = if index == 0 {
-                let source = self
-                    .retained
-                    .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
-                    .transpose()?;
+                // A warm copy keeps its generation pinned through stop.
+                // Use the files retained for release, but verify them against
+                // the copy's own digest and interpreter chain before launch.
+                let source = match generation {
+                    Some(parent) => Some(Claimed::open_private(&parent.path().join("release"))?),
+                    None => self
+                        .retained
+                        .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
+                        .transpose()?,
+                };
                 self.digest(
                     source.as_ref().map_or(&self.root, Claimed::path),
                     Some(snapshot.path()),
