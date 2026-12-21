@@ -67,7 +67,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 | To turn reuse off for | Use |
 |---|---|
-| one run | `--no-cache` |
+| one run | `--no-cache`, which also saves no pass for the next run |
 | one target or unit | `cache-inputs = "never"` |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
 | the packages of a Rust target, but not whole targets | `[cache] reuse = "whole"` |
