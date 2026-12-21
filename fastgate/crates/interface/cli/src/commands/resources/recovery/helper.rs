@@ -31,14 +31,14 @@ pub(super) fn with_grant(
     entry: &Entry,
     retired: &Retired<'_>,
     automatic: bool,
-    run: impl FnOnce(&Session) -> Result<(), String>,
+    run: impl FnOnce(&Session, Option<fastgate_schedule::model::Registration>) -> Result<(), String>,
 ) -> Result<(), String> {
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
     let Some(stop) = entry.stop.as_ref().filter(|s| {
         entry.kept.is_some() && matches!(s.phase, Phase::Ready { .. }) && !(automatic && s.retried)
     }) else {
         // The abandoned copy's original runner grant is still held.
-        return run(&capture);
+        return run(&capture, None);
     };
     let scope = capture.recovery_scope()?;
     let handle = format!("{}{scope}", prefix(root));
@@ -47,9 +47,14 @@ pub(super) fn with_grant(
     let limits = crate::commands::queue::limits(&global.global.reserve).map_err(|d| d.cause)?;
     let queue = fastgate_queue::Queue::new(retired.store.clone(), limits);
     let lease = queue
-        .admit_service_cleanup(retired.registration, stop.runner_memory, handle.clone())
+        .admit_service_cleanup(
+            retired.registration,
+            stop.runner_memory,
+            handle.clone(),
+            &fastgate_store::Area::Resources.path(root.as_ref()),
+        )
         .map_err(|d| d.cause)?;
-    let result = run(&capture);
+    let result = run(&capture, Some(lease.registration()));
     drop(capture);
     if result.is_err() {
         Session::recover_scope(&scope)?;

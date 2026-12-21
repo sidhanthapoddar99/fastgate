@@ -56,5 +56,5 @@ pub(in crate::commands) fn for_admission(
     report.process(store, root, records, true, check)?;
     // A failed stop still owns its charge. Another run returning
     // its own grant can still make room for this ticket.
-    Ok(report.rows.iter().any(|row| row.state == "retired"))
+    Ok(report.returned)
 }

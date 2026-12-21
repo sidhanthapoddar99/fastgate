@@ -25,10 +25,12 @@ pub const KNOWN_NEEDS: &[&str] = &[
     CHILD_ALLOCATION,
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
+    SERVICE_RELEASE,
 ];
 
 pub const CHILD_ALLOCATION: &str = "child-allocation";
 pub const APPLICATION_GRANT: &str = "application-grant";
+pub const SERVICE_RELEASE: &str = "service-release";
 pub const EXPLICIT_SHARE: &str = "explicit-lease-share";
 
 pub const CHECKOUT_CAP: &str = "checkout-cap";
@@ -353,6 +355,10 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    pub fn service_release(&self) -> bool {
+        self.needs.iter().any(|need| need == SERVICE_RELEASE)
+    }
+
     pub fn explicit_share(&self) -> bool {
         self.parent.is_none()
             && !self.needs.iter().any(|need| need == APPLICATION_GRANT)

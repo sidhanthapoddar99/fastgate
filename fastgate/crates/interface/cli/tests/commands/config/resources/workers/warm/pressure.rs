@@ -62,3 +62,63 @@ fn cancelling_a_ticket_during_one_stop_leaves_the_next_copy_charged() {
         assert_eq!(entries(root, "stop").len(), 2);
     });
 }
+
+#[test]
+fn expired_pre_admission_sweep_leaves_the_next_generation_untouched() {
+    warm(SERVICE, |p, root, _, env| {
+        let (listener, gate) = barrier();
+        let helper = TOOL.replace(
+            "echo \"release",
+            &format!("if mkdir \"$EVENTS/first\"; then {gate}; fi\n    echo \"release"),
+        );
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &helper,
+        );
+        let api = p.dir.path().join(".fastgate/boundaries/api.toml");
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("[target.b]", "[target.b]\nresources=['another']"),
+        )
+        .unwrap();
+        fs::copy(
+            p.dir.path().join(".fastgate/resources/team/web.yaml"),
+            p.dir.path().join(".fastgate/resources/another.yaml"),
+        )
+        .unwrap();
+        common::commit(p.dir.path(), "two independent generations");
+        run(p, RUN, env);
+        run(p, &["run", "b", "--no-cache", "--json"], env);
+        assert_eq!(entries(root, "build").len(), 2);
+        for id in entries(root, "build") {
+            fs::File::open(p.home.path().join(".fastgate/resources").join(id))
+                .unwrap()
+                .set_modified(std::time::SystemTime::UNIX_EPOCH)
+                .unwrap();
+        }
+        fs::write(
+            &api,
+            fs::read_to_string(&api)
+                .unwrap()
+                .replace("[target.a]", "[target.a]\ntimeout='1s'"),
+        )
+        .unwrap();
+        std::thread::scope(|scope| {
+            let next = scope.spawn(|| {
+                let out = p.run(RUN, env);
+                let _ = TcpStream::connect(listener.local_addr().unwrap());
+                out
+            });
+            let mut peer = wait(&listener);
+            let (_tx, rx) = std::sync::mpsc::channel::<()>();
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(1100));
+            peer.write_all(b"x").unwrap();
+            assert!(!next.join().unwrap().status.success());
+        });
+        assert_eq!(entries(root, "release").len(), 1);
+        run(p, GC, env);
+    });
+}

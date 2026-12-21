@@ -90,3 +90,68 @@ fn heartbeat(file: &TicketFile, work: impl FnOnce() -> Result<bool>) -> Result<b
         result
     })
 }
+
+impl Queue {
+    /// Only an already verified release gets this path. It never queues.
+    /// Publish the grant and the recovery scope together under admission.
+    pub(crate) fn grant_cleanup(
+        &self,
+        mut req: super::Request,
+        area: &std::path::Path,
+        handle: String,
+    ) -> Result<crate::Lease> {
+        use fastgate_schedule::model;
+        let start = Instant::now();
+        let checkout = std::mem::replace(&mut req.worktree, area.to_owned());
+        let mut ticket = self.ticket(req, None)?;
+        // Charge the original project and checkout, but check space in
+        // the sealed recovery area where commands actually run.
+        ticket.who.worktree = checkout;
+        ticket.needs.push(model::SERVICE_RELEASE.into());
+        let disk = crate::disk::ProbeSet::observe(ticket.disk.iter());
+        disk.check(ticket.disk.iter())?;
+        let guard = self.store.admission()?;
+        self.register(&guard, &ticket.run)?;
+        ticket.seq = self.store.next_seq(&guard)?;
+        ticket.ledger_root = Some(self.store.root_id().to_owned());
+        ticket.registered_tick = crate::clock::boot_ms();
+        ticket.asked_at_ms = fastgate_base::time::now_ms();
+        let (_, plan, machine) = self.plan_with(&guard, &ticket, false, &disk)?;
+        let (threads, memory, reserve) = match plan.verdict(&ticket.run).cloned() {
+            Some(super::Verdict::Granted {
+                threads,
+                memory,
+                reserve,
+            }) => (threads, memory, reserve),
+            Some(super::Verdict::Waits { reason, place }) => {
+                return Err(super::would_wait(
+                    &ticket.run,
+                    place,
+                    &fastgate_schedule::reason::reason_text(&reason),
+                ));
+            }
+            None => return Err(internal("release has no admission verdict")),
+        };
+        let kept = self.limits.budget(&machine)?.kept();
+        let lease = super::Offer {
+            ticket,
+            threads,
+            memory,
+            kept,
+            reserve,
+        }
+        .record(self.store.next_seq(&guard)?);
+        let mut launch = crate::store::LaunchRecord::for_ticket(&lease.ticket);
+        launch.external_services.insert(handle);
+        let file = self
+            .store
+            .write_lease_with_launch(&guard, &lease, &launch)?;
+        Ok(crate::Lease::held(
+            self,
+            lease,
+            file,
+            start.elapsed(),
+            reserve.floor,
+        ))
+    }
+}

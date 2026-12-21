@@ -142,6 +142,21 @@ fn expired_admission_still_commits_a_release_that_already_started() {
     });
 }
 
+// The fixed machine has 128 GiB, an 8 GiB reserve
+// and a 1 GiB service. Leave 128 MiB for other work.
+const MEMORY: &[&str] = &[
+    "queue",
+    "exec",
+    "--json",
+    "--no-wait",
+    "--threads",
+    "1",
+    "--memory",
+    "121728MiB",
+    "--",
+    "true",
+];
+
 #[test]
 fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
     warm(SERVICE, |p, root, _, env| {
@@ -154,6 +169,7 @@ fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
             ".fastgate/resources/scripts/service.sh",
             &helper,
         );
+        fixed.push((common::LIGHT_JOBS.0, "8192"));
         common::commit(p.dir.path(), "hold recovery helper");
         run(p, RUN, &fixed);
         let all = [
@@ -169,6 +185,7 @@ fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
             "true",
         ];
         run(p, &all, &fixed);
+        run(p, MEMORY, &fixed);
         std::thread::scope(|scope| {
             let gc = scope.spawn(|| {
                 let out = p.run(GC, &fixed);
@@ -177,8 +194,15 @@ fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
             });
             let mut peer = super::overlap::wait(&listener);
             let (doc, other) = p.json(&all, &fixed);
+            let (pressure, competed) = p.json(MEMORY, &fixed);
             let q = queue(&fixed);
             let leases = q.scan().unwrap().leases;
+            let helper = leases.iter().find(|l| l.lease.grant.threads == 1).unwrap();
+            let cancellation = p.run(
+                &["queue", "cancel", helper.lease.run().as_str(), "--json"],
+                &fixed,
+            );
+            let resources = p.home.path().join(".fastgate/resources");
             std::io::Write::write_all(&mut peer, b"x").unwrap();
             let out = gc.join().unwrap();
             assert!(
@@ -192,10 +216,17 @@ fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
             );
             assert!(leases.iter().any(|l| l.lease.kept_service()));
             assert!(
-                leases
-                    .iter()
-                    .any(|l| l.lease.grant.threads == 1 && l.lease.grant.memory > 0)
+                !cancellation.status.success(),
+                "cleanup accepted cancellation"
             );
+            let disk = serde_json::to_string(&helper.lease.ticket.disk).unwrap();
+            assert!(disk.contains(resources.to_str().unwrap()), "{disk}");
+            assert!(
+                !competed.status.success() && pressure.to_string().contains("FG8004"),
+                "{pressure}"
+            );
+            assert_eq!(helper.lease.grant.memory, 256 << 20);
+            assert_eq!(helper.lease.grant.memory, helper.lease.ticket.ask.memory);
         });
         assert_eq!(entries(root, "release"), entries(root, "build"));
         run(p, &all, &fixed);
@@ -215,6 +246,9 @@ fn warm_killed_collector_stays_charged_until_scope_recovery() {
             ".fastgate/resources/scripts/service.sh",
             &helper,
         );
+        let mut fixed = env.to_vec();
+        fixed.push(common::FIXED_QUEUE);
+        let env = &fixed[..];
         common::commit(p.dir.path(), "hold the first release");
         run(p, RUN, env);
         let peer = crate::commands::config::resources::cleanup::recovery::interrupt_collector(
@@ -222,6 +256,13 @@ fn warm_killed_collector_stays_charged_until_scope_recovery() {
         );
         let store = queue(env);
         assert_eq!(store.registered_services().unwrap().len(), 2);
+        run(p, MEMORY, env);
+        assert_eq!(
+            store.registered_services().unwrap().len(),
+            1,
+            "the helper alone returned enough memory"
+        );
+        assert!(entries(root, "release").is_empty());
         run(p, GC, env);
         drop(peer);
         assert_eq!(entries(root, "release"), entries(root, "build"));

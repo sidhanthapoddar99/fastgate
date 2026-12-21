@@ -218,5 +218,5 @@ fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
     assert_ne!(inner.slots, original.slots);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 mod pins;

@@ -297,3 +297,45 @@ fn a_blocked_ticket_rechecks_a_transient_recovery_miss_and_stays_live() {
         .release()
         .unwrap();
 }
+
+#[test]
+fn kept_generation_cleanup_can_free_the_memory_a_starved_waiter_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "first");
+    let service = first.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("release")).unwrap();
+    let owner = service.registration().clone();
+    drop(service);
+    first.release().unwrap();
+    let mut queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
+    queue.scopes = false;
+    queue.cgroups.clear();
+    queue.probe = crate::Probe::Fixed(model::Machine::fixed(8, 8 * COST, 8 * COST));
+    let mut ticket = Ticket::fixture("waiter", 1, 7 * COST + COST / 2);
+    (ticket.who.pid, ticket.who.pid_start) = crate::machine::procs::this_process().unwrap();
+    ticket.who.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
+    ticket.policy.starve_after_ms = 0;
+    let guard = store.admission().unwrap();
+    ticket.seq = store.next_seq(&guard).unwrap();
+    let _holder = store.write_ticket(&guard, &ticket).unwrap();
+    drop(guard);
+    let (_lock, _) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    let helper = queue
+        .admit_service_cleanup(&owner, COST / 4, "marker".into(), dir.path())
+        .unwrap();
+    assert!(
+        queue
+            .cancel_project("p")
+            .unwrap()
+            .iter()
+            .all(|c| &c.run != helper.run())
+    );
+    assert!(
+        queue
+            .cancel(helper.run())
+            .unwrap_err()
+            .cause
+            .contains("cleanup")
+    );
+}

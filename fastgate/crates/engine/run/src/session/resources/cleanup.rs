@@ -92,7 +92,14 @@ impl<'a> Intent<'a> {
             folder: parent.identity(),
             data: data.identity(),
             order,
-            runner_memory: grant.runner_memory()?,
+            // A live generation may need release after its entire
+            // build grant has ended. Keep recovery small enough to fit
+            // beside an idle server, and cap its scope at the same size.
+            runner_memory: if entry.kept.is_some() {
+                grant.runner_memory()?.min(256 << 20)
+            } else {
+                grant.runner_memory()?
+            },
             cleanup_scope: None,
             retried: false,
             phase: Phase::Staging,

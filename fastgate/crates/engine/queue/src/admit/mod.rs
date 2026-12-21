@@ -408,7 +408,11 @@ impl Queue {
         let mut tickets: Vec<Ticket> = scan
             .tickets
             .iter()
-            .filter(|t| t.run != own.run)
+            // A pending waiter can require exactly the bytes released
+            // by cleanup. Only existing grants compete with that helper.
+            .filter(|t| {
+                !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run)
+            })
             .cloned()
             .collect();
         tickets.extend(scan.returned_tickets());

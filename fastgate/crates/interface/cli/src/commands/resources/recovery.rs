@@ -67,6 +67,7 @@ struct Row {
 pub(super) struct Report {
     automatic: bool,
     pressure: bool,
+    returned: bool,
     rows: Vec<Row>,
     errors: Vec<Diagnostic>,
     engine: std::cell::OnceCell<Result<Engine, String>>,
@@ -79,14 +80,21 @@ fn root(home: &Home) -> Result<&str, Failure> {
 }
 
 impl Report {
-    pub(super) fn collect(&mut self, store: &Store, home: &Home, gc: bool) -> Result<(), Failure> {
+    pub(super) fn collect(
+        &mut self,
+        store: &Store,
+        home: &Home,
+        gc: bool,
+        check: &dyn Fn() -> fastgate_diag::Result<()>,
+    ) -> Result<(), Failure> {
+        check()?;
         let root = root(home)?;
         let records = if gc {
             store.abandoned_services_matching(&Entry::home_prefix(root))?
         } else {
             store.registered_services()?
         };
-        self.process(store, root, records, gc, &|| Ok(()))?;
+        self.process(store, root, records, gc, check)?;
         Ok(())
     }
 
@@ -135,7 +143,7 @@ impl Report {
                 if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
                     check()?;
                     self.inspect(root, &retired, current, true, check)?;
-                    if self.pressure && self.rows.iter().any(|r| r.state == "retired") {
+                    if self.pressure && self.returned {
                         // Replan against actual capacity after every returned grant.
                         break;
                     }
@@ -157,8 +165,11 @@ impl Report {
     ) -> fastgate_diag::Result<()> {
         let owner = retired.registration;
         if let Some(scope) = helper::scope(root, &keys) {
-            if gc && let Err(why) = helper::finish(retired, &keys, scope) {
-                self.errors.push(fault(why));
+            if gc {
+                match helper::finish(retired, &keys, scope) {
+                    Ok(()) => self.returned = true,
+                    Err(why) => self.errors.push(fault(why)),
+                }
             }
             return Ok(());
         }
@@ -191,7 +202,10 @@ impl Report {
             let state = if gc {
                 check()?;
                 match self.retire(root, &mut entry, retired) {
-                    Ok(()) => "retired",
+                    Ok(()) => {
+                        self.returned = true;
+                        "retired"
+                    }
                     Err(why) => {
                         self.errors.push(fault(format!(
                             "resource {} remains charged: {why}",
@@ -245,7 +259,7 @@ impl Report {
 
     fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
         if entry.stop.is_some() {
-            return helper::with_grant(root, entry, retired, self.automatic, |capture| {
+            return helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
                 fastgate_run::session::recover_resource(
                     std::path::Path::new(root),
                     entry,
@@ -255,8 +269,15 @@ impl Report {
                     |key| {
                         let store = retired.store.clone();
                         let owner = retired.registration.clone();
+                        let funding = funding.clone();
                         std::sync::Arc::new(move |_, deadline, allow| {
-                            store.authorize_service_stop(&owner, &key, deadline, allow)
+                            store.authorize_service_stop(
+                                &owner,
+                                &key,
+                                funding.as_ref(),
+                                deadline,
+                                allow,
+                            )
                         })
                     },
                 )
@@ -333,12 +354,13 @@ pub(in crate::commands) fn before_admission(
     store: &Store,
     home: &Home,
     warnings: &mut Vec<Diagnostic>,
+    check: &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> Result<(), Failure> {
     let mut report = Report {
         automatic: true,
         ..Default::default()
     };
-    report.collect(store, home, true)?;
+    report.collect(store, home, true, check)?;
     for why in report.errors {
         warnings.push(Diagnostic::warning(
             &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
