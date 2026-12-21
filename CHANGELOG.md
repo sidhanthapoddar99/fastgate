@@ -6,9 +6,17 @@ Rust builds
 
 - A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
 - Builds run at a low priority, so the tests beside them keep their speed.
-- In a gate, a build and the Rust and pytest cases beside it share one amount of memory, and what does not fit waits. Before, a gate could start more compiler jobs than its memory holds.
+- A build and the Rust and pytest cases beside it share the run's memory, in `fastgate run` as in a gate, and what does not fit waits. Before, a run could start more compiler jobs and cases than its memory holds.
 - The time a target waits for another target's build no longer counts toward its `timeout`.
 - A Rust target whose build is done starts its tests on the first of its threads that is free. Before, one long test of another target on one of them held up the whole target.
+
+Queue
+
+- A run whose waiting time ends while it reads the queue's files now says that its time ran out, with FG8011 and the reason it waited. Before, it could say that a queue file could not be read, FG8002. The exit is still 3.
+
+Runs
+
+- The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
 
 ## 0.5.1
 

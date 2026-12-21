@@ -340,6 +340,7 @@ fn render(
             .work
             .filter
             .map(|filter| fastgate_run::session::kept_filter(&driver.work.loaded.config, filter))
+            .map(|filter| filter.shown(str::to_owned))
             .or_else(|| {
                 names
                     .iter()

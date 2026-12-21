@@ -208,7 +208,7 @@ impl Pending {
                 width: report.width,
                 load_max: report.seen.load_max,
                 over_full: report.seen.over_full,
-                filter: report.filter.clone(),
+                filter: report.filter.as_ref().map(|f| f.shown(str::to_owned)),
             },
             targets: report
                 .targets
