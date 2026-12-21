@@ -90,11 +90,9 @@ fn rustfmt_config(
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     let home = std::env::home_dir().filter(|path| path.is_absolute());
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| home.as_ref().map(|path| path.join(".config")));
-    let config = config.map(|path| path.join("rustfmt"));
+    let config = own_config(std::env::consts::OS, home.as_deref(), &|name| {
+        std::env::var_os(name)
+    });
     let directories = folder
         .ancestors()
         .chain(home.as_deref())
@@ -111,6 +109,54 @@ fn rustfmt_config(
     Ok(None)
 }
 
+/// The folder of the person's own rustfmt config on `os`: rustfmt takes it from
+/// `dirs::config_dir()`, which is the roaming `APPDATA` on Windows, `Library/Application Support`
+/// in the home on macOS, and the XDG config folder elsewhere.
+fn own_config(
+    os: &str,
+    home: Option<&Path>,
+    var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let absolute = |name: &str| {
+        var(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let config = match os {
+        "windows" => absolute("APPDATA"),
+        "macos" => home.map(|path| path.join("Library/Application Support")),
+        _ => absolute("XDG_CONFIG_HOME").or_else(|| home.map(|path| path.join(".config"))),
+    };
+    config.map(|path| path.join("rustfmt"))
+}
+
 pub(crate) fn has_edition(config: &Path) -> Result<bool, String> {
     Ok(document(config)?.is_some_and(|doc| doc.get("edition").is_some()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_config;
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    /// rustfmt takes a person's config from `dirs::config_dir()`, which differs on each system.
+    #[test]
+    fn the_person_s_own_config_is_where_rustfmt_looks_on_each_system() {
+        let home = Path::new("/home/a");
+        let var = |name: &str| match name {
+            "XDG_CONFIG_HOME" => Some(OsString::from("/xdg")),
+            "APPDATA" => Some(OsString::from("/roaming")),
+            _ => None,
+        };
+        let none = |_: &str| None;
+        let at = |os, var: &dyn Fn(&str) -> Option<OsString>| own_config(os, Some(home), var);
+        assert_eq!(at("linux", &var), Some(PathBuf::from("/xdg/rustfmt")));
+        assert_eq!(at("linux", &none), Some(home.join(".config/rustfmt")));
+        assert_eq!(at("freebsd", &none), Some(home.join(".config/rustfmt")));
+        let mac = home.join("Library/Application Support/rustfmt");
+        assert_eq!(at("macos", &var), Some(mac));
+        assert_eq!(at("windows", &var), Some(PathBuf::from("/roaming/rustfmt")));
+        assert_eq!(at("windows", &none), None);
+    }
 }

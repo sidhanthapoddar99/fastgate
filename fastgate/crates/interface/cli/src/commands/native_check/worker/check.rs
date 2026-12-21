@@ -197,8 +197,9 @@ pub(in crate::commands::native_check) fn check(
     // A unit that keeps state has a pass checked with it and one checked without, such as a
     // gate's. A fresh failure contradicts both on these inputs, whichever way it ran: a run may
     // check without state because another run holds it.
-    let stateful = |job: &Job<'_>| job.unit.tool.keeps_state();
-    if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(stateful) {
+    // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
+    let unasked = |job: &Job<'_>| job.unit.tool.keeps_state() || !matches!(job.scope, Scope::Full);
+    if loaded.config.reuse == Reuse::Nothing || jobs.iter().any(unasked) {
         let proved = |unit: &&UnitResult| retained.checked(unit).status == TargetStatus::Failed;
         let failed = fresh.iter().filter(proved);
         let failed: BTreeSet<_> = failed.map(UnitResult::name).collect();

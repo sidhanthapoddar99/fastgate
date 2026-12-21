@@ -176,12 +176,19 @@ impl Language for Rust<'_> {
     }
 
     fn pass_reads(&self, tool: Tool) -> Option<PassReads> {
-        (tool == Tool::Clippy).then_some(PassReads {
-            endings: &[],
+        // rustfmt opens the files it is given and its configs alone.
+        let endings: &[&str] = match tool {
+            Tool::Clippy => &[],
+            Tool::Rustfmt => &["rs"],
+            _ => return None,
+        };
+        Some(PassReads {
+            endings,
             names: &[],
             node: false,
             python: false,
             own_files: true,
+            builds: tool == Tool::Clippy,
         })
     }
 

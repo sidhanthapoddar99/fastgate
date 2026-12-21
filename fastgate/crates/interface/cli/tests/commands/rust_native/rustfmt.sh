@@ -15,7 +15,7 @@ status=0
 for file do
   case "$file" in
     *.rs)
-      if grep -q 'formatter-fault' "$file"; then
+      if [ -e .git/format-fails ] || grep -q 'formatter-fault' "$file"; then
         printf '%s\n' "$file"
         status=1
       fi

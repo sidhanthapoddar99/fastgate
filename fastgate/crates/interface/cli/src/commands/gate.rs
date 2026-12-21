@@ -103,7 +103,7 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, typecheck unit and Clippy unit, unless `[cache] reuse = false` [default]",
+            "Reuse the last pass of each unchanged target, typecheck, Clippy and rustfmt unit, unless `[cache] reuse = false` [default]",
         ))
         .arg(
             toggle(
