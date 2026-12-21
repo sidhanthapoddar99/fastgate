@@ -19,10 +19,31 @@
 //! The list of runs reads its rows in windows by start, and a run counts in a range by when it
 //! ended, so it asks for the longest kept run to know how far before the range a run in it can
 //! have started: `command_run_by_whole` answers that without reading every command.
+//!
+//! The causes read costs the causes it lists, not every failure kept of them. So each failure
+//! carries the project, worktree and start of its command, filled by a trigger whichever build
+//! writes it, and `command_failure_by_place` holds them with the command: a cause's commands and
+//! worktrees are counted inside it, and the newest failures of each worktree are read along it.
+//! A pass of the same work is looked for along `command_run_by_worktree`, among the commands of
+//! that worktree only.
 
 pub(super) const SUMMARIES: &str = "
 CREATE INDEX command_run_by_project ON command_run (project, started_ms);
 CREATE INDEX command_run_by_whole ON command_run (whole_ns);
+CREATE INDEX command_run_by_worktree ON command_run (worktree, started_ms);
+ALTER TABLE command_failure ADD COLUMN project TEXT;
+ALTER TABLE command_failure ADD COLUMN worktree TEXT;
+ALTER TABLE command_failure ADD COLUMN started_ms INTEGER;
+UPDATE command_failure SET (project, worktree, started_ms) = (
+  SELECT c.project, c.worktree, c.started_ms FROM command_run c WHERE c.id = command_id);
+CREATE TRIGGER command_failure_placed AFTER INSERT ON command_failure BEGIN
+  UPDATE command_failure SET (project, worktree, started_ms) = (
+    SELECT c.project, c.worktree, c.started_ms FROM command_run c WHERE c.id = NEW.command_id)
+  WHERE rowid = NEW.rowid;
+END;
+DROP INDEX command_failure_by_cause;
+CREATE INDEX command_failure_by_place
+  ON command_failure (cause_key, project, worktree, started_ms, command_id);
 CREATE TABLE command_unsummed (
   id TEXT PRIMARY KEY NOT NULL REFERENCES command_run (id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;

@@ -1,8 +1,16 @@
 //! The causes seen last, and whether each still fails.
+//!
+//! The read costs the causes it lists, not every failure kept of them: a cause's commands and
+//! worktrees are counted inside `command_failure_by_place`, and only the newest [`NEWEST`]
+//! failures of each worktree are read.
 
 use super::{Passed, Place, Seen, lines};
 use crate::commands::Cause;
 use rusqlite::{Connection, OptionalExtension, params};
+
+/// How many of a cause's newest failures in one worktree are read: a pass between two of them
+/// counts as a came-back.
+const NEWEST: i64 = 20;
 
 /// One failure of a kept command.
 struct Met {
@@ -20,19 +28,43 @@ struct Met {
     log: Option<String>,
 }
 
-/// One of the causes to list, with its kept failures, oldest first.
+/// One worktree a cause was met in, with its newest failures, oldest first.
+struct Here {
+    met: Vec<Met>,
+}
+
+impl Here {
+    fn last(&self) -> Option<&Met> {
+        self.met.last()
+    }
+}
+
+/// One of the causes to list.
 struct Chosen {
     project: String,
     key: String,
     cause: Cause,
     first_ms: i64,
-    met: Vec<Met>,
+    /// Its oldest kept failure.
+    first: Met,
+    /// How many kept commands met it.
+    commands: u32,
+    /// Newest failure first.
+    places: Vec<Here>,
 }
 
 impl Chosen {
+    /// Its newest kept failure.
+    fn last(&self) -> &Met {
+        self.places
+            .first()
+            .and_then(Here::last)
+            .unwrap_or(&self.first)
+    }
+
     /// When its newest kept failure ended.
     fn newest(&self) -> i64 {
-        self.met.last().map_or(i64::MIN, |m| m.ended_ms)
+        self.last().ended_ms
     }
 }
 
@@ -52,7 +84,7 @@ pub(in crate::commands) fn seen(
 
 /// The causes in the order they are listed. A cause's `last_ms` is when the newest command that
 /// met it ended, so once `limit` causes ended later than the next one's `last_ms`, no cause after
-/// it can take their place, and the walk stops instead of reading every kept failure.
+/// it can take their place, and the walk stops instead of reading every kept cause.
 fn newest(conn: &Connection, limit: usize, before_ms: i64) -> rusqlite::Result<Vec<Chosen>> {
     let mut out: Vec<Chosen> = Vec::new();
     if limit == 0 {
@@ -69,23 +101,15 @@ fn newest(conn: &Connection, limit: usize, before_ms: i64) -> rusqlite::Result<V
             break;
         }
         let (project, key): (String, String) = (row.get(0)?, row.get(1)?);
-        let met = met(conn, &project, &key, before_ms)?;
-        if met.is_empty() {
-            continue;
-        }
         let cause = Cause {
             target: row.get(2)?,
             location: row.get(3)?,
             lines: lines(row.get::<_, Option<String>>(4)?.as_deref()),
         };
-        let first_ms = row.get(5)?;
-        out.push(Chosen {
-            project,
-            key,
-            cause,
-            first_ms,
-            met,
-        });
+        let Some(chosen) = chosen(conn, (project, key), cause, row.get(5)?, before_ms)? else {
+            continue;
+        };
+        out.push(chosen);
         out.sort_by(|a, b| {
             let by_key = || (&a.project, &a.key).cmp(&(&b.project, &b.key));
             b.newest().cmp(&a.newest()).then_with(by_key)
@@ -95,53 +119,125 @@ fn newest(conn: &Connection, limit: usize, before_ms: i64) -> rusqlite::Result<V
     Ok(out)
 }
 
-/// The kept failures of one cause that started before `before_ms`, oldest first. The failures
-/// lead the join, so they are found by their cause and not by walking every command of the
-/// project, which SQLite otherwise prefers.
-fn met(conn: &Connection, project: &str, key: &str, before_ms: i64) -> rusqlite::Result<Vec<Met>> {
-    let mut statement = conn.prepare_cached(
+/// One cause with its places, or `None` when no command before `before_ms` met it.
+fn chosen(
+    conn: &Connection,
+    (project, key): (String, String),
+    cause: Cause,
+    first_ms: i64,
+    before_ms: i64,
+) -> rusqlite::Result<Option<Chosen>> {
+    let mut counted = conn.prepare_cached(
+        "SELECT worktree, min(started_ms), count(DISTINCT command_id) FROM command_failure
+         WHERE cause_key = ?2 AND project = ?1 AND started_ms < ?3 GROUP BY worktree",
+    )?;
+    let worktrees: Vec<(String, i64, u32)> = counted
+        .query_map(params![project, key, before_ms], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some((oldest, oldest_ms, _)) = worktrees.iter().min_by_key(|(_, at, _)| *at) else {
+        return Ok(None);
+    };
+    let first = met(conn, (&project, &key, oldest), MetAsk::Oldest(*oldest_ms))?;
+    let Some(first) = first.into_iter().next() else {
+        return Ok(None);
+    };
+    let mut places = Vec::new();
+    for (worktree, _, _) in &worktrees {
+        let met = met(conn, (&project, &key, worktree), MetAsk::Newest(before_ms))?;
+        places.push(Here { met });
+    }
+    places.sort_by_key(|here| std::cmp::Reverse(here.last().map(|m| (m.started_ms, m.ended_ms))));
+    let commands = worktrees.iter().map(|(_, _, n)| *n).sum();
+    Ok(Some(Chosen {
+        project,
+        key,
+        cause,
+        first_ms,
+        first,
+        commands,
+        places,
+    }))
+}
+
+/// Which failures of a cause in one worktree to read.
+enum MetAsk<'a> {
+    /// The oldest, which started at this time.
+    Oldest(i64),
+    /// The newest [`NEWEST`] that started before this time.
+    Newest(i64),
+    /// Those of one command, which started at this time.
+    Of(&'a str, i64),
+}
+
+/// Failures of one cause in one worktree, oldest first, read along `command_failure_by_place`.
+fn met(
+    conn: &Connection,
+    (project, key, worktree): (&str, &str, &str),
+    ask: MetAsk<'_>,
+) -> rusqlite::Result<Vec<Met>> {
+    let (which, order, at, command, limit) = match ask {
+        MetAsk::Oldest(at) => ("f.started_ms = ?4", "ASC", at, None, 1),
+        MetAsk::Newest(before) => ("f.started_ms < ?4", "DESC", before, None, NEWEST),
+        MetAsk::Of(id, at) => (
+            "f.started_ms = ?4 AND f.command_id = ?5",
+            "ASC",
+            at,
+            Some(id),
+            -1,
+        ),
+    };
+    let mut statement = conn.prepare_cached(&format!(
         "SELECT c.worktree, c.started_ms, c.commit_id, c.filter, c.id, f.status, f.case_id,
            f.same_cause, f.same_cases, f.rerun, f.log, c.started_ms + c.whole_ns / 1000000
          FROM command_failure f CROSS JOIN command_run c ON c.id = f.command_id
-         WHERE f.cause_key = ?2 AND c.project = ?1 AND c.started_ms < ?3
-         ORDER BY c.started_ms, f.rowid",
-    )?;
-    let mut rows = statement.query(params![project, key, before_ms])?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next()? {
-        let case: String = row.get(6)?;
-        let mut cases = lines(row.get::<_, Option<String>>(8)?.as_deref());
-        let mut count = row.get::<_, u32>(7)?;
-        if !case.is_empty() {
-            cases.insert(0, case);
-            count = count.saturating_add(1);
-        }
-        out.push(Met {
-            worktree: row.get(0)?,
-            started_ms: row.get(1)?,
-            commit: row.get(2)?,
-            filter: row.get(3)?,
-            command: row.get(4)?,
-            status: row.get(5)?,
-            cases,
-            count,
-            rerun: row.get(9)?,
-            log: row.get(10)?,
-            ended_ms: row.get(11)?,
-        });
+         WHERE f.cause_key = ?2 AND f.project = ?1 AND f.worktree = ?3 AND {which}
+           AND (?5 IS NULL OR f.command_id = ?5)
+         ORDER BY f.started_ms {order}, f.command_id {order}, f.rowid {order} LIMIT ?6"
+    ))?;
+    let args = params![project, key, worktree, at, command, limit];
+    let mut out: Vec<Met> = statement
+        .query_map(args, one)?
+        .collect::<rusqlite::Result<_>>()?;
+    if order == "DESC" {
+        out.reverse();
     }
     Ok(out)
+}
+
+fn one(row: &rusqlite::Row<'_>) -> rusqlite::Result<Met> {
+    let case: String = row.get(6)?;
+    let mut cases = lines(row.get::<_, Option<String>>(8)?.as_deref());
+    let mut count = row.get::<_, u32>(7)?;
+    if !case.is_empty() {
+        cases.insert(0, case);
+        count = count.saturating_add(1);
+    }
+    Ok(Met {
+        worktree: row.get(0)?,
+        started_ms: row.get(1)?,
+        commit: row.get(2)?,
+        filter: row.get(3)?,
+        command: row.get(4)?,
+        status: row.get(5)?,
+        cases,
+        count,
+        rerun: row.get(9)?,
+        log: row.get(10)?,
+        ended_ms: row.get(11)?,
+    })
 }
 
 /// The first or last pass, as `order` says, of the same work as a failure, in project `?1`, that
 /// started after `?2` and before `?3` in worktree `?4`: of target or command `?6`, run whole or
 /// with the failure's filter `?5`. A reused pass counts, because the same inputs passed; a command
-/// passes when it exits 0. It is read along the project's starts and stops at the first it finds,
-/// so it costs the runs up to that pass, not the history.
+/// passes when it exits 0. It is read along the worktree's starts and stops at the first it finds,
+/// so it costs that worktree's runs up to that pass, not the history.
 fn pass_sql(order: &str) -> String {
     format!(
-        "SELECT c.started_ms, c.commit_id FROM command_run c
-         WHERE c.project = ?1 AND c.started_ms > ?2 AND c.started_ms < ?3 AND c.worktree = ?4
+        "SELECT c.started_ms, c.commit_id FROM command_run c INDEXED BY command_run_by_worktree
+         WHERE c.worktree = ?4 AND c.started_ms > ?2 AND c.started_ms < ?3 AND c.project = ?1
            AND (c.filter IS NULL OR c.filter = ?5)
            AND ((c.exit = 0 AND c.command = ?6)
              OR EXISTS (SELECT 1 FROM command_target t
@@ -152,83 +248,60 @@ fn pass_sql(order: &str) -> String {
     )
 }
 
-/// The last failure in each worktree, newest first.
-fn last_per_worktree(met: &[Met]) -> Vec<&Met> {
-    let mut out: Vec<&Met> = Vec::new();
-    for m in met.iter().rev() {
-        if out.iter().all(|o| o.worktree != m.worktree) {
-            out.push(m);
-        }
-    }
-    out
-}
-
 /// One cause with what its failures say of it.
 fn told(conn: &Connection, chosen: Chosen, before_ms: i64) -> rusqlite::Result<Seen> {
-    let Chosen {
-        project,
-        key,
-        cause,
-        first_ms,
-        met,
-    } = chosen;
+    let last = chosen.last();
     let mut seen = Seen {
-        project,
-        key,
-        cause,
-        status: String::new(),
-        first_ms,
+        project: chosen.project.clone(),
+        key: chosen.key.clone(),
+        cause: chosen.cause.clone(),
+        status: last.status.clone(),
+        // A command dated ahead can be the one that met it first; the first one shown is then
+        // meant.
+        first_ms: chosen.first_ms.min(chosen.first.ended_ms),
         first_commit: None,
-        last_ms: first_ms,
-        commands: 0,
-        last_command: String::new(),
+        last_ms: last.ended_ms,
+        commands: chosen.commands,
+        last_command: last.command.clone(),
         cases: Vec::new(),
         case_count: 0,
         rerun: None,
         log: None,
         places: Vec::new(),
     };
-    fill(conn, &mut seen, &met, before_ms)?;
+    if chosen.first.started_ms <= seen.first_ms {
+        seen.first_commit.clone_from(&chosen.first.commit);
+    }
+    let of_last = MetAsk::Of(&last.command, last.started_ms);
+    let work = (
+        chosen.project.as_str(),
+        chosen.key.as_str(),
+        last.worktree.as_str(),
+    );
+    for m in met(conn, work, of_last)? {
+        seen.cases.extend(m.cases);
+        seen.case_count = seen.case_count.saturating_add(m.count);
+        seen.rerun = seen.rerun.take().or(m.rerun);
+        seen.log = seen.log.take().or(m.log);
+    }
+    let target = chosen.cause.target.as_str();
+    for here in &chosen.places {
+        seen.places.push(place(
+            conn,
+            (&chosen.project, target),
+            &here.met,
+            before_ms,
+        )?);
+    }
     Ok(seen)
 }
-/// Fills `cause` from its failures, oldest first.
-fn fill(conn: &Connection, cause: &mut Seen, met: &[Met], before_ms: i64) -> rusqlite::Result<()> {
-    let Some((first, last)) = met.first().zip(met.last()) else {
-        return Ok(());
-    };
-    cause.status.clone_from(&last.status);
-    cause.last_ms = last.ended_ms;
-    // A command dated ahead can be the one that met it first; the first one shown is then meant.
-    cause.first_ms = cause.first_ms.min(first.ended_ms);
-    if first.started_ms <= cause.first_ms {
-        cause.first_commit.clone_from(&first.commit);
-    }
-    cause.last_command.clone_from(&last.command);
-    for m in met.iter().filter(|m| m.command == last.command) {
-        cause.cases.extend(m.cases.iter().cloned());
-        cause.case_count = cause.case_count.saturating_add(m.count);
-        cause.rerun = cause.rerun.take().or_else(|| m.rerun.clone());
-        cause.log = cause.log.take().or_else(|| m.log.clone());
-    }
-    let mut ids: Vec<&str> = met.iter().map(|m| m.command.as_str()).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    cause.commands = u32::try_from(ids.len()).unwrap_or(u32::MAX);
-    for last in last_per_worktree(met) {
-        let here: Vec<&Met> = met.iter().filter(|o| o.worktree == last.worktree).collect();
-        let work = (cause.project.as_str(), cause.cause.target.as_str());
-        let place = place(conn, work, &here, before_ms)?;
-        cause.places.push(place);
-    }
-    Ok(())
-}
 
-/// How a worktree stands, from the failures met there, oldest first, and the passes of the same
-/// work: how often a pass came between two failures, and the newest pass, before or after them.
+/// How a worktree stands, from its newest failures, oldest first, and the passes of the same work:
+/// how often a pass came between two of them, and the newest pass, before or after them.
 fn place(
     conn: &Connection,
     (project, target): (&str, &str),
-    met: &[&Met],
+    met: &[Met],
     before_ms: i64,
 ) -> rusqlite::Result<Place> {
     let mut first = conn.prepare_cached(&pass_sql("ASC"))?;
@@ -247,7 +320,7 @@ fn place(
             came_back = came_back.saturating_add(1);
         }
     }
-    let last = met.last().copied();
+    let last = met.last();
     let mut newest = conn.prepare_cached(&pass_sql("DESC"))?;
     let passed = match last {
         Some(last) => {

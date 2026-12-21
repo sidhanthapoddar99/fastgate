@@ -109,3 +109,47 @@ fn a_pass_before_the_first_failure_is_still_the_newest_pass_of_that_work() {
     );
     assert_eq!((seen.commands, seen.places[0].came_back), (2, 0));
 }
+
+/// A flaky cause: failed `times` times before [`NOON`], each failure with a pass after it.
+fn flaky(dir: &Path, times: i64) {
+    let mut store = open(dir);
+    for n in 0..times {
+        keep(
+            &mut store,
+            &on_t(&format!("fail {n}"), -2 * n - 1, Some("flaky")),
+        );
+        keep(&mut store, &on_t(&format!("pass {n}"), -2 * n, None));
+    }
+}
+
+#[test]
+fn a_cause_met_a_thousand_times_reads_in_the_steps_of_its_newest_failures() {
+    let few = tempfile::tempdir().expect("temp");
+    flaky(few.path(), 30);
+    let (seen, steps_few) = newest(few.path());
+    assert_eq!(
+        (seen.commands, seen.places[0].came_back),
+        (30, NEWEST_PAIRS)
+    );
+    let many = tempfile::tempdir().expect("temp");
+    flaky(many.path(), 1_000);
+    let (seen, steps) = newest(many.path());
+    assert_eq!(seen.commands, 1_000, "every command that met it is counted");
+    assert_eq!(
+        seen.places[0].came_back, NEWEST_PAIRS,
+        "of its newest failures"
+    );
+    assert_eq!(seen.first_commit.as_deref(), Some("fail 999"));
+    // Each kept failure is only counted inside the index, in a few steps; a query or a read row
+    // per failure costs tens.
+    assert!(
+        steps < 2 * steps_few + COUNTED * 1_000,
+        "{steps} steps for a cause met 1,000 times, {steps_few} for 30"
+    );
+}
+
+/// The most steps SQLite may take per kept failure of a listed cause: counting it.
+const COUNTED: u64 = 20;
+
+/// The pairs of failures whose came-backs a place counts: those among its newest 20.
+const NEWEST_PAIRS: u32 = 19;
