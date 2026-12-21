@@ -899,8 +899,6 @@ impl<'a> Run<'a> {
         ));
     }
 
-    /// Up to three paths of the key written after the run started, the ignored ones included,
-    /// or why none is named.
     /// The folders of declared reads whose stamp differs between the starting snapshot of
     /// `target` and `before`, which only a name made or removed in them moves.
     fn moved_folders(&self, target: &str, before: &Snapshot) -> (Vec<String>, Option<String>) {
@@ -915,7 +913,11 @@ impl<'a> Run<'a> {
             .filter(|folder| start.get(*folder) != now.get(*folder))
             .map(PathBuf::from)
             .collect();
-        shown_changes(moved, |path| self.visible_ignored(path))
+        // A read at the top of the checkout stamps the top itself, whose name is empty.
+        shown_changes(moved, |path| match path.as_os_str().is_empty() {
+            true => Some(".".to_owned()),
+            false => self.visible_ignored(path),
+        })
     }
 
     /// Notes the starting snapshot `before` of `target`: its key, which goes in `snapshots`, and
@@ -945,6 +947,8 @@ impl<'a> Run<'a> {
         self.start_folders.insert(target.to_owned(), rows);
     }
 
+    /// Up to three paths of the key written after the run started, the ignored ones included,
+    /// or why none is named.
     fn changed_files_since(&self, before: &Snapshot) -> (Vec<String>, Option<String>) {
         let Some(boundary) = self.run_started else {
             let why = "the worker was not told when the run started";
