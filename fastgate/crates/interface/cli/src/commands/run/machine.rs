@@ -786,6 +786,20 @@ fn supervised(
     }
 }
 
+pub(in crate::commands) fn sweep_after_worker(
+    finished: &fastgate_queue::Finished,
+    warnings: &mut Vec<Diagnostic>,
+) {
+    // A cancelled runner can be killed before its scratch owners drop.
+    if matches!(
+        finished.ended,
+        Ended::Retired(_) | Ended::Cancelled(Some(_))
+    ) {
+        let _retire = fastgate_base::trace::span("scope_retire");
+        fastgate_exec::scratch::Scratch::sweep_only(warnings);
+    }
+}
+
 fn started(finished: &fastgate_diag::Result<Option<fastgate_queue::Finished>>) -> bool {
     matches!(finished, Ok(Some(f)) if !matches!(f.ended, Ended::Cancelled(None) | Ended::NotRun(_)))
 }

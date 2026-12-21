@@ -212,11 +212,17 @@ pub fn resolve(
     for (name, target) in &file.target {
         if target.value.cache_inputs == CacheInputs::Never
             || !target.value.container_images.is_empty()
+            || target
+                .value
+                .resources
+                .as_ref()
+                .is_some_and(|list| !list.is_empty())
         {
             fresh_results.insert(name.clone());
         }
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
+        super::resources::target(file, &target.value, &mut faults);
         let effective_tier = resolver.target_tier(name);
         let mut t = target_of(target, effective_tier, &mut faults);
         let database = target.value.database.as_ref();
@@ -274,6 +280,7 @@ pub fn resolve(
     }
     super::runs::check_parts(&file.target, &mut faults);
     super::runs::check_databases(file, &mut faults);
+    super::resources::check(file, &mut faults);
     let today = EndDate::at(std::time::SystemTime::now());
     super::skips::apply(file, today, &mut runs, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);

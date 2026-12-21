@@ -192,6 +192,13 @@ fn schema_command() -> Command {
             "Print the JSON Schema of one of the project's config files, or of the global config",
         )
         .arg(
+            Arg::new("resource")
+                .long("resource")
+                .action(ArgAction::SetTrue)
+                .conflicts_with_all(["global", "fragment", "boundary"])
+                .help("The schema of .fastgate/resources/<name>.yaml"),
+        )
+        .arg(
             Arg::new("boundary")
                 .long("boundary")
                 .action(ArgAction::SetTrue)

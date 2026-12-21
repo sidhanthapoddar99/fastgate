@@ -335,7 +335,7 @@ impl Coordinator<'_, '_> {
             answered,
             databases,
         };
-        launch_worker(&mut lease, &plan, timeout, interrupt, report)
+        launch_worker(&mut lease, &plan, timeout, interrupt, report, warnings)
     }
 }
 
@@ -345,6 +345,7 @@ fn launch_worker(
     timeout: Duration,
     interrupt: &Interrupt,
     report: &mut Report,
+    warnings: &mut Vec<Diagnostic>,
 ) -> Result<(), Failure> {
     // Only the inherited stdout handle reaches the worker. It first holds what the tools told this
     // gate so far, and the worker's report goes on after it.
@@ -363,6 +364,9 @@ fn launch_worker(
         },
         |_| |_: &std::path::Path| {},
     );
+    if let Ok(Some(finished)) = &launched {
+        run::sweep_after_worker(finished, warnings);
+    }
     report.await_stages();
     let capture = (capture, known.len() as u64);
     // The worker's verdicts settle from its report before its servers retire, so neither a slow

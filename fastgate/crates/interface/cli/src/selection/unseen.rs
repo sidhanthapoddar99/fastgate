@@ -29,6 +29,10 @@ impl<'a> Candidates<'a> {
         }
     }
 
+    pub(crate) fn repo(&self) -> &Repo {
+        self.repo
+    }
+
     fn ignored(&self) -> Option<&[String]> {
         self.ignored
             .get_or_init(|| self.repo.ignored_candidates().ok())

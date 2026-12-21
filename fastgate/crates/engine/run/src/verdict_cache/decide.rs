@@ -306,6 +306,7 @@ impl<'a> Run<'a> {
         jobs: &[LookupJob],
         listing: &Listing<'_>,
     ) -> Vec<Result<Snapshot, Unkeyable>> {
+        self.observe_resources(jobs.iter().map(|j| j.target.as_str()));
         let reader = self.reader();
         let preparing = self.revisions.is_some();
         let taken = run_parallel(jobs, self.snapshot_width(), |job| {
@@ -335,6 +336,7 @@ impl<'a> Run<'a> {
         let (known, root) = (&self.place.hints, &self.loaded.root);
         // A read audit keeps nothing a later run reads, the stamps that save a read included.
         if !self.audit
+            && !self.selecting
             && let Some(hints) = self.store.keep_hints(root, known, inputs)
         {
             Arc::make_mut(&mut self.place).hints = hints;
@@ -383,6 +385,7 @@ impl<'a> Run<'a> {
                 return;
             }
         };
+        self.observe_resources(matched.iter().map(|m| m.looked.target.as_str()));
         let reader = self.reader();
         let redactor = self.redactor();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
@@ -414,14 +417,30 @@ impl<'a> Run<'a> {
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
         let (store, root) = (&self.store, &self.loaded.root);
+        let runs = &self.loaded.config.runs;
+        let selecting = self.selecting;
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
                 return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
             store
-                .confirm_verdict_at(root, &pending.key, &pending.attempt, confirmations.stamps())
-                .map_err(Unkeyable::new)
+                .confirm_verdict_at(
+                    root,
+                    &pending.key,
+                    &pending.attempt,
+                    confirmations.stamps(),
+                    selecting,
+                )
+                .map_err(Unkeyable::new)?;
+            if !runs[&found.looked.target].resources.is_empty()
+                && !store.same_failure(&pending.key, &pending.failed)
+            {
+                return Err(Unkeyable::new(
+                    "a failure changed the resource consumer's pass during lookup".into(),
+                ));
+            }
+            Ok(())
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             if let Err(why) = outcome {
@@ -518,7 +537,11 @@ impl<'a> Run<'a> {
             facts: before.facts(),
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
-        let hashed = self.store.keyed_inputs(self.scope(), shared);
+        let hashed = self.store.keyed_inputs_with_global(
+            self.scope(),
+            shared,
+            self.resources.common.as_ref(),
+        );
         let keyed = |run, built| {
             let action = action(self.loaded, (target, run), (&steps, &inherits), built)?;
             Some(hashed.key(target, &action, &settings(run)))
@@ -577,7 +600,11 @@ impl<'a> Run<'a> {
         if let Some(part) = self.part(&target) {
             note.why = format!("{} of {part}", note.why);
         }
-        let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
+        let diff = if self.selecting {
+            fastgate_cache::ordinary::VerdictDiff::default()
+        } else {
+            self.store.verdict_changes(&self.loaded.root, &target, &key)
+        };
         note.changed = diff.parts;
         note.ignored_pass = diff.ignored_pass;
         let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
@@ -673,6 +700,9 @@ impl<'a> Run<'a> {
         } = looked;
         note.why.push_str(&pending.before.data_note);
         pending.sampled = sampled;
+        if self.selecting {
+            return;
+        }
         self.plan_watch(&target, &mut pending);
         // A read audit reports what a pass would count with no record: it reads none.
         if !self.audit {
@@ -696,7 +726,7 @@ impl<'a> Run<'a> {
             self.wait(looked, Some(pass));
             return None;
         }
-        if !self.checked.contains_key(&looked.target) {
+        if !self.selecting && !self.checked.contains_key(&looked.target) {
             self.warn_platform_once();
         }
         let Looked {

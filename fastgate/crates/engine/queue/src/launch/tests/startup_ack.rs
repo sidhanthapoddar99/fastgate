@@ -105,6 +105,37 @@ fn verify_worker_split(root: &Path) {
     );
     lease.verify_capture_scope().unwrap();
     lease.register_service("fixture".into()).unwrap();
+    lease
+        .change_service("test/", 1, None, Some("test/intent"))
+        .unwrap();
+    assert!(
+        lease
+            .change_service("test/", 1, None, Some("test/other"))
+            .is_err()
+    );
+    assert!(
+        lease
+            .change_service("test/", 1, Some("fixture"), None)
+            .is_err()
+    );
+    lease
+        .change_service("test/", 1, Some("test/intent"), Some("test/id"))
+        .unwrap();
+    assert!(
+        lease
+            .change_service("test/", 1, Some("test/intent"), None)
+            .is_err()
+    );
+    assert!(store.abandoned_services().unwrap().is_empty());
+    let services = store.registered_services().unwrap();
+    assert!(
+        services
+            .iter()
+            .any(|(owner, keys)| *owner == lease.registration() && keys.contains("test/id"))
+    );
+    lease
+        .change_service("test/", 1, Some("test/id"), None)
+        .unwrap();
     assert!(lease.services_to_retire().is_err());
     std::fs::write(root.join("verified"), "ok").unwrap();
 }
@@ -278,7 +309,12 @@ fn verify_retained_charge(
     let mut other = owner.clone();
     other.seq += 1;
     assert!(store.services_retired(&other, &handles).is_err());
-    store.services_retired(&owner, &handles).unwrap();
+    assert!(store.identify_service(&other, "fixture", "known").is_err());
+    store.identify_service(&owner, "fixture", "known").unwrap();
+    assert!(store.identify_service(&owner, "fixture", "other").is_err());
+    let (_, named) = store.abandoned_services().unwrap().pop().unwrap();
+    assert_eq!(named, ["known".into()].into());
+    store.services_retired(&owner, &named).unwrap();
     assert!(store.scan().unwrap().registered(&registration).is_none());
 }
 
@@ -314,5 +350,53 @@ fn external_service_gc_retires_a_dead_starters_empty_slice_in_one_call() {
     assert_eq!(
         store.launch_presence(&record),
         crate::store::Presence::Absent
+    );
+}
+
+#[test]
+fn external_service_receipt_needs_a_completed_flush_before_authorizing_create() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, _) = planned(root.path());
+    let owner = lease.registration();
+    let mut record = store.registered_launch(&owner).unwrap();
+    record.external_services.insert("test/intent".into());
+    let guard = store.admission().unwrap();
+    store.write_launch(&guard, lease.run(), &record).unwrap();
+    drop(guard);
+    lease.release().unwrap();
+    let (result, release) = stalls::with(stalls::Point::StageFlush, || {
+        store.identify_service(&owner, "test/intent", "test/live")
+    });
+    release.release();
+    assert!(result.is_err());
+    let again = crate::Store::at(&root.path().join("fastgate/queue")).unwrap();
+    assert!(
+        again.abandoned_services().unwrap()[0]
+            .1
+            .contains("test/intent")
+    );
+}
+
+#[test]
+fn external_service_later_launch_replacement_also_flushes_its_receipts() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, lease, _) = planned(root.path());
+    let owner = lease.registration();
+    let mut record = store.registered_launch(&owner).unwrap();
+    let guard = store.admission().unwrap();
+    record.external_services.insert("test/intent".into());
+    store.write_launch(&guard, lease.run(), &record).unwrap();
+    record.remaining_threads = Some(1);
+    let (result, resume) = stalls::with(stalls::Point::StageFlush, || {
+        store.write_launch(&guard, lease.run(), &record)
+    });
+    resume.release();
+    assert!(result.is_err());
+    assert!(
+        store
+            .registered_launch(&owner)
+            .unwrap()
+            .external_services
+            .contains("test/intent")
     );
 }

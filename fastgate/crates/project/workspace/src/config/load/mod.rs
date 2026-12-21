@@ -251,6 +251,19 @@ impl Loaded {
             .is_some_and(|setting| !setting.value)
     }
 
+    /// The project-relative file behind a validated binding, including any subfolders.
+    pub fn resource_path(&self, name: &str) -> &Path {
+        self.project.resource[name]
+            .source
+            .file()
+            .expect("only a project resource file can define a resource")
+    }
+
+    /// Resource definitions are config for trust checks, but inputs only of their own consumers.
+    pub fn resource_file(&self, file: &Path) -> bool {
+        folder::Part::of(&self.root, file) == Some(folder::Part::Resource)
+    }
+
     /// Each consulted config path that a pass of the project is keyed by: all of them, except the
     /// project files that the walk up from the caller's folder found absent below the root. They
     /// depend on the folder alone, and one that appears makes its folder a project of its own.
@@ -444,6 +457,10 @@ fn load_found(
     project.fastignore = fastignore.clone();
     std::sync::Arc::make_mut(&mut config.model).fastignore = fastignore;
     let mut warnings = found.warnings;
+    warnings.extend(with_root(
+        crate::config::build::resources::unused(&project),
+        &root,
+    ));
     warnings.extend(with_root(
         crate::config::build::skips::over(&config.runs),
         &root,

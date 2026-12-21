@@ -43,7 +43,13 @@ fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let cargo = bin.join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(std::env::current_exe().unwrap(), &cargo).unwrap();
+    // The language stub only needs executable input stamps. Copying the entire
+    // test harness per checkout exhausts scratch space during parallel lookups.
+    let mode = fs::metadata(std::env::current_exe().unwrap())
+        .unwrap()
+        .permissions();
+    fs::write(&cargo, b"fixture").unwrap();
+    fs::set_permissions(&cargo, mode).unwrap();
     // The machine's own compiler may be a version manager's stand-in, which would be asked too.
     let rustc = bin.join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
     fs::hard_link(&cargo, rustc).unwrap();
@@ -768,3 +774,6 @@ fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
 }
 
 mod preparation;
+
+#[cfg(all(test, unix))]
+mod resources;

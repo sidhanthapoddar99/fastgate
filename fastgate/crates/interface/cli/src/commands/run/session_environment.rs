@@ -21,7 +21,7 @@ pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     Ok(loaded)
 }
 
-fn enter(config: &Config) -> Result<(), Failure> {
+pub(in crate::commands) fn enter(config: &Config) -> Result<(), Failure> {
     let locale = fixed_locale();
     let passed = |name: &str| {
         let folded = fold_name(name.to_owned());

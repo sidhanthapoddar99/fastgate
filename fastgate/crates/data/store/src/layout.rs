@@ -32,13 +32,14 @@ pub enum Area {
     Logs,
     Tools,
     Db,
+    Resources,
     Tui,
     Reports,
     Update,
 }
 
 impl Area {
-    pub const ALL: [Area; 11] = [
+    pub const ALL: [Area; 12] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -47,6 +48,7 @@ impl Area {
         Self::Logs,
         Self::Tools,
         Self::Db,
+        Self::Resources,
         Self::Tui,
         Self::Reports,
         Self::Update,
@@ -63,6 +65,7 @@ impl Area {
             Self::Logs => "logs",
             Self::Tools => "tools",
             Self::Db => "db",
+            Self::Resources => "resources",
             Self::Tui => "tui.toml",
             Self::Reports => "reports",
             Self::Update => "update.json",
@@ -73,7 +76,7 @@ impl Area {
         match self {
             Self::Config | Self::Store | Self::Tui | Self::Update => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
-            Self::Queue | Self::Tools | Self::Db | Self::Reports => Kind::Dir,
+            Self::Queue | Self::Tools | Self::Db | Self::Resources | Self::Reports => Kind::Dir,
         }
     }
 
@@ -86,7 +89,7 @@ impl Area {
             Self::Queue => "fastgate-queue",
             Self::Runs => "fastgate-run",
             Self::Logs => "fastgate-store",
-            Self::Tools => "fastgate-run",
+            Self::Tools | Self::Resources => "fastgate-run",
             Self::Db => "fastgate-db",
             Self::Tui | Self::Reports => "fastgate-store",
             Self::Update => "fastgate-update",
@@ -110,6 +113,7 @@ impl Area {
             Self::Runs => "historical run records and logs",
             Self::Logs => "bounded run logs, reports and command captures",
             Self::Tools => "the runners and linters fastgate installs",
+            Self::Resources => "private external resource handles and verified stop commands",
             Self::Db => "each test database server's state, one folder per server",
             Self::Tui => {
                 "the live view's own settings, such as its colour theme, kept out of fastgate.toml \
@@ -125,7 +129,7 @@ impl Area {
 
     /// Whether the home creates this entry on first use. Files are written by their owners.
     pub const fn created_with_home(self) -> bool {
-        !matches!(self.kind(), Kind::File)
+        !matches!(self, Self::Resources) && !matches!(self.kind(), Kind::File)
     }
 
     /// The entry's path in the home at `root`.

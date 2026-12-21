@@ -125,7 +125,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 |---|---|
 | Language | Rust 1.100.1 with clippy and rustfmt, pinned in `fastgate/rust-toolchain.toml` and `.mise.toml`. The toolchain file also lists the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets, which the typecheck rung checks. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
-| Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
+| Config readers | toml 1.2.3 (with spans), saphyr-parser and saphyr 0.4.1 (YAML 1.2 resources with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
@@ -138,7 +138,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 
 Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stack additions.
 
-`fastgate/schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for `fastgate.toml`, `fastgate.boundary.schema.json` for a boundary's file, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--boundary`, `--fragment` and `--global` print; `fastgate.merged.schema.json`, the keys of all the files together, which no command prints; a test compares all five; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
+`fastgate/schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for `fastgate.toml`, `fastgate.boundary.schema.json` for a boundary's file, `fastgate.resource.schema.json` for one YAML resource, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--boundary`, `--resource`, `--fragment` and `--global` print; `fastgate.merged.schema.json`, the keys of all the files together, which no command prints; a test compares all six; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 
 ## Commands
 

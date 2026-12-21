@@ -1,0 +1,258 @@
+//! Recover one registration at a time. A later stop must never overlap
+//! a surviving helper from an interrupted collector.
+use super::fault;
+use crate::frame::spec::{Failure, Outcome};
+use fastgate_diag::Diagnostic;
+use fastgate_queue::{Lease, Store};
+use fastgate_resources::{Entry, Journal, cleanup::Engine};
+use fastgate_schedule::model::Registration;
+use fastgate_store::Home;
+use serde::Serialize;
+use std::collections::BTreeSet;
+use std::fmt::Write;
+
+struct Retired<'a> {
+    store: &'a Store,
+    registration: &'a Registration,
+}
+
+impl Retired<'_> {
+    fn quiet(&self, entries: &[Entry]) -> Result<(), String> {
+        for entry in entries {
+            if let Some(scope) = entry.stop.as_ref().and_then(|s| s.cleanup_scope.as_ref()) {
+                fastgate_exec::process::capture::Session::recover_scope(scope)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn confirm_after_failure(&self, root: &str) -> Result<(), String> {
+        let owner = self.registration;
+        let mut entries = Vec::new();
+        for key in self.store.recovering_services(owner).map_err(|d| d.cause)? {
+            if let Some(entry) = Entry::decode(&key, root, owner.run.as_str(), owner.seq)? {
+                entries.push(entry);
+            }
+        }
+        self.quiet(&entries)
+    }
+}
+
+impl Journal for Retired<'_> {
+    fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        let old = old.ok_or("a retired worker cannot claim new services")?;
+        match new {
+            Some(key) => self.store.identify_service(self.registration, old, key),
+            None => self
+                .store
+                .services_retired(self.registration, &BTreeSet::from([old.to_owned()])),
+        }
+        .map_err(|d| d.cause)
+    }
+}
+
+#[derive(Serialize)]
+struct Row {
+    run: String,
+    name: String,
+    memory: u64,
+    state: &'static str,
+    container: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Report {
+    automatic: bool,
+    rows: Vec<Row>,
+    errors: Vec<Diagnostic>,
+    engine: std::cell::OnceCell<Result<Engine, String>>,
+}
+
+fn root(home: &Home) -> Result<&str, Failure> {
+    home.root()
+        .to_str()
+        .ok_or_else(|| fault("cannot identify the resource home").into())
+}
+
+impl Report {
+    pub(super) fn collect(&mut self, store: &Store, home: &Home, gc: bool) -> Result<(), Failure> {
+        let root = root(home)?;
+        let records = if gc {
+            store.abandoned_services_matching(&Entry::home_prefix(root))?
+        } else {
+            store.registered_services()?
+        };
+        for (registration, keys) in records {
+            let retired = Retired {
+                store,
+                registration: &registration,
+            };
+            if gc {
+                if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
+                    self.inspect(root, &retired, current, true);
+                }
+            } else {
+                self.inspect(root, &retired, keys, false);
+            }
+        }
+        Ok(())
+    }
+
+    fn inspect(&mut self, root: &str, retired: &Retired<'_>, keys: BTreeSet<String>, gc: bool) {
+        let owner = retired.registration;
+        let mut entries = Vec::new();
+        for key in keys {
+            let entry = match Entry::decode(&key, root, owner.run.as_str(), owner.seq) {
+                Ok(None) => continue,
+                Ok(Some(entry)) => entry,
+                Err(why) => {
+                    self.errors.push(fault(why));
+                    if gc {
+                        return;
+                    }
+                    continue;
+                }
+            };
+            entries.push(entry);
+        }
+        entries.sort_by_key(|e| std::cmp::Reverse(e.stop.as_ref().map(|s| s.order)));
+        // A killed collector may have run any entry, including one
+        // that exhausted its retry. Drain every old scope before the batch.
+        if gc && let Err(why) = retired.quiet(&entries) {
+            self.errors.push(fault(why));
+            return;
+        }
+        for mut entry in entries {
+            let state = if gc {
+                match self.retire(root, &mut entry, retired) {
+                    Ok(()) => "retired",
+                    Err(why) => {
+                        self.errors.push(fault(format!(
+                            "resource {} remains charged: {why}",
+                            entry.name
+                        )));
+                        if let Err(why) = retired.confirm_after_failure(root) {
+                            self.errors.push(fault(why));
+                            return;
+                        }
+                        "retained"
+                    }
+                }
+            } else if entry.stop.as_ref().is_some_and(|s| s.retried) {
+                "retained"
+            } else if entry.instance.is_some() || entry.stop.is_some() {
+                "registered"
+            } else {
+                "creating"
+            };
+            self.rows.push(Row {
+                run: owner.run.to_string(),
+                name: entry.name,
+                memory: entry.memory,
+                state,
+                container: entry.instance.map(|i| i.id),
+            });
+        }
+    }
+
+    fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+        if entry.stop.is_some() {
+            return fastgate_run::session::recover_resource(
+                std::path::Path::new(root),
+                entry,
+                retired,
+                self.automatic,
+                |key| {
+                    let store = retired.store.clone();
+                    let owner = retired.registration.clone();
+                    std::sync::Arc::new(move |_, deadline, allow| {
+                        store.authorize_service_stop(&owner, &key, deadline, allow)
+                    })
+                },
+            );
+        }
+        let engine = self
+            .engine
+            .get_or_init(Engine::connect)
+            .as_ref()
+            .map_err(Clone::clone)?;
+        engine.retire(entry, retired)?;
+        retired.change(Some(&entry.encode()?), None)
+    }
+
+    pub(super) fn checked(self) -> Result<(), Failure> {
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(Failure(self.errors))
+        }
+    }
+
+    pub(super) fn outcome(self, gc: bool) -> Outcome {
+        let mut text = String::new();
+        for row in &self.rows {
+            let id = row.container.as_deref().unwrap_or("pending");
+            let _ = writeln!(
+                text,
+                "{}  {}  {}  {}  {id}",
+                row.run,
+                row.name,
+                row.state,
+                fastgate_base::format::bytes(row.memory)
+            );
+        }
+        if self.rows.is_empty() {
+            text.push_str(if gc {
+                "no abandoned external resources\n"
+            } else {
+                "no registered external resources\n"
+            });
+        }
+        Outcome::new()
+            .text(text)
+            .field("resources", &self.rows)
+            .diagnostics(self.errors)
+    }
+}
+
+pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
+    if lease.external_memory() == 0 {
+        return Ok(());
+    }
+    let keys = lease.services_to_retire()?;
+    if !keys.iter().any(|k| k.starts_with(Entry::PREFIX)) {
+        return Ok(());
+    }
+    let home = Home::open(&fastgate_store::locate()?)?;
+    let retired = Retired {
+        store: lease.store(),
+        registration: &lease.registration(),
+    };
+    let mut report = Report {
+        automatic: true,
+        ..Default::default()
+    };
+    report.inspect(root(&home)?, &retired, keys, true);
+    report.checked()
+}
+
+/// A failed recovery still owns its old grant. It cannot deny unrelated
+/// work that has already earned its own grant.
+pub(in crate::commands) fn after_admission(
+    lease: &Lease,
+    home: &Home,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<(), Failure> {
+    let mut report = Report {
+        automatic: true,
+        ..Default::default()
+    };
+    report.collect(lease.store(), home, true)?;
+    for why in report.errors {
+        warnings.push(Diagnostic::warning(
+            &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
+            why.cause,
+        ));
+    }
+    Ok(())
+}

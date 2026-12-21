@@ -104,6 +104,7 @@ pub(super) struct Part<'a> {
 }
 
 pub(super) struct Leaf {
+    pub retired: bool,
     pub report: TargetReport,
     pub outcome: Outcome,
 }
@@ -124,6 +125,7 @@ impl Leaf {
         Self {
             report,
             outcome: Outcome::Failed(StopReason::CouldNotRun),
+            retired: true,
         }
     }
 }
@@ -169,6 +171,7 @@ fn outcome(pass: &Pass) -> Outcome {
 pub(super) fn run(
     req: &Request<'_>,
     t: &In<'_>,
+    workers: Option<&mut super::resources::Workers>,
     (watch, programs, replay): (
         &LoadWatch,
         Option<&crate::contract::Programs>,
@@ -209,7 +212,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name, env) {
+    let (folder, launcher) = match launcher(req, t, &log_name, env, workers) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -327,7 +330,11 @@ pub(super) fn run(
     };
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
-    Leaf { report, outcome }
+    Leaf {
+        report,
+        outcome,
+        retired: pass.retired,
+    }
 }
 
 /// The broker's waits from a target's start: one process runs one target at a time, so the waits
@@ -379,6 +386,7 @@ fn part_case_order(
 }
 
 pub(super) struct Pass {
+    retired: bool,
     pub verdict: verdict::Verdict,
     pub first_failed: Option<CaseId>,
     tool: Option<String>,
@@ -449,6 +457,7 @@ pub(super) fn judged(
     };
     let first_failed = around::first_failed(&evidence, &verdict);
     Pass {
+        retired: finished.retire != Retire::Unknown,
         verdict,
         first_failed,
         tool: driven.tool,
@@ -489,6 +498,7 @@ fn launcher(
     t: &In<'_>,
     log_name: &str,
     mut env: BTreeMap<String, String>,
+    workers: Option<&mut super::resources::Workers>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -511,6 +521,22 @@ fn launcher(
     )?
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
+    let launcher = if let Some(workers) = workers {
+        if workers
+            .exports
+            .keys()
+            .any(|key| env.keys().any(|k| k.eq_ignore_ascii_case(key)))
+        {
+            return Err(Diagnostic::error(
+                &code::CANNOT_START,
+                "resource output collides with the test environment",
+            )
+            .boxed());
+        }
+        launcher.borrowing(std::mem::take(&mut workers.exports), workers.until)
+    } else {
+        launcher
+    };
     Ok((folder, launcher))
 }
 

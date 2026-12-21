@@ -66,9 +66,61 @@ fn oom_killed() -> String {
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
+    /// Whether this capture can own a child while the caller runs other children.
+    pub fn can_overlap(&self) -> bool {
+        self.slice.is_some()
+    }
+
     /// The verified root of this session's independent worker slices, when scoped.
     pub(super) fn capture_root(&self) -> Option<&Path> {
         self.slice.as_ref().map(|slice| slice.dir.as_path())
+    }
+
+    /// Apply the retained grant through the pinned slice and verify the hard limit.
+    pub fn cap_recovery(&self, bytes: u64) -> Result<(), String> {
+        use rustix::fs::{Mode, OFlags, openat};
+        use std::io::Write;
+        let slice = self.slice.as_ref().ok_or("missing recovery scope")?;
+        let pin = slice.pin().ok_or("missing recovery scope ownership")?;
+        if bytes == 0 {
+            return Err("empty recovery memory allowance".into());
+        }
+        let fd = openat(
+            pin.as_ref(),
+            "memory.max",
+            OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|why| why.to_string())?;
+        std::fs::File::from(fd)
+            .write_all(bytes.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+        crate::isolation::systemd::lease::verify_memory_cap(&slice.dir, bytes).map(|_| ())
+    }
+
+    pub fn recovery_scope(&self) -> Result<String, String> {
+        let slice = self
+            .slice
+            .as_ref()
+            .ok_or("cleanup requires an independently recoverable scope")?;
+        let name = self
+            .scratch
+            .path()
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid scope name")?;
+        let boot = fastgate_base::process::linux::boot_id().map_err(|e| e.to_string())?;
+        let claim = serde_json::to_string(slice.claim()).map_err(|e| e.to_string())?;
+        serde_json::to_string(&(boot, name, claim)).map_err(|e| e.to_string())
+    }
+
+    pub fn recover_scope(record: &str) -> Result<(), String> {
+        let (boot, name, claim): (String, String, String) =
+            serde_json::from_str(record).map_err(|_| "invalid recovery scope")?;
+        if fastgate_base::process::linux::boot_id().map_err(|e| e.to_string())? == boot {
+            scope::recover(&name, &claim).map_err(|e| e.why)?;
+        }
+        Ok(())
     }
 
     pub fn new() -> Result<Self, Failed> {

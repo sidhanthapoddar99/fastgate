@@ -10,21 +10,50 @@ impl Lease {
     /// Add a handle only under this grant's locked registration. The service owner
     /// interprets the opaque handle and verifies its retirement.
     pub fn register_service(&self, handle: String) -> Result<()> {
+        self.change_service("", usize::MAX, None, Some(&handle))
+    }
+
+    /// Claim a slot, replace an intent with a verified identity, or forget an
+    /// individually retired service. None of these changes releases grant memory.
+    pub fn change_service(
+        &self,
+        prefix: &str,
+        limit: usize,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
         let store = self.store();
-        let lock = store.admission()?;
-        let mut launch = store.registered_launch(&self.registration())?;
-        if self.external_memory() == 0
-            || handle.is_empty()
-            || liveness(&store.lease_path(self.run())) != Liveness::Alive
-            || !(launch.before_launch() || launch.external_memory.is_some())
-        {
-            return Err(unknown(
-                self.run(),
-                "the service has no active external reservation",
-            ));
-        }
-        launch.external_services.insert(handle);
-        store.write_launch(&lock, self.run(), &launch)
+        store.update_services(&self.registration(), true, |launch| {
+            if self.external_memory() == 0
+                || (old.is_none() && new.is_none())
+                || (prefix.is_empty() && old.is_some())
+                || old
+                    .into_iter()
+                    .chain(new)
+                    .any(|h| h.is_empty() || !h.starts_with(prefix))
+                || !(launch.before_launch() || launch.external_memory.is_some())
+            {
+                return Err(unknown(
+                    self.run(),
+                    "the service has no active external reservation",
+                ));
+            }
+            let held = &mut launch.external_services;
+            if let Some(key) = old
+                && !held.remove(key)
+            {
+                return Err(unknown(self.run(), "the service identity changed"));
+            }
+            if let Some(key) = new {
+                if limit != usize::MAX
+                    && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
+                {
+                    return Err(unknown(self.run(), "the reserved service slots are full"));
+                }
+                held.insert(key.into());
+            }
+            Ok(())
+        })
     }
 
     /// The starter may recover external resources after its worker tree has exited,
@@ -46,8 +75,37 @@ impl Lease {
 }
 
 impl Store {
+    /// Read registered handles without retiring any worker or contacting a service.
+    pub fn registered_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        let scan = self.scan()?;
+        if let Some(damage) = scan.damaged.iter().find(|entry| entry.lease) {
+            return Err(super::io(
+                self.root(),
+                "read service owner",
+                &std::io::Error::other(damage.why.clone()),
+            ));
+        }
+        let mut result = Vec::new();
+        for live in scan.leases {
+            let owner = live.lease.ticket.registration();
+            let launch = self.service_launch(&owner)?;
+            if !launch.external_services.is_empty() {
+                result.push((owner, launch.external_services));
+            }
+        }
+        Ok(result)
+    }
+
     /// Recoverable services after both the starter lock and the worker tree are gone.
     pub fn abandoned_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.abandoned_services_matching("")
+    }
+
+    /// Only finalize empty slices containing a handle for this collector.
+    pub fn abandoned_services_matching(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let lock = self.admission()?;
         let scan = self.scan()?;
         let mut abandoned = Vec::new();
@@ -58,7 +116,11 @@ impl Store {
             };
             let registration = lease.ticket.registration();
             let launch = self.service_launch(&registration)?;
-            if launch.external_services.is_empty() {
+            if !launch
+                .external_services
+                .iter()
+                .any(|key| key.starts_with(prefix))
+            {
                 continue;
             }
             match self.launch_presence(&launch) {
@@ -73,6 +135,51 @@ impl Store {
             abandoned.push((registration, handles));
         }
         Ok(abandoned)
+    }
+
+    /// Reclaim the abandoned owner's existing lease lock for the complete
+    /// ordered batch. A concurrent collector or a live starter wins outright.
+    pub fn claim_service_recovery(
+        &self,
+        owner: &Registration,
+    ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
+        use fastgate_base::fs::{file, record_lock::RecordLock, regular};
+        let path = self.lease_path(&owner.run);
+        let _guard = self.admission()?;
+        let Some(handle) =
+            regular::open(&path).map_err(|_| unknown(&owner.run, "cannot open cleanup lease"))?
+        else {
+            return Ok(None);
+        };
+        let held = match RecordLock::try_exclusive(handle, &path) {
+            Ok(held) => held,
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(_) => return Err(unknown(&owner.run, "cannot claim cleanup lease")),
+        };
+        if !file::id_from_file(held.file())
+            .and_then(|id| file::id_at(&path).map(|f| f == id))
+            .unwrap_or(false)
+            || self
+                .read_lease(&path)?
+                .is_none_or(|l| l.ticket.registration() != *owner)
+        {
+            return Err(unknown(&owner.run, "cleanup lease changed"));
+        }
+        let launch = self.service_launch(owner)?;
+        if self.launch_presence(&launch) != Presence::Absent {
+            return Ok(None);
+        }
+        Ok(Some((held, launch.external_services)))
+    }
+
+    /// Recheck the current receipts under the already-held recovery lease.
+    pub fn recovering_services(&self, owner: &Registration) -> Result<BTreeSet<String>> {
+        let _lock = self.admission()?;
+        let current = self.service_launch(owner)?;
+        if self.launch_presence(&current) != Presence::Absent {
+            return Err(unknown(&owner.run, "service worker still present"));
+        }
+        Ok(current.external_services)
     }
 
     /// The starter died before removing its empty slice. Stop only its verified
@@ -111,34 +218,100 @@ impl Store {
             .ok_or_else(|| unknown(&registration.run, "the service registration changed"))
     }
 
+    /// Record the exact identity found for an interrupted create before any
+    /// removal. A second cleanup cannot replace a handle already consumed.
+    pub fn identify_service(
+        &self,
+        registration: &Registration,
+        old: &str,
+        new: &str,
+    ) -> Result<()> {
+        self.update_services(registration, false, |launch| {
+            if new.is_empty()
+                || !launch.external_services.remove(old)
+                || !launch.external_services.insert(new.into())
+            {
+                return Err(unknown(
+                    &registration.run,
+                    "service registration changed during recovery",
+                ));
+            }
+            Ok(())
+        })
+    }
+
     /// Release only the handles this caller has proved gone, never a successor's.
     pub fn services_retired(
         &self,
         registration: &Registration,
         handles: &BTreeSet<String>,
     ) -> Result<()> {
-        let lock = self.admission()?;
-        let ticket = self
-            .read_lease(&self.lease_path(&registration.run))?
-            .map(|lease| lease.ticket)
-            .filter(|ticket| ticket.registration() == *registration)
-            .ok_or_else(|| unknown(&registration.run, "the service lease changed"))?;
-        let mut launch = self.service_launch(registration)?;
-        if self.launch_presence(&launch) != Presence::Absent {
-            return Err(unknown(
-                &registration.run,
-                "service borrowers have not exited",
-            ));
+        self.update_services(registration, false, |launch| {
+            launch
+                .external_services
+                .retain(|key| !handles.contains(key));
+            Ok(())
+        })
+    }
+
+    /// Stage and flush without holding admission. A sibling may register a
+    /// different service meanwhile. Reapply the change to its newer record.
+    fn update_services(
+        &self,
+        owner: &Registration,
+        live: bool,
+        change: impl Fn(&mut LaunchRecord) -> Result<()>,
+    ) -> Result<()> {
+        let deadline = super::staged::deadline();
+        let lease = self.lease_path(&owner.run);
+        let file = fastgate_base::fs::regular::open(&lease)
+            .ok()
+            .flatten()
+            .ok_or_else(|| unknown(&owner.run, "missing service lease"))?;
+        file.sync_all()
+            .map_err(|e| super::io(&lease, "flushed", &e))?;
+        loop {
+            let before = self.service_launch(owner)?;
+            let mut after = before.clone();
+            change(&mut after)?;
+            let ticket = self
+                .read_lease(&lease)?
+                .filter(|l| l.ticket.registration() == *owner)
+                .ok_or_else(|| unknown(&owner.run, "the service lease changed"))?
+                .ticket;
+            if !before.on_this_boot()? {
+                let mut current = LaunchRecord::for_ticket(&ticket);
+                current.external_services = after.external_services;
+                current.stage = super::Stage::Ended;
+                after = current;
+            }
+            // After borrower retirement only one cleanup command runs at
+            // a time. Keep the full memory charge while returning idle CPU.
+            if !live
+                && !after.external_services.is_empty()
+                && ticket.allocation_parent().is_none()
+                && ticket.ask.slots.is_empty()
+            {
+                after.remaining_threads = Some(1);
+            }
+            let prepared = self.stage_launch(&owner.run, &after, deadline)?;
+            let lock = self.admission_for_start(Some(deadline))?;
+            let current = self.service_launch(owner)?;
+            if current != before {
+                continue;
+            }
+            if live && (!current.on_this_boot()? || liveness(&lease) != Liveness::Alive)
+                || !live && self.launch_presence(&current) != Presence::Absent
+                || self
+                    .read_lease(&lease)?
+                    .is_none_or(|l| l.ticket.registration() != *owner)
+            {
+                return Err(unknown(&owner.run, "service owner or borrowers changed"));
+            }
+            prepared.check_parent(self.pinned("leases"))?;
+            let installed = prepared.install()?;
+            drop(lock);
+            return installed.sync();
         }
-        launch
-            .external_services
-            .retain(|key| !handles.contains(key));
-        if !launch.on_this_boot()? {
-            let mut current = LaunchRecord::for_ticket(&ticket);
-            current.external_services = launch.external_services;
-            current.stage = super::Stage::Ended;
-            launch = current;
-        }
-        self.write_launch(&lock, &registration.run, &launch)
     }
 }

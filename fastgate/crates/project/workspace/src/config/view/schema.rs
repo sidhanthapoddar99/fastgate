@@ -36,7 +36,7 @@ pub fn fragment() -> Value {
 }
 
 fn project_of(mut v: Value) -> Value {
-    for key in ["boundary", "target", "ignore"] {
+    for key in ["boundary", "target", "ignore", "resource"] {
         take_property(&mut v, key);
     }
     title(
@@ -47,6 +47,19 @@ fn project_of(mut v: Value) -> Value {
     );
     reachable(&mut v);
     v
+}
+
+/// Schema of a single named service file.
+pub fn resource() -> Value {
+    resource_of(merged())
+}
+
+fn resource_of(mut v: Value) -> Value {
+    let mut own = v["$defs"]["ResourceDef"].take();
+    own["$schema"] = v["$schema"].take();
+    own["$defs"] = v["$defs"].take();
+    reachable(&mut own);
+    own
 }
 
 fn boundary_of(mut v: Value) -> Value {
@@ -124,7 +137,30 @@ fn refs(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+fn remove_resources(v: &mut Value) {
+    if let Some(props) = v["properties"].as_object_mut() {
+        props.shift_remove("resource");
+    }
+    if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
+        for name in ["BoundaryDef", "TargetDef"] {
+            if let Some(props) = defs
+                .get_mut(name)
+                .and_then(|d| d["properties"].as_object_mut())
+            {
+                props.shift_remove("resources");
+            }
+        }
+        defs.retain(|name, _| {
+            !matches!(
+                name.as_str(),
+                "ResourceDef" | "ResourceCommand" | "ResourceStart" | "ResourceCache" | "Share"
+            )
+        });
+    }
+}
+
 fn part_of(mut v: Value) -> Value {
+    remove_resources(&mut v);
     take_property(&mut v, "ignore");
     if let Some(top) = v.as_object_mut() {
         top.remove("required");

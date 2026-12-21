@@ -6,7 +6,7 @@ paths = [
     "fastgate/crates/engine/reuse/**",
     "fastgate/crates/engine/run/**",
 ]
-uses = ["shared", "project", "data", "machine", "reporters"]
+uses = ["shared", "project", "data", "machine", "services", "reporters"]
 env = { FG_TEST_RUNTIME = "{root}/fastgate/target/fixture-runtime" }
 wrap = ["sh", "-c", 'umask 077; exec mise exec -- "$0" "$@"']
 

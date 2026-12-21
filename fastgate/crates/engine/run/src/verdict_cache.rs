@@ -22,6 +22,9 @@ pub mod preparation_note;
 mod proof;
 mod python;
 mod reach;
+mod resources;
+pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
+pub(crate) use resources::resource_names;
 mod rewrites;
 mod self_selecting;
 mod shadow;
@@ -38,6 +41,7 @@ pub use handoff::{BeforeHandoff, SealedFile};
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
+pub use resources::{check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
@@ -98,6 +102,8 @@ pub struct Run<'a> {
     scoped: &'a BTreeMap<String, TargetRun>,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
+    resources: resources::Batch,
+    selecting: bool,
     sources: reach::Sources,
     redactor: std::sync::OnceLock<crate::process::redact::Redactor>,
     /// The environment each step starts with, by step name, read once per run.
@@ -272,9 +278,22 @@ struct Pending {
 
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
+        Self::open(run, reload, false)
+    }
+
+    fn open(run: Scope<'a>, reload: Reload<'a>, selecting: bool) -> Option<Self> {
         let repo = run.repo;
-        let store = Results::open_verdict(run.home, run.project).ok()?;
-        let keys = run.home.case_keys().ok()?;
+        let (store, keys) = if selecting {
+            (
+                Results::open_read_only(run.home, run.project).ok()?,
+                run.home.existing_case_keys().ok()??,
+            )
+        } else {
+            (
+                Results::open_verdict(run.home, run.project).ok()?,
+                run.home.case_keys().ok()?,
+            )
+        };
         let place = Place {
             compiled: &run.loaded.compiled,
             folder: store.folder().to_owned(),
@@ -293,13 +312,20 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
+            resources: resources::Batch::new(run.loaded, run.home.root()),
+            selecting,
             redactor: std::sync::OnceLock::new(),
             step_environments: Default::default(),
             sources: reach::Sources::new(&run.loaded.root, &run.loaded.project.cache),
             reload,
             run_id: run.run_id,
             dir: run.dir,
-            configs: run.loaded.keyed_configs().cloned().collect(),
+            configs: run
+                .loaded
+                .keyed_configs()
+                .filter(|p| run.loaded.project.resource.is_empty() || !run.loaded.resource_file(p))
+                .cloned()
+                .collect(),
             store,
             common_git_dir,
             checkout_id,
@@ -539,6 +565,7 @@ impl<'a> Run<'a> {
             }
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
+        self.observe_resources(jobs.iter().map(|(i, _)| ended_targets[*i].name.as_str()));
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
             let name = &ended_targets[*index].name;
@@ -1175,6 +1202,7 @@ fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
         current.root == loaded.root
             && current.missing_rule == loaded.missing_rule
             && current.project == loaded.project
+            && (loaded.project.resource.is_empty() || current.layers == loaded.layers)
             && current.consulted_files == loaded.consulted_files
     })
 }

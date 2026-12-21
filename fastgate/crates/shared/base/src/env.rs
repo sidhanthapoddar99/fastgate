@@ -486,4 +486,4 @@ pub use connection::{database_url_name, has_postgres_url, keyword_dsn, leads_to_
 mod launch;
 pub use launch::{LaunchEnv, Recorded};
 mod worker_urls;
-pub use worker_urls::{worker_database_env_error, worker_urls_name};
+pub use worker_urls::{resource_output_name, worker_database_env_error, worker_urls_name};

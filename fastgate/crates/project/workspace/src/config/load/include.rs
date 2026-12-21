@@ -35,6 +35,38 @@ struct Resolved {
     walks: Vec<Walk>,
 }
 
+fn checked_folder(
+    g: &Sourced<String>,
+    optional: bool,
+    result: Matches,
+) -> fastgate_diag::Result<Matches> {
+    if optional
+        && g.value == super::folder::RESOURCES
+        && let Some(walk) = &result.walk
+    {
+        if let Some(path) = walk.invalid_resource_entry() {
+            return Err(g
+                .diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    format!(
+                        "{}: resources must be regular .yaml files without links",
+                        path.display()
+                    ),
+                )
+                .boxed());
+        }
+        if !walk.verified() {
+            return Err(g
+                .diagnostic(
+                    &codes::config::BAD_INCLUDE,
+                    "cannot verify .fastgate/resources",
+                )
+                .boxed());
+        }
+    }
+    Ok(result)
+}
+
 fn resolve_until(
     root: &Path,
     project_file: &Path,
@@ -58,7 +90,9 @@ fn resolve_until(
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     let named = globs.named.iter().map(|g| (g, false));
     for (g, optional) in named.chain(globs.folder.iter().map(|g| (g, true))) {
-        match matches(root, &real_root, (g, optional), home, deadline) {
+        match matches(root, &real_root, (g, optional), home, deadline)
+            .and_then(|result| checked_folder(g, optional, result))
+        {
             Ok(matched) => {
                 if let Some(walk) = matched.walk {
                     walks.push(walk);

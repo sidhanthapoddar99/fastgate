@@ -83,6 +83,7 @@ fn select<'a>(
 ) -> Result<Selected<'a>, Failure> {
     runview::keep_cargo_answers(loaded, || Ok(checkout.repo()?.common_dir()?));
     let mut picked = runview::pick(loaded, checkout, args)?;
+    picked.require_available_resources(loaded)?;
     let tracked = picked.tracked.take();
     let filter = filter_of(args);
     if filter.is_some() {

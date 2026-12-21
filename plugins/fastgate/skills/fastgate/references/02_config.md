@@ -95,17 +95,88 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 | Path | Holds | Git |
 |---|---|---|
 | `.fastgate/boundaries/<name>.toml` | one boundary and the targets that test it. The file's name is the boundary's name | keeps it |
+| `.fastgate/resources/**/*.yaml` | one self-contained test service, named after its file | keeps it |
 | `.fastgate/skip.toml` | the skip list and nothing else (FG2018) | keeps it |
 | `.fastgate/reads.toml` | inputs of single packages and test files (`04_reuse.md` § The reads table) | keeps it |
 | `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
 | `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
 
-- Keep `fastgate.toml`, each boundary file and each `.fastignore` in Git. Leave `.fastgate/local/` ignored. If a Git rule such as `.*` hides a shared file, run `git check-ignore -v -- path/to/file` to find the rule. Remove that rule or use `git add -f -- path/to/file` and commit the file. Once Git tracks it, it applies even if an ignore pattern still matches.
+- Keep `fastgate.toml`, each boundary, each resource file and each `.fastignore` in Git. Leave `.fastgate/local/` ignored. If a Git rule such as `.*` hides a shared file, run `git check-ignore -v -- path/to/file` to find the rule. Remove that rule or use `git add -f -- path/to/file` and commit the file. Once Git tracks it, it applies even if an ignore pattern still matches.
 - FG2059 warns when Git ignores a known project config path. One `git check-ignore` call checks the root config, boundary files and paths fastgate already sees. Fastgate never searches ignored trees for hidden files. An untracked `.fastignore` hidden by Git is inactive and can go unnoticed.
 - Boundaries and targets go only in `.fastgate/boundaries/`. fastgate does not start when one stands in `fastgate.toml` or in a file that it includes (FG2057).
 - A target is `default` unless it says otherwise. Give a slow suite `selection = "opt-in"`, so that a plain run leaves it out. It then runs by name, through its boundary or with `fastgate run --all`. `fastgate plan` names the opt-in targets it leaves out.
 - A local file may change a boundary or a target with `[boundary.<name>]` and `[target.<name>]`. It may also define a target of one person's own, which names its `boundary` and is opt-in.
 - fastgate's results, builds and logs never go here. They go to its home, `~/.fastgate`. A `.fastgate` folder that is that home is never read as a project's folder, so a project whose root is the home's parent folder cannot have boundaries. Keep it in a folder of its own.
+
+### Test resources
+
+A boundary can name the resources its tests need. Use a command target for a private file or a foreground server that fastgate supervises alongside the test. Native launches and per-file launches still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
+
+This example assumes a project has a mail server with a wait command. It reads fixture files, runs under supervision and needs no separate cleanup command.
+
+```yaml
+# .fastgate/resources/orders/mail.yaml
+inputs: [bin/mail, "fixtures/mail/*.json"]
+share: per-worker
+identity:
+  run: [bin/mail, version]
+start:
+  - run: [bin/mail, serve, --dir, "{dir}", --port, "{port}"]
+    env:
+      MODE: test
+    background: true
+ready:
+  - run: [bin/mail, wait, --port, "{port}", --write, "{output}"]
+stop: []
+```
+
+```toml
+# .fastgate/boundaries/orders.toml
+paths = ["orders/**"]
+resources = ["mail"]
+
+[target.api]
+runner = "command"
+command = ["pytest", "orders/api"]
+
+[target.unit]
+runner = "command"
+command = ["pytest", "orders/unit"]
+resources = []
+```
+
+- Put one YAML 1.2 mapping in each regular `.yaml` file under `.fastgate/resources/`. Subfolders group files. The name comes from the filename alone, so `orders/mail.yaml` supplies `mail`. Use a unique name across all folders, even when ignoring case. Start with a letter or digit. Letters, digits, underscores and hyphens are allowed. Links, includes and local overrides are refused.
+- Quote globs that start with `*`, such as `'*.sql'`, because YAML reads a leading star as an alias. Plain `on` and `no` are strings. Quote `"true"` or `"123"` when a string is required. Fastgate reports anchors, aliases, duplicate keys and unknown keys at the file and line.
+- A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
+- Declare all file dependencies under `inputs`, using checkout-relative globs. Write `inputs: []` only if the commands read no project files. An optional read-only `identity` command describes an outside dependency. A missing answer prevents reuse. A command that needs this value should bind `{identity}` so setup stops if the probe fails. Use `cache: never` if its result cannot be pinned.
+- Each `run` is a nonempty argument list. Its `env` belongs to that command. Reserve `FASTGATE_` for fastgate. Use literal program names. Keep `PATH` stable. A search path that depends on a private directory, output, port or instance ID makes the consumer run fresh. Arguments and variable values can refer to `{id}`, `{dir}`, `{port}`, `{output}` and the result of a declared identity command, `{identity}`. Escape literal braces by doubling them. The identity command itself cannot use instance values.
+- Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Write `stop: []` only for supervised children and private files. Only `share: per-worker` is available here. A background process needs a separate process scope. If the machine can supervise only one child tree at a time, use a file-only resource there.
+- Commands run from the project root. For shell code, use environment variables such as `$FASTGATE_DIR`, `$FASTGATE_ID`, `$FASTGATE_PORT` and `$FASTGATE_IDENTITY`. Never insert a dynamic placeholder into the shell program. The zero-based copy number `$FASTGATE_COPY` is 0 for one worker. A port is a hint. Confirm the expected instance is ready.
+- A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance and its consuming test see those variables. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
+- Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
+
+For a detached service, provide an ordered `stop` list. Record the original endpoint, ownership token and immutable service ID under `$FASTGATE_DIR` before publishing any output. Verify them again before removing anything. A port, tag or name can point at a replacement. Keep stop safe to retry, even after partial startup. If ownership is unclear or creation might still finish, exit nonzero. Cleanup runs after the test tree retires, including on failure. Fastgate gives each resource a separate stop budget of 60 seconds. A failed stop prevents a pass and retains the lease for `fastgate resources gc`. Use a fixed executable. Keep scripts in the checkout and name every file they read. Stop runs in a private snapshot of the verified input files. Use relative project paths in shell code, for example `[sh, -c, 'exec sh scripts/stop.sh']`. Fastgate refuses absolute script paths in shell code before start because they could run a changed file. Keep mutable handles under `$FASTGATE_DIR`. That directory stays in place during stop. Pass a handle as data to a fixed script, for example `[sh, scripts/stop.sh, "{dir}/handle"]`. A mutable handle cannot supply the script or executable. A plain wrapper such as `[env, python3, -W, error, scripts/stop.py]` must resolve to the same programs at cleanup. Put variables in the step’s `env` map. Use a fixed program directly if a wrapper needs options or changes where tools are found. Keep inline shell commands in the project root and set PATH in the step’s env map. Fastgate checks the tools selected there for both pass reuse and cleanup. A missing external stop command prevents startup. Put directory changes and nested shells in a declared project script. Keep every script it executes in the verified checkout inputs. When the home is in the checkout, resource input globs skip its private `resources/` directory. External cleanup needs Linux with a recoverable systemd scope and mount-safe file removal. A failed automatic retry needs explicit recovery.
+
+For example, a project with its own service manager can keep exact recovery handles in its private directory.
+
+```yaml
+inputs: [bin/service]
+start:
+  - run: [bin/service, create, --owner, "{id}", --state, "{dir}"]
+ready:
+  - run: [bin/service, wait, --state, "{dir}", --write, "{output}"]
+stop:
+  - run: [bin/service, retire, --verify-owner, "{id}", --state, "{dir}"]
+```
+
+The global `[resources]` table reserves memory for each private instance. Set matching limits in the recipe for any service running outside fastgate’s process tree. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
+
+```toml
+[resources]
+container-memory = "512MiB"
+```
+
+Use a positive size in KiB, MiB, GiB or TiB. Percentages and zero fail validation. Each live copy costs its own allowance. The queue keeps the full charge when it cannot prove cleanup. Changing `container-memory` changes a consumer’s pass key.
 
 ### Which file takes which key
 
@@ -119,7 +190,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |
-| `[ram]`, `[db]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
+| `[ram]`, `[db]`, `[resources]`, `[reserve]`, `[general] check-updates`, `[retention] max-trace-bytes`, `old-builds-after-days`, `old-builds-keep`, `listed-runs` | no (FG2018; FG2038 for `[reserve]`) | no | no | no | yes |
 | `[cache] reuse`, `env-mode`, `pass-env`, `strip-session-env`, `[log]`, `[retention] max-pass-bytes`, `[test]`, `[lint]`, `[format]`, `[typecheck]` and the language tables such as `[rust.test]` | yes | yes | yes | no | yes, as the machine's default, which a project's own value beats |
 
 - Put project exclusions in `.fastignore` files. A root `ignore` key is an error (FG2057).
@@ -902,6 +973,7 @@ reads = ["api/input"]
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last (from 0.4.4). Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
+| `[resources]` (global config only) | the memory limit per disposable container (§ Test resources) |
 | `[db]` (global config only) | the size of the machine's test database servers (§ A fresh database for each case) |
 
 ```toml

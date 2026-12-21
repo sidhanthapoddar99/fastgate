@@ -48,6 +48,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),
+        resource: each_in_table(top, "resource", sink),
         database: each_in_table(top, "database", sink),
         step: each_in_table(top, "step", sink),
         skip: each_in_array(top, "skip", sink),

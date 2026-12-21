@@ -15,6 +15,7 @@ pub use paths::{ExternalInput, ROOT_WORD};
 pub mod read;
 pub mod reserve;
 pub mod resolve;
+pub(in crate::config) mod resources;
 mod rules;
 pub mod runs;
 pub mod settings;

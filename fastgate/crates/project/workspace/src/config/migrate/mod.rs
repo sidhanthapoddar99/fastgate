@@ -220,8 +220,12 @@ fn project_files(
         crate::config::load::include::resolve(root, project_file, &globs, user_home);
     let mut raw_paths = vec![main_target];
     // The files of today's layout have no old keys, and the ignore list is no TOML.
-    let today =
-        |file: &PathBuf| matches!(Part::of(root, file), Some(Part::Boundary | Part::Ignored));
+    let today = |file: &PathBuf| {
+        matches!(
+            Part::of(root, file),
+            Some(Part::Boundary | Part::Resource | Part::Ignored)
+        )
+    };
     let mut parts: Vec<PathBuf> = includes.into_iter().filter(|file| !today(file)).collect();
     if !folder::is_home(root, home, user_home) {
         parts.extend(project::old_targets(root)?);

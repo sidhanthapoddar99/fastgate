@@ -52,9 +52,12 @@ pub fn explain_target(
     };
     let shown = migrate::canonical_key(raw_key).unwrap_or_else(|| raw_key.to_owned());
     let key = match shown.strip_prefix(&format!("target.{target}.")) {
-        Some(own @ ("threads" | "budget" | "tier" | "timeout")) => own,
+        Some(own @ ("threads" | "budget" | "tier" | "timeout" | "resources")) => own,
         _ => &shown,
     };
+    if matches!(key, "resources" | "target.resources") {
+        return Ok(resource_binding(loaded, target, &target_def.value, shown));
+    }
     let Some(setting) = setting_of(key) else {
         return Err(Diagnostic::error(
             &codes::config::UNKNOWN_OPTION,
@@ -69,8 +72,44 @@ pub fn explain_target(
         Some(_) => Trail::default(),
         None => trail(&Resolver::new(&loaded.layers), target, def, setting, key),
     };
-    Ok(TargetExplanation {
-        key: shown,
+    Ok(explanation(shown, target, refused, trail))
+}
+
+fn resource_binding(
+    loaded: &Loaded,
+    target: &str,
+    def: &TargetDef,
+    key: String,
+) -> TargetExplanation {
+    let applies = def.runner.runs_tests() && def.rung == crate::select::Rung::Test;
+    let trail = if applies {
+        Resolver::new(&loaded.layers)
+            .resolve(&crate::config::build::join::Spec {
+                named_path: Some(&["target", target, "resources"]),
+                built_in: Some(serde_json::json!([])),
+                in_pass_key: true,
+                ..Default::default()
+            })
+            .1
+    } else {
+        Trail::default()
+    };
+    explanation(
+        key,
+        target,
+        (!applies).then(|| "only test leaves take resources".into()),
+        trail,
+    )
+}
+
+fn explanation(
+    key: String,
+    target: &str,
+    refused: Option<String>,
+    trail: Trail,
+) -> TargetExplanation {
+    TargetExplanation {
+        key,
         target: target.to_owned(),
         applies: refused.is_none(),
         not_applicable_reason: refused,
@@ -81,7 +120,7 @@ pub fn explain_target(
         built_in: trail.built_in,
         in_pass_key: trail.in_pass_key,
         in_group_key: trail.in_group_key,
-    })
+    }
 }
 
 /// The target setting a key names.

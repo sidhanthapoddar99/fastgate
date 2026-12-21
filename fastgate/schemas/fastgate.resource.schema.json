@@ -1,0 +1,144 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "inputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "All project-relative file inputs. An explicit empty list names none."
+    },
+    "share": {
+      "$ref": "#/$defs/Share",
+      "default": "per-worker"
+    },
+    "cache": {
+      "$ref": "#/$defs/ResourceCache"
+    },
+    "identity": {
+      "description": "Read-only command identifying an immutable external dependency.",
+      "$ref": "#/$defs/ResourceCommand"
+    },
+    "start": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceStart"
+      },
+      "minItems": 1
+    },
+    "ready": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceCommand"
+      },
+      "default": []
+    },
+    "stop": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceCommand"
+      },
+      "description": "An explicit empty list leaves only supervisor-owned state to retire."
+    }
+  },
+  "required": [
+    "inputs",
+    "start",
+    "stop"
+  ],
+  "description": "One named test resource. Every binding takes its name from the file stem.",
+  "if": {
+    "properties": {
+      "start": {
+        "contains": {
+          "required": [
+            "background"
+          ],
+          "properties": {
+            "background": {
+              "const": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "ready"
+    ],
+    "properties": {
+      "ready": {
+        "minItems": 1
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ResourceCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+    },
+    "ResourceStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Only the last start command can remain under supervision during the test."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+    },
+    "ResourceCache": {
+      "type": "string",
+      "enum": [
+        "never"
+      ]
+    },
+    "Share": {
+      "type": "string",
+      "enum": [
+        "per-worker"
+      ]
+    }
+  }
+}

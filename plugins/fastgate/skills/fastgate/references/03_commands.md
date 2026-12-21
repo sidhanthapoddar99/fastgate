@@ -4,6 +4,14 @@ Project commands read `fastgate.toml` from the current folder upward. `--config 
 
 Variables set in the shell change every command without a flag: `FASTGATE_CONFIG` names another config file, `FASTGATE_TIER` and `FASTGATE_BUDGET` set the tier and the time budget, and `FASTGATE_CONFIG_DIR` reads machine settings from another folder. Check for them with `env | grep FASTGATE_` when a command does not behave as this skill says.
 
+Use `fastgate config schema --resource` to print the JSON schema for one YAML resource file. Associate it with `.fastgate/resources/**/*.yaml` in your editor. Choose only one schema flag. Check inherited lists with `fastgate config show --effective` or `fastgate config explain api resources`. These inspect configuration without starting a service.
+
+## Inspect external resources
+
+Use `fastgate resources status --json` to list this home’s registrations. This reads the queue. It never runs a probe. A registration says who holds the reservation. Use the recipe’s readiness check to establish that a service works.
+
+`fastgate resources gc` tries recorded stop commands for abandoned registrations. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. Fastgate permits one automatic retry after the original worker has retired, at shutdown or after a later run gains admission. If it fails, the reservation remains visible. Use explicit recovery if an old reservation leaves too little room to admit the next run. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
+
 ## Run in another folder or worktree
 
 These two options work on every command. The result is the one after `cd`: the same config, and passes are reused both ways.

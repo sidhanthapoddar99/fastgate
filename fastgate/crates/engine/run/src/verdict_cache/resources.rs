@@ -1,0 +1,364 @@
+//! A command resource needs fresh evidence before any consumer can reuse a pass.
+mod inputs;
+use super::Run;
+use crate::resource_command::{command, environment, identity, program};
+use fastgate_cache::Unkeyable;
+use fastgate_workspace::config::keys::resource::Bindings;
+use fastgate_workspace::config::keys::resource::ResourceDef;
+use inputs::Inputs;
+pub use inputs::{check_resource_inputs, resource_changes};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+#[derive(Default)]
+pub(super) struct Batch {
+    pub(super) common: Option<(PathBuf, [u8; 32])>,
+    private: Option<PathBuf>,
+    facts: BTreeMap<String, Result<Proof, String>>,
+    inputs: BTreeMap<String, Inputs>,
+}
+
+struct Proof {
+    digest: String,
+    identity: Option<String>,
+    files: Vec<PathBuf>,
+}
+
+impl Run<'_> {
+    pub(super) fn observe_resources<'a>(&mut self, targets: impl Iterator<Item = &'a str>) {
+        if self.loaded.project.resource.is_empty() {
+            return;
+        }
+        // Refresh only this observation's consumers. A hit can be checked
+        // again while an unrelated miss still needs its launch identity.
+        let names: BTreeSet<_> = targets
+            .filter_map(|name| self.loaded.config.runs.get(name))
+            .flat_map(|run| &run.resources)
+            .collect();
+        for name in names {
+            let spec = &self.loaded.project.resource[name].value;
+            let root = &self.loaded.root;
+            self.resources
+                .inputs
+                .entry(name.clone())
+                .or_insert_with(|| Inputs::new(root, spec));
+            let proof = self.observe_resource(spec, &self.resources.inputs[name]);
+            self.resources.facts.insert(name.clone(), proof);
+        }
+    }
+
+    pub(crate) fn launch_identity(&self, target: &str, name: &str) -> Result<Option<&str>, String> {
+        let Some(pending) = self.pending.get(target) else {
+            return Ok(None);
+        };
+        let proof = self
+            .resources
+            .facts
+            .get(name)
+            .and_then(|v| v.as_ref().ok())
+            .ok_or("resource evidence expired")?;
+        if !pending
+            .before
+            .facts()
+            .iter()
+            .any(|(key, digest)| key == &format!("resource {name}") && digest == &proof.digest)
+        {
+            return Err("resource identity moved after lookup".into());
+        }
+        Ok(proof.identity.as_deref())
+    }
+
+    fn resource_tools(
+        &self,
+        spec: &ResourceDef,
+        env: &BTreeMap<String, String>,
+        identity: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let until = super::snapshot::until();
+        let mut paths = BTreeSet::new();
+        for cmd in spec.commands() {
+            self.add_tools(cmd, env, identity, until, &mut paths)?;
+        }
+        paths
+            .into_iter()
+            .map(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| "invalid resource interpreter path".into())
+            })
+            .collect()
+    }
+
+    fn add_tools(
+        &self,
+        cmd: &fastgate_workspace::config::keys::resource::ResourceCommand,
+        env: &BTreeMap<String, String>,
+        identity: Option<&str>,
+        until: std::time::Instant,
+        paths: &mut BTreeSet<PathBuf>,
+    ) -> Result<(), String> {
+        use fastgate_cache::declared;
+        let root = &self.loaded.root;
+        let mut launched = env.clone();
+        let vars = Bindings {
+            identity,
+            ..Default::default()
+        };
+        // Per-instance data cannot choose a reusable toolchain. Only
+        // shims require a fully known environment to resolve a version.
+        let mut dynamic = false;
+        for (k, v) in &cmd.env {
+            match vars.expand(&v.value) {
+                Ok(v) => {
+                    launched.insert(k.clone(), v);
+                }
+                Err(_) => dynamic = true,
+            }
+        }
+        let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let which = super::around::which(&self.answers, root, (&effective, &launched));
+        let search = declared::search(&effective);
+        let tool = program(root, cmd, env, &vars)?;
+        let words: Vec<_> = cmd
+            .run
+            .value
+            .iter()
+            .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
+            .collect();
+        let mut tools = super::inner_tools(root, &search, &words)?;
+        paths.insert(PathBuf::from(&tool));
+        tools.insert(tool);
+        for name in tools {
+            let chain = declared::interpreter_chain(&name, until, |name| {
+                declared::program(root, &search, name, &|manager, tool| {
+                    if dynamic {
+                        return Err("variable tool environment".into());
+                    }
+                    which(manager, tool)
+                })
+            })
+            .map_err(|e| e.0)?;
+            paths.extend(chain);
+        }
+        Ok(())
+    }
+
+    fn observe_identity(
+        &self,
+        spec: &ResourceDef,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Option<String>, String> {
+        let root = &self.loaded.root;
+        spec.identity
+            .as_ref()
+            .map(|cmd| {
+                let (_, grant) = self
+                    .languages
+                    .resources
+                    .ok_or("identity requires an admitted worker")?;
+                if grant.cancelled() {
+                    return Err("identity requires an active worker".into());
+                }
+                let probe = command(
+                    root,
+                    cmd,
+                    &program(root, cmd, env, &Bindings::default())?,
+                    env,
+                    &Bindings::default(),
+                )?;
+                let check = grant.probe_check()?;
+                let capture =
+                    fastgate_exec::process::capture::Session::under(None, |p| grant.scratch(p))
+                        .map_err(|_| "cannot supervise resource identity")?;
+                identity(
+                    &probe,
+                    &capture,
+                    std::time::Duration::from_secs(10),
+                    &*check,
+                )?
+                .ok_or_else(|| "resource identity must return one nonempty line".to_string())
+            })
+            .transpose()
+    }
+
+    fn observe_resource(&self, spec: &ResourceDef, inputs: &Inputs) -> Result<Proof, String> {
+        if spec.cache.is_some() {
+            return Err("cache: never".into());
+        }
+        if inputs.moving && spec.identity.is_none() {
+            return Err("moving external input has no identity".into());
+        }
+        let root = &self.loaded.root;
+        let env = environment();
+        let identity = self.observe_identity(spec, &env)?;
+        let mut files = if let Some(value) = identity.as_deref() {
+            let mut expanded = inputs.clone();
+            expanded.expanded(
+                root,
+                spec,
+                &Bindings {
+                    identity: Some(value),
+                    ..Default::default()
+                },
+            );
+            expanded.files(root)?
+        } else {
+            inputs.files(root)?
+        };
+        // Under an in-project home, keep the service's journal and handles
+        // out of checkout globs. Snapshot the same paths cleanup will verify.
+        if let Some(private) = self.resources.private.as_deref() {
+            let excluded = root.join(private);
+            files.retain(|file| !file.starts_with(&excluded));
+            let paths = fastgate_cache::declared::explicit_inputs(
+                root,
+                &inputs.reads,
+                super::snapshot::until(),
+                Some(private),
+            )
+            .map_err(|e| e.0)?;
+            files.extend(paths.into_iter().map(|path| root.join(path)));
+        }
+        let programs = self.resource_tools(spec, &env, identity.as_deref())?;
+        files.extend(programs.iter().map(PathBuf::from));
+        let state = (
+            2u8,
+            &identity,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            spec,
+            portable::settings(root, &env, &programs),
+            self.loaded.container_memory(),
+        );
+        let data = serde_json::to_vec(&state).map_err(|_| "cannot encode resource facts")?;
+        let digest = fastgate_base::hex::encode(
+            self.answers.keys().for_result(&Sha256::digest(data).into()),
+        );
+        Ok(Proof {
+            digest,
+            identity,
+            files,
+        })
+    }
+}
+
+pub(crate) fn resource_names(
+    root: &std::path::Path,
+    spec: &ResourceDef,
+    vars: &Bindings<'_>,
+) -> Vec<PathBuf> {
+    let mut inputs = Inputs::new(root, spec);
+    inputs.expanded(root, spec, vars);
+    inputs.names()
+}
+
+impl Batch {
+    pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
+        use fastgate_workspace::config::LayerKind;
+        let mut batch = Self::default();
+        if loaded.project.resource.is_empty() {
+            return batch;
+        }
+        batch.private = crate::resource_command::private_area(&loaded.root, home);
+        let global = loaded
+            .layers
+            .iter()
+            .find(|layer| layer.kind == LayerKind::Global);
+        if let Some(layer) = global
+            && let Some(file) = &layer.file
+            && !file.starts_with(&loaded.root)
+            && layer.tree.at(&["resources"]).is_some()
+        {
+            let mut settings = layer.tree.clone();
+            settings.take(&["resources"]);
+            let mut hash = Sha256::new_with_prefix(b"machine settings v1\0");
+            hash.update(settings.to_json().to_string());
+            batch.common = Some((file.clone(), hash.finalize().into()));
+        }
+        batch
+    }
+
+    pub(super) fn append(
+        &self,
+        bindings: &[String],
+        loaded: &fastgate_workspace::config::Loaded,
+        files: &mut Vec<PathBuf>,
+        facts: &mut Vec<(String, String)>,
+        beside: &mut super::around::Beside,
+    ) -> Result<(), Unkeyable> {
+        if bindings.is_empty() {
+            return Ok(());
+        }
+        let mut ordered = bindings.iter().collect::<Vec<_>>();
+        ordered.sort_unstable();
+        for name in ordered {
+            let value = match self.facts.get(name) {
+                Some(Ok(digest)) => digest,
+                Some(Err(why)) => return Err(Unkeyable::new(format!("resource `{name}`: {why}"))),
+                None => {
+                    return Err(Unkeyable::new(format!(
+                        "resource `{name}` was not inspected"
+                    )));
+                }
+            };
+            files.push(loaded.root.join(loaded.resource_path(name)));
+            files.extend(value.files.iter().cloned());
+            if self.private.is_none() {
+                beside.reads.extend(self.inputs[name].reads.iter().cloned());
+            }
+            facts.push((format!("resource {name}"), value.digest.clone()));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Run<'a> {
+    /// A changed-only plan may omit a leaf only if this checkout's last key still
+    /// matches a confirmed full pass. A plan never publishes a decision or hints.
+    pub fn confirmed_resources(
+        scope: super::Scope<'a>,
+        asked: Vec<super::Asked>,
+    ) -> BTreeSet<String> {
+        let loaded = scope.loaded;
+        let reload = Box::new(move || Some(loaded.options.clone()));
+        let Some(run) = Self::open(scope, reload, true) else {
+            return BTreeSet::new();
+        };
+        run.confirm_consumers(asked)
+    }
+
+    pub(super) fn confirm_consumers(mut self, mut asked: Vec<super::Asked>) -> BTreeSet<String> {
+        self.checks = super::check::Checks::Drawn;
+        let mut previous = BTreeMap::new();
+        asked.retain(|(name, _, _)| {
+            if !self.permits(name) || self.scoped.contains_key(name) {
+                return false;
+            }
+            let Some(parts) = self.store.previous_parts(&self.loaded.root, name) else {
+                return false;
+            };
+            if !parts.keys().any(|key| key.starts_with("resource ")) {
+                return false;
+            }
+            previous.insert(name.clone(), parts);
+            true
+        });
+        if asked.is_empty() {
+            return BTreeSet::new();
+        }
+        let decided = self.decide_leaves(asked, &BTreeSet::new());
+        decided
+            .reused
+            .into_keys()
+            .filter(|name| {
+                self.decisions
+                    .get(name)
+                    .and_then(|(key, _)| key.as_ref())
+                    .is_some_and(|key| previous.get(name) == Some(&key.parts))
+            })
+            .collect()
+    }
+}
+
+mod portable;

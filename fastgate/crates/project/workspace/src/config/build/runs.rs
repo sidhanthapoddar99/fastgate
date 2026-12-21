@@ -34,6 +34,8 @@ pub(crate) use suite::{runner_is_built, suite_owns_flag};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub kind: RunKind,
+    /// Effective requirements of this test launch.
+    pub resources: Vec<String>,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -359,6 +361,7 @@ pub(super) fn run_of(
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
         kind: kind?,
+        resources: def.resources.as_deref().map(strings).unwrap_or_default(),
         cwd,
         wrap,
         env: paths.rooted(&def.env),
@@ -522,7 +525,7 @@ pub(super) fn check_parts(
 }
 
 /// Whether `image` can be the name or the ID of one image, and no option or pattern.
-fn names_an_image(image: &str) -> bool {
+pub(super) fn names_an_image(image: &str) -> bool {
     image.starts_with(|c: char| c.is_ascii_alphanumeric())
         && image
             .chars()
@@ -779,7 +782,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    case-prefixes run-ignored data-readers target-dir wrap case-wrap database worker-urls-env env container-images budget needs parts threads lib bins tests test doc \
+    case-prefixes run-ignored data-readers target-dir wrap case-wrap resources database worker-urls-env env container-images budget needs parts threads lib bins tests test doc \
     profile split isolate runtime test-files bunfig source preset configure share-compiles mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -827,6 +830,11 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("test", !def.test.is_empty(), rust),
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
+        (
+            "resources",
+            def.resources.is_some(),
+            runner.runs_tests() && def.rung == target::Rung::Test,
+        ),
         ("database", def.database.is_some(), rust || command),
         ("worker-urls-env", def.worker_urls_env.is_some(), false),
         ("profile", def.profile.is_some(), rust),

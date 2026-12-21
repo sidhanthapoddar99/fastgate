@@ -1,4 +1,4 @@
-//! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
+//! Reads each file layer: the global config, the project and its includes, YAML resources, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
 use super::folder::Part;
@@ -9,7 +9,7 @@ use super::{
 };
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
-use crate::config::tree::{Entry, Node, Value, json_doc, toml_doc};
+use crate::config::tree::{Entry, Node, Value, json_doc, toml_doc, yaml_doc};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -160,7 +160,8 @@ pub(super) fn project_layers(
     let (mut layers, own) = main_and_includes((root, file), project, folder, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
     if found.optional_present(&extra) == Some(true)
-        && let Some(mut tree) = read_json(root, &extra, found)
+        && let Some(mut tree) = read_document(root, &extra, found, json_doc::parse)
+            .and_then(|t| part_root(t, &mut found.faults))
     {
         migrate::normalize_layer(&mut tree, &LayerKind::Extra, found);
         roles::enforce(&mut tree, &LayerKind::Extra, "the extra JSON", found);
@@ -230,6 +231,7 @@ fn main_and_includes(
     }
     let (mut layers, mut own) = (vec![main], Vec::new());
     let mut targets = BTreeMap::new();
+    let mut resources = BTreeMap::new();
     for inc in includes {
         let part = Part::of(root, &inc).filter(|_| reads_folder);
         let (kind, what) = match part {
@@ -237,6 +239,7 @@ fn main_and_includes(
             _ => (LayerKind::Include, "an included file"),
         };
         let tree = match part {
+            Some(Part::Resource) => read_document(root, &inc, found, yaml_doc::parse),
             Some(Part::Ignored) => read_ignored(root, &inc, found),
             _ => read_toml(root, &inc, found),
         };
@@ -250,6 +253,13 @@ fn main_and_includes(
         let Some(mut tree) = tree else {
             continue;
         };
+        if part == Some(Part::Resource) {
+            match resource_layer(root, &inc, tree, &mut resources) {
+                Ok(layer) => layers.push(layer),
+                Err(error) => found.faults.push(*error),
+            }
+            continue;
+        }
         migrate::normalize_layer(&mut tree, &kind, found);
         roles::enforce(&mut tree, &kind, what, found);
         match part {
@@ -259,7 +269,7 @@ fn main_and_includes(
                 continue;
             }
             Some(Part::Skips) => super::folder::only_skips(&mut tree, found),
-            Some(Part::Boundary | Part::Ignored) | None => {}
+            Some(Part::Boundary | Part::Resource | Part::Ignored) | None => {}
         }
         layers.push(file_layer(kind, &inc, tree));
     }
@@ -309,14 +319,18 @@ fn read_ignored(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
     Some(tree)
 }
 
-fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
+fn read_document(
+    root: &Path,
+    file: &Path,
+    found: &mut Found,
+    parse: fn(&str, &Path) -> fastgate_diag::Result<Node>,
+) -> Option<Node> {
     found
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
     let text = found.read_file(file)?;
-    let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
-    part_root(tree, &mut found.faults)
+    found.keep(parse(&text, &shown(root, file)).map_err(|d| vec![*d]))
 }
 
 fn file_layer(kind: LayerKind, file: &Path, tree: Node) -> Layer {
@@ -437,4 +451,40 @@ pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
             found.faults.push(diagnostic);
         }
     }
+}
+
+fn resource_layer(
+    root: &Path,
+    file: &Path,
+    tree: Node,
+    seen: &mut BTreeMap<String, PathBuf>,
+) -> fastgate_diag::Result<Layer> {
+    let path = shown(root, file);
+    let name = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+        Diagnostic::error(
+            &codes::config::BAD_NAME,
+            format!("invalid resource name {}", path.display()),
+        )
+        .boxed()
+    })?;
+    if let Some(other) = seen.insert(name.to_owned(), path.clone()) {
+        let error = Diagnostic::error(
+            &codes::config::BAD_NAME,
+            format!(
+                "duplicate resource `{name}` in {} and {}",
+                other.display(),
+                path.display()
+            ),
+        );
+        return Err(tree.source.place(error, name).boxed());
+    }
+    let mut placed = Node::empty_table();
+    placed.put(
+        &["resource", name],
+        Entry {
+            key_source: tree.source.clone(),
+            node: tree,
+        },
+    );
+    Ok(file_layer(LayerKind::Include, file, placed))
 }

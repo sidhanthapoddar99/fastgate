@@ -1,0 +1,188 @@
+use super::{In, ResourceGrant, Server};
+use crate::machine::WorkCheck;
+use crate::resource_command::{command, environment, identity, program};
+use fastgate_base::fs::claimed::Claimed;
+use fastgate_exec::process::capture::{ObservedExit, Retired, Session};
+use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
+use std::sync::Arc;
+use std::{collections::BTreeMap, path::Path, time::Instant};
+
+pub(super) struct Worker<'a> {
+    pub(super) root: &'a Path,
+    pub(super) dir: &'a Claimed,
+    pub(super) grant: &'a dyn ResourceGrant,
+    pub(super) capture: &'a Arc<Session>,
+    pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
+    pub(super) servers: &'a mut Vec<Server>,
+    pub(super) until: Instant,
+}
+
+impl Worker<'_> {
+    pub(super) fn start(
+        &mut self,
+        intent: Option<super::cleanup::Intent<'_>>,
+        spec: &ResourceDef,
+        verified: Option<&str>,
+        bound: &mut BTreeMap<String, String>,
+        t: &In<'_>,
+    ) -> Result<(), String> {
+        let env = environment();
+        let check = t
+            .share
+            .work_check()
+            .ok_or("missing worker admission check")?;
+        let answer = self.answer(spec, verified, &env, &check)?;
+        let id = intent
+            .as_ref()
+            .map(|i| i.entry.token.clone())
+            .unwrap_or_else(fastgate_base::RunId::generate);
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|s| s.local_addr())
+            .map_err(|_| "cannot allocate a loopback port")?
+            .port()
+            .to_string();
+        let path = self
+            .dir
+            .path()
+            .to_str()
+            .ok_or("non UTF-8 resource directory")?;
+        let vars = Bindings {
+            id: Some(id.as_str()),
+            dir: Some(path),
+            port: Some(&port),
+            output: None,
+            identity: answer.as_deref(),
+        };
+        if let Some(intent) = intent {
+            self.capture.recovery_scope()?;
+            self.held
+                .push(intent.register(self.grant, self.dir, &env, &vars)?);
+        }
+        self.steps(spec, &env, &check, vars, bound)
+    }
+
+    fn answer(
+        &self,
+        spec: &ResourceDef,
+        verified: Option<&str>,
+        env: &BTreeMap<String, String>,
+        check: &WorkCheck,
+    ) -> Result<Option<String>, String> {
+        Ok(match (verified, &spec.identity) {
+            (Some(value), _) => Some(value.to_owned()),
+            (None, Some(probe)) => {
+                // A probe can be optional evidence. A command binding its
+                // answer still fails expansion before it can start.
+                match program(self.root, probe, env, &Bindings::default()) {
+                    Ok(tool) => {
+                        let cmd = command(self.root, probe, &tool, env, &Bindings::default())?;
+                        identity(&cmd, self.capture, self.remaining()?, &**check)?
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        })
+    }
+
+    fn steps(
+        &mut self,
+        spec: &ResourceDef,
+        env: &BTreeMap<String, String>,
+        check: &WorkCheck,
+        vars: Bindings<'_>,
+        bound: &mut BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let mut step_env = env.clone();
+        let steps = spec.start.value.iter().chain(&spec.ready);
+        for (i, cmd) in steps.enumerate() {
+            let file = format!("output-{i}");
+            let output = self.dir.path().join(&file);
+            if cmd.background.as_ref().is_some_and(|b| b.value) {
+                // Fallback capture owns the whole runner tree. It cannot overlap a borrower.
+                if !self.capture.can_overlap() {
+                    return Err("background resources require independent process isolation".into());
+                }
+                let tool = program(self.root, cmd, &step_env, &vars)?;
+                let child = command(self.root, cmd, &tool, &step_env, &vars)?;
+                self.servers.push(Server::start(
+                    self.capture.clone(),
+                    child,
+                    check.clone(),
+                    self.until,
+                )?);
+                continue;
+            }
+            self.dir.new_file(&file)?;
+            let vars = Bindings {
+                output: output.to_str(),
+                ..vars
+            };
+            let tool = program(self.root, cmd, &step_env, &vars)?;
+            let child = command(self.root, cmd, &tool, &step_env, &vars)?;
+            self.execute(cmd, &child, &**check)?;
+            let bytes = self
+                .dir
+                .read_bounded(&file, 64 * 1024)?
+                .ok_or("resource command removed its output")?;
+            self.dir.remove(&file)?;
+            exports(&bytes, bound, &mut step_env)?;
+        }
+        Ok(())
+    }
+
+    fn remaining(&self) -> Result<std::time::Duration, String> {
+        if self.grant.cancelled() || self.servers.iter().any(Server::ended) {
+            return Err("resource startup interrupted".into());
+        }
+        self.until
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| "resource deadline expired".into())
+    }
+
+    fn execute(
+        &self,
+        cmd: &ResourceCommand,
+        child: &std::process::Command,
+        check: fastgate_exec::process::capture::WorkCheck<'_>,
+    ) -> Result<(), String> {
+        let out = self.capture.run_redirected_observed(
+            child,
+            self.remaining()?,
+            None,
+            check,
+            &mut |_| {
+                self.grant.cancelled()
+                    || Instant::now() >= self.until
+                    || self.servers.iter().any(Server::ended)
+            },
+        );
+        if out.retired != Retired::Proved || !matches!(out.exit, Ok(ObservedExit::Exited(Some(0))))
+        {
+            return Err(format!("resource command failed at {}", cmd.run.source));
+        }
+        Ok(())
+    }
+}
+
+fn exports(
+    bytes: &[u8],
+    bound: &mut BTreeMap<String, String>,
+    step_env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "resource output must be UTF-8")?;
+    for line in text.lines() {
+        let (key, value) = line
+            .split_once('=')
+            .ok_or("expected NAME=value in resource output")?;
+        if !fastgate_base::env::resource_output_name(key)
+            || value.contains(['\0', '\r'])
+            || bound.keys().any(|k| k.eq_ignore_ascii_case(key))
+        {
+            return Err("invalid, reserved or duplicate resource output".into());
+        }
+        bound.insert(key.into(), value.into());
+        step_env.insert(key.into(), value.into());
+    }
+    Ok(())
+}

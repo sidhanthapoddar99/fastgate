@@ -66,6 +66,24 @@ impl Walk {
         Ok(())
     }
 
+    /// Check the listing already observed by the resource glob, including unmatched entries.
+    pub(super) fn invalid_resource_entry(&self) -> Option<PathBuf> {
+        if let Some(link) = self.links.first() {
+            return Some(link.clone());
+        }
+        self.directories.iter().find_map(|(dir, state)| {
+            let Directory::Listed(_, files) = state else {
+                return None;
+            };
+            files.iter().find_map(|(name, kind)| {
+                let path = Path::new(name);
+                (!kind.is_dir()
+                    && (!kind.is_file() || path.extension().is_none_or(|ext| ext != "yaml")))
+                .then(|| dir.join(name))
+            })
+        })
+    }
+
     pub(super) fn verified(&self) -> bool {
         self.directories
             .values()

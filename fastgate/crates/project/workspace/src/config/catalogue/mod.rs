@@ -279,7 +279,10 @@ impl Places {
     /// The layer whose own file this is; `None` for any other file. A boundary's file and the
     /// ignore list are the project's own: they hold the project's values, each in one place.
     fn layer_of(&self, file: &Path) -> Option<Layer> {
-        if matches!(self.part(file), Some(Part::Boundary | Part::Ignored)) {
+        if matches!(
+            self.part(file),
+            Some(Part::Boundary | Part::Resource | Part::Ignored)
+        ) {
             return Some(Layer::Project);
         }
         Layer::ALL

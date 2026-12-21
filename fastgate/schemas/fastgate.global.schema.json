@@ -129,6 +129,11 @@
         "max-connections": 400,
         "idle-stop-minutes": 30
       }
+    },
+    "resources": {
+      "$ref": "#/$defs/Limits",
+      "description": "Hard limit per disposable container across all projects.",
+      "default": {}
     }
   },
   "title": "fastgate global config",
@@ -890,6 +895,18 @@
         }
       },
       "description": "`[db]` in the global config: how large each test server may grow on this machine."
+    },
+    "Limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "container-memory": {
+          "type": "string",
+          "description": "A positive binary size such as 512MiB. Defaults to 1GiB.",
+          "pattern": "^([1-9][0-9]*(\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
+        }
+      },
+      "description": "Machine-wide cap, separate from the image and the consumer's environment."
     }
   }
 }

@@ -227,6 +227,16 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
+    "resource": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ResourceDef"
+      },
+      "description": "Services defined by the files in `.fastgate/resources/`.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "database": {
       "type": "object",
       "additionalProperties": {
@@ -1380,6 +1390,15 @@
           "type": "boolean",
           "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
         },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
+          "uniqueItems": true
+        },
         "container-images": {
           "type": "array",
           "items": {
@@ -2123,6 +2142,15 @@
           "type": "boolean",
           "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
         },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "description": "Named test resources. A target list replaces its boundary's list. An empty list clears it.",
+          "uniqueItems": true
+        },
         "container-images": {
           "type": "array",
           "items": {
@@ -2492,6 +2520,119 @@
         }
       ]
     },
+    "ResourceDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "All project-relative file inputs. An explicit empty list names none."
+        },
+        "share": {
+          "$ref": "#/$defs/Share",
+          "default": "per-worker"
+        },
+        "cache": {
+          "$ref": "#/$defs/ResourceCache"
+        },
+        "identity": {
+          "description": "Read-only command identifying an immutable external dependency.",
+          "$ref": "#/$defs/ResourceCommand"
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceStart"
+          },
+          "minItems": 1
+        },
+        "ready": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceCommand"
+          },
+          "default": []
+        },
+        "stop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceCommand"
+          },
+          "description": "An explicit empty list leaves only supervisor-owned state to retire."
+        }
+      },
+      "required": [
+        "inputs",
+        "start",
+        "stop"
+      ],
+      "description": "One named test resource. Every binding takes its name from the file stem.",
+      "if": {
+        "properties": {
+          "start": {
+            "contains": {
+              "required": [
+                "background"
+              ],
+              "properties": {
+                "background": {
+                  "const": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ready"
+        ],
+        "properties": {
+          "ready": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "Share": {
+      "type": "string",
+      "enum": [
+        "per-worker"
+      ]
+    },
+    "ResourceCache": {
+      "type": "string",
+      "enum": [
+        "never"
+      ]
+    },
+    "ResourceCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
+    },
     "DatabaseDef": {
       "type": "object",
       "additionalProperties": false,
@@ -2750,6 +2891,34 @@
       "type": "string",
       "format": "date",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "ResourceStart": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "background": {
+          "type": "boolean",
+          "description": "Only the last start command can remain under supervision during the test."
+        }
+      },
+      "required": [
+        "run"
+      ],
+      "description": "An argument list and variables for this command. A worker receives FASTGATE_ID,\nFASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified\nprobe result. Write NAME=value lines to FASTGATE_ENV from a foreground start\nor ready step to supply later steps of this instance and the test."
     }
   }
 }

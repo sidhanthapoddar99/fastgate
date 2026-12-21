@@ -20,6 +20,7 @@ const GLOBAL_ONLY_KEYS: &[&str] = &[
     "retention.old-builds-keep",
     "retention.listed-runs",
     "db",
+    "resources",
 ];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["general.min-version", "general.id", "general.include"];
 
@@ -36,6 +37,16 @@ pub(in crate::config) const PROJECT_ONLY_RUST_KEYS: &[&str] = &[
 /// Refuses keys that `kind` is not allowed to set, removing them from `tree` and recording
 /// `FG2018` faults in `found`.
 pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut Found) {
+    refuse(
+        tree,
+        "resource",
+        what,
+        ".fastgate/resources/<name>.yaml",
+        found,
+    );
+    if matches!(kind, LayerKind::Local | LayerKind::Extra) {
+        reject_bindings(tree, found);
+    }
     let shared = format!("{PROJECT_FILE} or {LOCAL_FILE}");
     let mut refuse = |dotted: &str, place: &str| refuse(tree, dotted, what, place, found);
     match kind {
@@ -120,5 +131,25 @@ fn refuse(tree: &mut Node, dotted: &str, what: &str, place: &str, found: &mut Fo
             format!("`{dotted}` is set in {what}; set it in {place}"),
         );
         found.faults.push(entry.key_source.place(diag, dotted));
+    }
+}
+
+fn reject_bindings(tree: &Node, found: &mut Found) {
+    for section in ["target", "boundary"] {
+        let Some(table) = tree.at(&[section]).and_then(Node::table) else {
+            continue;
+        };
+        for (name, entry) in &table.entries {
+            if let Some(node) = entry.node.at(&["resources"]) {
+                let why = Diagnostic::error(
+                    &codes::config::NOT_IN_INCLUDE,
+                    "set resources in the boundary file, outside local overrides",
+                );
+                found.faults.push(
+                    node.source
+                        .place(why, &format!("{section}.{name}.resources")),
+                );
+            }
+        }
     }
 }

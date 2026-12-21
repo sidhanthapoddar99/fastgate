@@ -246,8 +246,9 @@ fn verified(
     let pool = pools(loaded, selection, work.checkers)?
         .filter(|_| found && width > 0)
         .ok_or_else(|| refused("could not verify the worker database selection"))?;
-    let (max, bytes) = pool.split(lease.memory(), lease.threads())?;
-    if lease.external_memory() != bytes {
+    let containers = crate::commands::resources::funding::Budget::selected(loaded, selection)?;
+    let (max, bytes) = pool.split(containers.runner(lease.memory())?, lease.threads())?;
+    if lease.external_memory() != bytes + containers.bytes {
         return Err(refused(
             "the database servers are outside this run's reserved memory",
         ));

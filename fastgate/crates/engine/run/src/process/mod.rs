@@ -89,6 +89,9 @@ pub struct Launcher {
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<fastgate_exec::producer::Exited>>,
     charges: Mutex<Charges>,
+    // Private to the borrower. Hooks and recovery see only the base launch environment.
+    exports: BTreeMap<String, String>,
+    pub(crate) resource_deadline: Option<Instant>,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
     work: Arc<work::Work>,
 }
@@ -213,8 +216,19 @@ impl Launcher {
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
+            exports: BTreeMap::new(),
+            resource_deadline: None,
             work: Arc::default(),
         }
+    }
+
+    /// A supervised sibling stays up through the test. The caller proves
+    /// the whole tree empty once every sibling has joined.
+    pub(crate) fn borrowing(mut self, exports: BTreeMap<String, String>, until: Instant) -> Self {
+        self.hide(&exports);
+        self.exports = exports;
+        self.resource_deadline = Some(until);
+        self
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
@@ -465,6 +479,14 @@ impl Launcher {
             return Err(Diagnostic::error(&code::CANNOT_START, texts::NO_EXECUTABLE).boxed());
         };
         let exec = self.wrap.first().unwrap_or(program);
+        let started = Instant::now();
+        let cap = match self.resource_deadline {
+            Some(until) => {
+                let left = until.saturating_duration_since(started);
+                Some(cap.map_or(left, |cap| cap.min(left)))
+            }
+            None => cap,
+        };
         let limits = drain::Limits {
             cap,
             grace: self.grace,
@@ -472,7 +494,6 @@ impl Launcher {
         limits
             .check()
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
-        let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
         let (args, producer) = self.start_producer(argv, (extra_env, copy), deadline)?;
@@ -628,7 +649,7 @@ impl Launcher {
         let exited = std::mem::take(&mut *lock(&self.exited));
         // A file launch's case shares the enclosing tree with its siblings; its coordinator
         // proves the whole tree once every case joined.
-        let sharing = if self.file_markers.is_some() {
+        let sharing = if self.file_markers.is_some() || self.resource_deadline.is_some() {
             Sharing::SeparateCase
         } else {
             Sharing::Exclusive
@@ -778,4 +799,33 @@ mod log_tests {
         assert_eq!(faults.len(), 1, "{faults:?}");
         assert_eq!(faults[0].exit_code(), 3);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn database_hooks_and_registration_do_not_inherit_resource_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let file = std::fs::File::create(&log).unwrap();
+    let env = BTreeMap::from([("PRIVATE_FILE".to_owned(), "one-use".to_owned())]);
+    let launcher = Launcher::with_log(
+        dir.path(),
+        &[],
+        &BTreeMap::new(),
+        log,
+        TextLog::new(file),
+        None,
+    )
+    .borrowing(env, Instant::now());
+    assert!(
+        launcher
+            .bound_env(&[], None)
+            .0
+            .contains(&("PRIVATE_FILE".into(), "one-use".into()))
+    );
+    let hooks = launcher.launch_env();
+    assert!(!hooks.set.contains_key("PRIVATE_FILE"));
+    let registration = hooks.recorded([]);
+    assert!(!registration.launch.set.contains_key("PRIVATE_FILE"));
+    assert!(registration.withheld.is_empty());
 }

@@ -138,6 +138,10 @@ fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure>
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = selection::load(m)?;
+    if !loaded.project.resource.is_empty() && m.contains_id("changed") && rung(m) == Rung::Test {
+        // Prove the same launch environment the test command would use.
+        super::run::session_environment::enter(&loaded.config)?;
+    }
     let compiled = &loaded.compiled;
     let mut warnings = loaded.warnings.clone();
     let word = m.get_one::<String>("rung").map_or("test", String::as_str);
@@ -315,8 +319,13 @@ pub(super) fn changed_from(
             false,
         )
     } else {
-        let inputs =
-            selection::inputs::unverified_with_tracked(loaded, tracked, &changes, &candidates);
+        let inputs = selection::inputs::unverified_with_tracked(
+            loaded,
+            tracked,
+            &changes,
+            &candidates,
+            (rung == Rung::Test).then_some(changed.base.as_str()),
+        );
         let mut plan = select(compiled, &changes)?;
         if rung != Rung::Test {
             plan = fastgate_lang_rust::cargo::widen(loaded, &changes, Some(&repo.top), plan, false);
@@ -377,6 +386,15 @@ fn with_unseen(
     rust_scopes: &mut fastgate_lang_rust::cargo::Scopes,
 ) -> (Plan, bool) {
     let mut unseen = selection::unseen::unseen(loaded, candidates, changes, settle);
+    if rung == Rung::Test && !loaded.project.resource.is_empty() {
+        unseen.extend(selection::resources::unproved(
+            loaded,
+            candidates.repo(),
+            changes,
+            limit,
+            rust_scopes,
+        ));
+    }
     unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
     for (name, _) in &unseen {
         rust_scopes.remove(name);
@@ -505,3 +523,6 @@ mod tests {
         assert!(plannable(&compiled, Rung::Lint, "lint").is_err());
     }
 }
+
+#[cfg(test)]
+mod resource_scope;

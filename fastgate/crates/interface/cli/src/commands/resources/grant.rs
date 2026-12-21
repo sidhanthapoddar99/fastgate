@@ -1,0 +1,99 @@
+//! The worker can consume only the container share of its verified grant.
+
+use super::funding::Budget;
+use crate::frame::worker::DatabaseWork;
+use fastgate_queue::{CancelProbe, Lease};
+use fastgate_resources::{Entry, Journal, Owner};
+use fastgate_run::session::ResourceGrant;
+use fastgate_store::Home;
+use fastgate_workspace::config::Loaded;
+
+pub(crate) struct Grant<'a> {
+    home: &'a Home,
+    lease: Option<&'a Lease>,
+    cancel: Option<CancelProbe>,
+    slots: usize,
+}
+
+impl<'a> Grant<'a> {
+    pub(crate) fn new(
+        loaded: &Loaded,
+        home: &'a Home,
+        held: Option<(&'a Lease, Option<&DatabaseWork>)>,
+    ) -> Self {
+        let Some((lease, db)) = held.filter(|_| !loaded.project.resource.is_empty()) else {
+            return Self {
+                home,
+                lease: None,
+                cancel: None,
+                slots: 0,
+            };
+        };
+        let total = lease.external_memory();
+        let bytes = match db {
+            Some(work)
+                if work
+                    .targets
+                    .iter()
+                    .all(|t| loaded.config.runs.contains_key(t)) =>
+            {
+                Budget::selected(loaded, &work.targets).map_or(0, |b| b.bytes.min(total))
+            }
+            Some(_) => 0,
+            None => total,
+        };
+        Self {
+            home,
+            lease: Some(lease),
+            cancel: Some(lease.cancel_probe()),
+            slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
+        }
+    }
+    fn lease(&self) -> Result<&Lease, String> {
+        self.lease
+            .filter(|_| self.slots > 0)
+            .ok_or_else(|| "no container reservation for this worker".into())
+    }
+}
+
+impl Journal for Grant<'_> {
+    fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
+        self.lease()?
+            .change_service(Entry::PREFIX, self.slots, old, new)
+            .map_err(|d| d.cause)
+    }
+}
+
+impl ResourceGrant for Grant<'_> {
+    fn owner(&self, engine: &str) -> Result<Owner, String> {
+        let registration = self.lease()?.registration();
+        let home = self.home.root().to_str().ok_or("unknown resource home")?;
+        Ok(Owner::new(
+            home,
+            engine,
+            registration.run.as_str(),
+            registration.seq,
+        ))
+    }
+    fn home(&self) -> &std::path::Path {
+        self.home.root()
+    }
+    fn runner_memory(&self) -> Result<u64, String> {
+        Ok(self.lease()?.runner_memory())
+    }
+    fn probe_check(&self) -> Result<fastgate_run::machine::WorkCheck, String> {
+        let lease = self.lease.ok_or("resource inspection needs admission")?;
+        Ok(std::sync::Arc::new(lease.capture_check(true)))
+    }
+    fn scratch(&self, path: &std::path::Path) -> Result<(), String> {
+        self.lease
+            .ok_or("unadmitted resource capture")?
+            .register_scratch(path)
+            .map_err(|d| d.cause)
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_none_or(|probe| probe.placed().unwrap_or(true))
+    }
+}

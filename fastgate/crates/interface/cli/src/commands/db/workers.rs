@@ -1,6 +1,7 @@
 //! Split a queue grant before any processes start. PostgreSQL runs in Docker,
 //! outside the runner slice, so each server's hard limit comes out of that
 //! slice's allowance. The queue keeps charging the entire original grant.
+use crate::commands::resources::funding::Budget;
 use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
 use crate::frame::worker::DatabaseWork;
@@ -139,7 +140,7 @@ pub(in crate::commands) fn require_room(
             growth.per_thread = growth.per_thread.saturating_add(pool.shard).min(ceiling);
         }
     }
-    Ok(())
+    Budget::selected(loaded, selection)?.require(request, queue)
 }
 
 pub(in crate::commands) fn reserve(
@@ -148,11 +149,13 @@ pub(in crate::commands) fn reserve(
     checkers: bool,
     lease: &mut Lease,
 ) -> Result<Option<DatabaseWork>, Failure> {
+    let containers = Budget::selected(loaded, selection)?;
     let Some(pool) = pools(loaded, selection, checkers)? else {
+        lease.reserve_external_memory(containers.bytes)?;
         return Ok(None);
     };
-    let (_, bytes) = pool.split(lease.memory(), lease.threads())?;
-    lease.reserve_external_memory(bytes)?;
+    let (_, bytes) = pool.split(containers.runner(lease.memory())?, lease.threads())?;
+    lease.reserve_external_memory(bytes + containers.bytes)?;
     Ok(Some(DatabaseWork {
         targets: selection.to_vec(),
         checkers,

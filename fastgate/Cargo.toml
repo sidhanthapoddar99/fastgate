@@ -14,6 +14,7 @@ members = [
   "crates/engine/exec",
   "crates/engine/link",
   "crates/services/db",
+  "crates/services/resources",
   "crates/services/update",
   "crates/checks/lint",
   "crates/engine/run",
@@ -66,6 +67,7 @@ dirs-sys = "=0.5.0"
 fastgate-analytics = { path = "crates/data/analytics", default-features = false }
 fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }
+fastgate-resources = { path = "crates/services/resources" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
 fastgate-exec = { path = "crates/engine/exec" }
@@ -107,6 +109,8 @@ rusqlite = { version = "0.43.0", features = ["hooks"] }
 rustc-stable-hash = "0.1.2"
 rustix = { version = "1.1.6", default-features = false, features = ["event", "fs", "net", "param", "process", "pty", "std", "system", "termios", "thread", "time"] }
 schemars = "1.2.3"
+saphyr = { version = "0.4.1", default-features = false }
+saphyr-parser = "0.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 # Objects keep their insertion order, so JSON output lists keys in the order the code writes them.
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

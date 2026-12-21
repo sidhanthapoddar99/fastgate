@@ -21,6 +21,9 @@ pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec
     add_targets(file, &mut users, faults);
     for (name, boundary) in &file.boundary {
         check_name(name, boundary, "boundary", faults);
+        if let Some(list) = &boundary.value.resources {
+            super::resources::references(file, list, faults);
+        }
         if file.target.contains_key(name) || file.group.contains_key(name) {
             faults.push(boundary.diagnostic(
                 &BOUNDARY_BAD,

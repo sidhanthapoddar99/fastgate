@@ -1,19 +1,53 @@
 //! Locate the command and script operand without treating data arguments as programs.
+pub(super) mod resources;
 use super::base;
+
+fn wrapper(first: &str, rest: &[String]) -> Option<usize> {
+    if base(first) == "command"
+        && rest
+            .first()
+            .is_some_and(|s| matches!(s.as_str(), "-v" | "-V"))
+    {
+        return None;
+    }
+    match base(first) {
+        "env" | "exec" | "command" | "sudo" | "time" | "npx" | "nohup" | "nice" => Some(0),
+        "uv" | "poetry" | "pipenv" | "mise" if rest.first().is_some_and(|s| s == "run") => Some(1),
+        _ => None,
+    }
+}
+
+/// A wrapper can select another program. Only a direct handoff has
+/// the same search path, working directory and arguments on replay.
+pub(super) fn wrapped(mut words: &[String]) -> Result<Vec<&str>, String> {
+    let mut tools = Vec::new();
+    while let Some((first, rest)) = words.split_first() {
+        if wrapper(first, rest).is_none() {
+            break;
+        }
+        let Some(next) = rest.first() else {
+            break;
+        };
+        if !matches!(
+            base(first),
+            "env" | "exec" | "command" | "time" | "nice" | "nohup"
+        ) || next.starts_with('-')
+            || next.contains(['=', '$'])
+        {
+            return Err(
+                "use a fixed stop program without wrapper options or environment changes".into(),
+            );
+        }
+        tools.push(next.as_str());
+        words = rest;
+    }
+    Ok(tools)
+}
 
 pub(super) fn program(mut words: &[String]) -> &[String] {
     while let Some((first, rest)) = words.split_first() {
-        if base(first) == "command"
-            && rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "-v" | "-V"))
-        {
+        let Some(skip) = wrapper(first, rest) else {
             break;
-        }
-        let skip = match base(first) {
-            "env" | "exec" | "command" | "sudo" | "time" | "npx" | "nohup" | "nice" => 0,
-            "uv" | "poetry" | "pipenv" | "mise" if rest.first().is_some_and(|s| s == "run") => 1,
-            _ => break,
         };
         let Some(at) = rest[skip..]
             .iter()
@@ -62,9 +96,17 @@ pub(super) fn action(words: &[String]) -> Action<'_> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-c" | "-m" | "-e" | "--eval" if !shell => return Action::None,
+            "-W" | "-X"
+                if program == "python" || program.starts_with("python3") || program == "py" =>
+            {
+                args.next();
+            }
+            "-O" | "-o" if shell => {
+                args.next();
+            }
             "--cwd" | "--config" | "-r" | "--require" | "--import" | "--preload" | "--loader"
-            | "--env-file" | "-O" | "-o"
-                if !shell || matches!(arg.as_str(), "-O" | "-o") =>
+            | "--env-file"
+                if !shell =>
             {
                 args.next();
             }

@@ -405,3 +405,61 @@ fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
         assert_eq!(loader_ok, ok, "loader on {json}");
     }
 }
+
+#[test]
+fn command_resource_schema_and_loader_agree() {
+    use serde_json::json;
+    let validator = jsonschema::validator_for(&schema::resource()).expect("resource schema");
+    for (document, allowed) in [
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":["one"],"share":"per-worker","start":[{"run":["serve"],"background":true}],"ready":[{"run":["probe"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[{"run":["halt"],"background":true}]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"],"background":true}],"stop":[]}),
+            false,
+        ),
+        (json!({"start":[{"run":["serve"]}],"stop":[]}), false),
+        (json!({"inputs":[],"start":[{"run":["serve"]}]}), false),
+        (json!({"inputs":[],"start":[],"stop":[]}), false),
+        (json!({"inputs":[],"start":[{"run":[]}],"stop":[]}), false),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"kind":"container"}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"share":"run"}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"identity":{"run":["tool"],"extra":2}}),
+            false,
+        ),
+    ] {
+        assert_eq!(validator.is_valid(&document), allowed, "{document}");
+        let text = document.to_string();
+        assert_eq!(
+            loads(&[
+                ("fastgate.toml", TARGET),
+                (".fastgate/resources/mail.yaml", &text)
+            ]),
+            allowed,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn resource_commands_only_appear_in_owned_schemas() {
+    for schema in [schema::fragment(), schema::boundary(), schema::project()] {
+        assert!(schema["$defs"].get("ResourceCommand").is_none());
+    }
+}

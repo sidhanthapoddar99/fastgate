@@ -51,6 +51,7 @@ impl Launcher {
         copy: Option<&'c crate::database::Copy>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
         let mut extra = extra.to_vec();
+        extra.extend(self.exports.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(copy) = copy {
             // What the runner adds of its own, such as Cargo's `[env]`, is judged by the rule the
             // broker judged the inherited variables by, and the copy's own settings come last.

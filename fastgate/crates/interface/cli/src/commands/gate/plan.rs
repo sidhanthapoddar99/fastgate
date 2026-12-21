@@ -224,6 +224,12 @@ impl Inputs {
     }
 
     pub(super) fn tests(&self, mode: &Mode<'_>) -> Result<Picked, Failure> {
+        let picked = self.pick_tests(mode)?;
+        picked.require_available_resources(&self.loaded)?;
+        Ok(picked)
+    }
+
+    fn pick_tests(&self, mode: &Mode<'_>) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
         if let Mode::Test(names) = mode
             && !names.is_empty()

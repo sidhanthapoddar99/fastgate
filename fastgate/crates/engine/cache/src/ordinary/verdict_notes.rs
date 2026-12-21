@@ -136,6 +136,11 @@ impl Results {
         Some(note.note)
     }
 
+    /// Key parts seen in this checkout. These can narrow a lookup, never prove a pass on their own.
+    pub fn previous_parts(&self, root: &Path, target: &str) -> Option<BTreeMap<String, String>> {
+        read::<Retained>(&self.note_path(root, target))?.parts
+    }
+
     pub fn verdict_changes(&self, root: &Path, target: &str, key: &VerdictKey) -> VerdictDiff {
         let Some(retained) = read::<Retained>(&self.note_path(root, target)) else {
             return VerdictDiff::default();

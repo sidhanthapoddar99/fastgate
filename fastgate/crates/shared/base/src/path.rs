@@ -145,6 +145,30 @@ pub fn slashes(path: &Path) -> Option<String> {
     Some(with_slashes(text, std::path::MAIN_SEPARATOR).into_owned())
 }
 
+/// `word` as a path relative to `root` with `/` between its folders, its `.` components and each
+/// `..` with the folder before it removed, or `None` when it names no path under `root`. An
+/// absolute word counts when its components start with those of `root`.
+pub fn project_path(root: &Path, word: &str) -> Option<String> {
+    use std::path::Component;
+    let path = Path::new(word);
+    let rest = match path.is_absolute() {
+        true => path.strip_prefix(root).ok()?,
+        false => path,
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for component in rest.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_str()?),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 /// Whether `file` is a checkout file label: names joined by `/`, none of them empty, `.` or `..`,
 /// with no NUL, that the platform reads as plain names. Windows also refuses a `\`, which it
 /// reads as a separator, and a `:`, which names a drive or a stream.

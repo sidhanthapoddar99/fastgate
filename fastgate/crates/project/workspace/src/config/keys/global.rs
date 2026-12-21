@@ -66,6 +66,9 @@ pub struct GlobalFile {
     /// Resource budgets for the broker’s test PostgreSQL servers.
     #[serde(default)]
     pub db: super::database::DbSection,
+    /// Hard limit per disposable container across all projects.
+    #[serde(default)]
+    pub resources: super::resource::Limits,
 }
 
 /// `[rust]` keys allowed in the global config (scope keys `all-targets` and `no-deps` belong in
@@ -309,6 +312,7 @@ pub const GLOBAL_KEYS: &[&str] = &[
     "reserve",
     "retention",
     "db",
+    "resources",
 ];
 
 /// Only this key from the machine's retention table is a project setting.

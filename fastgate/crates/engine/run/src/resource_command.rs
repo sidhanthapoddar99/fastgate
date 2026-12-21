@@ -1,0 +1,132 @@
+//! Resource command construction shared by probes and launches.
+use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand};
+use std::{collections::BTreeMap, path::Path};
+
+const PASS: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_COLLATE",
+    "LC_CTYPE",
+    "TZ",
+];
+
+pub(crate) fn environment() -> BTreeMap<String, String> {
+    PASS.iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
+        .collect()
+}
+
+pub(crate) fn command(
+    root: &Path,
+    cmd: &ResourceCommand,
+    program: &str,
+    env: &BTreeMap<String, String>,
+    vars: &Bindings<'_>,
+) -> Result<std::process::Command, String> {
+    if let Some(body) = crate::verdict_cache::shell_source(&cmd.run.value)
+        && Bindings::default().expand(body).is_err()
+    {
+        return Err("pass resource values to shell code through the environment".into());
+    }
+    let mut command = std::process::Command::new(program);
+    // The supervisor rebuilds a command from get_envs(), which omits env_clear().
+    for (name, _) in std::env::vars_os() {
+        command.env_remove(name);
+    }
+    command.current_dir(root).envs(env);
+    for (key, val) in &cmd.env {
+        command.env(key, vars.expand(&val.value)?);
+    }
+    for arg in cmd.run.value.iter().skip(1) {
+        command.arg(vars.expand(arg)?);
+    }
+    for (k, v) in [
+        ("FASTGATE_ID", vars.id),
+        ("FASTGATE_COPY", vars.id.map(|_| "0")),
+        ("FASTGATE_DIR", vars.dir),
+        ("FASTGATE_PORT", vars.port),
+        ("FASTGATE_ENV", vars.output),
+        ("FASTGATE_IDENTITY", vars.identity),
+    ] {
+        if let Some(value) = v {
+            command.env(k, value);
+        }
+    }
+    Ok(command)
+}
+
+pub(crate) fn identity(
+    command: &std::process::Command,
+    session: &fastgate_exec::process::capture::Session,
+    remaining: std::time::Duration,
+    check: fastgate_exec::process::capture::WorkCheck<'_>,
+) -> Result<Option<String>, String> {
+    let limit = remaining.min(std::time::Duration::from_secs(10));
+    let out = match session.run_checked(command, limit, 16384usize, Some(check)) {
+        Ok(out) => out,
+        Err(fastgate_exec::process::capture::Failed::InvalidText) => return Ok(None),
+        Err(_) => return Err("resource identity failed or exceeded its limit".into()),
+    };
+    let value = out
+        .stdout
+        .strip_suffix("\r\n")
+        .or_else(|| out.stdout.strip_suffix('\n'))
+        .unwrap_or(&out.stdout);
+    if out.code != Some(0) || value.is_empty() || value.contains(['\0', '\r', '\n']) {
+        return Ok(None);
+    }
+    Ok(Some(value.to_owned()))
+}
+
+pub(crate) fn program(
+    root: &Path,
+    cmd: &ResourceCommand,
+    env: &BTreeMap<String, String>,
+    vars: &Bindings<'_>,
+) -> Result<String, String> {
+    let tool = &cmd.run.value[0];
+    let search = cmd
+        .env
+        .get("PATH")
+        .map(|v| {
+            vars.expand(&v.value)
+                .map_err(|_| "resource PATH depends on instance values")
+        })
+        .transpose()?;
+    let search = search
+        .as_ref()
+        .or_else(|| env.get("PATH"))
+        .ok_or("unknown command PATH")?;
+    let path = fastgate_base::executable::which(root, search.as_ref(), tool)
+        .ok_or_else(|| format!("could not locate resource command `{tool}`"))?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "resource command path is not UTF-8".into())
+}
+
+/// Only an option assignment splits at equals. A positional filename
+/// such as stop=blue.sh is one path, including the equals sign.
+pub(crate) fn operand(arg: &str) -> (&str, &str) {
+    if let Some((flag, value)) = arg.split_once('=')
+        && flag.starts_with('-')
+        && !flag.contains(['/', '\\', ' '])
+    {
+        (&arg[..flag.len() + 1], value)
+    } else {
+        ("", arg)
+    }
+}
+
+/// Return the checkout-relative tree reserved for resource state, if any.
+pub(crate) fn private_area(root: &Path, home: &Path) -> Option<std::path::PathBuf> {
+    fastgate_store::Area::Resources
+        .path(home)
+        .strip_prefix(root)
+        .ok()
+        .map(Path::to_owned)
+}

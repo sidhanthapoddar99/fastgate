@@ -30,7 +30,7 @@ pub(super) fn recover_with(
         return Err(unchecked("scratch contains a claim for another run"));
     }
     let own = name::slice_unit(None, &name::component('r', run));
-    let parents = parents(claim.name(), &own)
+    let parents = parents(claim.name(), &own, run.starts_with("tool_"))
         .ok_or_else(|| unchecked("scratch contains an invalid scope name"))?;
     if claim.never_created() {
         return Ok(());
@@ -40,9 +40,9 @@ pub(super) fn recover_with(
 }
 
 /// The folders systemd nests slice `name` in, one for each hyphen-separated prefix of its parent,
-/// when it is the run's `own` slice alone or in a lease's or a target's slice, the two this build
-/// starts a run in.
-fn parents(name: &str, own: &str) -> Option<PathBuf> {
+/// for a standalone, leased or target slice. A tool serving a resource
+/// can live directly under a run in either a lease or a gate's test rung.
+fn parents(name: &str, own: &str, tool: bool) -> Option<PathBuf> {
     let mut folders = PathBuf::new();
     if name == own {
         return Some(folders);
@@ -60,7 +60,11 @@ fn parents(name: &str, own: &str) -> Option<PathBuf> {
         end += 1;
         last = part;
     }
-    (name::is_component(last, 'q') || name::is_component(last, 't')).then_some(folders)
+    let valid_parent = |part: &str| name::is_component(part, 'q') || name::is_component(part, 't');
+    let in_run = tool
+        && name::is_component(last, 'r')
+        && parent.rsplit('-').nth(1).is_some_and(valid_parent);
+    (in_run || valid_parent(last)).then_some(folders)
 }
 
 #[cfg(test)]

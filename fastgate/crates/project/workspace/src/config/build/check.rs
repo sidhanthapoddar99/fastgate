@@ -181,6 +181,19 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["retention"]) {
         retention(node, &mut faults);
     }
+    if let Some(node) = tree.at(&["resources"]) {
+        use crate::config::keys::resource::{Limits, memory};
+        check_fields::<Limits>(node, "resources", &sink);
+        if let Some(value) = node.at(&["container-memory"])
+            && let Some(size) = read::<Sourced<String>>(value, "resources.container-memory", &sink)
+            && memory(&size.value).is_none()
+        {
+            faults.push(size.diagnostic(
+                &codes::config::BAD_VALUE,
+                "use a positive size such as 1GiB for container-memory",
+            ));
+        }
+    }
     if let Some(node) = tree.at(&["db"]) {
         check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
         faults.extend(super::database::db_section_faults(node));

@@ -64,13 +64,14 @@ pub fn may_read_paths<'a>(
 pub use crate::files::Opens;
 pub use crate::files::preparation::{Preparation, Unindexed};
 pub use excludes::{default_excludes, ignored_hints};
+pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
 pub use programs::{program, search};
 pub use stamps::Stamps;
-pub use verdict_tools::interpreter;
+pub use verdict_tools::{interpreter, interpreter_chain};
 pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole};
 
 use crate::Unkeyable;

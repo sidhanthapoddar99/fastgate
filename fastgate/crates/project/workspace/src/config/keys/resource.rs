@@ -1,0 +1,160 @@
+//! The project-owned service definition, independent of any running instance.
+
+use crate::config::de::Sourced;
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum Share {
+    #[default]
+    PerWorker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ResourceCache {
+    Never,
+}
+
+/// An argument list and variables for this command. A worker receives FASTGATE_ID,
+/// FASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
+/// probe result. Write NAME=value lines to FASTGATE_ENV from a foreground start
+/// or ready step to supply later steps of this instance and the test.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ResourceCommand {
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub run: Sourced<Vec<String>>,
+    #[serde(default)]
+    pub env: BTreeMap<String, Sourced<String>>,
+    /// Only the last start command can remain under supervision during the test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<Sourced<bool>>,
+}
+
+/// One named test resource. Every binding takes its name from the file stem.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ResourceDef {
+    /// All project-relative file inputs. An explicit empty list names none.
+    pub inputs: Vec<Sourced<String>>,
+    #[serde(default)]
+    pub share: Share,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<ResourceCache>,
+    /// Read-only command identifying an immutable external dependency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<ResourceCommand>,
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub start: Sourced<Vec<ResourceCommand>>,
+    #[serde(default)]
+    pub ready: Vec<ResourceCommand>,
+    /// An explicit empty list leaves only supervisor-owned state to retire.
+    pub stop: Vec<ResourceCommand>,
+}
+
+impl ResourceDef {
+    pub fn supervised(&self) -> bool {
+        self.stop.is_empty()
+    }
+
+    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+        self.identity
+            .iter()
+            .chain(&self.start.value)
+            .chain(&self.ready)
+            .chain(&self.stop)
+    }
+}
+
+/// The only placeholders available to a lifecycle phase. No values are
+/// available to an identity probe, and stop has no output channel.
+#[derive(Default)]
+pub struct Bindings<'a> {
+    pub id: Option<&'a str>,
+    pub dir: Option<&'a str>,
+    pub port: Option<&'a str>,
+    pub output: Option<&'a str>,
+    pub identity: Option<&'a str>,
+}
+
+impl Bindings<'_> {
+    pub fn expand(&self, mut text: &str) -> Result<String, String> {
+        let mut result = String::new();
+        while let Some(i) = text.find(['{', '}']) {
+            result.push_str(&text[..i]);
+            text = &text[i..];
+            if text.starts_with("{{") || text.starts_with("}}") {
+                result.push_str(&text[..1]);
+                text = &text[2..];
+                continue;
+            }
+            let (key, tail) = text
+                .strip_prefix('{')
+                .and_then(|s| s.split_once('}'))
+                .ok_or("unpaired brace")?;
+            let value = match key {
+                "id" => self.id,
+                "dir" => self.dir,
+                "port" => self.port,
+                "output" => self.output,
+                "identity" => self.identity,
+                _ => None,
+            };
+            result.push_str(value.ok_or("unknown or unavailable resource placeholder")?);
+            text = tail;
+        }
+        result.push_str(text);
+        Ok(result)
+    }
+}
+
+/// Machine-wide cap, separate from the image and the consumer's environment.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Limits {
+    /// A positive binary size such as 512MiB. Defaults to 1GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(regex(
+            pattern = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
+        ))
+    )]
+    pub container_memory: Option<String>,
+}
+
+pub(crate) fn memory(text: &str) -> Option<u64> {
+    use fastgate_base::amount::{Amount, Unit, parse};
+    match parse(text, Unit::Memory).ok()? {
+        Amount::Count(bytes) if bytes > 0 => Some(bytes),
+        _ => None,
+    }
+}
+
+impl crate::config::Loaded {
+    /// The global layer has already rejected invalid amounts.
+    pub fn container_memory(&self) -> u64 {
+        self.layers
+            .iter()
+            .filter(|layer| layer.kind == crate::config::LayerKind::Global)
+            .find_map(|layer| layer.tree.at(&["resources", "container-memory"]))
+            .and_then(|node| {
+                crate::config::de::read::<String>(
+                    node,
+                    "resources.container-memory",
+                    &Default::default(),
+                )
+            })
+            .and_then(|text| memory(&text))
+            .unwrap_or(1 << 30)
+    }
+}

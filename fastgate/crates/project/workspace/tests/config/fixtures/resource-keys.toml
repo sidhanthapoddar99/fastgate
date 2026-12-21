@@ -1,0 +1,24 @@
+# The merged representation of a boundary and two standalone resource files.
+[boundary.orders]
+paths = ["orders/**"]
+resources = ["mail"]
+
+[target.api]
+boundary = "orders"
+runner = "command"
+command = ["pytest"]
+resources = ["mail", "cache"]
+
+[resource.mail]
+inputs = ["fixtures/*.json"]
+share = "per-worker"
+cache = "never"
+identity = { run = ["mail", "version"], env = { MODE = "test" } }
+start = [{ run = ["mail", "serve", "{port}"], env = { MODE = "test" }, background = true }]
+ready = [{ run = ["mail", "wait"], env = { MODE = "test" } }]
+stop = [{ run = ["mail", "stop", "{id}"], env = { MODE = "test" } }]
+
+[resource.cache]
+inputs = []
+start = [{ run = ["mkdir", "{dir}/data"] }]
+stop = []

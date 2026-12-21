@@ -192,9 +192,32 @@ pub fn own_scratch(path: &std::path::Path) {
     *lock(&SCRATCH) = Some(path.to_owned());
 }
 
+// A capture can be live beside the run. Only the primary directory
+// receives ordinary group records, but a signal must clean every claim.
+static CAPTURES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+#[cfg(target_os = "linux")]
+pub(crate) fn track_capture(path: &std::path::Path) {
+    lock(&CAPTURES).insert(path.to_owned());
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn forget_capture(path: &std::path::Path) {
+    lock(&CAPTURES).remove(path);
+}
+
 fn clean_scratch(keep_records: bool) -> Result<(), String> {
-    let path = lock(&SCRATCH).clone();
-    path.map_or(Ok(()), |path| os::clean_scratch(&path, keep_records))
+    let mut claims = lock(&CAPTURES).clone();
+    claims.extend(lock(&SCRATCH).clone());
+    let faults: Vec<_> = claims
+        .iter()
+        .filter_map(|p| os::clean_scratch(p, keep_records).err())
+        .collect();
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults.join(". "))
+    }
 }
 
 /// The children fastgate started and has not reaped, by process ID, each the leader of its own

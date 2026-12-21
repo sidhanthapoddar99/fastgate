@@ -13,7 +13,9 @@ pub(crate) mod go_flags;
 pub mod graph;
 mod parts;
 mod per_file;
+mod resources;
 mod reuse;
+pub use resources::{ResourceGrant, recover_resource};
 pub(crate) mod search_path;
 mod steps;
 mod target;
@@ -740,6 +742,10 @@ fn launch(
 ) -> target::Leaf {
     // An audit also watches leaves that were never eligible for a pass.
     let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
+    let mut workers = match resources::prepare(req, t, cache.as_deref()) {
+        Ok(workers) => workers,
+        Err(why) => return resources::blocked(t, why),
+    };
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,
@@ -758,7 +764,6 @@ fn launch(
         .filter(|_| replay != ToolReplay::Off)
         .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
-    let started = target::In { compiler, ..*t };
     // Parts may follow their parent's steps or another part. Even the target's own steps
     // run between lookup and launch, and can change a tool's answer.
     let probes = cache
@@ -771,14 +776,20 @@ fn launch(
         })
         .and_then(|cache| cache.probes(t.name));
     let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
+    let started = target::In { compiler, ..*t };
     let leaf = target::run(
         req,
         &started,
+        workers.as_mut(),
         watch,
         stage.progress,
         stage.phase,
         (probes, test_files),
     );
+    let leaf = match workers {
+        Some(workers) => workers.close(req, t, leaf),
+        None => leaf,
+    };
     if let Some(cache) = cache {
         cache.target_ends(t.name);
     }

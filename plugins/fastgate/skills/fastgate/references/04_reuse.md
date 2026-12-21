@@ -333,6 +333,10 @@ Treat the import scan as additional evidence. Default discovery, ambiguous impor
 - the walk keeps more than 50,000 ignored entries across the checkout, fills a 65,536-entry directory buffer or runs out of time. The shared limit includes ignored files Git lists beside tracked files. From 0.4.2, each retained entry counts once. Discarded entries can take time and buffer space but do not spend the entry budget. The run report and `fastgate why` name the folder where the walk crossed the limit. Check the inputs there before adding an anchored rule to `.fastignore`.
 - On Windows, a walk that retains programs or file links still uses the earlier 50,000-entry listing limit. The available timestamps cannot reliably detect an in-place restore that preserves size and modification time.
 
+## Named test resources
+
+Use `fastgate plan --changed main` to check which targets require a command resource. A resource edit reaches its consumers and parts parents. List every checkout file a recipe reads in `inputs`. Fastgate adds files named by the commands, even inside a shell command. `fastgate check` warns with FG2062 if you missed one. A changed input makes the whole consumer run. A consumer with no verified resource evidence cannot reuse a pass. Plan and check do not run an identity command. An admitted worker can use its one-line output to identify an immutable dependency. Keep credentials out of that output. Use `cache: never` for a download whose content cannot be pinned. Keep `container-images` for images that the tests start themselves.
+
 ## Containers
 
 A database in Docker gives the same result each time when it starts empty from the same image. fastgate cannot tell from a script whether that is so. You say it, by naming the images:

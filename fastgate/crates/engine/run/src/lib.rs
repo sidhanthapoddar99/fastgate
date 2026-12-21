@@ -17,6 +17,7 @@ pub mod language;
 pub mod machine;
 pub mod placement;
 pub mod process;
+mod resource_command;
 pub mod session;
 pub mod skips;
 pub mod verdict_cache;

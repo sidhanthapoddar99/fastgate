@@ -57,15 +57,27 @@ impl Results {
         keys: impl IntoIterator<Item = &'k mut VerdictKey>,
         failed: &VerdictKey,
     ) {
-        let path = self.failure(failed);
-        let there = fs::symlink_metadata(&path);
-        if !there.is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
-            let id: String = read(&path).unwrap_or_default();
+        if let Some(id) = self.failure_id(failed) {
             let suffix = format!(" since {id}");
             for key in keys {
                 key.selector.push_str(&suffix);
             }
         }
+    }
+
+    fn failure_id(&self, failed: &VerdictKey) -> Option<String> {
+        let path = self.failure(failed);
+        if fs::symlink_metadata(&path).is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
+            return None;
+        }
+        Some(read(&path).unwrap_or_default())
+    }
+
+    /// A second check must see the generation used to select the receipt.
+    pub fn same_failure(&self, key: &VerdictKey, failed: &VerdictKey) -> bool {
+        let last = self.failure_id(failed);
+        last.as_deref() != Some("")
+            && key.selector.split_once(" since ").map(|(_, id)| id) == last.as_deref()
     }
 
     fn failure(&self, key: &VerdictKey) -> PathBuf {

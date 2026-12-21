@@ -2,13 +2,25 @@
 //!
 //! `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
-use super::{boundary_of, part_of, project_of};
+use super::{boundary_of, part_of, project_of, resource_of, take_property};
 use crate::config::keys::global::GlobalFile;
 use crate::config::keys::project::ProjectFile;
 use serde_json::Value;
 
 fn generate_project() -> Value {
-    clean(schemars::schema_for!(ProjectFile).to_value())
+    let mut project = clean(schemars::schema_for!(ProjectFile).to_value());
+    // Only a start command can own a long-running child.
+    let defs = &mut project["$defs"];
+    defs["ResourceStart"] = defs["ResourceCommand"].clone();
+    take_property(&mut defs["ResourceCommand"], "background");
+    let resource = &mut defs["ResourceDef"];
+    resource["properties"]["start"]["items"]["$ref"] = "#/$defs/ResourceStart".into();
+    resource["if"] = serde_json::json!({"properties":{"start":{"contains":{
+        "required":["background"],"properties":{"background":{"const":true}}
+    }}}});
+    resource["then"] =
+        serde_json::json!({"required":["ready"],"properties":{"ready":{"minItems":1}}});
+    project
 }
 
 fn generate_global() -> Value {
@@ -69,6 +81,10 @@ fn the_committed_schemas_are_what_the_types_generate() {
         (
             "fastgate.boundary.schema.json",
             boundary_of(generate_project()),
+        ),
+        (
+            "fastgate.resource.schema.json",
+            resource_of(generate_project()),
         ),
         ("fastgate.fragment.schema.json", part_of(generate_project())),
         ("fastgate.global.schema.json", generate_global()),

@@ -219,3 +219,38 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod resource_replay {
+    use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+
+    #[test]
+    fn a_resource_disables_inner_replay_without_disabling_fastgate_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, text: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(
+            "fastgate.toml",
+            "[step.pre]\ncommand=['true']\ninputs=['x']",
+        );
+        put(
+            ".fastgate/resources/mail.yaml",
+            "inputs: []\nstart: [{run: [mail, serve]}]\nstop: []",
+        );
+        put(
+            ".fastgate/boundaries/api.toml",
+            "paths=['**']\nresources=['mail']\n[target.t]\nrunner='go'\n[target.c]\nrunner='command'\ncommand=['true']\nneeds=['pre']\n[target.plain]\nrunner='go'\nresources=[]",
+        );
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap();
+        let cfg = &loaded.config;
+        assert!(refusal(&loaded, "t").is_none());
+        assert!(tool_replay(cfg, "plain", None, None) == ToolReplay::Allow);
+        assert!(tool_replay(cfg, "t", None, None) == ToolReplay::Off);
+        assert!(fresh_steps(cfg, &["c".into()], &["pre".into()], |_| true));
+    }
+}

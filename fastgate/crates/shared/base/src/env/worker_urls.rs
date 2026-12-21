@@ -6,6 +6,12 @@ use super::{
 /// The broker may put private connection strings only in a project variable.
 /// In particular, never replace the execution path, loader or test tool settings.
 pub fn worker_urls_name(name: &str) -> bool {
+    let key = name.to_ascii_uppercase();
+    resource_output_name(name) && key != "DATABASE_URL" && !key.starts_with("PG")
+}
+
+/// Resource commands may provide a database connection of their own.
+pub fn resource_output_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     if !bytes
         .next()
@@ -19,15 +25,10 @@ pub fn worker_urls_name(name: &str) -> bool {
         && !WINDOWS_EXTRA.contains(&key.as_str())
         && !is_locale_name(&key)
         && !PASS_ENV_RESERVED.contains(&key.as_str())
-        && !matches!(
-            key.as_str(),
-            "DATABASE_URL" | "VIRTUAL_ENV" | "BASH_ENV" | "ENV"
-        )
-        && ![
-            PREFIX, "FG_", "GIT_", "PG", "LD_", "DYLD_", "PYTHON", "PYTEST_",
-        ]
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
+        && !matches!(key.as_str(), "VIRTUAL_ENV" | "BASH_ENV" | "ENV")
+        && ![PREFIX, "GIT_", "LD_", "DYLD_", "PYTHON", "PYTEST_"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
 }
 
 /// The config loader and broker must both reject overrides of the worker bindings.

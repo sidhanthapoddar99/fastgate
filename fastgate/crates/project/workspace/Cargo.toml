@@ -31,6 +31,8 @@ ignore.workspace = true
 sha2.workspace = true
 jsonc-parser.workspace = true
 schemars = { workspace = true, optional = true }
+saphyr.workspace = true
+saphyr-parser.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

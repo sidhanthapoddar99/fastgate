@@ -132,6 +132,10 @@ pub struct ProjectFile {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,
+    /// Services defined by the files in `.fastgate/resources/`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
+    pub resource: BTreeMap<String, Sourced<super::resource::ResourceDef>>,
     /// Test databases, by name: a shared server, a template per migration set, and a fresh copy
     /// for each test case.
     #[serde(default)]
@@ -222,6 +226,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "rule",
     "group",
     "target",
+    "resource",
     "database",
     "step",
     "skip",
