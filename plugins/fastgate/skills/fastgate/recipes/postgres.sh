@@ -33,6 +33,8 @@
 #   DATA         the size of its data folder, which is in memory (default 2g)
 #   IDLE         seconds the server lives on with no clone (default 1800)
 #
+# A `psql` on PATH makes each copy and drop faster. Without one the container's own is used.
+#
 # {url}, {url:N}, {urls}, {base-url}, {schema}, {schema:N}, {database}, {container} and {root} are
 # filled in a NAME's text and in a command's arguments. Double the braces in the resource file.
 set -eu
@@ -55,14 +57,22 @@ load() {
   { read -r container; read -r port; read -r password; read -r SCHEMAS; } < "$state"
 }
 
-# SQL from standard input, as the server's superuser, inside the container.
+# SQL from standard input, as the server's superuser. A `psql` on this machine starts in a fraction of
+# the time a `docker exec` takes, which every copy and every drop would pay.
 sql() {
-  docker exec -i "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
+  if command -v psql > /dev/null; then
+    env -u PGSERVICE -u PGOPTIONS -u PGHOSTADDR -u PGSSLMODE PGPASSWORD="$password" \
+      PGAPPNAME="${session:-fastgate}" \
+      psql -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres "$@"
+    return
+  fi
+  docker exec -i -e "PGAPPNAME=${session:-fastgate}" "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
 }
 
-# Whether Docker answered that the server does not exist. No answer is no proof.
+# Whether Docker answered that the server does not run. Its data was in memory, so its clones ended
+# with it. No answer is no proof.
 gone() {
-  left=$(docker ps -aq --no-trunc --filter "id=$container") && [ -z "$left" ]
+  left=$(docker ps -q --no-trunc --filter "id=$container") && [ -z "$left" ]
 }
 
 # url <user> <password> <database> [schema]
@@ -130,6 +140,7 @@ CREATE ROLE builder LOGIN SUPERUSER PASSWORD '$password';
 GRANT SET ON PARAMETER session_replication_role, deadlock_timeout, track_functions TO tests;
 REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1 FROM PUBLIC;
 CREATE SEQUENCE used;
+CREATE TABLE dropped (name text PRIMARY KEY);
 CREATE DATABASE build TEMPLATE template1;
 REVOKE ALL ON DATABASE build FROM PUBLIC;
 \\connect build
@@ -244,6 +255,9 @@ clone_sql() {
   rights='IN ROLE tests'; [ -z "${CREATEDB:-}" ] || rights=CREATEDB
   cat <<SQL
 SELECT nextval('used') \\g /dev/null
+DO \$late\$ BEGIN
+  IF EXISTS (SELECT FROM dropped WHERE name = '$name') THEN RAISE '$name was dropped already'; END IF;
+END \$late\$;
 CREATE ROLE "$name" LOGIN PASSWORD '$secret' CONNECTION LIMIT ${CONNECTIONS:-16} $rights;
 CREATE DATABASE "$name" TEMPLATE seed ALLOW_CONNECTIONS false;
 REVOKE ALL ON DATABASE "$name" FROM PUBLIC;
@@ -290,20 +304,20 @@ export_clone() {
 
 copy() {
   new_clone
-  { clone_sql; open_sql; } | sql
+  { clone_sql; open_sql; } | session=$name sql
   : > "$FASTGATE_DIR/made"
   export_clone "$@"
 }
 
 clone() {
   new_clone
-  clone_sql | sql
+  clone_sql | session=$name sql
   : > "$FASTGATE_DIR/made"
 }
 
 open() {
   of_clone || fail "no clone"
-  open_sql | sql
+  open_sql | session=$name sql
   export_clone "$@"
 }
 
@@ -369,10 +383,20 @@ settle() {
   settle_sql | clean
 }
 
+# The SQL of a killed `copy` runs on inside the server. So the drop first notes the name, which a copy
+# that connects later reads before it makes anything, and then ends the sessions that came before.
+stop_copy_sql() {
+  cat <<'SQL'
+INSERT INTO dropped VALUES (:'name') ON CONFLICT DO NOTHING;
+SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE application_name = :'name' \g /dev/null
+SQL
+}
+
 drop() {
   load || return 0
   plain "$FASTGATE_ID"
-  { settle_sql
+  { stop_copy_sql
+    settle_sql
     printf 'DROP DATABASE IF EXISTS :"name" WITH (FORCE);\nDROP ROLE IF EXISTS :"name";\n'
   } | clean
 }
