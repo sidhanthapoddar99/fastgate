@@ -133,6 +133,9 @@ fn store_speed() {
         began.elapsed(),
         causes.causes.len()
     );
-    let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
-    assert_eq!(runs, u64::try_from(count).expect("small"));
+    // Past the most buckets a view is sent, the oldest days are left out of the activity.
+    if activity.days.len() < crate::commands::MOST_BUCKETS {
+        let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
+        assert_eq!(runs, u64::try_from(count).expect("small"));
+    }
 }
