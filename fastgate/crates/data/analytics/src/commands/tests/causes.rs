@@ -181,3 +181,35 @@ fn the_causes_of_a_store_the_build_before_wrote_are_read_before_and_after_it_mov
     drop(open(dir.path()));
     assert_eq!(causes(), before);
 }
+
+/// A cause's worktrees and commands are counted inside the failures' own index, never by looking
+/// up each failure's command.
+#[test]
+fn a_cause_is_counted_inside_the_index_of_placed_failures() {
+    let dir = tempfile::tempdir().expect("temp");
+    flaky(dir.path(), 3);
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let sql = read::causes::counted_sql(true);
+    let mut plan = reader
+        .connection()
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("plan");
+    let steps: Vec<String> = plan
+        .query_map(
+            rusqlite::params![None::<String>, None::<String>, None::<i64>],
+            |row| row.get(3),
+        )
+        .expect("steps")
+        .collect::<Result<_, _>>()
+        .expect("steps");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.contains("COVERING INDEX command_failure_by_place")),
+        "{steps:?}"
+    );
+    assert!(
+        steps.iter().all(|s| !s.contains("command_run")),
+        "{steps:?}"
+    );
+}

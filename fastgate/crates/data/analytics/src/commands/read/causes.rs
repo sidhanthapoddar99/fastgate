@@ -136,13 +136,7 @@ fn chosen(
     cause: Cause,
     first_ms: i64,
 ) -> rusqlite::Result<Option<Chosen>> {
-    let of = at.of();
-    let mut counted = at.conn.prepare_cached(&format!(
-        "SELECT {of}.worktree, min({of}.started_ms), count(DISTINCT f.command_id)
-         FROM command_failure f CROSS JOIN command_run c ON c.id = f.command_id
-         WHERE f.cause_key = ?2 AND {of}.project = ?1 AND {of}.started_ms < ?3
-         GROUP BY {of}.worktree"
-    ))?;
+    let mut counted = at.conn.prepare_cached(&counted_sql(at.placed))?;
     let worktrees: Vec<(String, i64, u32)> = counted
         .query_map(params![project, key, at.before_ms], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -171,6 +165,25 @@ fn chosen(
         commands,
         places,
     }))
+}
+
+/// Each worktree a cause `?2` of project `?1` was met in by a command that started before `?3`:
+/// its oldest failure's start, and how many commands met it there. Placed failures answer it
+/// inside `command_failure_by_place`; a store from before step 16 is read through each failure's
+/// command.
+pub(in crate::commands) fn counted_sql(placed: bool) -> String {
+    let (of, from) = match placed {
+        true => ("f", "command_failure f"),
+        false => (
+            "c",
+            "command_failure f CROSS JOIN command_run c ON c.id = f.command_id",
+        ),
+    };
+    format!(
+        "SELECT {of}.worktree, min({of}.started_ms), count(DISTINCT f.command_id) FROM {from}
+         WHERE f.cause_key = ?2 AND {of}.project = ?1 AND {of}.started_ms < ?3
+         GROUP BY {of}.worktree"
+    )
 }
 
 /// Which failures of a cause in one worktree to read.
