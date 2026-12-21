@@ -75,33 +75,62 @@ impl Run<'_> {
         env: &BTreeMap<String, String>,
         identity: Option<&str>,
     ) -> Result<Vec<String>, String> {
-        use fastgate_cache::declared;
-        let root = &self.loaded.root;
         let until = super::snapshot::until();
         let mut paths = BTreeSet::new();
         for cmd in spec.commands() {
-            let mut launched = env.clone();
-            let vars = Bindings {
-                identity,
-                ..Default::default()
-            };
-            // Per-instance data cannot choose a reusable toolchain. Only
-            // shims require a fully known environment to resolve a version.
-            let mut dynamic = false;
-            for (k, v) in &cmd.env {
-                match vars.expand(&v.value) {
-                    Ok(v) => {
-                        launched.insert(k.clone(), v);
-                    }
-                    Err(_) => dynamic = true,
+            self.add_tools(cmd, env, identity, until, &mut paths)?;
+        }
+        paths
+            .into_iter()
+            .map(|p| {
+                p.into_os_string()
+                    .into_string()
+                    .map_err(|_| "invalid resource interpreter path".into())
+            })
+            .collect()
+    }
+
+    fn add_tools(
+        &self,
+        cmd: &fastgate_workspace::config::keys::resource::ResourceCommand,
+        env: &BTreeMap<String, String>,
+        identity: Option<&str>,
+        until: std::time::Instant,
+        paths: &mut BTreeSet<PathBuf>,
+    ) -> Result<(), String> {
+        use fastgate_cache::declared;
+        let root = &self.loaded.root;
+        let mut launched = env.clone();
+        let vars = Bindings {
+            identity,
+            ..Default::default()
+        };
+        // Per-instance data cannot choose a reusable toolchain. Only
+        // shims require a fully known environment to resolve a version.
+        let mut dynamic = false;
+        for (k, v) in &cmd.env {
+            match vars.expand(&v.value) {
+                Ok(v) => {
+                    launched.insert(k.clone(), v);
                 }
+                Err(_) => dynamic = true,
             }
-            let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
-            let which = super::around::which(&self.answers, root, (&effective, &launched));
-            let search = declared::search(&effective);
-            let tool = program(root, cmd, env, &vars)?;
-            paths.insert(PathBuf::from(&tool));
-            let chain = declared::interpreter_chain(&tool, until, |name| {
+        }
+        let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let which = super::around::which(&self.answers, root, (&effective, &launched));
+        let search = declared::search(&effective);
+        let tool = program(root, cmd, env, &vars)?;
+        let words: Vec<_> = cmd
+            .run
+            .value
+            .iter()
+            .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
+            .collect();
+        let mut tools = super::inner_tools(root, &search, &words)?;
+        paths.insert(PathBuf::from(&tool));
+        tools.insert(tool);
+        for name in tools {
+            let chain = declared::interpreter_chain(&name, until, |name| {
                 declared::program(root, &search, name, &|manager, tool| {
                     if dynamic {
                         return Err("variable tool environment".into());
@@ -112,14 +141,7 @@ impl Run<'_> {
             .map_err(|e| e.0)?;
             paths.extend(chain);
         }
-        paths
-            .into_iter()
-            .map(|p| {
-                p.into_os_string()
-                    .into_string()
-                    .map_err(|_| "invalid resource interpreter path".into())
-            })
-            .collect()
+        Ok(())
     }
 
     fn observe_identity(

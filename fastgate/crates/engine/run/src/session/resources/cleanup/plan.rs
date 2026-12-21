@@ -90,7 +90,8 @@ impl Step {
         let mut words = vec![tool.to_owned()];
         words.extend_from_slice(args);
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        for program in crate::verdict_cache::wrapped_tools(&words)? {
+        let search = env.get("PATH").ok_or(CHANGED)?;
+        for program in crate::verdict_cache::inner_tools(root, search.as_ref(), &words)? {
             let inner = Self::chain(root, &program, env)?;
             if inner.keys().any(|path| root.join(path).starts_with(dir)) {
                 return Err("a stop program cannot come from private state".into());

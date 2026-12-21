@@ -407,3 +407,62 @@ fn verified_wrapper_and_python_option_values_keep_the_script_and_state_distinct(
         });
     }
 }
+
+#[test]
+fn inline_cleanup_cannot_change_the_verified_working_directory_or_tool_search() {
+    for body in [
+        r#"cd "$FASTGATE_DIR" && exec sh stop.sh"#,
+        r#"PATH="$FASTGATE_DIR:$PATH" exec sh stop.sh"#,
+        r#"exec sh -c "cd \"$FASTGATE_DIR\" && sh stop.sh""#,
+    ] {
+        fixture(|p, path, env| {
+            change(p, |s| {
+                s.replace("[sh, stop.sh]", &format!("[sh, -c, '{body}']"))
+            });
+            let (doc, out) = p.json(RUN, env);
+            assert!(
+                !out.status.success() && !path.join("events").exists(),
+                "{body}: {doc}"
+            );
+        });
+    }
+}
+
+fn path_cleanup(command: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fixture(|p, path, env| {
+        let bin = p.dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let tool = bin.join("retire-tool");
+        fs::write(&tool, "#!/bin/sh\nexec sh stop.sh\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        change(p, |s| {
+            s.replace(
+                "[sh, stop.sh]\n    env:",
+                &format!("{command}\n    env:\n      PATH: 'bin:/usr/bin:/bin'"),
+            )
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+        common::assert_reused(&p.json(RUN, env).0, &["leaf"]);
+        fs::write(&tool, "#!/bin/sh\nexit 9\n").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            !out.status.success() && path.join("owner").exists(),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+fn wrapped_path_executable_invalidates_a_warm_pass() {
+    path_cleanup("[env, retire-tool]");
+}
+
+#[test]
+fn inline_path_executable_is_copied_and_invalidates_a_warm_pass() {
+    path_cleanup("[sh, -c, 'retire-tool']");
+}

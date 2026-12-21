@@ -8,6 +8,15 @@ use brush_parser::{
 };
 
 pub(super) fn parse(text: &str) -> Commands {
+    let mut commands = parse_with_settings(text);
+    // Only an engine setting changes the meaning of a later command.
+    commands
+        .settings
+        .retain(|word| super::super::containers::engine_setting(word));
+    commands
+}
+
+pub(super) fn parse_with_settings(text: &str) -> Commands {
     let mut commands = Commands::default();
     let mut shell = Shell {
         commands: &mut commands,
@@ -18,10 +27,6 @@ pub(super) fn parse(text: &str) -> Commands {
     };
     shell.parse(text);
     shell.output.scan(&mut commands, text);
-    // Only an engine setting changes the meaning of a later command.
-    commands
-        .settings
-        .retain(|word| super::super::containers::engine_setting(word));
     commands
 }
 

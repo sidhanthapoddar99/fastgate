@@ -17,16 +17,46 @@ pub(crate) fn shell_source(words: &[String]) -> Option<&str> {
     }
 }
 
-/// Also resolve the programs launched through transparent wrappers.
-/// An embedded shell can itself dispatch through env or exec.
-pub(crate) fn wrapped_tools(words: &[String]) -> Result<Vec<String>, String> {
-    let mut names: Vec<_> = argv::wrapped(words)?
+/// Resolve the same executable names for the pass and for private replay.
+/// A shell builtin can have no executable. Wrapped tools must always resolve.
+pub(crate) fn inner_tools(
+    root: &std::path::Path,
+    search: &std::ffi::OsStr,
+    words: &[String],
+) -> Result<BTreeSet<String>, String> {
+    let mut names: BTreeSet<_> = argv::wrapped(words)?
         .into_iter()
         .map(str::to_owned)
         .collect();
-    if let Some(body) = shell_source(words) {
-        for call in shell::parse(body).calls {
-            names.extend(argv::wrapped(&call.words)?.into_iter().map(str::to_owned));
+    let Some(body) = shell_source(words) else {
+        return Ok(names);
+    };
+    let parsed = shell::parse_with_settings(body);
+    let unstable =
+        "resource shell commands must keep the project directory and tool search path fixed";
+    if parsed.unknown
+        || !parsed.computed.is_empty()
+        || parsed.settings.iter().any(|s| s.starts_with("PATH="))
+    {
+        return Err(unstable.into());
+    }
+    for call in parsed.calls {
+        let inner = argv::program(&call.words);
+        if inner.first().is_some_and(|cmd| {
+            matches!(
+                cmd.as_str(),
+                "cd" | "pushd" | "popd" | "eval" | "." | "source" | "alias" | "hash" | "builtin"
+            )
+        }) || shell_source(inner).is_some()
+            || call.words.iter().any(|s| s.starts_with("PATH="))
+        {
+            return Err(unstable.into());
+        }
+        names.extend(argv::wrapped(&call.words)?.into_iter().map(str::to_owned));
+        if let Some(tool) = call.words.first()
+            && fastgate_base::executable::which(root, search, tool).is_some()
+        {
+            names.insert(tool.clone());
         }
     }
     Ok(names)
