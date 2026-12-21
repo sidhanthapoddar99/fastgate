@@ -48,7 +48,8 @@ pub(super) fn of(cx: &Cx<'_>, row: Option<&Row>) -> Vec<(String, String)> {
         Some(Row::Project(p)) => {
             for unknown in &p.unknown {
                 let place = unknown.path.as_deref().unwrap_or("A list");
-                say(place, format!("{}: {}.", unknown.why, unknown.settle));
+                let text = format!("{}: {}", unknown.why, unknown.settle);
+                say(place, super::detail::sentence(&text));
             }
         }
         _ => {}

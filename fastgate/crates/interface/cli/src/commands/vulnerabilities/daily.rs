@@ -30,7 +30,22 @@ pub(crate) fn start_refresh(home: &Home) {
 /// Starts one that reads every list now, whatever its age, and does not wait for it.
 pub(crate) fn read_lists(home: &Located) -> Result<(), String> {
     Source::of_this_process(EMBEDDED)?;
-    start(&home.path, ASKED).map_err(|e| format!("the refresh could not start: {e}"))
+    let none =
+        || "no project here was checked yet, so no list is needed: a run checks one".to_owned();
+    let home = Home::existing(home).map_err(|fault| fault.cause)?;
+    let home = home.filter(|home| Table::size(home) > 0).ok_or_else(none)?;
+    let machine = check::machine(&home).map_err(|failure| {
+        let first = failure.0.into_iter().next().map(|fault| fault.cause);
+        first.unwrap_or_else(|| "fastgate's global config could not be read".to_owned())
+    })?;
+    if !machine.enabled {
+        return Err("this machine checks no project, because enabled = false".into());
+    }
+    let table = Table::open(&home).map_err(|e| e.to_string())?;
+    if table.languages().unwrap_or_default().is_empty() {
+        return Err(none());
+    }
+    start(home.root(), ASKED).map_err(|e| format!("the refresh could not start: {e}"))
 }
 
 /// Whether the network may be asked now, and has something to say. The cheap answers come first.
@@ -70,7 +85,7 @@ pub(super) fn refresh(asked: bool) -> Result<Outcome, Failure> {
     fastgate_vulnerabilities::confine();
     let home = Home::open(&fastgate_store::locate()?)?;
     let machine = check::machine(&home)?;
-    if machine.enabled || asked {
+    if machine.enabled {
         let source = Source::of_this_process(EMBEDDED).map_err(fault)?;
         let when = match asked {
             true => When::Now,

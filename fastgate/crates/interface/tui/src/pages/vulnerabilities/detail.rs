@@ -101,7 +101,7 @@ pub(super) fn unknown(cx: &Cx<'_>, u: &NotKnown, room: Room) -> Detail {
     Detail::details(right, fitted(parts, room.rows.into()))
 }
 
-fn sentence(text: &str) -> String {
+pub(super) fn sentence(text: &str) -> String {
     format!(
         "{}.",
         say::first_up(text.trim_end_matches('.')).replace('`', "")

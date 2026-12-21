@@ -103,7 +103,7 @@ fn item(at: usize, row: &Row) -> Item {
             [
                 &f.package,
                 &f.version,
-                rows::word(f),
+                rows::shown(f),
                 &f.title,
                 &f.lockfile,
                 &f.ids.join(" "),
@@ -111,7 +111,7 @@ fn item(at: usize, row: &Row) -> Item {
             .join(" "),
             vec![
                 Val::Text(f.package.clone()),
-                f.severity.map_or(Val::Missing, |s| Val::Num(s as u64)),
+                Val::Num(rows::rank(f)),
                 Val::Text(f.lockfile.clone()),
             ],
         ),
@@ -141,7 +141,7 @@ fn item(at: usize, row: &Row) -> Item {
 fn empty(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Line<'static>> {
     let (role, text) = match all {
         Err(Gap::Reading) => (Role::Dim, "Reading…".to_owned()),
-        Err(Gap::Nothing(why)) => (Role::Text, format!("{}.", crate::say::first_up(why))),
+        Err(Gap::Nothing(why)) => (Role::Text, detail::sentence(why)),
         Err(Gap::Unknown(why)) => (
             Role::Text,
             format!("Unknown, because the lists here could not be read: {why}."),

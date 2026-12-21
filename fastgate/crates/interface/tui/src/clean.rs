@@ -2,22 +2,50 @@
 //! characters, which would shift the columns or make a line read as another one.
 
 use fastgate_base::plain;
-use fastgate_status::{Commands, Part, Status};
+use fastgate_status::{Commands, Part, Status, Vulnerabilities};
 
-/// Cleans the texts of a document that came out of a test: what failed, where and why. The
-/// commands to copy stay as they are, because a changed command is another command.
+/// Cleans the texts of a document that came out of a test, what failed, where and why, and those
+/// of the public lists and the lockfiles. The commands to copy stay as they are, because a changed
+/// command is another command.
 pub(crate) fn document(doc: &mut Status) {
-    let Some(Part::Read(commands)) = &mut doc.commands else {
-        return;
-    };
-    for text in texts(commands) {
-        // Nearly every text is clean, and a document comes each second.
-        if plain::needs_cleaning(text) {
-            let mut out = String::with_capacity(text.len());
-            plain::line(text, &mut out);
-            *text = out;
-        }
+    if let Some(Part::Read(commands)) = &mut doc.commands {
+        texts(commands).for_each(clean);
     }
+    if let Some(Part::Read(found)) = &mut doc.vulnerabilities {
+        found_texts(found).for_each(clean);
+    }
+}
+
+fn clean(text: &mut String) {
+    // Nearly every text is clean, and a document comes each second.
+    if plain::needs_cleaning(text) {
+        let mut out = String::with_capacity(text.len());
+        plain::line(text, &mut out);
+        *text = out;
+    }
+}
+
+/// What a list's record, a lockfile, a project's config or a failed download wrote.
+fn found_texts(v: &mut Vulnerabilities) -> impl Iterator<Item = &mut String> {
+    let lists = v.lists.iter_mut().flat_map(|list| &mut list.error);
+    let projects = v.projects.iter_mut().flat_map(|p| {
+        let findings = p.findings.iter_mut().flat_map(|f| {
+            let one = [
+                &mut f.package,
+                &mut f.version,
+                &mut f.title,
+                &mut f.lockfile,
+            ];
+            let one = one.into_iter().chain(&mut f.ids).chain(&mut f.fixed);
+            one.chain(&mut f.by)
+                .chain(f.accepted.iter_mut().map(|a| &mut a.reason))
+        });
+        let unknown = (p.unknown.iter_mut())
+            .flat_map(|u| u.path.iter_mut().chain([&mut u.why, &mut u.settle]));
+        let paths = p.excluded.iter_mut().chain(&mut p.not_checked);
+        findings.chain(unknown).chain(paths).chain([&mut p.root])
+    });
+    lists.chain(projects)
 }
 
 fn texts(c: &mut Commands) -> impl Iterator<Item = &mut String> {
@@ -41,6 +69,26 @@ fn texts(c: &mut Commands) -> impl Iterator<Item = &mut String> {
 mod tests {
     use super::*;
     use crate::testing::story;
+
+    #[test]
+    fn a_title_from_a_public_list_loses_its_control_characters() {
+        let mut doc = story();
+        let Some(Part::Read(found)) = &mut doc.vulnerabilities else {
+            panic!("the story has packages");
+        };
+        let p = (found.projects.iter_mut().find(|p| !p.unknown.is_empty())).expect("an unknown");
+        p.findings[0].title = "\u{1b}[31mruns\u{1b}[0m\tcode\r".into();
+        p.unknown[0].why = "curl:\u{7} 503".into();
+        document(&mut doc);
+        let Some(Part::Read(found)) = &doc.vulnerabilities else {
+            panic!("the story has packages");
+        };
+        let p = (found.projects.iter().find(|p| !p.unknown.is_empty())).expect("an unknown");
+        let texts = [&p.findings[0].title, &p.unknown[0].why];
+        for text in texts {
+            assert!(!plain::needs_cleaning(text), "{text:?}");
+        }
+    }
 
     #[test]
     fn a_cause_loses_its_colours_and_a_command_stays_as_it_is() {

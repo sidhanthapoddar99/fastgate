@@ -87,7 +87,7 @@ impl Project {
             verdict: seen.verdict,
             fail_on: seen.fail_on,
             open,
-            worst: seen.open().max_by_key(|f| (f.severity, f.red)).cloned(),
+            worst: seen.open().next().cloned(),
             unknown: seen.unknown.clone(),
             aside: seen.findings.len() - open.all(),
             lockfiles: seen.lockfiles,
@@ -147,6 +147,24 @@ pub(super) fn word(finding: &KnownVulnerability) -> &'static str {
         (FindingKind::Malware, ..) => "malware",
         (FindingKind::Vulnerability, true, Some(severity)) => severity.word(),
         (FindingKind::Vulnerability, ..) => crate::fmt::UNKNOWN,
+    }
+}
+
+/// The word in the severity column: an accepted finding says so instead.
+pub(super) fn shown(finding: &KnownVulnerability) -> &'static str {
+    match finding.accepted.as_ref().filter(|a| !a.over) {
+        Some(_) => "accepted",
+        None => word(finding),
+    }
+}
+
+/// The order of the severity column: what counts first, by its severity, then the rest.
+pub(super) fn rank(finding: &KnownVulnerability) -> u64 {
+    let severity = finding.severity.filter(|_| finding.certain);
+    match (finding.open(), severity) {
+        (true, Some(severity)) => 2 + severity as u64,
+        (true, None) => 1,
+        (false, _) => 0,
     }
 }
 

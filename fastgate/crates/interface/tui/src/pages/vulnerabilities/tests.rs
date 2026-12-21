@@ -36,6 +36,18 @@ fn at(doc: Status, project: Option<&str>, keys: &str, size: (u16, u16)) -> Strin
 const WIDE: (u16, u16) = (160, 48);
 
 #[test]
+fn a_project_nobody_checked_has_no_numbers() {
+    let mut doc = story();
+    seen(&mut doc).projects.retain(|p| p.project != HARBOR);
+    let screen = at(doc, Some("harbor"), "", (120, 40));
+    let tiles: Vec<&str> = screen.lines().skip(4).take(3).collect();
+    let tiles = tiles.join("\n");
+    assert!(!tiles.contains(" 0 "), "{tiles}");
+    assert_eq!(tiles.matches("none checked").count(), 3, "{tiles}");
+    assert!(screen.contains("harbor was not checked yet"), "{screen}");
+}
+
+#[test]
 fn the_committed_screens() {
     let one = Some("harbor");
     let mut off = story();

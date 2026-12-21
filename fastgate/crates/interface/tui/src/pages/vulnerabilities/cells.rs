@@ -26,7 +26,7 @@ pub(super) fn role(finding: &KnownVulnerability) -> Role {
 /// Its severity, or that the project accepts it now.
 pub(super) fn severity(cx: &Cx<'_>, finding: &KnownVulnerability) -> Span<'static> {
     match finding.accepted.as_ref().filter(|a| !a.over) {
-        Some(_) => cx.theme.span(Role::Dim, "accepted"),
+        Some(_) => cx.theme.span(Role::Dim, super::rows::shown(finding)),
         None => cx.theme.span(role(finding), word(finding)),
     }
 }

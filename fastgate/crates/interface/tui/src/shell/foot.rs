@@ -196,6 +196,9 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         if app.page.has_range() {
             hints.push(at(Act::Range, "range", 5));
         }
+        if app.page == Page::Vulnerabilities {
+            hints.push(at(Act::ReadLists, "read lists", 8));
+        }
         if app.page == Page::Analytics {
             hints.push(at(Act::Tab(1), "tab", 2));
             hints.extend(analytics_keys(app, &at));

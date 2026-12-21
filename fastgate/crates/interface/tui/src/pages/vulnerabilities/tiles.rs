@@ -31,7 +31,7 @@ pub(super) fn of(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Tile> 
         false => [even; 4],
     };
     let parts: [(&str, u16, Tell<(), Seen<'_>>); 4] = [
-        ("Open findings", a, |_, _, seen, room| open(seen, room)),
+        ("Open findings", a, |cx, _, seen, room| open(cx, seen, room)),
         ("High or worse", b, |cx, _, seen, room| bad(cx, seen, room)),
         ("Not known", c, |cx, _, seen, room| unknown(cx, seen, room)),
         ("Lists", d, |cx, _, seen, room| lists(cx, seen, room)),
@@ -39,7 +39,17 @@ pub(super) fn of(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Tile> 
     tiles(cx, &[], &seen, &parts)
 }
 
-fn open(seen: &Seen<'_>, room: usize) -> crate::pages::Told {
+/// The tiles of a project that was never checked, which has no numbers.
+fn unchecked(cx: &Cx<'_>, room: usize) -> crate::pages::Told {
+    let why = ["no project was checked", "none checked"];
+    let value = Line::from(crate::widgets::dash(cx.theme));
+    (value, Line::raw(say::fitting(&why, room)))
+}
+
+fn open(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
+    if seen.projects.is_empty() {
+        return unchecked(cx, room);
+    }
     let open = Counts::of(seen.projects.iter().flat_map(|p| p.open()));
     let packages: u64 = seen.projects.iter().map(|p| p.packages).sum();
     let of = [
@@ -51,6 +61,9 @@ fn open(seen: &Seen<'_>, room: usize) -> crate::pages::Told {
 }
 
 fn bad(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
+    if seen.projects.is_empty() {
+        return unchecked(cx, room);
+    }
     let findings = || seen.projects.iter().flat_map(|p| p.open());
     let n = findings().filter(|f| high(f)).count();
     let fixable = findings().filter(|f| high(f) && f.fixed.is_some()).count();
@@ -69,8 +82,7 @@ fn bad(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
 fn unknown(cx: &Cx<'_>, seen: &Seen<'_>, room: usize) -> crate::pages::Told {
     let all: usize = seen.projects.iter().map(|p| p.unknown.len()).sum();
     if seen.projects.is_empty() {
-        let why = ["no project was checked", "none checked"];
-        return (Line::raw("–"), Line::raw(say::fitting(&why, room)));
+        return unchecked(cx, room);
     }
     let context = match all {
         0 => ["everything was checked", "all checked"],

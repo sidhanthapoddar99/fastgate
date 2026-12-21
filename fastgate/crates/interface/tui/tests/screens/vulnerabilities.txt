@@ -63,7 +63,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project                                     ? explain  q quit
+ ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                       ? explain  q quit
 === every project at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -112,7 +112,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project                                                                             ? explain  q quit
+ ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                                                               ? explain  q quit
 === one project at 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -178,7 +178,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  Esc all projects                                       ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
 === one project at 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -227,7 +227,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  Esc all projects                                                                               ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                                                                 ? explain  q quit
 === what could not be checked ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -268,7 +268,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  Esc all projects                                       ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
 === an accepted finding ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -309,7 +309,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  / find  s sort  c copy  p project  Esc all projects                                       ? explain  q quit
+ ↑↓ select  / find  s sort  c copy  p project  u read lists  Esc all projects                         ? explain  q quit
 === the lists were never read ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -350,7 +350,7 @@
  │ ○ this project     │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- ↑↓ select  Enter its findings  / find  s sort  c copy  p project                                     ? explain  q quit
+ ↑↓ select  Enter its findings  / find  s sort  c copy  p project  u read lists                       ? explain  q quit
 === a machine that checks nothing ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Vulnerabilities   Which packages have a known vulnerability?
@@ -361,7 +361,7 @@
  │ Speed            4 │ │                       │ │                       │ │                   │ │                   │
  │ Disk             5 │ ╰───────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰───────────────────╯
  │ Analytics        6 │ ╭ Projects ───────────────────────────────────────────────────────────────────────────────────╮
- │ Improve          7 │ │ This machine checks no project, because `enabled = false`.                                  │
+ │ Improve          7 │ │ This machine checks no project, because enabled = false.                                    │
  │▌Vulnerable       · │ │                                                                                             │
  │ Remote CI        · │ │                                                                                             │
  │ Slop guard       · │ │                                                                                             │
@@ -391,13 +391,13 @@
  │ ○ this project     │ │                                                                                             │
  ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
 
- p project                                                                                            ? explain  q quit
+ p project  u read lists                                                                              ? explain  q quit
 === the help ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Help   Which packages have a known vulnerability?
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ The selected row ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Errors        ✗2 3 │ │ tools/report/pa…  no lockfile beside it says which versions it installs: commit its lockfile, or leave it out with `exclude`.       │
+ │ Errors        ✗2 3 │ │ tools/report/pa…  No lockfile beside it says which versions it installs: commit its lockfile, or leave it out with exclude.         │
  │                    │ │ List of Rust      Read 5 hours ago.                                                                                                 │
  │ Speed            4 │ │ List of npm       Read 5 hours ago.                                                                                                 │
  │ Disk             5 │ │ List of Python    Read 5 hours ago.                                                                                                 │
