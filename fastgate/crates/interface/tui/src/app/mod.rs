@@ -81,6 +81,11 @@ pub(crate) struct App {
     asked: BTreeSet<String>,
     /// The project whose runs the document was last asked to list.
     pub(crate) runs_of: Option<String>,
+    /// The window of the list of runs last asked for, while the Runs page shows.
+    pub(crate) runs_asked: Option<fastgate_status::RunsAsk>,
+    /// End was pressed past the runs read: the bottom is asked for, and its last row is selected
+    /// when it comes.
+    pub(crate) runs_end: bool,
     /// What setup offers, read when Setup is first shown and again after each save.
     pub(crate) offered: crate::cx::Offered,
     pub(crate) catalogue: crate::cx::Catalogued,
@@ -117,6 +122,8 @@ impl App {
             tickets: 0,
             asked: BTreeSet::new(),
             runs_of: None,
+            runs_asked: None,
+            runs_end: false,
             offered: crate::cx::Offered::NotAsked,
             catalogue: crate::cx::Catalogued::NotAsked,
             agents: crate::cx::Agents::NotAsked,
@@ -285,6 +292,7 @@ impl App {
             list,
             page,
             wide,
+            runs_asked: self.runs_asked.as_ref(),
         })
     }
 

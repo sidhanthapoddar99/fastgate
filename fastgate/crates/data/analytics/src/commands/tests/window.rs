@@ -212,4 +212,14 @@ fn find_looks_in_targets_results_starters_and_the_worktrees_a_word_names() {
     };
     assert!(found(main).iter().all(|r| r.worktree == "/w/1"));
     assert!(found(word("nothing like it")).is_empty());
+    let mut a = ask(By::Started, true, &["t3"], Anchor::Top, 2);
+    let w = read_window(dir.path(), &a);
+    assert_eq!(
+        (w.total, w.all),
+        (10, 40),
+        "what was found, and of how many"
+    );
+    a.find.clear();
+    let w = read_window(dir.path(), &a);
+    assert_eq!((w.total, w.all), (40, 40));
 }

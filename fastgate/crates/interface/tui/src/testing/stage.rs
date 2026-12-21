@@ -144,9 +144,8 @@ impl Stage {
 
     /// The document as the reader gives it: with the runs of the project the view asked for.
     fn give(&mut self, doc: Status, first: bool) {
-        let of = self.app.borrow().runs_of.clone();
         self.whole = Some(doc.clone());
-        let doc = Box::new(listed_of(doc, of));
+        let doc = Box::new(self.as_read(doc));
         self.send(Msg::Document { doc, first });
     }
 
@@ -200,10 +199,10 @@ impl Stage {
                     let path = path.clone();
                     self.send(Msg::ConfigFile { path, read });
                 }
-                Effect::ReadRunsOf(_) if self.slow_runs => {}
-                Effect::ReadRunsOf(of) => {
+                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) if self.slow_runs => {}
+                Effect::ReadRunsOf(_) | Effect::ReadRunsWindow(_) => {
                     if let Some(whole) = self.whole.clone() {
-                        let doc = Box::new(listed_of(whole, of.clone()));
+                        let doc = Box::new(self.as_read(whole));
                         self.send(Msg::Document { doc, first: false });
                     }
                 }
@@ -327,6 +326,16 @@ fn named(word: &str) -> Option<KeyCode> {
 
 /// The document with the runs of `of` alone, as the reader lists them when the view asks for one
 /// project.
+impl Stage {
+    /// `whole` as the reader would give it now: the runs of the project the view lists, and the
+    /// window of the list of runs it last asked for.
+    fn as_read(&self, whole: Status) -> Status {
+        let app = self.app.borrow();
+        let listed = listed_of(whole.clone(), app.runs_of.clone());
+        super::window::windowed(listed, &whole, app.runs_asked.as_ref())
+    }
+}
+
 fn listed_of(mut doc: Status, of: Option<String>) -> Status {
     if let Some(Part::Read(c)) = &mut doc.commands {
         if let Some(project) = &of {

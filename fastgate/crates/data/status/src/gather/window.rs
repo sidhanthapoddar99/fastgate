@@ -53,6 +53,7 @@ impl Reader {
                 Ok(Some(Some(w))) => Part::Read(RunWindow {
                     asked: asked.clone(),
                     total: w.total,
+                    all: w.all,
                     offset: w.offset,
                     runs: w.runs.iter().map(run).collect(),
                 }),

@@ -11,7 +11,7 @@ mod integrations;
 mod now;
 pub(crate) mod opened;
 mod ran;
-mod runs;
+pub(crate) mod runs;
 pub(crate) mod said;
 mod setup;
 mod soon;
@@ -216,6 +216,11 @@ pub(crate) trait PageModel {
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>>;
+    /// The page's items are a window of a longer list that the store found and ordered, so they
+    /// are listed as they are. `None` when the items are the whole list.
+    fn paged(&self) -> Option<Paged> {
+        None
+    }
     /// The end of "… 5 more". Empty, or such as ", all passing now".
     fn more(&self, _cx: &Cx<'_>, _hidden: &[usize]) -> String {
         String::new()
@@ -301,6 +306,17 @@ pub(crate) struct Item {
     pub(crate) find: String,
     /// One per [`Fixed::sorts`].
     pub(crate) vals: Vec<Val>,
+}
+
+/// Where a page's items stand in the longer list they are a window of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Paged {
+    /// How many rows the whole list has.
+    pub(crate) total: usize,
+    /// How many it would have without the words to find.
+    pub(crate) all: usize,
+    /// The place of the first item in it.
+    pub(crate) offset: usize,
 }
 
 /// `head` is the column's name, whose head gets the mark while the rows are sorted by it.

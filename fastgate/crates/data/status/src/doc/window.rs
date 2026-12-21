@@ -45,6 +45,8 @@ pub struct RunWindow {
     pub asked: RunsAsk,
     /// How many runs the list holds.
     pub total: u64,
+    /// How many it would hold without the words to find.
+    pub all: u64,
     /// The place of the first of `runs` in the list.
     pub offset: u64,
     pub runs: Vec<CommandRun>,

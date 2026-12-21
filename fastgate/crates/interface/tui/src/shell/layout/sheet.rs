@@ -15,6 +15,8 @@ pub(crate) struct Sheet {
     pub(crate) top: u16,
     /// All of the sheet's lines.
     whole: u16,
+    /// The rows of the list above and below the ones read, which the scroll bar counts as lines.
+    unread: (usize, usize),
 }
 
 impl Sheet {
@@ -35,11 +37,15 @@ impl Sheet {
     /// where. `None` when all of it is.
     pub(crate) fn thumb(&self) -> Option<Rect> {
         let (height, most) = (self.window.height, self.most());
-        if most == 0 || height == 0 {
+        if (most == 0 && self.unread == (0, 0)) || height == 0 {
             return None;
         }
-        let at = (self.top.into(), most.into());
-        let (long, above) = thumb(self.whole.into(), at, height);
+        let (before, after) = self.unread;
+        let at = (
+            before + usize::from(self.top),
+            before + usize::from(most) + after,
+        );
+        let (long, above) = thumb(usize::from(self.whole) + before + after, at, height);
         Some(Rect::new(
             self.window.right(),
             self.window.y + above,
@@ -81,6 +87,10 @@ pub(super) fn body(app: &App, shown: &Shown, tiles: bool, page: Rect) -> Body {
             window: page,
             top: u16::try_from(top).unwrap_or(0),
             whole,
+            unread: shown.paged().map_or((0, 0), |p| {
+                let read = shown.rows.len();
+                (p.offset, p.total.saturating_sub(p.offset + read))
+            }),
         }),
         ..Body::default()
     }

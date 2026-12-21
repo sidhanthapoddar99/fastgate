@@ -61,6 +61,9 @@ pub trait Source: Send + 'static {
     /// Whose newest runs the document lists: the project the view shows, or `None` for every
     /// project, so other projects' newer runs never push that project's out of the list.
     fn want_runs_of(&mut self, project: Option<String>);
+    /// The window of the list of runs the Runs page shows, read at once and again as the store
+    /// changes; `None` while no list of runs shows.
+    fn want_runs_window(&mut self, ask: Option<fastgate_status::RunsAsk>);
 }
 
 /// What the view may ask of the program. Everything but `stop_asked` runs on a thread of its own,

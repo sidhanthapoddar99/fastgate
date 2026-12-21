@@ -61,6 +61,8 @@ pub enum Anchor {
 pub struct Window {
     /// How many runs the list holds.
     pub total: u64,
+    /// How many it would hold without the words to find.
+    pub all: u64,
     /// The place of the first of `runs` in the list.
     pub offset: u64,
     pub runs: Vec<Command>,
@@ -242,8 +244,13 @@ fn sorted(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<Window> {
     };
     let (from, to) = span(at, entries.len(), ask.around);
     let ids: Vec<String> = entries[from..to].iter().map(|e| e.id.clone()).collect();
+    let all = match ask.find.is_empty() {
+        true => entries.len() as u64,
+        false => keyset::count_all(conn, bounds)?,
+    };
     Ok(Window {
         total: entries.len() as u64,
+        all,
         offset: from as u64,
         runs: bounds.runs(conn, &ids)?,
     })

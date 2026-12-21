@@ -167,7 +167,7 @@ fn a_sort_shows_at_its_head_and_after_the_last_comes_the_pages_own_order() {
     assert!(s.screen(120, 40).contains("STARTED▾"));
     s.press("s");
     assert!(s.screen(120, 40).contains("PROJECT▴"));
-    s.press("s s s s");
+    s.press("s s s");
     assert_eq!(listed(&mut s), own);
     s.press("S");
     let wide = s.screen(240, 40);

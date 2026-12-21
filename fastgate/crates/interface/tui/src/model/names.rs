@@ -56,6 +56,11 @@ impl Names {
         }
     }
 
+    /// The main checkouts of the projects with more than one.
+    pub(crate) fn mains(&self) -> impl Iterator<Item = &str> {
+        self.mains.iter().map(String::as_str)
+    }
+
     /// A path with `~` for the home folder.
     pub(crate) fn path(&self, path: &str) -> String {
         let home = self.home.as_deref();

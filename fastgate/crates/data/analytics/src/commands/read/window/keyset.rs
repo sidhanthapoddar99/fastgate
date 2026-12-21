@@ -10,36 +10,8 @@ type Key = (i64, String);
 
 pub(super) fn read(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<Window> {
     let (ask, down) = (bounds.ask, bounds.ask.largest_first);
-    let project = match ask.project {
-        Some(_) => "c.project = ?1",
-        None => "?1 IS NULL",
-    };
-    // Runs that started before the range and ended in it are few: they are read; the rest are
-    // counted along the index.
-    let crossing: Vec<Key> = query(
-        conn,
-        &format!(
-            "SELECT c.started_ms, c.id FROM command_run c WHERE {} AND c.started_ms < ?2",
-            bounds.matches()
-        ),
-        bounds,
-        &[],
-    )?;
-    let inside = format!(
-        "SELECT count(*) FROM command_run c WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4"
-    );
-    let count = |extra: &str, more: &[&dyn ToSql]| -> rusqlite::Result<usize> {
-        let args: Vec<&dyn ToSql> = bounds
-            .base
-            .iter()
-            .copied()
-            .chain(more.iter().copied())
-            .collect();
-        let n: i64 = conn
-            .prepare_cached(&format!("{inside}{extra}"))?
-            .query_row(params_from_iter(args), |row| row.get(0))?;
-        Ok(usize::try_from(n).unwrap_or(0))
-    };
+    let crossing = crossing(conn, bounds)?;
+    let count = |extra: &str, more: &[&dyn ToSql]| count(conn, bounds, extra, more);
     let total = count("", &[])? + crossing.len();
     let key = match &ask.anchor {
         Anchor::Run(id) => {
@@ -81,9 +53,53 @@ pub(super) fn read(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<W
     let ids = cut(conn, bounds, &key, (at, from, to))?;
     Ok(Window {
         total: total as u64,
+        all: total as u64,
         offset: from as u64,
         runs: bounds.runs(conn, &ids)?,
     })
+}
+
+/// How many runs the list holds, without the words to find.
+pub(super) fn count_all(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<u64> {
+    let n = count(conn, bounds, "", &[])? + crossing(conn, bounds)?.len();
+    Ok(n as u64)
+}
+
+/// The runs that started before the range and ended in it. They are few, so they are read, and
+/// the rest are counted along the index of starts.
+fn crossing(conn: &Connection, bounds: &Bounds<'_>) -> rusqlite::Result<Vec<Key>> {
+    let sql = format!(
+        "SELECT c.started_ms, c.id FROM command_run c WHERE {} AND c.started_ms < ?2",
+        bounds.matches()
+    );
+    query(conn, &sql, bounds, &[])
+}
+
+/// How many runs of the list started in the range and match `extra`, counted along the index.
+fn count(
+    conn: &Connection,
+    bounds: &Bounds<'_>,
+    extra: &str,
+    more: &[&dyn ToSql],
+) -> rusqlite::Result<usize> {
+    let project = match bounds.ask.project {
+        Some(_) => "c.project = ?1",
+        None => "?1 IS NULL",
+    };
+    let sql = format!(
+        "SELECT count(*) FROM command_run c
+         WHERE {project} AND c.started_ms >= ?2 AND c.started_ms < ?4{extra}"
+    );
+    let args: Vec<&dyn ToSql> = bounds
+        .base
+        .iter()
+        .copied()
+        .chain(more.iter().copied())
+        .collect();
+    let n: i64 = conn
+        .prepare_cached(&sql)?
+        .query_row(params_from_iter(args), |row| row.get(0))?;
+    Ok(usize::try_from(n).unwrap_or(0))
 }
 
 /// The IDs of places `from..to`, read on both sides of `key`, which stands at place `at`.

@@ -852,7 +852,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 100,
-          "description": "How many of the newest commands the live view's Runs page lists, of the project it shows.\n`fastgate status --machine` lists 100 unless `--runs` says. The store keeps every command\nof its newest 92 days that have commands, however many this is.",
+          "description": "How many of the newest commands the live view reads with each document, of the project it\nshows: the runs its other pages look through, and the Runs page's rows until its first\nwindow comes. The Runs page lists every kept command, read in windows about the rows on\nthe screen. `fastgate status --machine` lists 100 unless `--runs` says. The store keeps\nevery command of its newest 92 days that have commands, however many this is.",
           "maximum": 10000,
           "default": 1000
         }

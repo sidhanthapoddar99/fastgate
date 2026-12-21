@@ -1,4 +1,5 @@
 mod truth;
+mod windowed;
 mod waited;
 
 use crate::testing::{Stage, blank, committed, fits, fresh, story};
