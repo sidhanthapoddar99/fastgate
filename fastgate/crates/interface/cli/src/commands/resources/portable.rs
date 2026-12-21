@@ -1,6 +1,5 @@
 //! What a resource may ask for on macOS, where a run has no scope that a later run can find again.
-use super::fault;
-use fastgate_diag::Result;
+use fastgate_diag::{Diagnostic, Result, codes::run::CANNOT_START};
 use fastgate_workspace::config::{JobId, Loaded};
 
 /// Refuses, before anything starts, a command that only Linux can finish for a killed run.
@@ -8,7 +7,9 @@ pub(super) fn check<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) 
     if !cfg!(target_os = "macos") {
         return Ok(());
     }
-    external(loaded, jobs).map_or(Ok(()), |why| Err(fault(why).boxed()))
+    external(loaded, jobs).map_or(Ok(()), |why| {
+        Err(Diagnostic::error(&CANNOT_START, why).boxed())
+    })
 }
 
 fn external<'a>(loaded: &Loaded, jobs: impl Iterator<Item = &'a JobId>) -> Option<String> {
