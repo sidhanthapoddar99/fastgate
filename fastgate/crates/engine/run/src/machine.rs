@@ -34,8 +34,9 @@ pub trait Share {
     }
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
-    /// The verified memory limit of a native gate's target allocation, in bytes.
-    fn gate_memory(&self) -> Option<u64> {
+    /// The memory, in bytes, that everything the run starts shares: its builds and its test
+    /// processes. `None` where no lease says it.
+    fn run_memory(&self) -> Option<u64> {
         None
     }
     /// Runtime bindings supplied by the verified lease.
@@ -57,10 +58,10 @@ pub trait Share {
     fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>>;
 }
 
-/// How many slots of `bytes_per_slot` the share funds: its width, within its gate memory.
+/// How many slots of `bytes_per_slot` the share funds: its width, within the run's memory.
 pub fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
     let width = share.width();
-    share.gate_memory().map_or(width, |memory| {
+    share.run_memory().map_or(width, |memory| {
         (memory / bytes_per_slot).min(u64::from(width)) as u32
     })
 }

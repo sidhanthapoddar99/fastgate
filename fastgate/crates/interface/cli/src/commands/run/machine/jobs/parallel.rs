@@ -225,8 +225,8 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
-        let memory = super::super::gate_memory(self.lease, &batch.builds);
-        batch.suites.open(&dir, memory).map_err(fault)?;
+        let memory = super::super::run_memory(self.lease, &batch.builds);
+        batch.suites.open(&dir, Some(memory)).map_err(fault)?;
         let driven = self.drive(&mut batch, &dir, steps);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
@@ -597,16 +597,16 @@ impl Driver<'_, '_> {
     }
 
     /// Lends the spare threads to the Rust targets that run while no ready target could start on
-    /// the run's free width, as one that needs more threads than are free cannot. A gate lends no
-    /// more slots than the cases its memory funds.
+    /// the run's free width, as one that needs more threads than are free cannot. It lends no
+    /// more slots than the cases the run's memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
         let can_borrow =
             |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
         if !batch.active.keys().any(can_borrow) || self.startable(batch) {
             return;
         }
-        let memory = super::super::gate_memory(self.lease, &batch.builds);
-        let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
+        let memory = super::super::run_memory(self.lease, &batch.builds);
+        let cases = fastgate_lang_rust::jobs::cases(batch.width, Some(memory));
         batch.lend_unclaimed(cases);
     }
 

@@ -226,12 +226,12 @@ pub(super) fn run(
     if width == 0 {
         let why = match req.languages.unfunded_case(t.run) {
             Some(memory) => format!(
-                "target `{}`: the gate grant cannot fund one {} ({} MiB)",
+                "target `{}`: the run's memory cannot fund one {} ({} MiB)",
                 t.name,
                 memory.what,
                 memory.bytes >> 20,
             ),
-            None => format!("target `{}`: the gate grant cannot fund one case", t.name),
+            None => format!("target `{}`: the run's memory cannot fund one case", t.name),
         };
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }

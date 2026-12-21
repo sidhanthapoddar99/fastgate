@@ -7,17 +7,17 @@ use std::collections::BTreeMap;
 // Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.
 pub const CASE_BYTES: u64 = 1536 << 20;
 // A compiler job shares the memory cap with its linker, artifacts and page cache.
-pub(crate) const JOB_BYTES: u64 = 2 << 30;
+pub const JOB_BYTES: u64 = 2 << 30;
 const JOBS: &str = "CARGO_BUILD_JOBS";
 
 /// Caps `CARGO_BUILD_JOBS` at what the share's memory funds, when the run is one queue job or the
-/// share has a gate memory limit. A smaller positive value the checkout or its environment asks
+/// share says what memory the run has. A smaller positive value the checkout or its environment asks
 /// for stays.
 pub fn limit(share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, String>) {
-    if !queue_job && share.gate_memory().is_none() {
+    if !queue_job && share.run_memory().is_none() {
         return;
     }
-    let width = funded(share.width(), share.gate_memory());
+    let width = funded(share.width(), share.run_memory());
     // Stay within this job's grant even if a checkout or its environment asks for more.
     let jobs = env.get(JOBS).map_or(width, |configured| {
         asked(configured).map_or(width, |jobs| jobs.min(width))
@@ -25,17 +25,17 @@ pub fn limit(share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, Stri
     env.insert(JOBS.into(), jobs.to_string());
 }
 
-/// The compiler jobs `width` threads fund within a gate's memory limit, and at least one.
-pub fn funded(width: u32, gate_memory: Option<u64>) -> u32 {
-    let width = gate_memory.map_or(width, |memory| {
+/// The compiler jobs `width` threads fund within the run's memory, and at least one.
+pub fn funded(width: u32, run_memory: Option<u64>) -> u32 {
+    let width = run_memory.map_or(width, |memory| {
         u32::try_from((memory / JOB_BYTES).min(u64::from(width))).unwrap_or(width)
     });
     width.max(1)
 }
 
-/// The test cases `width` threads run at once within a gate's memory limit.
-pub fn cases(width: u32, gate_memory: Option<u64>) -> u32 {
-    gate_memory.map_or(width, |memory| {
+/// The test cases `width` threads run at once within the run's memory.
+pub fn cases(width: u32, run_memory: Option<u64>) -> u32 {
+    run_memory.map_or(width, |memory| {
         u32::try_from(memory / CASE_BYTES).map_or(width, |cases| cases.min(width))
     })
 }
@@ -80,7 +80,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn the_cases_a_width_runs_stay_within_the_gate_memory() {
+    fn the_cases_a_width_runs_stay_within_the_runs_memory() {
         assert_eq!(cases(8, None), 8);
         assert_eq!(cases(8, Some(3 * CASE_BYTES)), 3);
         assert_eq!(cases(8, Some(CASE_BYTES - 1)), 0);
@@ -88,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn the_jobs_a_width_funds_stay_within_the_gate_memory() {
+    fn the_jobs_a_width_funds_stay_within_the_runs_memory() {
         assert_eq!(funded(8, None), 8);
         assert_eq!(funded(8, Some(3 * JOB_BYTES)), 3);
         assert_eq!(funded(2, Some(16 * JOB_BYTES)), 2);

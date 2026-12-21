@@ -56,7 +56,7 @@ pub(super) struct Reserved {
     builds: BuildFolder,
     claimed: Option<fastgate_queue::builds::Cache>,
     width: u32,
-    gate_memory: Option<u64>,
+    run_memory: Option<u64>,
 }
 
 /// Whether `lease` is a native gate's own grant.
@@ -64,9 +64,17 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
-/// Gates and runs with external services share the runner's remaining memory with builds.
-fn gate_memory(lease: &Lease, builds: &BuildFolder) -> Option<u64> {
-    (is_gate(lease) || lease.external_memory() > 0).then(|| builds.leaves(lease.runner_memory()))
+/// The memory the run's builds and test processes share: what its builds' folder and its services
+/// leave of its grant. A gate, or a run with services, whose share holds no compiler job or no case
+/// stops before it starts one. Any other run may have a cap below that size and still pass, because
+/// a small build takes less than the size it is charged, so it is counted as one compiler job: it
+/// runs one thing at a time, under its own hard limit.
+fn run_memory(lease: &Lease, builds: &BuildFolder) -> u64 {
+    let left = builds.leaves(lease.runner_memory());
+    if is_gate(lease) || lease.external_memory() > 0 {
+        return left;
+    }
+    left.max(fastgate_lang_rust::jobs::JOB_BYTES)
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -115,7 +123,7 @@ impl Reserved {
             );
         }
         let builds = BuildFolder::Disk("no Cargo build was placed".into());
-        let gate_memory = worker.then(|| gate_memory(&lease, &builds)).flatten();
+        let run_memory = worker.then(|| run_memory(&lease, &builds));
         let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
         Ok(Self {
             lease,
@@ -124,7 +132,7 @@ impl Reserved {
             builds,
             claimed: None,
             width,
-            gate_memory,
+            run_memory,
         })
     }
 
@@ -142,18 +150,18 @@ impl Reserved {
         held_clear(self.held_cap.as_ref())
     }
 
-    /// The memory limit of a gate's grant, which caps the compiler jobs any build may run.
     /// The threads this process may use.
     pub(super) fn width(&self) -> u32 {
         self.width
     }
 
-    pub(super) fn gate_memory(&self) -> Option<u64> {
-        self.gate_memory
+    /// The memory its builds and test processes share, for a worker.
+    pub(super) fn run_memory(&self) -> Option<u64> {
+        self.run_memory
     }
 
     /// Settles where this process's Cargo builds go: where its coordinator said, or in the RAM
-    /// folder it claims itself for `targets`, whose bytes come out of a gate's memory.
+    /// folder it claims itself for `targets`, whose bytes come out of the run's memory.
     pub(super) fn place_builds(
         &mut self,
         (job, plan): (Option<&TargetJob>, Option<&WorkerPlan>),
@@ -169,8 +177,8 @@ impl Reserved {
                 folder
             }
         };
-        if self.gate_memory.is_some() {
-            self.gate_memory = gate_memory(&self.lease, &self.builds);
+        if self.run_memory.is_some() {
+            self.run_memory = Some(run_memory(&self.lease, &self.builds));
         }
     }
 
@@ -281,7 +289,7 @@ fn worker_dirs(lease: &Lease) -> Result<Option<(PathBuf, PathBuf)>, Failure> {
 struct ShareOf {
     granted_at_ms: Option<u64>,
     width: u32,
-    gate_memory: Option<u64>,
+    run_memory: Option<u64>,
     lease_env: Vec<(String, String)>,
     unit: Option<fastgate_exec::isolation::Unit>,
     work_check: fastgate_run::machine::WorkCheck,
@@ -313,7 +321,7 @@ impl Machine for Reserved {
             granted_at_ms: (!self.lease.is_explicit_share() && !is_gate(&self.lease))
                 .then_some(self.lease.record().grant.at_ms),
             width,
-            gate_memory: self.gate_memory,
+            run_memory: self.run_memory,
             lease_env: env,
             unit: self
                 .slice
@@ -333,8 +341,8 @@ impl Share for ShareOf {
         self.width
     }
 
-    fn gate_memory(&self) -> Option<u64> {
-        self.gate_memory
+    fn run_memory(&self) -> Option<u64> {
+        self.run_memory
     }
 
     fn lease_env(&self) -> &[(String, String)] {

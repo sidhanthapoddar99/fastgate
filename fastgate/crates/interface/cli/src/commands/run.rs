@@ -584,7 +584,7 @@ fn targets(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<TargetResults, Failure> {
     let work = &run.work;
-    let memory = run.machine.gate_memory();
+    let memory = run.machine.run_memory();
     // Without a coordinator the targets run one at a time, each with the whole run.
     let alone = || fastgate_lang_rust::jobs::Funding {
         member: work.run_id.to_owned(),
