@@ -382,6 +382,33 @@ impl Store {
         self.allow_captured_start(registration, watch, disk, inherited, &|_| true)
     }
 
+    /// An abandoned registration still holds its grant. Authorize only
+    /// retirement, with the same disk and memory floors as a new capture.
+    pub fn authorize_service_stop(
+        &self,
+        owner: &Registration,
+        key: &str,
+        deadline: Option<std::time::Instant>,
+        allow: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        let disk = self.observe_start_disks(owner, &|_| false)?;
+        let _guard = self.admission_for_start(deadline)?;
+        let scan = self.scan()?;
+        let lease = scan
+            .registered(owner)
+            .ok_or_else(|| super::unknown(&owner.run, "missing cleanup reservation"))?;
+        let record = self.registered_launch(owner)?;
+        if !record.external_services.contains(key)
+            || self.launch_presence(&record) != Presence::Absent
+        {
+            return Err(super::unknown(&owner.run, "cleanup authority changed"));
+        }
+        disk.check(crate::disk::policies_for(&scan.leases, owner, |_| false))?;
+        self.start_floors(&Watch::for_lease(&lease.lease), &scan)?;
+        crate::launch::check_time(deadline, None)?;
+        allow()
+    }
+
     pub(crate) fn allow_captured_start(
         &self,
         registration: &Registration,

@@ -180,7 +180,8 @@ fn recovery_checks_new_members_of_declared_globs() {
         assert!(!p.run(GC, env).status.success());
         assert!(path.join("owner").exists());
         fs::remove_file(file).unwrap();
-        assert!(p.run(GC, env).status.success());
+        let (doc, out) = p.json(GC, env);
+        assert!(out.status.success(), "{doc}");
     });
 }
 
@@ -306,3 +307,5 @@ stop:
 }
 
 mod scripts;
+
+mod recovery;

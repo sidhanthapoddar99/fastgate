@@ -73,7 +73,7 @@ impl Workers {
             faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
         } else if borrower_gone && let Some(grant) = grant {
             for entry in self.held.iter().rev() {
-                if let Err(why) = cleanup::retire(grant.home(), entry, grant, &self.capture) {
+                if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
                     faults.push(format!("{} remains charged: {why}", entry.name));
                 }
             }

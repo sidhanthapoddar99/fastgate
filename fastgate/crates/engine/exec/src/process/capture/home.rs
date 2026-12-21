@@ -27,6 +27,14 @@ impl Session {
         true
     }
 
+    pub fn recovery_scope(&self) -> Result<String, String> {
+        Err("cleanup requires an independently recoverable scope".into())
+    }
+
+    pub fn recover_scope(_record: &str) -> Result<(), String> {
+        Err("cannot recover a foreign scope".into())
+    }
+
     pub fn new() -> Result<Self, Failed> {
         Ok(Self {
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,

@@ -175,7 +175,6 @@ impl RunSlice {
     }
 
     /// The ownership claim the run's scratch records for this slice.
-    #[cfg(test)]
     pub(crate) fn claim(&self) -> &SliceClaim {
         &self.claim
     }

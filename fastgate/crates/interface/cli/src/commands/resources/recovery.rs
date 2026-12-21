@@ -40,6 +40,7 @@ struct Row {
 
 #[derive(Default)]
 pub(super) struct Report {
+    automatic: bool,
     rows: Vec<Row>,
     errors: Vec<Diagnostic>,
     engine: std::cell::OnceCell<Result<Engine, String>>,
@@ -96,6 +97,8 @@ impl Report {
                         "retained"
                     }
                 }
+            } else if entry.stop.as_ref().is_some_and(|s| s.retried) {
+                "retained"
             } else if entry.instance.is_some() || entry.stop.is_some() {
                 "registered"
             } else {
@@ -117,6 +120,14 @@ impl Report {
                 std::path::Path::new(root),
                 entry,
                 retired,
+                self.automatic,
+                |key| {
+                    let store = retired.store.clone();
+                    let owner = retired.registration.clone();
+                    std::sync::Arc::new(move |_, deadline, allow| {
+                        store.authorize_service_stop(&owner, &key, deadline, allow)
+                    })
+                },
             );
         }
         let engine = self
@@ -176,7 +187,31 @@ pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
         store: lease.store(),
         registration: &lease.registration(),
     };
-    let mut report = Report::default();
+    let mut report = Report {
+        automatic: true,
+        ..Default::default()
+    };
     report.inspect(root(&home)?, &retired, keys, true);
     report.checked()
+}
+
+/// A failed recovery still owns its old grant. It cannot deny unrelated
+/// work that has already earned its own grant.
+pub(in crate::commands) fn after_admission(
+    lease: &Lease,
+    home: &Home,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<(), Failure> {
+    let mut report = Report {
+        automatic: true,
+        ..Default::default()
+    };
+    report.collect(lease.store(), home, true)?;
+    for why in report.errors {
+        warnings.push(Diagnostic::warning(
+            &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
+            why.cause,
+        ));
+    }
+    Ok(())
 }

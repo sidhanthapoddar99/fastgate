@@ -54,6 +54,7 @@ impl Worker<'_> {
             identity: answer.as_deref(),
         };
         if let Some(intent) = intent {
+            self.capture.recovery_scope()?;
             self.held
                 .push(intent.register(self.grant, self.dir, &env, &vars)?);
         }

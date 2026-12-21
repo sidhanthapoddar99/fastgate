@@ -64,6 +64,8 @@ pub struct Stop {
     pub folder: (u64, u64),
     pub data: (u64, u64),
     pub order: usize,
+    pub cleanup_scope: Option<String>,
+    pub retried: bool,
     pub phase: Phase,
 }
 

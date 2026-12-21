@@ -240,6 +240,15 @@ impl Store {
                 current.stage = super::Stage::Ended;
                 after = current;
             }
+            // After borrower retirement only one cleanup command runs at
+            // a time. Keep the full memory charge while returning idle CPU.
+            if !live
+                && !after.external_services.is_empty()
+                && ticket.allocation_parent().is_none()
+                && ticket.ask.slots.is_empty()
+            {
+                after.remaining_threads = Some(1);
+            }
             let prepared = self.stage_launch(&owner.run, &after, deadline)?;
             let lock = self.admission_for_start(Some(deadline))?;
             let current = self.service_launch(owner)?;

@@ -1,12 +1,11 @@
 //! The selection is already reduced to misses. Count private allocations,
 //! including repeat uses of one definition in independent commands.
-use super::{fault, recovery::Report};
+use super::fault;
 use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
 use fastgate_schedule::Request;
-use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
 #[derive(Default)]
@@ -52,10 +51,6 @@ impl Budget {
         let (_, ceiling) = queue.stable_capacity(request)?;
         self.runner(ceiling)?;
         request.ask.memory = request.ask.memory.saturating_add(self.bytes).min(ceiling);
-        // An orphan can hold the very grant we need. Reconcile before waiting.
-        let home = Home::open(&fastgate_store::locate()?)?;
-        let mut report = Report::default();
-        report.collect(&queue.store, &home, true)?;
-        report.checked()
+        Ok(())
     }
 }

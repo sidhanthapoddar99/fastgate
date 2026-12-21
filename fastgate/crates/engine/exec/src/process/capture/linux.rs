@@ -76,6 +76,32 @@ impl Session {
         self.slice.as_ref().map(|slice| slice.dir.as_path())
     }
 
+    /// Persist a verified cleanup slice before handing a stop command its gate.
+    pub fn recovery_scope(&self) -> Result<String, String> {
+        let slice = self
+            .slice
+            .as_ref()
+            .ok_or("cleanup requires an independently recoverable scope")?;
+        let name = self
+            .scratch
+            .path()
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid scope name")?;
+        let boot = fastgate_base::process::linux::boot_id().map_err(|e| e.to_string())?;
+        let claim = serde_json::to_string(slice.claim()).map_err(|e| e.to_string())?;
+        serde_json::to_string(&(boot, name, claim)).map_err(|e| e.to_string())
+    }
+
+    pub fn recover_scope(record: &str) -> Result<(), String> {
+        let (boot, name, claim): (String, String, String) =
+            serde_json::from_str(record).map_err(|_| "invalid recovery scope")?;
+        if fastgate_base::process::linux::boot_id().map_err(|e| e.to_string())? == boot {
+            scope::recover(&name, &claim).map_err(|e| e.why)?;
+        }
+        Ok(())
+    }
+
     pub fn new() -> Result<Self, Failed> {
         tree::with_parallel_children(|| Self::prepare(Placement::Independent))
             .map_err(Failed::Start)?

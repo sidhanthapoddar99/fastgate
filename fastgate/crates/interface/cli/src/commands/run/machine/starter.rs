@@ -148,6 +148,9 @@ impl Starter<'_> {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
         let lease = admitted.map_err(queue_fault)?;
+        if !work.loaded.project.resource.is_empty() {
+            crate::commands::resources::recovery::after_admission(&lease, self.home, warnings)?;
+        }
         Ok(Continue(Grant {
             lease,
             lane,

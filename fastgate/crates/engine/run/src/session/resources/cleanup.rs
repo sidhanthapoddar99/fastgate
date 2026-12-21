@@ -2,6 +2,7 @@
 //! until the pinned cleanup commands have proved retirement.
 mod plan;
 use super::ResourceGrant;
+use crate::machine::WorkCheck;
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
     atomic::{self, Written},
@@ -9,7 +10,7 @@ use fastgate_base::fs::{
     dir::Dir,
     flock::{self, FileLock},
 };
-use fastgate_exec::process::capture::Session;
+use fastgate_exec::process::capture::{ObservedExit, Retired, Session};
 use fastgate_resources::{Entry, Journal, Phase, Stop};
 use fastgate_store::Area;
 use fastgate_workspace::config::{Loaded, keys::resource::Bindings};
@@ -66,6 +67,8 @@ impl<'a> Intent<'a> {
             folder: parent.identity(),
             data: data.identity(),
             order,
+            cleanup_scope: None,
+            retried: false,
             phase: Phase::Staging,
         });
         if let Err(why) = grant.change(None, Some(&entry.encode()?)) {
@@ -140,16 +143,46 @@ fn lock(parent: &Claimed) -> Result<FileLock, String> {
     FileLock::try_exclusive(file).map_err(|_| "resource cleanup is already running".into())
 }
 
-pub fn recover_resource(home: &Path, entry: &Entry, journal: &dyn Journal) -> Result<(), String> {
+pub fn recover_resource(
+    home: &Path,
+    entry: &Entry,
+    journal: &dyn Journal,
+    automatic: bool,
+    check: impl Fn(String) -> WorkCheck,
+) -> Result<(), String> {
+    if automatic
+        && entry
+            .stop
+            .as_ref()
+            .is_some_and(|s| s.retried && matches!(s.phase, Phase::Ready { .. }))
+    {
+        return Err(
+            "automatic retry exhausted. Verify ownership and use fastgate resources gc".into(),
+        );
+    }
     let capture = Session::new().map_err(|_| "cannot supervise stop")?;
-    retire(home, entry, journal, &capture)
+    close(home, entry, journal, &capture, Some(automatic), |key| {
+        Ok(check(key))
+    })
 }
 
 pub(super) fn retire(
+    grant: &dyn ResourceGrant,
+    entry: &Entry,
+    capture: &Session,
+) -> Result<(), String> {
+    close(grant.home(), entry, grant, capture, None, |_| {
+        grant.probe_check()
+    })
+}
+
+fn close(
     home: &Path,
     entry: &Entry,
     journal: &dyn Journal,
     capture: &Session,
+    recovery: Option<bool>,
+    check: impl FnOnce(String) -> Result<WorkCheck, String>,
 ) -> Result<(), String> {
     let stop = entry.stop.as_ref().ok_or("missing stop receipt")?;
     let path = path(home, entry);
@@ -162,12 +195,30 @@ pub(super) fn retire(
         return journal.change(Some(&key), None);
     }
     let parent = Claimed::reopen_claim(&path, stop.folder)?;
-    let guard = lock(&parent)?;
+    let _guard = lock(&parent)?;
     let mut current = key;
     if let Phase::Ready { digest } = &stop.phase {
-        execute(&parent, &guard, digest, capture)?;
         let mut done = entry.clone();
-        done.stop.as_mut().ok_or("missing receipt")?.phase = Phase::Stopped;
+        let next = done.stop.as_mut().ok_or("missing receipt")?;
+        // An ordinary stop remains inside the worker's already recorded
+        // queue tree. Only a separate collector needs a new slice claim.
+        if let Some(automatic) = recovery {
+            next.retried |= automatic;
+            next.cleanup_scope = Some(capture.recovery_scope()?);
+        }
+        let now = done.encode()?;
+        // The compare-and-swap rejects a stale collector even after it
+        // obtains the directory lock. Only this owner can retire a prior slice.
+        if let Some(scope) = &stop.cleanup_scope {
+            journal.change(Some(&current), Some(&current))?;
+            Session::recover_scope(scope)?;
+        }
+        journal.change(Some(&current), Some(&now))?;
+        current = now;
+        execute(&parent, digest, capture, &*check(current.clone())?)?;
+        let completed = done.stop.as_mut().ok_or("missing receipt")?;
+        completed.phase = Phase::Stopped;
+        completed.cleanup_scope = None;
         let stopped = done.encode()?;
         journal.change(Some(&current), Some(&stopped))?;
         current = stopped;
@@ -186,9 +237,9 @@ pub(super) fn retire(
 
 fn execute(
     parent: &Claimed,
-    guard: &FileLock,
     expected: &str,
     capture: &Session,
+    check: fastgate_exec::process::capture::WorkCheck<'_>,
 ) -> Result<(), String> {
     let bytes = parent
         .read_bounded(RECORD, MAX)?
@@ -205,10 +256,12 @@ fn execute(
         let left = until
             .checked_duration_since(Instant::now())
             .ok_or("resource stop timed out")?;
-        let out = guard
-            .shared_with_child(|| capture.run(&cmd, left, 64 * 1024))
-            .map_err(|_| "cannot keep the resource lock through cleanup")?;
-        if !out.is_ok_and(|result| result.code == Some(0)) {
+        let out = capture
+            .run_redirected_observed(&cmd, left, None, check, &mut |_| Instant::now() >= until);
+        if out.retired != Retired::Proved {
+            return Err("stop did not prove retirement".into());
+        }
+        if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             failed = true;
         }
     }
@@ -242,10 +295,15 @@ fn resource_staging_crash_only_erases_the_claimed_private_files() {
         folder: parent.identity(),
         data: data.identity(),
         order: 0,
+        cleanup_scope: None,
+        retried: false,
         phase: Phase::Staging,
     });
     parent.write_once(RECORD, b"incomplete record").unwrap();
     let journal = Record(std::cell::Cell::new(false));
-    recover_resource(home.path(), &entry, &journal).unwrap();
+    recover_resource(home.path(), &entry, &journal, false, |_| {
+        panic!("staging ran a command")
+    })
+    .unwrap();
     assert!(journal.0.get() && !parent.path().exists());
 }

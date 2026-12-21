@@ -10,7 +10,7 @@ Use `fastgate config schema --resource` to print the JSON schema for one YAML re
 
 Use `fastgate resources status --json` to list this home’s registrations. This reads the queue. It never runs a probe. A registration says who holds the reservation. Use the recipe’s readiness check to establish that a service works.
 
-`fastgate resources gc` tries recorded stop commands for abandoned registrations. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. A later run can also attempt recovery before asking for room. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
+`fastgate resources gc` tries recorded stop commands for abandoned registrations. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. Fastgate permits one automatic retry after the original worker has retired, at shutdown or after a later run gains admission. If it fails, the reservation remains visible. Use explicit recovery if an old reservation leaves too little room to admit the next run. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
 
 ## Run in another folder or worktree
 

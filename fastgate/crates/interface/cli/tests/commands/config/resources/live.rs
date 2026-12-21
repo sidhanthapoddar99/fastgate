@@ -25,6 +25,12 @@ assert reply.status == 200, reply.status
 with open(os.environ["LOG"],"ab") as f: f.write(reply.read())
 "#;
 
+fn docker() -> Command {
+    let mut command = Command::new("docker");
+    command.args(["--host", "unix:///var/run/docker.sock"]);
+    command
+}
+
 fn checked(cmd: &mut Command) {
     let out = cmd.output().unwrap();
     assert!(out.status.success(), "{cmd:?}: {}", stderr(&out));
@@ -35,7 +41,7 @@ struct Images(String);
 impl Drop for Images {
     fn drop(&mut self) {
         for tag in ["current", "one", "two"] {
-            let _ = Command::new("docker")
+            let _ = docker()
                 .args(["image", "rm", &format!("{}:{tag}", self.0)])
                 .output();
         }
@@ -60,7 +66,7 @@ impl Images {
                 "server",
                 "version",
             ]));
-            checked(Command::new("docker").current_dir(dir).args([
+            checked(docker().current_dir(dir).args([
                 "image",
                 "import",
                 "image.tar",
@@ -72,7 +78,7 @@ impl Images {
     }
 
     fn point(&self, tag: &str) {
-        checked(Command::new("docker").args([
+        checked(docker().args([
             "tag",
             &format!("{}:{tag}", self.0),
             &format!("{}:current", self.0),
@@ -117,6 +123,11 @@ def save(cid):
     (d/'id').write_text(cid+' '+volume)
     event('made '+cid+' '+volume)
 def stop():
+    if (log.parent/'borrower').exists():
+        import fcntl
+        with (log.parent/'borrower').open() as handle:
+            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            event('borrower retired')
     if not (d/'id').exists():
         cid=docker('ps','-aq','--no-trunc','--filter','label=owner='+token)
         if not cid: raise RuntimeError('create outcome unknown')
@@ -126,11 +137,17 @@ def stop():
         assert inspect(cid)==volume
         docker('stop','-t','2',cid)
         docker('rm',cid)
+        if (log.parent/'interrupt').exists():
+            event('volume pending')
+            raise RuntimeError('interrupted after removal')
     if docker('volume','ls','-q','--filter','name=^'+volume+'$'):
         docker('volume','rm',volume)
     event('gone '+cid+' '+volume)
 def start():
     cid=docker('create','--pull=never','--name',name,'--label','owner='+token,'-e','MODE=fixture','-v','/private','-p','127.0.0.1::8080',os.environ['FASTGATE_IDENTITY'],'/server')
+    if (log.parent/'lost').exists():
+        event('reply lost '+cid+' '+inspect(cid))
+        raise RuntimeError('lost reply')
     save(cid)
     docker('start',cid)
 def ready():
@@ -183,7 +200,7 @@ fn retired(events: &Path, expected: usize) {
         assert!(text.contains(&format!("gone {pair}")), "{text}");
         let (id, volume) = pair.split_once(' ').unwrap();
         for args in [["container", "inspect", id], ["volume", "inspect", volume]] {
-            let out = Command::new("docker").args(args).output().unwrap();
+            let out = docker().args(args).output().unwrap();
             assert!(
                 !out.status.success() && stderr(&out).to_lowercase().contains("no such"),
                 "{out:?}"
@@ -240,7 +257,7 @@ fn cancellation_retires_the_test_before_the_exact_external_instance() {
         let notice = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = notice.local_addr().unwrap();
         let client = format!(
-            "{CLIENT}\nimport socket\nsocket.create_connection(('127.0.0.1',{}),30).recv(1)\n",
+            "{CLIENT}\nimport socket,fcntl,signal\nfrom pathlib import Path\nlock=(Path(os.environ['LOG']).parent/'borrower').open('w')\nfcntl.flock(lock,fcntl.LOCK_EX)\nif not os.fork():signal.pause()\nsocket.create_connection(('127.0.0.1',{}),30).recv(1)\n",
             addr.port()
         );
         fs::write(p.dir.path().join("client.py"), client).unwrap();
@@ -270,6 +287,13 @@ fn cancellation_retires_the_test_before_the_exact_external_instance() {
             let result = worker.join().unwrap();
             drop(socket);
             assert!(!result.status.success());
+            let proof = fs::read_to_string(events).unwrap();
+            assert!(
+                proof.contains("borrower retired")
+                    && proof.contains("gone ")
+                    && !proof.contains("temporarily unavailable"),
+                "{proof}"
+            );
             let (gc, out) = p.json(&["resources", "gc", "--json"], env);
             assert!(
                 out.status.success(),
@@ -278,5 +302,30 @@ fn cancellation_retires_the_test_before_the_exact_external_instance() {
             );
             retired(events, 1);
         });
+    });
+}
+
+#[test]
+fn lost_create_reply_and_interrupted_volume_retirement_reconcile_by_exact_id() {
+    with_service(|p, _, _, events, env| {
+        let dir = events.parent().unwrap();
+        for path in ["lost", "interrupt"] {
+            fs::write(dir.join(path), "").unwrap();
+        }
+        let (doc, out) = p.json(&["run", "a", "--json"], env);
+        assert!(!out.status.success(), "{doc}");
+        let before = fs::read_to_string(events).unwrap();
+        assert!(
+            before.contains("reply lost ") && before.contains("volume pending"),
+            "{before}"
+        );
+        fs::remove_file(dir.join("interrupt")).unwrap();
+        let (gc, out) = p.json(&["resources", "gc", "--json"], env);
+        assert!(
+            out.status.success(),
+            "{gc} {:?}",
+            fs::read_to_string(events)
+        );
+        retired(events, 1);
     });
 }
