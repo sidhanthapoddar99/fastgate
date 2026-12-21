@@ -4,8 +4,9 @@
 #   v0.2.0-rc.1  builds, tries and gates the same way, and publishes nothing
 # The gate starts beside the builds, split over several machines: one runs the static rungs, and the
 # test rung is cut into shards named by test name filters, with a last shard that runs every test the
-# others leave. Nothing is published unless every part of the gate passed. A Windows job runs the exec
-# and queue tests on real Windows beside the gate, and does not block a release yet.
+# others leave. A macOS job runs the tests that only a Mac can run. Nothing is published unless every
+# part of the gate and the macOS job passed. A Windows job runs the exec and queue tests on real
+# Windows beside them, and does not block a release yet.
 # The systems ship in three groups, Linux, macOS and Windows, each on x86_64 and arm64. A group ships
 # only when both its files built and passed their try. A group that did not stays on an earlier
 # version, the release notes say why, and install.sh finds that version; the others ship without it.
@@ -320,7 +321,39 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The one job publish needs: it runs only when the static job and every test shard passed.
+  # The tests that only a Mac can run: the macOS backend, the CLI's macOS tests and the unit tests of
+  # resources, which macOS runs another way than Linux. Publish needs this job.
+  macos-tests:
+    needs: plan
+    name: macos tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: The pinned host toolchain
+        working-directory: fastgate
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: Test
+        run: |
+          set -o pipefail
+          bash scripts/release/macos-tests.sh 2>&1 | tee "$RUNNER_TEMP/macos-tests.log"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-tests-log-${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/macos-tests.log
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  # The one job of the gate publish needs: it runs only when the static job and every shard passed.
   gate:
     needs: [gate-static, gate-tests]
     name: gate passed
@@ -367,12 +400,13 @@ jobs:
           overwrite: true
 
   publish:
-    needs: [plan, groups, gate]
-    # It ships when the whole gate passed and at least one group passed; a failed group does not hold
-    # the others back, and a failed or skipped gate holds everything back.
+    needs: [plan, groups, gate, macos-tests]
+    # It ships when the whole gate and the macOS tests passed and at least one group passed; a failed
+    # group does not hold the others back, and a failed or skipped gate or macOS job holds everything
+    # back.
     if: >-
-      ${{ !cancelled() && needs.gate.result == 'success' && needs.groups.result == 'success'
-      && needs.groups.outputs.any == 'true' && !contains(github.ref_name, '-') && needs.plan.outputs.state == 'new' }}
+      ${{ !cancelled() && needs.gate.result == 'success' && needs.macos-tests.result == 'success'
+      && needs.groups.result == 'success' && needs.groups.outputs.any == 'true' && !contains(github.ref_name, '-') && needs.plan.outputs.state == 'new' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

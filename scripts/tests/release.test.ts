@@ -265,7 +265,7 @@ type Shard = { shard: string; tests: string };
 const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release-fastgate.yml")).text()) as {
   jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { "working-directory"?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
 };
-const GATE_JOBS = ["gate-static", "gate-tests", "gate"];
+const GATE_JOBS = ["gate-static", "gate-tests", "macos-tests", "gate"];
 const needs = (job: string) => [workflow.jobs[job].needs ?? []].flat();
 const SHARDS = workflow.jobs["gate-tests"].strategy!.matrix.include;
 const words = (shard: Shard) => shard.tests.trim().split(/\s+/);
@@ -275,13 +275,15 @@ test("the gate jobs run on every tag, a test tag too, and start beside the build
     expect(workflow.jobs[job]).toBeDefined();
     expect(workflow.jobs[job].if ?? "").not.toContain("ref_name");
   }
-  for (const job of ["gate-static", "gate-tests"]) expect(needs(job)).toEqual(["plan"]);
+  for (const job of ["gate-static", "gate-tests", "macos-tests"]) expect(needs(job)).toEqual(["plan"]);
   expect(needs("gate")).toEqual(["gate-static", "gate-tests"]);
 });
 
-test("publish needs every gate job, and a gate that did not pass ships nothing", () => {
-  expect(needs("publish")).toContain("gate");
-  expect(workflow.jobs.publish.if).toContain("needs.gate.result == 'success'");
+test("publish needs every gate job and the macOS tests, and one that did not pass ships nothing", () => {
+  for (const job of ["gate", "macos-tests"]) {
+    expect(needs("publish")).toContain(job);
+    expect(workflow.jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
+  }
   const text = JSON.stringify(workflow.jobs.publish);
   expect(text).not.toContain("checks.sh");
 });
@@ -340,7 +342,7 @@ test("the static gate lets the toolchain file select its cross targets despite m
 test("the test shards install the pinned toolchain, and tee keeps a failing gate red", () => {
   const steps = workflow.jobs["gate-tests"].steps;
   expect(steps.some((s) => (s.run ?? "").trim() === "rustup toolchain install")).toBe(true);
-  for (const job of ["gate-static", "gate-tests"]) {
+  for (const job of ["gate-static", "gate-tests", "macos-tests"]) {
     const tees = workflow.jobs[job].steps.filter((s) => (s.run ?? "").includes("| tee"));
     expect(tees.length).toBe(1);
     for (const s of tees) expect(s.run!).toContain("set -o pipefail");
@@ -428,6 +430,36 @@ test("a test scope that systemd refuses could not run, and never reads as a fail
   expect(done.out).toContain("systemd-run --user could not start one");
   expect(done.out).not.toContain("cargo-args:");
   expect(done.code).toBe(3);
+});
+
+// macos-tests.sh against a stand-in for cargo, which passes one test for each filter it got but the
+// one named `gone`, and one test when it got none; a package named in `red` fails.
+async function fake_macos(gone = "", red = "") {
+  const bin = await mkdtemp(join(fixture, "mac-"));
+  await writeFile(join(bin, "cargo"), `#!/usr/bin/env bash
+printf 'cargo-args: %s\\n' "$*"
+package=$5
+while [[ $1 != -- ]]; do shift; done; shift
+(( $# )) || set -- any
+for filter; do [[ $filter == "${gone}" ]] || printf 'test %s::one ... ok\\n' "$filter"; done
+[[ $package != "${red}" ]]
+`, { mode: 0o755 });
+  const done = Bun.spawnSync(["bash", "scripts/release/macos-tests.sh"], { cwd: root,
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME! } });
+  return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
+}
+
+test("the macOS tests pass only when every group passed and every filter ran a test", async () => {
+  const green = await fake_macos();
+  expect(green.code).toBe(0);
+  expect(green.out).toContain("-p fastgate --test integration --");
+  const gone = await fake_macos("process::capture");
+  expect(gone.code).toBe(1);
+  expect(gone.out).toContain("no test passed for 'process::capture' in -p fastgate-exec --lib");
+  const red = await fake_macos("", "fastgate-exec");
+  expect(red.code).toBe(1);
+  // A failed group does not hide the others.
+  expect(red.out).toContain("-p fastgate --test integration --");
 });
 
 // The shards rest on libtest: under `-- <filters>` a test runs when its name holds one of them, and

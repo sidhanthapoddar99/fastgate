@@ -5,8 +5,11 @@
 #
 # It lays the folder's archives out as a release of <version>, with their SHA256SUMS, installs the one
 # for this system from there with install.sh, then uses it on a new Rust project: a first run
-# passes, an unchanged one answers from its last pass, and a broken test fails. It exits 1 at the first
-# step that does not. Needs git, curl and cargo. With TRY_WORK set, it works in that folder and keeps it.
+# passes, an unchanged one answers from its last pass, and a broken test fails. On Linux and macOS a
+# second project gives its test a server that fastgate starts, watches and ends, and a third one's
+# server fails to start: its lines are shown and its secret is not. Windows has no resources. It exits
+# 1 at the first step that does not. Needs git, curl and cargo, and no Docker. With TRY_WORK set, it
+# works in that folder and keeps it.
 set -euo pipefail
 (( $# == 2 )) || { echo "usage: try-binary.sh <folder> <version>" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -48,8 +51,8 @@ printf 'target/\n' > .gitignore
 git init -q; cargo generate-lockfile --offline
 git add -A; git -c user.name=sample -c user.email=sample@localhost commit -qm sample
 
-run() { # <expected exit code> <text the output holds> <arguments…>
-  local want=$1 text=$2 said code=0; shift 2
+run() { # <expected exit code> <text the output holds> <arguments…>; the output stays in $said
+  local want=$1 text=$2 code=0; shift 2
   echo "· fastgate $*"
   said=$(fastgate "$@" 2>&1) || code=$?
   printf '%s\n' "$said" | sed 's/^/    /'
@@ -80,4 +83,47 @@ write_lib 4
 run 1 'red' run
 write_lib 3
 run 0 'green' run
+
+# with_resource <folder> <resource file's text> — a new project, whose one test needs the resource.
+with_resource() {
+  mkdir -p "$work/$1/.fastgate/resources" "$work/$1/.fastgate/boundaries"; cd "$work/$1"
+  : > fastgate.toml
+  printf '%s\n' "$2" > .fastgate/resources/web.yaml
+  cat > .fastgate/boundaries/api.toml <<'TOML'
+paths = ["**"]
+[target.smoke]
+runner = "command"
+command = ["sh", "smoke.sh"]
+resources = ["web"]
+TOML
+  # The test reaches the server, and leaves its process ID outside the project.
+  printf 'set -eu\nkill -0 "$SERVER"\necho "$SERVER" > ../%s.pid\n' "$1" > smoke.sh
+  git init -q; git add -A
+  git -c user.name=sample -c user.email=sample@localhost commit -qm sample
+}
+if command -v cygpath >/dev/null; then
+  echo "· resources need Linux or macOS, so this system tries none"
+else
+  with_resource server 'inputs: []
+start:
+  - run: [sh, -c, "echo $$ > \"$FASTGATE_DIR/pid\"; exec sleep 300"]
+    background: true
+ready:
+  - run: [sh, -c, "until [ -s \"$FASTGATE_DIR/pid\" ]; do sleep 0.1; done; echo \"SERVER=$(cat \"$FASTGATE_DIR/pid\")\" > \"$FASTGATE_ENV\""]
+stop: []'
+  run 0 'green' run
+  [[ -s $work/server.pid ]] || die "the test that needs the server never ran"
+  ! kill -0 "$(cat "$work/server.pid")" 2>/dev/null || die "the server outlived the run"
+
+  secret='try-secret-value'
+  with_resource broken "inputs: []
+start:
+  - run: [sh, -c, 'echo \"token \$API_TOKEN\"; echo the port is taken >&2; exit 3']
+    env: {API_TOKEN: $secret}
+stop: []"
+  run 3 'the port is taken' run
+  [[ $said == *'token [redacted]'* ]] || die "the failed start did not show its first line with the secret hidden"
+  [[ $said != *"$secret"* ]] || die "the failed start showed its secret"
+  [[ ! -e $work/broken.pid ]] || die "the test ran although its server never started"
+fi
 echo "✓ fastgate $version works on $(uname -sm)"
