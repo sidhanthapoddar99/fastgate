@@ -758,7 +758,7 @@ fn launcher_argv(
     let mut out = match launcher {
         Some(l) if !l.is_empty() => l.to_vec(),
         _ => {
-            let exe = std::env::current_exe().map_err(|e| {
+            let exe = fastgate_base::own_program::startable().map_err(|e| {
                 let why = format!("fastgate cannot find itself: {e}");
                 Diagnostic::error(&code::COMMAND_NOT_RUN, why)
             })?;

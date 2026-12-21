@@ -2,6 +2,7 @@
 //! around them.
 
 use super::{Built, rust_action_json};
+use crate::verdict_cache::around::Inherits;
 use fastgate_workspace::config::{
     GoTest, Loaded, PerFile, Run, RunKind, Step, Suite, SuiteTool, de::Sourced,
 };
@@ -16,7 +17,7 @@ use std::{ffi::OsString, path::Path};
 pub(in crate::verdict_cache) fn action(
     loaded: &Loaded,
     (target, run): (&str, &Run),
-    steps: &[(&str, &Step)],
+    (steps, inherits): (&[(&str, &Step)], &Inherits),
     built: Built,
 ) -> Option<Vec<OsString>> {
     let (kind, words) = match &run.kind {
@@ -34,7 +35,7 @@ pub(in crate::verdict_cache) fn action(
         RunKind::Suite(suite) => ("test:suite", vec![typed(&SuiteAction::of(suite))]),
         RunKind::Parts(_) => return None,
     };
-    let around = AroundAction::of(loaded, target, steps);
+    let around = AroundAction::of(loaded, target, steps, inherits);
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
     let mut action: Vec<OsString> = match around {
         None => vec![kind.into(), cwd.into()],
@@ -77,12 +78,21 @@ struct StepAction<'a> {
     wrap: &'a [String],
     /// The config's own text, where `{root}` stands for the checkout's path in every worktree.
     env: Option<&'a BTreeMap<String, Sourced<String>>>,
+    /// What the step inherits for each name the target's own `env` sets and its own does not,
+    /// because the target's value hides it from the target's environment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inherits: Option<&'a BTreeMap<String, Option<String>>>,
     inputs: Vec<&'a str>,
     outputs: Vec<&'a str>,
 }
 
 impl<'a> AroundAction<'a> {
-    fn of(loaded: &'a Loaded, target: &str, steps: &[(&'a str, &'a Step)]) -> Option<Self> {
+    fn of(
+        loaded: &'a Loaded,
+        target: &str,
+        steps: &[(&'a str, &'a Step)],
+        inherits: &'a Inherits,
+    ) -> Option<Self> {
         let run = &loaded.config.runs[target];
         let wrap = &run.wrap;
         let database = run.database.as_deref();
@@ -97,7 +107,7 @@ impl<'a> AroundAction<'a> {
             wrap,
             steps: steps
                 .iter()
-                .map(|(name, step)| StepAction::of(loaded, name, step))
+                .map(|(name, step)| StepAction::of(loaded, (name, step), inherits.get(*name)))
                 .collect(),
             checkout: own.then(checkout),
             left_out,
@@ -107,7 +117,11 @@ impl<'a> AroundAction<'a> {
 }
 
 impl<'a> StepAction<'a> {
-    fn of(loaded: &'a Loaded, name: &'a str, step: &'a Step) -> Self {
+    fn of(
+        loaded: &'a Loaded,
+        (name, step): (&'a str, &'a Step),
+        inherits: Option<&'a BTreeMap<String, Option<String>>>,
+    ) -> Self {
         let Step {
             argv,
             inputs,
@@ -122,6 +136,7 @@ impl<'a> StepAction<'a> {
             argv,
             wrap,
             env: loaded.project.step.get(name).map(|def| &def.value.env),
+            inherits,
             inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
             outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
         }

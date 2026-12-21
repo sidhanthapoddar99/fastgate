@@ -19,6 +19,7 @@ mod steps;
 mod target;
 mod watchers;
 
+pub(crate) use environment::inherited;
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use go_flags::GoFlags;
 pub(crate) use parts::case_name;

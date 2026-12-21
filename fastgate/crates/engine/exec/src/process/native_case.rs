@@ -255,7 +255,7 @@ fn stopped() -> io::Error {
 
 #[cfg(unix)]
 fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Command> {
-    let mut supervisor = Command::new(std::env::current_exe()?);
+    let mut supervisor = Command::new(fastgate_base::own_program::startable()?);
     supervisor
         .current_dir(request.cwd)
         .arg(HELPER)
