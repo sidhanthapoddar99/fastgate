@@ -2,7 +2,9 @@
 
 use super::trail::Choice;
 use super::{App, Effect, Need, listing};
-use crate::pages::{Enter, Fixed, Item, Page, PageModel, RowKey, Section};
+use crate::pages::runs::window::{self as runs_window, NEAR};
+use crate::pages::{Enter, Fixed, Item, Page, PageModel, Paged, RowKey, Section};
+use fastgate_status::{RunsAnchor, RunsAsk};
 
 /// The open page, worked out once and drawn many times.
 pub(crate) struct Shown {
@@ -25,6 +27,11 @@ impl Shown {
     /// The heading this listed row stands under inside its box.
     pub(crate) fn heading(&self, row: usize) -> Option<&'static str> {
         self.model.heading(*self.rows.get(row)?)
+    }
+
+    /// Where the rows stand in the longer list the store read them from.
+    pub(crate) fn paged(&self) -> Option<Paged> {
+        self.model.paged()
     }
 
     /// The identity of every listed row.
@@ -84,10 +91,11 @@ impl App {
             self.agents = crate::cx::Agents::Reading;
             effects.push(Effect::ReadIntegrations);
         }
-        let need = std::mem::replace(&mut self.need, Need::Nothing);
-        if need != Need::Nothing {
-            self.remake(need);
-        }
+        // The list asked for is known before the page is made, so a window of another list is not
+        // taken for it.
+        let asked = self.runs_asked.clone();
+        self.runs_asked = self.runs_window();
+        self.remake_now();
         self.scroll();
         let cases = self.page == Page::Speed;
         if cases != (before == Page::Speed) {
@@ -101,6 +109,10 @@ impl App {
             self.runs_of.clone_from(&self.scope.project);
             effects.push(Effect::ReadRunsOf(self.runs_of.clone()));
         }
+        self.runs_asked = self.runs_window();
+        if self.runs_asked != asked {
+            effects.push(Effect::ReadRunsWindow(self.runs_asked.clone()));
+        }
         let row = self.position();
         let row = row.and_then(|row| self.shown.as_ref()?.item(row));
         if let Some(key) = row
@@ -110,6 +122,39 @@ impl App {
         {
             effects.push(Effect::About(key));
         }
+    }
+
+    /// The window of runs the Runs page needs: about the top for the page's own first row, the
+    /// bottom after End past the runs read, and about the selected run once it comes near an edge
+    /// of them past which the list goes on. Else the window asked for stays. `None` on any other
+    /// page.
+    fn runs_window(&self) -> Option<RunsAsk> {
+        if self.page != Page::Runs {
+            return None;
+        }
+        let cx = self.cx()?;
+        let state = self.state();
+        let list = runs_window::ask(&cx, state.sort, &state.find);
+        let asked = self.runs_asked.as_ref();
+        let asked = asked.filter(|a| runs_window::same_list(a, &list));
+        let anchor = match (asked, &state.choice) {
+            _ if self.runs_end => RunsAnchor::Bottom,
+            (None, _) | (_, Choice::Lead) => RunsAnchor::Top,
+            (Some(asked), Choice::Row { .. }) => self
+                .near_edge()
+                .map_or_else(|| asked.anchor.clone(), RunsAnchor::Run),
+        };
+        Some(RunsAsk { anchor, ..list })
+    }
+
+    /// The selected run, when it stands near an edge of the runs read past which the list goes on.
+    fn near_edge(&self) -> Option<String> {
+        let shown = self.shown.as_ref()?;
+        let (paged, at, rows) = (shown.paged()?, self.position()?, shown.rows.len());
+        let up = at < NEAR && paged.offset > 0;
+        let down = at + NEAR >= rows && paged.offset + rows < paged.total;
+        let key = &shown.item(at)?.key.0;
+        (up || down).then(|| key.strip_prefix("run:").map(str::to_owned))?
     }
 
     /// Lists the page again now, where a step must know at once which row it holds.
@@ -128,16 +173,45 @@ impl App {
         let (fixed, model) = crate::pages::model(self.page, &cx);
         let sort = state.sort.checked_sub(1);
         let sort = sort.and_then(|at| Some((at, fixed.sorts.get(at)?)));
+        // The store found and ordered a window's rows.
+        let rows = match model.paged() {
+            Some(_) => (0..fixed.items.len()).collect(),
+            None => listing::listed(&fixed.items, sort, &state.find),
+        };
+        let moved = self
+            .shown
+            .as_ref()
+            .and_then(Shown::paged)
+            .zip(model.paged());
         let shown = Shown {
-            rows: listing::listed(&fixed.items, sort, &state.find),
+            rows,
             sections: model.sections(&cx),
             fixed,
             model,
         };
         let mut choice = state.choice.clone();
-        let other = choice.settle(&shown.keys(), need == Need::Document);
+        let bottom = self.runs_end
+            && self
+                .runs_asked
+                .as_ref()
+                .is_some_and(|a| a.anchor == RunsAnchor::Bottom);
+        let ended = bottom
+            && shown
+                .paged()
+                .is_some_and(|p| p.offset + shown.rows.len() >= p.total);
+        let other = !ended && choice.settle(&shown.keys(), need == Need::Document);
+        let last = shown.rows.len().checked_sub(1);
         self.shown = Some(shown);
         self.state_mut().choice = choice;
+        // A window that moved keeps the same runs on the screen.
+        if let Some((before, now)) = moved {
+            let top = self.state().top + before.offset;
+            self.state_mut().top = top.saturating_sub(now.offset);
+        }
+        if let (true, Some(last)) = (ended, last) {
+            self.runs_end = false;
+            self.select(last);
+        }
         if other {
             self.say("The selected row is gone. The one in its place is selected.");
         }

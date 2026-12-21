@@ -344,6 +344,10 @@ fn looking(app: &App) -> Option<Line<'static>> {
         Mode::Page | Mode::Finding => {
             let shown = app.shown.as_ref()?;
             let (some, all) = (shown.rows.len() as u64, shown.fixed.items.len() as u64);
+            // The store found a window's rows, and counts the whole list.
+            let (some, all) = shown
+                .paged()
+                .map_or((some, all), |p| (p.total as u64, p.all as u64));
             let count = format!("{} of {} match", fmt::number(some), fmt::number(all));
             let typing = matches!(app.mode, Mode::Finding);
             ("find", &app.state().find, typing, count)

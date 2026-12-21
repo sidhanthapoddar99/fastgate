@@ -4,7 +4,7 @@ use super::{HARBOR, ROOMY, all_stored, at, commands, config, reusing, rows, said
 use crate::model::speed::{Change, speed_rows};
 use crate::model::totals::Range;
 use crate::testing::story;
-use fastgate_status::{Part, Status};
+use fastgate_status::{Part, Spread, Status};
 
 const REUSE: &str = "Reuse a pass";
 
@@ -102,7 +102,7 @@ fn reuse_needs_enough_runs_and_a_target_that_shows_the_way() {
     let mut few = reusing();
     let days = commands(&mut few).targets.iter_mut();
     days.filter(|d| d.target == "fastgate" && d.age > 0)
-        .for_each(|d| d.full_ms.clear());
+        .for_each(|d| d.full = Spread::default());
     assert!(!reuses(&few), "nine full runs");
     let mut alone = reusing();
     commands(&mut alone).targets.retain(|d| d.target != "cli");
@@ -135,7 +135,7 @@ fn a_target_is_not_named_twice_for_one_slowdown() {
     // It is no slower than last week, so the project's own analysis still has its say.
     let days = commands(&mut doc).targets.iter_mut();
     days.filter(|d| d.project == HARBOR && d.target == "api" && d.age > 6)
-        .for_each(|d| d.full_ms.clear());
+        .for_each(|d| d.full = Spread::default());
     assert_eq!(count(&doc), 1);
 }
 

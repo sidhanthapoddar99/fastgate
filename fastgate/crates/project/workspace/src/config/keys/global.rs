@@ -174,9 +174,11 @@ pub struct RetentionSection {
     /// How many versions of each crate the cleanup always keeps, whatever their age.
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 32)))]
     pub old_builds_keep: u32,
-    /// How many of the newest commands the live view's Runs page lists, of the project it shows.
-    /// `fastgate status --machine` lists 100 unless `--runs` says. The store keeps every command
-    /// of its newest 92 days that have commands, however many this is.
+    /// How many of the newest commands the live view reads with each document, of the project it
+    /// shows: the runs its other pages look through, and the Runs page's rows until its first
+    /// window comes. The Runs page lists every kept command, read in windows about the rows on
+    /// the screen. `fastgate status --machine` lists 100 unless `--runs` says. The store keeps
+    /// every command of its newest 92 days that have commands, however many this is.
     #[cfg_attr(feature = "schema", schemars(range(min = 100, max = 10_000)))]
     pub listed_runs: u32,
 }

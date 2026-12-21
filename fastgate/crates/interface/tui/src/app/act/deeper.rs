@@ -62,10 +62,14 @@ impl App {
         }
     }
 
+    /// Opens a run the document lists, or one of the window of runs the Runs page read.
     pub(super) fn open_run(&mut self, id: &str) -> Vec<Effect> {
-        let found = self
-            .commands()
-            .and_then(|c| c.runs.iter().find(|r| r.id == id));
+        let listed = self.commands().map(|c| c.runs.as_slice());
+        let read = self
+            .cx()
+            .and_then(|cx| crate::pages::runs::window::current(&cx));
+        let mut runs = listed.into_iter().chain(read.map(|w| w.runs.as_slice()));
+        let found = runs.find_map(|runs| runs.iter().find(|r| r.id == id));
         let Some(run) = found.cloned() else {
             self.say("This run is no longer in the list.");
             return Vec::new();

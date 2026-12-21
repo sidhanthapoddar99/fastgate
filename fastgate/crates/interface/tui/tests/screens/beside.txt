@@ -7,7 +7,7 @@
  │       │ │ ✓ 2m 41s, gate  │ │ 338, 87% passed  │ │ 1m 48s             │ │ at least 1,402 GB    │
  │ 4     │ │ 2 minutes ago   │ │ ✗ 41  ! 3  – 5   │ │ was 1m 31s before  │ │ 3 not measured       │
  │ 5     │ ╰─────────────────╯ ╰──────────────────╯ ╰────────────────────╯ ╰──────────────────────╯
- │ 6     │ ╭ Runs ──────────────────────────────────────────── 9 of 16, the newest 16 are listed ─╮
+ │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
  │ 7     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒          │
  │       │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ·░▓▓▓▓▓▓▓▓▓▓█████▒ │
  │ ·     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓█████████▒ ✗ │
@@ -48,7 +48,7 @@
  │                    │ │ ✓ 2m 41s, harbor gate   │ │ 338, 87% passed   │ │ 1m 48s              │ │ at least 1,402 GB   │ │ 6h 40m                  │
  │ Speed            4 │ │ 2 minutes ago           │ │ ✗ 41  ! 3  – 5    │ │ was 1m 31s before   │ │ 3 not measured      │ │ from 507 passes         │
  │ Disk             5 │ ╰─────────────────────────╯ ╰───────────────────╯ ╰─────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────╯
- │ Analytics        6 │ ╭ Runs ──────────────────────────────────────────────────────────────────────────────── 14 of 16, the newest 16 are listed ─╮
+ │ Analytics        6 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────────────────────── 14 of 16 ─╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT         WROTE    REUSED │
  │                    │ │▌14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒    8.4 GB    4 of 5 │
  │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓██████▒ ✗ 1 of 183    1.9 GB    0 of 1 │

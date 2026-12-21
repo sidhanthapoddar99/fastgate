@@ -15,35 +15,55 @@ pub(super) fn recent(
     listing: Listing<'_>,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
+    let mut statement = conn.prepare(&format!(
+        "SELECT {} FROM command_run c WHERE started_ms < ?2 AND (?3 IS NULL OR project = ?3)
+         ORDER BY started_ms DESC, id DESC LIMIT ?1",
+        columns(written)
+    ))?;
+    let limit = i64::try_from(listing.limit).unwrap_or(i64::MAX);
+    let out = statement
+        .query_map(params![limit, before_ms, listing.project], command)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    whole(conn, written, out)
+}
+
+/// The columns [`command`] reads, of `command_run c` in a store at schema `written`.
+pub(super) fn columns(written: u32) -> String {
     // A store that no command of this build has written yet lacks the newest columns.
     let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
         true => columns,
         false => absent,
     };
-    let mut statement = conn.prepare(&format!(
-        "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
-           whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           wait_reason, {}, {}, {}, {}
-         FROM command_run WHERE started_ms < ?2 AND (?3 IS NULL OR project = ?3)
-         ORDER BY started_ms DESC, id DESC LIMIT ?1",
+    format!(
+        "c.id, c.project, c.started_ms, c.command, c.worktree, c.commit_id, c.filter, c.fastgate,
+         c.exit, c.whole_ns, c.waited_ns, c.ready_ns, c.built_ns, c.tested_ns, c.finished_ns,
+         c.parts_reason, c.wait_reason, {}, {}, {}, {}",
         newest(
             ASKED_SCHEMA,
-            "args, wait_kind, edited, grant_bytes",
+            "c.args, c.wait_kind, c.edited, c.grant_bytes",
             "NULL, NULL, NULL, NULL"
         ),
-        newest(SAVED_SCHEMA, "saved_ms", "NULL"),
+        newest(SAVED_SCHEMA, "c.saved_ms", "NULL"),
         newest(
             STARTER_SCHEMA,
-            "started_by, agent, agent_session",
+            "c.started_by, c.agent, c.agent_session",
             "NULL, NULL, NULL"
         ),
-        newest(MEANS_SCHEMA, "grant_threads", "NULL"),
-    ))?;
-    let limit = i64::try_from(listing.limit).unwrap_or(i64::MAX);
-    let mut out = statement
-        .query_map(params![limit, before_ms, listing.project], command)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut targets = conn.prepare(&format!(
+        newest(MEANS_SCHEMA, "c.grant_threads", "NULL"),
+    )
+}
+
+/// `commands` with their targets, reuses and failures.
+pub(super) fn whole(
+    conn: &Connection,
+    written: u32,
+    mut commands: Vec<Command>,
+) -> rusqlite::Result<Vec<Command>> {
+    let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
+        true => columns,
+        false => absent,
+    };
+    let mut targets = conn.prepare_cached(&format!(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,
            write_reason, cpu_ns, waiting_ns, cpu_reason, build_ns, test_ns, lock_wait_ns,
            phases_reason, placement, placement_reason, peak_bytes, log, passed, failed, skipped,
@@ -52,17 +72,17 @@ pub(super) fn recent(
         newest(MEANS_SCHEMA, "average_bytes", "NULL"),
         newest(OVERLAP_SCHEMA, "overlap", "NULL"),
     ))?;
-    let mut reused = conn.prepare(
+    let mut reused = conn.prepare_cached(
         "SELECT target, origin, saved_ns FROM command_reused WHERE command_id = ?1 ORDER BY target",
     )?;
-    let mut failures = conn.prepare(
+    let mut failures = conn.prepare_cached(
         "SELECT f.target, f.case_id, f.status, f.why, f.same_cause, f.same_cases, f.rerun, f.log,
            c.location, c.cause
          FROM command_failure f LEFT JOIN failure_cause c
            ON c.project = ?2 AND c.cause_key = f.cause_key
          WHERE f.command_id = ?1 ORDER BY f.rowid",
     )?;
-    for command in &mut out {
+    for command in &mut commands {
         command.targets = targets
             .query_map([&command.id], target)?
             .collect::<Result<_, _>>()?;
@@ -79,10 +99,10 @@ pub(super) fn recent(
             .query_map([&command.id, &command.project], failure)?
             .collect::<Result<_, _>>()?;
     }
-    Ok(out)
+    Ok(commands)
 }
 
-fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
+pub(super) fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
     Ok(Command {
         id: row.get(0)?,
         project: row.get(1)?,

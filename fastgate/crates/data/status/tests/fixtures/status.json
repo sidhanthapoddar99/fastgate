@@ -679,12 +679,16 @@
    {
     "age": 0,
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "passed": 0,
     "failed": 1,
     "not_run": 0,
     "interrupted": 0,
-    "whole_ms": [
-     206000
+    "whole": [
+     {
+      "ms": 206000,
+      "n": 1
+     }
     ],
     "parts": {
      "waited_ms": 18000,
@@ -698,12 +702,16 @@
    {
     "age": 1,
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "passed": 1,
     "failed": 0,
     "not_run": 0,
     "interrupted": 1,
-    "whole_ms": [
-     160000
+    "whole": [
+     {
+      "ms": 160000,
+      "n": 1
+     }
     ],
     "parts": {
      "waited_ms": 0,
@@ -723,6 +731,7 @@
     "kind": "test",
     "target": "api",
     "worktree": "/work/harbor/.worktrees/slot-2",
+    "narrowed": false,
     "runs": 2,
     "failed": 0,
     "wall_ms": 300000,
@@ -738,8 +747,11 @@
     "phases_unknown": 1,
     "phases_wall_ms": 150000,
     "first_commit": "4bae43e3",
-    "full_ms": [
-     150000
+    "full": [
+     {
+      "ms": 150000,
+      "n": 1
+     }
     ]
    },
    {
@@ -749,6 +761,7 @@
     "kind": "test",
     "target": "api",
     "worktree": "/work/harbor/.worktrees/slot-2",
+    "narrowed": false,
     "runs": 1,
     "failed": 1,
     "wall_ms": 176000,
@@ -764,7 +777,7 @@
     "test_ms": 70400,
     "phases_unknown": 0,
     "first_commit": "4bae43e3",
-    "full_ms": []
+    "full": []
    },
    {
     "age": 0,
@@ -773,6 +786,7 @@
     "kind": "test",
     "target": "web",
     "worktree": "/work/harbor/.worktrees/slot-2",
+    "narrowed": false,
     "runs": 1,
     "failed": 0,
     "wall_ms": 94000,
@@ -787,8 +801,11 @@
     "test_ms": 37600,
     "phases_unknown": 0,
     "first_commit": "4bae43e3",
-    "full_ms": [
-     94000
+    "full": [
+     {
+      "ms": 94000,
+      "n": 1
+     }
     ]
    },
    {
@@ -798,6 +815,7 @@
     "kind": "test",
     "target": "vector",
     "worktree": "/work/harbor/.worktrees/slot-2",
+    "narrowed": false,
     "runs": 0,
     "failed": 0,
     "wall_ms": 0,
@@ -812,7 +830,7 @@
     "test_ms": 0,
     "phases_unknown": 0,
     "first_commit": null,
-    "full_ms": []
+    "full": []
    }
   ],
   "read_at_ms": 1764590398000
@@ -898,6 +916,7 @@
     "hour": 11,
     "starter": "Claude Code",
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "runs": 3,
     "passed": 1,
     "failed": 1,
@@ -929,6 +948,7 @@
     "hour": null,
     "starter": "Claude Code",
     "project": "harbor-3c1d2e4f5a6b",
+    "narrowed": false,
     "runs": 3,
     "passed": 1,
     "failed": 1,
@@ -957,6 +977,7 @@
    {
     "days": 1,
     "starter": "Claude Code",
+    "narrowed": true,
     "runs": 3,
     "failed": 1,
     "sessions": 1,

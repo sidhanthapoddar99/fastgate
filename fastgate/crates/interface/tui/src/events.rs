@@ -44,6 +44,7 @@ enum Ask {
     Cases(bool),
     Activity(bool),
     RunsOf(Option<String>),
+    RunsWindow(Option<fastgate_status::RunsAsk>),
 }
 
 enum Work {
@@ -119,6 +120,7 @@ impl Links {
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
             Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
             Effect::ReadRunsOf(project) => drop(self.asks.send(Ask::RunsOf(project))),
+            Effect::ReadRunsWindow(ask) => drop(self.asks.send(Ask::RunsWindow(ask))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
             Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
             Effect::SaveSetup { key, picked } => {

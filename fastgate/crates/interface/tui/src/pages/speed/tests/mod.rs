@@ -1,7 +1,7 @@
 mod truth;
 
 use crate::testing::{Stage, blank, committed, fresh, story};
-use fastgate_status::{Commands, Part, Status, TargetDay};
+use fastgate_status::{Commands, Part, Spread, Status, TargetDay};
 
 const SMALL: (u16, u16) = (80, 24);
 /// The list beside the detail is narrow at 120 columns, so it leaves facts to the detail.
@@ -189,8 +189,8 @@ fn each_range_names_what_it_compares_with() {
 #[test]
 fn too_few_runs_have_no_usual_time_and_say_how_many_there_are() {
     let doc = fastgate(|d| match d.age {
-        0 => d.full_ms.truncate(1),
-        _ => d.full_ms.clear(),
+        0 => d.full = Spread::of(d.full.rank(0)),
+        _ => d.full = Spread::default(),
     });
     let screen = page(doc, FULL, "/ fastgate enter");
     let row = line(&screen, "fastgate   fastgate");

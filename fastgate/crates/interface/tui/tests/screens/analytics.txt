@@ -393,7 +393,7 @@
  │ Help             ? │ │ WHO              RUNS   RED  TO GREEN            │ │ Claude Code                            │
  │ Integrations     · │ │▌● Claude Code   1,013    4%       1.4            │ │ Runs          ━━━━━━  1,013            │
  │                    │ │ ● Codex           591   15%       2.6            │ │ A session     ━━━━━━  8.9 runs         │
- │ Machine            │ │ ● Antigravity     251    0%         —            │ │ Between runs  ━━────  4m 00s           │
+ │ Machine            │ │ ● Antigravity     251    0%         —            │ │ Between runs  ━━────  about 4m 00s     │
  │ Processor      72% │ │ ● you             122    0%         —            │ │ Red           ━─────  50 of 1,013      │
  │ ━━━━━━━━━━╸━━╸──── │ │ ● CI               86    0%         —            │ │ Red to green  ━━━───  1.4 runs         │
  │ 18.8/23.1/32       │ │                                                  │ │                                        │
@@ -434,7 +434,7 @@
  │ Help             ? │ │ WHO               RUNS    RED   TO GREEN                               │ │ Claude Code                                              │
  │ Integrations     · │ │▌● Claude Code    1,013     4%        1.4                               │ │ Runs          ━━━━━━━━━━━━━━━━━━━━━━━━  1,013            │
  │                    │ │ ● Codex            591    15%        2.6                               │ │ A session     ━━━━━━━━━━━━━━━━━━━━━━━━  8.9 runs         │
- │                    │ │ ● Antigravity      251     0%          —                               │ │ Between runs  ━━━━━━──────────────────  4m 00s           │
+ │                    │ │ ● Antigravity      251     0%          —                               │ │ Between runs  ━━━━━━──────────────────  about 4m 00s     │
  │                    │ │ ● you              122     0%          —                               │ │ Red           ━───────────────────────  50 of 1,013      │
  │                    │ │ ● CI                86     0%          —                               │ │ Red to green  ━━━━━━━━━━━━━───────────  1.4 runs         │
  │                    │ │                                                                        │ │                                                          │

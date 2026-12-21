@@ -115,6 +115,7 @@ pub(super) fn status() -> Status {
         remote: fastgate_status::Remote::none_configured(),
         recent: live::recent(),
         activity: Part::Read(activity::activity()),
+        runs_window: None,
     }
 }
 

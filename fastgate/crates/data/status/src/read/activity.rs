@@ -39,6 +39,7 @@ fn bucket(b: &kept::Bucket) -> Bucket {
         hour: b.hour,
         starter: b.starter.clone(),
         project: b.project.clone(),
+        narrowed: b.narrowed,
         runs: s.runs,
         passed: s.passed,
         failed: s.failed,
@@ -68,6 +69,7 @@ fn starter(s: &kept::StarterSums) -> StarterSums {
     StarterSums {
         days: s.days,
         starter: s.starter.clone(),
+        narrowed: s.narrowed,
         runs: s.runs,
         failed: s.failed,
         sessions: s.sessions,

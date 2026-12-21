@@ -7,7 +7,7 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ──────────────────────── 4 of 16, the newest 16 are listed ─╮
+ │ 7     │ ╭ Runs ────────────────────────────────────────────────── 4 of 16 ─╮
  │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
  │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
  │ 8     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
@@ -32,7 +32,7 @@
  │                    │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
  │ Speed            4 │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
  │ Disk             5 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
- │ Analytics        6 │ ╭ Runs ─────────────────────────────────────────────────── 9 of 16, the newest 16 are listed ─╮
+ │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
  │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
  │ Remote CI        · │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │

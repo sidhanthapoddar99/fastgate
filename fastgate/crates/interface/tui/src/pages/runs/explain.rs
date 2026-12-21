@@ -111,7 +111,7 @@ pub(super) fn explain(
 
 /// How many runs the list leaves out. `None` when it has them all.
 fn the_list(n: &Counted) -> Option<String> {
-    (n.counted > n.shown).then(|| {
+    n.cut().then(|| {
         format!(
             "{} of {} of the range. A list holds the newest {} of all projects, and the key \
              numbers count every one.",

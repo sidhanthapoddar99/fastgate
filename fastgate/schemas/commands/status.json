@@ -266,7 +266,7 @@
               "last_ms": {"type": "integer"},
               "passed_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
               "passed_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-              "came_back": {"type": "integer", "minimum": 0},
+              "came_back": {"type": "integer", "minimum": 0, "description": "How many times it came back here after a pass, among its newest 20 failures here."},
               "gone": {"type": "boolean"}
             }
           }
@@ -282,8 +282,9 @@
         "passed",
         "failed",
         "not_run",
+        "narrowed",
         "interrupted",
-        "whole_ms",
+        "whole",
         "parts",
         "parts_unknown"
       ],
@@ -294,9 +295,22 @@
         "failed": {"type": "integer", "minimum": 0},
         "not_run": {"type": "integer", "minimum": 0},
         "interrupted": {"type": "integer", "minimum": 0},
-        "whole_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "narrowed": {"type": "boolean", "description": "They were given --filter or --case. A day with both kinds has a row of each."},
+        "whole": {"$ref": "#/$defs/spread", "description": "How long the commands took, without those that were stopped or could not run."},
         "parts": {"$ref": "#/$defs/command_parts"},
         "parts_unknown": {"type": "integer", "minimum": 0}
+      }
+    },
+    "spread": {
+      "type": "array",
+      "description": "Times as counts per value, ascending by ms: each ms is the middle of a log-scale bucket about 2% wide, within about 1% of every time it counts, so the list grows with the buckets, not the runs.",
+      "items": {
+        "type": "object",
+        "required": ["ms", "n"],
+        "properties": {
+          "ms": {"type": "integer", "minimum": 0},
+          "n": {"type": "integer", "minimum": 1}
+        }
       }
     },
     "target_day": {
@@ -308,6 +322,7 @@
         "kind",
         "target",
         "worktree",
+        "narrowed",
         "runs",
         "failed",
         "wall_ms",
@@ -322,7 +337,7 @@
         "test_ms",
         "phases_unknown",
         "first_commit",
-        "full_ms"
+        "full"
       ],
       "properties": {
         "age": {"type": "integer", "minimum": 0},
@@ -331,6 +346,7 @@
         "kind": {"enum": ["test", "lint", "typecheck", "check"]},
         "target": {"type": "string"},
         "worktree": {"type": "string"},
+        "narrowed": {"type": "boolean", "description": "Its runs were given --filter or --case. A day with both kinds has a row of each."},
         "runs": {"type": "integer", "minimum": 0},
         "failed": {"type": "integer", "minimum": 0},
         "wall_ms": {"type": "integer", "minimum": 0},
@@ -347,7 +363,7 @@
         "phases_unknown": {"type": "integer", "minimum": 0},
         "phases_wall_ms": {"type": "integer", "minimum": 0},
         "first_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
-        "full_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+        "full": {"$ref": "#/$defs/spread", "description": "How long the passes of the whole target took."}
       },
       "description": "What one target cost in one worktree on one day. A sum leaves out the runs its _unknown counts, so it is a floor while that is not 0. cpu_wall_ms is the wall time of the runs whose processor time is in cpu_ms, and it is absent when it was not recorded. phases_wall_ms is the same for build_ms and test_ms, and it is there only while phases_unknown is not 0."
     },
@@ -478,13 +494,14 @@
     },
     "activity_bucket": {
       "type": "object",
-      "required": ["age", "day", "hour", "starter", "project", "runs", "passed", "failed", "not_run", "interrupted", "whole_ms", "waited_ms", "built_ms", "tested_ms", "parts_unknown", "tests", "tests_unknown", "reused", "saved_ms", "saved_unknown", "cpu_ms", "cpu_unknown", "reserved_most", "reserved_unknown", "peak_most", "peak_unknown", "waited_memory"],
+      "required": ["age", "day", "hour", "starter", "project", "narrowed", "runs", "passed", "failed", "not_run", "interrupted", "whole_ms", "waited_ms", "built_ms", "tested_ms", "parts_unknown", "tests", "tests_unknown", "reused", "saved_ms", "saved_unknown", "cpu_ms", "cpu_unknown", "reserved_most", "reserved_unknown", "peak_most", "peak_unknown", "waited_memory"],
       "properties": {
         "age": {"type": "integer", "minimum": 0},
         "day": {"type": "string"},
         "hour": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 23}, {"type": "null"}]},
         "starter": {"type": "string"},
         "project": {"type": "string"},
+        "narrowed": {"type": "boolean"},
         "runs": {"type": "integer", "minimum": 0},
         "passed": {"type": "integer", "minimum": 0},
         "failed": {"type": "integer", "minimum": 0},
@@ -508,14 +525,15 @@
         "peak_unknown": {"type": "integer", "minimum": 0},
         "waited_memory": {"type": "integer", "minimum": 0}
       },
-      "description": "One local hour (hour set) or day (hour null) of one starter in one project. A sum leaves out what its _unknown counts; reserved_most and peak_most are the largest single values, null when none was recorded."
+      "description": "One local hour (hour set) or day (hour null) of one starter in one project, of its narrowed runs (given --filter or --case) or of its full ones. A sum leaves out what its _unknown counts; reserved_most and peak_most are the largest single values, null when none was recorded."
     },
     "starter_sums": {
       "type": "object",
-      "required": ["days", "starter", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
+      "required": ["days", "starter", "narrowed", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
       "properties": {
         "days": {"enum": [1, 7, 30, 92]},
         "starter": {"type": "string"},
+        "narrowed": {"type": "boolean"},
         "runs": {"type": "integer", "minimum": 0},
         "failed": {"type": "integer", "minimum": 0},
         "sessions": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
@@ -527,7 +545,7 @@
         "args_unknown": {"type": "integer", "minimum": 0},
         "same_again": {"type": "integer", "minimum": 0}
       },
-      "description": "One starter over the last days, today included. sessions, gap_ms and to_green are null when no run gave them."
+      "description": "One starter over the last days, today included: its full runs only (narrowed false) or every run, narrowed ones included (narrowed true). gap_ms is about the median, within a tenth of it, read from buckets. sessions, gap_ms and to_green are null when no run gave them."
     },
     "part_activity": {
       "oneOf": [

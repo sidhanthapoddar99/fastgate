@@ -16,7 +16,8 @@ pub struct Activity {
     /// One per local day, starter and project with commands, for every kept day (today too),
     /// newest first.
     pub days: Vec<Bucket>,
-    /// One per range (1, 7, 30 and 92 days back from today, today included) and starter.
+    /// One per range (1, 7, 30 and 92 days back from today, today included), starter, and
+    /// without or with narrowed runs.
     pub starters: Vec<StarterSums>,
     /// Buckets left out by the bound on rows, newest kept first. 0: nothing was left out.
     pub left_out: u64,
@@ -32,6 +33,10 @@ pub struct Bucket {
     /// The agent's name (`Claude Code`, `Codex`, ...), or `person`, `ci`, `script`, `unknown`.
     pub starter: String,
     pub project: String,
+    /// Its commands were given `--filter` or `--case`. Every hour or day with both kinds has one
+    /// bucket of each, so a view that leaves narrowed runs out takes only the others.
+    #[serde(default)]
+    pub narrowed: bool,
     pub runs: u64,
     pub passed: u64,
     pub failed: u64,
@@ -73,12 +78,17 @@ pub struct StarterSums {
     /// 1, 7, 30 or 92: today, or today and the days before it.
     pub days: u32,
     pub starter: String,
+    /// `false`: the starter's full runs only; `true`: every run, narrowed ones included. Each
+    /// range and starter comes once of each, because sessions and medians cannot be added up.
+    #[serde(default)]
+    pub narrowed: bool,
     pub runs: u64,
     pub failed: u64,
     /// Distinct agent sessions, and the runs that have one. `None` when no run recorded one.
     pub sessions: Option<u64>,
     pub runs_in_sessions: u64,
-    /// The median time between two runs of one session that follow each other.
+    /// About the median time between two runs of one session that follow each other: the middle
+    /// of the bucket it falls in, within a tenth of the true median.
     pub gap_ms: Option<u64>,
     /// The median number of runs from a failed run to the next passed one, the pass included, in
     /// the same session and project. `None` when no failed run was followed by a pass.
