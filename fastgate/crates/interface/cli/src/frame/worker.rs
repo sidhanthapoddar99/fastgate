@@ -23,14 +23,21 @@ struct Handed<P> {
 /// The file that hands a worker its plan, which only this account can read. The command line names
 /// it and never holds the plan itself, because a plan grows with the project, such as by a stamp of
 /// each folder a target reads, and every system limits how long a command line may be. The file is
-/// removed when this drops.
+/// with the queue's own, because a run's temporary folder is one its tests can fill and are
+/// measured by. It is removed when this drops.
 pub(super) struct PlanFile(tempfile::TempPath);
 
 impl PlanFile {
-    pub(super) fn write(plan: &WorkerPlan, own_output: &[FileId]) -> io::Result<Self> {
+    pub(super) fn write(
+        lease: &fastgate_queue::Lease,
+        plan: &WorkerPlan,
+        own_output: &[FileId],
+    ) -> io::Result<Self> {
+        let (folder, prefix) = lease.handover();
         let file = tempfile::Builder::new()
-            .prefix("fastgate-plan-")
-            .tempfile()?;
+            .prefix(&prefix)
+            .suffix(".plan")
+            .tempfile_in(std::path::absolute(folder)?)?;
         let mut writer = io::BufWriter::new(file);
         let own_output = own_output.to_vec();
         serde_json::to_writer(&mut writer, &Handed { plan, own_output })?;

@@ -46,8 +46,11 @@ pub(crate) struct WorkerCommand {
 }
 
 /// Replay this invocation with the plan the queue admitted.
-pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<WorkerCommand> {
-    worker_args_for(plan, None, crate::commands::gate::replay_args())
+pub(crate) fn worker_args(
+    lease: &fastgate_queue::Lease,
+    plan: &WorkerPlan,
+) -> std::io::Result<WorkerCommand> {
+    worker_args_for(lease, plan, None, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn strip_trace_args(
@@ -64,12 +67,13 @@ pub(crate) fn strip_trace_args(
 }
 
 pub(crate) fn worker_args_for(
+    lease: &fastgate_queue::Lease,
     plan: &WorkerPlan,
     live: Option<&fastgate_link::events::Endpoint>,
     args: impl IntoIterator<Item = OsString>,
 ) -> std::io::Result<WorkerCommand> {
     let exe = fastgate_base::own_program::startable()?;
-    let handed = PlanFile::write(plan, own_output::files())?;
+    let handed = PlanFile::write(lease, plan, own_output::files())?;
     let channel = live.map(serde_json::to_string).transpose()?;
     let (role, target) = match plan {
         WorkerPlan::Target(job) => (

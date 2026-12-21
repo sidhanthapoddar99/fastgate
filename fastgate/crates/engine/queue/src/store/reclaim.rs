@@ -940,19 +940,24 @@ mod tests {
             root.join("launch/live+1-2.ack"),
             store.dir("output").join("live+1-2-0.log"),
         );
+        // What a killed starter had handed its command goes the same way.
+        let (plan, done_plan) = (
+            root.join("launch/live+x.plan"),
+            root.join("launch/done+x.plan"),
+        );
         let (done_ack, done_log) = (
             root.join("launch/done+1-2.ack"),
             store.dir("output").join("done+1-2-0.log"),
         );
-        for f in [&ack, &log, &done_ack, &done_log] {
+        for f in [&ack, &log, &plan, &done_ack, &done_log, &done_plan] {
             old_file(f);
         }
         store.prune();
         assert!(
-            ack.exists() && log.exists(),
+            ack.exists() && log.exists() && plan.exists(),
             "a live run's evidence stays, however old"
         );
-        assert!(!done_ack.exists() && !done_log.exists());
+        assert!(!done_ack.exists() && !done_log.exists() && !done_plan.exists());
     }
 
     #[test]

@@ -89,6 +89,7 @@ impl Driver<'_, '_> {
         let worker = self
             .work
             .worker_args(
+                self.lease,
                 &WorkerPlan::Target(Box::new(job.clone())),
                 Some(channel.address()),
             )

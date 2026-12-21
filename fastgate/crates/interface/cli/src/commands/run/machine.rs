@@ -381,11 +381,12 @@ pub(super) struct Work<'a> {
 impl Work<'_> {
     fn worker_args(
         &self,
+        lease: &Lease,
         plan: &crate::frame::WorkerPlan,
         channel: Option<&fastgate_link::events::Endpoint>,
     ) -> std::io::Result<crate::frame::WorkerCommand> {
         match self.worker_command {
-            Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
+            Some(args) => crate::frame::worker_args_for(lease, plan, channel, args.iter().cloned()),
             None => {
                 let mut replay =
                     crate::frame::strip_trace_args(crate::commands::gate::replay_args()).peekable();
@@ -395,7 +396,7 @@ impl Work<'_> {
                         let _ = replay.next();
                     }
                 }
-                crate::frame::worker_args_for(plan, channel, replay)
+                crate::frame::worker_args_for(lease, plan, channel, replay)
             }
         }
     }
@@ -544,7 +545,7 @@ pub(super) fn gate_launch(
             .and_then(|recipe| recipe.report(c"fastgate-gate-tests"))
             .map_err(output_fault)?
             .into_file();
-    let worker = work.worker_args(&plan, None).map_err(output_fault)?;
+    let worker = work.worker_args(lease, &plan, None).map_err(output_fault)?;
     let mut command = Command::new(&worker.words[0]);
     command.args(&worker.words[1..]);
     let check = lease.work_check();
@@ -725,6 +726,7 @@ fn supervised(
     );
     let worker = work
         .worker_args(
+            lease,
             plan,
             channel
                 .as_ref()
