@@ -88,4 +88,4 @@ development = false
 id = "GHSA-xvch-5gv4-984h"
 package = "minimist"
 reason = "only the build script reads it"
-until = 2099-01-01
+until = "2099-01-01"

@@ -7,7 +7,7 @@ use crate::version::EMBEDDED;
 use fastgate_base::env::LEASE_ENV;
 use fastgate_store::Home;
 use fastgate_vulnerabilities::{Every, Source, Table, When};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The hidden flag of that process.
 pub(super) const FLAG: &str = "if-due";
@@ -50,24 +50,12 @@ fn due(home: &Home) -> bool {
 
 fn start() -> std::io::Result<()> {
     let mut command = Command::new(fastgate_base::own_program::startable()?);
-    command
-        .args(["vulnerabilities", "refresh", "--if-due"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED: u32 = 0x0000_0008;
-        const OWN_GROUP: u32 = 0x0000_0200;
-        const BELOW_NORMAL: u32 = 0x0000_4000;
-        command.creation_flags(DETACHED | OWN_GROUP | BELOW_NORMAL);
-    }
+    command.args(["vulnerabilities", "refresh", "--if-due"]);
     // Its folder would else keep a removed worktree busy.
     if let Ok(home) = fastgate_store::locate() {
         command.current_dir(home.path);
     }
-    fastgate_base::launch::spawn(&mut command).map(drop)
+    fastgate_base::launch::detached(&mut command)
 }
 
 /// What that process does. Its answer goes nowhere: the table keeps why a list was not read.

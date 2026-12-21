@@ -101,10 +101,16 @@ pub(crate) const SPEC: Spec = Spec {
         },
         Doc {
             path: "vulnerabilities show",
-            examples: &[Example {
-                run: "fastgate vulnerabilities show GHSA-xvch-5gv4-984h --help",
-                does: "Show the help; an ID gives what the lists here say of that advisory",
-            }],
+            examples: &[
+                Example {
+                    run: "fastgate vulnerabilities show GHSA-xvch-5gv4-984h --help",
+                    does: "Show the help; an ID gives what the lists here say of that advisory",
+                },
+                Example {
+                    run: "fastgate vulnerabilities show CVE-2021-44906 --help",
+                    does: "Show the help; any ID of the advisory finds it, such as its CVE number",
+                },
+            ],
             failing: &[Example {
                 run: "fastgate vulnerabilities show GHSA-none",
                 does: "Exit 3: no list on this machine names it",
