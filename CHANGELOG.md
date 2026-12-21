@@ -23,6 +23,7 @@ Lint and type checks
 Databases
 
 - A pytest suite whose workers create and drop their own databases, on `[database.<name>]` or on the shipped PostgreSQL recipe, no longer ends with exit 3 after every test passed. It happened now and then, when PostgreSQL's own cleanup was working in a database that a worker dropped with `DROP DATABASE ... WITH (FORCE)`. If you copied `postgres.sh` into your project, copy it again.
+- When a run has too little memory or too few threads for the servers of a pytest suite's workers, it now stops with a code of its own, FG7023, which says so. Before, it said that the broker's state could not be read. The exit is still 3.
 
 ## 0.5.0
 

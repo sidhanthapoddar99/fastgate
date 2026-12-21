@@ -130,8 +130,13 @@ pub(super) fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
     Diagnostic::error(&code::BAD_STATE, cause).boxed()
 }
 
+/// The least the pools need is more than the run may have.
+fn no_room(cause: impl Into<String>) -> Box<Diagnostic> {
+    Diagnostic::error(&code::NO_WORKER_ROOM, cause).boxed()
+}
+
 fn overflow() -> Box<Diagnostic> {
-    refused("worker pool memory exceeds the supported range")
+    no_room("worker pool memory exceeds the supported range")
 }
 
 impl Pools {
@@ -164,7 +169,7 @@ impl Pools {
             .checked_add(processes.max(self.runner))
             .ok_or_else(overflow)?;
         let extra = bytes.checked_sub(minimum).ok_or_else(|| {
-            refused(format!(
+            no_room(format!(
                 "worker pools need at least {minimum} bytes, got {bytes}"
             ))
         })? / self.groups.len() as u64;
@@ -178,7 +183,7 @@ impl Pools {
         for pool in &self.groups {
             let mut count = pool.max.min(threads.saturating_add(1));
             if count < pool.min {
-                return Err(refused(format!(
+                return Err(no_room(format!(
                     "worker pool needs at least {} threads, granted {threads}",
                     pool.min - 1
                 )));
@@ -228,7 +233,7 @@ impl Pools {
             .ok_or_else(overflow)?;
         let floor = minimum.checked_add(fixed).ok_or_else(overflow)?;
         if floor > ceiling {
-            return Err(refused(format!(
+            return Err(no_room(format!(
                 "worker pools need at least {floor} bytes but the memory ceiling is {ceiling} bytes"
             )));
         }
@@ -286,7 +291,7 @@ pub(in crate::commands) fn require_room(
         }
         reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;
         if request.ask.threads_min > threads.min(request.ask.threads_max) {
-            return Err(refused(format!(
+            return Err(no_room(format!(
                 "worker pools need at least {} threads",
                 request.ask.threads_min
             ))

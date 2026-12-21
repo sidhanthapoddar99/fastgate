@@ -237,6 +237,21 @@ starts; raise `[db] max-connections` in the global config then.",
     next: Some("fastgate explain FG7022"),
 };
 
+pub const NO_WORKER_ROOM: Code = Code {
+    id: "FG7023",
+    exit: ExitClass::CouldNotRun,
+    title: "the servers of a pytest suite's workers do not fit in the run",
+    explain: "A pytest suite whose workers each have a server of their own needs all of its \
+smallest set at once, before its first case starts: two servers with their memory, or the `min` of \
+its resource file's `copies`, and a thread for each worker. That is more than this run may ever have: the machine minus the reserve that `[reserve]` in the global config keeps \
+free, and for a project with `[share]` its own cap. The cause names both amounts, and nothing was \
+started. Raise the project's share or lower the reserve, or give each server less memory: \
+`[db] memory` in the global config for a `[database.<name>]`, and `[resources] container-memory` \
+there for a resource file. Several such suites in one run each need their own servers, so running \
+fewer of them at once also helps.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &NO_DOCKER,
     &DOCKER_FAILED,
@@ -259,4 +274,5 @@ pub const ALL: &[&Code] = &[
     &DOCKER_MEMORY,
     &UNSUPPORTED_PLATFORM,
     &CASE_CONNECTIONS,
+    &NO_WORKER_ROOM,
 ];
