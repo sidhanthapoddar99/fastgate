@@ -133,7 +133,8 @@ impl Worker<'_> {
             return Ok(None);
         }
         let mut tools = BTreeMap::new();
-        for step in spec.generation_commands() {
+        let stops = spec.release.iter().flat_map(|_| &spec.stop);
+        for step in spec.generation_commands().chain(stops) {
             let (discovery, chains) = self.tool_chains(step, env, &vars)?;
             discovery?;
             for chain in chains.into_values() {

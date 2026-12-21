@@ -273,6 +273,7 @@ stop:
 - When the check fails, fastgate lends the service to no one else, waits for its copies to stop, releases it and prepares once more. A second failure fails the run.
 - Set `max-copies` to what the server can hold, such as its connection limit divided by one copy's connections. A run waits until all its copies fit. It must be at least `copies`.
 - `release` must work twice, after a half-finished `prepare`, and when the service is already gone. Keep it small, because it gets one thread and at most 256 MiB. fastgate saves the command and its files when the service starts, so a later edit cannot change how the old one ends.
+- A warm copy runs `stop` with the same saved files as `release`. For example, after a crash you can edit a migration and rerun. The old copy still stops with its original files. If cleanup itself is interrupted, the next run checks that the helper is gone before trying again.
 - Give the service a time limit of its own, because fastgate cannot stop one whose record was deleted.
 
 ## Stop only what you started
@@ -282,7 +283,7 @@ stop:
 - Name and label everything with `{id}` or `{generation}`, and find it again by that label. A port, a tag or a name such as `test-db` can belong to someone else by then.
 - Make `stop` safe to run twice and after a `start` that broke off halfway. When it cannot tell whether something is still there, let it fail. A failed `stop` keeps the resource on the list, and that is right.
 - `stop` runs in a private copy of the resource's input files, so it sees no other project file. Use relative paths and a fixed program. An absolute path outside the project, `{dir}` and `{prepared}` is refused, even `/dev/null` as an argument.
-- `fastgate resources status` lists what fastgate still holds. `fastgate resources gc` tries again what failed and releases warm services that no test uses. If it says that the inputs changed, restore those files first (`03_commands.md` § Inspect external resources).
+- `fastgate resources status` lists what fastgate still holds. `fastgate resources gc` tries again what failed and releases warm services that no test uses. For a resource without a warm service, restore the original files first if it reports an input change (`03_commands.md` § Inspect external resources).
 
 ## Memory
 
