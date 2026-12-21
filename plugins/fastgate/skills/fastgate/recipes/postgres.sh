@@ -51,7 +51,14 @@ plain() {
   case $1 in ''|*[!A-Za-z0-9_.-]*) fail "\`$1\` is no plain name" ;; esac
 }
 
-random() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; }
+# randoms <count>: that many random names, one a line. `od` writes 16 bytes on each.
+randoms() { od -An -v -tx1 -N $((16 * $1)) /dev/urandom | tr -d ' '; }
+
+# fresh_schemas [NAME...]: a new name for each template schema, in $renamed, from the random NAMEs
+fresh_schemas() {
+  renamed=
+  for s in $SCHEMAS; do renamed="$renamed${renamed:+ }test_$1"; shift; done
+}
 
 # The server's private file: container, port, password, schemas. It belongs to the shared level, or
 # to the copy where nothing is shared.
@@ -61,13 +68,28 @@ load() {
   { read -r container; read -r port; read -r password; read -r SCHEMAS; } < "$state"
 }
 
+# The `psql` on PATH, in $client. Debian and Ubuntu put a script there that looks for the newest
+# version at every start, which takes longer than the SQL of a drop. So behind a script the newest
+# version's own program is taken, where these systems keep it.
+find_client() {
+  client=$(command -v psql) || return 1
+  head=
+  { read -r head < "$client"; } 2> /dev/null || :
+  case $head in '#!'*) ;; *) return 0 ;; esac
+  newest=0
+  for own in /usr/lib/postgresql/*/bin/psql; do
+    major=${own#/usr/lib/postgresql/}; major=${major%%[!0-9]*}
+    if [ -x "$own" ] && [ "$major" -gt "$newest" ]; then newest=$major client=$own; fi
+  done
+}
+
 # SQL from standard input, as the server's superuser. A `psql` on this machine starts in a fraction of
 # the time a `docker exec` takes, which every copy and every drop would pay.
 sql() {
-  if command -v psql > /dev/null; then
+  if find_client; then
     env -u PGSERVICE -u PGOPTIONS -u PGHOSTADDR -u PGSSLMODE PGPASSWORD="$password" \
       PGAPPNAME="${session:-fastgate}" \
-      psql -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres "$@"
+      "$client" -XAtq -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U postgres -d postgres "$@"
     return
   fi
   docker exec -i -e "PGAPPNAME=${session:-fastgate}" "$container" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres "$@"
@@ -124,7 +146,7 @@ server() {
       *[!A-Za-z0-9_]*) fail "\`$s\` is no plain schema name" ;;
     esac
   done
-  password=$(random)
+  password=$(randoms 1)
   # Create and start apart: a create whose answer was lost leaves a container that never runs, and
   # release finds it by its label.
   container=$(POSTGRES_PASSWORD=$password docker create --rm --pull never \
@@ -145,6 +167,11 @@ server() {
     # The builder is a superuser, so a migration may create an extension. What it makes passes to
     # `tests`, the role every clone's own role belongs to.
     cat <<SQL
+-- The password is random, so many hashing rounds protect nothing, and every copy and drop would wait
+-- for them. A login that a project's client uses keeps the default, because some clients refuse less.
+SELECT 'SET scram_iterations = 1' FROM pg_settings WHERE name = 'scram_iterations' \\gexec
+ALTER ROLE postgres PASSWORD '$password';
+SELECT 'RESET scram_iterations' FROM pg_settings WHERE name = 'scram_iterations' \\gexec
 CREATE ROLE tests NOLOGIN;
 CREATE ROLE builder LOGIN SUPERUSER PASSWORD '$password';
 GRANT SET ON PARAMETER session_replication_role, deadlock_timeout, track_functions TO tests;
@@ -203,10 +230,11 @@ SQL
   [ -n "$SCHEMAS" ] || return 0
   # A clone's schemas have new names. Text that holds an old name, such as a function's body or a
   # row, would point at nothing there.
-  trial=
-  for s in $SCHEMAS; do trial="$trial test_$(random)"; done
+  set -- $SCHEMAS
+  # shellcheck disable=SC2046 # the names are meant to split
+  fresh_schemas $(randoms $#)
   { printf 'CREATE DATABASE trial TEMPLATE seed;\nALTER DATABASE trial ALLOW_CONNECTIONS true;\n\\connect trial\n'
-    rename_sql $trial; } | sql
+    rename_sql $renamed; } | sql
   dump=${state%/*}/dump
   docker exec "$container" pg_dump -U postgres trial > "$dump"
   for s in $SCHEMAS; do
@@ -257,9 +285,12 @@ values() {
 new_clone() {
   load || fail "no server"
   plain "$FASTGATE_ID"
-  fresh=
-  for s in $SCHEMAS; do fresh="$fresh${fresh:+ }test_$(random)"; done
-  printf '%s\n%s\n%s\n' "copy_$FASTGATE_ID" "$(random)" "$fresh" > "$clone_file"
+  set -- $SCHEMAS
+  # shellcheck disable=SC2046 # the names are meant to split
+  set -- $(randoms $(($# + 1)))
+  new_secret=$1; shift
+  fresh_schemas "$@"
+  printf '%s\n%s\n%s\n' "copy_$FASTGATE_ID" "$new_secret" "$renamed" > "$clone_file"
   of_clone
 }
 

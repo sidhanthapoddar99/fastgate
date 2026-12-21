@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 mod around;
+mod client;
 mod copies;
 mod migrated;
 mod recovery;

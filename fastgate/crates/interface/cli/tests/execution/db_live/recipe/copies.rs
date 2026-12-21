@@ -60,8 +60,9 @@ fn a_copy_uses_this_machines_psql() {
     let bin = server.dir.path().join("bin");
     let log = server.dir.path().join("calls");
     std::fs::create_dir(&bin).unwrap();
+    // With no `#!` it runs all the same, and no machine takes it for a script to pass by.
     let client = format!(
-        "#!/bin/sh\necho call >> '{}'\nexec docker run --rm -i --network host --entrypoint psql \\\n  \
+        "echo call >> '{}'\nexec docker run --rm -i --network host --entrypoint psql \\\n  \
          -e PGPASSWORD -e PGAPPNAME -e PGOPTIONS -e PGSERVICE -e PGHOSTADDR {IMAGE} \"$@\"\n",
         log.display()
     );
