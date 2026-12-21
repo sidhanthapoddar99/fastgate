@@ -17,6 +17,10 @@ use std::path::{Path, PathBuf};
 
 /// A gitlink's mode: a submodule's commit.
 const GITLINK: &[u8] = b"160000";
+/// The mode of a path that a commit does not have.
+const ABSENT: &[u8] = b"000000";
+/// How many paths one git command names, so its command line fits on every system.
+const ASKED: usize = 100;
 
 /// One path the move changes, from `git diff-tree --raw`.
 struct Changed {
@@ -50,13 +54,21 @@ pub(crate) fn check(checkout: &Path, from: &str, to: &str) -> fastgate_diag::Res
     if blocking.is_empty() {
         return Ok(());
     }
-    let tracked = tracked(
-        checkout,
-        from,
-        blocking.iter().map(|(path, _)| path.as_slice()),
-    )?;
+    // A path the move changes or deletes is one the old commit tracks. Git is asked only about the
+    // others, so a move that changes many files needs no command line that names them.
+    let known: BTreeSet<&[u8]> = changed
+        .iter()
+        .filter(|entry| entry.old_mode != ABSENT)
+        .map(|entry| entry.path.as_slice())
+        .collect();
+    let unknown: Vec<&[u8]> = blocking
+        .iter()
+        .map(|(path, _)| path.as_slice())
+        .filter(|path| !known.contains(path))
+        .collect();
+    let tracked = tracked(checkout, from, &unknown)?;
     for (path, kind) in &blocking {
-        if !tracked.contains(path) {
+        if !known.contains(path.as_slice()) && !tracked.contains(path) {
             return Err(in_the_way(checkout, path));
         }
         if *kind == Kind::Folder {
@@ -202,27 +214,27 @@ fn tracked_under(
 }
 
 /// The paths among `paths` that the commit `from` tracks, as a file, a link, a folder or a gitlink.
-fn tracked<'a>(
+fn tracked(
     checkout: &Path,
     from: &str,
-    paths: impl Iterator<Item = &'a [u8]>,
+    paths: &[&[u8]],
 ) -> fastgate_diag::Result<BTreeSet<Vec<u8>>> {
-    // `ls-tree` matches each path exactly, with no wildcard, and lists it once.
-    let mut args: Vec<std::ffi::OsString> = ["ls-tree", "-z", "--full-tree", from, "--"]
-        .map(Into::into)
-        .to_vec();
-    for path in paths {
-        args.push(on_disk(path)?.into_os_string());
+    let mut found = BTreeSet::new();
+    for batch in paths.chunks(ASKED) {
+        // `ls-tree` matches each path exactly, with no wildcard, and lists it once.
+        let mut args: Vec<std::ffi::OsString> = ["ls-tree", "-z", "--full-tree", from, "--"]
+            .map(Into::into)
+            .to_vec();
+        for path in batch {
+            args.push(on_disk(path)?.into_os_string());
+        }
+        let ran = run_git_os(checkout, &args)?;
+        found.extend(ran.split(|byte| *byte == 0).filter_map(|line| {
+            let tab = line.iter().position(|byte| *byte == b'\t')?;
+            Some(line[tab + 1..].to_vec())
+        }));
     }
-    let ran = run_git_os(checkout, &args)?;
-    Ok(ran
-        .split(|byte| *byte == 0)
-        .filter_map(|line| {
-            line.iter()
-                .position(|byte| *byte == b'\t')
-                .map(|tab| line[tab + 1..].to_vec())
-        })
-        .collect())
+    Ok(found)
 }
 
 /// Every path the move from `from` to `to` changes, with its modes, renames off.

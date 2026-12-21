@@ -497,3 +497,25 @@ fn the_after_command_output_comes_back_with_the_report() {
     assert!(ended.stop.is_none(), "{}", stop(&ended));
     assert_eq!(ended.report.after_output, None);
 }
+
+/// The names of the files this merge changes are longer together than any command line may be.
+#[test]
+fn a_merge_that_changes_very_many_files_lands() {
+    const FILES: usize = 9_000;
+    let repo = Repo::new();
+    let name = |n: usize| format!("{n:05}-{}", "n".repeat(230));
+    let write = |checkout: &Path, text: &str| {
+        for n in 0..FILES {
+            std::fs::write(checkout.join(name(n)), text).unwrap();
+        }
+    };
+    write(&repo.slot, "one\n");
+    repo.commit_in(&repo.slot, "feature.txt", "new\n", "many files");
+    let first = Fake::passing().merge(&repo.request("feature"));
+    assert!(first.report.landed.is_some(), "{:?}", first.stop);
+    write(&repo.slot, "two\n");
+    repo.commit_in(&repo.slot, "feature.txt", "newer\n", "change them all");
+    let second = Fake::passing().merge(&repo.request("feature"));
+    assert!(second.report.landed.is_some(), "{:?}", second.stop);
+    assert!(repo.clean(&repo.main));
+}
