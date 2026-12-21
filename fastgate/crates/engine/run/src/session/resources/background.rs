@@ -1,5 +1,7 @@
 //! Keep the service under the same capture supervisor until its borrower retires.
+use super::fault::{self, ResourceFault, Stream};
 use crate::machine::WorkCheck;
+use crate::process::redact::Redactor;
 use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_exec::process::capture::{ObservedExit, ObservedRun, Retired, Session};
 use std::{
@@ -20,6 +22,10 @@ pub(super) struct Server {
     exit: Option<ExitWaiter>,
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
+    /// Where its command stands, what it prints, and the secrets among that.
+    source: String,
+    output: Stream,
+    secrets: Redactor,
 }
 
 impl Server {
@@ -29,7 +35,11 @@ impl Server {
         check: WorkCheck,
         until: Instant,
         uncertain: Arc<AtomicBool>,
-    ) -> Result<Self, String> {
+        shared: bool,
+        source: String,
+    ) -> Result<Self, ResourceFault> {
+        let secrets = fault::secrets(&command);
+        let (output, sink) = Stream::open()?;
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
         let ended = Arc::new(AtomicBool::new(false));
@@ -39,19 +49,22 @@ impl Server {
             .name("resource-server".into())
             .spawn(move || {
                 let mut notify = Some(notify);
+                let mut retained = None;
                 let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
-                    None,
+                    sink,
                     &*check,
                     &mut |pid| {
                         if let Some(pid) = pid
                             && let Some(sender) = notify.take()
                         {
-                            let wait = Identity::of(pid)
-                                .ok()
-                                .flatten()
-                                .and_then(|id| ExitWaiter::new(&id).ok());
+                            let wait = Identity::of(pid).ok().flatten().and_then(|id| {
+                                if shared {
+                                    retained = Some(capture.retain_server(&id)?);
+                                }
+                                ExitWaiter::new(&id).ok()
+                            });
                             let _ = sender.send(wait);
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
@@ -68,14 +81,26 @@ impl Server {
             exit: None,
             until,
             thread: Some(thread),
+            source,
+            output,
+            secrets,
         };
         server.exit = started
             .recv_timeout(until.saturating_duration_since(Instant::now()))
-            .map_err(|_| "resource exited before startup")?;
+            .ok()
+            .flatten();
         if server.exit.is_none() {
-            return Err("background resource ended before handoff".into());
+            let live = server.request_stop();
+            server.join(Instant::now(), live)?;
         }
         Ok(server)
+    }
+
+    /// Why nothing is served any more: the server ended by itself. Its supervisor holds the output
+    /// open until the whole tree is gone, so ask only once that has ended.
+    pub(super) fn fault(&self) -> ResourceFault {
+        let why = format!("the background resource at {} exited early", self.source);
+        ResourceFault::new(why, self.output.last(&self.secrets))
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -93,7 +118,8 @@ impl Server {
         live
     }
 
-    pub(super) fn join(&mut self, retired_at: Instant) -> Result<(), String> {
+    /// Waits for the server's end, which is a fault unless the owner's stop found it `live`.
+    pub(super) fn join(&mut self, retired_at: Instant, live: bool) -> Result<(), ResourceFault> {
         let expired = retired_at >= self.until;
         let Some(thread) = self.thread.take() else {
             return Ok(());
@@ -103,20 +129,41 @@ impl Server {
             self.uncertain.store(true, Ordering::Release);
         }
         let result = joined.map_err(|_| "resource supervisor failed")?;
-        if expired && result.retired == Retired::Proved {
+        if result.retired != Retired::Proved {
+            let why = format!(
+                "the background resource at {} could not retire",
+                self.source
+            );
+            return Err(ResourceFault::new(why, self.output.last(&self.secrets)));
+        }
+        if expired {
             return Err("resource deadline expired before the test retired".into());
         }
-        if result.retired != Retired::Proved || !matches!(result.exit, Ok(ObservedExit::Stopped)) {
-            return Err("background resource exited early or could not retire".into());
+        if !live || !matches!(result.exit, Ok(ObservedExit::Stopped)) {
+            return Err(self.fault());
         }
         Ok(())
     }
 }
 
+impl super::Workers {
+    pub(super) fn stop_servers(&mut self) -> Vec<ResourceFault> {
+        let retired_at = Instant::now();
+        // Every server is asked before the first is waited for.
+        let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
+        self.servers
+            .iter_mut()
+            .zip(live)
+            .rev()
+            .filter_map(|(server, live)| server.join(retired_at, live).err())
+            .collect()
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
-        self.request_stop();
-        let _ = self.join(Instant::now());
+        let live = self.request_stop();
+        let _ = self.join(Instant::now(), live);
     }
 }
 
@@ -137,12 +184,14 @@ mod tests {
             Arc::new(|_, _, go| go()),
             until,
             Default::default(),
+            false,
+            "web.yaml:1:1".into(),
         )
         .unwrap();
         let (_send, wait) = mpsc::channel::<()>();
         let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
-        server.request_stop();
-        assert!(server.join(Instant::now()).is_err());
+        let live = server.request_stop();
+        assert!(server.join(Instant::now(), live).is_err());
     }
 
     #[test]
@@ -159,10 +208,68 @@ mod tests {
             exit: None,
             until,
             thread: Some(thread::spawn(|| panic!("supervisor lost"))),
+            source: String::new(),
+            output: Stream::open().unwrap().0,
+            secrets: Redactor::default(),
         });
         let uncertain = workers.uncertain.clone();
         let _ = workers.retire(None, true);
         assert!(uncertain.load(Ordering::Acquire));
+    }
+
+    /// Workers whose one server printed `text`, ended by itself, and took `held` to retire.
+    fn ended_after(text: &'static str, held: std::time::Duration) -> super::super::Workers {
+        use std::io::Write;
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        let mut workers = super::super::Workers::new(Session::new().unwrap(), until);
+        let (output, sink) = Stream::open().unwrap();
+        let fastgate_exec::process::capture::Sink::Piped(mut pipe) = sink else {
+            panic!("a server writes to a pipe");
+        };
+        workers.servers.push(Server {
+            uncertain: workers.uncertain.clone(),
+            ended: Default::default(),
+            stopping: Default::default(),
+            exit: None,
+            until,
+            thread: Some(thread::spawn(move || {
+                pipe.write_all(text.as_bytes()).unwrap();
+                let (_send, wait) = mpsc::channel::<()>();
+                let _ = wait.recv_timeout(held);
+                ObservedRun {
+                    retired: Retired::Proved,
+                    exit: Ok(ObservedExit::Exited(Some(3))),
+                    wall: None,
+                }
+            })),
+            source: "web.yaml:3:5".into(),
+            output,
+            secrets: Redactor::default(),
+        });
+        workers
+    }
+
+    #[test]
+    fn a_server_that_ended_and_retires_slowly_is_one_fault_with_its_lines() {
+        let workers = ended_after("the cause\n", std::time::Duration::from_millis(1500));
+        let expected = ResourceFault::new(
+            "the background resource at web.yaml:3:5 exited early",
+            vec!["the cause".into()],
+        );
+        assert_eq!(workers.retire(None, true), [expected]);
+    }
+
+    #[test]
+    fn a_lost_server_never_shows_a_secret_the_resource_published() {
+        let workers = ended_after("got published-value\n", std::time::Duration::ZERO);
+        workers.remember([("API_TOKEN", "published-value")]);
+        while !workers.servers[0].ended() {
+            thread::yield_now();
+        }
+        for asked in ["first", "again"] {
+            let shown = format!("{:?}", workers.lost());
+            assert!(shown.contains("got [redacted]"), "{asked}: {shown}");
+        }
     }
 
     #[test]
@@ -180,6 +287,9 @@ mod tests {
                 uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
+                source: String::new(),
+                output: Stream::open().unwrap().0,
+                secrets: Redactor::default(),
                 thread: Some(thread::spawn(move || {
                     if wait {
                         let (_tx, rx) = mpsc::channel::<()>();
@@ -203,6 +313,8 @@ mod tests {
             servers: vec![fake(false, first), fake(true, Arc::default())],
             folders: vec![],
             secrets: Vec::new(),
+            published: Default::default(),
+            generations: Default::default(),
             exports: Default::default(),
             until,
             capture,

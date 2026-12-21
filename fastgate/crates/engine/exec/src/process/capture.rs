@@ -24,7 +24,21 @@ pub(super) use home::stop_scopes;
 #[cfg(target_os = "linux")]
 pub use linux::Session;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::only_captures;
+mod retained;
+#[cfg(target_os = "linux")]
+pub use retained::ServerScope;
+#[cfg(target_os = "linux")]
+pub(crate) use retained::only_servers;
+
+#[cfg(not(target_os = "linux"))]
+pub struct ServerScope;
+
+#[cfg(not(target_os = "linux"))]
+impl Session {
+    pub fn retain_server(&self, _: &fastgate_base::process::Identity) -> Option<ServerScope> {
+        Some(ServerScope)
+    }
+}
 #[cfg(target_os = "linux")]
 pub(super) use linux::stop_scopes;
 #[cfg(all(test, target_os = "linux"))]
@@ -70,6 +84,19 @@ pub type WorkCheck<'a> = &'a (
 ) -> fastgate_diag::Result<()>
             + Sync
     );
+
+/// Where an observed workload's output goes. Its supervisor settles the exit without reading it, so
+/// whoever else still holds the output never changes how the command ended.
+#[derive(Debug)]
+pub enum Sink {
+    /// The workload's stdout is its report, and its stderr goes nowhere.
+    Report(std::fs::File),
+    /// Both streams, in the order they were written.
+    Both(std::fs::File),
+    /// Both streams, for a workload that may print for as long as it lives. The caller reads the
+    /// other end.
+    Piped(std::io::PipeWriter),
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ObservedExit {

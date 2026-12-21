@@ -1,6 +1,7 @@
 //! A recipe may observe a transient file which even a content hash cannot show.
 //! A worker always decides from the full digest. It opens a diagnostic
 //! index only after a mismatch, to name current inputs in the refusal.
+use super::snapshot::handoff;
 use super::{Run, SealedFile, Snapshot, around};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::declared::{Preparation, Unindexed};
@@ -151,6 +152,23 @@ impl Run<'_> {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// Puts back each row of the `first` look that the look just taken cannot stand in for: it gave
+    /// no revision, or an input moved between the two. A new build folder moves neither.
+    pub(super) fn keep_moved(&mut self, first: Revisions) {
+        let Some(rows) = self.revisions.as_mut() else {
+            return;
+        };
+        for (target, was) in first {
+            let same = match (&was, rows.get(&target)) {
+                (Ok(was), Some(Ok(now))) => handoff(&was.snapshot) == handoff(&now.snapshot),
+                (was, now) => was.is_err() && now.is_some(),
+            };
+            if !same {
+                rows.insert(target, was);
+            }
+        }
     }
 
     /// Merges this look's rows into `baseline`, whose seeded row for a consumer the look found

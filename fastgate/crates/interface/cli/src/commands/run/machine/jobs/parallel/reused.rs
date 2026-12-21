@@ -75,7 +75,7 @@ impl Driver<'_, '_> {
                     verdicts.capture_preparation();
                     let (asked, _) = self.leaves(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
-                        batch.snapshots.extend(verdicts.part_snapshots(asked));
+                        batch.snapshots.extend(verdicts.starting_parts(asked));
                         batch.start_folders.extend(verdicts.take_start_folders());
                         verdicts.add_preparation(&mut batch.baseline);
                     }

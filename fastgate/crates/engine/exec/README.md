@@ -6,7 +6,7 @@ Starts and supervises the process trees of fastgate's producers: it launches the
 
 | Module | What it gives |
 |---|---|
-| `process::capture` | `Session` (`new`, `under` an enclosing `Unit` or none, `run`, `run_checked`, `run_redirected_observed`), `Output`, `Failed`, `ObservedExit`, `ByteBudget`, `MAX_OUTPUT` and `GRACE`: run a producer and keep its complete output privately, up to a byte budget. Other systems use a portable version with the same names |
+| `process::capture` | `Session` (`new`, `under` an enclosing `Unit` or none, `run`, `run_checked`, `run_redirected_observed`), `Output`, `Failed`, `Sink`, `ObservedExit`, `ByteBudget`, `MAX_OUTPUT` and `GRACE`: run a producer and keep its complete output privately, up to a byte budget. Other systems use a portable version with the same names |
 | `process::drain` (Linux) | `wait`, `capture`, `Drained`, `Limits`, `Termination` and `MonitorFailed`: read one child's output on two threads and its exit on a third, so one loop holds every deadline |
 | `process::owned` | `install`, `launch`, `reap`, `children`, `stopping`, `block_launches`, `own_scratch`, `prepare_slice`, `release`, `StopReport`, `on_stop`, `at_stop` and `STOPPED_EXIT`: what a run owns, so Ctrl-C, a parent's timeout or a hang-up stops all of it |
 | `isolation::systemd::scope` (Linux) | `RunSlice`, `Slice`, `SliceClaim`, `StartFailure`, `guard_env`, `leased_target_peak` and `io_available`: one transient systemd user slice per run with swap off, a slice per target and a scope per child |

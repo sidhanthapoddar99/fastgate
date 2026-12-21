@@ -1,7 +1,10 @@
 //! A detached service outlives a killed worker. The queue keeps a receipt
 //! until the pinned cleanup commands have proved retirement.
 mod plan;
-use super::ResourceGrant;
+use super::{
+    ResourceGrant,
+    fault::{self, Output, ResourceFault},
+};
 use crate::machine::WorkCheck;
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
@@ -24,6 +27,10 @@ use std::{
 
 const MAX: usize = 1024 * 1024;
 const RECORD: &str = "stop.json";
+/// Marks a resource that published a secret, whose value no record may hold.
+const SECRET: &str = "secret-published";
+pub(super) const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
+this resource published. Run the command yourself to read it";
 
 fn digest(bytes: &[u8]) -> String {
     fastgate_base::hex::encode(Sha256::digest(bytes))
@@ -31,6 +38,43 @@ fn digest(bytes: &[u8]) -> String {
 
 pub(super) fn path(home: &Path, entry: &Entry) -> PathBuf {
     Area::Resources.path(home).join(entry.token.as_str())
+}
+
+/// Records that `entry` published a secret, before anything else learns it.
+pub(super) fn published_secret(home: &Path, entry: &Entry) -> Result<(), String> {
+    let stop = entry.stop.as_ref().ok_or("missing stop receipt")?;
+    Claimed::reopen_claim(&path(home, entry), stop.folder)?.write_once(SECRET, b"")
+}
+
+/// Whether the resource in `parent` published a secret, or its run was killed before it could
+/// record that.
+pub(super) fn may_have_published(parent: &Claimed) -> Result<bool, String> {
+    published_or_pending(parent, pending_output)
+}
+
+fn published_or_pending(
+    parent: &Claimed,
+    pending: impl FnOnce(&Claimed) -> Result<bool, String>,
+) -> Result<bool, String> {
+    // The producer publishes the permanent marker before removing its
+    // pending output. Read in the opposite order to cover that handoff.
+    Ok(pending(parent)? || parent.read_bounded(SECRET, 1)?.is_some())
+}
+
+fn pending_output(parent: &Claimed) -> Result<bool, String> {
+    let unread = |why: std::io::Error| format!("cannot read the resource's data folder: {why}");
+    let files = match std::fs::read_dir(parent.path().join("data")) {
+        Ok(files) => files,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(why) => return Err(unread(why)),
+    };
+    for file in files {
+        let name = file.map_err(unread)?.file_name();
+        if name.to_string_lossy().starts_with(super::worker::OUTPUT) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) struct Intent<'a> {
@@ -196,7 +240,7 @@ pub fn recover_resource(
     automatic: bool,
     capture: &Session,
     check: impl Fn(String) -> WorkCheck,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     if automatic
         && entry
             .stop
@@ -221,7 +265,7 @@ pub(super) fn retire(
     grant: &dyn ResourceGrant,
     entry: &Entry,
     capture: &Session,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     close(grant.home(), entry, grant, capture, None, |_| {
         grant.probe_check()
     })
@@ -234,7 +278,7 @@ pub(super) fn close(
     capture: &Session,
     recovery: Option<bool>,
     check: impl FnOnce(String) -> Result<WorkCheck, String>,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     let stop = entry.stop.as_ref().ok_or("missing stop receipt")?;
     let path = path(home, entry);
     let key = entry.encode()?;
@@ -243,7 +287,7 @@ pub(super) fn close(
             .try_exists()
             .map_err(|_| "cannot inspect cleanup folder")?
     {
-        return journal.change(Some(&key), None);
+        return Ok(journal.change(Some(&key), None)?);
     }
     let parent = Claimed::reopen_claim(&path, stop.folder)?;
     let _guard = lock(&parent)?;
@@ -269,7 +313,26 @@ pub(super) fn close(
         // collector must fail even if it obtained the directory lock.
         journal.change(Some(&current), Some(&now))?;
         current = now;
-        execute(&parent, digest, capture, &*check(current.clone())?)?;
+        execute(&parent, digest, capture, &*check(current.clone())?).or_else(|why| {
+            // The run that published a secret hides it. A later one cannot know what to hide.
+            if recovery.is_some() {
+                let generation = entry
+                    .pin
+                    .as_ref()
+                    .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
+                    .transpose()?;
+                if may_have_published(&parent)?
+                    || generation
+                        .as_ref()
+                        .map(may_have_published)
+                        .transpose()?
+                        .unwrap_or(false)
+                {
+                    return Err(why.withheld(WITHHELD));
+                }
+            }
+            Err(why)
+        })?;
         let completed = done.stop.as_mut().ok_or("missing receipt")?;
         completed.phase = Phase::Stopped;
         completed.cleanup_scope = None;
@@ -289,7 +352,7 @@ pub(super) fn close(
     }
     erase::claimed(parent.path(), stop.folder)
         .map_err(|_| "cannot clear private resource files without crossing a mount")?;
-    journal.change(Some(&current), None)
+    Ok(journal.change(Some(&current), None)?)
 }
 
 fn execute(
@@ -297,7 +360,7 @@ fn execute(
     expected: &str,
     capture: &Session,
     check: fastgate_exec::process::capture::WorkCheck<'_>,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     let bytes = parent
         .read_bounded(RECORD, MAX)?
         .ok_or("missing private stop plan")?;
@@ -306,33 +369,34 @@ fn execute(
     }
     let plan: Plan = serde_json::from_slice(&bytes).map_err(|_| "invalid stop record")?;
     let until = Instant::now() + Duration::from_secs(60);
-    let mut failed = false;
+    let (mut failed, mut said) = (false, Vec::new());
     let copy = parent.claim_child(&format!("checkout-{}", fastgate_base::RunId::generate()))?;
     for cmd in plan.commands(parent, &copy) {
         let cmd = match cmd {
             Ok(cmd) => cmd,
             Err(why) => {
                 let _ = erase::claimed(copy.path(), copy.identity());
-                return Err(why);
+                return Err(ResourceFault::new(why, said));
             }
         };
         let left = until
             .checked_duration_since(Instant::now())
             .ok_or("resource stop timed out")?;
+        let (output, sink) = Output::within(copy.path())?;
         let out = capture
-            .run_redirected_observed(&cmd, left, None, check, &mut |_| Instant::now() >= until);
+            .run_redirected_observed(&cmd, left, sink, check, &mut |_| Instant::now() >= until);
         if out.retired != Retired::Proved {
             return Err("stop did not prove retirement".into());
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             failed = true;
+            said.extend(output.last(&fault::secrets(&cmd)));
         }
     }
     if failed {
         let _ = erase::claimed(copy.path(), copy.identity());
-        return Err(
-            "resource stop failed. Check ownership and retry with fastgate resources gc".into(),
-        );
+        let why = "resource stop failed. Check ownership and retry with fastgate resources gc";
+        return Err(ResourceFault::new(why, said));
     }
     Ok(())
 }
@@ -340,6 +404,27 @@ fn execute(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_output_can_become_a_marker_during_recovery() {
+        for remove in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let parent = Claimed::claim(&temp.path().join("resource")).unwrap();
+            let data = parent.claim_child("data").unwrap();
+            data.write_once("output-1", b"ADMIN_TOKEN=fixture").unwrap();
+            assert!(
+                published_or_pending(&parent, |parent| {
+                    parent.write_once(SECRET, b"")?;
+                    data.remove("output-1")?;
+                    if remove {
+                        std::fs::remove_dir(data.path()).unwrap();
+                    }
+                    pending_output(parent)
+                })
+                .unwrap()
+            );
+        }
+    }
 
     #[test]
     fn an_existing_recovery_area_still_needs_a_durable_parent() {

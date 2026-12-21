@@ -80,16 +80,17 @@ pub(crate) fn command(
     Ok(command)
 }
 
+/// The answer of an identity probe, or everything it printed when that is not one line.
 pub(crate) fn identity(
     command: &std::process::Command,
     session: &fastgate_exec::process::capture::Session,
     remaining: std::time::Duration,
     check: fastgate_exec::process::capture::WorkCheck<'_>,
-) -> Result<Option<String>, String> {
+) -> Result<Result<String, String>, String> {
     let limit = remaining.min(std::time::Duration::from_secs(10));
     let out = match session.run_checked(command, limit, 16384usize, Some(check)) {
         Ok(out) => out,
-        Err(fastgate_exec::process::capture::Failed::InvalidText) => return Ok(None),
+        Err(fastgate_exec::process::capture::Failed::InvalidText) => return Ok(Err(String::new())),
         Err(_) => return Err("resource identity failed or exceeded its limit".into()),
     };
     let value = out
@@ -98,9 +99,9 @@ pub(crate) fn identity(
         .or_else(|| out.stdout.strip_suffix('\n'))
         .unwrap_or(&out.stdout);
     if out.code != Some(0) || value.is_empty() || value.contains(['\0', '\r', '\n']) {
-        return Ok(None);
+        return Ok(Err(out.stdout + &out.stderr));
     }
-    Ok(Some(value.to_owned()))
+    Ok(Ok(value.to_owned()))
 }
 
 pub(crate) fn executable(

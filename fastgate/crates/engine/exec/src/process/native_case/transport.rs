@@ -128,3 +128,46 @@ fn a_held_native_supervisor_cannot_prove_retirement_on_stop() {
     let _ = child.wait().unwrap();
     assert!(result.is_err() && blocked);
 }
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn timed_out(
+    ended: io::Result<bool>,
+    requested: bool,
+    survivors: bool,
+) -> io::Result<bool> {
+    match ended {
+        // The parent still reports a stopped case. Give it the proof
+        // that the supervisor retired the group before acknowledging.
+        Err(e) if requested && !survivors && e.kind() == io::ErrorKind::Interrupted => Ok(false),
+        result => result,
+    }
+}
+
+#[test]
+fn a_requested_stop_reports_verified_retirement_to_the_parent() {
+    use std::io::Read;
+    let interrupted = || Err(io::ErrorKind::Interrupted.into());
+    assert!(timed_out(interrupted(), false, false).is_err());
+    assert!(timed_out(interrupted(), true, true).is_err());
+    let timeout = timed_out(interrupted(), true, false).unwrap();
+    assert!(!timeout);
+    let report = tempfile::tempdir().unwrap();
+    let path = report.path().join("outcome");
+    let mut child = Command::new("sh")
+        .args([
+            "-c",
+            r#"trap 'printf "9 0 0 1 0 - -\n" > "$1"; exit 0' TERM; printf x; read line"#,
+            "sh",
+        ])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+    let mut blocked = false;
+    let result = stop_supervisor(&mut child, super::CLEANUP, &path, || blocked = true);
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert!(result.is_ok() && !blocked && !path.exists());
+}

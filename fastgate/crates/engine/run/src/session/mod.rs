@@ -16,8 +16,8 @@ mod per_file;
 pub(crate) mod resources;
 mod reuse;
 pub use resources::{
-    GenerationGuard, ResourceGrant, RunServices, SharedRequest, SharedTicket, recover_resource,
-    resource_order,
+    GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
+    recover_resource, resource_order,
 };
 pub(crate) mod search_path;
 mod steps;
@@ -765,7 +765,7 @@ fn launch(
     let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
     let mut workers = match resources::prepare(req, t, cache.as_deref(), stage.serial) {
         Ok(workers) => workers,
-        Err(why) => return resources::blocked(t, why),
+        Err(why) => return resources::blocked(req, t, why),
     };
     let replay = verdict_cache::tool_replay(
         req.config,

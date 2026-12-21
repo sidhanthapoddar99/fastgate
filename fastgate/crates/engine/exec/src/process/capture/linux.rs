@@ -3,7 +3,7 @@
 
 use super::launch::launcher;
 use super::{
-    ByteBudget, Failed, GRACE, ObservedExit, ObservedRun, Output, Retired, WorkCheck, text,
+    ByteBudget, Failed, GRACE, ObservedExit, ObservedRun, Output, Retired, Sink, WorkCheck, text,
     verify_completion,
 };
 use crate::isolation::group::{retire, tree};
@@ -64,26 +64,6 @@ fn oom_killed() -> String {
 }
 
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
-
-/// A serial job may leave independently scoped services for later jobs.
-/// Case retirement must still account for adopted children outside them.
-pub(crate) fn only_captures() -> bool {
-    let children = owned::children();
-    if children.is_empty() {
-        return false;
-    }
-    let slices = lock(&SLICES);
-    if slices.is_empty()
-        || !children.iter().all(|pid| {
-            crate::isolation::systemd::cgroup::of_process(*pid as u32)
-                .is_ok_and(|dir| slices.values().any(|slice| dir.starts_with(&slice.dir)))
-        })
-    {
-        return false;
-    }
-    drop(slices);
-    tree::only_children(&children) && owned::children() == children
-}
 
 impl Session {
     /// Whether this capture can own a child while the caller runs other children.
@@ -189,6 +169,10 @@ impl Session {
         })
     }
 
+    pub fn resource_folder(&self, run: &Scratch) -> io::Result<tempfile::TempDir> {
+        run.resource(&self.scratch)
+    }
+
     /// Claim a staging folder that lives until the captured consumers retire.
     pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
         let path = self.scratch.staging();
@@ -222,17 +206,25 @@ impl Session {
     /// Observe a verified workload PID, or request retirement before one is available.
     /// The observer must return promptly so the supervisor can enforce its deadlines.
     /// The startup deadline covers authorization. The worker owns its workload deadlines.
-    /// The workload's stdout goes to `report`, or nowhere without one; its stderr goes nowhere.
     pub fn run_redirected_observed(
         &self,
         command: &Command,
         startup_limit: Duration,
-        report: Option<std::fs::File>,
+        sink: Sink,
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
     ) -> ObservedRun {
-        let out = report.map_or_else(Stdio::null, Stdio::from);
-        let streams = [out, Stdio::null()];
+        let streams = match streams(sink) {
+            Ok(streams) => streams,
+            Err(why) => {
+                return ObservedRun {
+                    exit: Err(start(why)),
+                    wall: None,
+                    // Nothing was started, so nothing is left to retire.
+                    retired: Retired::Proved,
+                };
+            }
+        };
         let run = self.redirect(command, startup_limit, streams, check, Some(observe));
         #[cfg(feature = "test-isolation")]
         let run = unproved_for_test(command, run);
@@ -726,6 +718,15 @@ pub(in crate::process) fn stop_scopes() -> bool {
         }
     }
     proved
+}
+
+/// The workload's stdout and stderr for `sink`.
+fn streams(sink: Sink) -> io::Result<[Stdio; 2]> {
+    Ok(match sink {
+        Sink::Report(file) => [file.into(), Stdio::null()],
+        Sink::Both(file) => [file.try_clone()?.into(), file.into()],
+        Sink::Piped(pipe) => [pipe.try_clone()?.into(), pipe.into()],
+    })
 }
 
 fn start(error: impl std::fmt::Display) -> Failed {

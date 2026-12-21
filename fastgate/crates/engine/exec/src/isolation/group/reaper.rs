@@ -124,7 +124,7 @@ pub(crate) fn no_children() -> Result<bool, String> {
 /// A simultaneous SIGCHLD sweep can hold the direct-child register,
 /// so one unsuccessful sweep is inconclusive. Allow one reaper cycle
 /// for all charges to reach the launcher. A read error remains fatal.
-pub(super) fn drained(mut empty: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
+pub(crate) fn drained(mut empty: impl FnMut() -> Result<bool, String>) -> Result<bool, String> {
     let mut result = Ok(false);
     crate::isolation::poll::wait(CATCH_UP, || {
         result = empty();

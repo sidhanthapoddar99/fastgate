@@ -248,3 +248,78 @@ fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
         .1;
     fastgate_queue::Store::at(&Path::new(runtime).join("fastgate/queue")).unwrap()
 }
+
+#[test]
+fn a_warm_case_hides_the_preparation_secret_on_new_and_reopened_generations() {
+    warm(SERVICE, |p, _, _, env| {
+        let dir = p.dir.path();
+        common::write(
+            dir,
+            ".fastgate/boundaries/api.toml",
+            &format!(
+                "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                native::FILES
+            ),
+        );
+        common::write(dir, "cases/one.txt", "one");
+        let helper = TOOL
+            .replace(
+                "cp seed.txt",
+                r#"echo "$ADMIN_TOKEN" > "$s/password"
+    cp seed.txt"#,
+            )
+            .replace(
+                "start)",
+                r#"start)
+    echo "copy preparation refused" >&2
+    cat "$s/password" >&2
+    exit 1"#,
+            );
+        common::write(dir, ".fastgate/resources/scripts/service.sh", &helper);
+        common::commit(dir, "generation publishes a private setting");
+        for fresh in [true, false] {
+            let (doc, out) = p.json(RUN, env);
+            assert!(!out.status.success());
+            let log = fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+            for text in [doc["diagnostics"].to_string(), log] {
+                assert!(
+                    !text.contains("private-build-input"),
+                    "preparation value reached output"
+                );
+                assert!(
+                    text.contains(if fresh {
+                        "copy preparation refused"
+                    } else {
+                        "may hold a secret"
+                    }),
+                    "{text}"
+                );
+            }
+        }
+        run(p, GC, env);
+    })
+}
+
+#[test]
+fn a_new_preparation_failure_keeps_its_reason_after_a_private_generation() {
+    warm(SERVICE, |p, root, _, env| {
+        let script=TOOL.replace("test ! -f \"$EVENTS/broken\"",r#"if test -f "$EVENTS/broken"; then echo "replacement failed" >&2; echo private-build-input >&2; exit 1; fi"#);
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &script,
+        );
+        common::commit(p.dir.path(), "generation replacement failure");
+        run(p, RUN, env);
+        fs::write(root.join("unhealthy"), "").unwrap();
+        fs::write(root.join("broken"), "").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(!out.status.success());
+        let text = doc["diagnostics"].to_string();
+        assert!(
+            !text.contains("private-build-input") && text.contains("replacement failed"),
+            "{text}"
+        );
+        run(p, GC, env);
+    })
+}

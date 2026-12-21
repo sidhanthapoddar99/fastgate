@@ -5,9 +5,10 @@ mod helper;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 pub(in crate::commands) use admission::for_admission;
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_queue::{Lease, Store};
 use fastgate_resources::{Entry, Journal, cleanup::Engine};
+use fastgate_run::session::ResourceFault;
 use fastgate_schedule::model::Registration;
 use fastgate_store::Home;
 use serde::Serialize;
@@ -66,6 +67,7 @@ struct Row {
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    awaiting: Option<String>,
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
@@ -207,13 +209,21 @@ impl Report {
                         "retired"
                     }
                     Err(why) => {
-                        self.errors.push(fault(format!(
-                            "resource {} remains charged: {why}",
-                            entry.name
-                        )));
+                        let error = why.error(&COMMAND_NOT_RUN, |why| {
+                            format!("resource {} remains charged: {why}", entry.name)
+                        });
                         if let Err(why) = retired.confirm_after_failure(root) {
+                            self.errors.push(error);
                             self.errors.push(fault(why));
                             return Ok(());
+                        }
+                        // The waiter scans its pins again after this batch.
+                        // An unrelated failed stop stays visible in status
+                        // and charged until gc succeeds.
+                        if !self.awaiting.as_ref().is_some_and(|prefix| {
+                            entry.encode().is_ok_and(|key| !key.starts_with(prefix))
+                        }) {
+                            self.errors.push(error);
                         }
                         "retained"
                     }
@@ -257,7 +267,12 @@ impl Report {
         })
     }
 
-    fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+    fn retire(
+        &self,
+        root: &str,
+        entry: &mut Entry,
+        retired: &Retired<'_>,
+    ) -> Result<(), ResourceFault> {
         if entry.stop.is_some() {
             return helper::with_grant(root, entry, retired, self.automatic, |capture, funding| {
                 fastgate_run::session::recover_resource(
@@ -289,7 +304,7 @@ impl Report {
             .as_ref()
             .map_err(Clone::clone)?;
         engine.retire(entry, retired)?;
-        retired.change(Some(&entry.encode()?), None)
+        Ok(retired.change(Some(&entry.encode()?), None)?)
     }
 
     pub(super) fn checked(self) -> Result<(), Failure> {
@@ -336,7 +351,7 @@ pub(super) fn return_copies(
     prefix: &str,
     owner: &Registration,
     interrupted: impl Fn() -> bool,
-) -> Result<(), String> {
+) -> Result<(), ResourceFault> {
     let records = store
         .abandoned_services_for(prefix, |lease| {
             !lease.kept_service() && lease.ticket.registration() == *owner
@@ -344,6 +359,7 @@ pub(super) fn return_copies(
         .map_err(|why| why.cause)?;
     let mut report = Report {
         automatic: true,
+        awaiting: Some(prefix.into()),
         ..Default::default()
     };
     report
@@ -355,10 +371,43 @@ pub(super) fn return_copies(
             }
         })
         .map_err(|why| why.cause)?;
-    if let Some(error) = report.errors.into_iter().next() {
-        return Err(error.cause);
+    matching_stops(report.errors)
+}
+
+fn matching_stops(errors: Vec<Diagnostic>) -> Result<(), ResourceFault> {
+    // Each receipt represents an independent stop, even when commands
+    // print identical lines or their output must be withheld.
+    let mut errors = errors.into_iter();
+    let Some(mut first) = errors.next() else {
+        return Ok(());
+    };
+    for next in errors {
+        first.cause.push_str(". ");
+        first.cause.push_str(&next.cause);
+        first.notes.extend(next.notes);
     }
-    Ok(())
+    Err(first.into())
+}
+
+#[test]
+fn a_drain_keeps_identical_failures_from_separate_receipts() {
+    let stops = [1, 2].map(|_| fault("copy stop failed").note("output withheld"));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.cause.matches("copy stop failed").count(), 2);
+    assert_eq!(error.notes, ["output withheld", "output withheld"]);
+}
+
+#[test]
+fn a_drain_keeps_all_matching_stop_reasons() {
+    let stops =
+        ["one", "two"].map(|case| fault(format!("stop for {case}")).note(format!("failed {case}")));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.notes, ["failed one", "failed two"]);
+    assert!(error.cause.contains("stop for one") && error.cause.contains("stop for two"));
 }
 
 pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
@@ -396,10 +445,10 @@ pub(in crate::commands) fn before_admission(
     };
     report.collect(store, home, true, check)?;
     for why in report.errors {
-        warnings.push(Diagnostic::warning(
-            &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
-            why.cause,
-        ));
+        warnings.push(Diagnostic {
+            severity: fastgate_diag::Severity::Warning,
+            ..why
+        });
     }
     Ok(())
 }

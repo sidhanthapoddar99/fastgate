@@ -177,9 +177,9 @@ pub fn no_children() -> Result<bool, String> {
 }
 
 /// With a retained, independently supervised child, waitid(All) cannot
-/// report ECHILD. Only those leaders may still be adopted by this process.
-/// The owner repeats the kernel check after releasing its last supervisor.
-pub(crate) fn only_children(allowed: &BTreeSet<i32>) -> bool {
+/// report ECHILD. Account for the leaders and any adopted helpers in
+/// their scopes. Repeat the strict check after the last supervisor exits.
+pub(crate) fn only_children(leaders: &BTreeSet<i32>, retained: impl Fn(u32, u64) -> bool) -> bool {
     let scan = scan();
     if !scan.errors.is_empty() {
         return false;
@@ -187,13 +187,13 @@ pub(crate) fn only_children(allowed: &BTreeSet<i32>) -> bool {
     let mut count = 0;
     for (pid, task) in scan.procs {
         if task.parent == scan.own {
-            if !task.runs() || !allowed.contains(&(pid as i32)) {
+            if !task.runs() || !retained(pid, task.started) {
                 return false;
             }
-            count += 1;
+            count += usize::from(leaders.contains(&(pid as i32)));
         }
     }
-    count == allowed.len()
+    count == leaders.len()
 }
 
 pub(crate) fn zombie_children() -> Vec<rustix::process::Pid> {

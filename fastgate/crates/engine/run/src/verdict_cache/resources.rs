@@ -173,7 +173,7 @@ impl Run<'_> {
                     std::time::Duration::from_secs(10),
                     &*check,
                 )?
-                .ok_or_else(|| "resource identity must return one nonempty line".to_string())
+                .map_err(|_| "resource identity must return one nonempty line".to_string())
             })
             .transpose()
     }
@@ -362,7 +362,8 @@ impl<'a> Run<'a> {
         if asked.is_empty() {
             return BTreeSet::new();
         }
-        let decided = self.decide_leaves(asked, &BTreeSet::new());
+        let asked = self.placed(asked);
+        let decided = self.decide_batch(&asked, &BTreeSet::new(), || {});
         decided
             .reused
             .into_keys()

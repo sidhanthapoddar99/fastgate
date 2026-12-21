@@ -187,17 +187,20 @@ impl ResourceGrant for Grant<'_> {
         .map(drop)
     }
 
-    fn request(&self, timeout: std::time::Duration) -> Result<(), String> {
+    fn request(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<(), fastgate_run::session::ResourceFault> {
         let Some(endpoint) = self.shared else {
             return Ok(());
         };
         let bytes = fastgate_link::events::request::receive(endpoint, timeout)
             .map_err(|_| "could not reach the shared resource owner")?;
-        let tickets: Result<Tickets, String> =
+        let tickets: Result<Tickets, fastgate_run::session::ResourceFault> =
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource reply")?;
         self.tickets
             .set(tickets?)
-            .map_err(|_| "duplicate service request".to_owned())
+            .map_err(|_| "duplicate service request".into())
     }
 
     fn remote(&self) -> bool {

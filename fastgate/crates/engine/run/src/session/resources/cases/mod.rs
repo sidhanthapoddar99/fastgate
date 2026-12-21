@@ -1,5 +1,5 @@
 //! A listing, build or omitted case never borrows the case's private state.
-use super::{Batch, In, Request, ResourceGrant, Workers};
+use super::{Batch, In, Request, ResourceFault, ResourceGrant, Workers};
 mod native;
 use crate::process::Launcher;
 use fastgate_base::sync::lock;
@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 #[derive(Default)]
 pub(super) struct Retirement {
-    pub(super) faults: Vec<String>,
+    pub(super) setup_uncertain: bool,
+    pub(super) faults: Vec<ResourceFault>,
+    pub(super) startup: Vec<ResourceFault>,
     pub(super) folders: Vec<(tempfile::TempDir, super::Claimed)>,
 }
 
@@ -19,6 +21,7 @@ impl Retirement {
         mut workers: Workers,
         grant: Option<&dyn ResourceGrant>,
         gone: bool,
+        startup: Option<ResourceFault>,
     ) {
         if !gone || workers.uncertain.load(std::sync::atomic::Ordering::Acquire) {
             // A sibling can still be running. The target will prove group
@@ -29,9 +32,21 @@ impl Retirement {
                 .push("resource case retirement unconfirmed".into());
             state.folders.append(&mut workers.folders);
         }
-        let faults = workers.finish(grant, gone, false);
-        if !faults.is_empty() {
-            lock(owner).faults.extend(faults);
+        let uncertain = workers.uncertain.clone();
+        let (proved, faults) = workers.finish_proved(grant, gone, false);
+        let unknown = uncertain.load(std::sync::atomic::Ordering::Acquire);
+        if unknown || !faults.is_empty() || startup.is_some() {
+            let mut state = lock(owner);
+            state.setup_uncertain |= unknown;
+            let errors = if proved {
+                &mut state.startup
+            } else {
+                &mut state.faults
+            };
+            match startup {
+                Some(why) => errors.push(why.then(faults)),
+                None => errors.extend(faults),
+            }
         }
     }
 }
@@ -84,6 +99,7 @@ impl<'a> Cases<'a> {
         }
         let mut workers = Workers::with_capture(self.capture.clone(), self.batch.until);
         workers.exports.clone_from(self.exports);
+        workers.remember(self.exports.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         workers.loss.extend_from_slice(self.loss);
         let mut instance = Instance {
             grant: self.batch.grant,
@@ -91,17 +107,31 @@ impl<'a> Cases<'a> {
             workers: Some(workers),
         };
         if let Err(why) = self.start(label, launcher, instance.active()) {
-            instance.close(true);
-            return Err(failed(why));
+            // Only the target owner can append command output after
+            // the runner closes its log. Keep the full, redacted fault.
+            let why = instance
+                .active()
+                .protect(why)
+                .within(|why| format!("resource for {label}: {why}"));
+            instance.finish(true, Some(why));
+            return Err(failed("private setup failed".into()));
         }
         Ok(instance)
     }
 
-    fn start(&self, label: &str, launcher: &Launcher, workers: &mut Workers) -> Result<(), String> {
+    fn start(
+        &self,
+        label: &str,
+        launcher: &Launcher,
+        workers: &mut Workers,
+    ) -> Result<(), ResourceFault> {
         self.batch.check_ready(workers)?;
         for (name, proof) in self.deferred {
             self.batch
                 .start_private(name, label, proof.as_deref(), workers, None)?;
+        }
+        if !workers.folders.is_empty() && matches!(self.run.kind, super::RunKind::Rust(_)) {
+            self.batch.scratch.native_borrower()?;
         }
         self.batch.check_bindings(self.target, self.run, workers)?;
         self.batch.check_ready(workers)?;
@@ -140,42 +170,77 @@ impl Instance<'_> {
         )
     }
     pub(crate) fn close(mut self, gone: bool) {
-        self.finish(gone);
+        self.finish(gone, None);
     }
 
-    fn finish(&mut self, gone: bool) {
+    fn finish(&mut self, gone: bool, startup: Option<ResourceFault>) {
         let Some(workers) = self.workers.take() else {
             return;
         };
-        Retirement::end(self.retirement, workers, Some(self.grant), gone);
+        Retirement::end(self.retirement, workers, Some(self.grant), gone, startup);
     }
 }
 
 impl Drop for Instance<'_> {
     fn drop(&mut self) {
-        self.finish(false);
+        self.finish(false, None);
     }
 }
 
-#[cfg(test)]
-#[test]
-fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
-    use super::{Claimed, Session};
-    let capture = Arc::new(Session::new().unwrap());
-    let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
-    let mut case = Workers::with_capture(capture, std::time::Instant::now());
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("data/held");
-    let data = Claimed::claim(&dir.path().join("data")).unwrap();
-    std::fs::write(&file, "active borrower").unwrap();
-    case.folders.push((dir, data));
-    Retirement::end(&owner.retirement, case, None, false);
-    let state = lock(&owner.retirement);
-    assert!(
-        !state.faults.is_empty() && file.exists(),
-        "unproved case released private state"
-    );
-    drop(state);
-    assert!(!owner.finish(None, true, false).is_empty());
-    assert!(!file.exists());
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
+        private_files(false);
+    }
+
+    #[test]
+    fn unconfirmed_private_setup_holds_files_past_the_case_group() {
+        private_files(true);
+    }
+
+    fn private_files(stuck: bool) {
+        use super::super::{Claimed, Session};
+        let capture = Arc::new(Session::new().unwrap());
+        let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
+        let mut case = Workers::with_capture(capture, std::time::Instant::now());
+        let outer = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
+        let file = dir.path().join("data/held");
+        let data = Claimed::claim(&dir.path().join("data")).unwrap();
+        std::fs::write(&file, "active borrower").unwrap();
+        case.folders.push((dir, data));
+        let child = stuck.then(|| {
+            use std::{
+                io::Read,
+                process::{Command, Stdio},
+            };
+            let mut child = Command::new("sh")
+                .args(["-c", "exec 3< \"$1\"; printf x; read line", "sh"])
+                .arg(&file)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            child
+        });
+        case.uncertain
+            .store(stuck, std::sync::atomic::Ordering::Release);
+        Retirement::end(&owner.retirement, case, None, stuck, None);
+        let state = lock(&owner.retirement);
+        assert!(
+            !state.faults.is_empty() && file.exists(),
+            "unproved case released private state"
+        );
+        drop(state);
+        assert!(!owner.finish(None, true, false).is_empty());
+        let held = file.exists();
+        if let Some(mut child) = child {
+            drop(child.stdin.take());
+            child.wait().unwrap();
+        }
+        assert_eq!(held, stuck);
+    }
 }
