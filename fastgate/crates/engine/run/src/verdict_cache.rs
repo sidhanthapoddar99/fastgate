@@ -23,7 +23,7 @@ mod proof;
 mod python;
 mod reach;
 mod resources;
-pub(crate) use reach::{resource_calls, shell_source};
+pub(crate) use reach::{resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::resource_names;
 mod rewrites;
 mod self_selecting;
@@ -312,7 +312,7 @@ impl<'a> Run<'a> {
             scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
-            resources: resources::Batch::new(run.loaded),
+            resources: resources::Batch::new(run.loaded, run.home.root()),
             selecting,
             redactor: std::sync::OnceLock::new(),
             step_environments: Default::default(),

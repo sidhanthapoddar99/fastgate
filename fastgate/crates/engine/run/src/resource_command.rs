@@ -121,3 +121,12 @@ pub(crate) fn operand(arg: &str) -> (&str, &str) {
         ("", arg)
     }
 }
+
+/// Return the checkout-relative tree reserved for resource state, if any.
+pub(crate) fn private_area(root: &Path, home: &Path) -> Option<std::path::PathBuf> {
+    fastgate_store::Area::Resources
+        .path(home)
+        .strip_prefix(root)
+        .ok()
+        .map(Path::to_owned)
+}

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct Batch {
     pub(super) common: Option<(PathBuf, [u8; 32])>,
+    private: Option<PathBuf>,
     facts: BTreeMap<String, Result<Proof, String>>,
     inputs: BTreeMap<String, Inputs>,
 }
@@ -183,6 +184,20 @@ impl Run<'_> {
         } else {
             inputs.files(root)?
         };
+        // Under an in-project home, keep the service's journal and handles
+        // out of checkout globs. Snapshot the same paths cleanup will verify.
+        if let Some(private) = self.resources.private.as_deref() {
+            let excluded = root.join(private);
+            files.retain(|file| !file.starts_with(&excluded));
+            let paths = fastgate_cache::declared::explicit_inputs(
+                root,
+                &inputs.reads,
+                super::snapshot::until(),
+                Some(private),
+            )
+            .map_err(|e| e.0)?;
+            files.extend(paths.into_iter().map(|path| root.join(path)));
+        }
         let programs = self.resource_tools(spec, &env, identity.as_deref())?;
         files.extend(programs.iter().map(PathBuf::from));
         let state = (
@@ -213,24 +228,17 @@ pub(crate) fn resource_names(
 ) -> Vec<PathBuf> {
     let mut inputs = Inputs::new(root, spec);
     inputs.expanded(root, spec, vars);
-    let mut names = inputs.names();
-    // A worker may keep its home inside the checkout. Its handles are
-    // mutable outputs, even when named directly in a cleanup command.
-    if let Some(dir) = vars.dir
-        && let Ok(relative) = std::path::Path::new(dir).strip_prefix(root)
-    {
-        names.retain(|name| !name.starts_with(relative));
-    }
-    names
+    inputs.names()
 }
 
 impl Batch {
-    pub(super) fn new(loaded: &fastgate_workspace::config::Loaded) -> Self {
+    pub(super) fn new(loaded: &fastgate_workspace::config::Loaded, home: &std::path::Path) -> Self {
         use fastgate_workspace::config::LayerKind;
         let mut batch = Self::default();
         if loaded.project.resource.is_empty() {
             return batch;
         }
+        batch.private = crate::resource_command::private_area(&loaded.root, home);
         let global = loaded
             .layers
             .iter()
@@ -274,7 +282,9 @@ impl Batch {
             };
             files.push(loaded.root.join(loaded.resource_path(name)));
             files.extend(value.files.iter().cloned());
-            beside.reads.extend(self.inputs[name].reads.iter().cloned());
+            if self.private.is_none() {
+                beside.reads.extend(self.inputs[name].reads.iter().cloned());
+            }
             facts.push((format!("resource {name}"), value.digest.clone()));
         }
         Ok(())

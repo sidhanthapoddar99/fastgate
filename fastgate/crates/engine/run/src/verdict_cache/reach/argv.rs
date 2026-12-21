@@ -62,9 +62,12 @@ pub(super) fn action(words: &[String]) -> Action<'_> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-c" | "-m" | "-e" | "--eval" if !shell => return Action::None,
+            "-O" | "-o" if shell => {
+                args.next();
+            }
             "--cwd" | "--config" | "-r" | "--require" | "--import" | "--preload" | "--loader"
-            | "--env-file" | "-O" | "-o"
-                if !shell || matches!(arg.as_str(), "-O" | "-o") =>
+            | "--env-file"
+                if !shell =>
             {
                 args.next();
             }

@@ -95,7 +95,14 @@ impl<'a> Intent<'a> {
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
     ) -> Result<Entry, String> {
-        let plan = Plan::pin(self.loaded, &self.entry.name, dir, env, vars)?;
+        let plan = Plan::pin(
+            self.loaded,
+            self.grant.home(),
+            &self.entry.name,
+            dir,
+            env,
+            vars,
+        )?;
         let bytes = serde_json::to_vec(&plan).map_err(|_| "cannot encode stop plan")?;
         if bytes.len() > MAX {
             return Err("resource stop plan is too large".into());

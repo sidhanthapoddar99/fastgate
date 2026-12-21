@@ -21,6 +21,7 @@ const CHANGED: &str = "stop inputs or program changed. Restore the original file
 pub(super) struct Plan {
     root: PathBuf,
     checkout: FileId,
+    private: Option<PathBuf>,
     data: (u64, u64),
     globs: Vec<String>,
     names: Vec<PathBuf>,
@@ -79,7 +80,13 @@ impl Step {
             .collect()
     }
 
-    fn check_operands(root: &Path, tool: &str, args: &[String], dir: &Path) -> Result<(), String> {
+    fn check_operands(
+        root: &Path,
+        tool: &str,
+        args: &[String],
+        dir: &Path,
+        names: &[PathBuf],
+    ) -> Result<(), String> {
         let mut words = vec![tool.to_owned()];
         words.extend_from_slice(args);
         let portable = |word: &str, inline: bool| {
@@ -94,19 +101,29 @@ impl Step {
         if !args.iter().all(|arg| portable(arg, false)) {
             return Err("stop must use scripts and inputs inside the project".into());
         }
+        let calls = crate::verdict_cache::resource_calls(&words);
         if let Some(body) = crate::verdict_cache::shell_source(&words)
             && (body.contains(root.to_str().ok_or(CHANGED)?)
-                || !crate::verdict_cache::resource_calls(&words)
-                    .iter()
-                    .flatten()
-                    .all(|arg| portable(arg, true)))
+                || !calls.iter().flatten().all(|arg| portable(arg, true)))
         {
             return Err("use relative project paths in stop shell commands".into());
+        }
+        for call in &calls {
+            for script in crate::verdict_cache::resource_scripts(call)? {
+                let rel = fastgate_base::path::project_path(root, script)
+                    .ok_or("stop scripts must be verified project files")?;
+                let file = Path::new(&rel);
+                if !names.iter().any(|path| path == file)
+                    || !matches!(inspect::regular(root, file), Ok(true))
+                {
+                    return Err("stop scripts must be verified project files".into());
+                }
+            }
         }
         Ok(())
     }
 
-    fn pin(root: &Path, tool: String, cmd: Command) -> Result<Self, String> {
+    fn pin(root: &Path, tool: String, cmd: Command, names: &[PathBuf]) -> Result<Self, String> {
         let args: Vec<String> = cmd
             .get_args()
             .map(|arg| arg.to_str().map(str::to_owned).ok_or(CHANGED))
@@ -121,7 +138,7 @@ impl Step {
             }
         }
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        Self::check_operands(root, &tool, &args, Path::new(dir))?;
+        Self::check_operands(root, &tool, &args, Path::new(dir), names)?;
         let chain = Self::chain(root, &tool, &env)?;
         Ok(Self {
             tool,
@@ -177,6 +194,7 @@ fn checkout(root: &Path) -> Result<FileId, String> {
 impl Plan {
     pub(super) fn pin(
         loaded: &Loaded,
+        home: &Path,
         name: &str,
         dir: &Claimed,
         env: &BTreeMap<String, String>,
@@ -186,16 +204,20 @@ impl Plan {
         let spec = &loaded.project.resource[name].value;
         let mut env = env.clone();
         env.insert("TMPDIR".into(), vars.dir.ok_or(CHANGED)?.to_owned());
+        let mut names = crate::verdict_cache::resource_names(root, spec, vars);
+        let private = crate::resource_command::private_area(root, home);
+        if let Some(area) = &private {
+            names.retain(|name| !name.starts_with(area));
+        }
         let mut steps = Vec::new();
         for cmd in &spec.stop {
             let tool = program(root, cmd, &env, vars)?;
             let child = command(root, cmd, &tool, &env, vars)?;
-            steps.push(Step::pin(root, tool, child)?);
+            steps.push(Step::pin(root, tool, child, &names)?);
         }
         if steps.is_empty() {
             return Err("missing resource stop command".into());
         }
-        let mut names = crate::verdict_cache::resource_names(root, spec, vars);
         names.extend(
             steps
                 .iter()
@@ -211,6 +233,7 @@ impl Plan {
         let mut plan = Self {
             root: root.clone(),
             checkout: checkout(root)?,
+            private,
             data: dir.identity(),
             globs: spec.inputs.iter().map(|s| s.value.clone()).collect(),
             names,
@@ -231,7 +254,8 @@ impl Plan {
             .map(|glob| Pattern::in_file(glob.clone(), &self.root))
             .collect();
         let until = Instant::now() + Duration::from_secs(10);
-        let mut names = declared::explicit_inputs(root, &patterns, until).map_err(|_| CHANGED)?;
+        let mut names = declared::explicit_inputs(root, &patterns, until, self.private.as_deref())
+            .map_err(|_| CHANGED)?;
         names.extend(self.names.iter().cloned());
         fingerprint(root, names, until, copy)
     }

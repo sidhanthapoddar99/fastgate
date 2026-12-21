@@ -297,3 +297,89 @@ fn escaped_shell_operands_are_part_of_the_pass() {
         assert!(!p.run(RUN, env).status.success());
     });
 }
+
+#[test]
+fn private_resource_receipts_are_outside_checkout_globs_but_real_matches_are_inputs() {
+    fixture(|p, path, env| {
+        let home = p.dir.path().join("state/private-home");
+        let mut env = env.to_vec();
+        env.push(("FASTGATE_HOME", home.to_str().unwrap()));
+        let input = p.dir.path().join("stop.json");
+        fs::write(&input, "first").unwrap();
+        change(p, |s| {
+            s.replace("start.sh, stop.sh", "start.sh, stop.sh, '**/stop.json'")
+        });
+        let (doc, out) = p.json(RUN, &env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+        let other = home.join("resources/other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("stop.json"), "unrelated").unwrap();
+        common::assert_reused(&p.json(RUN, &env).0, &["leaf"]);
+        fs::write(input, "second").unwrap();
+        let (doc, out) = p.json(RUN, &env);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(
+            fs::read_to_string(path.join("events")).unwrap(),
+            "start\ntest\nstop\n".repeat(2)
+        );
+    });
+}
+
+#[test]
+fn mutable_instance_data_cannot_supply_the_cleanup_script() {
+    for cmd in [
+        "[sh, '{dir}/stop.sh']",
+        "[python3, '-B', '{dir}/stop.py']",
+        "[python3, '-O', '{dir}/stop.py']",
+        "[sh, -c, 'exec sh \"$FASTGATE_DIR/stop.sh\"']",
+    ] {
+        fixture(|p, path, env| {
+            change(p, |s| s.replace("[sh, stop.sh]", cmd));
+            let (doc, out) = p.json(RUN, env);
+            assert!(
+                !out.status.success() && !path.join("events").exists(),
+                "{doc}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_computed_shell_program_cannot_run_from_private_state() {
+    fixture(|p, path, env| {
+        change(p, |s| {
+            s.replace(
+                "[sh, stop.sh]",
+                r#"[sh, -c, 'exec "$FASTGATE_DIR/stop.sh"']"#,
+            )
+        });
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            !out.status.success() && !path.join("events").exists(),
+            "{doc}"
+        );
+    });
+}
+
+#[test]
+fn an_existing_private_file_is_not_a_checkout_script() {
+    fixture(|p, path, env| {
+        let home = p.dir.path().join("state/private-home");
+        let mut env = env.to_vec();
+        env.push(("FASTGATE_HOME", home.to_str().unwrap()));
+        assert!(p.run(RUN, &env).status.success());
+        let relative = "state/private-home/resources/other.sh";
+        fs::write(p.dir.path().join(relative), "exit 0").unwrap();
+        change(p, |s| {
+            s.replace("[sh, stop.sh]", &format!("[sh, {relative}]"))
+        });
+        let (doc, out) = p.json(RUN, &env);
+        assert!(
+            !out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+    });
+}
