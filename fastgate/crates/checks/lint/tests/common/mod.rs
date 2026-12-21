@@ -11,6 +11,9 @@ use std::time::Duration;
 
 pub(crate) struct Project {
     pub dir: tempfile::TempDir,
+    /// The folder resolved, as fastgate resolves a project's root: on macOS the temp folder lies
+    /// behind the link `/var`, and a tool prints the real path.
+    root: std::path::PathBuf,
     /// Every file git would list, relative to the root.
     pub files: Vec<String>,
 }
@@ -31,8 +34,11 @@ pub(crate) fn fake(tool: Tool) -> &'static str {
 impl Project {
     /// A project whose unit folder is `app`, holding the stand-in for `tool` and `files`.
     pub(crate) fn new(tool: Tool, files: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = fs::canonicalize(dir.path()).expect("resolved temp");
         let p = Self {
-            dir: tempfile::tempdir().expect("temp"),
+            dir,
+            root,
             files: Vec::new(),
         };
         fs::create_dir_all(p.root().join("app")).expect("app");
@@ -50,7 +56,7 @@ impl Project {
     }
 
     pub(crate) fn root(&self) -> &Path {
-        self.dir.path()
+        &self.root
     }
 
     /// Writes `path` and lists it as git would.

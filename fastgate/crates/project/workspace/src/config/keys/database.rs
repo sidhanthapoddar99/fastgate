@@ -142,7 +142,7 @@ pub struct DbSection {
     #[serde(default = "max_connections")]
     #[cfg_attr(feature = "schema", schemars(range(min = 10, max = 10000)))]
     pub max_connections: u32,
-    /// Minutes a server may sit unused before `fastgate db gc` stops it. At least 1.
+    /// Minutes a shared server may sit with no run holding it before it stops itself. At least 1.
     #[serde(default = "idle_stop_minutes")]
     #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub idle_stop_minutes: u32,

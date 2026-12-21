@@ -8,12 +8,12 @@ use crate::wire::{Conn, PgError, literal};
 
 /// The records' format. Every fastgate that shares a server reads the format first and refuses a
 /// newer one, because projects pin different fastgate versions.
-pub const FORMAT: i32 = 3;
+pub const FORMAT: i32 = 4;
 
 /// Creates the records when absent. Safe to run again.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS fastgate_format (format integer NOT NULL);
-INSERT INTO fastgate_format SELECT 3 WHERE NOT EXISTS (SELECT 1 FROM fastgate_format);
+INSERT INTO fastgate_format SELECT 4 WHERE NOT EXISTS (SELECT 1 FROM fastgate_format);
 CREATE TABLE IF NOT EXISTS fastgate_runs (
   run text PRIMARY KEY,
   database text NOT NULL,

@@ -35,8 +35,8 @@ pub struct Database {
     pub before_rename: Option<Hook>,
     pub after_copy: Option<Hook>,
     pub before_drop: Option<Hook>,
-    /// How long another server of this home may sit unused before this run's start stops it: the
-    /// global `[db] idle-stop-minutes`.
+    /// How long a server may sit with no run holding it before it stops itself, and another server
+    /// of this home before this run's start stops it: the global `[db] idle-stop-minutes`.
     pub idle_stop: std::time::Duration,
 }
 

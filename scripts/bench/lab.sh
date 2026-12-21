@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The half of `ctl aws` that runs on the server, from ~/inputs, which holds what `ctl aws push` sent.
+# The benchmark's commands on the server, from ~/inputs, which holds the archives sent there before a push.
+# The server is started with the AWS CLI by the lead for now, and by anyrig later.
 # Usage: lab.sh idle | has <repo> <commit> | push <label> [built] | start <run id> |
 #        script <label> <file> [args] | stop | state
 # FG_LAB, FG_UNIT and FG_INPUTS move the lab folder, the plan's unit and the inputs, for a trial elsewhere.
@@ -18,7 +19,7 @@ idle() {
     echo "refused: the plan $(cat "$LAB/bench/current" 2>/dev/null) is running" >&2; return 1
   fi
   if [[ -f $SWEEP ]] && ! jobs=$(python3 -I "$SWEEP" list --lab "$LAB"); then
-    printf 'refused: processes of an earlier run are still there; `ctl aws stop` ends them:\n%s\n' "$jobs" >&2; return 1
+    printf 'refused: processes of an earlier run are still there; `lab.sh stop` ends them:\n%s\n' "$jobs" >&2; return 1
   fi
   # A build outside the lab, such as one that a person started.
   if jobs=$(pgrep -u "$(id -u)" -xl "${FG_BUSY:-cargo|cargo-nextest|rustc|fastgate|go|dotnet|ctest|cmake|ninja|bazel|node|bun|pytest}"); then

@@ -37,11 +37,12 @@ test("a shared build counts when no log holds the build itself", async () => {
   expect(await compiled("orphan", [build(3), REPLAY + build(9)])).toEqual([4, 2, 2]);
 });
 
+// The runner records the cores it had in metrics.json; NARROW compares against them, capped at the width.
 test("a cold run is narrow by the cores it kept busy, not by one target's processes", async () => {
   const narrow = async (name: string, width: number, effective: number) => {
     const sample = join(fixture, name, "repo", "cold", "fastgate", "01");
     await mkdir(sample, { recursive: true });
-    await writeFile(join(sample, "metrics.json"), JSON.stringify({ exit: 0, wall_s: 3 }));
+    await writeFile(join(sample, "metrics.json"), JSON.stringify({ exit: 0, wall_s: 3, cores: 8 }));
     const report = { schema_version: 1, targets: [], width, effective_width: effective };
     await writeFile(join(sample, "stdout.log"), JSON.stringify(report, null, 2));
     const ran = Bun.spawn(["python3", "-I", join(root, "scripts/bench/check-sample.py"), sample], { stdout: "pipe" });
@@ -74,13 +75,16 @@ assert preflight.profile_lines("rust.test.profile.debug = 0  home\\nrust.test.pr
 
 with tempfile.TemporaryDirectory() as tmp:
     base = pathlib.Path(tmp)
-    for tag, body in [("old", old_toml), ("new", new_toml)]:
+    # debug_off judges only fastgate arms, and reads the home config when no target reports its profile.
+    for tag, body in [("fastgate-old", old_toml), ("fastgate-new", new_toml)]:
         cfg = base / "configs" / tag
         cfg.mkdir(parents=True)
         (cfg / "home.fastgate.toml").write_text(body)
         sample = base / "repo" / "cold" / tag / "01"
         sample.mkdir(parents=True)
-        assert check_sample.debug_off(sample, tag) is True
+        assert check_sample.debug_off(sample, tag, []) is True
+        measured = [{"settings": {"build": {"profile": {"debug": 2}}}}]
+        assert check_sample.debug_off(sample, tag, measured) is False
         assert summarise.label(base, tag) == f"{tag}: debug = 0, opt-level = 1"
 print("ok")
 `;
