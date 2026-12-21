@@ -233,7 +233,7 @@ else could_not_run "could not enumerate files for the doc pointer check"; fi
 step "ctl names"
 # fastgate runs in projects that have no ctl and no project-setup template, so its code, schemas and
 # skill name neither, not even as an example: a reader would take the name for a dependency.
-check_tool_names "$manifest_list.names"
+check_tool_names "$manifest_list"
 
 step "git launches"
 # A caller such as a git hook or `git bisect run` exports GIT_DIR for its own repository, and a test's
