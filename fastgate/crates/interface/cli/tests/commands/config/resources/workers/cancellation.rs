@@ -44,8 +44,18 @@ pid=$SERVICE_PID
     notice
 }
 
-fn launch(p: &Project, notice: &TcpListener, env: &[(&str, &str)]) -> std::process::Output {
-    let result = p.run(&["run", "a", "--json"], env);
+fn launch(
+    p: &Project,
+    notice: &TcpListener,
+    env: &[(&str, &str)],
+    gate: bool,
+) -> std::process::Output {
+    let args: &[&str] = if gate {
+        &["gate", "--test-target", "a", "--no-cache", "--json"]
+    } else {
+        &["run", "a", "--json"]
+    };
+    let result = p.run(args, env);
     // Release accept even when a run ends before the barrier.
     let _ = TcpStream::connect(notice.local_addr().unwrap());
     result
@@ -76,15 +86,25 @@ fn cancel(p: &Project, env: &[(&str, &str)]) {
     assert!(out.status.success(), "{cancel}");
 }
 
-fn exercise(during_ready: bool, freeze_worker: bool) {
+enum Case {
+    Ready,
+    Client,
+    FrozenRun,
+    FrozenGate,
+}
+
+fn exercise(case: Case) {
+    let during_ready = matches!(case, Case::Ready);
+    let freeze_worker = matches!(case, Case::FrozenRun | Case::FrozenGate);
+    let gate = matches!(case, Case::FrozenGate);
     with_fixture(SERVER, |p, _, env| {
         with_fixture(SERVER, |peer, _, other| {
             let one = fixture(p, during_ready, freeze_worker);
             let two = fixture(peer, false, false);
             std::thread::scope(|scope| {
-                let victim = scope.spawn(|| launch(p, &one, env));
+                let victim = scope.spawn(|| launch(p, &one, env, gate));
                 let (_blocked, dir, owned) = live(&one);
-                let running = scope.spawn(|| launch(peer, &two, other));
+                let running = scope.spawn(|| launch(peer, &two, other, false));
                 let (mut stream, theirs, other_pids) = live(&two);
                 assert_ne!(dir, theirs);
                 cancel(p, env);
@@ -119,7 +139,7 @@ fn exercise(during_ready: bool, freeze_worker: bool) {
                 stream.write_all(b"x").unwrap();
                 assert!(running.join().unwrap().status.success());
 
-                let retry = scope.spawn(|| launch(p, &one, env));
+                let retry = scope.spawn(|| launch(p, &one, env, false));
                 let (mut fresh, _, _) = live(&one);
                 fresh.write_all(b"x").unwrap();
                 assert!(retry.join().unwrap().status.success());
@@ -130,15 +150,20 @@ fn exercise(during_ready: bool, freeze_worker: bool) {
 
 #[test]
 fn cancellation_retires_the_private_background_server() {
-    exercise(false, false);
+    exercise(Case::Client);
 }
 
 #[test]
 fn cancellation_during_readiness_leaves_a_live_peer_alone() {
-    exercise(true, false);
+    exercise(Case::Ready);
 }
 
 #[test]
 fn forced_cancellation_reclaims_private_scratch_after_the_worker_is_gone() {
-    exercise(false, true);
+    exercise(Case::FrozenRun);
+}
+
+#[test]
+fn forced_gate_cancellation_reclaims_both_scratch_claims_before_retry() {
+    exercise(Case::FrozenGate);
 }

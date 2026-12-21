@@ -1,8 +1,8 @@
 //! Admit and supervise the targets left after the starter's stored-pass lookup.
 
 use super::{
-    Ctx, Diagnostic, Ended, Failure, File, Graph, Home, Lease, Outcome, Queue, Request, Role,
-    RunId, Settled, StartWait, Supervised, Work, WorkerPlan, builds, code, fault, finish, forecast,
+    Ctx, Diagnostic, Failure, File, Graph, Home, Lease, Outcome, Queue, Request, Role, RunId,
+    Settled, StartWait, Supervised, Work, WorkerPlan, builds, code, fault, finish, forecast,
     interrupted_outcome, jobs, keep_timings, launch_graph, launch_role, look, output_fault,
     queue_fault, request, serial_width, supervised, with_handoff_waits,
 };
@@ -274,14 +274,7 @@ impl Starter<'_> {
         peaks: Vec<Option<u64>>,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Outcome, Failure> {
-        // A cancelled runner can be killed before its scratch owners drop.
-        if matches!(
-            finished.0.ended,
-            Ended::Retired(_) | Ended::Cancelled(Some(_))
-        ) {
-            let _retire = fastgate_base::trace::span("scope_retire");
-            fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
-        }
+        super::sweep_after_worker(&finished.0, &mut warnings);
         let next_ask = forecast::after_stop(
             self.queue,
             &grant.asked,

@@ -84,6 +84,7 @@ fn a_slice_is_found_only_alone_or_in_a_known_parent() {
         lease.clone(),
         format!("{lease}-{run}"),
         format!("{lease}-{run}-{target}"),
+        format!("{lease}-{run}-{target}-{run}"),
     ] {
         let folders = found(&format!("cap-a-{leaf}")).expect("a slice this build makes");
         assert!(folders.starts_with("cap.slice/cap-a.slice"), "{folders:?}");

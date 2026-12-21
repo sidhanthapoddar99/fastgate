@@ -41,7 +41,7 @@ pub(super) fn recover_with(
 
 /// The folders systemd nests slice `name` in, one for each hyphen-separated prefix of its parent,
 /// for a standalone, leased or target slice. A tool serving a resource
-/// can also live directly in a leased run, outside any single target.
+/// can live directly under a run in either a lease or a gate's test rung.
 fn parents(name: &str, own: &str, tool: bool) -> Option<PathBuf> {
     let mut folders = PathBuf::new();
     if name == own {
@@ -60,13 +60,11 @@ fn parents(name: &str, own: &str, tool: bool) -> Option<PathBuf> {
         end += 1;
         last = part;
     }
+    let valid_parent = |part: &str| name::is_component(part, 'q') || name::is_component(part, 't');
     let in_run = tool
         && name::is_component(last, 'r')
-        && parent
-            .rsplit('-')
-            .nth(1)
-            .is_some_and(|lease| name::is_component(lease, 'q'));
-    (in_run || name::is_component(last, 'q') || name::is_component(last, 't')).then_some(folders)
+        && parent.rsplit('-').nth(1).is_some_and(valid_parent);
+    (in_run || valid_parent(last)).then_some(folders)
 }
 
 #[cfg(test)]
