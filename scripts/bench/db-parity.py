@@ -307,9 +307,12 @@ def recovery(side, typical):
         if isinstance(side, Recipe):    # the core cleans each copy up at once, by its known ID
             side.recover([number])
     if isinstance(side, Broker):
-        side.recover(numbers)
+        try:
+            side.recover(numbers)
+        except Failed as error:         # the checks after this one still have an answer
+            broken = str(error)
     time.sleep(1)                       # what a killed client had already asked for may still run
-    broken = left(side, server)
+    broken = broken or left(side, server)
     yield f"{side.args.kills} copies killed at a random moment leave nothing", broken
     if isinstance(side, Broker):
         side.prepare()
@@ -409,11 +412,12 @@ def make_project(work, args, name, files=True):
     """The made-up project, with the one target `name` over its case files."""
     project = work / name
     shutil.rmtree(project, ignore_errors=True)
-    scripts = project / ".fastgate/resources/scripts"
-    scripts.mkdir(parents=True)
-    (project / ".fastgate/boundaries").mkdir()
+    (project / ".fastgate/boundaries").mkdir(parents=True)
     (project / "cases").mkdir()
-    shutil.copy(RECIPES / "postgres.sh", scripts)
+    if name == "recipe":
+        scripts = project / ".fastgate/resources/scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy(RECIPES / "postgres.sh", scripts)
     (project / "schema.sql").write_text(MIGRATION)
     (project / "migrate.sh").write_text(MIGRATE)
     (project / "case.sh").write_text('printf "%s\\n" "${DATABASE_URL:-}" >> seen\n')
@@ -489,7 +493,7 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--fastgate", default="fastgate")
     parser.add_argument("--image", default="postgres:19.0-alpine")
-    for name, default in (("copies", 100), ("width", 8), ("kills", 40), ("runs", 5), ("seed", 1)):
+    for name, default in (("copies", 100), ("width", 6), ("kills", 40), ("runs", 5), ("seed", 1)):
         parser.add_argument(f"--{name}", type=int, default=default)
     args = parser.parse_args()
     args.fastgate = shutil.which(args.fastgate) or sys.exit(f"no {args.fastgate}")
