@@ -11,6 +11,7 @@ use fastgate_workspace::config::{Loaded, Reopens};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Pattern, Reason, Unseen, Why};
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Both declared reads and step inputs use the same Git listing, only when needed.
@@ -70,7 +71,7 @@ pub(crate) fn unseen(
     let mut found = declared(loaded, candidates, &records);
     let from_top = from_top(repo, changes);
     if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
-        found.extend(compiled(store, &from_top, &found));
+        found.extend(compiled(loaded, store, &from_top, &found));
     }
     if records.is_empty() {
         return found;
@@ -122,24 +123,30 @@ pub(crate) fn unseen(
 /// The targets a build of which read a changed path that the config does not count for them, as the
 /// project's list has it, less those `found` already.
 fn compiled(
+    loaded: &Loaded,
     store: &Results,
     changed: &[String],
     found: &[(String, Reason)],
 ) -> Vec<(String, Reason)> {
     let list = store.compiled();
-    let targets = list.iter().map(|(target, _)| target);
-    targets
-        .filter(|target| !found.iter().any(|(name, _)| name == target))
-        .filter_map(|target| {
-            let path = list.first(target, changed)?.to_owned();
-            let why = Why::Unseen {
-                by: Unseen::Compiled,
-                kept_by: None,
-            };
-            let path = Some(path);
-            Some((target.to_owned(), Reason { path, why }))
-        })
-        .collect()
+    let mut picked = BTreeMap::new();
+    for (target, _) in list.iter() {
+        let Some(path) = list.first(target, changed) else {
+            continue;
+        };
+        // A part that runs by name alone is run by the target it is a part of.
+        for name in loaded.config.run_as(target) {
+            if found.iter().all(|(known, _)| known != name) {
+                let why = Why::Unseen {
+                    by: Unseen::Compiled,
+                    kept_by: None,
+                };
+                let path = Some(path.to_owned());
+                picked.insert(name.to_owned(), Reason { path, why });
+            }
+        }
+    }
+    picked.into_iter().collect()
 }
 
 /// The targets whose config spells a path into ignored files, for themselves or for the whole

@@ -16,7 +16,11 @@ const CONFIG: &str = "[boundary.lane]\npaths = ['Cargo.toml', 'Cargo.lock', 'src
      [target.other]\nboundary = 'away'\nrunner = 'command'\ncommand = ['true']\n";
 
 fn lane() -> Project {
-    let project = Project::rust(CONFIG);
+    lane_with(CONFIG)
+}
+
+fn lane_with(config: &str) -> Project {
+    let project = Project::rust(config);
     let reads = ["guide.md", "../loose/data.txt", "../away/data.txt"];
     let reads = reads.map(|path| format!("assert!(!include_str!(\"{path}\").is_empty());\n"));
     let source = format!(
@@ -113,4 +117,47 @@ fn a_file_cargo_watches_only_by_default_selects_nothing() {
     project.write("src/guide.md", "two\n");
     let (report, exit) = changed(&project);
     assert_eq!(exit, 0, "{report}");
+}
+
+/// Git may name a checkout by a link on the way to it, while the build names the real folder.
+#[test]
+fn a_checkout_opened_through_a_link_lists_the_same_files() {
+    let project = lane();
+    let beside = tempfile::tempdir().expect("a folder");
+    let link = beside.path().join("link");
+    std::os::unix::fs::symlink(project.root(), &link).expect("a link");
+    let first = project.run_in(&link);
+    assert!(said(&first).concat().contains("src/guide.md"), "{first}");
+    selects(
+        &project,
+        |p| p.write("src/guide.md", "two\n"),
+        &["compiled-in"],
+    );
+}
+
+/// A part that runs by name alone is run by the target it is a part of, so an edit selects that one,
+/// and a declared file leaves nothing to say.
+#[test]
+fn a_file_an_opt_in_part_compiled_selects_the_whole() {
+    let parts = CONFIG.replace("lib = true\n", "lib = true\nselection = 'opt-in'\n");
+    let whole = "[target.whole]\nrunner = 'parts'\nparts = ['t']\n";
+    let project = lane_with(&format!("{parts}{whole}"));
+    let ask = |args: &[&str]| {
+        let mut command = project.sample.kept_command();
+        document(&command.args(args).output().expect("the binary runs")).0
+    };
+    let first = ask(&["run", "--json", "whole"]);
+    assert_eq!(first["exit_code"], 0, "{first}");
+    assert!(!said(&ask(&["check", "--json"])).is_empty(), "{first}");
+    project.write("src/guide.md", "two\n");
+    let plan = ask(&["plan", "--json", "--changed", "HEAD"]);
+    let targets = plan["targets"].as_array().expect("targets");
+    let names: Vec<_> = targets.iter().map(|target| &target["name"]).collect();
+    assert_eq!(names, ["whole"], "{plan}");
+    project.write("src/guide.md", "one\n");
+    let reads = format!("lib = true\nreads = {COMPILED:?}\n");
+    let declared = parts.replace("lib = true\n", &reads);
+    project.configure(&format!("{declared}{whole}"));
+    let check = ask(&["check", "--json"]);
+    assert!(said(&check).is_empty(), "{check}");
 }

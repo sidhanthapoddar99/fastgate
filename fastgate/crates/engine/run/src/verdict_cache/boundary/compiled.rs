@@ -2,49 +2,38 @@
 //! for an edit to one from the project's list, and a warning names the line that needs no list.
 
 use crate::process::redact::Redactor;
-use crate::session::TargetReport;
 use crate::verdict_cache::Run;
-use fastgate_cache::input::InputStamp;
 use fastgate_diag::{Diagnostic, codes::config::COMPILED_READ};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::select::{Changes, select};
+use fastgate_workspace::select::{Changes, SelectionKind, select};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The most files the warning of a run names.
 const SHOWN: usize = 5;
 
 impl Run<'_> {
-    /// Adds the files `stamps` hold, which the key of `target` leaves out, to the project's list,
-    /// and warns once of those that are new there.
+    /// Adds `named`, what a build of `target` read by name and its key leaves out, to the project's
+    /// list, and warns once of what is new there.
     pub(in crate::verdict_cache) fn list_compiled(
         &mut self,
-        target: &TargetReport,
-        stamps: &[InputStamp],
+        target: &str,
+        named: &BTreeSet<PathBuf>,
     ) {
-        let Some(inputs) = target.compiled_inputs.as_ref() else {
-            return;
-        };
+        // The build's paths have their links resolved, and a checkout can be opened through one.
         let top = &self.place.repo.top;
-        let named = stamps
-            .iter()
-            .map(|stamp| stamp.path_from(&self.loaded.root));
+        let real = fastgate_base::path::canonical(top).unwrap_or_else(|_| top.clone());
         let read: BTreeSet<String> = named
-            .filter(|path| !inputs.by_default.contains(path))
-            .filter_map(|path| fastgate_base::path::slashes(path.strip_prefix(top).ok()?))
+            .iter()
+            .filter_map(|path| fastgate_base::path::slashes(path.strip_prefix(&real).ok()?))
+            .filter(|path| !path.is_empty())
             .collect();
         if read.is_empty() {
             return;
         }
-        let new = self.store.keep_compiled(&target.name, &read);
+        let new = self.store.keep_compiled(target, &read);
         let prefix = self.place.repo.prefix.clone();
-        let shown = warning(
-            self.loaded,
-            (&target.name, &new),
-            &prefix,
-            self.redactor(),
-            SHOWN,
-        );
+        let shown = warning(self.loaded, (target, &new), &prefix, self.redactor(), SHOWN);
         self.wrong.extend(shown);
     }
 }
@@ -59,6 +48,16 @@ pub fn warning(
     redactor: &Redactor,
     most: usize,
 ) -> Option<Diagnostic> {
+    // Changes never select a target that runs by name alone, so there is nothing to miss.
+    let targets = &loaded.config.model.targets;
+    let mut names = loaded.config.run_as(target);
+    if names.all(|name| {
+        targets
+            .get(name)
+            .is_none_or(|t| t.selection == SelectionKind::OptIn)
+    }) {
+        return None;
+    }
     let own = |path: &'_ String| path.strip_prefix(prefix).map(str::to_owned);
     let paths: Vec<String> = read
         .iter()
@@ -105,7 +104,7 @@ fn leads(loaded: &Loaded, target: &str, path: &str) -> bool {
         ..Changes::default()
     };
     select(&loaded.compiled, &changes).is_ok_and(|plan| {
-        let covered = plan.covered.iter().map(|covered| &covered.target);
-        plan.run.iter().chain(covered).any(|t| t.name == target)
+        let mut names = loaded.config.run_as(target);
+        names.any(|name| plan.reached.contains_key(name))
     })
 }
