@@ -79,7 +79,7 @@ pub(crate) fn unseen(
             Settle::Save => {
                 let (moved, fresh) = learned.settle(&repo.top);
                 settled.extend(fresh.map(|fresh| (target, fresh)));
-                moved.into_iter().next()
+                moved
             }
             Settle::ReadOnly => learned.moved(&repo.top).next(),
         };

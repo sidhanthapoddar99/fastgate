@@ -59,30 +59,34 @@ impl Learned {
         })
     }
 
-    /// For a command that may write the record: the recorded files that [`Self::moved`] would
-    /// name, except that every moved file is read, and one that still holds the recorded content
-    /// is not named; with this record holding the revision now of each such file, when there was
-    /// one. Saved, it lets the next look read none of them.
-    pub fn settle<'a>(&'a self, top: &Path) -> (Vec<Option<&'a str>>, Option<Self>) {
+    /// For a command that may write the record: the first recorded file whose content may have
+    /// changed, as [`Self::moved`] names it, except that each moved file is read, and one that still
+    /// holds the recorded content is passed over. With it, this record holding the revision now of
+    /// each file passed over, when there was one. Saved, it lets the next look read none of them.
+    /// The look stops at the first changed file, because that one already selects the target.
+    pub fn settle<'a>(&'a self, top: &Path) -> (Option<Option<&'a str>>, Option<Self>) {
         let mut fresh = self.clone();
         let mut settled = false;
-        let mut moved = Vec::new();
-        for (path, was) in self.opened.iter().chain(&self.named) {
-            let now = revision(top, path);
-            match now {
-                Some(now) if now == *was => {}
-                Some(now) if self.holds(top, path, &now) => {
-                    let map = match self.opened.contains_key(path) {
-                        true => &mut fresh.opened,
-                        false => &mut fresh.named,
-                    };
-                    map.insert(path.clone(), now);
-                    settled = true;
+        let changed = 'look: {
+            let maps = [
+                (&self.opened, &mut fresh.opened),
+                (&self.named, &mut fresh.named),
+            ];
+            for (was, now_map) in maps {
+                for (path, was) in was {
+                    match revision(top, path) {
+                        Some(now) if now == *was => {}
+                        Some(now) if self.holds(top, path, &now) => {
+                            now_map.insert(path.clone(), now);
+                            settled = true;
+                        }
+                        now => break 'look Some(now.map(|_| path.as_str())),
+                    }
                 }
-                now => moved.push(now.map(|_| path.as_str())),
             }
-        }
-        (moved, settled.then_some(fresh))
+            None
+        };
+        (changed, settled.then_some(fresh))
     }
 
     /// This record with the content of each recorded file, taken from `had` where the file's

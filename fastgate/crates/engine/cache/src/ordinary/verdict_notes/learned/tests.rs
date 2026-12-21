@@ -67,32 +67,37 @@ fn a_changed_path_behind_a_link_is_found_by_whole_names() {
     assert_eq!(learned.behind_link(&found), Some("docs/guide.md"));
 }
 
-/// Settling reads every moved file once: one that still holds the recorded content takes its
-/// revision now and is not named, and one whose content changed keeps its old revision, so it
-/// still selects its target.
+/// Settling reads each moved file once: one that still holds the recorded content takes its
+/// revision now, and the first one whose content changed ends the look, keeps its old revision,
+/// so it still selects its target, and leaves the files after it unread.
 #[test]
 fn settling_takes_new_revisions_only_for_the_recorded_content() {
     let top = tempfile::tempdir().unwrap();
     let top = top.path();
-    for name in ["same", "edited"] {
+    let names = ["a-same", "b-edited", "c-same"];
+    for name in names {
         std::fs::write(top.join(name), "A").unwrap();
     }
-    let mut learned = opened(top, "same");
-    learned.opened.extend(opened(top, "edited").opened);
+    let mut learned = Learned::default();
+    for name in names {
+        learned.opened.extend(opened(top, name).opened);
+    }
     let learned = learned.with_contents(top, &Learned::default());
-    assert_eq!(learned.contents.len(), 2);
+    assert_eq!(learned.contents.len(), 3);
     std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(top.join("same"), "A").unwrap();
-    std::fs::write(top.join("edited"), "B").unwrap();
-    assert_eq!(learned.moved(top).count(), 2);
+    for (name, text) in [("a-same", "A"), ("b-edited", "B"), ("c-same", "A")] {
+        std::fs::write(top.join(name), text).unwrap();
+    }
     let (moved, fresh) = learned.settle(top);
-    assert_eq!(moved, [Some("edited")]);
+    assert_eq!(moved, Some(Some("b-edited")));
     let fresh = fresh.expect("one file moved with its content");
-    assert_eq!(fresh.moved(top).collect::<Vec<_>>(), [Some("edited")]);
-    assert_eq!(fresh.opened["edited"], learned.opened["edited"]);
+    assert_ne!(fresh.opened["a-same"], learned.opened["a-same"]);
+    assert_eq!(fresh.opened["b-edited"], learned.opened["b-edited"]);
     assert_eq!(
-        fresh.settle(top).1,
-        None,
-        "a settled file is not read again"
+        fresh.opened["c-same"], learned.opened["c-same"],
+        "read past the first change"
     );
+    let (moved, again) = fresh.settle(top);
+    assert_eq!(moved, Some(Some("b-edited")));
+    assert_eq!(again, None, "a settled file is not read again");
 }
