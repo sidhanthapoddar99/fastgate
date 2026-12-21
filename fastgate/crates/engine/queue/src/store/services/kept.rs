@@ -152,16 +152,23 @@ impl Lease {
     }
 }
 
+enum Borrower {
+    Clear,
+    Live,
+    Abandoned(Registration),
+}
+
 impl Store {
     /// The caller closed this generation before dropping the lock, so
     /// its pin set can only shrink. Subscribe before reading it.
-    pub fn wait_for_service_return(
+    pub fn wait_for_service_return<E: From<String> + From<&'static str>>(
         &self,
         requester: &Registration,
         prefixes: (&str, &str),
         until: std::time::Instant,
+        recover: &dyn Fn(&Registration) -> std::result::Result<(), E>,
         cancelled: &dyn Fn() -> bool,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), E> {
         use notify::{
             EventKind, Watcher,
             event::{AccessKind, AccessMode},
@@ -177,8 +184,16 @@ impl Store {
             .watch(&self.dir("leases"), crate::machine::ENTRY_WATCH)
             .map_err(|_| "cannot watch service returns")?;
         loop {
-            if !self.pending_copy(requester, prefixes)? {
-                return Ok(());
+            match self.pending_copy(requester, prefixes)? {
+                Borrower::Clear => return Ok(()),
+                Borrower::Live => {}
+                Borrower::Abandoned(owner) => {
+                    if cancelled() || std::time::Instant::now() >= until {
+                        return Err("generation drain interrupted".into());
+                    }
+                    // Neither admission nor the generation lock may span a stop.
+                    recover(&owner)?;
+                }
             }
             let left = until.saturating_duration_since(std::time::Instant::now());
             if cancelled() || left.is_zero() {
@@ -198,7 +213,7 @@ impl Store {
         &self,
         requester: &Registration,
         (all, wanted): (&str, &str),
-    ) -> std::result::Result<bool, String> {
+    ) -> std::result::Result<Borrower, String> {
         let lock = self.admission().map_err(|d| d.cause)?;
         let owners = self
             .registered_services_locked(&lock)
@@ -206,13 +221,15 @@ impl Store {
         let holding = owners
             .iter()
             .any(|(owner, keys)| owner == requester && keys.iter().any(|key| key.starts_with(all)));
-        let mut pending = false;
+        let mut pending = Borrower::Clear;
         for (owner, keys) in owners {
             if !keys.iter().any(|key| key.starts_with(wanted)) {
                 continue;
             }
-            if liveness(&self.lease_path(&owner.run)) != Liveness::Alive {
-                return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
+            match liveness(&self.lease_path(&owner.run)) {
+                Liveness::Alive => {}
+                Liveness::Dead => return Ok(Borrower::Abandoned(owner)),
+                _ => return Err("cannot verify the prepared service borrower".into()),
             }
             // Runs holding copies can wait only for a later registration.
             // A cycle must have a last participant, which unwinds its pins.
@@ -228,7 +245,7 @@ impl Store {
             {
                 return Err("conflicting prepared service generations. Finish the earlier run before replacing its service".into());
             }
-            pending = true;
+            pending = Borrower::Live;
         }
         Ok(pending)
     }

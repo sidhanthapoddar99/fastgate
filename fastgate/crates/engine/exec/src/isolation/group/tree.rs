@@ -176,6 +176,26 @@ pub fn no_children() -> Result<bool, String> {
     super::reaper::no_children()
 }
 
+/// With a retained, independently supervised child, waitid(All) cannot
+/// report ECHILD. Account for the leaders and any adopted helpers in
+/// their scopes. Repeat the strict check after the last supervisor exits.
+pub(crate) fn only_children(leaders: &BTreeSet<i32>, retained: impl Fn(u32, u64) -> bool) -> bool {
+    let scan = scan();
+    if !scan.errors.is_empty() {
+        return false;
+    }
+    let mut count = 0;
+    for (pid, task) in scan.procs {
+        if task.parent == scan.own {
+            if !task.runs() || !retained(pid, task.started) {
+                return false;
+            }
+            count += usize::from(leaders.contains(&(pid as i32)));
+        }
+    }
+    count == leaders.len()
+}
+
 pub(crate) fn zombie_children() -> Vec<rustix::process::Pid> {
     let scan = scan();
     scan.procs

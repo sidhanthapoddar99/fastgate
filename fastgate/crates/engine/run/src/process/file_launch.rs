@@ -269,7 +269,7 @@ fn retires_case_trees(kill: Reach, retirement: Proof) -> bool {
 
 /// Called only after every file launcher has joined and reaped its own child.
 pub fn finish_case_group() -> (Retire, Option<String>) {
-    fastgate_exec::process::native_case::finish_group(GRACE)
+    fastgate_exec::process::native_case::finish_borrowers(GRACE)
 }
 
 /// A lookup answers what the child processes get: the configured value, else fastgate's own, but

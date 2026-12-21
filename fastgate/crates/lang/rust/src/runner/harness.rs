@@ -245,11 +245,8 @@ fn list(
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
     // Listing runs the tests' own code, so it reaches no database when the target has one.
-    let none = ctx
-        .run
-        .database
-        .as_ref()
-        .map(|_| Copy::none(&launcher.launch_env()));
+    let none = (ctx.run.database.is_some() || !ctx.run.resources.is_empty())
+        .then(|| Copy::none(&launcher.launch_env()));
     let output = launcher.native_case(NativeCase {
         cwd: &binary.cwd,
         folder: &folder,
@@ -405,17 +402,20 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
-        let output = launcher.native_case(NativeCase {
-            cwd: &self.binary.cwd,
-            folder: &folder,
-            argv: &args,
-            extra_env: &environment,
-            copy,
-            cap,
-            bytes: CASE_CAPTURE,
-            stop: None,
-            pooled: true,
-        })?;
+        let output = ctx.run_native(
+            &self.name,
+            NativeCase {
+                cwd: &self.binary.cwd,
+                folder: &folder,
+                argv: &args,
+                extra_env: &environment,
+                copy,
+                cap,
+                bytes: CASE_CAPTURE,
+                stop: None,
+                pooled: true,
+            },
+        )?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
             end: fastgate_run::process::Ended {

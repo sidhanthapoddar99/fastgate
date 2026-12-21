@@ -307,7 +307,10 @@ impl LinuxHome {
             retirement.unwrap_or((Retire::Unknown, None))
         };
         faults.extend(fault);
-        if !separate_case {
+        let servers = (!separate_case && self.slice.is_some())
+            .then(crate::process::capture::only_servers)
+            .flatten();
+        if !separate_case && servers.is_none() {
             if self.slice.is_some() && retired != Retire::Unknown {
                 retired = window
                     .if_exclusive(|| {
@@ -320,6 +323,8 @@ impl LinuxHome {
                     .unwrap_or(retired);
             }
             retired = confirm_reaped(retired, owned::children().is_empty());
+        } else if let Some(clean) = servers {
+            retired = confirm_reaped(retired, clean && reaped);
         }
         Settled {
             retire: retired,

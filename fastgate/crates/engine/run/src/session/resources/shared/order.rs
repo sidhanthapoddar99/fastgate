@@ -10,8 +10,8 @@ pub struct Claim {
     pub private: usize,
     /// One fixed allocation per prepared service for the entire lease.
     pub warm: BTreeSet<String>,
-    /// Private batches of a named service that fit at once in this run.
-    pub limited: BTreeMap<String, u32>,
+    /// Places required by this job and capacity of each named service.
+    pub limited: BTreeMap<String, (u32, u32)>,
 }
 
 pub struct Order {
@@ -220,8 +220,8 @@ impl Claims {
         let mut jobs = Vec::new();
         let mut batches = BTreeMap::<&str, u32>::new();
         for id in &self.active {
-            for name in self.pending[id].limited.keys() {
-                *batches.entry(name).or_default() += 1;
+            for (name, (needed, _)) in &self.pending[id].limited {
+                *batches.entry(name).or_default() += needed;
             }
         }
         for id in &self.order {
@@ -231,16 +231,16 @@ impl Claims {
             if self.active.contains(id) {
                 continue;
             }
-            if claim
-                .limited
-                .iter()
-                .any(|(name, cap)| batches.get(name.as_str()).is_some_and(|n| n >= cap))
-            {
+            if claim.limited.iter().any(|(name, (needed, cap))| {
+                batches
+                    .get(name.as_str())
+                    .is_some_and(|n| *n > cap - needed)
+            }) {
                 // Keep the memory order even when a service is at its limit.
                 break;
             }
-            for name in claim.limited.keys() {
-                *batches.entry(name).or_default() += 1;
+            for (name, (needed, _)) in &claim.limited {
+                *batches.entry(name).or_default() += needed;
             }
             live.extend(&claim.shared);
             private += claim.private;
@@ -309,6 +309,7 @@ pub fn requests(
         if names.is_empty() {
             return None;
         }
+        let places = run.kind.case_resources().then(|| loaded.case_limit(run));
         let mut claim = Claim::default();
         for name in names {
             let spec = &loaded.project.resource[name].value;
@@ -318,11 +319,12 @@ pub fn requests(
             if spec.share == Share::Run {
                 claim.shared.insert(name.clone());
             } else if spec.release.is_none() {
-                claim.private += spec.copy_count() as usize;
+                claim.private += places.unwrap_or_else(|| spec.copy_count()) as usize;
             } else if let Some(max) = &spec.max_copies {
-                claim
-                    .limited
-                    .insert(name.clone(), max.value.get() / spec.copy_count());
+                claim.limited.insert(
+                    name.clone(),
+                    (places.unwrap_or_else(|| spec.copy_count()), max.value.get()),
+                );
             }
         }
         Some((id, claim))

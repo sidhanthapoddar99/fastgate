@@ -858,3 +858,39 @@ fn a_child_is_proved_unlinked_after_its_parent_slice_goes_too() {
         assert!(cgroup::unlinked(pin).expect("probe"));
     }
 }
+
+#[test]
+fn private_native_files_wait_for_the_borrower_allocation_after_owner_death() {
+    use crate::scratch::Scratch;
+    let active = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in("/dev/shm").unwrap();
+    let fixture = RunningFixture::start(LiveRunner::create(pending_runner(
+        active.path(),
+        &fixture_name(active.path()),
+    )));
+    let run = Scratch::for_test(root.path(), "rust-run");
+    let capture = Scratch::for_test(root.path(), "tool_native");
+    let private = run.resource(&capture).unwrap().keep();
+    // Record the actual payload cgroup, outside both scratch owners.
+    let dir = crate::isolation::systemd::cgroup::of_process(fixture.payload.id()).unwrap();
+    assert!(dir.starts_with(&fixture.slice.0.dir));
+    crate::scratch::record(
+        run.path(),
+        "native-borrower",
+        dir.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    run.retain_for_recovery();
+    capture.retain_for_recovery();
+    drop((run, capture));
+    for _ in 0..2 {
+        sweep_runner_claims(root.path());
+        assert!(
+            private.exists(),
+            "a held native borrower lost its private data"
+        );
+    }
+    drop(fixture);
+    sweep_runner_claims(root.path());
+    assert!(!private.exists());
+}

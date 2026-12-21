@@ -177,7 +177,8 @@ impl RustRunner<'_> {
         let deadline = Instant::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
-        let width = fastgate_run::width::test_width(self.settings.threads, ctx.width);
+        let width = fastgate_run::width::test_width(self.settings.threads, ctx.width)
+            .min(ctx.resource_case_limit());
         let metadata = {
             let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
             cargo::metadata(ctx, &self.settings.build, deadline)?

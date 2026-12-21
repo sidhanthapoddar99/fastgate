@@ -2,8 +2,8 @@
 //! command's output is kept only while it runs, and read only when it failed.
 use crate::process::redact::Redactor;
 use crate::session::{
-    Request, faulted, run_redactor,
-    target::{In, Leaf},
+    Request, StopReason, faulted, run_redactor,
+    target::{In, Leaf, Outcome},
 };
 use fastgate_diag::{Code, Diagnostic, codes::run::CANNOT_START};
 use fastgate_exec::process::capture::Sink;
@@ -34,6 +34,12 @@ pub struct ResourceFault {
 }
 
 pub(super) type Result<T> = std::result::Result<T, ResourceFault>;
+
+impl From<Diagnostic> for ResourceFault {
+    fn from(error: Diagnostic) -> Self {
+        Self::new(error.cause, error.notes)
+    }
+}
 
 impl From<String> for ResourceFault {
     fn from(why: String) -> Self {
@@ -262,6 +268,38 @@ pub(super) fn append(log: &Path, lines: &str) -> std::io::Result<()> {
         .append(true)
         .open(log)?;
     file.write_all(lines.as_bytes())
+}
+
+impl super::Workers {
+    pub(in crate::session) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
+        let mut faults = std::mem::take(&mut fastgate_base::sync::lock(&self.retirement).startup);
+        let retirement =
+            self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
+        if !retirement.is_empty() {
+            leaf.retired = false;
+        }
+        faults.extend(retirement);
+        // Show the setup cause before the runner's missing-case report.
+        for (index, why) in faults.into_iter().enumerate() {
+            let (mut error, lines) = diagnostic(req, t, why);
+            if let Err(why) = append(&leaf.report.log, &lines) {
+                error
+                    .notes
+                    .push(format!("the log could not be written: {why}"));
+            }
+            if leaf.report.status == crate::TargetStatus::Failed {
+                leaf.report.diagnostics.push(error);
+            } else {
+                leaf.report.diagnostics.insert(index, error);
+            }
+            // A red test still disproves a previous pass when cleanup also fails.
+            if leaf.report.status != crate::TargetStatus::Failed {
+                leaf.report.status = crate::TargetStatus::NotRun;
+            }
+            leaf.outcome = Outcome::Failed(StopReason::CouldNotRun);
+        }
+        leaf
+    }
 }
 
 #[cfg(test)]

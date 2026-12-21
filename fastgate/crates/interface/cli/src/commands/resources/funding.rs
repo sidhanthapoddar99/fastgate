@@ -90,6 +90,7 @@ impl Budget {
         )],
     ) -> BTreeMap<String, Option<Slot>> {
         let mut pools = BTreeMap::new();
+        let mut units = BTreeMap::new();
         for (_, claim) in claims {
             for name in &claim.warm {
                 let spec = &loaded.project.resource[name].value;
@@ -101,13 +102,22 @@ impl Budget {
                     })
                 });
                 if let Some(slot) = entry {
-                    let count = spec.copy_count();
-                    if slot.count == 0
-                        || !claim.shared.contains(name) && slot.capacity - slot.count >= count
-                    {
-                        slot.count += count;
+                    let count = claim.limited.get(name).map_or(1, |(n, _)| *n);
+                    if slot.count == 0 || !claim.shared.contains(name) {
+                        // Equal batches can only use a multiple of their size.
+                        // Different case widths can also fill the remainder.
+                        let unit = units.entry(name).or_insert(count);
+                        if *unit != count {
+                            *unit = 1;
+                        }
+                        slot.count = slot.count.saturating_add(count).min(slot.capacity);
                     }
                 }
+            }
+        }
+        for (name, unit) in units {
+            if let Some(Some(slot)) = pools.get_mut(name) {
+                slot.count -= slot.count % unit;
             }
         }
         pools

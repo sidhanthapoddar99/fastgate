@@ -73,6 +73,7 @@ pub struct RunCtx<'a> {
     pub changed: &'a [String],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
+    pub(crate) cases: Option<&'a crate::session::resources::Cases<'a>>,
     /// The ID every worker of this one run shares and no other run has, so work one target does
     /// for the whole run can be found by the run's other targets and by no later run.
     pub invocation: &'a str,

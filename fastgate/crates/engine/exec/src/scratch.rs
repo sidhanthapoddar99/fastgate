@@ -32,6 +32,7 @@ pub struct Scratch {
     path: PathBuf,
     _lock: lock::ScratchLock,
     retain: AtomicBool,
+    borrower: std::sync::OnceLock<Result<(), String>>,
 }
 
 impl Scratch {
@@ -121,6 +122,7 @@ impl Scratch {
             path,
             _lock: lock,
             retain: AtomicBool::new(false),
+            borrower: Default::default(),
         })
     }
 
@@ -157,6 +159,41 @@ impl Scratch {
     #[cfg(test)]
     pub(crate) fn retained(&self) -> bool {
         self.retain.load(Ordering::Relaxed)
+    }
+
+    /// A resource belongs to the run but can also be in use by a separate
+    /// capture. Keep its name outside the unconditional raw-output purge.
+    pub(crate) fn resource(&self, capture: &Scratch) -> io::Result<tempfile::TempDir> {
+        let name = capture
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.starts_with("tool_") && !name.contains('.'))
+            .ok_or_else(|| io::Error::other("invalid resource capture"))?;
+        if capture.path.parent() != self.path.parent() {
+            return Err(io::Error::other(
+                "resource capture outside the run scratch root",
+            ));
+        }
+        tempfile::Builder::new()
+            .prefix(&format!("resource-{name}."))
+            .tempdir_in(&self.path)
+    }
+
+    /// Native children inherit the worker allocation outside the run
+    /// slice. Record it before any private files reach the first child.
+    pub fn native_borrower(&self) -> Result<(), String> {
+        self.borrower
+            .get_or_init(|| {
+                let dir = crate::isolation::systemd::cgroup::own()?;
+                record(
+                    self.path(),
+                    "native-borrower",
+                    dir.as_os_str().as_encoded_bytes(),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .clone()
     }
 
     pub fn producer(&self) -> io::Result<tempfile::TempDir> {
@@ -259,6 +296,22 @@ fn sweep(held: &RootLock, warnings: &mut Vec<Diagnostic>, open_run: OpenRun) -> 
 fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) -> io::Result<()> {
     held.covers(root)?;
     let boot = BootId::current();
+    // The resource directories in a run can depend on capture claims.
+    // Visit those claims first, regardless of directory iteration order.
+    let mut runs = Vec::new();
+    let mut visit = |path: PathBuf, marker: PathBuf| {
+        let result = (|| {
+            if let Some(claim) = claim::Claim::read(&path)?
+                && claim.needs_recovery(&path)?
+            {
+                retire_claim(&path, &boot, kept, open_run)?;
+            }
+            Ok(())
+        })();
+        if let Err(why) = result {
+            kept.not_retired(&path, &marker, &why);
+        }
+    };
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
         let marker = entry.file_name();
@@ -272,17 +325,14 @@ fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) 
         if path.parent() != Some(root) {
             continue;
         }
-        let result = (|| {
-            if let Some(claim) = claim::Claim::read(&path)?
-                && claim.needs_recovery(&path)?
-            {
-                retire_claim(&path, &boot, kept, open_run)?;
-            }
-            Ok(())
-        })();
-        if let Err(why) = result {
-            kept.not_retired(&path, &entry.path(), &why);
+        if name.starts_with("tool_") {
+            visit(path, entry.path());
+        } else {
+            runs.push((path, entry.path()));
         }
+    }
+    for (path, marker) in runs {
+        visit(path, marker);
     }
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
