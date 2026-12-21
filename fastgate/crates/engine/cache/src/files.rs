@@ -32,6 +32,7 @@ use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
 use scan::{Table, look, scan};
+use seen::Look;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,7 +129,11 @@ impl Files {
         let root =
             canonical(&repo.top).map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
         let index = store::path(folder, &root, exclude);
-        let look = look(&root, exclude, until);
+        // Every answer of this look is confirmed by a later one, which lists anew.
+        let look = Look {
+            first: true,
+            ..look(&root, exclude, until)
+        };
         let (kept, list) = thread::scope(|threads| {
             let kept = threads.spawn(|| store::read(&index, &root));
             let list = list(repo, &look);

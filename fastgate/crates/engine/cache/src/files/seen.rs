@@ -103,6 +103,8 @@ pub(super) struct Look {
     pub(super) until: Instant,
     /// What the ignored walks of this look's moment share, for a look that walks them.
     pub(super) observed: Option<std::sync::Arc<super::ignored::Observation>>,
+    /// A look that a later one confirms, which may take the listing a reader before it made.
+    pub(super) first: bool,
 }
 
 impl Look {
