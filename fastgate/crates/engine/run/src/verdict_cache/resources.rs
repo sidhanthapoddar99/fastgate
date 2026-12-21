@@ -193,6 +193,10 @@ impl Run<'_> {
     }
 }
 
+pub(crate) fn resource_names(root: &std::path::Path, spec: &ResourceDef) -> Vec<PathBuf> {
+    Inputs::new(root, spec).names()
+}
+
 impl Batch {
     pub(super) fn new(loaded: &fastgate_workspace::config::Loaded) -> Self {
         use fastgate_workspace::config::LayerKind;

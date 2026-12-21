@@ -74,6 +74,10 @@ impl Inputs {
             .or_insert_with(|| at.clone());
     }
 
+    pub(super) fn names(&self) -> Vec<PathBuf> {
+        self.named.keys().cloned().collect()
+    }
+
     fn declared(&self) -> Option<PatternSet> {
         PatternSet::new(&self.reads, "resource inputs", &mut Vec::new())
     }

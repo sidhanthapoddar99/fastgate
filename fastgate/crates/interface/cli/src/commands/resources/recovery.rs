@@ -81,7 +81,7 @@ impl Report {
                 }
             };
             let state = if gc {
-                match self.retire(&mut entry, retired) {
+                match self.retire(root, &mut entry, retired) {
                     Ok(()) => "retired",
                     Err(why) => {
                         self.errors.push(fault(format!(
@@ -91,7 +91,7 @@ impl Report {
                         "retained"
                     }
                 }
-            } else if entry.instance.is_some() {
+            } else if entry.instance.is_some() || entry.stop.is_some() {
                 "registered"
             } else {
                 "creating"
@@ -106,7 +106,14 @@ impl Report {
         }
     }
 
-    fn retire(&self, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+    fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
+        if entry.stop.is_some() {
+            return fastgate_run::session::recover_resource(
+                std::path::Path::new(root),
+                entry,
+                retired,
+            );
+        }
         let engine = self
             .engine
             .get_or_init(Engine::connect)
@@ -139,9 +146,9 @@ impl Report {
         }
         if self.rows.is_empty() {
             text.push_str(if gc {
-                "no abandoned container resources\n"
+                "no abandoned external resources\n"
             } else {
-                "no registered container resources\n"
+                "no registered external resources\n"
             });
         }
         Outcome::new()

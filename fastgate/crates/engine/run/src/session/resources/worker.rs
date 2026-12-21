@@ -12,6 +12,7 @@ pub(super) struct Worker<'a> {
     pub(super) dir: &'a Claimed,
     pub(super) grant: &'a dyn ResourceGrant,
     pub(super) capture: &'a Arc<Session>,
+    pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
 }
@@ -19,6 +20,7 @@ pub(super) struct Worker<'a> {
 impl Worker<'_> {
     pub(super) fn start(
         &mut self,
+        intent: Option<super::cleanup::Intent<'_>>,
         spec: &ResourceDef,
         verified: Option<&str>,
         bound: &mut BTreeMap<String, String>,
@@ -30,7 +32,10 @@ impl Worker<'_> {
             .work_check()
             .ok_or("missing worker admission check")?;
         let answer = self.answer(spec, verified, &env, &check)?;
-        let id = fastgate_base::RunId::generate();
+        let id = intent
+            .as_ref()
+            .map(|i| i.entry.token.clone())
+            .unwrap_or_else(fastgate_base::RunId::generate);
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|s| s.local_addr())
             .map_err(|_| "cannot allocate a loopback port")?
@@ -48,6 +53,10 @@ impl Worker<'_> {
             output: None,
             identity: answer.as_deref(),
         };
+        if let Some(intent) = intent {
+            self.held
+                .push(intent.register(self.grant, self.dir, &env, &vars)?);
+        }
         self.steps(spec, &env, &check, vars, bound)
     }
 

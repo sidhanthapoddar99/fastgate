@@ -26,7 +26,7 @@ impl Owner {
         }
     }
 
-    pub(crate) fn intent(&self, name: &str, memory: u64) -> Entry {
+    pub fn intent(&self, name: &str, memory: u64) -> Entry {
         Entry {
             owner: self.clone(),
             token: RunId::generate(),
@@ -35,6 +35,7 @@ impl Owner {
             name: name.into(),
             memory,
             instance: None,
+            stop: None,
         }
     }
 }
@@ -52,6 +53,9 @@ pub struct Entry {
     pub name: String,
     pub memory: u64,
     pub instance: Option<Instance>,
+    /// Identity of the private folder and digest of the original stop plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<((u64, u64), String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +122,10 @@ impl Entry {
             || entry.owner.seq != seq
             || entry.encode()? != key
             || !valid_id(&entry.owner.engine)
+            || entry
+                .stop
+                .as_ref()
+                .is_some_and(|(_, hash)| !valid_id(hash) || entry.instance.is_some())
             || entry.memory == 0
         {
             return Err("container registration changed".into());

@@ -133,11 +133,12 @@ fn resource_stops_are_requested_before_either_join() {
         }
     };
     let workers = super::Workers {
+        held: Vec::new(),
         servers: vec![fake(false, first), fake(true, Arc::default())],
         folders: vec![],
         exports: Default::default(),
         until,
         capture,
     };
-    assert!(workers.retire().is_empty());
+    assert!(workers.retire(None, true).is_empty());
 }

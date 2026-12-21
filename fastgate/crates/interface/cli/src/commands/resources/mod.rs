@@ -32,7 +32,7 @@ const DOCS: &[Doc] = &[
         examples: &[
             Example {
                 run: "fastgate resources status",
-                does: "Show container allocations for this home",
+                does: "Show resource allocations for this home",
             },
             Example {
                 run: "fastgate resources --help",
@@ -48,7 +48,7 @@ const DOCS: &[Doc] = &[
         examples: &[
             Example {
                 run: "fastgate resources status",
-                does: "Show outstanding private containers",
+                does: "Show outstanding external resources",
             },
             Example {
                 run: "fastgate resources status --json",
@@ -71,7 +71,7 @@ const DOCS: &[Doc] = &[
         examples: &[
             Example {
                 run: "fastgate resources gc",
-                does: "Reclaim abandoned private containers",
+                does: "Reclaim abandoned external resources",
             },
             Example {
                 run: "fastgate resources gc --json",
@@ -92,12 +92,12 @@ const DOCS: &[Doc] = &[
 ];
 
 fn command() -> Command {
-    Command::new("resources").about("Private containers used by tests")
+    Command::new("resources").about("External resources used by tests")
         .subcommand_required(true)
-        .subcommand(Command::new("status").about("Show registered container leases without contacting Docker")
-            .long_about("List this home's private container reservations and create intents from the queue. No container is started or probed."))
-        .subcommand(Command::new("gc").about("Reclaim containers of retired workers")
-            .long_about("Remove only containers whose worker has exited and whose labels and exact ID match this home's queue record. Keep the charge while removal is uncertain."))
+        .subcommand(Command::new("status").about("Show registered leases without starting any commands")
+            .long_about("List this home's resource reservations from the queue without running any resource command."))
+        .subcommand(Command::new("gc").about("Reclaim resources of retired workers")
+            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation."))
 }
 
 fn fault(why: impl Into<String>) -> Diagnostic {

@@ -1,5 +1,7 @@
 //! Resource endpoints exist only during the consuming test launch.
 mod background;
+mod cleanup;
+pub use cleanup::recover_resource;
 mod worker;
 use super::{
     Request, StopReason, faulted,
@@ -18,6 +20,7 @@ use std::{sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
+    fn home(&self) -> &std::path::Path;
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String>;
     fn cancelled(&self) -> bool;
     fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
@@ -46,6 +49,7 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 
 pub(super) struct Workers {
     servers: Vec<Server>,
+    held: Vec<fastgate_resources::Entry>,
     folders: Vec<tempfile::TempDir>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
@@ -53,7 +57,7 @@ pub(super) struct Workers {
 }
 
 impl Workers {
-    fn retire(mut self) -> Vec<String> {
+    fn retire(mut self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
         let mut faults = Vec::new();
         let retired_at = Instant::now();
         for server in &self.servers {
@@ -67,6 +71,14 @@ impl Workers {
         let (retired, why) = crate::process::finish_case_group();
         if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
             faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
+        } else if borrower_gone && let Some(grant) = grant {
+            for entry in self.held.iter().rev() {
+                if let Err(why) = cleanup::retire(grant.home(), entry, grant, &self.capture) {
+                    faults.push(format!("{} remains charged: {why}", entry.name));
+                }
+            }
+        } else if !self.held.is_empty() {
+            faults.push("cleanup awaits verified borrower retirement".into());
         }
         for dir in self.folders.into_iter().rev() {
             if dir.close().is_err() {
@@ -76,8 +88,8 @@ impl Workers {
         faults
     }
 
-    pub(super) fn close(self, t: &In<'_>, mut leaf: Leaf) -> Leaf {
-        for why in self.retire() {
+    pub(super) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
+        for why in self.retire(req.languages.resources.map(|(_, g)| g), leaf.retired) {
             leaf.report.diagnostics.push(diagnostic(t, why));
             // A red test still disproves a previous pass when cleanup also fails.
             if leaf.report.status != crate::TargetStatus::Failed {
@@ -122,6 +134,7 @@ pub(super) fn prepare(
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers {
         exports: Default::default(),
+        held: Vec::new(),
         until,
         folders: Vec::new(),
         capture: Arc::new(capture),
@@ -135,7 +148,7 @@ pub(super) fn prepare(
     };
     if let Err(why) = batch.launch(t, cache, &mut workers) {
         let mut faults = vec![why];
-        faults.extend(workers.retire());
+        faults.extend(workers.retire(Some(grant), true));
         return Err(faults.join(". "));
     }
     Ok(Some(workers))
@@ -157,17 +170,24 @@ impl Batch<'_> {
     ) -> Result<(), String> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
-            if !spec.supervised() {
-                return Err("resource launch is not yet supported".into());
-            }
-            let folder = self
-                .scratch
-                .producer()
-                .map_err(|_| "cannot claim resource scratch")?;
-            let dir = Claimed::claim(&folder.path().join("data"))?;
-            workers.folders.push(folder);
+            let intent = (!spec.supervised())
+                .then(|| cleanup::Intent::new(self.grant, self.loaded, name))
+                .transpose()?;
+            let dir = match &intent {
+                Some(intent) => intent.parent.claim_child("data")?,
+                None => {
+                    let folder = self
+                        .scratch
+                        .producer()
+                        .map_err(|_| "cannot claim resource scratch")?;
+                    let dir = Claimed::claim(&folder.path().join("data"))?;
+                    workers.folders.push(folder);
+                    dir
+                }
+            };
             let mut worker = Worker {
                 servers: &mut workers.servers,
+                held: &mut workers.held,
                 root: &self.loaded.root,
                 grant: self.grant,
                 capture: &workers.capture,
@@ -175,6 +195,7 @@ impl Batch<'_> {
                 dir: &dir,
             };
             worker.start(
+                intent,
                 spec,
                 cache
                     .map(|c| c.launch_identity(t.name, name))

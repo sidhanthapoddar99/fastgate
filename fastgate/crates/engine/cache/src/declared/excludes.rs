@@ -55,7 +55,7 @@ pub fn default_excludes() -> impl Iterator<Item = &'static str> {
 
 pub(super) struct Exclusions<'a> {
     root: &'a Path,
-    repo: &'a Repo,
+    repo: Option<&'a Repo>,
     visible: &'a [String],
     names: BTreeSet<&'static str>,
     rules: &'a FastIgnore,
@@ -90,7 +90,7 @@ impl<'a> Exclusions<'a> {
         let mut exclusions = Self::build(
             request.project,
             root,
-            repo,
+            Some(repo),
             visible,
             until,
             git_ignored,
@@ -138,7 +138,7 @@ impl<'a> Exclusions<'a> {
         Self::build(
             project,
             root,
-            repo,
+            Some(repo),
             &[],
             until,
             Some(ignored),
@@ -146,10 +146,14 @@ impl<'a> Exclusions<'a> {
         )
     }
 
+    pub(super) fn explicit(project: &'a ProjectFile, root: &'a Path, until: Instant) -> Self {
+        Self::build(project, root, None, &[], until, None, None)
+    }
+
     fn build(
         project: &'a ProjectFile,
         root: &'a Path,
-        repo: &'a Repo,
+        repo: Option<&'a Repo>,
         visible: &'a [String],
         until: Instant,
         git_ignored: Option<GitIgnored<'a>>,
@@ -390,13 +394,17 @@ impl<'a> Exclusions<'a> {
             return Ok(*ignored);
         }
         let ignored = !self.has_visible_path(text)
-            && self.repo.ignores(text).map_err(|_| {
-                if crate::files::ignored::visible_ignored(text, |_| false) {
-                    refusal(&format!("Git could not check whether `{text}` is ignored"))
-                } else {
-                    refusal("Git could not check whether a protected input is ignored")
-                }
-            })?;
+            && self
+                .repo
+                .ok_or_else(|| refusal("no Git scope for explicit inputs"))?
+                .ignores(text)
+                .map_err(|_| {
+                    if crate::files::ignored::visible_ignored(text, |_| false) {
+                        refusal(&format!("Git could not check whether `{text}` is ignored"))
+                    } else {
+                        refusal("Git could not check whether a protected input is ignored")
+                    }
+                })?;
         self.ignored.insert(path.to_owned(), ignored);
         Ok(ignored)
     }

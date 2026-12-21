@@ -79,11 +79,7 @@ impl Picked {
                 if matches!(
                     loaded.config.runs[name].kind,
                     fastgate_workspace::config::RunKind::Command { .. }
-                ) && loaded.config.runs[name]
-                    .resources
-                    .iter()
-                    .all(|n| loaded.project.resource[n].value.supervised())
-                {
+                ) {
                     continue;
                 }
                 let why = format!(

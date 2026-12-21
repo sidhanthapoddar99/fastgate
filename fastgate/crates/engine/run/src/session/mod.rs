@@ -15,7 +15,7 @@ mod parts;
 mod per_file;
 mod resources;
 mod reuse;
-pub use resources::ResourceGrant;
+pub use resources::{ResourceGrant, recover_resource};
 mod search_path;
 mod steps;
 mod target;
@@ -772,7 +772,7 @@ fn launch(
         (probes, test_files),
     );
     let leaf = match workers {
-        Some(workers) => workers.close(t, leaf),
+        Some(workers) => workers.close(req, t, leaf),
         None => leaf,
     };
     if let Some(cache) = cache {

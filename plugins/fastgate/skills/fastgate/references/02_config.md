@@ -155,7 +155,21 @@ resources = []
 - A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance and its consuming test see those variables. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
 
-The global `[resources]` table sets the memory limit for each private container. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
+For a detached service, provide an ordered `stop` list. Record the original endpoint, ownership token and immutable service ID under `$FASTGATE_DIR` before publishing any output. Verify them again before removing anything. A port, tag or name can point at a replacement. Keep stop safe to retry, even after partial startup. If ownership is unclear or creation might still finish, exit nonzero. Cleanup runs after the test tree retires, including on failure. Fastgate gives each resource a separate stop budget of 60 seconds. A failed stop prevents a pass and retains the lease for `fastgate resources gc`. Use a fixed cleanup executable. Detached cleanup requires a lock the system can pass to a child.
+
+For example, a project with its own service manager can keep exact recovery handles in its private directory.
+
+```yaml
+inputs: [bin/service]
+start:
+  - run: [bin/service, create, --owner, "{id}", --state, "{dir}"]
+ready:
+  - run: [bin/service, wait, --state, "{dir}", --write, "{output}"]
+stop:
+  - run: [bin/service, retire, --verify-owner, "{id}", --state, "{dir}"]
+```
+
+The global `[resources]` table reserves memory for each private instance. Set matching limits in the recipe for any service running outside fastgate’s process tree. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
 
 ```toml
 [resources]

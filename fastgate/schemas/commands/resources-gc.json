@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate resources gc --json",
-  "description": "Reclaim abandoned private containers.",
+  "description": "Reclaim abandoned external resources.",
   "allOf": [
     {
       "$ref": "envelope.json"

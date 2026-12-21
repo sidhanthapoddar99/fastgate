@@ -21,6 +21,18 @@ use std::{
 
 const MAX_VISITS: usize = 100_000;
 
+/// Match explicit inputs even after a checkout stops being the current project.
+/// A cleanup must verify the same inputs without loading another project's config.
+pub fn explicit_inputs(
+    root: &Path,
+    patterns: &[Pattern],
+    until: Instant,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let project = fastgate_workspace::config::project::ProjectFile::default();
+    let exclusions = Exclusions::explicit(&project, root, until);
+    Walk::new(root, until, exclusions).paths(with_folders(root, patterns).iter(), &[], false)
+}
+
 /// The declared and owned paths of the request's units. `listing` lists Git's ignored entries and
 /// maps the checkout's files through the selection model once for every walk of its moment.
 pub(super) fn paths<'a>(

@@ -122,6 +122,9 @@ impl crate::session::ResourceGrant for Granted {
         }
         Ok(())
     }
+    fn home(&self) -> &std::path::Path {
+        panic!("lookup requested a state directory")
+    }
     fn probe_check(&self) -> Result<crate::machine::WorkCheck, String> {
         let deny = self.0.clone();
         Ok(std::sync::Arc::new(move |phase, _, allow| {

@@ -6,11 +6,11 @@ Variables set in the shell change every command without a flag: `FASTGATE_CONFIG
 
 Use `fastgate config schema --resource` to print the JSON schema for one YAML resource file. Associate it with `.fastgate/resources/**/*.yaml` in your editor. Choose only one schema flag. Check inherited lists with `fastgate config show --effective` or `fastgate config explain api resources`. These inspect configuration without starting a service.
 
-## Inspect private containers
+## Inspect external resources
 
-Use `fastgate resources status --json` to list the current home’s registrations, including interrupted creation. Status reads the queue without asking Docker. `registered` means an ID is on file. It says nothing about readiness.
+Use `fastgate resources status --json` to list this home’s registrations. This reads the queue. It never runs a probe. A registration says who holds the reservation. Use the recipe’s readiness check to establish that a service works.
 
-After an interrupted run, `fastgate resources gc` checks abandoned leases. It leaves live workers alone. A retained charge means cleanup could not be proved. Restore the original local Docker context and repeat the command. A recent create intent can stay charged for two minutes when Docker has no ID yet. This protects a create the daemon may still be finishing. `fastgate resources gc --json` reports each result. Database cleanup still uses `fastgate db gc`.
+`fastgate resources gc` tries recorded stop commands for abandoned registrations. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. A later run can also attempt recovery before asking for room. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
 
 ## Run in another folder or worktree
 
