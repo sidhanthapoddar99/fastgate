@@ -24,7 +24,7 @@ impl Window {
         })
     }
 
-    pub(super) fn check(&self, meta: &Metadata) -> io::Result<()> {
+    fn check(&self, meta: &Metadata) -> io::Result<()> {
         let written = meta.modified()?;
         let changed_time = file::changed(meta)
             .and_then(|(seconds, nanos)| {
@@ -37,6 +37,25 @@ impl Window {
             return Err(changed("a native input changed during the check"));
         }
         Ok(())
+    }
+
+    /// Checks what `path` leads to, where a link another checkout made is no change. A package
+    /// manager links one stored file into every checkout, and each link moves the file's change
+    /// time while its bytes stay. So a moved change time alone passes on a regular file that has
+    /// other names, when the folder that holds `path` did not change either: a folder that did not
+    /// change still leads to the same file.
+    ///
+    /// Two changes to such a file slip through, because the window knows its start and no earlier
+    /// state: bytes written in place during the check by a writer that then puts the old write
+    /// time back, and a new mode or owner. An ordinary edit moves the write time. A receipt of the
+    /// inputs a check names still compares their size and mode.
+    pub(super) fn check_at(&self, path: &Path, meta: &Metadata) -> io::Result<()> {
+        let checked = self.check(meta);
+        if checked.is_ok() || !file::has_other_names(meta) || meta.modified()? >= self.started {
+            return checked;
+        }
+        let folder = path.parent().ok_or_else(invalid)?;
+        self.check(&folder.metadata()?).or(checked)
     }
 
     pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
@@ -100,7 +119,7 @@ impl Scan<'_> {
         if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
             return Ok(());
         }
-        self.window.check(&meta)?;
+        self.window.check_at(path, &meta)?;
         let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;
             let target = match physical(path) {
@@ -112,7 +131,7 @@ impl Scan<'_> {
                 return Err(changed("a native input link changed during the check"));
             }
             let meta = target.symlink_metadata()?;
-            self.window.check(&meta)?;
+            self.window.check_at(&target, &meta)?;
             (target, meta)
         } else {
             (path.to_owned(), meta)

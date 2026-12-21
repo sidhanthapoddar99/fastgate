@@ -63,3 +63,23 @@ fn a_tracked_incidental_file_can_change_under_fastignore() {
             .contains("two")
     );
 }
+
+/// Another checkout's package install links the same file into its own folder. That moves the
+/// file's change time and nothing else, so the verdict stands.
+#[test]
+fn a_file_linked_into_another_checkout_while_a_check_runs_leaves_the_verdict() {
+    let project = Project::new();
+    let other = tempfile::tempdir().unwrap();
+    project.write("out/index.d.ts", "one\n");
+    let link = format!("ln ../out/index.d.ts '{}/copy'\n", other.path().display());
+    project.write(".git/during", &link);
+    let (doc, exit) = project.check("py");
+    assert_eq!(exit, 0, "{doc}");
+    assert!(other.path().join("copy").exists(), "the tool made the link");
+
+    // An edit in place through the other name reaches this checkout's file too.
+    project.write("app/a.py", "a = 4\n");
+    let edit = format!("echo two > '{}/copy'\n", other.path().display());
+    project.write(".git/during", &edit);
+    refused(&project, "index.d.ts");
+}

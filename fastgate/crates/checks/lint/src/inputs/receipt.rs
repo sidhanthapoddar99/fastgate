@@ -35,10 +35,25 @@ enum Kind {
     Missing,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 struct Stamp {
     kind: Kind,
+    /// The path's links, and the identity, mode, size and write time of the file they lead to.
     digest: [u8; 32],
+    changed: (i64, i64),
+    /// Whether it was a regular file with other names too.
+    linked: bool,
+}
+
+impl Stamp {
+    /// Whether `now` is the same input. A package manager links one stored file into every
+    /// checkout, which moves the file's change time and no other fact here, so that alone is no
+    /// change while the file has other names. Bytes written in place by a writer that then puts
+    /// the old write time back slip through when they are as many as before.
+    fn same(&self, now: &Self) -> bool {
+        (self.kind, self.digest) == (now.kind, now.digest)
+            && (self.changed == now.changed || now.linked)
+    }
 }
 
 impl FileReceipt {
@@ -64,10 +79,8 @@ impl FileReceipt {
                 return Err(invalid("too many native inputs to verify"));
             }
             if !receipt.files.contains_key(name) {
-                let digest = identify(Path::new(name), kind)?;
-                receipt
-                    .files
-                    .insert(name.to_owned(), Stamp { kind, digest });
+                let stamp = identify(Path::new(name), kind)?;
+                receipt.files.insert(name.to_owned(), stamp);
             }
         }
         Ok(receipt)
@@ -83,7 +96,7 @@ impl FileReceipt {
         }
         for (name, stamp) in &self.files {
             let path = Path::new(name);
-            if at(path, identify(path, stamp.kind))? != stamp.digest {
+            if !stamp.same(&at(path, identify(path, stamp.kind))?) {
                 return at(
                     path,
                     Err(changed("a native input changed after it was observed")),
@@ -122,7 +135,7 @@ impl FileReceipt {
         self.files.is_empty() && self.window.is_none()
     }
 
-    /// One digest of every bound name with its kind and identity, the facts `verify` compares.
+    /// One digest of every bound name with its kind, identity and change time.
     pub(crate) fn digest(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(self.files.len().to_le_bytes());
@@ -131,6 +144,8 @@ impl FileReceipt {
             digest.update(name.as_bytes());
             digest.update([stamp.kind as u8]);
             digest.update(stamp.digest);
+            digest.update(stamp.changed.0.to_le_bytes());
+            digest.update(stamp.changed.1.to_le_bytes());
         }
         digest.finalize().into()
     }
@@ -187,7 +202,7 @@ impl FileReceipts {
         if receipt
             .files
             .iter()
-            .any(|(name, stamp)| all.files.get(name).is_some_and(|first| first != stamp))
+            .any(|(name, stamp)| all.files.get(name).is_some_and(|first| !first.same(stamp)))
         {
             return Err(invalid(
                 "native checks observed different versions of one input",
@@ -215,7 +230,9 @@ impl FileReceipts {
         }
         all.ancestors.add(receipt.ancestors)?;
         all.roots.add(receipt.roots);
-        all.files.extend(receipt.files);
+        for (name, stamp) in receipt.files {
+            all.files.entry(name).or_insert(stamp);
+        }
         Ok(())
     }
 
@@ -255,7 +272,7 @@ impl FileReceipts {
     }
 }
 
-fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
+fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
     if !name.is_absolute()
         || name.as_os_str().len() > 4096
         || name.components().any(|part| part == Component::ParentDir)
@@ -276,7 +293,12 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             Ok(metadata) => metadata,
             Err(error) if kind == Kind::Missing && error.kind() == io::ErrorKind::NotFound => {
                 digest.update(at.as_os_str().as_encoded_bytes());
-                return Ok(digest.finalize().into());
+                return Ok(Stamp {
+                    kind,
+                    digest: digest.finalize().into(),
+                    changed: (0, 0),
+                    linked: false,
+                });
             }
             Err(error) => return Err(error),
         };
@@ -290,13 +312,16 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
                 return Err(invalid("too many links in a native input path"));
             }
             let target = at.read_link()?;
-            let before = stamp(&at, &metadata)?;
-            if before != stamp(&at, &at.symlink_metadata()?)? {
+            let before = (facts(&at, &metadata)?, changed_at(&metadata));
+            let now = at.symlink_metadata()?;
+            if before != (facts(&at, &now)?, changed_at(&now)) {
                 return Err(invalid("a native input link changed during resolution"));
             }
-            for number in before {
+            for number in before.0 {
                 digest.update(number.to_le_bytes());
             }
+            digest.update(before.1.0.to_le_bytes());
+            digest.update(before.1.1.to_le_bytes());
             let bytes = target.as_os_str().as_encoded_bytes();
             digest.update(bytes.len().to_le_bytes());
             digest.update(bytes);
@@ -313,10 +338,15 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             {
                 return Err(invalid("a native input has the wrong file type"));
             }
-            for number in stamp(&at, &metadata)? {
+            for number in facts(&at, &metadata)? {
                 digest.update(number.to_le_bytes());
             }
-            return Ok(digest.finalize().into());
+            return Ok(Stamp {
+                kind,
+                digest: digest.finalize().into(),
+                changed: changed_at(&metadata),
+                linked: file::has_other_names(&metadata),
+            });
         } else if !metadata.is_dir() {
             return Err(invalid("a native input is not a regular file"));
         }
@@ -332,10 +362,14 @@ fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
     })
 }
 
-fn stamp(path: &Path, meta: &Metadata) -> io::Result<[u64; 8]> {
+fn changed_at(meta: &Metadata) -> (i64, i64) {
+    file::changed(meta).unwrap_or_default()
+}
+
+/// What identifies a file and its state, but its change time.
+fn facts(path: &Path, meta: &Metadata) -> io::Result<[u64; 6]> {
     let id = file::id_with_metadata(path, meta)?;
     let modified = file::modified(meta);
-    let changed = file::changed(meta).unwrap_or_default();
     Ok([
         id.device,
         id.inode,
@@ -343,8 +377,6 @@ fn stamp(path: &Path, meta: &Metadata) -> io::Result<[u64; 8]> {
         meta.len(),
         modified.0 as u64,
         modified.1 as u64,
-        changed.0 as u64,
-        changed.1 as u64,
     ])
 }
 
@@ -379,5 +411,107 @@ mod tests {
         std::fs::remove_file(&moved).unwrap();
         let why = receipt.verify().unwrap_err();
         assert_eq!(failed_at(&why), Some(Path::new(&moved)));
+    }
+    /// A package's file and the folder of another checkout beside it.
+    #[cfg(unix)]
+    fn package() -> (tempfile::TempDir, PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(dir.path()).unwrap();
+        let file = root.join("index.d.ts");
+        std::fs::write(&file, "one").unwrap();
+        let name = file.to_str().unwrap().to_owned();
+        (dir, root, name)
+    }
+
+    /// Runs `change` until the change time of `file` moves, because the clock behind it is coarse.
+    #[cfg(unix)]
+    fn until_it_shows(file: &str, mut change: impl FnMut(usize)) {
+        let time = || file::changed(&Path::new(file).symlink_metadata().unwrap());
+        let before = time();
+        for round in 0..5_000 {
+            change(round);
+            if time() != before {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("the change never showed");
+    }
+
+    #[cfg(unix)]
+    fn link_elsewhere(root: &Path, file: &str) {
+        until_it_shows(file, |round| {
+            std::fs::hard_link(file, root.join(format!("copy-{round}"))).unwrap();
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_another_checkout_makes_to_an_input_is_no_change() {
+        let (_dir, root, file) = package();
+        let first = FileReceipt::take([file.as_str()]).unwrap();
+        link_elsewhere(&root, &file);
+        first.verify().unwrap();
+
+        // Two checks of one command, with the link made between them.
+        let next = FileReceipt::take([file.as_str()]).unwrap();
+        let receipts = FileReceipts::default();
+        receipts.add(first).unwrap();
+        receipts.add(next).unwrap();
+        receipts.finish().unwrap().verify().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_input_with_another_size_mode_time_or_file_is_still_a_change() {
+        use std::os::unix::fs::PermissionsExt;
+        type Change = fn(&Path, &Path);
+        let changes: [(&str, Change); 4] = [
+            ("an edit in place", |file, _| {
+                let time = || file.metadata().unwrap().modified().unwrap();
+                let before = time();
+                while time() == before {
+                    std::fs::write(file, "two").unwrap();
+                }
+            }),
+            ("another size under the old time", |file, _| {
+                let time = file.metadata().unwrap().modified().unwrap();
+                std::fs::write(file, "longer").unwrap();
+                let file = std::fs::File::options().write(true).open(file).unwrap();
+                file.set_modified(time).unwrap();
+            }),
+            ("another mode", |file, _| {
+                std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }),
+            ("another file with the same time", |file, root| {
+                let time = file.metadata().unwrap().modified().unwrap();
+                let other = root.join("other");
+                std::fs::write(&other, "two").unwrap();
+                let open = std::fs::File::options().write(true).open(&other).unwrap();
+                open.set_modified(time).unwrap();
+                std::fs::hard_link(&other, root.join("other-too")).unwrap();
+                std::fs::rename(other, file).unwrap();
+            }),
+        ];
+        for (name, change) in changes {
+            let (_dir, root, file) = package();
+            let receipt = FileReceipt::take([file.as_str()]).unwrap();
+            link_elsewhere(&root, &file);
+            change(Path::new(&file), &root);
+            assert!(receipt.verify().is_err(), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_change_time_on_an_input_with_one_name_is_still_a_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, _root, file) = package();
+        let mode = Path::new(&file).metadata().unwrap().permissions().mode();
+        let receipt = FileReceipt::take([file.as_str()]).unwrap();
+        until_it_shows(&file, |_| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        });
+        assert!(receipt.verify().is_err());
     }
 }

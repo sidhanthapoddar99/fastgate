@@ -83,7 +83,7 @@ impl Window {
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
             let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
-            at(&entry, self.check(&meta))?;
+            at(&entry, self.check_at(&entry, &meta))?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
@@ -159,7 +159,7 @@ impl Scanner<'_> {
             {
                 continue;
             }
-            at(&child, self.window.check(&meta))?;
+            at(&child, self.window.check_at(&child, &meta))?;
             match kind {
                 FileType::Directory => {
                     if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
@@ -208,7 +208,7 @@ impl Scanner<'_> {
             return Ok(());
         };
         let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(&target, self.window.check(&meta))?;
+        at(&target, self.window.check_at(&target, &meta))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -273,6 +273,32 @@ fn open_directory(parent: impl AsFd, path: impl rustix::path::Arg) -> rustix::io
 impl Window {
     fn check(&self, meta: &Stat) -> io::Result<()> {
         unchanged(meta, self.not_before)?;
+        self.reader.check(meta)
+    }
+
+    /// Checks what `path` leads to, where a link another checkout made is no change. A package
+    /// manager links one stored file into every checkout, and each link moves the file's change
+    /// time while its bytes stay. So a moved change time alone passes on a regular file that has
+    /// other names, when the folder that holds `path` did not change either: a folder that did not
+    /// change still leads to the same file.
+    ///
+    /// Two changes to such a file slip through, because the window knows its start and no earlier
+    /// state: bytes written in place during the check by a writer that then puts the old write
+    /// time back, and a new mode or owner. An ordinary edit moves the write time. A receipt of the
+    /// inputs a check names still compares their size and mode.
+    fn check_at(&self, path: &Path, meta: &Stat) -> io::Result<()> {
+        let written = (meta.st_mtime, meta.st_mtime_nsec as i64);
+        if FileType::from_raw_mode(meta.st_mode) != FileType::RegularFile
+            || meta.st_nlink < 2
+            || written >= self.not_before
+        {
+            return self.check(meta);
+        }
+        if let Err(moved) = unchanged(meta, self.not_before) {
+            let folder = path.parent().ok_or_else(invalid)?;
+            let folder = statat(CWD, folder, AtFlags::empty())?;
+            unchanged(&folder, self.not_before).map_err(|_| moved)?;
+        }
         self.reader.check(meta)
     }
 }

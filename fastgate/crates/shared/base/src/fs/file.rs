@@ -257,6 +257,21 @@ pub fn attributes(meta: &Metadata) -> u32 {
     }
 }
 
+/// Whether `meta` is a regular file that more than one name leads to. A platform that keeps no
+/// change time answers no, because only a moved change time makes the question matter.
+pub fn has_other_names(meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.is_file() && meta.nlink() > 1
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Number of directory entries (hard links) pointing to this opened file.
 pub fn hard_link_count(file: &File) -> io::Result<u64> {
     #[cfg(unix)]
