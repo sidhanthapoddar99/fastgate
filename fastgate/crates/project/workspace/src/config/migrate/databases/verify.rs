@@ -3,8 +3,7 @@
 
 use super::super::layout::{New, Old};
 use super::super::scan::extract_comments;
-use super::bind::numprocesses;
-use super::recipe::{IDENTITY, Recipe, Step};
+use super::recipe::{Copies, IDENTITY, Recipe, Step};
 use crate::config::tree::{toml_doc, yaml_doc};
 use serde_json::{Value as Json, json};
 use std::path::Path;
@@ -37,10 +36,9 @@ pub(super) fn same(old: &[Old], new: &[New], recipes: &[(String, Recipe)]) -> Re
             }
         }
         let (mut before, mut now) = (json(&file.text, &file.path)?, json(after, &file.path)?);
-        let started = without_workers(&before, &mut now);
         without_databases(&mut before);
         without_databases(&mut now);
-        if started.is_none() || before != now {
+        if before != now {
             return Err(format!(
                 "{} would set something else too",
                 file.path.display()
@@ -53,30 +51,6 @@ pub(super) fn same(old: &[Old], new: &[New], recipes: &[(String, Recipe)]) -> Re
 fn json(text: &str, path: &Path) -> Result<Json, String> {
     let tree = toml_doc::parse(text, path).map_err(|_| format!("{} is no TOML", path.display()))?;
     Ok(tree.to_json())
-}
-
-/// Takes the worker count that each target with a pool got back out of `now`. `None` when it is not
-/// exactly the one argument and the one thread for the runner.
-fn without_workers(before: &Json, now: &mut Json) -> Option<()> {
-    let targets = before.get("target").and_then(Json::as_object);
-    for (name, old) in targets.into_iter().flatten() {
-        if old.get("worker-urls-env").is_none() {
-            continue;
-        }
-        let new = now["target"][name].as_object_mut()?;
-        let threads = u32::try_from(new.remove("threads")?.as_u64()?).ok()?;
-        if let Some(own) = old.get("threads") {
-            new.insert("threads".into(), own.clone());
-        }
-        let args = new.get_mut("args")?.as_array_mut()?;
-        if args.pop()?.as_str()? != numprocesses(threads.checked_sub(1)?) {
-            return None;
-        }
-        if args.is_empty() && old.get("args").is_none() {
-            new.remove("args");
-        }
-    }
-    Some(())
 }
 
 /// Leaves what a file sets apart from what this conversion is about.
@@ -116,8 +90,10 @@ fn values(recipe: &Recipe) -> Json {
             out[key] = steps.iter().map(step).collect();
         }
     }
-    if let Some((_, key, count)) = &recipe.copies {
-        out[*key] = json!(count);
+    match recipe.copies {
+        Some((_, Copies::AtMost(count))) => out["max-copies"] = json!(count),
+        Some((_, Copies::Batch { max })) => out["copies"] = json!({ "min": 2, "max": max }),
+        None => {}
     }
     out
 }

@@ -253,6 +253,10 @@ pub(super) fn run(
         scratch: req.scratch,
         left_out: &left_out,
         width,
+        pool_copies: req
+            .languages
+            .resources
+            .and_then(|(_, grant)| grant.pool_copies(t.name)),
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,

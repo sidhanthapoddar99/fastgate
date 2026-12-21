@@ -171,8 +171,8 @@ impl<'a> Bench<'a> {
             ctx.root,
             cap,
             ctx.invocation,
-            self.suite
-                .pytest_batch_width()
+            ctx.pool_copies
+                .or_else(|| self.suite.pytest_batch_width())
                 .map(|n| (n - 1, self.suite.paths.as_slice())),
             (ends.as_deref(), ctx.left_out),
         );
@@ -188,8 +188,12 @@ impl<'a> Bench<'a> {
             word(self.temp.path().join(index.to_string()))
         ));
         argv.push("--continue-on-collection-errors".to_owned());
-        if let Some(workers) = self.workers {
-            argv.push(format!("--numprocesses={}", workers.count));
+        if let Some(count) = self
+            .workers
+            .map(|w| w.count)
+            .or_else(|| ctx.pool_copies.map(|n| n - 1))
+        {
+            argv.push(format!("--numprocesses={count}"));
         }
         argv.extend(self.suite.args.iter().chain(&self.suite.paths).cloned());
         let mut env = self.active();

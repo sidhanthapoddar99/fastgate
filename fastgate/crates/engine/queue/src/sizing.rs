@@ -50,7 +50,11 @@ impl crate::Queue {
             .or(fixture.is_none().then_some(THREAD_MEMORY));
         if let Some(per_thread) = per_thread.filter(|_| self.child_memory_budget().is_none()) {
             let most = self.most_memory(request)?;
-            request.ask.grow = Some(Growth { per_thread, most });
+            request.ask.grow = Some(Growth {
+                per_thread,
+                most,
+                ..Default::default()
+            });
         }
         Ok(())
     }

@@ -69,6 +69,9 @@ pub trait ResourceGrant: Journal + Sync {
     fn remote(&self) -> bool {
         false
     }
+    fn pool_copies(&self, _: &str) -> Option<u32> {
+        None
+    }
     fn slots(&self) -> usize {
         0
     }
@@ -277,19 +280,7 @@ pub(super) fn prepare(
         return Err("resource acquisition cancelled".into());
     }
     loaded.resource_shape(t.run)?;
-    let count = loaded.copy_width(t.run);
-    if count > 1
-        && matches!(t.run.kind, RunKind::Suite(_))
-        && (t.filter.is_some() || t.run.left_out().next().is_some())
-    {
-        return Err("pytest-xdist requires the full test selection".into());
-    }
-    let width = crate::width::leaf_width(&t.run.kind).min(t.case_width(req));
-    if count > width {
-        return Err(
-            format!("{count} copies require at least {count} threads, granted {width}").into(),
-        );
-    }
+    let count = copies::launch_count(loaded, grant, t, t.case_width(req))?;
     let until = Instant::now()
         .checked_add(t.run.timeout)
         .ok_or("resource deadline overflow")?;
@@ -431,10 +422,14 @@ impl<'a> Batch<'a> {
                 borrower: workers,
             },
         )?;
-        let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
+        let count = spec
+            .fixed_copies()
+            .or_else(|| self.grant.pool_copies(label))
+            .ok_or("missing resource pool grant")?;
+        let mut copies = copies::Copies::new(count, stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.
         // Secure the entire batch before the first external effect.
-        let claims = (0..spec.copy_count())
+        let claims = (0..count)
             .map(|index| {
                 self.claim(
                     name,

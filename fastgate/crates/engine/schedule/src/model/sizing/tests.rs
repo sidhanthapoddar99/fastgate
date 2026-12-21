@@ -42,6 +42,7 @@ fn an_ask_that_may_grow_waits_for_one_leaf_and_grows_to_all() {
         ask.grow = Some(Growth {
             per_thread: 2 * GIB,
             most: 25 * GIB,
+            ..Default::default()
         });
         ask.fund_leaves(leaves, 8, 25 * GIB);
         (ask.memory, ask.grow.unwrap().per_thread)

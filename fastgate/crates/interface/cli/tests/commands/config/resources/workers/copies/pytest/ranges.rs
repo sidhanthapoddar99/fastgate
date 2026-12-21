@@ -1,0 +1,172 @@
+use super::*;
+
+fn ranged(p: &Project, log: &Path, python: &str) {
+    suite(p, log, python, "2", false);
+    let root = p.dir.path();
+    // Changing the fixture's queue budget must not also change the environment the suite sees.
+    common::write(root, "fastgate.toml", "[cache]\nenv-mode='strict'\n");
+    for (name, text) in [("acquire", BEGIN), ("retire", END)] {
+        common::write(
+            root,
+            &format!(".fastgate/resources/scripts/{name}.sh"),
+            &text.replace(
+                "test \"$FASTGATE_COPIES\" = 3",
+                "test \"$FASTGATE_COPY\" -lt \"$FASTGATE_COPIES\"",
+            ),
+        );
+    }
+    common::write(root, ".fastgate/resources/scripts/publish.py", &PUBLISH.replace(
+        "    urls =", "    assert len(rows)==int(os.environ['FASTGATE_COPIES'])==int(os.environ['FASTGATE_COPY'])+1\n    urls ="
+    ));
+    common::write(root, "conftest.py", &HOOK.replace(
+        "    assert env[\"WORKER_DATABASE_URLS\"]==\"endpoint-1 endpoint-2\"",
+        "    urls=env['WORKER_DATABASE_URLS'].split()\n    assert urls==['endpoint-%d'%(i+1) for i in range(len(urls))]\n    if role!='controller': assert int(env['PYTEST_XDIST_WORKER_COUNT'])==len(urls)"
+    ));
+    common::write(
+        root,
+        "test_api.py",
+        "import os\ndef test_copy():\n    assert os.environ['DATABASE_URL'] != 'endpoint-0'\n",
+    );
+
+    let file = root.join(".fastgate/boundaries/api.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(
+        file,
+        text.replace("args=['--numprocesses=2']", "").replace(
+            "paths=['client.sh']",
+            "paths=['client.sh','conftest.py','test_api.py']",
+        ),
+    )
+    .unwrap();
+    let file = root.join(".fastgate/resources/team/web.yaml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(
+        file,
+        text.replace("copies: 3", "copies: { min: 2, max: 5 }"),
+    )
+    .unwrap();
+    common::commit(root, "size the pool from the grant");
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn ranged_pytest_runs_at_granted_width_and_reuses_across_widths() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(4, |p, root, log, env| {
+        ranged(p, log, &python);
+        let env = [env, &[common::FIXED_QUEUE]].concat();
+        let tight = [&env[..], &[(common::LIGHT_JOBS.0, "4096")]].concat();
+        let wide = [&env[..], &[(common::LIGHT_JOBS.0, "8192")]].concat();
+        let (doc, out) = p.json(RUN, &tight);
+        assert!(out.status.success(), "{doc}");
+        let events = || fs::read_to_string(root.join("events")).unwrap();
+        let once = "start0\nstart1\nstart2\nstop2\nstop1\nstop0\n";
+        assert_eq!(events(), once);
+        let rows = fs::read_to_string(log).unwrap();
+        for row in ["controller endpoint-0", "gw0 endpoint-1", "gw1 endpoint-2"] {
+            assert!(rows.lines().any(|r| r == row), "{rows}");
+        }
+        common::assert_reused(&p.json(RUN, &wide).0, &["a"]);
+        assert_eq!(events(), once);
+        fs::write(log, "").unwrap();
+        let (doc, out) = p.json(&["run", "a", "--no-cache", "--json"], &wide);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(
+            events(),
+            format!(
+                "{once}start0\nstart1\nstart2\nstart3\nstart4\nstop4\nstop3\nstop2\nstop1\nstop0\n"
+            )
+        );
+        let rows = fs::read_to_string(log).unwrap();
+        assert_eq!(rows.lines().count(), 5, "{rows}");
+        for i in 0..4 {
+            assert!(
+                rows.lines()
+                    .any(|r| r == format!("gw{i} endpoint-{}", i + 1)),
+                "{rows}"
+            );
+        }
+    });
+}
+
+#[test]
+fn killed_ranged_batch_recovers_recorded_count() {
+    fixture(4, |p, root, log, env| {
+        ranged(p, log, "/bin/false");
+        let tight = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "4096")]].concat();
+        kill_and_recover_three(p, root, log, &tight, env);
+    });
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn one_worker_runs_with_a_controller_and_late_loss_earns_no_pass() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(1, |p, root, log, env| {
+        ranged(p, log, &python);
+        let grant = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "4096")]].concat();
+        let (doc, out) = p.json(RUN, &grant);
+        assert!(out.status.success(), "{doc}");
+        let once = "start0\nstart1\nstop1\nstop0\n";
+        let events = || fs::read_to_string(root.join("events")).unwrap();
+        assert_eq!(events(), once);
+        let file = p.dir.path().join(".fastgate/resources/team/web.yaml");
+        let recipe = fs::read_to_string(&file).unwrap();
+        fs::write(file, recipe.replace("max: 5", "max: 4")).unwrap();
+        common::commit(p.dir.path(), "change only the declared upper bound");
+        let (doc, out) = p.json(RUN, &grant);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(events(), once.repeat(2));
+        let file = p.dir.path().join("conftest.py");
+        let hook = fs::read_to_string(&file).unwrap();
+        fs::write(file, format!("{hook}\ndef pytest_sessionfinish(session):\n    if os.environ.get('PYTEST_XDIST_WORKER')=='gw0': os._exit(11)\n")).unwrap();
+        common::commit(p.dir.path(), "kill the only worker on its way out");
+        for n in 3..=4 {
+            let (doc, out) = p.json(RUN, &grant);
+            assert!(
+                !out.status.success() && doc.to_string().contains("worker gw0"),
+                "{doc}"
+            );
+            assert_eq!(events(), once.repeat(n));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn two_ranged_suites_can_use_the_same_read_only_service() {
+    let python = std::env::var("FG_PYTEST_PYTHON").unwrap();
+    fixture(2, |p, root, log, env| {
+        ranged(p, log, &python);
+        let dir = p.dir.path();
+        common::write(
+            dir,
+            ".fastgate/resources/catalog.yaml",
+            "inputs: []\nshare: run\nstart: [{run: [sh, -c, 'echo CATALOG=$FASTGATE_ID > \"$FASTGATE_ENV\"']}]\nstop: []",
+        );
+        let file = dir.join(".fastgate/boundaries/api.toml");
+        let text = fs::read_to_string(&file)
+            .unwrap()
+            .replace("resources=['web']", "resources=['web','catalog']");
+        let (_, suite) = text.split_once("[target.a]").unwrap();
+        fs::write(file, format!("{text}\n[target.b]{suite}")).unwrap();
+        common::write(
+            dir,
+            "test_api.py",
+            "import os\ndef test_catalog():\n    assert os.environ['CATALOG']\n",
+        );
+        common::commit(dir, "share a catalog between two private pools");
+        let grant = [env, &[common::FIXED_QUEUE, (common::LIGHT_JOBS.0, "8192")]].concat();
+        let (doc, out) = p.json(&["run", "a", "b", "--json"], &grant);
+        assert!(out.status.success(), "{doc}");
+        let events = fs::read_to_string(root.join("events")).unwrap();
+        for i in 0..3 {
+            assert_eq!(
+                events.matches(&format!("start{i}\n")).count(),
+                2,
+                "{events}"
+            );
+            assert_eq!(events.matches(&format!("stop{i}\n")).count(), 2, "{events}");
+        }
+    });
+}
