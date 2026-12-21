@@ -5,7 +5,9 @@
 
 use super::{DAY, MINUTE, NOW, agent, command, measured, midnight, reader, store, unmeasured};
 use crate::commands::read::activity::activity;
-use crate::commands::{Cause, Command, Failed, Listing, Reused, read};
+use crate::commands::{
+    Anchor, By, Cause, Command, Failed, Find, Listing, Reused, WindowAsk, read, window,
+};
 use fastgate_base::starter::Starter;
 use std::time::{Duration, Instant};
 
@@ -133,9 +135,49 @@ fn store_speed() {
         began.elapsed(),
         causes.causes.len()
     );
+    windows(&reader);
     // Past the most buckets a view is sent, the oldest days are left out of the activity.
     if activity.days.len() < crate::commands::MOST_BUCKETS {
         let runs: u64 = activity.days.iter().map(|b| b.sums.runs).sum();
         assert_eq!(runs, u64::try_from(count).expect("small"));
     }
+}
+
+/// The list of one project's runs of the last 30 days, read in windows.
+fn windows(reader: &crate::Reader) {
+    let mut ask = WindowAsk {
+        project: Some("p0".into()),
+        since_ms: NOW - 30 * DAY,
+        by: By::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: Anchor::Top,
+        around: 100,
+    };
+    let (top, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!(
+        "window from the top by start: {took:?}; {} of {}",
+        top.runs.len(),
+        top.total
+    );
+    let half = usize::try_from(top.total / 2).expect("small");
+    let mut middle = ask.clone();
+    middle.anchor = Anchor::Bottom;
+    let bottom = window(reader, NOW, &middle).expect("read").expect("kept");
+    middle.anchor = Anchor::Run(bottom.runs[0].id.clone());
+    let (_, took) = seven(|| window(reader, NOW, &middle).expect("read").expect("kept"));
+    eprintln!("window about a run near the bottom by start: {took:?}; {half} is half");
+    ask.by = By::Whole;
+    let (_, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!("window from the top by whole time: {took:?}");
+    ask.by = By::Started;
+    ask.find = vec![Find {
+        word: "t1".into(),
+        worktrees: Vec::new(),
+    }];
+    let (found, took) = seven(|| window(reader, NOW, &ask).expect("read").expect("kept"));
+    eprintln!(
+        "window from the top finding t1: {took:?}; {} found",
+        found.total
+    );
 }
