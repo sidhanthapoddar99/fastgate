@@ -5,9 +5,19 @@ use fastgate_exec::process::native_case::Finished;
 use std::{sync::atomic::Ordering, time::Instant};
 
 impl RunCtx<'_> {
+    /// Fallback captures require exclusive ownership of the runner's children.
+    pub fn exclusive_case_setup(&self) -> bool {
+        self.cases
+            .is_some_and(|cases| !cases.deferred.is_empty() && !cases.capture.can_overlap())
+    }
+
     /// The number of private rows funded for concurrent cases of this target.
     pub fn resource_case_limit(&self) -> u32 {
-        self.cases.map_or(u32::MAX, Cases::width)
+        if self.exclusive_case_setup() {
+            1
+        } else {
+            self.cases.map_or(u32::MAX, Cases::width)
+        }
     }
 
     /// Only the final case process receives the endpoints. Its launcher and
@@ -34,6 +44,7 @@ impl RunCtx<'_> {
             copy: case.copy.or(connections.as_ref()),
             cap,
             stop: Some(&stop),
+            pooled: case.pooled && !self.exclusive_case_setup(),
             ..case
         });
         instance.close(result.as_ref().is_ok_and(|done| !done.survivors));

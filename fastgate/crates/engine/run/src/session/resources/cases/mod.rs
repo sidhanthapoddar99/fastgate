@@ -7,12 +7,41 @@ use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
+#[derive(Default)]
+pub(super) struct Retirement {
+    pub(super) faults: Vec<String>,
+    pub(super) folders: Vec<(tempfile::TempDir, super::Claimed)>,
+}
+
+impl Retirement {
+    fn end(
+        owner: &Mutex<Self>,
+        mut workers: Workers,
+        grant: Option<&dyn ResourceGrant>,
+        gone: bool,
+    ) {
+        if !gone || workers.uncertain.load(std::sync::atomic::Ordering::Acquire) {
+            // A sibling can still be running. The target will prove group
+            // retirement before it removes a stranded borrower's files.
+            let mut state = lock(owner);
+            state
+                .faults
+                .push("resource case retirement unconfirmed".into());
+            state.folders.append(&mut workers.folders);
+        }
+        let faults = workers.finish(grant, gone, false);
+        if !faults.is_empty() {
+            lock(owner).faults.extend(faults);
+        }
+    }
+}
+
 pub(crate) struct Cases<'a> {
     batch: Batch<'a>,
     // Borrow the handoff only. The owner keeps the process handles.
     capture: &'a Arc<super::Session>,
     deferred: &'a [(String, Option<String>)],
-    faults: &'a Mutex<Vec<String>>,
+    retirement: &'a Mutex<Retirement>,
     exports: &'a BTreeMap<String, String>,
     loss: &'a [Arc<AtomicBool>],
     target: &'a str,
@@ -29,7 +58,7 @@ impl<'a> Cases<'a> {
         Self {
             capture: &parent.capture,
             deferred: &parent.deferred,
-            faults: &parent.case_faults,
+            retirement: &parent.retirement,
             exports: &parent.exports,
             loss: &parent.loss,
             batch: Batch::new(req, t, loaded, grant, parent.until),
@@ -50,7 +79,7 @@ impl<'a> Cases<'a> {
         let failed = |why: String| {
             Diagnostic::error(&CANNOT_START, format!("resource for {label}: {why}")).boxed()
         };
-        if !lock(self.faults).is_empty() {
+        if !lock(self.retirement).faults.is_empty() {
             return Err(failed("earlier case did not retire cleanly".into()));
         }
         let mut workers = Workers::with_capture(self.capture.clone(), self.batch.until);
@@ -58,7 +87,7 @@ impl<'a> Cases<'a> {
         workers.loss.extend_from_slice(self.loss);
         let mut instance = Instance {
             grant: self.batch.grant,
-            faults: self.faults,
+            retirement: self.retirement,
             workers: Some(workers),
         };
         if let Err(why) = self.start(label, launcher, instance.active()) {
@@ -93,7 +122,7 @@ impl<'a> Cases<'a> {
 
 pub(crate) struct Instance<'a> {
     grant: &'a dyn ResourceGrant,
-    faults: &'a Mutex<Vec<String>>,
+    retirement: &'a Mutex<Retirement>,
     workers: Option<Workers>,
 }
 
@@ -111,21 +140,42 @@ impl Instance<'_> {
         )
     }
     pub(crate) fn close(mut self, gone: bool) {
-        let workers = self.workers.take().expect("open case");
-        // A sibling case can still be running. Only the target retires the group.
-        let faults = workers.finish(Some(self.grant), gone, false);
-        if !faults.is_empty() {
-            lock(self.faults).extend(faults);
-        }
+        self.finish(gone);
+    }
+
+    fn finish(&mut self, gone: bool) {
+        let Some(workers) = self.workers.take() else {
+            return;
+        };
+        Retirement::end(self.retirement, workers, Some(self.grant), gone);
     }
 }
 
 impl Drop for Instance<'_> {
     fn drop(&mut self) {
-        if let Some(workers) = self.workers.take() {
-            lock(self.faults).push("resource case interrupted before retirement".into());
-            let faults = workers.finish(Some(self.grant), false, false);
-            lock(self.faults).extend(faults);
-        }
+        self.finish(false);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
+    use super::{Claimed, Session};
+    let capture = Arc::new(Session::new().unwrap());
+    let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
+    let mut case = Workers::with_capture(capture, std::time::Instant::now());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("data/held");
+    let data = Claimed::claim(&dir.path().join("data")).unwrap();
+    std::fs::write(&file, "active borrower").unwrap();
+    case.folders.push((dir, data));
+    Retirement::end(&owner.retirement, case, None, false);
+    let state = lock(&owner.retirement);
+    assert!(
+        !state.faults.is_empty() && file.exists(),
+        "unproved case released private state"
+    );
+    drop(state);
+    assert!(!owner.finish(None, true, false).is_empty());
+    assert!(!file.exists());
 }
