@@ -1,6 +1,6 @@
 use super::*;
 use fastgate_queue::machine::procs;
-use rustix::process::{Signal, pidfd_send_signal};
+use std::time::Duration;
 
 #[test]
 fn gc_retires_owned_pool_leases_after_a_killed_session() {
@@ -40,7 +40,13 @@ wait_for finish
     let mut starter = session.child.take().unwrap();
     starter.child.kill().unwrap();
     starter.child.wait().unwrap();
-    pidfd_send_signal(payload, Signal::KILL).expect("kill the exact fixture worker");
+    // The run's launcher watches its starter and kills the run's tree at once when the starter
+    // dies, so the worker ends without any cleanup, as in a crash. Signalling it from here would
+    // race that kill.
+    assert!(
+        procs::exited_within(&payload, Duration::from_secs(30)).unwrap(),
+        "the launcher ends the worker when its starter dies"
+    );
     wait_for_retirement(&store(&sample), &run.queue_run);
     assert_eq!(read_lease(&run, &retiring)["pool"], "retiring");
     // Recreate the durable record immediately after the catalog marker was published.

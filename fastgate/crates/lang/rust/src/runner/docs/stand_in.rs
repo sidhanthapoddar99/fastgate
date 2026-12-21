@@ -36,7 +36,7 @@ pub(super) fn environment(
     let folders: Option<Vec<&str>> = packages.iter().map(|one| one.folder.to_str()).collect();
     let folders = folders?;
     let list = folders.join("\n");
-    let program = std::env::current_exe().ok()?;
+    let program = fastgate_base::own_program::startable().ok()?;
     let fits = list.len() <= MOST && list.lines().count() == folders.len();
     fits.then_some([
         (RUSTDOC.to_owned(), program.to_str()?.to_owned()),
