@@ -186,6 +186,11 @@ impl Config {
         Ok(paths)
     }
 
+    /// The target folder that a variable or a config file sets.
+    pub(super) fn target_dir(self) -> Option<PathBuf> {
+        self.target.map(Setting::literal)
+    }
+
     /// The target folder, and the build folder when Cargo has another one for that.
     pub(super) fn build_paths(
         self,

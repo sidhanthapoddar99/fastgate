@@ -8,6 +8,15 @@ Files compiled into a program
 - fastgate learns these names from the compiler's own report, for Rust and CMake, so nothing is scanned. The list starts with a target's first fresh build under 0.5.1, and all worktrees of a project share it.
 - A machine that never built the target, such as a CI runner, has no such list. The new warning FG2063 names each such file, once in a run and in every `fastgate check`. Add the file to the target's `reads` to select it everywhere.
 
+Cargo
+
+- `fastgate check` names a Rust target that builds into a folder outside the checkout, through `target-dir`, `CARGO_TARGET_DIR` or Cargo's own config. Several checkouts that build into one folder compile each other's crates again and replace each other's programs. It is a hint, and nothing is refused.
+
+Queue
+
+- A short pause of the machine while fastgate read the CPU could make a running run look busier than it was, so work outside fastgate went unseen and the next run got too many threads.
+- Cancel marks from before a restart, and folders that a launch left when it died early, no longer stay in the queue's folder.
+
 Large projects
 
 - A target that reads very many folders no longer stops with FG8011, "Argument list too long". A worker now gets its plan in a private file instead of on its command line.

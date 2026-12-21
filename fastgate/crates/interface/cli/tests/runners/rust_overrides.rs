@@ -612,6 +612,39 @@ fn unknown_package_in_project_or_local_fails_with_fg2039_while_global_is_ignored
     ws_global.run_ok(&["a"], &[]);
 }
 
+/// Checkouts that build into one folder replace each other's programs. The check says so, and it is
+/// no fault: the exit stays 0.
+#[test]
+fn check_names_a_cargo_target_folder_outside_the_checkout() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let manifest = "[package]\nname = 'unit'\nversion = '0.1.0'\nedition = '2024'\n";
+    write(root, "Cargo.toml", manifest);
+    write(root, "src/lib.rs", "");
+    let elsewhere = sample.home.path().join("shared-target");
+    let home = sample.home.path().join("home");
+    let hints = |target_dir: &str| {
+        let config = format!("[target.unit]\nrunner = 'rust'\n{target_dir}");
+        write(root, "fastgate.toml", &crate::common::bounded(&config));
+        let (doc, exit) = fixture::run_json(root, &home, &["check", "--json"], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        let hints = doc["hints"].as_array().cloned().unwrap_or_default();
+        let ours = |hint: &&Value| {
+            let hint = hint.as_str().unwrap_or_default();
+            hint.contains("outside this checkout")
+        };
+        hints.iter().filter(ours).cloned().collect::<Vec<_>>()
+    };
+    let found = hints(&format!("target-dir = '{}'\n", elsewhere.display()));
+    let [hint] = &found[..] else {
+        panic!("one hint: {found:?}")
+    };
+    let start = format!("target `unit` builds into `{}`", elsewhere.display());
+    assert!(hint.as_str().unwrap().starts_with(&start), "{hint}");
+    assert!(hints("target-dir = 'target/unit'\n").is_empty());
+    assert!(hints("").is_empty(), "the default layout is quiet");
+}
+
 #[test]
 fn check_warns_when_lint_and_typecheck_clippy_scope_options_differ() {
     let sample = Sample::new();

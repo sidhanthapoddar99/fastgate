@@ -7,6 +7,7 @@ pub mod group;
 pub mod lane;
 pub mod notes;
 pub mod old;
+pub mod outside;
 mod workspace;
 
 use fastgate_run::placement::Placement;
@@ -197,7 +198,7 @@ mod tests {
         fs::create_dir_all(path).map_err(|error| error.to_string())
     }
 
-    fn runner() -> Run {
+    pub(super) fn runner() -> Run {
         Run {
             skips: Vec::new(),
             database: None,

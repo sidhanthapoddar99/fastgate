@@ -32,6 +32,23 @@ fn a_pinned_folder_writes_through_its_handle_after_its_path_is_replaced() {
 }
 
 #[test]
+fn only_an_empty_folder_is_removed_as_a_folder() {
+    let temp = tempfile::tempdir().expect("temp");
+    let dir = Dir::open(temp.path()).expect("open");
+    std::fs::create_dir(temp.path().join("full")).expect("dir");
+    std::fs::write(temp.path().join("full/file"), b"x").expect("write");
+    drop(dir.create_new("file").expect("file"));
+    dir.remove_folder("full").expect_err("it holds a file");
+    dir.remove_folder("file").expect_err("it is no folder");
+    dir.open_in("full")
+        .expect("open")
+        .remove("file")
+        .expect("remove");
+    dir.remove_folder("full").expect("empty now");
+    assert!(!temp.path().join("full").exists() && temp.path().join("file").exists());
+}
+
+#[test]
 fn a_taken_name_a_link_and_a_bad_name_are_refused() {
     let temp = tempfile::tempdir().expect("temp");
     let dir = Dir::open(temp.path()).expect("open");

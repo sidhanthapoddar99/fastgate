@@ -65,6 +65,11 @@ pub(super) fn remove(dir: &Dir, name: &str) -> io::Result<()> {
     Ok(())
 }
 
+pub(super) fn remove_folder(dir: &Dir, name: &str) -> io::Result<()> {
+    rustix::fs::unlinkat(&dir.held, name, AtFlags::REMOVEDIR)?;
+    Ok(())
+}
+
 pub(super) fn entry_id(dir: &Dir, name: &str) -> io::Result<FileId> {
     let stat = rustix::fs::statat(&dir.held, name, AtFlags::SYMLINK_NOFOLLOW)?;
     Ok(FileId {

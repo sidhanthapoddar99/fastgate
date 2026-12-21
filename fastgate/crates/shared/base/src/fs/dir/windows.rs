@@ -65,6 +65,10 @@ pub(super) fn remove(dir: &Dir, name: &str) -> io::Result<()> {
     std::fs::remove_file(dir.path.join(name))
 }
 
+pub(super) fn remove_folder(dir: &Dir, name: &str) -> io::Result<()> {
+    std::fs::remove_dir(dir.path.join(name))
+}
+
 pub(super) fn entry_id(dir: &Dir, name: &str) -> io::Result<FileId> {
     file::id_at(&dir.path.join(name))
 }
