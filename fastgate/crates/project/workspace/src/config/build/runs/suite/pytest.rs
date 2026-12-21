@@ -72,3 +72,34 @@ fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
     }
     None
 }
+
+/// A fixed batch has one controller and one copy per local worker.
+/// Other ways to choose a worker count cannot prove that mapping.
+pub(in crate::config::build) fn pytest_workers(def: &TargetDef) -> Option<u32> {
+    let mut count = None;
+    let mut words = def.args.iter().map(|arg| arg.value.as_str());
+    while let Some(word) = words.next() {
+        if word == "--" {
+            break;
+        }
+        let value = if matches!(word, "-n" | "--numprocesses") {
+            words.next()?
+        } else if let Some(value) = word
+            .strip_prefix("--numprocesses=")
+            .or_else(|| word.strip_prefix("-n"))
+        {
+            value.strip_prefix('=').unwrap_or(value)
+        } else if ["--tx", "--px", "--maxprocesses"]
+            .iter()
+            .any(|f| super::is_flag(word, f))
+        {
+            return None;
+        } else {
+            continue;
+        };
+        if count.replace(value.parse().ok()?).is_some() {
+            return None;
+        }
+    }
+    count
+}

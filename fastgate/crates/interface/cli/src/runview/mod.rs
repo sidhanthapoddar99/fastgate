@@ -74,10 +74,7 @@ impl Picked {
                 continue;
             };
             if let Some(resource) = run.resources.first()
-                && !matches!(
-                    run.kind,
-                    fastgate_workspace::config::RunKind::Command { .. }
-                )
+                && !run.kind.whole_resource_launch()
             {
                 let why = format!(
                     "target `{name}` needs resource `{resource}`, but this launch is not yet supported."

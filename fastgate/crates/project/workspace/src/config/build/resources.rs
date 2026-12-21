@@ -29,6 +29,25 @@ pub(super) fn target(file: &ProjectFile, target: &TargetDef, faults: &mut Vec<Di
     let Some(list) = target.resources.as_deref().filter(|v| !v.is_empty()) else {
         return;
     };
+    if target.runner == crate::config::keys::target::Runner::Pytest
+        && target.split.as_ref().is_some_and(|s| !s.value)
+    {
+        let workers = super::runs::pytest_workers(target);
+        for binding in list {
+            let Some(resource) = file.resource.get(&binding.value) else {
+                continue;
+            };
+            let copies = resource.value.copy_count();
+            if copies > 1 && workers != Some(copies - 1) {
+                let why = format!(
+                    "resource `{}` has {copies} copies. Count the pytest controller and set args = [\"--numprocesses={}\"]",
+                    binding.value,
+                    copies - 1
+                );
+                faults.push(binding.diagnostic(&code::BAD_VALUE, why));
+            }
+        }
+    }
     let inherited = target
         .boundary
         .as_ref()

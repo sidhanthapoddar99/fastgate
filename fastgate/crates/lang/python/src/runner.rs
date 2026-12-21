@@ -120,7 +120,11 @@ impl Runner for PytestRunner<'_> {
         }
         if let Some(mut stop) = tally.stop.take() {
             // Cases that a broken run lost cannot be told from those it left.
-            stop.remaining = stop.remaining.filter(|_| tally.faults.is_empty());
+            // An investigation would start another interpreter with
+            // state the failed process may have changed.
+            stop.remaining = stop
+                .remaining
+                .filter(|_| tally.faults.is_empty() && ctx.run.resources.is_empty());
             phase.advance(Move::Failure);
             phase.advance(Move::Drained);
             phase.advance(Move::Reconciled(stop));
@@ -261,7 +265,7 @@ impl PytestRunner<'_> {
             for (job, ran) in jobs.into_iter().zip(ran) {
                 let left = match watched.stopped {
                     Some(_) => Left::Stays,
-                    None if round < DEATHS => Left::Runs,
+                    None if round < DEATHS && bench.ctx.run.resources.is_empty() => Left::Runs,
                     None => Left::Fault,
                 };
                 next.extend(ended(bench, &job, &ran, left, tally));
@@ -321,7 +325,7 @@ fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
         .cloned()
         .collect();
     let mut said = String::new();
-    let ended = ctx.launcher.run(&argv, &[], ctx.target_cap(), &mut |line| {
+    let ended = ctx.launcher.run_tool(&argv, ctx.target_cap(), &mut |line| {
         said.push_str(line);
         true
     });

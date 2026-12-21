@@ -336,3 +336,5 @@ fn serial_batches_continue_after_a_failed_start_only_if_cleanup_succeeded() {
         });
     }
 }
+
+mod pytest;

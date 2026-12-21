@@ -50,6 +50,7 @@ impl Launcher {
         extra: &[(String, String)],
         copy: Option<&'c crate::database::Copy>,
     ) -> (Vec<(String, String)>, Vec<&'c str>) {
+        let copy = copy.or(self.connections.as_ref());
         let mut extra = extra.to_vec();
         extra.extend(self.exports.iter().map(|(k, v)| (k.clone(), v.clone())));
         if let Some(copy) = copy {

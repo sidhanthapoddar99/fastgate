@@ -4,6 +4,7 @@
 mod cmake;
 mod dotnet;
 mod pytest;
+pub(in crate::config::build) use pytest::pytest_workers;
 mod unity;
 mod web;
 

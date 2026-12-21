@@ -91,6 +91,7 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     // Private to the borrower. Hooks and recovery see only the base launch environment.
     exports: BTreeMap<String, String>,
+    connections: Option<Copy>,
     loss: Vec<Arc<AtomicBool>>,
     pub(crate) resource_deadline: Option<Instant>,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
@@ -134,6 +135,13 @@ pub struct Beside<'a> {
     /// Returns once nothing else of the target runs. A kill waits for it, because it can reach the
     /// target's whole tree.
     pub alone: &'a dyn Fn(),
+}
+
+/// A discovery command has no test binding. A consumer may also
+/// carry a private database copy supplied by the broker.
+enum Binding<'a> {
+    Tool,
+    Test(&'a [(String, String)], Option<&'a Copy>),
 }
 
 enum RunOutput<'a> {
@@ -218,6 +226,7 @@ impl Launcher {
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
             exports: BTreeMap::new(),
+            connections: None,
             loss: Vec::new(),
             resource_deadline: None,
             work: Arc::default(),
@@ -234,7 +243,16 @@ impl Launcher {
     ) -> Self {
         self.loss = loss;
         self.hide(&exports);
-        self.exports = exports;
+        if exports
+            .iter()
+            .any(|(name, value)| fastgate_base::env::leads_to_database(name, value))
+        {
+            let mut binding = Copy::none(&self.launch_env());
+            binding.set = exports;
+            self.connections = Some(binding);
+        } else {
+            self.exports = exports;
+        }
         self.resource_deadline = Some(until);
         self
     }
@@ -345,6 +363,16 @@ impl Launcher {
         self.run_observed(argv, extra_env, cap, on_line, &mut |_| {})
     }
 
+    /// Ask a tool under the same guard without handing it the test's resources.
+    pub fn run_tool(
+        &self,
+        argv: &[String],
+        cap: Option<Duration>,
+        on_line: &mut dyn FnMut(&str) -> bool,
+    ) -> fastgate_diag::Result<Ended> {
+        self.run_lines(argv, Binding::Tool, cap, on_line, &mut |_| {})
+    }
+
     pub fn run_observed(
         &self,
         argv: &[String],
@@ -353,7 +381,7 @@ impl Launcher {
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
-        self.run_lines(argv, (extra_env, None), cap, on_line, on_err)
+        self.run_lines(argv, Binding::Test(extra_env, None), cap, on_line, on_err)
     }
 
     /// What every launch of this launcher starts from: the run's variables (the target's, the
@@ -384,7 +412,7 @@ impl Launcher {
     fn run_lines(
         &self,
         argv: &[String],
-        env: (&[(String, String)], Option<&Copy>),
+        env: Binding<'_>,
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
@@ -422,7 +450,7 @@ impl Launcher {
     ) -> fastgate_diag::Result<Ended> {
         self.run_producer(
             argv,
-            (&[], copy),
+            Binding::Test(&[], copy),
             cap,
             RunOutput::Lines {
                 stdout: &mut |line| {
@@ -453,7 +481,7 @@ impl Launcher {
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, None);
-        self.run_producer(argv, (extra_env, None), Some(cap), output)
+        self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
     /// [`Launcher::run_bounded`] for a child beside native cases of its target. The caller freezes
@@ -473,13 +501,13 @@ impl Launcher {
             err: Some(err),
         };
         let output = RunOutput::Bounded(output, Some(beside));
-        self.run_producer(argv, (extra_env, None), Some(cap), output)
+        self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
     fn run_producer(
         &self,
         argv: &[String],
-        (extra_env, copy): (&[(String, String)], Option<&Copy>),
+        binding: Binding<'_>,
         cap: Option<Duration>,
         output: RunOutput<'_>,
     ) -> fastgate_diag::Result<Captured> {
@@ -504,7 +532,7 @@ impl Launcher {
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, producer) = self.start_producer(argv, (extra_env, copy), deadline)?;
+        let (args, producer) = self.start_producer(argv, binding, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = producer.id();
         let beside = match &output {
@@ -598,10 +626,13 @@ impl Launcher {
     fn start_producer(
         &self,
         argv: &[String],
-        (extra_env, copy): (&[(String, String)], Option<&Copy>),
+        binding: Binding<'_>,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
-        let (env, removed) = self.bound_env(extra_env, copy);
+        let (env, removed) = match binding {
+            Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
+            Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
+        };
         let args = self.command_line(argv, env, &removed)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),

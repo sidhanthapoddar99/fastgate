@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
-pub(super) use suite::not_built;
 pub use suite::{Suite, SuiteTool, WorkerDatabase};
+pub(super) use suite::{not_built, pytest_workers};
 pub(crate) use suite::{runner_is_built, suite_owns_flag};
 
 /// What one target runs, and how.
@@ -100,6 +100,22 @@ pub enum RunKind {
 }
 
 impl RunKind {
+    /// One resource batch can live through a single test invocation.
+    /// The existing database controller owns a separate worker pool.
+    pub fn whole_resource_launch(&self) -> bool {
+        matches!(
+            self,
+            Self::Command { .. }
+                | Self::Suite(Suite {
+                    tool: SuiteTool::Pytest {
+                        split: false,
+                        database: None
+                    },
+                    ..
+                })
+        )
+    }
+
     /// A command's CPU ceiling. Its assigned share can be smaller.
     pub fn command_width(&self) -> Option<u32> {
         match self {

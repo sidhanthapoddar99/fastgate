@@ -111,7 +111,7 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-A boundary can name the resources its tests need. Use a command target for a private file or a foreground server that fastgate supervises alongside the test. Native launches and per-file launches still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
+A boundary can name the resources its tests need. Use a command target or a whole pytest suite with `split = false`. Other launch shapes still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
 
 This example assumes a project has a mail server with a wait command. It reads fixture files, runs under supervision and needs no separate cleanup command.
 
@@ -188,6 +188,41 @@ if "FASTGATE_MANIFEST" in os.environ:
 The count defaults to one. Above one, use `share: per-worker`, include a `ready` command and give the target at least that many threads. Fastgate reserves memory for every copy. If the grant is too small it stops before starting any copy. For each resource, `start`, `ready` and `stop` receive `FASTGATE_COPIES`, zero-based `FASTGATE_COPY`, `FASTGATE_OWNER_PID` and `FASTGATE_OWNER_BIRTH`. Recovery uses those same values. Stops run in reverse order, including after partial setup.
 
 Only the last copy's final `ready` command sees `FASTGATE_MANIFEST`. It names a private read-only JSON array of each copy's outputs in index order, including the final copy's earlier steps. Read it during that command. Keep credentials out of logs. Write a fresh set of outputs for the test, reusing a name from `start` if needed. Only those final outputs reach the test. The manifest disappears before the test starts.
+
+#### One pytest suite with its own workers
+
+Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. Keep the worker count explicit so fastgate can check it against the number of copies.
+
+```toml
+# .fastgate/boundaries/api.toml
+paths = ["tests/**"]
+resources = ["scratch"]
+
+[target.api]
+runner = "pytest"
+split = false
+threads = 3
+args = ["--numprocesses=2"]
+```
+
+```python
+# tests/conftest.py
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+@pytest.fixture
+def private_dir(worker_id):
+    paths = json.loads(os.environ["WORK_DIRS"])
+    index = 0 if worker_id == "master" else 1 + int(worker_id[2:])
+    return Path(paths[index])
+```
+
+Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. Fastgate stops before the first copy if the grant is too small. Keep worker settings out of pytest addopts and use one explicit local worker count. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
+
+The suite gets the published values after Python discovery. A resource publishing a database connection replaces inherited database settings, including libpq options. Keep the existing database controller and a resource pool on separate targets. A failed or interrupted pytest process ends its batch. Fastgate will not run more files against its changed state.
 
 #### Sharing one service
 
