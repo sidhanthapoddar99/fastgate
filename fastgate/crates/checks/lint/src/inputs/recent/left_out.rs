@@ -1,15 +1,35 @@
-//! Project rules apply to entries found by listing a folder. Direct inputs and the targets
-//! of links still have to be scanned.
+//! What a scan passes by when it lists a folder: what the project's rules name, and Cargo's build
+//! folder. Direct inputs and the targets of links still have to be scanned.
 
-use fastgate_workspace::config::FastIgnore;
+use super::{at, safe};
+use crate::inputs::follow::Follow;
+use fastgate_base::ignored::CARGO_MARKER;
+use fastgate_workspace::config::{FastIgnore, IgnoreDecision};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct LeftOut {
     root: PathBuf,
     rules: FastIgnore,
+}
+
+/// Cargo's build folders that one scan passed by. A test run beside the check writes there, and no
+/// check reads there except a file that its tool names.
+#[derive(Debug, Default)]
+pub(super) struct Builds(Mutex<BTreeSet<PathBuf>>);
+
+/// The named inputs whose way leads through a build folder that the scan passed by.
+#[derive(Debug, Default)]
+pub(super) struct Named<'a> {
+    pub(super) inputs: Vec<&'a Path>,
+    /// Every file, folder and link on their ways that lies in such a folder. Each could be put
+    /// aside with the input behind it. The build folder itself is not among them, because the
+    /// build changes it.
+    pub(super) steps: BTreeSet<PathBuf>,
 }
 
 impl LeftOut {
@@ -18,10 +38,84 @@ impl LeftOut {
         Ok(Self { root, rules })
     }
 
-    pub(super) fn leaves_out(&self, path: &Path, is_dir: bool) -> bool {
-        !self.rules.is_empty()
-            && path
-                .strip_prefix(&self.root)
-                .is_ok_and(|relative| self.rules.skips(relative, is_dir))
+    /// Whether the scan passes by `path`. A build folder is added to `builds`.
+    pub(super) fn leaves_out(&self, path: &Path, is_dir: bool, builds: &Builds) -> bool {
+        if self.root.as_os_str().is_empty() {
+            return false;
+        }
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        match self.rules.decide(relative, is_dir) {
+            IgnoreDecision::Skipped => true,
+            IgnoreDecision::Kept => false,
+            IgnoreDecision::Unmatched => {
+                let build = is_dir && is_build(path);
+                if build {
+                    builds.lock().insert(path.to_owned());
+                }
+                build
+            }
+        }
     }
+
+    /// The part of `inputs` that the scan did not see, because it passed by `builds`.
+    pub(super) fn named<'a>(&self, inputs: &[&'a Path], builds: &Builds) -> io::Result<Named<'a>> {
+        let builds = builds.lock();
+        let mut named = Named::default();
+        if builds.is_empty() {
+            return Ok(named);
+        }
+        let inside = |path: &Path| {
+            let mut above = path.ancestors().skip(1);
+            above.any(|folder| builds.contains(folder))
+        };
+        for input in inputs {
+            // The scan listed the checkout, with every link in it. A name from outside can still
+            // lead in, such as the checkout's own path through a link.
+            if input.starts_with(&self.root) && !inside(input) {
+                continue;
+            }
+            let mut steps = at(input, way(input))?;
+            steps.retain(|step| inside(step));
+            if !steps.is_empty() {
+                named.inputs.push(input);
+                named.steps.extend(steps);
+            }
+        }
+        Ok(named)
+    }
+}
+
+impl Builds {
+    fn lock(&self) -> MutexGuard<'_, BTreeSet<PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether `folder` is Cargo's build folder: Cargo's own file is in it, and Git ignores all of it.
+/// Without a clear answer from Git it is scanned.
+fn is_build(folder: &Path) -> bool {
+    let marker = folder.join(CARGO_MARKER).symlink_metadata();
+    marker.is_ok_and(|meta| meta.is_file())
+        && fastgate_workspace::git::ignored_whole(folder).unwrap_or(false)
+}
+
+/// Every step on the way to `input`, through each link. It ends early at a name that is missing,
+/// because a tool also names what it looked for and did not find.
+fn way(input: &Path) -> io::Result<Vec<PathBuf>> {
+    safe(input)?;
+    let mut steps = Vec::new();
+    let mut way = Follow::new(input)?;
+    while let Some(step) = way.step().map(Path::to_owned) {
+        let meta = match step.symlink_metadata() {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => break,
+            meta => at(&step, meta)?,
+        };
+        if meta.is_symlink() {
+            way.through(at(&step, step.read_link())?)?;
+        }
+        steps.push(step);
+    }
+    Ok(steps)
 }

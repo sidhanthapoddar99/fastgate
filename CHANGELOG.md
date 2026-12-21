@@ -10,6 +10,15 @@ Runs
 
 - The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
 
+Lint and type checks
+
+- A `fastgate run` that builds Rust no longer stops a lint or type check of the same checkout with FG9013. The check now passes by Cargo's build folder, when Git ignores all of it and tracks nothing in it. A file in there that a tool names as its input still counts. A check that reads one without naming it does not notice a change to it; `!/target/` in `.fastignore` has the folder watched as before.
+
+Busy machines
+
+- One slow read of a small file no longer costs a run its result with FG8011, "read deadline elapsed". A read may now take up to 10 seconds when its run has the time, and the launcher's note of how the command ended is asked for again.
+- FG6024 says "run mise install" only when a program is not there. Any other cause, such as systemd that did not answer in time, points at the log.
+
 ## 0.5.1
 
 Files compiled into a program

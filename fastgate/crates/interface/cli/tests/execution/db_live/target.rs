@@ -470,6 +470,14 @@ fn a_stopped_run_leaves_no_copy_and_no_session() {
 
 #[test]
 fn a_run_stopped_while_the_template_builds_leaves_no_session() {
+    // On a busy machine the stop can end the first inspection before it gets as far as the lost
+    // reply. Nothing may be left then either, and the case goes on until a reply was lost.
+    let lost = (0..5).any(|_| stopped_while_the_template_builds());
+    assert!(lost, "no Docker inspection ever lost its reply");
+}
+
+/// Whether the first Docker inspection of a run stopped in its template build lost its reply.
+fn stopped_while_the_template_builds() -> bool {
     let project = Project::new();
     let building = project.seen.join("building");
     let script = format!("touch {}\nsleep 30\n", building.display());
@@ -486,11 +494,8 @@ fn a_run_stopped_while_the_template_builds_leaves_no_session() {
     command.env("PATH", fixture::shim(bin.path(), "docker", &delay));
     let out = interrupt_when(&mut command, || building.exists());
     assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
-    assert!(
-        bin.path().join("bin/docker.once").is_dir(),
-        "the first Docker inspection must have lost its reply"
-    );
     project.assert_nothing_left();
+    bin.path().join("bin/docker.once").is_dir()
 }
 
 #[test]

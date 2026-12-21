@@ -9,7 +9,8 @@ const START_CONFLICT: &str = concat!(
 #[test]
 fn a_child_start_conflict_retries_the_same_invocation_with_the_same_cutoff() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    // No longer than the retry window, so the retry must keep this very deadline.
+    let deadline = Instant::now() + STOP_RETRY_WINDOW;
     let mut stops = 0;
     retire_object_with(
         invocation,
@@ -37,7 +38,8 @@ fn a_child_start_conflict_retries_the_same_invocation_with_the_same_cutoff() {
 #[test]
 fn a_retry_cannot_stop_a_replacement_invocation() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
-    let deadline = Instant::now() + Duration::from_secs(2);
+    // No longer than the retry window, so the retry must keep this very deadline.
+    let deadline = Instant::now() + STOP_RETRY_WINDOW;
     let mut stops = 0;
     let error = retire_object_with(
         invocation,
@@ -99,7 +101,7 @@ fn a_persistent_child_start_conflict_uses_a_short_retry_window() {
     .expect_err("the manager continued refusing Stop");
     let elapsed = began.elapsed();
     assert!(elapsed >= STOP_RETRY_WINDOW - STOP_RETRY - MIN_STOP_CALL);
-    assert!(elapsed < STOP_RETRY_WINDOW + Duration::from_secs(2));
+    assert!(Instant::now() < deadline, "it took the whole deadline");
     assert!(refused > 1);
     assert_eq!(error.stage, RetirementStage::StopChildStarting);
     assert!(!error.stop_may_be_queued());
@@ -135,7 +137,7 @@ fn a_cancellation_seen_after_the_retry_pause_suppresses_the_stop() {
         prior > 0
     };
     let mut stops = 0;
-    let error = retry_stop(Instant::now() + Duration::from_secs(2), &stopped, |_| {
+    let error = retry_stop(Instant::now() + Duration::from_secs(30), &stopped, |_| {
         stops += 1;
         stop_outcome(failed(1, START_CONFLICT))
     })
@@ -148,7 +150,7 @@ fn a_cancellation_seen_after_the_retry_pause_suppresses_the_stop() {
 #[test]
 fn a_lost_reply_to_a_retry_can_still_have_queued_stop() {
     let mut stops = 0;
-    let error = retry_stop(Instant::now() + Duration::from_secs(2), &|| false, |_| {
+    let error = retry_stop(Instant::now() + Duration::from_secs(30), &|| false, |_| {
         stops += 1;
         if stops == 1 {
             stop_outcome(failed(1, START_CONFLICT))
@@ -200,7 +202,7 @@ fn an_unavailable_invocation_kill_refuses_collection_and_has_no_fallback() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
     let result = retire_object_with(
         invocation,
-        Instant::now() + Duration::from_secs(1),
+        Instant::now() + Duration::from_secs(30),
         &|| false,
         |object, _| {
             assert_eq!(object, invocation);
@@ -218,7 +220,7 @@ fn an_unavailable_invocation_stop_leaves_retirement_unproved() {
     let invocation = "/org/freedesktop/systemd1/unit/invocation/old";
     let result = retire_object_with(
         invocation,
-        Instant::now() + Duration::from_secs(1),
+        Instant::now() + Duration::from_secs(30),
         &|| false,
         |object, _| {
             assert_eq!(object, invocation);

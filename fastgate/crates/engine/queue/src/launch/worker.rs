@@ -36,7 +36,7 @@ impl Lease {
         loop {
             let found =
                 fastgate_base::bounded_io::within(Some(end), || read_ack(&path, registration.seq))
-                    .map_err(|why| refused(&why))?;
+                    .map_err(|why| refused(&why.to_string()))?;
             match found.map(|ack| ack.start) {
                 Some(Start::Started(pid, start)) if (pid, start) == me => return Ok(()),
                 None | Some(Start::Authorizing) if Instant::now() < end => {

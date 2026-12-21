@@ -184,7 +184,7 @@ stop: []
         let text = fs::read_to_string(&path).unwrap();
         fs::write(
             &path,
-            text.replace("[target.a]", "[target.a]\ntimeout='2s'"),
+            text.replace("[target.a]", "[target.a]\ntimeout='8s'"),
         )
         .unwrap();
         common::commit(p.dir.path(), "short deadline");

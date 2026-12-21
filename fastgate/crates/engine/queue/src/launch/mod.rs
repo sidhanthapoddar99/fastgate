@@ -708,7 +708,7 @@ fn registered_ack(
     if !name.starts_with(&prefix) || ack_name(Path::new(name)) != name {
         return Err("the acknowledgement does not belong to the run".into());
     }
-    read_ack(&store.dir("launch").join(name), registration.seq)
+    read_ack(&store.dir("launch").join(name), registration.seq).map_err(|why| why.to_string())
 }
 
 pub(crate) fn waiting_to_start(

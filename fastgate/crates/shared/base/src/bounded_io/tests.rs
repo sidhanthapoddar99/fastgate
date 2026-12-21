@@ -82,3 +82,16 @@ fn a_read_does_not_retry_past_its_deadline() {
         .expect_err("interruptions did not block the caller");
     assert_eq!(e.kind(), io::ErrorKind::TimedOut);
 }
+
+#[test]
+fn a_read_gets_half_of_its_callers_time_within_bounds() {
+    let limit = |left| read_limit(Some(Duration::from_secs(left)));
+    assert_eq!(
+        limit(1),
+        READ_TIMEOUT,
+        "the caller's own cutoff ends it first"
+    );
+    assert_eq!(limit(5), Duration::from_millis(2500));
+    assert_eq!(limit(90), PATIENCE);
+    assert_eq!(read_limit(None), PATIENCE);
+}

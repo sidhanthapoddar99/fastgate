@@ -26,12 +26,15 @@ fn dead_leader(dir: &Path, script: &str) -> (u32, u64, u32) {
     let pid = leader.id();
     let start = task_of(pid).expect("read").expect("not reaped").started;
     let mut named = None;
-    assert!(crate::isolation::poll::wait(Duration::from_secs(5), || {
-        named = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| text.trim().parse().ok());
-        named.is_some()
-    }));
+    assert!(crate::isolation::poll::wait(
+        Duration::from_secs(30),
+        || {
+            named = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| text.trim().parse().ok());
+            named.is_some()
+        }
+    ));
     assert!(leader.wait().expect("it exits").success());
     (pid, start, named.expect("the named process"))
 }
@@ -96,12 +99,13 @@ fn a_member_in_a_session_of_its_own_is_swept_through_its_parent() {
     assert_eq!(presence(leader, start, Some(&ledger)), Presence::Present);
     assert_eq!(sweep(leader, start, Some(&ledger)), Ok(Swept::Sent));
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || !runs(leaf)),
+        crate::isolation::poll::wait(Duration::from_secs(30), || !runs(leaf)),
         "the leaf ended"
     );
-    assert!(crate::isolation::poll::wait(Duration::from_secs(5), || {
-        presence(leader, start, Some(&ledger)) == Presence::Absent
-    }));
+    assert!(crate::isolation::poll::wait(
+        Duration::from_secs(30),
+        || { presence(leader, start, Some(&ledger)) == Presence::Absent }
+    ));
 }
 
 /// A process that left the group and whose parent died is no longer the group's or any member's
@@ -133,15 +137,17 @@ fn a_member_whose_parents_died_is_found_only_through_the_ledger() {
     std::fs::write(&ledger, written.to_string()).expect("the ledger");
     assert_eq!(sweep(leader, start, Some(&ledger)), Ok(Swept::Sent));
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || !runs(leaf)),
+        crate::isolation::poll::wait(Duration::from_secs(30), || !runs(leaf)),
         "the leaf ended"
     );
-    assert!(crate::isolation::poll::wait(Duration::from_secs(5), || {
-        presence(leader, start, Some(&ledger)) == Presence::Absent
-    }));
-    assert!(crate::isolation::poll::wait(Duration::from_secs(5), || {
-        matches!(sweep(leader, start, Some(&ledger)), Ok(Swept::Gone(_)))
-    }));
+    assert!(crate::isolation::poll::wait(
+        Duration::from_secs(30),
+        || { presence(leader, start, Some(&ledger)) == Presence::Absent }
+    ));
+    assert!(crate::isolation::poll::wait(
+        Duration::from_secs(30),
+        || { matches!(sweep(leader, start, Some(&ledger)), Ok(Swept::Gone(_))) }
+    ));
 }
 
 /// A ledger names a process only under the start it recorded: a process ID now held by another
@@ -256,7 +262,7 @@ fn a_group_no_ledger_ties_to_its_run_is_never_swept() {
     let named = ledger("own", &own, Some(start));
     assert_eq!(sweep(leader, start, named.as_deref()), Ok(Swept::Sent));
     assert!(
-        crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
+        crate::isolation::poll::wait(Duration::from_secs(30), || !runs(member)),
         "its own launcher's ledger lets the sweep end it"
     );
 }

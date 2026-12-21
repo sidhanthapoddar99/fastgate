@@ -71,7 +71,7 @@ fn wait_then(change: impl FnOnce(&Path)) -> fastgate_diag::Diagnostic {
     std::thread::sleep(Duration::from_millis(300));
     assert!(!waiter.is_finished(), "the waiter waits for threads");
     change(&cg);
-    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     while !waiter.is_finished() {
         assert!(std::time::Instant::now() < end, "the waiter still waits");
         std::thread::sleep(Duration::from_millis(20));

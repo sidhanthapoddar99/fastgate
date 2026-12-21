@@ -28,9 +28,6 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-/// The compiler record used to recognise a Cargo output directory.
-pub const CARGO_MARKER: &str = ".rustc_info.json";
-
 /// The name of the file that marks a folder as a cache, and the line it begins with.
 pub const TAG: &str = "CACHEDIR.TAG";
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
