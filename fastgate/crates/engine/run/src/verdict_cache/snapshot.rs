@@ -55,6 +55,8 @@ pub(super) struct Snapshot {
     pub(super) computed: BTreeSet<String>,
     pub(super) data_note: String,
     pub(super) test_files: Option<Vec<String>>,
+    /// The build folders in the checkout that the target's tools will make.
+    pub(super) unbuilt: Vec<PathBuf>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     // Once a snapshot is built its inputs and facts must stay fixed for its cached digests.
@@ -82,6 +84,7 @@ impl Snapshot {
             computed: BTreeSet::new(),
             data_note: String::new(),
             test_files: None,
+            unbuilt: Vec::new(),
             files,
             inputs: inputs.into(),
             facts,
@@ -484,6 +487,7 @@ impl Reader<'_> {
         snapshot.data_note = data_note;
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
+        snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
         Ok(snapshot)
     }
 

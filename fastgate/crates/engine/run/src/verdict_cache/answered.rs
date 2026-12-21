@@ -180,13 +180,29 @@ impl Run<'_> {
         multiple: &BTreeSet<String>,
     ) -> super::Decided {
         let jobs = self.placed(asked);
-        self.decide_batch(&jobs, multiple, || {})
+        let mut decided = self.decide_batch(&jobs, multiple, || {});
+        self.make_build_folders(&jobs, &mut decided);
+        decided
+    }
+
+    /// The starting looks of a coordinator that decides nothing itself, before its first command.
+    pub fn starting_parts(&mut self, asked: Vec<Asked>) -> BTreeMap<String, String> {
+        self.of_parts(asked, Self::starting_looks)
     }
 
     /// A worker runs one part. Its key also includes the steps of the selected parent.
     pub fn part_snapshots(&mut self, asked: Vec<Asked>) -> BTreeMap<String, String> {
+        self.of_parts(asked, Self::snapshots)
+    }
+
+    /// What `look` gives of `asked`, each with the steps above it for that look alone.
+    fn of_parts(
+        &mut self,
+        asked: Vec<Asked>,
+        look: impl FnOnce(&mut Self, &[(String, BTreeMap<String, String>)]) -> BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
         let jobs = self.placed(asked);
-        let snapshots = self.snapshots(&jobs);
+        let snapshots = look(self, &jobs);
         for (name, _) in jobs {
             self.above.remove(&name);
         }
@@ -194,7 +210,7 @@ impl Run<'_> {
     }
 
     /// Keeps the steps above each of `asked`, and gives the rest of it.
-    fn placed(&mut self, asked: Vec<Asked>) -> Vec<(String, BTreeMap<String, String>)> {
+    pub(super) fn placed(&mut self, asked: Vec<Asked>) -> Vec<(String, BTreeMap<String, String>)> {
         let placed = asked.into_iter().map(|(name, environment, above)| {
             self.above.insert(name.clone(), above);
             (name, environment)
