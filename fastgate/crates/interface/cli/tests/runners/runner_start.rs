@@ -185,7 +185,7 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     let shim = s.dir.path().join("systemd-run");
     let refusal = "Failed to start transient scope unit: fixture refusal";
     let script = format!(
-        "#!/bin/sh\nfor argument do\n    [ \"$argument\" != fastgate-guard ] || {{ echo '{refusal}' >&2; exit 1; }}\ndone\nexec /usr/bin/systemd-run \"$@\"\n"
+        "#!/bin/sh\nfor argument do\n    [ \"$argument\" != fastgate-guard ] || {{ echo asked >> \"${{0%/*}}/guard-asked\"; echo '{refusal}' >&2; exit 1; }}\ndone\nexec /usr/bin/systemd-run \"$@\"\n"
     );
     write_script(&shim, &script);
     let path = format!(
@@ -203,6 +203,11 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     );
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
+    let asked = std::fs::read_to_string(s.dir.path().join("guard-asked")).expect("the shim's note");
+    assert_eq!(
+        asked, "asked\n",
+        "a refusal is final, so systemd is asked once"
+    );
 }
 
 #[test]

@@ -383,7 +383,8 @@ fn a_full_queue_reports_admission_timeout_without_executing() {
     let _full = crate::queue::fill(&sample);
     crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = 'command'\ncommand = ['touch', 'started']\nbudget = '1s'\ntimeout = '20s'\n",
+        // Only the admission timeout can end this wait before the case's own limit does.
+        "[target.t]\nrunner = 'command'\ncommand = ['touch', 'started']\nbudget = '1s'\ntimeout = '1h'\n",
     )
     .unwrap();
     let exec = [
