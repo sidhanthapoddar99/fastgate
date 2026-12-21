@@ -15,9 +15,14 @@
 //!
 //! A day's summaries go with the day: every build that drops a day from `command_day` drops them,
 //! through the trigger on it.
+//!
+//! The list of runs reads its rows in windows by start, and a run counts in a range by when it
+//! ended, so it asks for the longest kept run to know how far before the range a run in it can
+//! have started: `command_run_by_whole` answers that without reading every command.
 
 pub(super) const SUMMARIES: &str = "
 CREATE INDEX command_run_by_project ON command_run (project, started_ms);
+CREATE INDEX command_run_by_whole ON command_run (whole_ns);
 CREATE TABLE command_unsummed (
   id TEXT PRIMARY KEY NOT NULL REFERENCES command_run (id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;

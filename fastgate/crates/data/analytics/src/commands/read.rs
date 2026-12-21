@@ -5,8 +5,10 @@ pub(in crate::commands) mod causes;
 mod days;
 mod recent;
 mod targets;
+mod window;
 
 pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
+pub use window::{Anchor, By, Find, Window, WindowAsk, window};
 
 use super::disk::Last;
 use super::{Cause, Command, Measured, Parts};
