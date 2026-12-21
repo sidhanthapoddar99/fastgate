@@ -426,7 +426,7 @@ pub(crate) fn settings(path: &Path) -> bool {
 }
 
 fn refusal(why: &str) -> Unkeyable {
-    Unkeyable(why.into())
+    Unkeyable::new(why.into())
 }
 
 /// The refusal for a lookup, `what`, whose candidate `path` the guarded resolver blocked. It names
@@ -435,7 +435,7 @@ fn refusal(why: &str) -> Unkeyable {
 /// skipped as a miss, never refused, so the text does not blame one.
 fn blocked(what: &str, path: &Path) -> Unkeyable {
     let named = path.ancestors().filter(|part| forbidden(part)).last();
-    Unkeyable(match named {
+    Unkeyable::new(match named {
         Some(folder) => format!(
             "{what} crosses `{}`, a name fastgate never opens because it can hold credentials \
              (`.env`, `.env.<name>` other than `.env.template`, or `.cswap`)",

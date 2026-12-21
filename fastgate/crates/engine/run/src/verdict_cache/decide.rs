@@ -126,7 +126,7 @@ fn run_with_helpers<T: Sync, R: Send>(
         .map(|slot| {
             slot.into_inner()
                 .unwrap_or_else(PoisonError::into_inner)
-                .unwrap_or_else(|| Err(Unkeyable("a snapshot worker panicked".into())))
+                .unwrap_or_else(|| Err(Unkeyable::new("a snapshot worker panicked".into())))
         })
         .collect()
 }
@@ -415,12 +415,12 @@ impl<'a> Run<'a> {
         let (store, root) = (&self.store, &self.loaded.root);
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
-                return Err(Unkeyable("the config changed during lookup".into()));
+                return Err(Unkeyable::new("the config changed during lookup".into()));
             }
             let pending = &found.looked.pending;
             store
                 .confirm_verdict_at(root, &pending.key, &pending.attempt, confirmations.stamps())
-                .map_err(Unkeyable)
+                .map_err(Unkeyable::new)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
             if let Err(why) = outcome {

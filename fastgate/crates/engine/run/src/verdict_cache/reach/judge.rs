@@ -114,7 +114,7 @@ impl Reader<'_> {
             }
             explanations.push(explanation);
         }
-        Unkeyable(explanations.join("\n") + &self.found.data_note())
+        Unkeyable::new(explanations.join("\n") + &self.found.data_note())
     }
 }
 

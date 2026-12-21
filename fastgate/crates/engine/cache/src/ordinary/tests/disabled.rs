@@ -106,7 +106,9 @@ impl Verdict {
         assert!(!self.fixture.store.confirm_verdict(last));
         assert_eq!(
             self.remember(last, key, "after-disable"),
-            Err(Unkeyable("the target's results cache is disabled".into())),
+            Err(Unkeyable::new(
+                "the target's results cache is disabled".into()
+            )),
         );
         assert!(!self.fixture.store.entry(&key.selector).exists());
     }
@@ -191,7 +193,9 @@ fn a_disable_refuses_an_in_flight_pass() {
     assert!(!v.fixture.store.confirm_verdict(&in_flight));
     assert_eq!(
         v.remember(&in_flight, &key, "in-flight"),
-        Err(Unkeyable("the target's results cache is disabled".into())),
+        Err(Unkeyable::new(
+            "the target's results cache is disabled".into()
+        )),
     );
     assert!(!v.fixture.store.entry(&key.selector).exists());
     assert!(matches!(v.decision(&key), Lookup::Disabled));

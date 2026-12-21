@@ -85,7 +85,8 @@ fn name(word: &str) -> &str {
 
 /// One fact for each of the images `names` in each of `engines`, or in Docker when no word names an
 /// engine, because then the tests start their containers themselves. An engine that does not answer
-/// in time, or does not hold an image, proves no pass.
+/// in time, or does not hold an image, proves no pass, and the target has no key by nature: a step
+/// cannot change that, so it stops no neighbour that shares the target's steps.
 pub(super) fn images(
     names: &[&str],
     engines: &BTreeSet<&'static str>,
@@ -102,7 +103,7 @@ pub(super) fn images(
         let words = ["image", "inspect", "--format", "{{.Id}}"];
         let query = ToolQuery::new(*engine, words.iter().chain(names).copied(), cwd);
         let refused = |why: &str| {
-            Unkeyable(format!(
+            Unkeyable::keyless(format!(
                 "the target runs, because the images in `container-images` are not all known: {why}"
             ))
         };

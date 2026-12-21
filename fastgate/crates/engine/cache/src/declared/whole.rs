@@ -163,7 +163,7 @@ impl Whole {
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
-            return Err(Unkeyable(why.into()));
+            return Err(Unkeyable::new(why.into()));
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
@@ -542,7 +542,7 @@ fn ignored(
     let read = || {
         let scope =
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
-        let scope = scope.transpose().map_err(Unkeyable)?;
+        let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
             .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
             .map(Arc::new)

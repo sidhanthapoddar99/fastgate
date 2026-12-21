@@ -133,6 +133,8 @@ pub struct Run<'a> {
     drawn: BTreeSet<String>,
     /// Shared setup evidence is separate from the bounded diagnostic notes.
     revisions: Option<preparation::Revisions>,
+    /// The targets whose last look found no key by nature, such as a missing container image.
+    keyless: BTreeSet<String>,
     preparation: BTreeMap<String, fastgate_cache::ordinary::PreparationChange>,
     /// The accepted starting snapshot for each target, before its build.
     starting_snapshots: BTreeMap<String, String>,
@@ -301,6 +303,7 @@ impl<'a> Run<'a> {
             contracts: boundary::Contracts::default(),
             drawn: BTreeSet::new(),
             revisions: None,
+            keyless: BTreeSet::new(),
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
@@ -695,7 +698,7 @@ impl<'a> Run<'a> {
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
             )));
         }
@@ -736,7 +739,7 @@ impl<'a> Run<'a> {
                     &pending.launched,
                 ),
             )
-            .map_err(Unkeyable)?,
+            .map_err(Unkeyable::new)?,
             None => Vec::new(),
         };
         let key = match (&pending.grouped, target.build_mode) {
@@ -827,7 +830,7 @@ impl<'a> Run<'a> {
         if let Some(note) = offer.note {
             text.push_str(&format!(". {note}"));
         }
-        Unkeyable(text)
+        Unkeyable::new(text)
     }
 
     fn tell_what_it_writes(
@@ -1003,7 +1006,7 @@ impl Run<'_> {
         self.settled.remove(target);
         let why = "the shared preparation inputs could not be verified";
         self.refuse(target, why);
-        Err(Unkeyable(why.into()))
+        Err(Unkeyable::new(why.into()))
     }
 
     pub(crate) fn inspected(&self, target: &str) -> bool {

@@ -593,3 +593,59 @@ fn a_new_ignored_file_written_while_the_steps_run_runs_them_again_and_the_consum
     assert_eq!(note["outcome"], "retried", "{note}");
     assert_eq!(note["paths"], serde_json::json!(["logs"]), "{note}");
 }
+
+/// A target that names a container image the machine does not hold has no key by nature: it runs
+/// every time and stores nothing. That is no evidence of a changed input, so it stops neither
+/// itself nor a neighbour that needs the same steps.
+#[test]
+fn a_missing_container_image_stops_no_consumer_of_the_shared_steps() {
+    let s = Sample::new();
+    let mut text = String::from(
+        "[boundary.fixture]\npaths=['**']\n[step.stage]\ncommand=['sh','prepare']\ninputs=['seed','prepare']\n",
+    );
+    for (name, images) in [("a", "container-images=['absent:1']\n"), ("b", "")] {
+        text.push_str(&format!(
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','check']\n{images}"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
+    s.write("prepare", "cp seed \"$FASTGATE_RUN_DIR/copy\"\n");
+    s.write(
+        "check",
+        "test \"$(cat \"$FASTGATE_RUN_DIR/copy\")\" = good\n",
+    );
+    s.write("seed", "good");
+    common::commit(s.dir.path(), "two consumers, one naming an image");
+    // An engine that holds no image, so no container starts.
+    let bin = tempfile::tempdir().unwrap();
+    let docker = bin.path().join("docker");
+    std::fs::write(
+        &docker,
+        "#!/bin/sh\necho \"no such image: $5\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    for round in ["first", "second"] {
+        let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE, ("PATH", &path)]);
+        assert_eq!(code(&out), 0, "{round}: {doc}");
+        let a = common::target(&doc, "a");
+        assert_eq!(a["status"], "passed", "{round}: {a}");
+        assert!(
+            a["cache"]["why"].to_string().contains("not all known"),
+            "{round}: {a}"
+        );
+        let b = common::target(&doc, "b");
+        assert_eq!(b["status"], "passed", "{round}: {b}");
+        if round == "second" {
+            assert_eq!(b["cache"]["state"], "reused", "{b}");
+        }
+    }
+}
