@@ -311,7 +311,7 @@ fn command_resource_refuses_old_fields_and_unavailable_phases() {
     for extra in [
         "kind: container",
         "image: name",
-        "share: run",
+        "share: global",
         "prepare: [{run: [seed], background: true}]",
         "postgres: {}",
         "depends_on: []",
@@ -366,4 +366,10 @@ fn resource_prepare_commands_can_only_bind_preparation_values() {
     }
     let missing = SERVICE.replace("{port}", "{prepared}");
     assert!(!refused(&[(MAIL, &missing), (API, &api(BOUND))]).is_empty());
+}
+
+#[test]
+fn shared_lifetime_is_opt_in_for_each_resource() {
+    let service = format!("share: run\n{SERVICE}");
+    loads(&[(MAIL, &service), (API, &api(BOUND))]);
 }

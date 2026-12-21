@@ -5,18 +5,44 @@ use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
+use fastgate_run::session::resource_order::{Order, requests};
 use fastgate_schedule::Request;
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{Loaded, keys::resource::Share};
 
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
+    order: Option<(Order, u64)>,
 }
 
 impl Budget {
     pub(in crate::commands) fn selected(loaded: &Loaded, names: &[String]) -> Result<Self> {
         if loaded.project.resource.is_empty() {
             return Ok(Self::default());
+        }
+        if loaded
+            .project
+            .resource
+            .values()
+            .any(|r| r.value.share == Share::Run)
+        {
+            let selected = names.iter().flat_map(|name| {
+                loaded
+                    .config
+                    .graph
+                    .leaves(name)
+                    .into_iter()
+                    .flatten()
+                    .map(|leaf| leaf.id.clone())
+            });
+            let claims = requests(loaded, selected);
+            if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+                let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
+                let each = loaded.container_memory();
+                let mut budget = Self::for_counts([order.parallel], each)?;
+                budget.order = Some((order, each));
+                return Ok(budget);
+            }
         }
         let counts = selected_leaves(&loaded.config, names)
             .map(|(name, _)| loaded.config.runs[name].resources.len());
@@ -30,7 +56,18 @@ impl Budget {
         let bytes = count
             .and_then(|n| n.checked_mul(each))
             .ok_or_else(|| fault("container memory exceeds the supported range").boxed())?;
-        Ok(Self { bytes })
+        Ok(Self { bytes, order: None })
+    }
+
+    pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
+        if let Some((order, each)) = &self.order {
+            let available = (grant.saturating_sub(fastgate_queue::machine::runner_minimum_bytes())
+                / each) as usize;
+            order.check(available).map_err(|why| fault(why).boxed())?;
+            Ok(self.bytes.min((available as u64) * each))
+        } else {
+            Ok(self.bytes)
+        }
     }
 
     pub(in crate::commands) fn runner(&self, grant: u64) -> Result<u64> {
@@ -49,8 +86,15 @@ impl Budget {
             return Ok(());
         }
         let (_, ceiling) = queue.stable_capacity(request)?;
-        self.runner(ceiling)?;
+        if self.order.is_some() {
+            self.fit(ceiling)?;
+        } else {
+            self.runner(ceiling)?;
+        }
         request.ask.memory = request.ask.memory.saturating_add(self.bytes).min(ceiling);
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

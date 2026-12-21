@@ -24,6 +24,7 @@ pub(super) struct Launched {
 
 /// What a worker run reports to: the run's events, and whether the run stopped it.
 pub(super) struct Watch<'a> {
+    pub(super) waiting: Option<std::time::Duration>,
     pub(super) send: &'a mpsc::Sender<WorkerEvent>,
     pub(super) abort: &'a AtomicBool,
     pub(super) unretired: &'a std::cell::Cell<Option<String>>,
@@ -131,6 +132,7 @@ impl Driver<'_, '_> {
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
+        let limit = limit.saturating_sub(watch.waiting.unwrap_or_default());
         let run =
             self.capture
                 .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);

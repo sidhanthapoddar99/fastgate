@@ -150,10 +150,26 @@ resources = []
 - A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
 - Declare all file dependencies under `inputs`, using checkout-relative globs. Write `inputs: []` only if the commands read no project files. An optional read-only `identity` command describes an outside dependency. A missing answer prevents reuse. A command that needs this value should bind `{identity}` so setup stops if the probe fails. Use `cache: never` if its result cannot be pinned.
 - Each `run` is a nonempty argument list. Its `env` belongs to that command. Reserve `FASTGATE_` for fastgate. Use literal program names. Keep `PATH` stable. A search path that depends on a private directory, output, port or instance ID makes the consumer run fresh. Arguments and variable values can refer to `{prepared}` after preparation, `{id}`, `{dir}`, `{port}`, `{output}` and the result of a declared identity command, `{identity}`. Escape literal braces by doubling them. The identity command itself cannot use instance values.
-- Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Write `stop: []` only for supervised children and private files. Only `share: per-worker` is available here. A background process needs a separate process scope. If the machine can supervise only one child tree at a time, use a file-only resource there.
+- Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Write `stop: []` only for supervised children and private files. Use the default `share: per-worker` for a private copy. A background process needs a separate process scope. If the machine can supervise only one child tree at a time, use a file-only resource there.
 - Commands run from the project root. For shell code, use environment variables such as `$FASTGATE_DIR`, `$FASTGATE_ID`, `$FASTGATE_PORT` and `$FASTGATE_IDENTITY`. Never insert a dynamic placeholder into the shell program. The zero-based copy number `$FASTGATE_COPY` is 0 for one worker. A port is a hint. Confirm the expected instance is ready.
 - A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance and its consuming test see those variables. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
+
+Use `share: run` for a read-only service or one that keeps each client's writes separate. For example, two command targets that list `catalog` can query the same read-only fixture server.
+
+```yaml
+# .fastgate/resources/catalog.yaml
+inputs: [bin/catalog, fixtures/products.json]
+share: run
+start:
+  - run: [bin/catalog, serve, --read-only, fixtures/products.json, --port, "{port}"]
+    background: true
+ready:
+  - run: [bin/catalog, wait, --port, "{port}", --write, "{output}"]
+stop: []
+```
+
+Have the wait command verify the instance and write `CATALOG_URL=http://127.0.0.1:8050` with its actual port. Only targets that need to run borrow the service. Fastgate reserves its memory once and may group its consumers to fit the grant. A timed-out waiter leaves the service available to other clients when fail-fast is off. Cancelling the run stops all borrowers. The last release stops the service. A failed stop withholds every dependent pass. Each new run that needs the service starts a fresh instance, even with `cache: never`. Keep writable databases, shared login sessions and other mutable state private unless the service enforces isolation.
 
 Use `prepare` for expensive seed files that many workers need. This example builds a SQLite database from a checked-in SQL file. Give each worker its own writable database.
 

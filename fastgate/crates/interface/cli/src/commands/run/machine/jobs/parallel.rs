@@ -7,6 +7,7 @@ mod prepare;
 mod report;
 mod retry;
 mod reused;
+mod services;
 
 use super::super::builds;
 use super::share::{ShareMove, TargetShare};
@@ -90,6 +91,7 @@ struct JobSpan {
 }
 
 struct Batch {
+    services: fastgate_run::session::RunServices,
     /// Current funded width. Only the dispatch thread changes it.
     width: u32,
     peak_width: u32,
@@ -175,6 +177,7 @@ impl Driver<'_, '_> {
             .ok()
             .and_then(|d| Some((d.as_secs().try_into().ok()?, i64::from(d.subsec_nanos()))));
         let mut batch = Batch {
+            services: Default::default(),
             width: self.width,
             peak_width: self.width,
             capacity_changed: true,
@@ -210,6 +213,7 @@ impl Driver<'_, '_> {
             times: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
+        batch.services = self.services(&batch.graph)?;
         let steps = self.shared_steps(&batch)?;
         self.command_flags(&batch);
         batch.times = self.times(&batch.graph);
@@ -229,6 +233,15 @@ impl Driver<'_, '_> {
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
         let driven = self.drive(&mut batch, &dir, steps);
+        let safe = batch.active.is_empty() && batch.stranded().is_none();
+        let retired = if batch.services.active() {
+            batch
+                .services
+                .close(&self.service_grant(), safe)
+                .map_err(fault)
+        } else {
+            Ok(())
+        };
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
         if let Some(meta_ref) = batch.shared_metadata.take() {
@@ -237,8 +250,19 @@ impl Driver<'_, '_> {
         if let Some(handoff_ref) = batch.before_handoff.take() {
             let _ = std::fs::remove_file(dir.path().join(&handoff_ref.file));
         }
-        driven?;
+        if let Err(mut failed) = driven {
+            if let Err(more) = retired {
+                failed.0.extend(more.0);
+            }
+            return Err(failed);
+        }
+        if let Err(more) = retired {
+            batch.warnings.extend(more.0);
+        }
         self.take_back_moved(&mut batch, &dir);
+        if safe && !self.interrupt.requested() && fastgate_diag::exit_code(&batch.warnings) == 0 {
+            self.publish_retired(&mut batch, &dir);
+        }
         if !batch.interrupted
             && let Some(cache) = &claimed
             && let Some(passed) = batch.built_in_ram()
@@ -300,6 +324,7 @@ impl Driver<'_, '_> {
                         .spawn_scoped(scope, move || {
                             let unretired = std::cell::Cell::new(None);
                             let watch = launch::Watch {
+                                waiting: None,
                                 send: &send,
                                 abort,
                                 unretired: &unretired,
@@ -330,6 +355,9 @@ impl Driver<'_, '_> {
                         self.observe(batch, event)?;
                     }
                     batch.release_folders()?;
+                    if batch.services.lost() {
+                        return Err(fault("a shared service exited while still in use"));
+                    }
                     let interrupted = self.interrupt.requested();
                     if !interrupted
                         && self
@@ -340,13 +368,25 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
+                        let wave = Instant::now();
                         self.start_ready(batch, logs, &mut evidence, |id, job| {
+                            let waiting = (!job.shared.is_empty()).then(|| wave.elapsed());
+                            if waiting.is_some_and(|d| {
+                                d >= self.work.loaded.config.runs[id.run_name()].timeout
+                            }) {
+                                let result = Settled::Unjudged(fault(
+                                    "shared resource readiness exceeded the target timeout",
+                                ));
+                                let _ = send.send(WorkerEvent::Finished(id, job.run, result, None));
+                                return Ok(());
+                            }
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
                                 .spawn_scoped(scope, move || {
                                     let unretired = std::cell::Cell::new(None);
                                     let watch = launch::Watch {
+                                        waiting,
                                         send: &send,
                                         abort,
                                         unretired: &unretired,
@@ -484,6 +524,7 @@ impl Driver<'_, '_> {
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let handoff = reused::accepts_handoff(config, id);
                 let job = TargetJob {
+                    shared: self.acquire(&mut batch.services, id)?,
                     prepared: batch
                         .prepared
                         .as_ref()
@@ -560,8 +601,7 @@ impl Driver<'_, '_> {
                 .graph
                 .reject_submission(&id)
                 .map_err(|_| fault("the refused submission was not ready"))?;
-            batch.results.insert(id, Settled::Unjudged(failure));
-            return Err(fault("the local target queue could not start a supervisor"));
+            return Err(failure);
         }
         batch.pools.open(pools);
         Ok(())
@@ -619,11 +659,13 @@ impl Driver<'_, '_> {
     fn widths_over(&self, batch: &Batch, active: &[u32]) -> BTreeMap<JobId, u32> {
         let config = &self.work.loaded.config;
         // While the shared steps run, only the leaves that need none may start.
+        let allowed = batch.services.ready();
         let mut ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
             .filter(|id| !prepare::waits_for_steps(config, batch, id))
+            .filter(|id| batch.services.allows(id, &allowed))
             .peekable();
         if ready.peek().is_none() {
             return BTreeMap::new();
@@ -713,8 +755,17 @@ impl Driver<'_, '_> {
                 if batch.active.remove(&id).as_ref() != Some(&run) {
                     return Err(fault("the report did not name an active worker"));
                 }
+                let gone = unretired.is_none();
                 batch.settle_share(&id, unretired)?;
-                let completion = result.completion();
+                let mut completion = result.completion();
+                if batch.services.includes(&id)
+                    && let Err(why) = batch.services.release(&self.service_grant(), &id, gone)
+                {
+                    // The charge is still held. Close admission but preserve the
+                    // clients' own results alongside the failed retirement.
+                    batch.warnings.extend(fault(why).0);
+                    completion = Completion::Failed(StopReason::CouldNotRun);
+                }
                 if let Some(prepared) = &mut batch.prepared
                     && completion != Completion::Blocked
                 {

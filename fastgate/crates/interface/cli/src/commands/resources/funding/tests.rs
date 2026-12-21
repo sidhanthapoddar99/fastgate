@@ -1,0 +1,84 @@
+use super::*;
+use fastgate_run::session::resource_order::{Claim, Claims};
+use fastgate_workspace::config::JobId;
+fn job(name: &str) -> JobId {
+    JobId::Target(name.to_owned())
+}
+fn claim(names: &[&str], private: usize) -> Claim {
+    Claim {
+        shared: names.iter().map(|s| s.to_string()).collect(),
+        private,
+    }
+}
+
+fn fixture() -> Vec<(JobId, Claim)> {
+    vec![
+        (job("a"), claim(&["x"], 0)),
+        (job("b"), claim(&["y"], 0)),
+        (job("c"), claim(&["x"], 0)),
+    ]
+}
+
+#[test]
+fn one_slot_finishes_x_consumers_before_admitting_y() {
+    let order = Order::plan(fixture(), false).unwrap();
+    assert_eq!(order.slots, 1);
+    assert_eq!(order.jobs, [job("a"), job("c"), job("b")]);
+}
+
+#[test]
+fn fixed_prerequisite_order_holds_x_through_y() {
+    let order = Order::plan(fixture(), true).unwrap();
+    assert_eq!(order.slots, 2);
+    let why = order.check(1).unwrap_err();
+    assert!(
+        why.contains("a") && why.contains("b") && why.contains("2"),
+        "{why}"
+    );
+}
+
+#[test]
+fn private_claims_are_per_worker_but_x_is_charged_once() {
+    let jobs = vec![(job("a"), claim(&["x"], 1)), (job("b"), claim(&["x"], 1))];
+    let order = Order::plan(jobs, false).unwrap();
+    assert_eq!(order.slots, 2);
+    assert_eq!(order.parallel, 3);
+}
+
+#[test]
+fn a_shared_claim_waits_for_its_last_pending_client() {
+    let mut run = Claims::new(fixture(), 1, false).unwrap();
+    assert_eq!(run.ready(), [job("a"), job("c")]);
+    run.begin(&job("a")).unwrap();
+    assert!(run.begin(&job("b")).is_err());
+    assert!(run.remove(&job("a")).is_empty());
+    assert_eq!(run.ready(), [job("c")]);
+    assert_eq!(run.remove(&job("c")), ["x"]);
+    assert_eq!(run.ready(), [job("b")]);
+}
+
+#[test]
+fn cancellation_while_starting_keeps_the_pending_peer() {
+    let mut run = Claims::new(fixture(), 1, false).unwrap();
+    run.begin(&job("a")).unwrap();
+    assert!(run.remove(&job("a")).is_empty());
+    run.begin(&job("c")).unwrap();
+    assert!(run.remove(&job("a")).is_empty());
+    assert_eq!(run.remove(&job("c")), ["x"]);
+    assert_eq!(run.ready(), [job("b")]);
+}
+
+#[test]
+fn a_short_grant_always_leaves_a_page_for_the_runner() {
+    let each = 1 << 30;
+    let budget = Budget {
+        bytes: 2 * each,
+        order: Some((Order::plan(fixture(), false).unwrap(), each)),
+    };
+    assert_eq!(
+        budget
+            .fit(2 * each + fastgate_queue::machine::runner_minimum_bytes() - 1)
+            .unwrap(),
+        each
+    );
+}

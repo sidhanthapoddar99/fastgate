@@ -7,7 +7,7 @@ use fastgate_schedule::model::Machine;
 use std::path::Path;
 
 /// The cgroup controller accounts for memory in whole pages.
-pub(crate) fn runner_minimum_bytes() -> u64 {
+pub fn runner_minimum_bytes() -> u64 {
     rustix::param::page_size() as u64
 }
 

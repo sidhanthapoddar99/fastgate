@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Batch {
+    pub(super) deferred: Option<DeferredPass>,
     pub(super) common: Option<(PathBuf, [u8; 32])>,
     private: Option<PathBuf>,
     facts: BTreeMap<String, Result<Proof, String>>,
@@ -377,3 +378,74 @@ impl<'a> Run<'a> {
 
 mod portable;
 pub(crate) use portable::settings as portable_settings;
+
+/// Only the owner can publish a borrowing worker's pass. Until retirement
+/// the proof travels in the private worker report, never in the store.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub struct DeferredPass {
+    snapshot: String,
+    attempt: fastgate_cache::ordinary::AttemptHandoff,
+    key: super::VerdictKey,
+    failed: super::VerdictKey,
+    pass: super::VerdictPass,
+    artifacts: Vec<super::InputStamp>,
+}
+
+impl std::fmt::Debug for DeferredPass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeferredPass")
+    }
+}
+
+impl Run<'_> {
+    pub(super) fn borrows(&self, target: &str) -> bool {
+        self.languages.resources.is_some_and(|(loaded, grant)| {
+            loaded.config.runs.get(target).is_some_and(|run| {
+                run.resources
+                    .iter()
+                    .any(|name| grant.borrowed(name).is_some())
+            })
+        })
+    }
+
+    pub(super) fn defer(
+        &mut self,
+        pending: &super::Pending,
+        key: &super::VerdictKey,
+        pass: super::VerdictPass,
+        artifacts: Vec<super::InputStamp>,
+    ) {
+        self.resources.deferred = Some(DeferredPass {
+            snapshot: pending.before.key().to_owned(),
+            attempt: pending.attempt.to_handoff(),
+            key: key.clone(),
+            failed: pending.failed.clone(),
+            pass,
+            artifacts,
+        });
+    }
+
+    /// A service can outlive its first consumer. Recheck the evidence once
+    /// for the batch after all owners have reported successful retirement.
+    pub fn publish_retired(mut self, jobs: Vec<(super::Asked, DeferredPass)>) {
+        if jobs.is_empty() {
+            return;
+        }
+        let snapshots = self.part_snapshots(jobs.iter().map(|(ask, _)| ask.clone()).collect());
+        for ((target, ..), proof) in jobs {
+            if snapshots.get(&target) == Some(&proof.snapshot)
+                && self.store.same_failure(&proof.key, &proof.failed)
+                && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
+                && self.store.confirm_verdict(&attempt)
+            {
+                let _ = self.store.remember_verdict(
+                    &self.loaded.root,
+                    &attempt,
+                    &proof.key,
+                    proof.pass,
+                    proof.artifacts,
+                );
+            }
+        }
+    }
+}

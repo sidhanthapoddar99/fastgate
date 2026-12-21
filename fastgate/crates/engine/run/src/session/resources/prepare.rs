@@ -134,7 +134,7 @@ impl Worker<'_> {
         if moving && identity.is_none() {
             return Ok(None);
         }
-        let tools = self.seed_tools(spec, env, &vars)?;
+        let tools = self.tools(spec.identity.iter().chain(&spec.prepare), env, &vars)?;
         names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         names.push(
             self.file
@@ -160,7 +160,7 @@ impl Worker<'_> {
         Ok(Some(fastgate_base::hex::encode(Sha256::digest(data))))
     }
 
-    fn seed_inputs(
+    pub(super) fn seed_inputs(
         &self,
         spec: &ResourceDef,
         names: Vec<std::path::PathBuf>,
@@ -178,14 +178,14 @@ impl Worker<'_> {
         proof::fingerprint(self.root, paths, self.until, None)
     }
 
-    fn seed_tools(
+    pub(super) fn tools<'a>(
         &self,
-        spec: &ResourceDef,
+        steps: impl Iterator<Item = &'a fastgate_workspace::config::keys::resource::ResourceCommand>,
         env: &Env,
         vars: &Bindings<'_>,
     ) -> Result<proof::Tools, String> {
         let mut tools = BTreeMap::new();
-        for step in spec.identity.iter().chain(&spec.prepare) {
+        for step in steps {
             let mut effective = env.clone();
             if let Some(path) = step.env.get("PATH") {
                 effective.insert("PATH".into(), vars.expand(&path.value)?);

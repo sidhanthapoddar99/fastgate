@@ -51,6 +51,8 @@ static LINT: Rust = Rust::new();
 
 /// Only a worker starts targets. These settings control how they run, and no pass key reads them.
 pub(crate) struct Running<'a> {
+    pub(crate) shared:
+        Option<&'a std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>>,
     pub(crate) fresh: bool,
     pub(crate) only_go_source: bool,
     pub(crate) funding: Option<Funding>,
@@ -68,6 +70,7 @@ pub(crate) fn of_project<T>(
     let fresh = running.as_ref().is_some_and(|run| run.fresh);
     let only_go_source = running.as_ref().is_some_and(|run| run.only_go_source);
     let lease = running.as_ref().map(|run| (run.lease, run.databases));
+    let shared = running.as_ref().and_then(|r| r.shared);
     let funding = running.and_then(|run| run.funding);
 
     let folder = |share| home.cache_dir(share, project).map(|(path, _)| path);
@@ -86,7 +89,8 @@ pub(crate) fn of_project<T>(
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
     let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
-    let grant = crate::commands::resources::Grant::new(loaded, home, project, lease);
+    let grant =
+        crate::commands::resources::Grant::new(loaded, home, project, lease).with_shared(shared);
     if !loaded.project.resource.is_empty() {
         languages = languages.with_resources(loaded, &grant);
     }

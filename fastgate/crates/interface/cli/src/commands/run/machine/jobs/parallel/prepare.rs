@@ -115,6 +115,7 @@ impl Driver<'_, '_> {
         let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = logs;
         let (target, part) = steps.leaf.names();
         Ok(TargetJob {
+            shared: Default::default(),
             prepared: None,
             selection: self.work.selection.to_vec(),
             databases: None,

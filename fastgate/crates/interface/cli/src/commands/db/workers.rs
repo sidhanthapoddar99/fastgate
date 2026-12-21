@@ -151,7 +151,7 @@ pub(in crate::commands) fn reserve(
 ) -> Result<Option<DatabaseWork>, Failure> {
     let containers = Budget::selected(loaded, selection)?;
     let Some(pool) = pools(loaded, selection, checkers)? else {
-        lease.reserve_external_memory(containers.bytes)?;
+        lease.reserve_external_memory(containers.fit(lease.memory())?)?;
         return Ok(None);
     };
     let (_, bytes) = pool.split(containers.runner(lease.memory())?, lease.threads())?;

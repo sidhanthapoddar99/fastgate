@@ -1,4 +1,4 @@
-use super::{In, ResourceGrant, Server};
+use super::{ResourceGrant, Server};
 use crate::machine::WorkCheck;
 use crate::resource_command::{command, environment, identity, program};
 use fastgate_base::fs::claimed::Claimed;
@@ -16,6 +16,7 @@ pub(super) struct Worker<'a> {
     pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
+    pub(super) server_until: Instant,
 }
 
 impl Worker<'_> {
@@ -25,14 +26,13 @@ impl Worker<'_> {
         spec: &ResourceDef,
         verified: Option<&str>,
         bound: &mut BTreeMap<String, String>,
-        t: &In<'_>,
-    ) -> Result<(), String> {
+        check: WorkCheck,
+    ) -> Result<Option<String>, String> {
         let env = environment();
-        let check = t
-            .share
-            .work_check()
-            .ok_or("missing worker admission check")?;
         let answer = self.answer(spec, verified, &env, &check)?;
+        let generation = (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
+            .then(|| self.generation(spec, answer.as_deref()))
+            .transpose()?;
         let prepared = self.prepare(spec, &env, answer.as_deref(), &check)?;
         let id = intent
             .as_ref()
@@ -61,7 +61,8 @@ impl Worker<'_> {
             self.held
                 .push(intent.register(self.grant, self.dir, &env, &vars)?);
         }
-        self.steps(spec, &env, &check, vars, bound)
+        self.steps(spec, &env, &check, vars, bound)?;
+        Ok(generation)
     }
 
     pub(super) fn answer(
@@ -112,7 +113,7 @@ impl Worker<'_> {
                     self.capture.clone(),
                     child,
                     check.clone(),
-                    self.until,
+                    self.server_until,
                 )?);
                 continue;
             }

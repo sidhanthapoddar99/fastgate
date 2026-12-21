@@ -62,6 +62,9 @@ pub(crate) enum WorkerPlan {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetJob {
+    /// Verified references only. The endpoint values stay in the owner's scratch.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shared: std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>,
     /// The coordinator's result for the common recipe, carried inside the sealed job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared: Option<fastgate_run::session::Prepared>,
@@ -276,6 +279,8 @@ impl WorkerPlan {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JobEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
     /// The texts of a filter of several that took none of the leaf's cases.
@@ -437,6 +442,7 @@ selection = "opt-in"
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
         let job = TargetJob {
+            shared: Default::default(),
             prepared: None,
             databases: None,
             selection: vec!["first".into(), "second".into()],

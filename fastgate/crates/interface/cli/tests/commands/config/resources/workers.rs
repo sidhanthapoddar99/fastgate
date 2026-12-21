@@ -135,3 +135,6 @@ echo "$SERVICE_PID" >> "$LOG"
 
 mod cancellation;
 mod review;
+
+#[cfg(target_os = "linux")]
+mod shared;

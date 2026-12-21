@@ -8,7 +8,10 @@ use fastgate_run::session::ResourceGrant;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
+type Tickets = std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>;
+
 pub(crate) struct Grant<'a> {
+    shared: Option<&'a Tickets>,
     home: &'a Home,
     project: &'a fastgate_store::ProjectId,
     lease: Option<&'a Lease>,
@@ -26,6 +29,7 @@ impl<'a> Grant<'a> {
     ) -> Self {
         let Some((lease, db)) = held.filter(|_| !loaded.project.resource.is_empty()) else {
             return Self {
+                shared: None,
                 home,
                 project,
                 lease: None,
@@ -48,6 +52,7 @@ impl<'a> Grant<'a> {
             None => total,
         };
         Self {
+            shared: None,
             home,
             project,
             lease: Some(lease),
@@ -55,6 +60,14 @@ impl<'a> Grant<'a> {
             repository: Default::default(),
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
+    }
+    pub(crate) fn with_shared(mut self, shared: Option<&'a Tickets>) -> Self {
+        self.shared = shared;
+        self
+    }
+
+    pub(in crate::commands) fn slots(&self) -> usize {
+        self.slots
     }
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
@@ -72,6 +85,12 @@ impl Journal for Grant<'_> {
 }
 
 impl ResourceGrant for Grant<'_> {
+    fn slots(&self) -> usize {
+        self.slots
+    }
+    fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
+        self.shared?.get(name)
+    }
     fn owner(&self, engine: &str) -> Result<Owner, String> {
         let registration = self.lease()?.registration();
         let home = self.home.root().to_str().ok_or("unknown resource home")?;
