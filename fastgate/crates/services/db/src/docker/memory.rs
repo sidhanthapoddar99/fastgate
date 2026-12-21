@@ -175,6 +175,7 @@ fn state(cause: impl Into<String>) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     /// A container of the broker's, with the fixture's label, made from the pinned image; started
     /// when `run`.
@@ -203,7 +204,13 @@ mod tests {
         let running = container(&label, true);
         // Made last, just before the prune, in the same second on a fast machine.
         let cut_off = container(&label, false);
-        assert!(prune_unstarted(&[&label], EVERY));
+        // Docker runs one prune at a time for the whole machine and refuses any other, so another
+        // process's prune only delays this one.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !prune_unstarted(&[&label], EVERY) {
+            assert!(Instant::now() < deadline, "Docker refused every prune");
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(super::super::inspect(&cut_off).unwrap().is_none());
         assert!(super::super::inspect(&running).unwrap().is_some());
         assert!(docker(&["rm", "-f", &running]).unwrap().status.success());
