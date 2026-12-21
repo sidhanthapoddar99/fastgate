@@ -176,3 +176,20 @@ fn a_local_package_outside_the_workspace_counts_wherever_it_lies() {
         assert_eq!(exit, 1, "in the checkout: {inside}: {shown}");
     }
 }
+
+/// Rust writes such a module as `mathlib/../shared.rs`.
+#[test]
+fn a_module_that_a_build_script_takes_from_outside_its_package_counts() {
+    let sample = workspace();
+    let root = sample.dir.path();
+    fs::write(root.join("shared.rs"), "pub const GOOD: bool = true;\n").unwrap();
+    let build = "#[path = \"../shared.rs\"]\nmod shared;\nfn main() {\n    \
+                 println!(\"cargo::rerun-if-changed=build.rs\");\n    \
+                 if !shared::GOOD {\n        std::process::exit(1);\n    }\n}\n";
+    fs::write(root.join("mathlib/build.rs"), build).unwrap();
+    commit(root, "the build script shares a module");
+    settled(&sample, &[], "a shared module");
+    fs::write(root.join("shared.rs"), "pub const GOOD: bool = false;\n").unwrap();
+    let (exit, _, shown) = lint(&sample);
+    assert_eq!(exit, 1, "{shown}");
+}
