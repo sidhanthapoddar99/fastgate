@@ -18,6 +18,8 @@ pub(crate) struct Found {
 pub(crate) struct Inspected {
     pub id: String,
     pub running: bool,
+    /// Docker is removing it, on its own or for someone else, and refuses a second removal.
+    pub removing: bool,
     pub never_started: bool,
     pub home: Option<String>,
     pub identity: Option<String>,
@@ -58,6 +60,7 @@ fn inspected(c: &serde_json::Value) -> Inspected {
     Inspected {
         id: c["Id"].as_str().unwrap_or_default().to_owned(),
         running: c["State"]["Running"].as_bool() == Some(true),
+        removing: c["State"]["Status"].as_str() == Some("removing"),
         never_started: c["State"]["Status"].as_str() == Some("created")
             && c["State"]["StartedAt"].as_str() == Some("0001-01-01T00:00:00Z"),
         home: label(HOME_LABEL),
