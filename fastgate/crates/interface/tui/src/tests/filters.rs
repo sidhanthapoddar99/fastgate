@@ -365,3 +365,20 @@ fn the_narrowed_chip_says_its_state_in_words_without_colour() {
     s.press("n");
     assert!(s.screen(120, 40).contains("narrowed shown"));
 }
+
+#[test]
+fn a_narrowed_run_is_run_again_with_every_filter_it_was_given() {
+    let doc = story();
+    let Some(Part::Read(c)) = &doc.commands else {
+        panic!("the story has runs");
+    };
+    let mut run = c.runs[0].clone();
+    run.command = "run".into();
+    run.filter = Some("--filter fmt --filter runners::go::".into());
+    let args = ["cli-tests", "--filter", "fmt", "--filter", "runners::go::"];
+    run.args = Some(args.map(str::to_owned).to_vec());
+    assert_eq!(
+        crate::model::runs::run_rerun(&run).as_deref(),
+        Ok("fastgate run cli-tests --filter fmt --filter runners::go::")
+    );
+}
