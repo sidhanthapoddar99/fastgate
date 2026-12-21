@@ -209,18 +209,16 @@ impl Ended {
         }
     }
 
-    /// The end of a native launch that gave `result`. Its processes are gone when its supervisor
-    /// gave a result and no process of this worker is known to live on.
-    pub(in crate::runner) fn of<T>(result: &fastgate_diag::Result<T>) -> Self {
+    /// The end of a native launch that returned. Its supervisor blocks every later launch of this
+    /// process when it cannot show its processes gone, so an error without that block is the
+    /// reason the supervisor gave for a case it ended.
+    pub(in crate::runner) fn launched() -> Self {
         if fastgate_exec::process::owned::launches_blocked() {
             return Self::Unknown(
                 "a process of this worker could not be shown to have ended".into(),
             );
         }
-        match result {
-            Ok(_) => Self::Gone,
-            Err(why) => Self::Unknown(format!("its supervisor gave no result: {}", why.cause)),
-        }
+        Self::Gone
     }
 }
 

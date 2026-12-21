@@ -101,6 +101,12 @@ pub struct Launcher {
     /// The most memory that a command in a home of its own held, where the target's own home does
     /// not count it.
     apart_peak: AtomicU64,
+    /// Set once a retirement could not be shown, and never cleared: a later look that finds
+    /// nothing left to check proves nothing about what the first one missed.
+    unproven: AtomicBool,
+    /// Set while [`Launcher::apart`] owns the retirement of what this launcher starts, so a failed
+    /// start leaves it to that one freeze.
+    deferred: AtomicBool,
 }
 
 /// What a launcher saw once the target's last child ended.
@@ -231,6 +237,8 @@ impl Launcher {
             resource_deadline: None,
             work: Arc::default(),
             apart_peak: AtomicU64::new(0),
+            unproven: AtomicBool::new(false),
+            deferred: AtomicBool::new(false),
         }
     }
 
@@ -614,7 +622,9 @@ impl Launcher {
             Ok(drained) => drained,
             Err(failed) => {
                 lock(&self.exited).push(failed.child);
-                let _ = self.freeze();
+                if !self.deferred.load(Ordering::Relaxed) {
+                    let _ = self.freeze();
+                }
                 let _ = std::fs::remove_file(&args.marker);
                 return Err(Diagnostic::error(&code::CANNOT_START, failed.why).boxed());
             }
@@ -692,6 +702,7 @@ impl Launcher {
             && let Err(why) = fastgate_exec::process::native_case::retire_idle()
         {
             self.forced.store(true, Ordering::Relaxed);
+            self.unproven.store(true, Ordering::Relaxed);
             return Err(Box::new(Diagnostic::error(
                 &code::INTERRUPTED,
                 format!("{}: {why}", texts::not_retired(Retire::Unknown)),
@@ -714,6 +725,10 @@ impl Launcher {
     /// Reaps the exited children and proves their tree retired, charges what it wrote, then
     /// reads its units' kill evidence. Each fault is the target's, in the order it was met.
     fn retire_children(&self) -> Retire {
+        worst_so_far(&self.unproven, self.retire_launched())
+    }
+
+    fn retire_launched(&self) -> Retire {
         if !self.launched.load(Ordering::Relaxed) {
             return Retire::Clean;
         }
@@ -910,4 +925,30 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
     let registration = hooks.recorded([]);
     assert!(!registration.launch.set.contains_key("PRIVATE_FILE"));
     assert!(registration.withheld.is_empty());
+}
+
+/// `now`, unless a retirement before it could not be shown: then every later one is unknown too,
+/// because a look that finds nothing left proves nothing about what the first one missed.
+fn worst_so_far(unproven: &AtomicBool, now: Retire) -> Retire {
+    if now == Retire::Unknown {
+        unproven.store(true, Ordering::Relaxed);
+    }
+    if unproven.load(Ordering::Relaxed) {
+        Retire::Unknown
+    } else {
+        now
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_retirement_that_could_not_be_shown_stays_unknown() {
+    let unproven = AtomicBool::new(false);
+    assert_eq!(worst_so_far(&unproven, Retire::Killed), Retire::Killed);
+    assert_eq!(worst_so_far(&unproven, Retire::Unknown), Retire::Unknown);
+    assert_eq!(
+        worst_so_far(&unproven, Retire::Clean),
+        Retire::Unknown,
+        "the second look found nothing"
+    );
 }

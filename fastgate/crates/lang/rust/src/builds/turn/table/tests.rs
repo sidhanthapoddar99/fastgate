@@ -346,3 +346,24 @@ fn too_little_memory_and_memory_nobody_held_are_errors() {
     assert!(why(Ask::Case { each: CASE }).contains("cannot fund a launch"));
     assert!(why(Ask::CaseEnded { bytes: 1 }).contains("nothing held"));
 }
+
+/// Each build waits at a place of its own, also while another holds the turn, and one of no width
+/// still builds with a job.
+#[test]
+fn a_place_belongs_to_one_build_and_a_build_has_a_job() {
+    let mut table = Table::new(gate(16 << 30), JOB, CASE);
+    assert_eq!(
+        granted(&mut table, "a", Ask::Build { place: 0, width: 0 }),
+        Some(1)
+    );
+    assert_eq!(
+        granted(&mut table, "b", Ask::Build { place: 1, width: 4 }),
+        None
+    );
+    let twice = table.next("c", Ask::Build { place: 1, width: 4 });
+    assert!(
+        twice
+            .expect_err("refused")
+            .contains("two builds wait at place 1")
+    );
+}

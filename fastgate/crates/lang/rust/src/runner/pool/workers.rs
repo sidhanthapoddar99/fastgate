@@ -207,10 +207,10 @@ fn run_lent(
             }
         };
         let Some(_active) = pool.quiet.enter() else {
-            break;
+            return unused(memory, pool, queue, counts);
         };
         let Some(case) = queue.claim() else {
-            break;
+            return unused(memory, pool, queue, counts);
         };
         counts.lent.fetch_add(1, Ordering::Relaxed);
         if lock(&counts.started).is_none() {
@@ -219,6 +219,15 @@ fn run_lent(
         if !one(pool, (queue, counts), &case, memory, send) {
             break;
         }
+    }
+}
+
+/// Gives back the memory of a case that never started. A return that fails stops the run.
+fn unused(memory: Memory, pool: &Pool<'_, '_>, queue: &Queue<'_, Arc<Case>>, counts: &Counts) {
+    if let Err(why) = memory.end(Ended::NotStarted)
+        && queue.stop()
+    {
+        lock(&counts.faults).push(*incomplete(pool.ctx, why));
     }
 }
 

@@ -100,6 +100,11 @@ impl Table {
         self.version == VERSION
     }
 
+    /// Why nothing of the run may start any more, once that is so.
+    pub(super) fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
+    }
+
     /// The table after `member` asked `ask`, and the answer. An error starts nothing and changes
     /// nothing.
     pub(super) fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
@@ -121,17 +126,22 @@ impl Table {
     }
 
     fn build(&mut self, member: &str, place: u32, width: u32) -> Result<Answer, String> {
+        // A build of no width still compiles, with one job.
+        let width = width.max(1);
         if self.allowance.memory < self.job {
             let job = self.job >> 20;
             return Err(format!(
                 "the run's memory cannot fund one compiler job ({job} MiB)"
             ));
         }
-        if self.turn.is_none() {
+        // Whoever holds the turn left the line; anyone else keeps its own place in it.
+        if self.turn.as_ref().is_none_or(|turn| turn.member != member) {
             let waits = self.line.entry(place).or_insert_with(|| member.to_owned());
             if waits != member {
                 return Err(format!("two builds wait at place {place}"));
             }
+        }
+        if self.turn.is_none() {
             if self.line.keys().next() == Some(&place) {
                 self.line.remove(&place);
                 let (member, phase) = (member.to_owned(), Phase::Collects);
@@ -155,10 +165,7 @@ impl Table {
                 // because it could not grow after.
                 Phase::Collects => Ok(Answer::Wait),
             },
-            _ => {
-                self.line.entry(place).or_insert_with(|| member.to_owned());
-                Ok(Answer::Wait)
-            }
+            _ => Ok(Answer::Wait),
         }
     }
 

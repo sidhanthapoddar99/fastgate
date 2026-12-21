@@ -161,6 +161,8 @@ impl Turns {
             folder: Arc::new(folder),
         };
         if new {
+            // Under the lock, as every change: a look waits for the table instead of finding none.
+            let _lock = turns.lock()?;
             turns.write(&Table::new(allowance, JOB_BYTES, CASE_BYTES))?;
         }
         Ok(turns)
@@ -216,6 +218,12 @@ impl Turns {
     pub fn suite(&self, member: &str, processes: u32, each: u64) -> Result<bool, String> {
         let answer = self.ask(member, Ask::Suite { processes, each })?;
         Ok(answer != Answer::Wait)
+    }
+
+    /// Why nothing of the run may start any more, when a part of it stopped the run.
+    pub fn refusal(&self) -> Result<Option<String>, String> {
+        let _lock = self.lock()?;
+        Ok(self.read()?.refused().map(str::to_owned))
     }
 
     /// The coordinator's word on the worker of `member`, which ended: all its processes are gone,

@@ -317,6 +317,9 @@ impl LinuxHome {
             retired = confirm_reaped(retired, owned::children().is_empty());
         } else if let Some(clean) = servers {
             retired = confirm_reaped(retired, clean && reaped);
+        } else {
+            // A separate case's slice is gone, but a leader whose end was not read is no proof.
+            retired = confirm_reaped(retired, reaped);
         }
         Settled {
             retire: retired,

@@ -31,8 +31,11 @@ impl Launcher {
         run: impl FnOnce(&Self) -> fastgate_diag::Result<Captured>,
         alone: impl FnOnce(),
     ) -> Apart {
+        // One freeze settles the command, after `alone` where nothing else of the target may run.
         if !self.holds_apart() {
+            self.deferred.store(true, Ordering::Relaxed);
             let ran = run(self);
+            self.deferred.store(false, Ordering::Relaxed);
             alone();
             let retired = self.freeze();
             return Apart { ran, retired };
@@ -49,8 +52,10 @@ impl Launcher {
         lock(&self.charges).starting(self.home.locate().as_deref());
         self.launched.store(true, Ordering::Relaxed);
         let ran = run(&own);
+        // Its home's peak is read while the home still exists.
+        let peak = own.home.sample().peak_bytes;
         let retired = own.freeze();
-        self.joined(own);
+        self.joined(own, peak);
         Apart { ran, retired }
     }
 
@@ -89,13 +94,15 @@ impl Launcher {
             resource_deadline: self.resource_deadline,
             work: Arc::clone(&self.work),
             apart_peak: AtomicU64::new(0),
+            unproven: AtomicBool::new(false),
+            deferred: AtomicBool::new(true),
         })
     }
 
     /// Takes over what the nested launcher `own` saw, so the target's verdict weighs it.
-    fn joined(&self, own: Self) {
-        let peak = own.home.sample().peak_bytes.unwrap_or(0);
-        self.apart_peak.fetch_max(peak, Ordering::Relaxed);
+    fn joined(&self, own: Self, peak: Option<u64>) {
+        self.apart_peak
+            .fetch_max(peak.unwrap_or(0), Ordering::Relaxed);
         if own.forced.load(Ordering::Relaxed) {
             self.forced.store(true, Ordering::Relaxed);
         }

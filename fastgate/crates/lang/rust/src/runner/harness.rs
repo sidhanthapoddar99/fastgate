@@ -272,7 +272,7 @@ fn list(
         stop: Some(stop),
         pooled: false,
     });
-    ended.add(Ended::of(&output));
+    ended.add(Ended::launched());
     let output = output?;
     let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         Err(format!("{} did not finish listing its tests", binary.id))
@@ -435,7 +435,7 @@ impl Case {
                 pooled: true,
             },
         );
-        ended.add(Ended::of(&output));
+        ended.add(Ended::launched());
         let output = output?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {

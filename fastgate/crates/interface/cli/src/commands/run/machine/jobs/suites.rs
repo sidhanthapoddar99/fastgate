@@ -24,18 +24,32 @@ impl Suites {
     /// Takes the memory of the suite whose worker's run is `run`, for `processes` that take at most
     /// `each` bytes, or all the run has when that is less. `false` while it is not free.
     pub(super) fn begin(&mut self, run: &str, processes: u32, each: u64) -> Result<bool, String> {
-        let Some(turns) = &self.turns else {
+        if self.turns.is_none() {
             return Err("a target cannot start before the run's memory is known".into());
-        };
+        }
         // The run ends once its last worker did, and this suite then counts as not run.
-        if self.lost {
+        if self.closed()? {
             return Ok(false);
         }
+        let Some(turns) = &self.turns else {
+            return Ok(false);
+        };
         // A runner whose processes have no known size is held by the run's hard limit alone.
         if each == 0 {
             return Ok(true);
         }
         turns.suite(run, processes, each)
+    }
+
+    /// Whether nothing more of the run may start: a target's processes were not shown gone, as the
+    /// coordinator saw or a worker wrote into the table.
+    pub(super) fn closed(&mut self) -> Result<bool, String> {
+        if !self.lost
+            && let Some(turns) = &self.turns
+        {
+            self.lost = turns.refusal()?.is_some();
+        }
+        Ok(self.lost)
     }
 
     /// The worker whose run was `run` ended. All it held is free again once its processes are shown
@@ -50,11 +64,12 @@ impl Suites {
     }
 }
 
-/// How many processes a suite starts on `threads` threads. A pool of pytest workers has a
-/// controller beside them. A `fixed` batch counts it among its threads, a batch of a range has its
-/// count, `planned`, in the run's plan, and any other pool has a thread for each worker alone.
-pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool) -> u32 {
-    planned.unwrap_or(threads + u32::from(threads > 1 && !fixed))
+/// How many processes a suite starts on `threads` threads. A batch of a range has its count,
+/// `planned`, in the run's plan, and a `fixed` batch counts its controller among its threads.
+/// Workers a database broker serves have a `controller` beside them, one worker too. Any other
+/// suite, a split one included, has one process for each thread.
+pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool, controller: bool) -> u32 {
+    planned.unwrap_or(threads + u32::from(controller && !fixed))
 }
 
 #[cfg(test)]
@@ -75,13 +90,19 @@ mod tests {
 
     #[test]
     fn a_pools_controller_counts_once_beside_its_workers() {
-        for (threads, planned, fixed, processes) in [
-            (1, None, false, 1),
-            (4, None, false, 5),
-            (4, None, true, 4),
-            (3, Some(4), false, 4),
+        for (threads, planned, fixed, controller, processes) in [
+            (1, None, false, false, 1),
+            (4, None, false, false, 4),
+            (1, None, false, true, 2),
+            (4, None, false, true, 5),
+            (4, None, true, true, 4),
+            (3, Some(4), false, true, 4),
         ] {
-            assert_eq!(super::processes(threads, planned, fixed), processes);
+            let counted = super::processes(threads, planned, fixed, controller);
+            assert_eq!(
+                counted, processes,
+                "{threads} {planned:?} {fixed} {controller}"
+            );
         }
     }
 
@@ -105,5 +126,18 @@ mod tests {
         assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
         let why = worker.suite("c", 1, GIB).expect_err("another worker stops");
         assert!(why.contains("no proof"), "{why}");
+    }
+
+    /// A worker that keeps memory it could not show free writes so into the table, and the
+    /// coordinator then starts no target, a Rust one included, before it hears from that worker.
+    #[test]
+    fn a_refusal_a_worker_wrote_closes_the_run() {
+        let (_dir, mut suites, worker) = opened(4 * GIB);
+        assert_eq!(suites.closed(), Ok(false));
+        worker
+            .settle("a", Some("the memory of `a` stays charged"))
+            .expect("written");
+        assert_eq!(suites.closed(), Ok(true));
+        assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
     }
 }

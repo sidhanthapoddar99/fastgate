@@ -74,6 +74,18 @@ impl Suite {
         }
     }
 
+    /// Whether the suite's workers report to a controller process of their own: pytest-xdist
+    /// starts one beside the workers that a database broker serves, even when it serves one.
+    pub fn runs_controller(&self) -> bool {
+        matches!(
+            self.tool,
+            SuiteTool::Pytest {
+                database: Some(_),
+                ..
+            }
+        )
+    }
+
     /// Extra Bun operands can change the set of files the runner selected.
     pub fn selection_refusal(&self) -> Option<&'static fastgate_diag::Code> {
         use fastgate_diag::codes::run::{BUN_EXTRA_ARGS, PROJECT_DRIVER};

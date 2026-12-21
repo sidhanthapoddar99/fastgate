@@ -460,6 +460,11 @@ impl Driver<'_, '_> {
         let config = &self.work.loaded.config;
         let allowance = batch.allowance;
         let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
+        // Memory that may still be in use is never given out again, so no target starts, a Rust
+        // one included; the run ends once its last worker did, and the rest count as not run.
+        if batch.suites.closed().map_err(fault)? {
+            return Ok(());
+        }
         let mut ready = self.widths(batch);
         let runs: BTreeMap<JobId, RunId> = ready
             .keys()
@@ -629,8 +634,13 @@ impl Driver<'_, '_> {
         let loaded = self.work.loaded;
         let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
         let planned = plan.and_then(|work| work.copies.get(name)).copied();
-        let fixed = loaded.copy_width(&loaded.config.runs[name]) > 1;
-        super::suites::processes(threads, planned, fixed)
+        let run = &loaded.config.runs[name];
+        let fixed = loaded.copy_width(run) > 1;
+        let controller = run
+            .kind
+            .suite()
+            .is_some_and(|suite| suite.runs_controller());
+        super::suites::processes(threads, planned, fixed, controller)
     }
 
     /// Takes the lent spare threads back once a ready target could start on the run's free width.
