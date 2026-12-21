@@ -89,6 +89,7 @@ fn whole_pytest_receives_the_controller_and_ordered_worker_urls() {
             ("OLD_DATABASE_URL", "wrong"),
             ("PGOPTIONS", "wrong"),
             ("SECRET_DSN", "host=wrong"),
+            ("PYTEST_ADDOPTS", "-o log_cli=false"),
             ("PYTEST_XDIST_WORKER", "gw0"),
             ("PYTEST_XDIST_WORKER_COUNT", "7"),
             ("PYTEST_XDIST_TESTRUNUID", "stale"),

@@ -15,6 +15,10 @@ MESSAGE, OUTPUT = 8 << 10, 64 << 10
 # Plugins that may end a case and start it over.
 AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
 CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
+DISCOVERY = frozenset((
+    "python_files", "python_classes", "python_functions", "testpaths", "norecursedirs",
+    "collect_imported_tests", "consider_namespace_packages", "pythonpath", "addopts",
+))
 
 
 class Case:
@@ -67,9 +71,14 @@ class Plugin:
         return file not in self.others if self.mine is None else file in self.mine
 
     @pytest.hookimpl(tryfirst=True)
-    def pytest_configure(self, config):
+    def pytest_cmdline_main(self, config):
+        # Loop-on-failure takes over before session setup and reuses the binding.
+        if not self.batch:
+            return
+        if config.getoption("looponfail", False):
+            raise pytest.UsageError("a resource batch cannot repeat a process on failure")
         # xdist reads this while constructing its controller in pytest_configure.
-        if self.batch and self.batch[0]:
+        if self.batch[0]:
             if config.getoption("maxworkerrestart", None) not in (None, "0", 0):
                 raise pytest.UsageError("a resource batch cannot restart a worker")
             config.option.maxworkerrestart = "0"
@@ -86,6 +95,11 @@ class Plugin:
         if not workers:
             return
         # Inspect pytest's parsed options, including the project's and environment's addopts.
+        # Keep the runner's cache directory and ordinary reporting options.
+        overrides = (value.partition("=")[0].strip() for value in option.override_ini)
+        if (option.noconftest or option.confcutdir or option.inifilename or option.rootdir
+                or not DISCOVERY.isdisjoint(overrides)):
+            raise pytest.UsageError("a resource batch requires the project's discovery and binding hooks")
         if (option.keyword or option.markexpr or option.deselect or option.collectonly
                 or getattr(option, "lf", False) or getattr(option, "stepwise", False)
                 or option.ignore or option.ignore_glob or any("::" in path for path in config.args)
@@ -212,6 +226,13 @@ class Plugin:
         self.collected = True
         for file in [file for file, left in self.left.items() if not left]:
             self.end_file(file, True)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node, error):
+        # A worker may die after its last green case. With no pending item,
+        # xdist has no test to fail and can still exit successfully.
+        if self.batch and error is not None:
+            self.send("fault", message="resource worker %s did not finish" % node.gateway.id)
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, ids):
