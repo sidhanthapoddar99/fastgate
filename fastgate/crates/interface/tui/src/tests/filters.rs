@@ -421,3 +421,38 @@ fn help_says_what_hiding_narrowed_runs_leaves_out_on_each_page() {
         assert!(joined.contains(says), "page {page}: {says}\n{screen}");
     }
 }
+
+#[test]
+fn analytics_counts_a_starters_full_runs_while_narrowed_runs_hide_and_every_run_after_n() {
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        for s in a
+            .starters
+            .iter_mut()
+            .filter(|s| s.starter == "Claude Code" && s.days == 7)
+        {
+            s.sessions = Some(if s.narrowed { 113 } else { 41 });
+        }
+    }
+    let mut s = Stage::new(doc);
+    s.press("6");
+    let sessions = |s: &mut Stage| {
+        let screen = s.screen(160, 48);
+        let line = screen
+            .lines()
+            .find(|l| l.contains("Sessions"))
+            .map(str::to_owned);
+        line.unwrap_or_else(|| panic!("no sessions:\n{screen}"))
+    };
+    assert!(
+        sessions(&mut s).contains("Sessions      41,"),
+        "{}",
+        sessions(&mut s)
+    );
+    s.press("n");
+    assert!(
+        sessions(&mut s).contains("Sessions      113,"),
+        "{}",
+        sessions(&mut s)
+    );
+}
