@@ -158,7 +158,7 @@ Every error code, its exit code and its title:
   FG2059  2  Git ignores a project configuration file
   FG2060  2  this config was written for a fastgate older than the oldest this one reads
   FG2061  2  no test target uses this resource
-  FG2062  2  a resource command names an undeclared file
+  FG2062  2  a resource command needs clearer file inputs
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD

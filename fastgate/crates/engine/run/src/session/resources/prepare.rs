@@ -8,10 +8,7 @@ use crate::{
 };
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::declared;
-use fastgate_workspace::{
-    config::keys::resource::{Bindings, ResourceDef},
-    select::Pattern,
-};
+use fastgate_workspace::config::keys::resource::{Bindings, ResourceDef};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -173,11 +170,7 @@ impl Worker<'_> {
         names: Vec<std::path::PathBuf>,
     ) -> Result<String, String> {
         let private = private_area(self.root, self.grant.home());
-        let patterns: Vec<_> = spec
-            .inputs
-            .iter()
-            .map(|s| Pattern::in_file(s.value.clone(), self.root))
-            .collect();
+        let patterns = spec.input_patterns(self.root);
         let mut paths =
             declared::explicit_inputs(self.root, &patterns, self.until, private.as_deref())
                 .map_err(|e| e.0)?;

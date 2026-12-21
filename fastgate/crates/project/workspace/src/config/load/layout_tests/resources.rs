@@ -373,3 +373,44 @@ fn shared_lifetime_is_opt_in_for_each_resource() {
     let service = format!("share: run\n{SERVICE}");
     loads(&[(MAIL, &service), (API, &api(BOUND))]);
 }
+
+#[test]
+fn resource_helpers_are_data_even_when_named_yaml() {
+    let loaded = loads(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (
+            ".fastgate/resources/scripts/deep/build",
+            "#!/bin/sh\nexit 0\n",
+        ),
+        (".fastgate/resources/scripts/mail.yaml", "not a resource"),
+        (".fastgate/resources/scripts/manifest.json", "{}"),
+    ]);
+    assert_eq!(loaded.project.resource.len(), 1);
+    refused(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (".fastgate/resources/scripts-extra/runner.sh", ""),
+    ]);
+    refused(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (".fastgate/resources/team/scripts/runner.sh", ""),
+    ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_helper_links_are_rejected_before_use() {
+    let (dir, _) = project(&[(MAIL, SERVICE), (API, &api(BOUND)), ("unrelated", "")]);
+    let root = dir.path();
+    let path = root.join(".fastgate/resources/scripts");
+    std::fs::create_dir_all(&path).unwrap();
+    std::os::unix::fs::symlink(root.join("unrelated"), path.join("build")).unwrap();
+    assert!(
+        load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml")
+        )))
+        .is_err()
+    );
+}
