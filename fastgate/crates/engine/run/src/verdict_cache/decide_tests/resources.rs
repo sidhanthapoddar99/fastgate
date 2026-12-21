@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 fn fixture() -> Checkout {
     let mut c = Checkout::new(
@@ -332,11 +333,19 @@ fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
 
 #[test]
 fn resource_compose_file_after_f_enters_the_key_even_when_inputs_omit_it() {
+    // A stand-in, because the machine need not have Docker.
+    let bin = tempfile::tempdir().unwrap();
+    let docker = bin.path().join("docker");
+    fs::write(&docker, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.path().display());
     for argv in [
         r#"['true', compose, -f, stack.yaml, up]"#,
         r#"[sh, -c, 'docker compose -p "$FASTGATE_ID" -f stack.yaml up -d --wait']"#,
     ] {
-        let c = recipe(&format!("inputs: []\nstart: [{{run: {argv}}}]\nstop: []"));
+        let c = recipe(&format!(
+            "inputs: []\nstart: [{{run: {argv}, env: {{PATH: '{path}'}}}}]\nstop: []"
+        ));
         c.write("stack.yaml", "services: {}\n");
         super::super::tests::committed_checkout(&c.loaded.root);
         c.prime(&c.names);

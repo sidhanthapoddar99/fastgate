@@ -61,6 +61,7 @@ impl Budget {
                 .map(|leaf| leaf.id.clone())
         });
         let claims = requests(loaded, selected, filter);
+        super::portable::check(loaded, claims.iter().map(|(id, _)| id))?;
         let pools = Self::copy_slots(loaded, &claims);
         let mut budget = if claims
             .iter()

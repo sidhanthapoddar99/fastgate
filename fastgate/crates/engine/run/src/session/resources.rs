@@ -5,6 +5,8 @@ pub(crate) use cases::Cases;
 mod cleanup;
 mod copies;
 mod fault;
+#[cfg(all(test, unix))]
+mod kept_folder;
 mod prepare;
 mod proof;
 mod shared;
@@ -219,14 +221,18 @@ impl Workers {
         } else if !self.held.is_empty() {
             faults.push("cleanup awaits verified borrower retirement".into());
         }
+        let unproved = !borrower_gone
+            || retired == fastgate_exec::process::Retire::Unknown
+            || self.uncertain.load(std::sync::atomic::Ordering::Acquire);
+        if unproved {
+            // A shared service keeps its data and its exports in the capture's own folder.
+            self.capture.retain_for_recovery();
+        }
         for (dir, data) in self.folders.drain(..).rev() {
             // Disarm recursive removal. Only the acquired data tree may
             // be cleared. Leave a replaced or occupied parent for recovery.
             let wrapper = dir.keep();
-            if !borrower_gone
-                || retired == fastgate_exec::process::Retire::Unknown
-                || self.uncertain.load(std::sync::atomic::Ordering::Acquire)
-            {
+            if unproved {
                 faults.push("private resource files await verified retirement".into());
                 continue;
             }

@@ -1,6 +1,7 @@
 //! Status reads queue receipts only. Collection needs proof that the owner exited.
 pub(super) mod funding;
 mod grant;
+mod portable;
 pub(crate) use grant::Grant;
 pub(super) mod recovery;
 
