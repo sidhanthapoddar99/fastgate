@@ -43,7 +43,8 @@ pub(crate) fn left_out<'a>(loaded: &'a Loaded, plan: &Plan, rung: Rung) -> Vec<L
         .collect()
 }
 
-pub(crate) fn text(left_out: &[LeftOut<'_>]) -> String {
+/// `rung` is the word `--rung` took, so the command named for the whole list plans the same rung.
+pub(crate) fn text(left_out: &[LeftOut<'_>], rung: &str) -> String {
     let mut out = String::new();
     if left_out.is_empty() {
         return out;
@@ -54,7 +55,14 @@ pub(crate) fn text(left_out: &[LeftOut<'_>]) -> String {
         let _ = writeln!(out, "{}", line.trim_end());
     }
     if let Some(more) = left_out.len().checked_sub(SHOWN).filter(|more| *more > 0) {
-        let _ = writeln!(out, "  and {more} more (--json lists every one)");
+        let rung = match rung {
+            "test" => String::new(),
+            other => format!(" --rung {other}"),
+        };
+        let _ = writeln!(
+            out,
+            "  and {more} more; `fastgate plan{rung} --json` lists every one under `opt_in`"
+        );
     }
     out
 }
