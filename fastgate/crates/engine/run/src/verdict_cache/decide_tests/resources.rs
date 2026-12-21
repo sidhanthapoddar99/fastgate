@@ -317,3 +317,19 @@ fn resource_identity_refused_at_handoff_writes_nothing_and_credits_no_pass() {
     assert!(!marker.exists());
     assert!(!done.notes["mail"].why.contains("was stored"));
 }
+
+#[test]
+fn resource_compose_file_after_f_enters_the_key_even_when_inputs_omit_it() {
+    for argv in [
+        r#"['true', compose, -f, stack.yaml, up]"#,
+        r#"[sh, -c, 'docker compose -p "$FG_ID" -f stack.yaml up -d --wait']"#,
+    ] {
+        let c = recipe(&format!("inputs: []\nstart: [{{run: {argv}}}]\nstop: []"));
+        c.write("stack.yaml", "services: {}\n");
+        super::super::tests::committed_checkout(&c.loaded.root);
+        c.prime(&c.names);
+        assert_eq!(reused(&c, "same", || {}), ["copy", "mail", "plain"]);
+        c.write("stack.yaml", "services: {mail: {image: local}}\n");
+        assert_eq!(reused(&c, "change", || {}), ["plain"]);
+    }
+}

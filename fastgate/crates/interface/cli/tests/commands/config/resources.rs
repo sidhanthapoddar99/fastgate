@@ -203,5 +203,35 @@ fn check_warns_once_per_added_resource_file_without_running_commands() {
     assert!(!root.join("invoked").exists());
 }
 
+#[test]
+fn resource_compose_files_following_f_warn_once_each_without_running_docker() {
+    let p = example();
+    let root = p.dir.path();
+    for name in ["stack.yaml", "override.yaml"] {
+        std::fs::write(root.join(name), "services: {}\n").unwrap();
+    }
+    std::fs::write(
+        root.join(".fastgate/resources/mail.yaml"),
+        r#"inputs: []
+start:
+  - run: [docker, compose, -p, "{id}", -f, stack.yaml, -f, override.yaml, up, -d, --wait]
+stop:
+  - run: [sh, -c, 'docker compose -p "$FG_ID" -f stack.yaml -f override.yaml down -v']
+"#,
+    )
+    .unwrap();
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(out.status.success(), "{doc}");
+    for name in ["stack.yaml", "override.yaml"] {
+        let matches = doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "FG2062" && d["cause"].as_str().unwrap().contains(name))
+            .count();
+        assert_eq!(matches, 1, "{doc}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod workers;
