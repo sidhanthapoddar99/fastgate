@@ -182,3 +182,21 @@ fn case_and_batch_claims_count_places_instead_of_targets() {
     order.remove(&job("command"));
     assert!(order.ready().is_empty());
 }
+
+#[test]
+fn a_pool_floor_uses_the_feasible_shared_order() {
+    let jobs = [["x", "y"], ["x", "z"], ["x", "z"], ["y", "w"], ["y", "w"]]
+        .iter()
+        .enumerate()
+        .map(|(i, set)| (job(&i.to_string()), claim(set, 0)))
+        .collect();
+    let order = Order::plan(jobs, false).unwrap();
+    order.check(2).unwrap();
+    let each = 3 << 30;
+    let budget = Budget {
+        bytes: each * 4,
+        order: Some((order, each)),
+        ..Default::default()
+    };
+    assert_eq!(budget.minimum(), 2 * each);
+}

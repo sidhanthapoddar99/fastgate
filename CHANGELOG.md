@@ -8,6 +8,15 @@ Files compiled into a program
 - fastgate learns these names from the compiler's own report, for Rust and CMake, so nothing is scanned. The list starts with a target's first fresh build under 0.5.1, and all worktrees of a project share it.
 - A machine that never built the target, such as a CI runner, has no such list. The new warning FG2063 names each such file, once in a run and in every `fastgate check`. Add the file to the target's `reads` to select it everywhere.
 
+Cargo
+
+- `fastgate check` names a Rust target that builds into a folder outside the checkout, through `target-dir`, `CARGO_TARGET_DIR` or Cargo's own config. Several checkouts that build into one folder compile each other's crates again and replace each other's programs. It is a hint, and nothing is refused.
+
+Queue
+
+- A short pause of the machine while fastgate read the CPU could make a running run look busier than it was, so work outside fastgate went unseen and the next run got too many threads.
+- Cancel marks from before a restart, and folders that a launch left when it died early, no longer stay in the queue's folder.
+
 Large projects
 
 - A target that reads very many folders no longer stops with FG8011, "Argument list too long". A worker now gets its plan in a private file instead of on its command line.
@@ -23,6 +32,11 @@ Lint and type checks
 - On Linux, a package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check, and so does an install that also changes a folder a link leads through. An edit in place that also puts the file's old write time back can go unseen on a linked file.
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
+
+Databases
+
+- A pytest suite whose workers create and drop their own databases, on `[database.<name>]` or on the shipped PostgreSQL recipe, no longer ends with exit 3 after every test passed. It happened now and then, when PostgreSQL's own cleanup was working in a database that a worker dropped with `DROP DATABASE ... WITH (FORCE)`. If you copied `postgres.sh` into your project, copy it again.
+- When a run has too little memory or too few threads for the servers of a pytest suite's workers, it now stops with a code of its own, FG7023, which says so. Before, it said that the broker's state could not be read. The exit is still 3.
 
 ## 0.5.0
 

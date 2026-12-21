@@ -280,3 +280,35 @@ fn unavailable_resources_stop_gate_selection_before_reuse() {
         assert!(error.0.iter().any(|d| d.cause.contains("mail")));
     });
 }
+
+#[test]
+fn gate_binding_seals_the_cost_loaded_before_the_first_snapshot() {
+    with_home(|| {
+        let dir = fixture();
+        let folder = dir.path().join("project/.fastgate");
+        fs::create_dir(folder.join("resources")).unwrap();
+        fs::write(folder.join("resources/web.yaml"),"inputs: []\ncopies: {min: 2, max: 9}\nstart: [{run: ['true']}]\nready: [{run: ['true']}]\nstop: []").unwrap();
+        fs::write(
+            folder.join("boundaries/fixture.toml"),
+            "paths=['**']\n[target.a]\nrunner='parts'\nparts=['api']\n\
+  [target.b]\nrunner='parts'\nparts=['api']\n\
+  [target.api]\nselection='opt-in'\nrunner='pytest'\nsplit=false\nresources=['web']",
+        )
+        .unwrap();
+        let global = Path::new(&std::env::var_os("FASTGATE_HOME").unwrap()).join("fastgate.toml");
+        fs::write(&global, "[resources]\ncontainer-memory='1GiB'").unwrap();
+        let mode = Mode::Test(vec!["a".into(), "b".into()]);
+        let before = Inputs::load(&args(dir.path()), &mode).unwrap();
+        fs::write(&global, "[resources]\ncontainer-memory='2GiB'").unwrap();
+        let tests = before.tests(&mode).unwrap();
+        let after = Inputs::load(&args(dir.path()), &mode).unwrap();
+        assert_ne!(
+            before.loaded.container_memory(),
+            after.loaded.container_memory()
+        );
+        assert_ne!(
+            before.binding(Some(&tests)).unwrap(),
+            after.binding(Some(&tests)).unwrap()
+        );
+    });
+}

@@ -135,6 +135,29 @@ impl Order {
         result
     }
 
+    /// A greedy witness is an upper bound. A hard admission floor must
+    /// also allow a smaller order when the bounded search can prove it.
+    pub fn minimum(&self) -> usize {
+        let Some(lower) = self
+            .alternatives
+            .iter()
+            .map(|(_, c)| c.shared.len() + c.private)
+            .max()
+        else {
+            return self.slots;
+        };
+        let (mut lo, mut hi) = (lower + self.warm.len(), self.slots);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.check(mid).is_ok() {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        hi
+    }
+
     pub fn check(&self, limit: usize) -> Result<(), String> {
         self.fit(limit).map(drop)
     }
@@ -278,33 +301,35 @@ impl Claims {
     }
 }
 
+/// Match dispatch before reserving either fixed or ranged copies.
+pub fn selected(loaded: &Loaded, id: &JobId, filter: Option<&crate::contract::Filter>) -> bool {
+    use crate::session::parts::Selection;
+    let Some(filter) = filter else { return true };
+    let part = match id {
+        JobId::Part { name, .. } => Selection::for_part(name, Some(filter)),
+        _ => Selection::All,
+    };
+    let effective = match &part {
+        Selection::All => filter,
+        Selection::Case(f) => f,
+        Selection::Excluded => return false,
+    };
+    !matches!(
+        loaded.config.runs[id.run_name()].kind,
+        fastgate_workspace::config::RunKind::Command { .. }
+    ) || effective.matches(&crate::command::CommandRunner::whole(id.run_name()))
+}
+
 pub fn requests(
     loaded: &Loaded,
     jobs: impl Iterator<Item = JobId>,
     filter: Option<&crate::contract::Filter>,
 ) -> Vec<(JobId, Claim)> {
     jobs.filter_map(|id| {
-        use crate::session::parts::Selection;
-        let run = &loaded.config.runs[id.run_name()];
-        if let Some(filter) = filter
-            && matches!(
-                run.kind,
-                fastgate_workspace::config::RunKind::Command { .. }
-            )
-        {
-            let part = match &id {
-                JobId::Part { name, .. } => Selection::for_part(name, Some(filter)),
-                _ => Selection::All,
-            };
-            let effective = match &part {
-                Selection::All => filter,
-                Selection::Case(f) => f,
-                Selection::Excluded => return None,
-            };
-            if !effective.matches(&crate::command::CommandRunner::whole(id.run_name())) {
-                return None;
-            }
+        if !selected(loaded, &id, filter) {
+            return None;
         }
+        let run = &loaded.config.runs[id.run_name()];
         let names = &run.resources;
         if names.is_empty() {
             return None;
@@ -318,13 +343,13 @@ pub fn requests(
             }
             if spec.share == Share::Run {
                 claim.shared.insert(name.clone());
-            } else if spec.release.is_none() {
-                claim.private += places.unwrap_or_else(|| spec.copy_count()) as usize;
-            } else if let Some(max) = &spec.max_copies {
-                claim.limited.insert(
-                    name.clone(),
-                    (places.unwrap_or_else(|| spec.copy_count()), max.value.get()),
-                );
+            } else if let Some(count) = places.or_else(|| spec.fixed_copies()) {
+                // The queue reserves a ranged pool apart from fixed service slots.
+                if spec.release.is_none() {
+                    claim.private += count as usize;
+                } else if let Some(max) = &spec.max_copies {
+                    claim.limited.insert(name.clone(), (count, max.value.get()));
+                }
             }
         }
         Some((id, claim))

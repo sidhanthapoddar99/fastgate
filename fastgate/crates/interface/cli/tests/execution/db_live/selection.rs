@@ -188,10 +188,11 @@ fn uncached_worker_selection_leaves_full_gate_memory_for_checkers() {
         .output()
         .unwrap();
     let report = assert_json_exit(&out, 3);
+    let refused = &report["diagnostics"][0];
+    assert_eq!(refused["code"], "FG7023", "{report}");
+    let cause = refused["cause"].as_str().unwrap();
     assert!(
-        report
-            .to_string()
-            .contains("database workers need 5368709120 bytes"),
+        cause.contains("worker pools need at least 5368709120 bytes"),
         "{report}"
     );
     assert!(!sample.home.path().join("started").exists());

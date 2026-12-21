@@ -9,8 +9,9 @@
 mod follow;
 
 use crate::metadata::graph::Package;
+use fastgate_base::path::lexical;
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Why the table narrows nothing for a target that runs doctests.
 pub(crate) const UNLISTED: &str = "rustdoc records no file that a doctest reads";
@@ -207,22 +208,6 @@ fn message(path: &Path, line: usize, why: &str) -> String {
         "Rust doctest input at `{}:{line}` {why}. A saved pass may miss changes to other files it reads. Declare those inputs or use `--no-cache`.",
         lexical(path).display()
     )
-}
-
-/// `path` with each `.` dropped and each `..` taking off the name before it, without asking the
-/// file system.
-fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

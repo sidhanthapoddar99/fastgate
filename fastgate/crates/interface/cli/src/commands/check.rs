@@ -175,6 +175,10 @@ pub(super) fn findings(
     diagnostics.extend(rungs::warnings(loaded, tracked));
     diagnostics.extend(rungs::stale_waivers(loaded, tracked));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
+    hints.extend(fastgate_lang_rust::builds::outside::hints(
+        &loaded.root,
+        &loaded.config.runs,
+    ));
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     hints.extend(unnamed::hint(loaded));

@@ -101,6 +101,11 @@ impl Dir {
         os::remove(self, checked(name)?)
     }
 
+    /// Removes the folder `name`, which must be empty.
+    pub fn remove_folder(&self, name: &str) -> io::Result<()> {
+        os::remove_folder(self, checked(name)?)
+    }
+
     /// The identity of the entry `name` itself, never what a link there points at.
     pub fn entry_id(&self, name: &str) -> io::Result<FileId> {
         os::entry_id(self, checked(name)?)

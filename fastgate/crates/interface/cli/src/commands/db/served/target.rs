@@ -229,8 +229,7 @@ fn verified(
     db: &fastgate_workspace::config::WorkerDatabase,
     width: u32,
 ) -> fastgate_diag::Result<u32> {
-    use super::super::workers::{pools, refused};
-    use crate::commands::run::selected_leaves;
+    use super::super::workers::{pools, selected};
     use fastgate_workspace::config::SuiteTool;
     let work = work.ok_or_else(|| refused("no database workers were reserved for this run"))?;
     let selection = &work.targets;
@@ -240,23 +239,38 @@ fn verified(
     {
         return Err(refused("the database worker selection changed"));
     }
-    let found = selected_leaves(&loaded.config, selection)
-        .filter_map(|(_, kind)| kind.suite())
+    let found = selected(loaded, selection, work.filter.as_ref())
+        .filter_map(|name| loaded.config.runs[name].kind.suite())
         .any(|suite| matches!(&suite.tool,SuiteTool::Pytest{database:Some(asked),..} if asked==db));
-    let pool = pools(loaded, selection, work.checkers)?
-        .filter(|_| found && width > 0)
-        .ok_or_else(|| refused("could not verify the worker database selection"))?;
+    let pool = pools(
+        loaded,
+        selection,
+        work.checkers,
+        work.filter.as_ref(),
+        work.runner,
+    )?
+    .filter(|_| found && width > 0)
+    .ok_or_else(|| refused("could not verify the worker database selection"))?;
     let containers = crate::commands::resources::funding::Budget::selected(
         loaded,
         selection,
         work.filter.as_ref(),
     )?;
     let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
-    let (max, bytes) = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
-    if work.resources != resources || lease.external_memory() != bytes + resources {
+    let split = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
+    if work.resources != resources + split.resources
+        || work.pool_bytes != split.resources
+        || work.copies != split.copies
+        || work.protected != split.protected
+        || lease.external_memory() != split.external + resources
+    {
         return Err(refused(
             "the database servers are outside this run's reserved memory",
         ));
     }
-    Ok(width.min(max))
+    Ok(width.min(split.broker_workers))
+}
+
+fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
+    Diagnostic::error(&code::BAD_STATE, cause).boxed()
 }

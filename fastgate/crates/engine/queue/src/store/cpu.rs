@@ -24,6 +24,11 @@ const EVERY_MS: u64 = 250;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Reading {
+    /// The boot clock just before the machine's ticks were read. A reading of an older version has
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since_ms: Option<u64>,
+    /// The boot clock just after them.
     boot_ms: u64,
     ticks: CpuTicks,
     /// Counters on either side of the machine reading, in microseconds by registration.
@@ -129,11 +134,13 @@ fn registration_key(l: &Live) -> String {
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
     let before = lease_counters(leases);
+    let since_ms = Some(boot_ms());
     let (ticks, running) = machine::cpu_ticks_and_running()?;
     let boot_ms = boot_ms();
     let after = lease_counters(leases);
     Ok((
         Reading {
+            since_ms,
             boot_ms,
             ticks,
             before,
@@ -173,7 +180,7 @@ fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
         })
 }
 
-/// Host and lease deltas use the same boot-clock window. A missing baseline contributes
+/// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
 /// nothing to measured lease use, so it cannot hide unrelated load.
 fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>) {
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
@@ -196,8 +203,16 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> (f64, Option<u64>
     (busy as f64 / ticks as f64 * cpus, window)
 }
 
+/// The time that surely holds the machine's window between two readings: from the clock before the
+/// first ticks to the clock after the last ones. A pause between a clock and its ticks makes it
+/// longer, never shorter, so no lease is credited with more than its share of the machine.
+fn enclosing(from: &Reading, to: &Reading) -> Option<u64> {
+    to.boot_ms
+        .checked_sub(from.since_ms.unwrap_or(from.boot_ms))
+}
+
 fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
-    let elapsed = to.boot_ms.checked_sub(from.boot_ms)?;
+    let elapsed = enclosing(from, to)?;
     if elapsed == 0 {
         return None;
     }
@@ -213,7 +228,7 @@ fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
 /// inside the window. Without this its CPU would count as work outside fastgate, beside its grant,
 /// and the next run would start on too few threads.
 fn new_lease_rate(from: &Reading, to: &Reading, lease: &Live) -> Option<f64> {
-    let elapsed = to.boot_ms.checked_sub(from.boot_ms)?;
+    let elapsed = enclosing(from, to)?;
     let key = registration_key(lease);
     if elapsed == 0 || lease.age_ms >= elapsed || from.after.contains_key(&key) {
         return None;

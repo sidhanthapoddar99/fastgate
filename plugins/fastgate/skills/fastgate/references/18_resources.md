@@ -135,7 +135,8 @@ A pass counts the resource file, every file under `inputs`, everything in `.fast
 
 - **One for each test** is the default, and right for anything a test writes to.
 - **`share: run`** gives every test of the run the same copy. Use it only for a service that nobody changes, or that keeps its clients apart, such as a read-only catalog. fastgate does not undo what one test writes before the next one reads. Each run still starts a new copy.
-- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker`, a `ready` command and `threads` of at least `n` on the target. The number is fixed: fastgate does not start fewer copies on a machine with fewer cores, so `copies: 9` cannot start on 8. `[database.<name>]` starts fewer workers there, so keep a big database pool on it.
+- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker`, a `ready` command and `threads` of at least `n` on the target. The count is exact. Keep it when changing the width would change which tests run.
+- **`copies: { min: 2, max: 9 }`** lets a whole pytest suite use one to eight xdist workers and a controller. Use it when all widths test the same thing.
 
 With `copies` above 1, the last `ready` command of the last copy gets `FASTGATE_MANIFEST`, a JSON array of what each copy exported, in order. Only what that command writes reaches the test. This gives a controller and two workers a folder each:
 
@@ -195,7 +196,7 @@ Keep `copies` at one for these targets. Set `threads` to bound concurrent cases.
 
 ### One pytest suite with its own workers
 
-Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. Keep the worker count explicit so fastgate can check it against the number of copies.
+Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. For a fixed batch, set the exact worker count so fastgate can check it against the number of copies.
 
 ```toml
 # .fastgate/boundaries/billing.toml
@@ -224,9 +225,26 @@ def private_dir(worker_id):
     return Path(paths[index])
 ```
 
-Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. On a busy host the queue can grant less. Fastgate then stops before the first copy. Try again when capacity is free. Use one explicit local worker count. Every private resource needs one copy per worker plus one for the controller. A read-only service with `share: run` can serve the whole batch. Keep selectors like `-k`, extra paths, pool limits and worker restarts out of both `args` and pytest addopts. Fastgate checks the effective settings before dispatch. It clears inherited xdist roles and disables worker replacement because a replacement has no clean copy. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
+Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. A fixed batch needs enough CPU and memory for all its processes. If the grant falls short, fastgate stops before the first copy. Every private resource needs one copy per worker plus one for the controller. A read-only service with `share: run` can serve the whole batch. Keep selectors like `-k`, extra paths, pool limits and worker restarts out of both `args` and pytest addopts. Fastgate checks the effective settings before dispatch. It clears inherited xdist roles and disables worker replacement because a replacement has no clean copy. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
 
 The suite gets the published values after Python discovery. A resource publishing a database connection replaces inherited database settings, including libpq options. Keep the existing database controller and a resource pool on separate targets. Keep the built-in Python, unittest and doctest collectors enabled. Leave discovery patterns and binding hooks in the project. Give local test paths directly. Omit `--pyargs` because an installed package can have the same name as a folder. An override that narrows collection or disables the hook can leave tests out or send workers to the controller’s database. Fastgate rejects those overrides and xdist’s loop-on-failure mode. A failed or interrupted pytest process ends its batch, even when a worker dies after the last passing test. Fastgate will not run more files against its changed state.
+
+### Let the worker count fit the grant
+
+To run the same billing tests on small and large machines, change the `copies` line in `scratch.yaml` to `copies: { min: 2, max: 9 }`. Keep the same scripts and replace the target in `billing.toml` with this one.
+
+```toml
+[target.billing-tests]
+runner = "pytest"
+split = false
+threads = 8
+```
+
+Both `min` and `max` include the controller. Set `min` to at least 2 and `max` to the same number or higher. Here `threads` caps the workers alone. Omit `-n` and `--numprocesses` everywhere, including pytest addopts. Use one private resource with a `ready` step. It cannot set `release` or `max-copies`. Other resources on this target must use `share: run`.
+
+Before startup, fastgate chooses the count once from the granted threads and memory. Each copy needs the global `container-memory` allowance plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
+
+A change to either bound runs the suite again. A different grant alone can reuse a pass without starting copies.
 
 ## Prepare once
 
@@ -342,7 +360,7 @@ A machine without the image then stops with FG6024, at the `identity` command fo
 
 ## PostgreSQL
 
-`recipes/postgres.yaml` keeps one server warm. It runs the project's migrations once, into a template, and gives each test target a private copy with a login of its own in `DATABASE_URL`. `recipes/postgres-workers.yaml` gives a runner that starts its own workers, such as pytest-xdist, a server for itself and one for each worker. Set the target's `threads` to its `copies`.
+`recipes/postgres.yaml` keeps one server warm. It runs the project's migrations once, into a template, and gives each test target a private copy with a login of its own in `DATABASE_URL`. `recipes/postgres-workers.yaml` gives a runner that starts its own workers, such as pytest-xdist, a server for itself and one for each worker. For a fixed count, set the target's `threads` to its `copies`. For a whole pytest suite, write a range instead (§ Let the worker count fit the grant), because each server needs memory of its own and a small machine has room for fewer. With `CREATEDB` the script gives a test its address in `DATABASE_URL` and leaves out `PGDATABASE`, because some clients, such as Bun's, follow that variable even when their URL names a database the test created.
 
 1. Copy `postgres.sh` to `.fastgate/resources/scripts/`. The comment at its top explains its commands and settings, such as `SCHEMAS`, `CONNECTIONS` and `MEMORY`.
 2. Replace the `sqlx migrate run` step with the project's own migration command, called directly, and list every file it reads in `inputs`.

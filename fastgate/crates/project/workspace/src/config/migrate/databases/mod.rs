@@ -23,6 +23,8 @@ pub(super) const HELPER: &str =
 pub(super) const HELPER_PATH: &str = ".fastgate/resources/scripts/postgres.sh";
 /// The first release that runs a shared server and its copies from a resource file.
 const SINCE: &str = "0.5.0";
+/// The first release that starts as many copies of a batch as the machine has room for.
+const RANGES_SINCE: &str = "0.5.1";
 
 /// What the converter asks about the project around the files.
 pub(super) struct Project<'a> {
@@ -32,7 +34,7 @@ pub(super) struct Project<'a> {
     pub taken: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// A pytest target's private servers: how many workers, and the variable that gets their URLs.
+/// A pytest target's private servers: the most workers, and the variable that gets their URLs.
 type Pools = BTreeMap<(String, u32), String>;
 
 /// The files that change, new ones included; none when the project has no database.
@@ -64,7 +66,12 @@ pub(super) fn convert(files: &[Old], project: &Project<'_>) -> Result<Vec<New>, 
         return Ok(Vec::new());
     }
     let main = docs.iter_mut().find(|(file, _)| file.role == Role::Main);
-    raise_min_version(&mut main.ok_or("there is no project file")?.1, Some(SINCE))?;
+    let since = if pools.is_empty() {
+        SINCE
+    } else {
+        RANGES_SINCE
+    };
+    raise_min_version(&mut main.ok_or("there is no project file")?.1, Some(since))?;
 
     let mut out: Vec<New> = docs
         .iter()

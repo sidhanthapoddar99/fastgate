@@ -136,35 +136,12 @@ pub(super) fn targets(
             ));
         };
         rewrite(table, list);
-        if let Some(count) = workers {
-            start_workers(table, count, &at)?;
-        }
     }
     Ok(copies)
 }
 
-/// With a database fastgate told pytest how many workers to start. Without one the target's own
-/// arguments say it. The batch has a copy for the runner too, and a target needs a thread for each.
-fn start_workers(table: &mut Table, count: u32, at: &str) -> Result<(), String> {
-    let mut threads = Value::from(i64::from(count) + 1);
-    if let Some(held) = table.get("threads").and_then(Item::as_value) {
-        *threads.decor_mut() = held.decor().clone();
-    }
-    table.insert("threads", Item::Value(threads));
-    let args = table
-        .entry("args")
-        .or_insert_with(|| Item::Value(Value::Array(Array::new())));
-    args.as_array_mut()
-        .ok_or_else(|| format!("{at}: `args` is no list"))?
-        .push(numprocesses(count));
-    Ok(())
-}
-
-pub(super) fn numprocesses(count: u32) -> String {
-    format!("--numprocesses={count}")
-}
-
-/// Counts the workers, whose servers and the runner's become one resource.
+/// The most workers a target starts, whose servers and the runner's become one resource. The target
+/// keeps its `threads`, which caps the workers of a range as it did on the broker.
 fn pool(
     threads: Option<&Item>,
     variable: &Item,
@@ -177,7 +154,7 @@ fn pool(
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n > 0);
     let count = count.ok_or_else(|| {
-        format!("{at}: a resource starts a fixed number of servers; set `threads` to the number of workers first")
+        format!("{at}: a resource names the most servers it starts; set `threads` to the most workers first")
     })?;
     let variable = variable.as_str().unwrap_or_default().to_owned();
     let held = pools
