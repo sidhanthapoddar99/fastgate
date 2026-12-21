@@ -59,6 +59,7 @@ command = [\"true\"]
         None,
         None,
         MigrateOptions {
+            databases: false,
             dry_run: true,
             check: false,
             version: None,

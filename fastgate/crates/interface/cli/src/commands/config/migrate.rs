@@ -20,6 +20,10 @@ pub(super) const MIGRATE: Doc = Doc {
             does: "Exit 1 if the project still has the old layout or old keys, without writing",
         },
         Example {
+            run: "fastgate config migrate --databases",
+            does: "Show each [database.<name>] as a resource file of plain commands, without writing",
+        },
+        Example {
             run: "fastgate config migrate --global --dry-run",
             does: "Preview migrating the global fastgate.toml",
         },
@@ -68,6 +72,20 @@ pub(super) fn command() -> Command {
                     "Print the diff without modifying any file and exit 1 if any file would change",
                 ),
         )
+        .arg(databases_arg())
+}
+
+fn databases_arg() -> Arg {
+    Arg::new("databases")
+        .long("databases")
+        .action(ArgAction::SetTrue)
+        .conflicts_with("global")
+        .help("Show how each [database.<name>] would look as a resource file; writes nothing")
+        .long_help(
+            "Show how each [database.<name>] would look as a file of plain commands in \
+             .fastgate/resources/, with the script they run and the changed targets. It writes \
+             nothing: this fastgate still runs a database from its table.",
+        )
 }
 
 /// The version migrate writes into `min-version`: this fastgate's, or the oldest config it reads
@@ -78,8 +96,9 @@ fn written_version(read: Option<&'static str>) -> Option<&'static str> {
 
 pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let opts = MigrateOptions {
-        dry_run: m.get_flag("dry-run"),
+        dry_run: m.get_flag("dry-run") || m.get_flag("databases"),
         check: m.get_flag("check"),
+        databases: m.get_flag("databases"),
         version: written_version(crate::version::read()),
     };
     let report = if m.get_flag("global") {
@@ -147,7 +166,10 @@ fn render_text(
 ) -> String {
     let mut text = String::new();
     if report.files.is_empty() {
-        text.push_str("the config has today's layout and keys; nothing changed\n");
+        text.push_str(match opts.databases {
+            true => "the config names no database; nothing would change\n",
+            false => "the config has today's layout and keys; nothing changed\n",
+        });
     } else {
         for file in &report.files {
             text.push_str(&file.diff);

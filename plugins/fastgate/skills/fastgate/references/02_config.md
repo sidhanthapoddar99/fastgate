@@ -860,6 +860,8 @@ cases = ["storage::*"]
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
 - A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
 
+`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Keep your database in its table and do not copy the preview into the project, because this fastgate does not read those files yet. A refusal names what to change first, such as `shards`, a case glob with braces, or a pytest target without `threads`.
+
 The machine's database servers take their size from `[db]` in the global config, which only the user edits, because every project on the machine shares the servers:
 
 | Key of `[db]` | Default | Allowed |

@@ -1,10 +1,15 @@
 //! The layout step on a project's disk: which old files there are, what the new ones would
 //! replace, and the writes that make and remove files.
 
+use super::databases;
 use super::layout::{self, Old, OnDisk, Role};
 use super::{Planned, read_err, read_regular_file, shown_path, unreadable};
+use crate::config::de::{Sink, read};
+use crate::config::keys::database::DbSection;
+use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::folder::{PROJECT_FOLDER, Part};
 use crate::config::load::{LOCAL_FILE, boundary_file, old_layout};
+use crate::config::tree::toml_doc;
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -225,4 +230,104 @@ pub(super) fn remove(path: &Path) -> Result<(), Vec<Diagnostic>> {
         let _ = std::fs::remove_dir(folder);
     }
     Ok(())
+}
+
+/// Every `[database.<name>]` of a project in today's layout as resource files, as a plan only.
+pub(super) fn databases(
+    root: &Path,
+    files: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<Vec<Planned>, Vec<Diagnostic>> {
+    let mut old = Vec::new();
+    let boundaries = entries(&root.join(boundary_file::FOLDER))?;
+    let boundaries = boundaries.into_iter().filter(|file| file.is_file());
+    for (index, file) in files.iter().cloned().chain(boundaries).enumerate() {
+        let path = shown_path(root, &file);
+        let role = match Part::of(root, &root.join(&path)) {
+            _ if index == 0 => Role::Main,
+            Some(Part::Boundary) => Role::Settings,
+            _ => Role::Include,
+        };
+        let text = read_regular_file(&file)?;
+        if path == Path::new(LOCAL_FILE) {
+            if ["database", "worker-urls-env"]
+                .iter()
+                .any(|key| text.contains(key))
+            {
+                let why = format!("{LOCAL_FILE} names a database; take that out first");
+                return Err(refused(root, why));
+            }
+            continue;
+        }
+        old.push((file, Old { path, role, text }));
+    }
+    let mut resources = Vec::new();
+    let mut folders = vec![root.join(".fastgate/resources")];
+    while let Some(folder) = folders.pop() {
+        for entry in entries(&folder)? {
+            match entry.is_dir() {
+                true => folders.push(entry),
+                false => resources.push(shown_path(root, &entry)),
+            }
+        }
+    }
+    let machine = machine_db(home)?;
+    let project = databases::Project {
+        db: machine.as_ref(),
+        taken: &|name| {
+            let named = |file: &&PathBuf| {
+                file.extension()
+                    .is_some_and(|end| end == "yaml" || end == "yml")
+                    && file.file_stem().is_some_and(|stem| stem == name)
+            };
+            resources
+                .iter()
+                .find(named)
+                .map(|file| file.display().to_string())
+        },
+    };
+    let texts: Vec<Old> = old.iter().map(|(_, old)| plain(old)).collect();
+    let changes = databases::convert(&texts, &project).map_err(|why| refused(root, why))?;
+    let mut planned = Vec::new();
+    for new in changes {
+        let label = new.path.display().to_string();
+        match old.iter().find(|(_, old)| old.path == new.path) {
+            Some((file, held)) => {
+                let text = new.text.map(|text| like(&held.text, text));
+                let first = Some(held.text.clone());
+                planned.push(Planned::new(file.clone(), &label, first, text));
+            }
+            None => {
+                let path = root.join(&new.path);
+                match existing(&path)? {
+                    Some(text) if Some(&text) == new.text.as_ref() => {}
+                    Some(_) => {
+                        let why = format!("{label} is there already and holds something else");
+                        return Err(refused(root, why));
+                    }
+                    None => planned.push(Planned::new(path, &label, None, new.text)),
+                }
+            }
+        }
+    }
+    Ok(planned)
+}
+
+/// This machine's `[db]`, when its global config has one.
+fn machine_db(home: Option<&Path>) -> Result<Option<DbSection>, Vec<Diagnostic>> {
+    let Some(file) = home.map(|home| home.join(GLOBAL_FILE)) else {
+        return Ok(None);
+    };
+    let Some(text) = existing(&file)? else {
+        return Ok(None);
+    };
+    let tree = toml_doc::parse(&text, &file)?;
+    let Some(node) = tree.at(&["db"]) else {
+        return Ok(None);
+    };
+    let sink = Sink::default();
+    match read(node, "db", &sink) {
+        Some(db) if sink.is_empty() => Ok(Some(db)),
+        _ => Err(sink.into_diagnostics()),
+    }
 }

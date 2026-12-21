@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod around;
 mod copies;
+mod migrated;
 mod recovery;
 
 const IMAGE: &str = "postgres:19.0-alpine";

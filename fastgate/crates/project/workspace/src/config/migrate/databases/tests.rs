@@ -1,0 +1,254 @@
+//! Conversions of whole projects, as texts.
+
+use super::super::layout::{New, Old, Role};
+use super::{HELPER, HELPER_PATH, Project, convert};
+use crate::config::keys::database::DbSection;
+use std::path::Path;
+
+const DATABASE: &str = r#"# What this project checks.
+
+[general]
+min-version = "0.4.2"
+
+# Orders and their search index.
+[database.orders]
+image = "postgres:19.0-alpine"  # the one production runs
+settings = ["max_prepared_transactions=4"]
+schemas = ["app_a", "app_b"]
+inputs = [
+    "migrations/*.sql",  # every migration
+    "seed file.sql",
+]
+build-template = ["sh", "migrate.sh"]
+# One pool of the server's size.
+connections-per-case = 32
+env = { APP_URLS = "{urls}", SHAPE = "{{x}" }
+description = "The orders database"
+
+[lint]
+"#;
+
+const BOUNDARY: &str = r#"paths = ["**"]
+resources = ["mail"]
+
+[target.files]
+runner = "command"
+# Needs the orders tables.
+database = "orders"
+command = ["sh", "case.sh"]
+"#;
+
+fn converted(files: &[(&str, &str)], db: Option<&DbSection>) -> Result<Vec<New>, String> {
+    let old = |(path, text): &(&str, &str)| Old {
+        path: path.into(),
+        role: match *path {
+            "fastgate.toml" => Role::Main,
+            path if path.starts_with(".fastgate/boundaries/") => Role::Settings,
+            _ => Role::Include,
+        },
+        text: (*text).to_owned(),
+    };
+    let files: Vec<Old> = files.iter().map(old).collect();
+    let taken = |name: &str| (name == "mail").then(|| "mail.yaml".to_owned());
+    convert(&files, &Project { db, taken: &taken })
+}
+
+fn text<'a>(new: &'a [New], path: &str) -> &'a str {
+    let file = new.iter().find(|file| file.path == Path::new(path));
+    let file = file.unwrap_or_else(|| panic!("no {path} in {new:#?}"));
+    file.text.as_deref().expect("a text")
+}
+
+fn project(database: &str, boundary: &str) -> Result<Vec<New>, String> {
+    let files = [
+        ("fastgate.toml", database),
+        (".fastgate/boundaries/all.toml", boundary),
+    ];
+    converted(&files, None)
+}
+
+#[test]
+fn a_database_becomes_a_file_of_commands_and_every_comment_stays() {
+    let new = project(DATABASE, BOUNDARY).unwrap();
+    assert_eq!(
+        text(&new, "fastgate.toml"),
+        "# What this project checks.\n\n[general]\nmin-version = \"0.5.0\"\n\n[lint]\n"
+    );
+    assert_eq!(
+        text(&new, ".fastgate/boundaries/all.toml"),
+        BOUNDARY.replace(
+            "database = \"orders\"",
+            "resources = [\"mail\", \"orders\"]"
+        )
+    );
+    assert_eq!(text(&new, HELPER_PATH), HELPER);
+    assert_eq!(
+        text(&new, ".fastgate/resources/orders.yaml"),
+        r#"# Orders and their search index.
+# The orders database
+# every migration
+inputs:
+  - "migrations/*.sql"
+  - "seed file.sql"
+  - .fastgate/resources/scripts/postgres.sh
+# the one production runs
+identity:
+  run: [docker, image, inspect, "--format", "{{{{.Id}}}}", "postgres:19.0-alpine"]
+
+prepare:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}", "-c", "max_prepared_transactions=4", "-c", "max_connections=400"]
+    env: { SCHEMAS: "app_a app_b" }
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, each, sh, migrate.sh]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, seal]
+release:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, release]
+
+# One pool of the server's size.
+max-copies: 12
+start:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, copy, "APP_URLS={{urls}}", "SHAPE={{x}}"]
+    env: { CONNECTIONS: "32" }
+ready:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, ready]
+stop:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, drop]
+"#
+    );
+}
+
+#[test]
+fn hooks_become_steps_around_the_clone() {
+    let hooks = r#"
+[database.orders.before-rename]
+expand = "schema"
+command = ["sh", "plan.sh", "{schema}", "{{schema}"]
+cases = ["ws::*", "http::get"]
+
+# Fill the bucket.
+[database.orders.after-copy]
+command = ["sh", "fill.sh", "{ keep }"]
+
+[database.orders.before-drop]
+expand = "copy"
+command = ["sh", "clean.sh", "{database}/{owner-pid}"]
+"#;
+    let refused = project(&format!("{DATABASE}{hooks}"), BOUNDARY).unwrap_err();
+    assert!(refused.contains("holds a literal brace"), "{refused}");
+
+    let hooks = hooks.replace(", \"{{schema}\"", "");
+    let new = project(&format!("{DATABASE}{hooks}"), BOUNDARY).unwrap();
+    let file = text(&new, ".fastgate/resources/orders.yaml");
+    let start = &file[file.find("start:").unwrap()..];
+    assert_eq!(
+        start,
+        r#"start:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, clone]
+    env: { CONNECTIONS: "32" }
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, plan.sh, "{{schema}}"]
+    env: { EACH: "1", CASES: "ws::* http::get" }
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, open, "APP_URLS={{urls}}", "SHAPE={{x}}"]
+  # Fill the bucket.
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, fill.sh, "{{ keep }}"]
+ready:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, ready]
+stop:
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, settle]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, clean.sh, "{{database}}/{{owner-pid}}"]
+  - run: [sh, .fastgate/resources/scripts/postgres.sh, drop]
+"#
+    );
+}
+
+#[test]
+fn a_worker_pool_becomes_a_batch_of_private_servers() {
+    let pool = "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\ndatabase = \"orders\"\n\
+                # One URL per worker.\nworker-urls-env = \"WORKER_URLS\"\nthreads = 2\n";
+    let new = project(DATABASE, pool).unwrap();
+    assert_eq!(
+        text(&new, ".fastgate/boundaries/all.toml"),
+        "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\n# One URL per worker.\n\
+         resources = [\"orders-workers-2\"]\nthreads = 2\n"
+    );
+    let file = text(&new, ".fastgate/resources/orders-workers-2.yaml");
+    let copies = &file[file.find("copies:").unwrap()..];
+    assert!(copies.starts_with("copies: 3\nstart:\n"), "{copies}");
+    assert!(!file.contains("prepare:"), "{file}");
+    assert!(
+        copies.contains("workers, WORKER_URLS, APP_URLS, SHAPE]"),
+        "{copies}"
+    );
+    assert!(copies.contains("CREATEDB: \"1\""), "{copies}");
+    assert!(copies.ends_with("postgres.sh, release]\n"), "{copies}");
+    let none = |file: &New| file.path != Path::new(".fastgate/resources/orders.yaml");
+    assert!(new.iter().all(none), "no test uses a copy of its own");
+
+    let unsized_pool = pool.replace("threads = 2\n", "");
+    let refused = project(DATABASE, &unsized_pool).unwrap_err();
+    assert!(refused.contains("set `threads`"), "{refused}");
+    let inherited = unsized_pool.replacen('\n', "\nthreads = 4\n", 1);
+    let new = project(DATABASE, &inherited).unwrap();
+    text(&new, ".fastgate/resources/orders-workers-4.yaml");
+}
+
+#[test]
+fn a_machines_own_limits_come_along_with_a_note() {
+    let db = DbSection {
+        memory: "1g".into(),
+        max_connections: 100,
+        ..DbSection::default()
+    };
+    let files = [("fastgate.toml", DATABASE)];
+    let new = converted(&files, Some(&db)).unwrap();
+    let file = text(&new, ".fastgate/resources/orders.yaml");
+    assert!(
+        file.contains("MEMORY: \"1g\", DATA: \"2g\", IDLE: \"1800\""),
+        "{file}"
+    );
+    assert!(
+        file.contains("come from [db] in the global config"),
+        "{file}"
+    );
+    assert!(file.contains("\nmax-copies: 2\n"), "{file}");
+}
+
+#[test]
+fn what_a_resource_cannot_say_is_refused_with_its_reason() {
+    let with = |old: &str, new: &str| DATABASE.replace(old, new);
+    let connections = "connections-per-case = 32";
+    for (text, why) in [
+        (with(connections, "shards = 2"), "`shards` spreads"),
+        (
+            with(connections, "connections-per-case = 400"),
+            "the server allows 400",
+        ),
+        (with("\"migrate.sh\"]", "\"{url}\"]"), "literal word"),
+        (
+            with("\"sh\", \"migrate.sh\"", "\"A=1\""),
+            "reads as a variable",
+        ),
+        (with("{urls}", "{{urls}"), "holds a literal brace"),
+        (
+            with("[database.orders]", "[database.mail]"),
+            "is there already",
+        ),
+        (with("image =", "imagge ="), "does not load as it is"),
+    ] {
+        let refused = converted(&[("fastgate.toml", &text)], None).unwrap_err();
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
+    let twice = [("fastgate.toml", DATABASE), ("more.toml", DATABASE)];
+    let refused = converted(&twice, None).unwrap_err();
+    assert!(refused.contains("defined in two files"), "{refused}");
+    let shared = BOUNDARY.replace("resources = [\"mail\"]", "database = \"orders\"");
+    let refused = project(DATABASE, &shared).unwrap_err();
+    assert!(refused.contains("every target of a boundary"), "{refused}");
+    let globs = "\n[database.orders.after-copy]\ncommand = [\"true\"]\ncases = [\"{a,b}::*\"]\n";
+    let refused = project(&format!("{DATABASE}{globs}"), BOUNDARY).unwrap_err();
+    assert!(refused.contains("case glob"), "{refused}");
+}
+
+#[test]
+fn a_project_without_a_database_stays_as_it_is() {
+    let plain = "paths = [\"**\"]\n\n[target.a]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    assert_eq!(project("[general]\n", plain).unwrap(), Vec::new());
+}

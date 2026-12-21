@@ -1,0 +1,321 @@
+//! A resource file as data: the commands that give what the database gave.
+
+use super::HELPER_PATH;
+use super::definition::Definition;
+use crate::config::keys::database::{DbSection, HookDef, HookExpansion};
+use fastgate_base::hook_args::HookArgs;
+use std::collections::BTreeMap;
+
+/// One command with its variables, and the comments that stand above it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Step {
+    pub above: Vec<String>,
+    pub run: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Recipe {
+    pub above: Vec<String>,
+    pub inputs: (Vec<String>, Vec<String>),
+    pub identity: Step,
+    pub prepare: Vec<Step>,
+    pub release: Vec<Step>,
+    /// The key that limits or multiplies the copies, with its comments.
+    pub copies: Option<(Vec<String>, &'static str, u32)>,
+    pub start: Vec<Step>,
+    pub ready: Vec<Step>,
+    pub stop: Vec<Step>,
+}
+
+/// The placeholders that the helper script fills.
+const FILLED: [&str; 9] = [
+    "url",
+    "urls",
+    "base-url",
+    "schema",
+    "database",
+    "container",
+    "root",
+    "owner-pid",
+    "owner-birth",
+];
+/// The connections PostgreSQL keeps for its superuser when a server sets none.
+const RESERVED: u32 = 3;
+
+/// One kept server, and a copy of its template for each test.
+pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Recipe, String> {
+    let max = connections(machine);
+    let each = db.values.connections_per_case();
+    // One more connection than a test may hold, for the copy's own setup.
+    let room = max.saturating_sub(RESERVED) / (each + 1);
+    if room == 0 {
+        return Err(format!(
+            "`database.{}`: a test may hold {each} connections, and the server allows {max}",
+            db.name
+        ));
+    }
+    let mut recipe = base(db)?;
+    recipe.prepare = built(db, machine)?;
+    recipe.release = vec![verb(&["release"])];
+    let comments = db.comments(&["connections-per-case"]);
+    recipe.copies = Some((comments, "max-copies", room));
+    let given = given(db)?;
+    let limit = ("CONNECTIONS".to_owned(), each.to_string());
+    recipe.start = match hook(db, "before-rename", &db.values.before_rename, &given)? {
+        None => vec![copy("copy", &given, vec![limit])],
+        Some(before) => vec![
+            copy("clone", &[], vec![limit]),
+            before,
+            copy("open", &given, Vec::new()),
+        ],
+    };
+    let made = recipe.start.last_mut().expect("a copy step");
+    made.above.extend(db.comments(&["env"]));
+    recipe
+        .start
+        .extend(hook(db, "after-copy", &db.values.after_copy, &given)?);
+    recipe.ready = vec![verb(&["ready"])];
+    if let Some(before) = hook(db, "before-drop", &db.values.before_drop, &given)? {
+        // A transaction the test left prepared would hold its locks against the hook.
+        recipe.stop = vec![verb(&["settle"]), before];
+    }
+    recipe.stop.push(verb(&["drop"]));
+    Ok(recipe)
+}
+
+/// A server for the runner and one for each of its workers, all of them private to one run.
+pub(super) fn pool(
+    db: &Definition,
+    machine: Option<&DbSection>,
+    workers: u32,
+    variable: &str,
+) -> Result<Recipe, String> {
+    let mut recipe = base(db)?;
+    recipe.copies = Some((Vec::new(), "copies", workers + 1));
+    recipe.start = built(db, machine)?;
+    let given = given(db)?;
+    let limit = (
+        "CONNECTIONS".to_owned(),
+        db.values.connections_per_case().to_string(),
+    );
+    let mut made = copy("copy", &given, vec![limit, ("CREATEDB".into(), "1".into())]);
+    made.above = db.comments(&["connections-per-case", "env"]);
+    recipe.start.push(made);
+    let names = db.values.env.keys().map(String::as_str);
+    let words: Vec<&str> = ["workers", variable].into_iter().chain(names).collect();
+    recipe.ready = vec![verb(&words)];
+    recipe.stop = vec![verb(&["release"])];
+    Ok(recipe)
+}
+
+fn base(db: &Definition) -> Result<Recipe, String> {
+    let values = &db.values;
+    let at = format!("`database.{}`", db.name);
+    if values.shards.value != 1 {
+        return Err(format!(
+            "{at}: `shards` spreads copies over {} servers, and a resource keeps one; remove it first",
+            values.shards.value
+        ));
+    }
+    if values.inputs.value.is_empty() {
+        return Err(format!(
+            "{at} names no `inputs`; run `fastgate check` first"
+        ));
+    }
+    let mut above = db.above.clone();
+    above.extend(db.comments(&["description"]));
+    let text = values.description.iter().flat_map(|text| text.lines());
+    above.extend(text.map(|line| format!("# {line}").trim_end().to_owned()));
+    let mut inputs = values.inputs.value.clone();
+    inputs.push(HELPER_PATH.to_owned());
+    let words = ["docker", "image", "inspect", "--format", "{{.Id}}"].map(str::to_owned);
+    Ok(Recipe {
+        above,
+        inputs: (db.comments(&["inputs"]), inputs),
+        identity: Step {
+            above: db.comments(&["image"]),
+            run: words
+                .into_iter()
+                .chain([values.image.value.clone()])
+                .collect(),
+            env: Vec::new(),
+        },
+        ..Recipe::default()
+    })
+}
+
+fn connections(machine: Option<&DbSection>) -> u32 {
+    machine.map_or(DbSection::default().max_connections, |db| {
+        db.max_connections
+    })
+}
+
+/// The steps from nothing to a sealed template.
+fn built(db: &Definition, machine: Option<&DbSection>) -> Result<Vec<Step>, String> {
+    let values = &db.values;
+    let mut server = verb(&["server"]);
+    // The image as the identity command names it: the one place where the core fills a brace.
+    server.run.push(IDENTITY.to_owned());
+    let max = format!("max_connections={}", connections(machine));
+    for setting in values.settings.iter().chain([&max]) {
+        server.run.extend(["-c".to_owned(), setting.clone()]);
+    }
+    server.above = db.comments(&["settings", "initdb-args", "schemas", "shards"]);
+    let mut env = vec![("SCHEMAS".to_owned(), values.schemas.value.join(" "))];
+    if !values.initdb_args.is_empty() {
+        env.push(("INITDB".into(), values.initdb_args.join(" ")));
+    }
+    if let Some(machine) = machine.filter(|own| **own != DbSection::default()) {
+        server.above.push("# These limits come from [db] in the global config of the machine that converted this file.".into());
+        env.push(("MEMORY".into(), machine.memory.clone()));
+        env.push(("DATA".into(), machine.tmpfs.clone()));
+        env.push(("IDLE".into(), (machine.idle_stop_minutes * 60).to_string()));
+    }
+    server.env = env;
+    let mut build = verb(&["each"]);
+    build.above = db.comments(&["build-template", "build-env"]);
+    build.run.extend(pairs(&values.build_env, &db.name)?);
+    build
+        .run
+        .extend(command(&values.build_template.value, &db.name)?);
+    Ok(vec![server, build, verb(&["seal"])])
+}
+
+/// Stands for the core's own `{identity}`, which no text of a project can hold.
+pub(super) const IDENTITY: &str = "\0identity";
+
+fn verb(words: &[&str]) -> Step {
+    let run = ["sh", HELPER_PATH].iter().chain(words);
+    Step {
+        run: run.map(|word| (*word).to_owned()).collect(),
+        ..Step::default()
+    }
+}
+
+fn copy(name: &str, given: &[String], env: Vec<(String, String)>) -> Step {
+    let mut step = verb(&[name]);
+    step.run.extend(given.iter().cloned());
+    step.env = env;
+    step
+}
+
+/// The variables that each test gets, as the helper's `NAME=text` words.
+fn given(db: &Definition) -> Result<Vec<String>, String> {
+    pairs(&db.values.env, &db.name)
+}
+
+fn pairs(env: &BTreeMap<String, String>, name: &str) -> Result<Vec<String>, String> {
+    env.iter()
+        .map(|(key, text)| {
+            let text = filled(text).map_err(|why| format!("`database.{name}`, `{key}`: {why}"))?;
+            Ok(format!("{key}={text}"))
+        })
+        .collect()
+}
+
+/// A command whose words the broker took literally.
+fn command(words: &[String], name: &str) -> Result<Vec<String>, String> {
+    let program = words.first().map(String::as_str).unwrap_or_default();
+    if program.contains('=') {
+        return Err(format!(
+            "`database.{name}`: the program `{program}` reads as a variable; rename it first"
+        ));
+    }
+    match words.iter().find(|word| placeholders(word) > 0) {
+        Some(word) => Err(format!(
+            "`database.{name}`: `{word}` is a literal word that a resource would fill in; reword it first"
+        )),
+        None => Ok(words.to_vec()),
+    }
+}
+
+fn hook(
+    db: &Definition,
+    key: &str,
+    hook: &Option<HookDef>,
+    given: &[String],
+) -> Result<Option<Step>, String> {
+    let Some(hook) = hook else { return Ok(None) };
+    let mut step = verb(&["with"]);
+    step.above = db.comments(&[key]);
+    step.run.extend(given.iter().cloned());
+    let words = &hook.command.value;
+    let at = format!("{}.{key}", db.name);
+    match hook.expand {
+        None => step.run.extend(command(words, &at)?),
+        Some(expand) => {
+            // The same grammar as the broker's, with each name standing for its own placeholder.
+            let names = HookArgs {
+                database: "{database}",
+                schema: "{schema}",
+                owner_pid: "{owner-pid}",
+                owner_birth: "{owner-birth}",
+            };
+            let intended = words
+                .iter()
+                .map(|word| hook_placeholders(word))
+                .sum::<usize>();
+            let words = names
+                .expand(words)
+                .map_err(|why| format!("`database.{at}`: {why}"))?;
+            if words.iter().map(|word| placeholders(word)).sum::<usize>() != intended {
+                return Err(format!(
+                    "`database.{at}` holds a literal brace that a resource would fill in; reword it first"
+                ));
+            }
+            step.run.extend(words);
+            if expand == HookExpansion::Schema {
+                step.env.push(("EACH".into(), "1".into()));
+            }
+        }
+    }
+    let cases = &hook.cases.value;
+    if let Some(glob) = cases
+        .iter()
+        .find(|glob| glob.contains(['{', '\\', ' ', '\t', '\n']))
+    {
+        return Err(format!(
+            "`database.{at}`: the helper cannot match the case glob `{glob}`; write it with `*`, `?` and `[...]` only"
+        ));
+    }
+    if !cases.is_empty() {
+        step.env.push(("CASES".into(), cases.join(" ")));
+    }
+    Ok(Some(step))
+}
+
+/// How many placeholders of a hook's argument the broker fills.
+fn hook_placeholders(word: &str) -> usize {
+    let plain = word.replace("{{", "");
+    ["{database}", "{schema}", "{owner-pid}", "{owner-birth}"]
+        .iter()
+        .map(|name| plain.matches(name).count())
+        .sum()
+}
+
+/// A value of `env` in the helper's grammar, which has the same placeholders and no escape.
+fn filled(text: &str) -> Result<String, String> {
+    let intended = placeholders(&text.replace("{{", "\0"));
+    let plain = text.replace("{{", "{");
+    match placeholders(&plain) == intended {
+        true => Ok(plain),
+        false => Err(format!(
+            "`{text}` holds a literal brace that a resource would fill in; reword it first"
+        )),
+    }
+}
+
+/// How many placeholders the helper would fill in `text`.
+fn placeholders(text: &str) -> usize {
+    let named = text
+        .split('{')
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}'));
+    named
+        .filter(|(name, _)| {
+            let (kind, index) = name.split_once(':').unwrap_or((name, "0"));
+            FILLED.contains(&kind) && index.bytes().all(|b| b.is_ascii_digit())
+        })
+        .count()
+}
