@@ -211,7 +211,8 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
 #[cfg(target_os = "linux")]
 #[test]
 fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
-    if guard_off() {
+    // It fills gigabytes, more than the run that started it may have been given.
+    if guard_off() || fastgate_exec::outside::reran() {
         return;
     }
     const FILL: &str = "fn fill(mib: usize) {

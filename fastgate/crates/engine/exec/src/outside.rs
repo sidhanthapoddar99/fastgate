@@ -1,6 +1,7 @@
 //! Moves a test that makes the kernel kill a process for memory out of the fastgate run that
 //! started it. The run counts every such kill below its own slice, also one a test provokes in a
 //! slice nested there, and then cannot judge its target.
+//! A test that fills gigabytes goes out too, because the run around it may hold less.
 
 use fastgate_base::env::{
     CASE_LEASE_ENV, LEASE_ENV, MEMORY_ENV, SLICE_ENV, SLOTS_ENV, THREADS_ENV,

@@ -138,7 +138,7 @@ fn a_migrated_database_runs_the_same_hooks_as_the_broker() {
     let fastgate = |args: &[&str]| {
         let mut command = sample.kept_command();
         // Beside its servers the run still needs the memory of one compiler job.
-        command.env("FG_TEST_COLD_MEMORY_MIB", "4096");
+        command.env("FG_TEST_COLD_MEMORY_MIB", "2048");
         let ran = command.env("DOCKER_HOST", &host).args(args).output();
         let ran = ran.unwrap();
         let errors = String::from_utf8_lossy(&ran.stderr);
