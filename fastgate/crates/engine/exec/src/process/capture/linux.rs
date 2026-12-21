@@ -66,6 +66,11 @@ fn oom_killed() -> String {
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
 impl Session {
+    /// Whether this capture can own a child while the caller runs other children.
+    pub fn can_overlap(&self) -> bool {
+        self.slice.is_some()
+    }
+
     /// The verified root of this session's independent worker slices, when scoped.
     pub(super) fn capture_root(&self) -> Option<&Path> {
         self.slice.as_ref().map(|slice| slice.dir.as_path())

@@ -504,7 +504,17 @@ fn launcher(
         language.prepare_env(t.run, &mut env)?;
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
-    let redactor = super::run_redactor(req.config, req.filter);
+    let mut redactor = super::run_redactor(req.config, req.filter);
+    if !t.run.resources.is_empty() {
+        let configured = &req.config.runs[t.name].env;
+        redactor = redactor.with_values(
+            t.run
+                .env
+                .iter()
+                .filter(|(k, _)| !configured.contains_key(*k))
+                .map(|(_, v)| v.clone()),
+        );
+    }
     let launcher = super::environment::equipped(
         launcher,
         (req.config, req.languages),
@@ -515,6 +525,11 @@ fn launcher(
     )
     .in_unit(t.slice, t.index, t.part.map(|part| part.index))
     .with_lease_slice(t.share.unit());
+    let launcher = if t.run.resources.is_empty() {
+        launcher
+    } else {
+        launcher.sharing_tree()
+    };
     Ok((folder, launcher))
 }
 

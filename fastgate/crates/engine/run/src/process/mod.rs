@@ -89,6 +89,7 @@ pub struct Launcher {
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<fastgate_exec::producer::Exited>>,
     charges: Mutex<Charges>,
+    shared_tree: bool,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
     work: Arc<work::Work>,
 }
@@ -213,8 +214,16 @@ impl Launcher {
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
+            shared_tree: false,
             work: Arc::default(),
         }
+    }
+
+    /// A supervised sibling stays up through the test. The caller proves
+    /// the whole tree empty once every sibling has joined.
+    pub(crate) fn sharing_tree(mut self) -> Self {
+        self.shared_tree = true;
+        self
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
@@ -628,7 +637,7 @@ impl Launcher {
         let exited = std::mem::take(&mut *lock(&self.exited));
         // A file launch's case shares the enclosing tree with its siblings; its coordinator
         // proves the whole tree once every case joined.
-        let sharing = if self.file_markers.is_some() {
+        let sharing = if self.file_markers.is_some() || self.shared_tree {
             Sharing::SeparateCase
         } else {
             Sharing::Exclusive

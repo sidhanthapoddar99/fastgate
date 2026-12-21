@@ -10,6 +10,13 @@ mod proof;
 pub use proof::check_data_names;
 mod shell;
 
+pub(crate) fn shell_source(words: &[String]) -> Option<&str> {
+    match argv::action(argv::program(words)) {
+        argv::Action::Shell(body) => Some(body),
+        _ => None,
+    }
+}
+
 /// Use the same shell parser for literal resource arguments as for target commands.
 pub(super) fn resource_calls(argv: &[String]) -> Vec<Vec<String>> {
     let program = argv::program(argv);

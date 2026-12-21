@@ -727,9 +727,10 @@ fn launch(
 ) -> target::Leaf {
     // An audit also watches leaves that were never eligible for a pass.
     let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
-    if !t.run.resources.is_empty() {
-        return resources::blocked(t, "command resource launch is not yet supported".into());
-    }
+    let workers = match resources::prepare(req, t, cache.as_deref()) {
+        Ok(workers) => workers,
+        Err(why) => return resources::blocked(t, why),
+    };
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,
@@ -748,7 +749,11 @@ fn launch(
         .filter(|_| replay != ToolReplay::Off)
         .and_then(|cache| cache.programs(t.name));
     let watch = (stage.watch, programs.as_ref(), replay);
-    let started = target::In { compiler, ..*t };
+    let started = target::In {
+        compiler,
+        run: workers.as_ref().map_or(t.run, |w| &w.run),
+        ..*t
+    };
     // Parts may follow their parent's steps or another part. Even the target's own steps
     // run between lookup and launch, and can change a tool's answer.
     let probes = cache
@@ -769,6 +774,10 @@ fn launch(
         stage.phase,
         (probes, test_files),
     );
+    let leaf = match workers {
+        Some(workers) => workers.close(t, leaf),
+        None => leaf,
+    };
     if let Some(cache) = cache {
         cache.target_ends(t.name);
     }

@@ -256,3 +256,17 @@ fn named_input_with_parent_components_cannot_escape_the_key() {
     c.write("implicit.txt", "two");
     assert_eq!(reused(&c, "edit", || {}), ["plain"]);
 }
+
+#[test]
+fn confirming_an_unrelated_hit_keeps_the_miss_launch_evidence() {
+    let c = recipe("inputs: [seed.sql]\nstart: [{run: ['true']}]\nstop: []");
+    c.prime(&["plain".into()]);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let dir = c.claim("mixed");
+    let mut run = c.run(&c.home, &dir, &languages);
+    let result = run.decide_all(&c.asked(&c.names));
+    assert!(result.reused.contains_key("plain"));
+    assert!(run.pending.contains_key("mail"));
+    assert_eq!(run.launch_identity("mail", "inbox"), Ok(None));
+}

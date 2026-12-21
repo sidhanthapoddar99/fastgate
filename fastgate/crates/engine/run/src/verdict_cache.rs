@@ -22,6 +22,7 @@ mod proof;
 mod python;
 mod reach;
 mod resources;
+pub(crate) use reach::shell_source;
 mod rewrites;
 mod self_selecting;
 mod shadow;

@@ -84,7 +84,8 @@ impl Driver<'_, '_> {
                 None => Ok(()),
             }
         };
-        self.work.deciding(home, dir, args, decide)
+        self.work
+            .deciding(home, dir, args, Some(self.lease), decide)
     }
 }
 
@@ -96,9 +97,19 @@ impl Work<'_> {
         home: &Home,
         dir: &Folder,
         args: &clap::ArgMatches,
+        held: Option<&fastgate_queue::Lease>,
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
-        crate::languages::of_project((self.loaded, home, self.project), None, |languages| {
+        let running = held
+            .filter(|_| !self.loaded.project.resource.is_empty())
+            .map(|lease| crate::languages::Running {
+                lease,
+                fresh: false,
+                only_go_source: false,
+                funding: None,
+                databases: None,
+            });
+        crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
             let at = reuse::At {
                 home,
                 project: self.project,
@@ -333,7 +344,7 @@ impl Driver<'_, '_> {
                 Some((id.run_name().to_owned(), above, width))
             })
             .collect();
-        let moved = self.work.moved(self.home, dir, leaves, &self.lease.env());
+        let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
                 let why = Failure(vec![again::refusal(id.run_name(), moved)]);

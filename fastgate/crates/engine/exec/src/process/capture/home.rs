@@ -22,6 +22,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether this capture can own a child while the caller runs other children.
+    pub fn can_overlap(&self) -> bool {
+        true
+    }
+
     pub fn new() -> Result<Self, Failed> {
         Ok(Self {
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,

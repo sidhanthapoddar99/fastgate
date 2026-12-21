@@ -1,13 +1,14 @@
 //! A command resource needs fresh evidence before any consumer can reuse a pass.
 mod inputs;
 use super::Run;
+use crate::resource_command::{environment, identity, programs};
 use fastgate_cache::Unkeyable;
-use fastgate_workspace::config::keys::resource::{ResourceCommand, ResourceDef};
+use fastgate_workspace::config::keys::resource::ResourceDef;
 use inputs::Inputs;
 pub use inputs::{check_resource_inputs, resource_changes};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Batch {
@@ -18,27 +19,9 @@ pub(super) struct Batch {
 
 struct Proof {
     digest: String,
+    identity: Option<String>,
     files: Vec<PathBuf>,
     programs: Vec<String>,
-}
-
-const PASS: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "LC_COLLATE",
-    "LC_CTYPE",
-    "TZ",
-];
-
-fn environment() -> BTreeMap<String, String> {
-    PASS.iter()
-        .filter_map(|k| std::env::var(k).ok().map(|v| (k.to_string(), v)))
-        .collect()
 }
 
 impl Run<'_> {
@@ -46,7 +29,8 @@ impl Run<'_> {
         if self.loaded.project.resource.is_empty() {
             return;
         }
-        self.resources.facts.clear();
+        // Refresh only this observation's consumers. A hit can be checked
+        // again while an unrelated miss still needs its launch identity.
         let names: BTreeSet<_> = targets
             .filter_map(|name| self.loaded.config.runs.get(name))
             .flat_map(|run| &run.resources)
@@ -61,6 +45,27 @@ impl Run<'_> {
             let proof = self.observe_resource(spec, &self.resources.inputs[name]);
             self.resources.facts.insert(name.clone(), proof);
         }
+    }
+
+    pub(crate) fn launch_identity(&self, target: &str, name: &str) -> Result<Option<&str>, String> {
+        let Some(pending) = self.pending.get(target) else {
+            return Ok(None);
+        };
+        let proof = self
+            .resources
+            .facts
+            .get(name)
+            .and_then(|v| v.as_ref().ok())
+            .ok_or("resource evidence expired")?;
+        if !pending
+            .before
+            .facts()
+            .iter()
+            .any(|(key, digest)| key == &format!("resource {name}") && digest == &proof.digest)
+        {
+            return Err("resource identity moved after lookup".into());
+        }
+        Ok(proof.identity.as_deref())
     }
 
     fn observe_resource(&self, spec: &ResourceDef, inputs: &Inputs) -> Result<Proof, String> {
@@ -103,67 +108,11 @@ impl Run<'_> {
         );
         Ok(Proof {
             digest,
+            identity,
             files,
             programs,
         })
     }
-}
-
-fn identity(
-    root: &Path,
-    cmd: &ResourceCommand,
-    program: &str,
-    env: &BTreeMap<String, String>,
-) -> Result<String, String> {
-    use fastgate_exec::process::capture::Session;
-    let mut command = std::process::Command::new(program);
-    let literal = |s: &str| s.replace("{{", "{").replace("}}", "}");
-    // The supervisor rebuilds a command from get_envs(), which omits env_clear().
-    for (name, _) in std::env::vars_os() {
-        command.env_remove(name);
-    }
-    command
-        .current_dir(root)
-        .envs(env)
-        .envs(cmd.env.iter().map(|(k, v)| (k, literal(&v.value))))
-        .args(cmd.run.value.iter().skip(1).map(|s| literal(s)));
-    let session =
-        Session::under(None, |_| Ok(())).map_err(|_| "cannot supervise resource identity")?;
-    let out = session
-        .run(&command, std::time::Duration::from_secs(10), 16384)
-        .map_err(|_| "resource identity failed or exceeded its limit")?;
-    let value = out
-        .stdout
-        .strip_suffix("\r\n")
-        .or_else(|| out.stdout.strip_suffix('\n'))
-        .unwrap_or(&out.stdout);
-    if out.code != Some(0) || value.is_empty() || value.contains(['\0', '\r', '\n']) {
-        return Err("resource identity must return one nonempty line".into());
-    }
-    Ok(value.to_owned())
-}
-
-fn programs(
-    root: &Path,
-    spec: &ResourceDef,
-    env: &BTreeMap<String, String>,
-) -> Result<Vec<String>, String> {
-    spec.commands()
-        .map(|cmd| {
-            let tool = &cmd.run.value[0];
-            let search = cmd
-                .env
-                .get("PATH")
-                .map(|v| &v.value)
-                .or_else(|| env.get("PATH"))
-                .ok_or("unknown command PATH")?;
-            let path = fastgate_base::executable::which(root, search.as_ref(), tool)
-                .ok_or_else(|| format!("could not locate resource command `{tool}`"))?;
-            path.into_os_string()
-                .into_string()
-                .map_err(|_| "resource command path is not UTF-8".into())
-        })
-        .collect()
 }
 
 impl Batch {

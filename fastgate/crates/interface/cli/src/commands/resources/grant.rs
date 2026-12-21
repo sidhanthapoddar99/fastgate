@@ -75,6 +75,9 @@ impl ResourceGrant for Grant<'_> {
             registration.seq,
         ))
     }
+    fn scratch(&self, path: &std::path::Path) -> Result<(), String> {
+        self.lease()?.register_scratch(path).map_err(|d| d.cause)
+    }
     fn cancelled(&self) -> bool {
         self.cancel
             .as_ref()

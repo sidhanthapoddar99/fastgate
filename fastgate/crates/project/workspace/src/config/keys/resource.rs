@@ -58,12 +58,58 @@ pub struct ResourceDef {
 }
 
 impl ResourceDef {
+    pub fn supervised(&self) -> bool {
+        self.stop.is_empty()
+    }
+
     pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
         self.identity
             .iter()
             .chain(&self.start.value)
             .chain(&self.ready)
             .chain(&self.stop)
+    }
+}
+
+/// The only placeholders available to a lifecycle phase. No values are
+/// available to an identity probe, and stop has no output channel.
+#[derive(Default)]
+pub struct Bindings<'a> {
+    pub id: Option<&'a str>,
+    pub dir: Option<&'a str>,
+    pub port: Option<&'a str>,
+    pub output: Option<&'a str>,
+    pub identity: Option<&'a str>,
+}
+
+impl Bindings<'_> {
+    pub fn expand(&self, mut text: &str) -> Result<String, String> {
+        let mut result = String::new();
+        while let Some(i) = text.find(['{', '}']) {
+            result.push_str(&text[..i]);
+            text = &text[i..];
+            if text.starts_with("{{") || text.starts_with("}}") {
+                result.push_str(&text[..1]);
+                text = &text[2..];
+                continue;
+            }
+            let (key, tail) = text
+                .strip_prefix('{')
+                .and_then(|s| s.split_once('}'))
+                .ok_or("unpaired brace")?;
+            let value = match key {
+                "id" => self.id,
+                "dir" => self.dir,
+                "port" => self.port,
+                "output" => self.output,
+                "identity" => self.identity,
+                _ => None,
+            };
+            result.push_str(value.ok_or("unknown or unavailable resource placeholder")?);
+            text = tail;
+        }
+        result.push_str(text);
+        Ok(result)
     }
 }
 

@@ -3,7 +3,7 @@
 use super::{names, values};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{ProjectFile, TargetDef};
-use crate::config::keys::resource::{ResourceCommand, ResourceDef};
+use crate::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
 use fastgate_diag::{Diagnostic, codes::config as code};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,12 +73,19 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
         );
     }
     if let Some(cmd) = &def.identity {
-        command(cmd, None, false, faults);
+        command(cmd, &Bindings::default(), false, faults);
     }
-    let bound = Some(def.identity.is_some());
+    let mut bound = Bindings {
+        id: Some(""),
+        dir: Some(""),
+        port: Some(""),
+        output: Some(""),
+        identity: def.identity.as_ref().map(|_| ""),
+    };
     for (index, cmd) in def.start.value.iter().enumerate() {
         let last = index + 1 == def.start.value.len();
-        command(cmd, bound, last, faults);
+        let output = (!cmd.background.as_ref().is_some_and(|b| b.value)).then_some("");
+        command(cmd, &Bindings { output, ..bound }, last, faults);
         if let Some(bg) = &cmd.background
             && bg.value
             && def.ready.is_empty()
@@ -89,15 +96,18 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
             ));
         }
     }
-    for cmd in def.ready.iter().chain(&def.stop) {
-        command(cmd, bound, false, faults);
+    for cmd in &def.ready {
+        command(cmd, &bound, false, faults);
+    }
+    bound.output = None;
+    for cmd in &def.stop {
+        command(cmd, &bound, false, faults);
     }
 }
 
-/// None for identity itself. A copy can expand its identity only if one was requested.
 fn command(
     cmd: &ResourceCommand,
-    identity: Option<bool>,
+    bound: &Bindings<'_>,
     last_start: bool,
     faults: &mut Vec<Diagnostic>,
 ) {
@@ -120,7 +130,7 @@ fn command(
                 .diagnostic(&code::BAD_VALUE, "use a literal program name"),
         );
     }
-    let valid = |text: &str| !text.contains('\0') && valid_template(text, identity);
+    let valid = |text: &str| !text.contains('\0') && bound.expand(text).is_ok();
     for (key, value) in &cmd.env {
         let name = key.to_ascii_uppercase();
         if key.is_empty()
@@ -143,29 +153,6 @@ fn command(
             "invalid resource placeholder in command arguments",
         ));
     }
-}
-
-fn valid_template(mut text: &str, identity: Option<bool>) -> bool {
-    while let Some(pos) = text.find(['{', '}']) {
-        text = &text[pos..];
-        if let Some(rest) = text.strip_prefix("{{").or_else(|| text.strip_prefix("}}")) {
-            text = rest;
-            continue;
-        }
-        if identity.is_none() || !text.starts_with('{') {
-            return false;
-        }
-        let Some((token, rest)) = text[1..].split_once('}') else {
-            return false;
-        };
-        if !(matches!(token, "id" | "dir" | "output" | "port")
-            || (identity == Some(true) && token == "identity"))
-        {
-            return false;
-        }
-        text = rest;
-    }
-    true
 }
 
 pub(in crate::config) fn unused(file: &ProjectFile) -> Vec<Diagnostic> {

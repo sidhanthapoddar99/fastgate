@@ -43,7 +43,7 @@ impl Work<'_> {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        self.deciding(home, &dir, args, |verdicts, planned, languages| {
+        self.deciding(home, &dir, args, None, |verdicts, planned, languages| {
             let Some(verdicts) = verdicts else {
                 return Answered::default();
             };

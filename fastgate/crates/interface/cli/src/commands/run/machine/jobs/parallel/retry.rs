@@ -45,8 +45,12 @@ impl Driver<'_, '_> {
         let Some(args) = self.work.reuse else {
             return Revisions::new();
         };
-        self.work
-            .deciding(self.home, dir, args, |verdicts, config, languages| {
+        self.work.deciding(
+            self.home,
+            dir,
+            args,
+            Some(self.lease),
+            |verdicts, config, languages| {
                 let Some(mut verdicts) = verdicts else {
                     return Revisions::new();
                 };
@@ -66,7 +70,8 @@ impl Driver<'_, '_> {
                 verdicts.capture_preparation();
                 verdicts.part_snapshots(jobs);
                 verdicts.take_preparation()
-            })
+            },
+        )
     }
 
     pub(super) fn checked_steps(

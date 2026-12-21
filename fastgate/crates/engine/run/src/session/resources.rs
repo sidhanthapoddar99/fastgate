@@ -1,14 +1,27 @@
-//! Keep resource-bound commands out of the ordinary unbound launcher.
+//! Resource endpoints exist only during the consuming test launch.
+mod background;
+mod worker;
 use super::{
-    faulted,
-    target::{In, Leaf},
+    Request, StopReason, faulted,
+    target::{In, Leaf, Outcome},
 };
+use background::Server;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_resources::{Journal, Owner};
+use worker::Worker;
+
+use crate::verdict_cache::Run;
+use fastgate_base::fs::claimed::Claimed;
+use fastgate_exec::process::capture::Session;
+use fastgate_workspace::config::RunKind;
+use std::{path::Path, sync::Arc, time::Instant};
 
 pub trait ResourceGrant: Journal + Sync {
     fn owner(&self, engine: &str) -> Result<Owner, String>;
     fn cancelled(&self) -> bool;
+    fn scratch(&self, _path: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fn diagnostic(t: &In<'_>, why: String) -> Diagnostic {
@@ -28,4 +41,160 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
         t.dir.path().join(format!("{}.log", t.name)),
         diagnostic(t, why),
     ))
+}
+
+pub(super) struct Workers {
+    servers: Vec<Server>,
+    folders: Vec<tempfile::TempDir>,
+    pub(super) run: fastgate_workspace::config::Run,
+    capture: Arc<Session>,
+}
+
+impl Workers {
+    fn retire(mut self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for server in self.servers.iter_mut().rev() {
+            if let Err(why) = server.close() {
+                faults.push(why);
+            }
+        }
+        let (retired, why) = crate::process::finish_case_group();
+        if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
+            faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
+        }
+        for dir in self.folders.into_iter().rev() {
+            if dir.close().is_err() {
+                faults.push("could not remove private resource files".into());
+            }
+        }
+        faults
+    }
+
+    pub(super) fn close(self, t: &In<'_>, mut leaf: Leaf) -> Leaf {
+        for why in self.retire() {
+            leaf.report.diagnostics.push(diagnostic(t, why));
+            leaf.report.status = crate::TargetStatus::NotRun;
+            leaf.retired = false;
+            leaf.outcome = Outcome::Failed(StopReason::CouldNotRun);
+        }
+        leaf
+    }
+}
+
+pub(super) fn prepare(
+    req: &Request<'_>,
+    t: &In<'_>,
+    cache: Option<&Run<'_>>,
+) -> Result<Option<Workers>, String> {
+    if t.run.resources.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(t.run.kind, RunKind::Command { .. }) {
+        return Err("resource requires an ordinary command".into());
+    }
+    if t.filter
+        .is_some_and(|f| !f.matches(&crate::command::CommandRunner::whole(t.name)))
+    {
+        return Ok(None);
+    }
+    let (loaded, grant) = req
+        .languages
+        .resources
+        .ok_or("resource grant unavailable")?;
+    if grant.cancelled() {
+        return Err("resource acquisition cancelled".into());
+    }
+    let until = Instant::now()
+        .checked_add(t.run.timeout)
+        .ok_or("resource deadline overflow")?;
+    let capture = Session::under(t.slice, |p| grant.scratch(p))
+        .map_err(|_| "cannot supervise resource commands")?;
+    let stage = capture
+        .begin_staging()
+        .map_err(|_| "cannot stage private resources")?;
+    let mut workers = Workers {
+        run: t.run.clone(),
+        folders: Vec::new(),
+        capture: Arc::new(capture),
+        servers: Vec::new(),
+    };
+    let batch = Batch {
+        loaded,
+        grant,
+        until,
+        stage: &stage,
+    };
+    if let Err(why) = batch.launch(t, cache, &mut workers) {
+        let mut faults = vec![why];
+        faults.extend(workers.retire());
+        return Err(faults.join(". "));
+    }
+    Ok(Some(workers))
+}
+
+struct Batch<'a> {
+    loaded: &'a fastgate_workspace::config::Loaded,
+    grant: &'a dyn ResourceGrant,
+    until: Instant,
+    stage: &'a Path,
+}
+
+impl Batch<'_> {
+    fn launch(
+        &self,
+        t: &In<'_>,
+        cache: Option<&Run<'_>>,
+        workers: &mut Workers,
+    ) -> Result<(), String> {
+        for name in &t.run.resources {
+            let spec = &self.loaded.project.resource[name].value;
+            if !spec.supervised() {
+                return Err("resource launch is not yet supported".into());
+            }
+            let folder =
+                tempfile::tempdir_in(self.stage).map_err(|_| "cannot claim resource scratch")?;
+            let dir = Claimed::claim(&folder.path().join("data"))?;
+            workers.folders.push(folder);
+            let mut worker = Worker {
+                servers: &mut workers.servers,
+                root: &self.loaded.root,
+                grant: self.grant,
+                capture: &workers.capture,
+                until: self.until,
+                dir: &dir,
+            };
+            worker.start(
+                spec,
+                cache
+                    .map(|c| c.launch_identity(t.name, name))
+                    .transpose()?
+                    .flatten(),
+                &mut workers.run.env,
+                t,
+            )?;
+            if let Some(database) = t
+                .run
+                .database
+                .as_ref()
+                .and_then(|n| self.loaded.project.database.get(n))
+                && database.value.env.keys().any(|k| {
+                    workers
+                        .run
+                        .env
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(k) && !t.run.env.contains_key(key))
+                })
+            {
+                return Err("resource output collides with a database binding".into());
+            }
+        }
+        if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
+            return Err("resource startup interrupted".into());
+        }
+        workers.run.timeout = self
+            .until
+            .checked_duration_since(Instant::now())
+            .ok_or("resource setup exceeded the test deadline")?;
+        Ok(())
+    }
 }

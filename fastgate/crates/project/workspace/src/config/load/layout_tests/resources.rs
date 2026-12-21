@@ -333,3 +333,23 @@ fn a_literal_identity_brace_needs_no_probe() {
         (API, &api(BOUND)),
     ]);
 }
+
+#[test]
+fn a_stop_command_has_no_output_channel() {
+    let text = SERVICE.replace("stop: []", "stop: [{run: [cleanup, '{output}']}]");
+    assert!(
+        refused(&[(MAIL, &text), (API, &api(BOUND))])
+            .iter()
+            .any(|d| d.1 == MAIL)
+    );
+}
+
+#[test]
+fn only_a_completed_command_can_export_values() {
+    let text = "inputs: []\nstart: [{run: [serve, '{output}'], background: true}]\nready: [{run: [probe]}]\nstop: []";
+    assert!(
+        refused(&[(MAIL, text), (API, &api(BOUND))])
+            .iter()
+            .any(|d| d.1 == MAIL && d.2 == Some(2))
+    );
+}

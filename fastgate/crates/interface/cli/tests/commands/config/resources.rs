@@ -202,3 +202,6 @@ fn check_warns_once_per_added_resource_file_without_running_commands() {
     assert_eq!(added, 1, "{doc}");
     assert!(!root.join("invoked").exists());
 }
+
+#[cfg(target_os = "linux")]
+mod workers;
