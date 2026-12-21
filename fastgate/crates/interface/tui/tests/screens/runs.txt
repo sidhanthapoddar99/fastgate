@@ -7,19 +7,19 @@
  │ 4     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
  │ 5     │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown   │
  │ 6     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
- │ 7     │ ╭ Runs ──────────────────────── 6 of 16, the newest 16 are listed ─╮
- │ ·     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
- │ ·     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
- │ 8     │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ 9 !1  │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ ·     │ │ 13:55      ✓   ● notebook  gate                             24s  │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 7     │ ╭ Runs ──────────────────────── 4 of 16, the newest 16 are listed ─╮
+ │ ·     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME  │
+ │ ·     │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s  │
+ │ 8     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s  │
+ │ 9 !1  │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s  │
+ │ ·     │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s  │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Details ─────────────────────────────────────────────────────────╮
- │       │ │ Time         2m 41s  no usual time yet                           │
- │       │ │ Project      harbor                                              │
+ │ ?     │ │ Time         2m 41s  no usual time yet                           │
+ │ ·     │ │ Project      harbor                                              │
  │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
+ │       │ │ Started      14:27, by Claude Code                               │
+ │       │ │ Ran on       this machine, dev-desktop                           │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
@@ -32,36 +32,36 @@
  │                    │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
  │ Speed            4 │ │ 2 minutes ago  │ │ ✗41 !3 –5    │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
  │ Disk             5 │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
- │ Analytics        6 │ ╭ Runs ────────────────────────────────────────────╮ ╭ Details ─── ✗ 3 of 1,395 tests failed ─╮
- │ Improve          7 │ │ STARTED      PROJECT    WHAT RAN           TIME  │ │ Project      harbor                    ▐
- │                    │ │ 14:27     ✓  ● harbor   gate             2m 41s  │ │ Folder       ~/projects/harbor/        ▐
- │ Remote CI        · │ │ 14:24     ✗  ● harbor   web                 58s  │ │              .worktrees/slot-3         ▐
- │ Slop guard       · │ │ 14:19     ✓  ● fastgate gate             3m 12s  │ │ Started      Fri 16:48, by Antigravity ▐
- │                    │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │ Ran on       this machine, dev-desktop ▐
- │ Settings           │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │ System       Ubuntu 24.04.1 LTS ·      ▐
- │ In force         8 │ │ 13:55     ✓  ● notebook gate                24s  │ │              x86_64                    ▐
- │ Global        !1 9 │ │ 13:48     !  ● lumen    gate                 6s  │ │ Time         3m 26s  24s more than the ▐
- │ Project          · │ │ 13:40     ✓  ● docs-si… gate                11s  │ │              usual 2m 44s + 18s wait   ▐
- │ Project local    · │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Why          assertion: rename returns ▐
- │ Export           · │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              200                       ▐
- │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              …pi/tests/projects.rs:161 ▐
- │ Help             ? │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │ Reused       3 of 5                    ▐
- │ Integrations     · │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ ── Run it again ────── [copy] c copies ▐
- │                    │ │ Thu 17:05 ✓  ● harbor   gate             2m 50s  │ │ │ fastgate gate                        ▐
- │ Machine            │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │                                        ▐
- │ Processor      72% │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │ ── Where the time went ─ 3m 26s in all ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ···░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ ▐
- │ 18.8/23.1/32       │ │                                                  │ │ · waited in line 18s   ░ got ready 8s  ▐
- │                    │ │                                                  │ │ ▓ built 1m 52s   █ tested 1m 04s       │
- │ Memory         65% │ │                                                  │ │ ▒ finished up 4s                       │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ── What it used ────────────────────── │
- │                    │ │                                                  │ │ Threads      12.2 of 24 busy on        │
- │ Writes    212 MB/s │ │                                                  │ │              average                   │
- │                    │ │                                                  │ │              ━━━━━━━━━━━━────────────  │
- │ fastgate slot-3    │ │                                                  │ │ Idle         49% of the thread time it │
- │ ○ this project     │ │                                                  │ │              held, 34m 33s in all      │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰─────────── ↓ 13 below, J or the wheel ─╯
+ │ Analytics        6 │ ╭ Runs ─────────────────────────────────────────────────── 9 of 16, the newest 16 are listed ─╮
+ │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                 │
+ │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓████████████▒ │
+ │ Remote CI        · │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
+ │ Slop guard       · │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░█████████████████████▒ │
+ │                    │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░ ! │
+ │ Settings           │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░██████████████████▒▒ │
+ │ In force         8 │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒ │
+ │ Global        !1 9 │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ │
+ │ Project          · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │
+ │ Project local    · │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ │
+ │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ──────────────────────────────────────────────────────── ✗ 3 of 1,395 tests failed ─╮
+ │ Help             ? │ │ Project      harbor                                                                         ▐
+ │ Integrations     · │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                            ▐
+ │                    │ │ Started      Fri 16:48, by Antigravity                                                      ▐
+ │ Machine            │ │ Ran on       this machine, dev-desktop                                                      ▐
+ │ Processor      72% │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                    ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                              ▐
+ │ 18.8/23.1/32       │ │ Why          assertion: rename returns 200                 crates/api/tests/projects.rs:161 ▐
+ │                    │ │ Reused       3 of 5                                                                         ▐
+ │ Memory         65% │ │ ── Run it again ─────────────────────────────────────────────────────────── [copy] c copies │
+ │ ━━━━━━━━━━━╸────── │ │ │ fastgate gate                                                                             │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                             │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────── 3m 26s in all │
+ │ Writes    212 MB/s │ │ ········░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████████▒▒ │
+ │                    │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   ▒ finished up 4s │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │ ── What it used ─────────────────────────────────────────────────────────────────────────── │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                    ? explain  q quit
 === a failed gate at 160 by 48 ===
@@ -73,44 +73,44 @@
  │                    │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
  │ Speed            4 │ │ in slot-2, 2 minutes ago    │ │ ✗ 41  ! 3  – 5     │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
  │ Disk             5 │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
- │ Analytics        6 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────── ✗ 3 of 1,395 tests failed ─╮
- │ Improve          7 │ │ STARTED        PROJECT     WHAT RAN                              TIME  │ │ Project      harbor                                      │
- │                    │ │ 14:27      ✓   ● harbor    gate                                2m 41s  │ │ Folder       ~/projects/harbor/.worktrees/slot-3         │
- │ Remote CI        · │ │ 14:24      ✗   ● harbor    web                                    58s  │ │ Started      Fri 16:48, by Antigravity                   │
- │ Slop guard       · │ │ 14:19      ✓   ● fastgate  gate                                3m 12s  │ │ Ran on       this machine, dev-desktop                   │
- │                    │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ System       Ubuntu 24.04.1 LTS · x86_64                 │
- │ Settings           │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time         3m 26s  24s more than the usual 2m 44s +    │
- │ In force         8 │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              18s wait                                    │
- │ Global        !1 9 │ │ 13:48      !   ● lumen     gate                                    6s  │ │ Why          assertion: rename returns 200               │
- │ Project          · │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │              crates/api/tests/projects.rs:161            │
- │ Project local    · │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Reused       3 of 5                                      │
- │ Export           · │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ ── Run it again ──────────────────────── [copy] c copies │
- │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │ │ fastgate gate                                          │
- │ Help             ? │ │▌Fri 16:48  ✗!  ● harbor    gate                                3m 26s  │ │                                                          │
- │ Integrations     · │ │ Fri 15:21  ✗   ● fastgate  lint                                   21s  │ │ ── Where the time went ─────────────────── 3m 26s in all │
- │                    │ │ Thu 17:05  ✓   ● harbor    gate                                2m 50s  │ │ ·····░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████▒ │
- │                    │ │ Thu 16:40  ✓   ● harbor    gate                                2m 44s  │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   │
- │                    │ │ Thu 15:20  ✓   ● harbor    gate                                2m 40s  │ │ █ tested 1m 04s   ▒ finished up 4s                       │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── What it used ──────────────────────────────────────── │
- │                    │ │                                                                        │ │ Threads      ━━━━━━━╸───────  12.2 of 24 busy on average │
- │                    │ │                                                                        │ │ Idle         49% of the thread time it held, 34m 33s in  │
- │                    │ │                                                                        │ │              all                                         │
- │                    │ │                                                                        │ │ Memory       8.9 GiB on average, 13.1 GiB at most of     │
- │ Machine            │ │                                                                        │ │              24.0 GiB                                    │
- │ Processor      72% │ │                                                                        │ │              ━━━━━━━━━━━━━───────────                    │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ Written      11.4 GB to disk                             │
- │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── 6 targets and checks ──────────────── 3 ran, 3 reused │
- │ Memory         65% │ │                                                                        │ │                 When it ran                         Took │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ ✗ api               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████   2m 56s │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ ✓ web               ▓▓▓█████                         52s │
- │                    │ │                                                                        │ │ ✓ lint              █                                 9s │
- │ Writes    212 MB/s │ │                                                                        │ │ ✓ vector        reused, saved 1m 44s                     │
- │                    │ │                                                                        │ │ ✓ db-migrations reused, saved 49s                        │
- │ fastgate slot-3    │ │                                                                        │ │ ✓ types         reused                                   │
- │ ○ this project     │ │                                                                        │ │                                                          │
- ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+ │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT                   WROTE    REUSED │
+ │                    │ │ 14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.4 GB    4 of 5 │
+ │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓▓▓▓▓████████████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
+ │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    5.2 GB  11 of 12 │
+ │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████▒    5.9 GB    0 of 1 │
+ │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    6.9 GB    0 of 1 │
+ │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░░████████████████████████████▒    300 MB    3 of 4 │
+ │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ !         —         — │
+ │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░░░████████████████████████▒▒▒    1.0 GB    1 of 2 │
+ │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒         —    6 of 6 │
+ │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,212    7.3 GB    0 of 1 │
+ │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████▒    6.2 GB    0 of 1 │
+ │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓██████▒ ✗ 3 of 1,395   11.4 GB    3 of 5 │
+ │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░██████████████████▒ ✗ plan.rs:88      0 GB         — │
+ │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3    ● Agy        2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3    ● Agy        2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    8.9 GB    3 of 5 │
+ │                    │ │                                                                                                                                     │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ──────────────────────────────────────────────────────────────────────────────────────────────── ✗ 3 of 1,395 tests failed ─╮
+ │                    │ │ Project      harbor                                                                                                                 ▐
+ │                    │ │ Folder       ~/projects/harbor/.worktrees/slot-3                                                                                    ▐
+ │                    │ │ Started      Fri 16:48, by Antigravity                                                                                              ▐
+ │ Machine            │ │ Ran on       this machine, dev-desktop                                                                                              ▐
+ │ Processor      72% │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                                            ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait                                                                      ▐
+ │ 18.8/23.1/32       │ │ Why          assertion: rename returns 200                                                         crates/api/tests/projects.rs:161 ▐
+ │                    │ │ Reused       3 of 5                                                                                                                 ▐
+ │ Memory         65% │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────── [copy] c copies │
+ │ ━━━━━━━━━━━╸────── │ │ │ fastgate gate                                                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                                                     │
+ │                    │ │ ── Where the time went ────────────────────────────────────────────────────────────────────────────────────────────── 3m 26s in all │
+ │ Writes    212 MB/s │ │ ···········░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████████████████▒▒▒ │
+ │                    │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   ▒ finished up 4s                                         │
+ │ fastgate slot-3    │ │                                                                                                                                     │
+ │ ○ this project     │ │ ── What it used ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                                                            ? explain  q quit
 === a failed gate at 200 by 46 ===
@@ -123,23 +123,23 @@
  │ Speed            4 │ │ in slot-2, 2 minutes ago            │ │ ✗ 41  ! 3  – 5             │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
  │ Disk             5 │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
  │ Analytics        6 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ─────────────────────────────────────── ✗ 3 of 1,395 tests failed ─╮
- │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN      TIME   · ░ ▓ █ ▒                       WROTE │ │ Project      harbor                                                        │
- │                    │ │ 14:27      ✓ passed    harbor     gate        2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           │
- │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web            58s   ░▓▓▓▓▓█████████▒ ✗ 1 of 183    1.9 GB │ │ Started      Fri 16:48, by Antigravity                                     │
- │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB │ │ Ran on       this machine, dev-desktop                                     │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   │
- │ Settings           │ │ 14:02      ✗ failed    harbor     api         2m 20s   ░▓▓▓▓▓▓▓█████▒ ✗ 3 of 1,212    6.9 GB │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Why          assertion: rename returns 200                                 │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate            6s   ░░░░░░░░░░░░░░░░░░░░░░░░░ !         — │ │              crates/api/tests/projects.rs:161                              │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │ Reused       3 of 5                                                        │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │ ── Run it again ────────────────────────────────────────── [copy] c copies │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         2m 31s   ░▓▓▓▓▓▓▓█████▒ ✗ 3 of 1,212    7.3 GB │ │ │ fastgate gate                                                            │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │                                                                            │
- │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        3m 26s   ·░▓▓▓▓▓▓▓████▒ ✗ 3 of 1,395   11.4 GB │ │ ── Where the time went ───────────────────────────────────── 3m 26s in all │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint           21s   ░████████████▒ ✗ plan.rs:88      0 GB │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   │
- │                    │ │ Thu 16:40  ✓ passed    harbor     gate        2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │ ▒ finished up 4s                                                           │
- │                    │ │ Thu 15:20  ✓ passed    harbor     gate        2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB │ │                                                                            │
+ │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                  │ │ Project      harbor                                                        │
+ │                    │ │ 14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-3                           │
+ │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓████████▒ ✗ 1 of 183 │ │ Started      Fri 16:48, by Antigravity                                     │
+ │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ Ran on       this machine, dev-desktop                                     │
+ │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                   │
+ │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ Time         3m 26s  24s more than the usual 2m 44s + 18s wait             │
+ │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░██████████████████████▒ │ │ Why          assertion: rename returns 200                                 │
+ │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │              crates/api/tests/projects.rs:161                              │
+ │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░███████████████████▒▒ │ │ Reused       3 of 5                                                        │
+ │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │ ── Run it again ────────────────────────────────────────── [copy] c copies │
+ │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ │ fastgate gate                                                            │
+ │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │                                                                            │
+ │ Help             ? │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │ ── Where the time went ───────────────────────────────────── 3m 26s in all │
+ │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │
+ │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ · waited in line 18s   ░ got ready 8s   ▓ built 1m 52s   █ tested 1m 04s   │
+ │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │ ▒ finished up 4s                                                           │
+ │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒ │ │                                                                            │
  │                    │ │                                                                                              │ │ ── What it used ────────────────────────────────────────────────────────── │
  │                    │ │                                                                                              │ │ Threads      ━━━━━━━━━━━━────────────  12.2 of 24 busy on average          │
  │                    │ │                                                                                              │ │ Idle         49% of the thread time it held, 34m 33s in all                │

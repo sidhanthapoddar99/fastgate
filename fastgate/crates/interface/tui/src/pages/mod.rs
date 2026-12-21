@@ -127,6 +127,19 @@ impl Page {
         }
     }
 
+    /// The cells inside its box the page's list needs for its core columns. The detail stands
+    /// beside the list only where the list keeps them, and goes under it where it does not.
+    /// Now, Disk, Improve and Analytics have a narrow form made to stand beside the detail, which
+    /// says what the form leaves out, so they need no more than a list beside it always has.
+    pub(crate) fn least_list(self) -> u16 {
+        match self {
+            Self::Runs => runs::least_list(),
+            Self::Errors => errors::least_list(),
+            Self::Speed => speed::least_list(),
+            _ => 0,
+        }
+    }
+
     /// The setup pages, which show settings, not what happened, so they have no days.
     pub(crate) fn is_setup(self) -> bool {
         matches!(
