@@ -43,7 +43,7 @@ mod tests {
             ("fastgate.toml", ""),
             (".fastgate/resources/web.yaml", resource),
             (
-                ".fastgate/boundaries/a.toml",
+                ".fastgate/boundaries/api.toml",
                 "paths=['**']\n[target.a]\nrunner='command'\ncommand=['true']\nresources=['web']\n",
             ),
         ] {
