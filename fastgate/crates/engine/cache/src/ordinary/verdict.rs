@@ -158,7 +158,9 @@ impl Results {
             let marker =
                 path.with_file_name(attempt.marker.file_name().expect("target marker name"));
             if lookup::disabled(&marker) {
-                return Err(Unkeyable("the target's results cache is disabled".into()));
+                return Err(Unkeyable::new(
+                    "the target's results cache is disabled".into(),
+                ));
             }
             publish(
                 path,

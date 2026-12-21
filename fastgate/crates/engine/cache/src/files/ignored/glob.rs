@@ -70,9 +70,23 @@ impl Globs {
 
     /// The config names the path or a folder above it, or a link leads there.
     pub(super) fn named(&self, path: &str) -> bool {
+        self.inside(path)
+            .is_some_and(|own| self.reads.includes(own))
+            || self.named_besides_reads(path)
+    }
+
+    /// Whether a cache folder counts: a glob spells it out, or something besides a read's wildcard
+    /// names it. A cache holds nothing a test needs, so `app/**` does not open Python's
+    /// `__pycache__`, whose bytecode the source beside it decides, and which Python never loads
+    /// without that source.
+    pub(super) fn opens_cache(&self, folder: &str) -> bool {
+        self.spells(folder) || self.named_besides_reads(folder)
+    }
+
+    /// A rewrite, the boundary's own include or a whole folder names the path.
+    fn named_besides_reads(&self, path: &str) -> bool {
         let globs = |path: &Path| {
             self.also.includes(path)
-                || self.reads.includes(path)
                 || self.scope.as_ref().is_some_and(|scope| {
                     path.to_str()
                         .is_some_and(|name| scope.explicitly_includes(name))

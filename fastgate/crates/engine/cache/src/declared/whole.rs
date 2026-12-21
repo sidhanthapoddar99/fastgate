@@ -163,7 +163,7 @@ impl Whole {
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
-            return Err(Unkeyable(why.into()));
+            return Err(Unkeyable::new(why.into()));
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
@@ -348,6 +348,12 @@ impl Whole {
     /// The digest of the stamps of the folders of declared reads, or `None` with no such folder.
     pub(super) fn folder_stamps(&self) -> Option<[u8; 32]> {
         self.ignored.folder_stamps()
+    }
+
+    /// Each folder of a declared read with the digest of its stamp, which
+    /// [`Self::folder_stamps`] joins.
+    pub(super) fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
+        self.ignored.folder_stamp_rows()
     }
 
     /// Feeds what [`Whole::verify_unchanged`] compares into `hash`, but the stamps of the folders
@@ -542,7 +548,7 @@ fn ignored(
     let read = || {
         let scope =
             target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
-        let scope = scope.transpose().map_err(Unkeyable)?;
+        let scope = scope.transpose().map_err(Unkeyable::new)?;
         files
             .ignored_for(&entries, &key.0, until, (scope, &listing.observed))
             .map(Arc::new)

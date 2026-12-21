@@ -264,10 +264,11 @@ impl super::Reach {
         if self.declared_paths.is_empty() {
             return Ok(());
         }
-        let dir = fastgate_base::fs::Beneath::open(root).map_err(|e| Unkeyable(e.to_string()))?;
+        let dir =
+            fastgate_base::fs::Beneath::open(root).map_err(|e| Unkeyable::new(e.to_string()))?;
         for path in &self.declared_paths {
             let invalid = || {
-                Unkeyable(format!(
+                Unkeyable::new(format!(
                     "cannot verify the data file {} under cache.data-names",
                     path.display()
                 ))

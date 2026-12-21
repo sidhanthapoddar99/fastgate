@@ -5,8 +5,8 @@
 //! - a fresh 17-target run with no edit still stores all 17 passes
 
 use super::{
-    Checkout, DECLARED, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning, stale_cause,
-    targets, two_targets,
+    Checkout, DECLARED, LEAF2_ASSERT_3, ONE_THREAD, PASS_3, USES_MATHLIB, assert_no_stale_warning,
+    stale_cause, targets, two_targets,
 };
 use crate::common::{assert_reused, target, write_script};
 
@@ -178,4 +178,54 @@ fn assert_only_the_compiler_changed(doc: &serde_json::Value) {
         cause.contains("compiler changed") && !cause.contains("files"),
         "compiler-only FG6034 must say compiler changed, never files: {cause}"
     );
+}
+
+/// A build that makes a folder beside a read, here a `target` folder that counts for nothing,
+/// moves only the stamp of the folder that holds the read: every file the target reads stays the
+/// same. FG6034 says so and names the folder, never a file.
+#[test]
+fn a_build_that_makes_a_folder_beside_a_read_names_that_folder() {
+    let settings = format!("{DECLARED}reads = ['mathlib/data.txt']\n");
+    let config = format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], &settings));
+    let crates = [
+        ("mathlib", "", PASS_3),
+        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
+        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
+    ];
+    let build = "fn main() {\n    let made = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"target\");\n    std::fs::create_dir_all(made).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
+    let checkout = Checkout::new(&config, &crates, |root| {
+        crate::common::write(root, "mathlib/data.txt", "good\n");
+        crate::common::write(root, "mathlib/build.rs", build);
+        crate::common::write(root, ".gitignore", "target/\n");
+    });
+    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
+    assert_eq!(exit, 0, "{doc}");
+    let cause = stale_cause(&doc);
+    assert!(cause.contains("a name was made or removed"), "{cause}");
+    assert!(
+        cause.contains("(mathlib)"),
+        "names the folder alone: {cause}"
+    );
+    assert!(!cause.contains("no file named"), "{cause}");
+}
+
+/// A read at the top of the checkout stamps the top itself. A cold build makes `target` there, so
+/// FG6034 names the top as `.`, never as a protected name.
+#[test]
+fn a_cold_build_beside_a_read_at_the_top_names_the_top() {
+    let settings = format!("{DECLARED}reads = ['data.txt']\n");
+    let config = format!("{ONE_THREAD}{}", targets(&["leaf", "leaf2"], &settings));
+    let crates = [
+        ("mathlib", "", PASS_3),
+        ("leaf", USES_MATHLIB, LEAF2_ASSERT_3),
+        ("leaf2", USES_MATHLIB, LEAF2_ASSERT_3),
+    ];
+    let checkout = Checkout::new(&config, &crates, |root| {
+        crate::common::write(root, "data.txt", "good\n");
+    });
+    let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
+    assert_eq!(exit, 0, "{doc}");
+    let cause = stale_cause(&doc);
+    assert!(cause.contains("a name was made or removed"), "{cause}");
+    assert!(cause.contains("(.)"), "names the top: {cause}");
 }

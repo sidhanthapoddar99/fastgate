@@ -131,6 +131,7 @@ impl Driver<'_, '_> {
             shared_metadata: None,
             before_handoff: None,
             coordinator_snapshot: None,
+            coordinator_folders: None,
             started_at: None,
             steps: Some(SharedSteps {
                 recipe: steps.recipe.to_vec(),

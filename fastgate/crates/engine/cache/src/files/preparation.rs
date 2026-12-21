@@ -511,5 +511,5 @@ fn remaining(until: Instant) -> Result<(), Unkeyable> {
 }
 
 fn unavailable() -> Unkeyable {
-    Unkeyable("shared preparation could not verify every file and folder revision".into())
+    Unkeyable::new("shared preparation could not verify every file and folder revision".into())
 }

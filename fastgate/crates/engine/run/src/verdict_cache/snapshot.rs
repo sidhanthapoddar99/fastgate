@@ -122,15 +122,17 @@ impl Snapshot {
             advice,
         )?;
         if self.toolchain_digest() != after.toolchain_digest() {
-            return Err(Unkeyable("the toolchain changed during the command".into()));
+            return Err(Unkeyable::new(
+                "the toolchain changed during the command".into(),
+            ));
         }
         if let Some(image) = containers::changed(&self.facts, &after.facts) {
-            return Err(Unkeyable(format!(
+            return Err(Unkeyable::new(format!(
                 "the image `{image}` changed during the command"
             )));
         }
         if self.facts != after.facts {
-            return Err(Unkeyable(
+            return Err(Unkeyable::new(
                 "the packages or their test targets changed during the command".into(),
             ));
         }
@@ -264,7 +266,12 @@ impl Reader<'_> {
         let state = self
             .answers
             .database_state(name, moment, self.languages.databases());
-        Ok(Some(("database".into(), state.map_err(Unkeyable)?)))
+        // Its state starts nothing and pulls no image, so a state that cannot be told, such as one
+        // whose image Docker does not hold, leaves the target with no key by nature.
+        Ok(Some((
+            "database".into(),
+            state.map_err(Unkeyable::keyless)?,
+        )))
     }
 
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
@@ -502,7 +509,7 @@ impl Reader<'_> {
                 launched,
                 steps,
             )
-            .map_err(Unkeyable)?,
+            .map_err(Unkeyable::new)?,
         );
         Ok(facts)
     }
@@ -524,7 +531,7 @@ impl Reader<'_> {
             own.extend(run.kind.arguments().cloned());
         }
         if let RunKind::PerFile(per_file) = &run.kind {
-            let matcher = per_file.matcher().map_err(Unkeyable)?;
+            let matcher = per_file.matcher().map_err(Unkeyable::new)?;
             own.extend(
                 listing
                     .inventory()
@@ -695,9 +702,9 @@ impl Reader<'_> {
         };
         self.languages
             .snapshot_inputs(&self.loaded.root, run, launched, &ask, self.audit)
-            .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?
+            .ok_or_else(|| Unkeyable::new("this runner does not name its toolchain yet".into()))?
             .map(Some)
-            .map_err(Unkeyable)
+            .map_err(Unkeyable::new)
     }
 }
 
@@ -730,7 +737,7 @@ fn counted(
 ) -> Result<bool, Unkeyable> {
     let Some(looked) = looked(&loaded.root, &read.looks) else {
         let why = "a path that the reads table looks for is a link, or cannot be read";
-        return Err(Unkeyable(why.to_owned()));
+        return Err(Unkeyable::new(why.to_owned()));
     };
     let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
         glob: glob.clone(),
@@ -785,7 +792,7 @@ fn scope(
                 .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
         })
     {
-        return Err(Unkeyable("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
+        return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }
     Ok(inputs)
 }
@@ -809,7 +816,9 @@ fn moved<'q>(query: &'q ToolQuery, (cwd, asked): (&Path, &Path)) -> Cow<'q, Tool
 fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path, Unkeyable> {
     if !prepared && matches!(cwd.try_exists(), Ok(false)) {
         let shown = cwd.strip_prefix(root).unwrap_or(cwd).display();
-        return Err(Unkeyable(format!("its `cwd`, `{shown}`, does not exist")));
+        return Err(Unkeyable::new(format!(
+            "its `cwd`, `{shown}`, does not exist"
+        )));
     }
     Ok(super::tools::asked_from(cwd, prepared))
 }
