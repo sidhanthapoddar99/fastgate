@@ -46,11 +46,11 @@ impl Worker<'_> {
             .commands()
             .map(|step| self.tool_chains(step, &env, &vars).ok())
             .collect();
-        for tools in tools.iter().flatten().flat_map(|(_, commands)| {
-            commands
-                .iter()
-                .filter_map(|(_, _, result)| result.as_ref().ok())
-        }) {
+        for tools in tools
+            .iter()
+            .flatten()
+            .flat_map(|(_, commands)| commands.values().flatten())
+        {
             names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         }
         names.push(

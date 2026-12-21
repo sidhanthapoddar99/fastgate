@@ -136,9 +136,9 @@ impl Worker<'_> {
         }
         let mut tools = BTreeMap::new();
         for step in spec.identity.iter().chain(&spec.prepare) {
-            let (complete, chains) = self.tool_chains(step, env, &vars)?;
-            complete?;
-            for (_, _, chain) in chains {
+            let (discovery, chains) = self.tool_chains(step, env, &vars)?;
+            discovery?;
+            for chain in chains.into_values() {
                 tools.extend(chain?);
             }
         }
@@ -201,18 +201,18 @@ impl Worker<'_> {
             .get("PATH")
             .ok_or("missing resource tool search path")?;
         let words = crate::resource_command::evidence_words(step, vars);
-        let mut commands =
-            std::collections::BTreeSet::from([(search.clone(), step.run.value[0].clone())]);
-        let complete =
-            crate::verdict_cache::collect_tools(self.root, search, &words, &mut commands);
+        // The direct program remains known even when its inner command
+        // is opaque. Only a live handoff can rely on partial evidence.
+        let mut commands = std::collections::BTreeSet::from([step.run.value[0].clone()]);
+        let discovery = crate::verdict_cache::inner_tools(self.root, search.as_ref(), &words)
+            .map(|inner| commands.extend(inner));
         Ok((
-            complete,
+            discovery,
             commands
                 .into_iter()
-                .map(|(path, name)| {
-                    effective.insert("PATH".into(), path.clone());
+                .map(|name| {
                     let chain = proof::chain(self.root, &name, &effective);
-                    (path, name, chain)
+                    (name, chain)
                 })
                 .collect(),
         ))
@@ -221,5 +221,5 @@ impl Worker<'_> {
 
 type Chains = (
     Result<(), String>,
-    Vec<(String, String, Result<proof::Tools, String>)>,
+    BTreeMap<String, Result<proof::Tools, String>>,
 );

@@ -23,9 +23,7 @@ mod proof;
 mod python;
 mod reach;
 mod resources;
-pub(crate) use reach::{
-    collect_tools, inner_tools, resource_calls, resource_scripts, shell_source,
-};
+pub(crate) use reach::{inner_tools, resource_calls, resource_scripts, shell_source};
 pub(crate) use resources::{portable_settings, preparation_inputs, resource_names};
 mod rewrites;
 mod self_selecting;

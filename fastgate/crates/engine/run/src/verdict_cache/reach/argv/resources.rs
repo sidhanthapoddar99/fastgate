@@ -27,18 +27,44 @@ pub(crate) fn inner_tools(
     search: &std::ffi::OsStr,
     words: &[String],
 ) -> Result<BTreeSet<String>, String> {
-    let mut names = BTreeSet::new();
-    collect_tools(
-        root,
-        search.to_str().ok_or("invalid resource PATH")?,
-        words,
-        &mut names,
-    )?;
-    Ok(names.into_iter().map(|(_, name)| name).collect())
+    let mut names: BTreeSet<_> = argv::wrapped(words)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let Some(body) = shell_source(words) else {
+        return Ok(names);
+    };
+    let parsed = shell::parse_with_settings(body);
+    let unstable =
+        "resource shell commands must keep the project directory and tool search path fixed";
+    if parsed.unknown
+        || !parsed.computed.is_empty()
+        || parsed.settings.iter().any(|s| s.starts_with("PATH="))
+    {
+        return Err(unstable.into());
+    }
+    for call in parsed.calls {
+        let inner = argv::program(&call.words);
+        if inner.first().is_some_and(|cmd| {
+            matches!(
+                cmd.as_str(),
+                "cd" | "pushd" | "popd" | "eval" | "." | "source" | "alias" | "hash" | "builtin"
+            )
+        }) || shell_source(inner).is_some()
+            || call.words.iter().any(|s| s.starts_with("PATH="))
+        {
+            return Err(unstable.into());
+        }
+        names.extend(argv::wrapped(&call.words)?.into_iter().map(str::to_owned));
+        if let Some(tool) = call.words.first()
+            && (!shell_builtin(tool)
+                || fastgate_base::executable::which(root, search, tool).is_some())
+        {
+            names.insert(tool.clone());
+        }
+    }
+    Ok(names)
 }
-
-mod lookup;
-pub(crate) use lookup::collect_tools;
 
 /// File operands that an interpreter executes, distinct from the data
 /// arguments following a verified script.

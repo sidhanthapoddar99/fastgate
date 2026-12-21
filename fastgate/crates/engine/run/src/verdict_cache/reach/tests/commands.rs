@@ -435,3 +435,9 @@ fn common_script_has_two_independent_command_contexts() {
         );
     }
 }
+
+#[test]
+fn env_split_does_not_swallow_a_literal_program() {
+    let words = ["env", "-S", "serve"].map(String::from);
+    assert_eq!(super::super::argv::program(&words), ["serve"]);
+}

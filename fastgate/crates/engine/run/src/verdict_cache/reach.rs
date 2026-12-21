@@ -10,9 +10,7 @@ mod proof;
 pub use proof::check_data_names;
 mod shell;
 
-pub(crate) use argv::resources::{
-    collect_tools, inner_tools, resource_calls, resource_scripts, shell_source,
-};
+pub(crate) use argv::resources::{inner_tools, resource_calls, resource_scripts, shell_source};
 mod source;
 pub(super) use source::Sources;
 mod recipes;

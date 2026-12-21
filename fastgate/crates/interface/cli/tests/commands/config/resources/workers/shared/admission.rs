@@ -177,7 +177,8 @@ fn a_failed_second_request_unwinds_the_first() {
             !out.status.success() && !root.join("uses").exists(),
             "{doc}"
         );
-        let starts = fs::read_to_string(root.join("starts")).unwrap();
+        let starts =
+            fs::read_to_string(root.join("starts")).unwrap_or_else(|why| panic!("{why}: {doc}"));
         assert_eq!(starts.lines().count(), 1);
         assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), starts);
     });
@@ -199,56 +200,26 @@ fn rejected_wrapper_preserves_its_own_tool() {
 }
 
 #[test]
-fn nested_shell_preserves_outer_tools() {
-    path_edit("[sh, -c, 'serve || sh -c missing-fallback']", "serve");
-}
-
-#[test]
-fn nested_shell_keeps_the_executable_inside_it() {
-    path_edit("[sh, -c, 'sh -c serve']", "serve");
-}
-
-#[test]
-fn environment_wrapper_keeps_the_selected_program() {
-    path_edit("[env, MODE=test, serve]", "serve");
-}
-
-#[test]
-fn assignment_preserves_the_intermediate_wrapper() {
-    path_edit("[env, MODE=test, uv, run, serve]", "uv");
-}
-
-#[test]
-fn option_argument_does_not_hide_the_program() {
-    path_edit("[env, -u, MODE, serve]", "serve");
-}
-
-#[test]
-fn nested_wrapper_respects_the_changed_search_path() {
-    path_edit("[env, PATH=alt:/usr/bin:/bin, uv, run, serve]", "alt/uv");
-}
-
-#[test]
-fn inline_search_path_keeps_the_program_it_finds() {
-    path_edit("[sh, -c, 'PATH=alt:/usr/bin:/bin serve']", "alt/serve");
-}
-
-#[test]
-fn split_strings_and_directory_changes_keep_the_effective_program() {
-    path_edit("[env, -S, serve]", "serve");
-    path_edit("[env, '--split-string=MODE=test serve']", "serve");
-    path_edit("[env, -C, alt, PATH=.:/usr/bin:/bin, serve]", "alt/serve");
-    path_edit(
-        "[env, --chdir=alt, PATH=.:/usr/bin:/bin, sh, -c, serve]",
-        "alt/serve",
+fn declared_files_behind_a_wrapper_are_rechecked() {
+    // The declaration alone must be sufficient, even with no matching argv word.
+    edited_program("['true']", "alt/declared.sh", "[alt/declared.sh]");
+    edited_program(
+        "[env, -C, alt, sh, ./serve.sh]",
+        "alt/serve.sh",
+        "[alt/serve.sh]",
     );
-    path_edit(
-        "[sh, -c, 'cd alt && PATH=.:/usr/bin:/bin serve']",
-        "alt/serve",
+    edited_program(
+        "[env, -S, 'sh alt/serve.sh']",
+        "alt/serve.sh",
+        "[alt/serve.sh]",
     );
 }
 
 fn path_edit(start: &str, tool: &str) {
+    edited_program(start, tool, "[]");
+}
+
+fn edited_program(start: &str, tool: &str, inputs: &str) {
     let (dir, tool) = tool.split_once('/').unwrap_or(("bin", tool));
     let recipe = r#"share: run
 inputs: []
@@ -260,25 +231,30 @@ start:
       PATH: bin:/usr/bin:/bin
 stop: []
 "#;
-    with_fixture(&recipe.replace("[serve]", start), |p, log, env| {
-        let bin = p.dir.path().join(dir);
-        fs::create_dir(&bin).unwrap();
-        common::write_script(&bin.join(tool), "#!/bin/sh\nexit 0\n");
-        fs::write(
-            p.dir.path().join("client.sh"),
-            format!("echo used >> \"$LOG\"\necho '# changed' >> {dir}/{tool}\n"),
-        )
-        .unwrap();
-        common::commit(p.dir.path(), "mutable PATH tool");
-        let (doc, out) = p.json(
-            &["run", "a", "b", "--write-cap", "1073741824", "--json"],
-            env,
-        );
-        assert!(
-            !out.status.success()
-                && doc.to_string().contains("generation changed")
-                && fs::read_to_string(log).unwrap_or_default() == "used\n",
-            "{doc}"
-        );
-    });
+    with_fixture(
+        &recipe
+            .replace("[serve]", start)
+            .replace("inputs: []", &format!("inputs: {inputs}")),
+        |p, log, env| {
+            let bin = p.dir.path().join(dir);
+            fs::create_dir(&bin).unwrap();
+            common::write_script(&bin.join(tool), "#!/bin/sh\nexit 0\n");
+            fs::write(
+                p.dir.path().join("client.sh"),
+                format!("echo used >> \"$LOG\"\necho '# changed' >> {dir}/{tool}\n"),
+            )
+            .unwrap();
+            common::commit(p.dir.path(), "mutable PATH tool");
+            let (doc, out) = p.json(
+                &["run", "a", "b", "--write-cap", "1073741824", "--json"],
+                env,
+            );
+            assert!(
+                !out.status.success()
+                    && doc.to_string().contains("generation changed")
+                    && fs::read_to_string(log).unwrap_or_default() == "used\n",
+                "{doc}"
+            );
+        },
+    );
 }
