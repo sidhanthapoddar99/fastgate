@@ -8,6 +8,7 @@ use crate::frame::{TargetJob, WorkerPlan, worker::BuildFolder};
 use crate::runview::Picked;
 use fastgate_run::placement::Placement;
 pub(super) mod again;
+mod allowance;
 pub(super) mod builds;
 mod forecast;
 mod jobs;
@@ -16,6 +17,7 @@ pub(super) mod look;
 mod retirement_tests;
 mod starter;
 
+use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Role, StartWait};
@@ -62,42 +64,6 @@ pub(super) struct Reserved {
 /// Whether `lease` is a native gate's own grant.
 fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
-}
-
-/// The memory the run's builds and test processes share: what its builds' folder and its services
-/// leave of its grant. A gate, or a run with services, whose share holds no compiler job or no case
-/// stops before it starts one. Any other run may have a cap below that size and still pass, because
-/// a small build takes less than the size it is charged, so it counts as one compiler job and runs
-/// under its own hard limit. `copies` are the bytes of services inside the run's own grant.
-fn allowance(lease: &Lease, builds: &BuildFolder, copies: u64) -> Allowance {
-    let memory = builds.leaves(lease.runner_memory()).saturating_sub(copies);
-    if is_gate(lease) || lease.external_memory() > 0 || copies > 0 {
-        return Allowance { memory, most: None };
-    }
-    let memory = memory.max(fastgate_lang_rust::jobs::JOB_BYTES);
-    let most = Some(memory / u64::from(lease.threads().max(1)));
-    Allowance { memory, most }
-}
-
-/// What the services that the run starts for `targets` take of its own grant. That is none where
-/// their memory is split off the grant, as [`Lease::external_memory`] says.
-fn shared_copies(
-    lease: &Lease,
-    plan: Option<&WorkerPlan>,
-    loaded: &Loaded,
-    targets: &[String],
-) -> u64 {
-    if !fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
-        return 0;
-    }
-    if let Some(work) = plan.and_then(WorkerPlan::databases) {
-        return work.resources;
-    }
-    // The run reserved this same amount before it started. If it cannot be read again, nothing is
-    // left for a build or a case, and each says so.
-    crate::commands::resources::funding::Budget::selected(loaded, targets, None)
-        .and_then(|budget| budget.fit(lease.memory()))
-        .unwrap_or_else(|_| lease.memory())
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can

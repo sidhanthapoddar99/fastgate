@@ -112,7 +112,7 @@ pub(crate) fn case_bytes(target: &fastgate_workspace::config::Run) -> u64 {
 
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds
 /// the run's project's shared Go build cache, `python` where its test times are kept, `web` its
-/// Jest cache, `cmake` its folder of CMake builds, and `rust` how widely a Rust group build may run.
+/// Jest cache, `cmake` its folder of CMake builds, and `rust` how its builds share the run.
 fn run<'a>(
     go: &'a Go<'a>,
     python: &'a Python<'a>,

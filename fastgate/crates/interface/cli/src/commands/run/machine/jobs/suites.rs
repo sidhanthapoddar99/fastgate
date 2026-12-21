@@ -49,3 +49,64 @@ impl Suites {
         }
     }
 }
+
+/// How many processes a suite starts on `threads` threads. A pool of pytest workers has a
+/// controller beside them. A `fixed` batch counts it among its threads, a batch of a range has its
+/// count, `planned`, in the run's plan, and any other pool has a thread for each worker alone.
+pub(super) fn processes(threads: u32, planned: Option<u32>, fixed: bool) -> u32 {
+    planned.unwrap_or(threads + u32::from(threads > 1 && !fixed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIB: u64 = 1 << 30;
+
+    fn opened(memory: u64) -> (tempfile::TempDir, Suites, Turns) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let run = Claimed::claim(&dir.path().join("run")).expect("the run's folder");
+        let allowance = Allowance { memory, most: None };
+        let mut suites = Suites::default();
+        suites.open(&run, allowance).expect("the run's table");
+        let worker = Turns::open(&run, allowance).expect("a worker's view of it");
+        (dir, suites, worker)
+    }
+
+    #[test]
+    fn a_pools_controller_counts_once_beside_its_workers() {
+        for (threads, planned, fixed, processes) in [
+            (1, None, false, 1),
+            (4, None, false, 5),
+            (4, None, true, 4),
+            (3, Some(4), false, 4),
+        ] {
+            assert_eq!(super::processes(threads, planned, fixed), processes);
+        }
+    }
+
+    #[test]
+    fn a_suite_holds_its_memory_until_its_processes_are_gone() {
+        let (_dir, mut suites, _) = opened(4 * GIB);
+        assert_eq!(suites.begin("a", 3, GIB), Ok(true));
+        assert_eq!(suites.begin("b", 2, GIB), Ok(false));
+        assert_eq!(suites.begin("unsized", 2, 0), Ok(true));
+        suites.end("a", None).expect("it ended");
+        assert_eq!(suites.begin("b", 2, GIB), Ok(true));
+    }
+
+    /// Nobody would ever free the lost memory, so whoever waits for it stops with the reason.
+    #[test]
+    fn after_a_target_that_is_not_shown_gone_nothing_of_the_run_starts() {
+        let (_dir, mut suites, worker) = opened(4 * GIB);
+        assert_eq!(suites.begin("a", 1, GIB), Ok(true));
+        suites.end("a", Some("no proof")).expect("it is noted");
+        assert_eq!(suites.begin("b", 1, GIB), Ok(false));
+        assert_eq!(suites.begin("unsized", 1, 0), Ok(false));
+        let why = worker
+            .suite("c", 1, GIB)
+            .err()
+            .expect("another worker stops");
+        assert!(why.contains("no proof"), "{why}");
+    }
+}

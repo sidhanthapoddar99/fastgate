@@ -66,6 +66,17 @@ fn most(spans: &[Span], after: f64) -> usize {
         .unwrap_or(0)
 }
 
+/// The most GiB that `jobs`, at 2 each, and `cases`, at 1.5 each, were charged at once.
+fn most_held(jobs: &[Span], cases: &[Span]) -> f64 {
+    let at = |spans: &[Span], moment: f64| {
+        let running = |span: &&Span| span.from <= moment && moment < span.to;
+        spans.iter().filter(running).count() as f64
+    };
+    let held = |moment: f64| 2.0 * at(jobs, moment) + 1.5 * at(cases, moment);
+    let starts = jobs.iter().chain(cases).map(|span| span.from);
+    starts.map(held).fold(0.0, f64::max)
+}
+
 /// A workspace whose `targets`, each a package with `cases` cases of 300 ms, also depend on `slow`
 /// crates of their own, `<target>-s1` and on, whose build scripts hold a job for a second each.
 fn workspace(config: &str, targets: &[(&str, usize, usize)]) -> Sample {
@@ -195,13 +206,7 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     let root = sample.dir.path();
     gate(&sample, "9GiB");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    let at = |spans: &[Span], moment: f64| {
-        let running = |span: &&Span| span.from <= moment && moment < span.to;
-        spans.iter().filter(running).count() as f64
-    };
-    let held = |moment: f64| 2.0 * at(&jobs, moment) + 1.5 * at(&cases, moment);
-    let starts = jobs.iter().chain(&cases).map(|span| span.from);
-    let most = starts.map(held).fold(0.0, f64::max);
+    let most = most_held(&jobs, &cases);
     assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
 }
 
@@ -455,6 +460,134 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
     assert!(
         jobs.iter().all(|job| job.from > alive),
         "alive at {alive}: {jobs:?}"
+    );
+}
+
+/// A test program with a harness of its own, which notes when it was asked for its one case and
+/// takes a second and a half to answer.
+const LISTS_SLOWLY: &str = r##"
+use std::io::Write;
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--list") {
+        timed("case-times", 1500);
+        if !args.iter().any(|arg| arg == "--ignored") {
+            println!("only: test");
+        }
+        return;
+    }
+    let at = args.iter().position(|arg| arg == "--logfile").unwrap();
+    let mut log = std::fs::File::create(&args[at + 1]).unwrap();
+    write!(log, "\nrunning 1 test\ntest only ... ok\n\ntest result: ok. 1 passed; 0 failed; \
+        0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n").unwrap();
+}
+"##;
+
+/// Asking a test program for its cases starts that program, so it takes a case's memory, also once
+/// its target's own build is over and another one could use all the memory.
+#[test]
+fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
+    if guard_off() {
+        return;
+    }
+    let sample = workspace(
+        &format!("{}{}", rust("lists"), rust("late")),
+        &[("lists", 0, 0), ("late", 24, 1)],
+    );
+    let root = sample.dir.path();
+    let manifest = root.join("lists/Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).expect("the manifest");
+    // Its build leaves this program out, so its cases are listed only once Cargo ended.
+    text.push_str(
+        "[features]\nprogram = []\n\
+        [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n\
+        [[test]]\nname = 'cases'\nharness = false\n",
+    );
+    fs::write(&manifest, text).expect("the manifest");
+    write(root, "lists/src/program.rs", "fn main() {}\n");
+    write(
+        root,
+        "lists/tests/cases.rs",
+        &format!("{TIMED}{LISTS_SLOWLY}"),
+    );
+    gate(&sample, "9GiB");
+    let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
+    assert!(
+        cases.iter().any(|case| case.package == "lists"),
+        "{cases:?}"
+    );
+    let most = most_held(&jobs, &cases);
+    assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
+}
+
+/// The build script of `stuck` never ends, so its target runs out of time while the cases of `many`
+/// wait for the memory that build holds. They go on once it is gone.
+#[test]
+fn a_build_that_is_stopped_gives_its_memory_to_the_cases_that_wait() {
+    if guard_off() {
+        return;
+    }
+    let config = format!(
+        "{}timeout = '6s'\nthreads = 2\n{}",
+        rust("stuck"),
+        rust("many")
+    );
+    let sample = workspace(&config, &[("stuck", 0, 1), ("many", 0, 40)]);
+    let root = sample.dir.path();
+    let sleeps = "fn main() { std::thread::sleep(std::time::Duration::from_secs(600)); }";
+    write(root, "stuck/build.rs", sleeps);
+    let words = [
+        "gate",
+        "--test-all",
+        "--json",
+        "--set",
+        "test.fail-fast=false",
+    ];
+    let limits = ["--max-threads", "8", "--max-memory", "6GiB"];
+    let args = [&words[..], &limits[..]].concat();
+    let home = sample.home.path().join("fastgate");
+    let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, LIGHT_JOBS]);
+    assert_ne!(exit, 0, "{doc}");
+    assert_eq!(spans(root, "case-times").len(), 40, "{doc}");
+}
+
+/// The build script of `first` leaves a process of its own session behind, which would still take
+/// memory. The run ends it before the next build starts.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
+    if guard_off() {
+        return;
+    }
+    let config = format!(
+        "[share]\ncpu = '8'\n[step.wait]\ncommand = ['sh', '-c', 'until [ -e left ]; do sleep 0.05; done']\n\
+         {}{}needs = ['wait']\n",
+        rust("first"),
+        rust("second")
+    );
+    let sample = workspace(&config, &[("first", 0, 1), ("second", 2, 1)]);
+    let root = sample.dir.path();
+    let script = r#"fn main() {
+    let loops = "i=0; while [ $i -lt 1500 ]; do date +%s.%N > ../left.new; mv ../left.new ../left; \
+        sleep 0.02; i=$((i + 1)); done";
+    let quiet = std::process::Stdio::null;
+    std::process::Command::new("setsid").args(["sh", "-c", loops])
+        .stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().unwrap();
+    // `second` stands in line after this.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+}"#;
+    write(root, "first/build.rs", script);
+    let args = ["run", "first", "second", "--json", "--no-fail-fast"];
+    let home = sample.home.path().join("fastgate");
+    let (doc, _) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE]);
+    assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
+    let left = fs::read_to_string(root.join("left")).expect("the helper ran");
+    let left: f64 = left.trim().parse().expect("a time");
+    let jobs = spans(root, "build-times");
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(
+        jobs.iter().all(|job| job.from > left),
+        "alive until {left}: {jobs:?}"
     );
 }
 

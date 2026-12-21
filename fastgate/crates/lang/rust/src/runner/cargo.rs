@@ -310,7 +310,8 @@ pub(super) fn build(
     alone(ctx, settings, planned, (member, stream, funding))
 }
 
-/// A build of the target's own packages, as wide as the run funds it when its output folder does.
+/// A build of the target's own packages, in its turn among the run's builds and as wide as the run's
+/// memory allows.
 fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,

@@ -157,3 +157,44 @@ pub fn on_copy<T>(
     let dropped = database.drop(&copy, retired());
     (ended, dropped)
 }
+
+/// A target's clock may stand still between its start and its first case, while it waits for its
+/// turn to build, so the session gets the time that is left when it opens.
+#[cfg(test)]
+#[test]
+fn a_session_gets_the_time_that_is_left_when_it_opens() {
+    use fastgate_base::sync::lock;
+    use fastgate_workspace::config::{Find, LoadOptions, load, migrate};
+    struct Asked(Mutex<Vec<Instant>>);
+    impl Databases for Asked {
+        fn state(&self, _: &str) -> Result<String, String> {
+            Err("no state".into())
+        }
+        fn open(
+            &self,
+            _: &str,
+            _: &LaunchEnv,
+            until: Instant,
+        ) -> fastgate_diag::Result<Arc<dyn Session>> {
+            lock(&self.0).push(until);
+            Err(Diagnostic::error(&codes::cli::INTERNAL, "no server here").boxed())
+        }
+    }
+    let dir = tempfile::tempdir().expect("a project");
+    let file = dir.path().join("fastgate.toml");
+    let text = "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n\
+                runner = 'command'\ncommand = ['true']\n";
+    migrate::write_test_project(&file, text).expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
+    let mut run = loaded.config.runs["t"].clone();
+    run.database = Some("main".into());
+    let asked = Asked(Mutex::default());
+    let started = Instant::now();
+    let clock = Mutex::new(started);
+    let target = ("t", &run, LaunchEnv::default());
+    let database = TargetDatabase::named(target, Some(&asked), || *lock(&clock)).expect("one");
+    let later = started + std::time::Duration::from_secs(60);
+    *lock(&clock) = later;
+    assert!(database.session().is_err());
+    assert_eq!(*lock(&asked.0), [later]);
+}

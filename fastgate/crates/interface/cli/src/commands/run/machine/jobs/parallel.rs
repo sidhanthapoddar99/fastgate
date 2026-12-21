@@ -624,17 +624,13 @@ impl Driver<'_, '_> {
         batch.lend_unclaimed(cases);
     }
 
-    /// How many processes the suite `name` starts on `threads` threads. A pool of pytest workers
-    /// has a controller beside them. A fixed batch counts it among its threads, a batch of a range
-    /// has its count in the plan, and any other pool has a thread for each worker alone.
+    /// How many processes the suite `name` starts on `threads` threads.
     fn processes(&self, name: &str, threads: u32) -> u32 {
         let loaded = self.work.loaded;
         let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
-        if let Some(copies) = plan.and_then(|work| work.copies.get(name)) {
-            return *copies;
-        }
+        let planned = plan.and_then(|work| work.copies.get(name)).copied();
         let fixed = loaded.copy_width(&loaded.config.runs[name]) > 1;
-        threads + u32::from(threads > 1 && !fixed)
+        super::suites::processes(threads, planned, fixed)
     }
 
     /// Takes the lent spare threads back once a ready target could start on the run's free width.
