@@ -433,15 +433,15 @@ test("a test scope that systemd refuses could not run, and never reads as a fail
 });
 
 // macos-tests.sh against a stand-in for cargo, which passes one test for each filter it got but the
-// one named `gone`, and one test when it got none; a package named in `red` fails.
-async function fake_macos(gone = "", red = "") {
+// one named `gone`, and one test when it got none, each `times` over; a package named in `red` fails.
+async function fake_macos(gone = "", red = "", times = 1) {
   const bin = await mkdtemp(join(fixture, "mac-"));
   await writeFile(join(bin, "cargo"), `#!/usr/bin/env bash
 printf 'cargo-args: %s\\n' "$*"
 package=$5
 while [[ $1 != -- ]]; do shift; done; shift
 (( $# )) || set -- any
-for filter; do [[ $filter == "${gone}" ]] || printf 'test %s::one ... ok\\n' "$filter"; done
+for filter; do [[ $filter == "${gone}" ]] || yes "test $filter::one ... ok" | head -n ${times}; done
 [[ $package != "${red}" ]]
 `, { mode: 0o755 });
   const done = Bun.spawnSync(["bash", "scripts/release/macos-tests.sh"], { cwd: root,
@@ -458,6 +458,8 @@ test("the macOS tests pass only when every group passed and every filter ran a t
   expect(gone.out).toContain("no test passed for 'process::capture' in -p fastgate-exec --lib");
   const red = await fake_macos("", "fastgate-exec");
   expect(red.code).toBe(1);
+  // More passing tests than a pipe holds are still found.
+  expect((await fake_macos("", "", 20_000)).code).toBe(0);
   // A failed group does not hide the others.
   expect(red.out).toContain("-p fastgate --test integration --");
 });

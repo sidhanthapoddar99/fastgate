@@ -96,8 +96,8 @@ runner = "command"
 command = ["sh", "smoke.sh"]
 resources = ["web"]
 TOML
-  # The test reaches the server, and leaves its process ID outside the project.
-  printf 'set -eu\nkill -0 "$SERVER"\necho "$SERVER" > ../%s.pid\n' "$1" > smoke.sh
+  # The test marks its start outside the project, reaches the server and leaves its process ID there.
+  printf 'set -eu\n: > ../%s.ran\nkill -0 "$SERVER"\necho "$SERVER" > ../%s.pid\n' "$1" "$1" > smoke.sh
   git init -q; git add -A
   git -c user.name=sample -c user.email=sample@localhost commit -qm sample
 }
@@ -112,7 +112,7 @@ ready:
   - run: [sh, -c, "until [ -s \"$FASTGATE_DIR/pid\" ]; do sleep 0.1; done; echo \"SERVER=$(cat \"$FASTGATE_DIR/pid\")\" > \"$FASTGATE_ENV\""]
 stop: []'
   run 0 'green' run
-  [[ -s $work/server.pid ]] || die "the test that needs the server never ran"
+  [[ -e $work/server.ran && -s $work/server.pid ]] || die "the test that needs the server never ran"
   ! kill -0 "$(cat "$work/server.pid")" 2>/dev/null || die "the server outlived the run"
 
   secret='try-secret-value'
@@ -124,6 +124,6 @@ stop: []"
   run 3 'the port is taken' run
   [[ $said == *'token [redacted]'* ]] || die "the failed start did not show its first line with the secret hidden"
   [[ $said != *"$secret"* ]] || die "the failed start showed its secret"
-  [[ ! -e $work/broken.pid ]] || die "the test ran although its server never started"
+  [[ ! -e $work/broken.ran ]] || die "the test ran although its server never started"
 fi
 echo "✓ fastgate $version works on $(uname -sm)"

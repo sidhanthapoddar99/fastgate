@@ -25,7 +25,8 @@ group() {
   NO_COLOR=1 cargo test --locked --no-fail-fast "${what[@]}" -- "$@" 2>&1 | tee "$log" || failed=1
   echo "::endgroup::"
   for filter in "${@:-}"; do
-    grep -E '^test .+ \.\.\. ok$' "$log" | grep -qF -- "$filter" \
+    awk -v name="$filter" '/^test .+ \.\.\. ok$/ && (name == "" || index($0, name)) { found = 1 }
+      END { exit !found }' "$log" \
       || { echo "✗ no test passed for '${filter:-any name}' in ${what[*]}" >&2; failed=1; }
   done
 }
