@@ -54,8 +54,10 @@ When a resource fails
 
 Fixed
 
+- On macOS and Windows, a run of two or more targets could stop with FG8011, "the execution recipe changed while the job waited". Such runs now finish, and every release is tried with two targets on each system.
 - A filtered pytest run whose Python died before the tests were collected now shows that failure, instead of saying that the filter matched no test.
 - The first run in a new worktree makes the missing build folders before it reads the inputs, so its passes are stored and the next run reuses them.
+- When a link leads to fastgate's home folder, a run no longer warns with FG5005 that it could not keep its explanation.
 
 Known limits
 
