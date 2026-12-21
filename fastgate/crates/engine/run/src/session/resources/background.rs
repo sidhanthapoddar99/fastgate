@@ -16,6 +16,7 @@ use std::{
 pub(super) struct Server {
     pub(super) ended: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    uncertain: Arc<AtomicBool>,
     exit: Option<ExitWaiter>,
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
@@ -56,9 +57,6 @@ impl Server {
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
                 );
-                if result.retired != Retired::Proved {
-                    uncertain.store(true, Ordering::Release);
-                }
                 done.store(true, Ordering::Release);
                 result
             })
@@ -66,6 +64,7 @@ impl Server {
         let mut server = Self {
             ended,
             stopping,
+            uncertain,
             exit: None,
             until,
             thread: Some(thread),
@@ -99,7 +98,11 @@ impl Server {
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
-        let result = thread.join().map_err(|_| "resource supervisor failed")?;
+        let joined = thread.join();
+        if !matches!(&joined, Ok(result) if result.retired == Retired::Proved) {
+            self.uncertain.store(true, Ordering::Release);
+        }
+        let result = joined.map_err(|_| "resource supervisor failed")?;
         if expired && result.retired == Retired::Proved {
             return Err("resource deadline expired before the test retired".into());
         }
@@ -143,6 +146,26 @@ mod tests {
     }
 
     #[test]
+    fn panicking_supervisor_does_not_prove_resource_retirement() {
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let mut workers = super::super::Workers::new(Session::new().unwrap(), until);
+        workers
+            .held
+            .push(fastgate_resources::Owner::new("fixture", "service", "run", 1).intent("mail", 1));
+        workers.servers.push(Server {
+            uncertain: workers.uncertain.clone(),
+            ended: Default::default(),
+            stopping: Default::default(),
+            exit: None,
+            until,
+            thread: Some(thread::spawn(|| panic!("supervisor lost"))),
+        });
+        let uncertain = workers.uncertain.clone();
+        let _ = workers.retire(None, true);
+        assert!(uncertain.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn resource_stops_are_requested_before_either_join() {
         use std::time::Duration;
         let capture = Arc::new(Session::new().unwrap());
@@ -154,6 +177,7 @@ mod tests {
             Server {
                 ended: Default::default(),
                 stopping,
+                uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
                 thread: Some(thread::spawn(move || {

@@ -141,3 +141,51 @@ fn kept_generation_is_recoverable_after_project_cancel_and_not_a_cancel_target()
     let (_locked, receipts) = store.claim_service_recovery(&owner).unwrap().unwrap();
     assert_eq!(receipts, BTreeSet::from(["release".into()]));
 }
+
+#[test]
+fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
+    use fastgate_base::fs::flock::FileLock;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "one");
+    first.register_service("abandoned".into()).unwrap();
+    let path = store.lease_path(first.run());
+    let requester = first.registration();
+    first.release().unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let held = std::cell::Cell::new(Some(FileLock::exclusive(file).unwrap()));
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    let reason = store
+        .wait_for_service_return(&requester, ("other", "abandoned"), end, &|| {
+            // An exit drops the lock without writing a new receipt.
+            drop(held.take());
+            false
+        })
+        .unwrap_err();
+    assert!(reason.contains("abandoned copy"), "{reason}");
+}
+
+#[test]
+fn kept_generation_breaks_opposite_pin_order_before_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "older");
+    let next = borrower(&store, "younger");
+    first.register_service("pin/x".into()).unwrap();
+    next.register_service("pin/y".into()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(1);
+    let why = store
+        .wait_for_service_return(&next.registration(), ("pin/", "pin/x"), end, &|| false)
+        .unwrap_err();
+    assert!(why.contains("conflicting"), "{why}");
+    let peer = std::cell::Cell::new(Some(next));
+    store
+        .wait_for_service_return(&first.registration(), ("pin/", "pin/y"), end, &|| {
+            if let Some(peer) = peer.take() {
+                peer.change_service("pin/y", 1, Some("pin/y"), None)
+                    .unwrap();
+            }
+            false
+        })
+        .unwrap();
+}

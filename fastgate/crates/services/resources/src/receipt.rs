@@ -230,7 +230,12 @@ impl Entry {
     }
 
     pub fn pin_prefix(home_tag: &str, service: &str) -> String {
-        format!("{}{home_tag}/copy/{service}/", Self::PREFIX)
+        let base = format!("{}{home_tag}/copy/", Self::PREFIX);
+        if service.is_empty() {
+            base
+        } else {
+            format!("{base}{service}/")
+        }
     }
 
     pub fn home_prefix(home: &str) -> String {

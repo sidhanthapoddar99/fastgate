@@ -91,16 +91,38 @@ impl GenerationGuard for Held<'_> {
         Ok(closed)
     }
 
+    fn checked(&self, scope: &str) -> Result<(), String> {
+        let initial = self.initial().ok_or("no prepared service")?;
+        let mut probing = initial.clone();
+        probing
+            .kept
+            .as_mut()
+            .ok_or("missing generation state")?
+            .proof = None;
+        probing
+            .stop
+            .as_mut()
+            .ok_or("missing release plan")?
+            .cleanup_scope = Some(scope.to_owned());
+        self.charge
+            .change(Some(&probing.encode()?), Some(&initial.encode()?))
+            .map_err(|d| d.cause)
+    }
+
     fn wait_for_pins(
         &self,
         until: std::time::Instant,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let prefix = Entry::pin_prefix(&self.owner.home, &self.owner.run);
-        self.grant
-            .lease()?
-            .store()
-            .wait_for_service_return(&prefix, until, cancelled)
+        let lease = self.grant.lease()?;
+        let all = Entry::pin_prefix(&self.owner.home, "");
+        lease.store().wait_for_service_return(
+            &lease.registration(),
+            (&all, &prefix),
+            until,
+            cancelled,
+        )
     }
 
     fn pin(&self, receipt: &str) -> Result<(), String> {

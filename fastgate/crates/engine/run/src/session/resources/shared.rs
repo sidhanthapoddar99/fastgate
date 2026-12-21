@@ -138,21 +138,18 @@ impl SharedService {
             .begin_staging()
             .map_err(|_| "cannot allocate private service scratch")?;
         let handoff = Claimed::claim(&folder.join("handoff"))?;
-        let mut workers = Workers {
-            uncertain: Default::default(),
-            loss: Vec::new(),
-            servers: Vec::new(),
-            held: Vec::new(),
-            folders: Vec::new(),
-            secrets: Vec::new(),
-            exports: Default::default(),
-            until,
-            capture: Arc::new(capture),
-        };
+        let mut workers = Workers::new(capture, until);
         let ready = Instant::now()
             .checked_add(readiness)
             .ok_or("readiness deadline overflow")?;
-        match workers.start_service(loaded, name, grant, &handoff, order, (ready, cancel)) {
+        match workers.start_service(
+            loaded,
+            name,
+            (grant, parent),
+            &handoff,
+            order,
+            (ready, cancel),
+        ) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
                 let mut faults = vec![why];
@@ -185,13 +182,13 @@ impl Workers {
         &mut self,
         loaded: &Loaded,
         name: &str,
-        grant: &dyn ResourceGrant,
+        (grant, parent): (&dyn ResourceGrant, Option<&fastgate_exec::isolation::Unit>),
         handoff: &Claimed,
         order: usize,
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, String> {
         let spec = &loaded.project.resource[name].value;
-        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), self)?;
+        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), parent)?;
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;

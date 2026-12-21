@@ -24,7 +24,7 @@ pub(super) fn acquire<'a>(
     verified: Option<&str>,
     until: Instant,
     cancelled: Option<&AtomicBool>,
-    workers: &mut Workers,
+    parent: Option<&fastgate_exec::isolation::Unit>,
 ) -> Result<Option<Locked<'a>>, String> {
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {
@@ -56,7 +56,12 @@ pub(super) fn acquire<'a>(
         verified,
         guard: guard.as_ref(),
     };
-    let (entry, identity, shared) = setup.obtain(workers)?;
+    // Recovery may stop this entire scope. It must never own a
+    // different resource's background process or a borrower.
+    let capture =
+        Session::under(parent, |p| grant.scratch(p)).map_err(|_| "cannot supervise generation")?;
+    let mut workers = Workers::new(capture, until);
+    let (entry, identity, shared) = setup.obtain(&mut workers)?;
     let data = data(grant, &entry)?;
     let prepared = data
         .path()
@@ -130,6 +135,8 @@ impl Setup<'_> {
                 let dir = data(self.grant, kept)?;
                 let worker = self.worker(workers, &dir);
                 let (identity, current) = self.evidence(&worker, self.verified)?;
+                let scope = worker.capture.recovery_scope()?;
+                retiring = self.guard.drain(Some(scope.clone()))?;
                 if &current == proof
                     && worker
                         .generation_steps(kept, &self.spec.ready, identity.as_deref())
@@ -140,14 +147,10 @@ impl Setup<'_> {
                         return Err("prepared service changed during readiness".into());
                     }
                     worker.remaining()?;
+                    self.guard.checked(&scope)?;
                     return Ok((kept.clone(), identity, shared));
                 }
                 let uncertain = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
-                retiring = self.guard.drain(
-                    uncertain
-                        .then(|| worker.capture.recovery_scope())
-                        .transpose()?,
-                )?;
                 if uncertain {
                     return Err("prepared service probe retirement unconfirmed".into());
                 }

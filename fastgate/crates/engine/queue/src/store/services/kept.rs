@@ -157,7 +157,8 @@ impl Store {
     /// shrink. Subscribe before reading to catch a simultaneous stop.
     pub fn wait_for_service_return(
         &self,
-        prefix: &str,
+        requester: &Registration,
+        prefixes: (&str, &str),
         until: std::time::Instant,
         cancelled: &dyn Fn() -> bool,
     ) -> std::result::Result<(), String> {
@@ -176,35 +177,55 @@ impl Store {
             .watch(&self.dir("leases"), crate::machine::ENTRY_WATCH)
             .map_err(|_| "cannot watch service returns")?;
         loop {
-            let mut pending = false;
-            for (owner, keys) in self.registered_services().map_err(|d| d.cause)? {
-                if keys.iter().any(|key| key.starts_with(prefix)) {
-                    if liveness(&self.lease_path(&owner.run)) != Liveness::Alive {
-                        if self
-                            .recovering_services(&owner)
-                            .is_ok_and(|current| !current.iter().any(|key| key.starts_with(prefix)))
-                        {
-                            continue;
-                        }
-                        return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
-                    }
-                    pending = true;
-                }
-            }
-            if !pending {
+            if !self.pending_copy(requester, prefixes)? {
                 return Ok(());
             }
-            loop {
-                let left = until.saturating_duration_since(std::time::Instant::now());
-                if cancelled() || left.is_zero() {
-                    return Err("generation drain interrupted".into());
-                }
-                match changes.recv_timeout(left.min(std::time::Duration::from_millis(100))) {
-                    Ok(()) => break,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(_) => return Err("service return watch ended".into()),
-                }
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if cancelled() || left.is_zero() {
+                return Err("generation drain interrupted".into());
+            }
+            // A killed borrower or collector can drop a read-only lock
+            // without a write notification.
+            if let Err(mpsc::RecvTimeoutError::Disconnected) =
+                changes.recv_timeout(left.min(std::time::Duration::from_millis(100)))
+            {
+                return Err("service return watch ended".into());
             }
         }
+    }
+
+    fn pending_copy(
+        &self,
+        requester: &Registration,
+        (all, wanted): (&str, &str),
+    ) -> std::result::Result<bool, String> {
+        let owners = self.registered_services().map_err(|d| d.cause)?;
+        let holding = owners
+            .iter()
+            .any(|(owner, keys)| owner == requester && keys.iter().any(|key| key.starts_with(all)));
+        let mut pending = false;
+        for (owner, keys) in owners {
+            if !keys.iter().any(|key| key.starts_with(wanted)) {
+                continue;
+            }
+            if liveness(&self.lease_path(&owner.run)) != Liveness::Alive {
+                let still_held = self.registered_services().map_err(|d| d.cause)?.iter().any(
+                    |(reg, current)| {
+                        reg == &owner && current.iter().any(|key| key.starts_with(wanted))
+                    },
+                );
+                if still_held {
+                    return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
+                }
+                continue;
+            }
+            // Runs holding copies can wait only for a later registration.
+            // A cycle must have a last participant, which unwinds its pins.
+            if holding && owner.seq <= requester.seq {
+                return Err("conflicting prepared service generations. Finish the earlier run before replacing its service".into());
+            }
+            pending = true;
+        }
+        Ok(pending)
     }
 }

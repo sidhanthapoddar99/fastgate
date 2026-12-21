@@ -54,9 +54,36 @@ fn a_changed_seed_during_the_health_check_blocks_the_handoff() {
                     out
                 });
                 let mut conn = super::overlap::wait(&listener);
+                let runtime = env
+                    .iter()
+                    .find(|v| v.0 == "FASTGATE_PRIVATE_QUEUE")
+                    .unwrap()
+                    .1;
+                let queue =
+                    fastgate_queue::Store::at(&Path::new(runtime).join("fastgate/queue")).unwrap();
+                let registered = queue.registered_services().unwrap();
+                let home = p.home.path().join(".fastgate");
+                let service = registered
+                    .iter()
+                    .find_map(|(reg, keys)| {
+                        keys.iter().find_map(|key| {
+                            fastgate_resources::Entry::decode(
+                                key,
+                                home.to_str().unwrap(),
+                                reg.run.as_str(),
+                                reg.seq,
+                            )
+                            .unwrap()
+                            .filter(|e| e.kept.is_some())
+                        })
+                    })
+                    .unwrap();
+                let supervised = service.stop.unwrap().cleanup_scope.is_some();
                 common::write(p.dir.path(), "seed.txt", "two\n");
                 conn.write_all(b"x").unwrap();
-                assert!(!next.join().unwrap().status.success());
+                let out = next.join().unwrap();
+                assert!(supervised, "held generation probe has no recovery scope");
+                assert!(!out.status.success());
             });
             assert_eq!(entries(root, "start").len(), 1);
             run(p, GC, env);

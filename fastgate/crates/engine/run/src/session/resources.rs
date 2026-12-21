@@ -32,6 +32,7 @@ pub trait GenerationGuard: Journal {
     fn initial(&self) -> Option<&fastgate_resources::Entry>;
     fn pinned(&self) -> Result<bool, String>;
     fn drain(&self, scope: Option<String>) -> Result<fastgate_resources::Entry, String>;
+    fn checked(&self, scope: &str) -> Result<(), String>;
     fn wait_for_pins(&self, until: Instant, cancelled: &dyn Fn() -> bool) -> Result<(), String>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
 }
@@ -121,6 +122,20 @@ fn remove_private(folder: &Claimed) -> Result<(), String> {
 }
 
 impl Workers {
+    fn new(capture: Session, until: Instant) -> Self {
+        Self {
+            uncertain: Default::default(),
+            loss: Vec::new(),
+            secrets: Vec::new(),
+            exports: Default::default(),
+            held: Vec::new(),
+            until,
+            folders: Vec::new(),
+            capture: Arc::new(capture),
+            servers: Vec::new(),
+        }
+    }
+
     fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
         self.finish(grant, borrower_gone, true)
     }
@@ -225,17 +240,7 @@ pub(super) fn prepare(
         .map_err(|_| "cannot supervise resource commands")?;
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
-    let mut workers = Workers {
-        uncertain: Default::default(),
-        loss: Vec::new(),
-        secrets: Vec::new(),
-        exports: Default::default(),
-        held: Vec::new(),
-        until,
-        folders: Vec::new(),
-        capture: Arc::new(capture),
-        servers: Vec::new(),
-    };
+    let mut workers = Workers::new(capture, until);
     let stage = if count > 1 {
         let path = workers
             .capture
@@ -330,7 +335,7 @@ impl Batch<'_> {
             verified,
             self.until,
             None,
-            workers,
+            t.slice,
         )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.
