@@ -21,7 +21,7 @@ Resource files
 
 Private, shared and kept copies
 
-- Each test command gets a private copy. `share: run` gives all tests of one run the same copy, for a service nobody changes.
+- Each test gets a private copy. `share: run` gives all tests of one run the same copy, for a service nobody changes.
 - `copies: 3` starts three private copies before one test command, for a runner that starts its own workers.
 - `prepare` makes files once, such as a seeded SQLite database, and later runs reuse them, also in other worktrees.
 - With `release`, `prepare` can start a server that stays up between runs, and each test gets a cheap private part of it. fastgate checks the server before each reuse, and replaces it once if the check fails. A later run ends a server that sat unused for 30 minutes, and the queue ends it sooner when it needs the memory.
@@ -31,12 +31,16 @@ Pytest suites
 
 - A `pytest` target with `split = false` can use resources, also with a fixed number of local pytest-xdist workers. Give it one copy for each worker and one for the controller. fastgate checks the count before anything starts, and a worker that dies fails the suite.
 
-<!-- 210b: per-test isolation (native Rust cases and per-file commands). Add its section here and change the first known limit once it is on main. Remove this comment before the release commit. -->
+A clean copy for each test case
+
+- A native Rust target gives each test case a copy of its own, and a `per-file` command gives one to each file. A retry gets a new copy, and a case that does not run gets none. `threads` limits how many copies live at once.
+- The commands can read `$FASTGATE_CASE`, the name of the Rust test or the file, for example to load the right fixtures.
+- Building, listing and doctests get no resource.
 
 PostgreSQL and other recipes
 
 - The agent skill has recipes to copy: one container, a Compose file for tests, a project's own Compose file changed for tests, and PostgreSQL.
-- The PostgreSQL recipe keeps one server, runs your migrations once, and gives each test target a private migrated copy. On an 8-core server (EC2 m7a.2xlarge), making and dropping a copy took 82 ms with `psql` installed and 164 ms without.
+- The PostgreSQL recipe keeps one server, runs your migrations once, and gives each test a private migrated copy. On an 8-core server (EC2 m7a.2xlarge), making and dropping a copy took 82 ms with `psql` installed and 164 ms without.
 - `fastgate config migrate --databases` shows how each `[database.<name>]` would look as a resource file. It writes nothing.
 
 Helper scripts and warnings
@@ -51,10 +55,12 @@ When a resource fails
 Fixed
 
 - A filtered pytest run whose Python died before the tests were collected now shows that failure, instead of saying that the filter matched no test.
+- The first run in a new worktree makes the missing build folders before it reads the inputs, so its passes are stored and the next run reuses them.
 
 Known limits
 
-- Resources work for `command` targets without `per-file` and for `pytest` targets with `split = false`. Another target that names one stops with FG6024. Keep `[database.<name>]` or a step for those.
+- Resources work for `command` targets, native `rust` cases and `pytest` targets with `split = false`. Another target that names one stops with FG6024, and so does a Rust target with only doctests. Keep `[database.<name>]` or a step for those.
+<!-- macos-resources: until that branch lands, macOS refuses every resource. Then say: files and background servers work on macOS, and Windows and Linux without systemd refuse all. Also check 210c, the recovery after a killed run. Remove this comment before the release commit. -->
 - A `stop` command and a server kept between runs need Linux with systemd. On macOS and Windows, use files or a server that fastgate runs beside the test (`background: true`), with `stop: []`. On Linux without systemd, use files only.
 - fastgate cannot see which files a command opens. A file missing from `inputs` can change while an old pass still stands.
 - fastgate reserves memory for each copy (`container-memory`, 1 GiB unless you change it) but cannot limit what Docker runs. Give the container a limit of its own.
