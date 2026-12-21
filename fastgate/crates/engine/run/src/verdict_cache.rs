@@ -153,8 +153,9 @@ pub struct Run<'a> {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// The build folders in the checkout that each target's last look found missing.
     unbuilt: BTreeMap<String, Vec<PathBuf>>,
-    /// Whether a coordinator, whose looks this run's are compared with, started this run.
-    is_worker: bool,
+    /// Whether this process may still make them. A worker never may, because its coordinator did.
+    /// No run may once a command of it ran, because the targets before may read beside them.
+    makes_build_folders: bool,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
     /// older than it.
@@ -355,7 +356,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             unbuilt: BTreeMap::new(),
-            is_worker: false,
+            makes_build_folders: true,
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
@@ -386,7 +387,7 @@ impl<'a> Run<'a> {
         digest: Option<String>,
         started_at: Option<(i64, i64)>,
     ) {
-        self.is_worker = true;
+        self.makes_build_folders = false;
         // Even a part excluded from pass lookup can have a shared recipe
         // whose post-step snapshot the worker must verify.
         let target = target.into();
@@ -1190,6 +1191,7 @@ impl Run<'_> {
     /// the next target's key names.
     pub(crate) fn commands_ran(&mut self) {
         self.answers.next_phase();
+        self.makes_build_folders = false;
     }
 }
 

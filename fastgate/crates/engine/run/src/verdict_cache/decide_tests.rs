@@ -278,8 +278,9 @@ struct StubRust {
     panic_pkg: Option<&'static str>,
     panic_on_call: usize,
     calls: AtomicUsize,
-    /// The folder that every target's build writes.
-    builds: Option<std::path::PathBuf>,
+    /// The folders that a build writes: of every target, or of the package `builds_for`.
+    builds: Vec<std::path::PathBuf>,
+    builds_for: Option<&'static str>,
 }
 
 impl Language for StubRust {
@@ -326,7 +327,10 @@ impl Language for StubRust {
             folders: vec![root.join(pkg)],
             files: Vec::new(),
             facts: vec![("rustc".into(), version)],
-            build_outputs: self.builds.clone().into_iter().collect(),
+            build_outputs: match self.builds_for {
+                Some(name) if name != pkg => Vec::new(),
+                _ => self.builds.clone(),
+            },
             ignored: Ignored::OwnPackages,
             ..PassInputs::default()
         }))

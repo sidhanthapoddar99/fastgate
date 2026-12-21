@@ -43,12 +43,12 @@ impl Run<'_> {
 
     /// Makes the missing build folders of the targets in `asked` that `decided` left to run, then
     /// looks at all of them again, so what they start from holds the new folders. Only a run asks
-    /// this, before the commands of `asked`. It costs nothing when no folder is missing. A worker
-    /// makes none, because its coordinator did, and a new folder would move the stamps of the
-    /// targets that run beside it.
+    /// this, and only until its first command: later the build makes its own folder, as it would
+    /// have, so one that never starts moves no stamp of a target that ran before it. It costs
+    /// nothing when no folder is missing.
     pub(super) fn make_build_folders(&mut self, asked: &Asked, decided: &mut Decided) {
         let mut unbuilt = std::mem::take(&mut self.unbuilt);
-        if self.is_worker {
+        if !self.makes_build_folders {
             return;
         }
         let mut made = false;
@@ -57,8 +57,10 @@ impl Run<'_> {
                 continue;
             }
             for folder in unbuilt.remove(target).unwrap_or_default() {
-                // The build itself says why a folder cannot be made.
-                made |= std::fs::create_dir_all(folder).is_ok();
+                // A folder made just now can be what a link on this path waited for, so ask again
+                // where the path leads. The build itself says why a folder cannot be made.
+                made |= resolved(&folder).is_some_and(|now| now == folder)
+                    && std::fs::create_dir_all(folder).is_ok();
             }
         }
         if !made {

@@ -582,7 +582,7 @@ fn the_steps_baseline_stays_with_the_look_its_consumer_keeps() {
     for moves in [false, true] {
         let c = consumers();
         let lang = StubRust {
-            builds: Some(c.loaded.root.join("out")),
+            builds: vec![c.loaded.root.join("out")],
             ..StubRust::default()
         };
         let (dir, languages) = (c.claim("run"), Languages::new().with(&lang));

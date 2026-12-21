@@ -10,7 +10,7 @@ fn checkout() -> Checkout {
 
 fn building(folder: std::path::PathBuf) -> StubRust {
     StubRust {
-        builds: Some(folder),
+        builds: vec![folder],
         ..StubRust::default()
     }
 }
@@ -162,4 +162,44 @@ fn an_ignored_file_new_between_the_looks_is_watched() {
     assert_eq!(decide("same"), 1);
     c.write("data/fixture.log", "B");
     assert_eq!(decide("edited"), 0, "the test read the file that changed");
+}
+
+/// A link whose target is missing leads nowhere until the first folder is made, and then outside.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_makes_a_link_lead_outside_opens_no_way_there() {
+    let c = checkout();
+    let (root, outside) = (&c.loaded.root, c.dir.path().join("elsewhere"));
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink("cache/../../elsewhere", root.join("link")).unwrap();
+    let lang = StubRust {
+        builds: vec![root.join("cache"), root.join("link/build")],
+        ..StubRust::default()
+    };
+    let (dir, languages) = (c.claim("first"), Languages::new().with(&lang));
+    let mut run = c.run(&c.home, &dir, &languages);
+    run.decide_leaves(asked(&c), &BTreeSet::new());
+    assert!(root.join("cache").is_dir() && root.join("link").is_dir());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+/// A later target's build may never start, such as after a step that fails. A folder made for it
+/// all the same would cost a target that already ran its pass.
+#[test]
+fn a_serial_run_makes_no_folder_after_a_command_ran() {
+    let c = checkout();
+    let folder = c.loaded.root.join("out");
+    let lang = StubRust {
+        builds_for: Some("u"),
+        ..building(folder.clone())
+    };
+    let (dir, languages) = (c.claim("serial"), Languages::new().with(&lang));
+    let mut run = c.run(&c.home, &dir, &languages);
+    run.look_up(c.asked(&c.names[..1]), &[]);
+    run.commands_ran();
+    run.look_up(c.asked(&c.names[1..]), &[]);
+    assert!(!folder.exists());
+    let finished = run.finish(&passing_report(&c.names[..1]), Ok(()));
+    let why = &finished.notes["t"].why;
+    assert!(why.contains("a verified pass was stored"), "{why}");
 }
