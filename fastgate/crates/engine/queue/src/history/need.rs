@@ -15,6 +15,12 @@ impl WorkloadHistory {
         stopped.max(peak)
     }
 
+    /// The cap that stopped the processes excludes any independently
+    /// funded servers. The next request will charge those servers again.
+    pub fn record_runner_stop(&self, lease: &crate::Lease) -> fastgate_diag::Result<()> {
+        self.record_stop(lease.runner_memory())
+    }
+
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,
     /// so it never enters the estimate.
     pub fn record_stop(&self, cap: u64) -> fastgate_diag::Result<()> {

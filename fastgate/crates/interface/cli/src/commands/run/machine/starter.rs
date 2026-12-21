@@ -99,17 +99,17 @@ impl Starter<'_> {
         }
         let role = launch_role(work, graph);
         let history = forecast::load(queue, work, &mut request)?;
-        self.runner = history
+        let runner = history
             .as_ref()
             .and_then(WorkloadHistory::needs)
             .unwrap_or(0)
             .min(request.ask.memory);
-        crate::commands::db::workers::require_room(
+        self.runner = crate::commands::db::workers::require_room(
             work.loaded,
             &work.picked.targets,
             work.filter,
             false,
-            self.runner,
+            runner,
             &mut request,
             queue,
         )?;
@@ -310,7 +310,7 @@ impl Starter<'_> {
             &grant.asked,
             history.as_ref(),
             &finished.0,
-            grant.lease.memory(),
+            &grant.lease,
         );
         let settled = finish(
             self.ctx,

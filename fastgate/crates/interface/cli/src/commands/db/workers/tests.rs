@@ -162,7 +162,7 @@ fn mixed_runs_charge_rust_layouts_and_leave_room_to_compile() {
 #[test]
 fn minimum_threads_and_growth_include_fixed_siblings_and_controller() {
     use fastgate_schedule::{Ask, model::Growth};
-    let pool = Pools {
+    let mut pool = Pools {
         runner: 0,
         groups: vec![Pool {
             target: Some("api".into()),
@@ -223,7 +223,7 @@ fn filtered_part_has_no_pool_or_portability_claim() {
 #[test]
 fn history_and_the_controller_survive_settling_and_growth() {
     let (_dir, loaded) = fixture();
-    let pool = pools(&loaded, &["api".into()], false, None, 8 * PROCESS)
+    let mut pool = pools(&loaded, &["api".into()], false, None, 8 * PROCESS)
         .unwrap()
         .unwrap();
     let mut ask = fastgate_schedule::Ask::resources(8, 8 * PROCESS);
@@ -334,4 +334,55 @@ fn a_mixed_gate_protects_the_controller_and_every_worker_beside_rust() {
     assert_eq!(grant.copies["api"], 9);
     assert_eq!(grant.external, 27 * PROCESS);
     assert_eq!(grant.protected, 11 * PROCESS);
+}
+
+#[test]
+fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
+    use fastgate_queue::{
+        Ended, Finished, Store,
+        history::{Measured, MeasuredRun},
+    };
+    let (dir, loaded) = fixture();
+    let store = Store::at(&dir.path().join("history")).unwrap();
+    let history = |key: &str| {
+        store
+            .workload_history("p", key, fastgate_schedule::Class::Suite)
+            .unwrap()
+    };
+    let sample = Finished {
+        ended: Ended::Exited(Default::default()),
+        wall_ms: 1,
+        left: 0,
+        measured: Some(Measured {
+            at_ms: 1,
+            wall_ms: 1,
+            cpu_usec: None,
+            peak: 7 * PROCESS / 2,
+        }),
+        cap_at_peak: None,
+        hard_memory_limit: false,
+        memory_max_events: 0,
+        kernel_memory_peak: None,
+        write_cap: None,
+        handoff_wait: None,
+        temp: None,
+        unmeasured: None,
+    };
+    history("pass")
+        .record_whole(MeasuredRun::judged(&sample, 0).unwrap())
+        .unwrap();
+    history("old").record_stop(10 * PROCESS).unwrap();
+    history("retry").record_stop(4 * PROCESS).unwrap();
+    for (key, ceiling, grant) in [("retry", 16, 14), ("old", 16, 16), ("pass", 10, 10)] {
+        let runner = history(key).needs().unwrap();
+        let mut pool = pools(&loaded, &["api".into()], false, None, runner)
+            .unwrap()
+            .unwrap();
+        let mut ask = fastgate_schedule::Ask::resources(8, runner);
+        let needed = pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
+        assert_eq!(needed, grant * PROCESS);
+        let split = pool.split(needed, 8).unwrap();
+        assert_eq!(split.copies["api"], 2);
+        assert_eq!(split.protected, needed - 6 * PROCESS);
+    }
 }

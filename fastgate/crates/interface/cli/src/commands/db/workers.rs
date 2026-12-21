@@ -207,19 +207,26 @@ impl Pools {
     }
 
     fn ask(
-        &self,
+        &mut self,
         ask: &mut fastgate_schedule::Ask,
         ceiling: u64,
         fixed: u64,
     ) -> fastgate_diag::Result<u64> {
-        let minimum = self.minimum()?;
+        // History includes headroom and can include older stops measured
+        // at the entire grant. The runner cannot use the mandatory copies.
+        let (base, processes) = self.costs()?;
+        self.runner = self
+            .runner
+            .min(ceiling.saturating_sub(fixed).saturating_sub(base));
+        let minimum = base
+            .checked_add(self.runner.max(processes))
+            .ok_or_else(overflow)?;
         let floor = minimum.checked_add(fixed).ok_or_else(overflow)?;
         if floor > ceiling {
             return Err(refused(format!(
                 "worker pools need at least {floor} bytes but the memory ceiling is {ceiling} bytes"
             )));
         }
-        let (base, _) = self.costs()?;
         let mut maximum = self.shared;
         let mut controller = self.shared;
         let mut each = 0u64;
@@ -256,12 +263,14 @@ pub(in crate::commands) fn require_room(
     runner: u64,
     request: &mut Request,
     queue: &fastgate_queue::Queue,
-) -> Result<(), Failure> {
+) -> Result<u64, Failure> {
     let budget = Budget::selected(loaded, selection, filter)?;
     let mut reserve = 0;
-    if let Some(pool) = pools(loaded, selection, checkers, filter, runner)? {
+    let mut protected = 0;
+    if let Some(mut pool) = pools(loaded, selection, checkers, filter, runner)? {
         let (threads, ceiling) = queue.stable_capacity(request)?;
         reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;
+        protected = pool.runner;
         if request.ask.threads_min > threads.min(request.ask.threads_max) {
             return Err(refused(format!(
                 "worker pools need at least {} threads",
@@ -270,7 +279,8 @@ pub(in crate::commands) fn require_room(
             .into());
         }
     }
-    budget.require(request, queue, reserve)
+    budget.require(request, queue, reserve)?;
+    Ok(protected)
 }
 
 pub(in crate::commands) fn reserve(
