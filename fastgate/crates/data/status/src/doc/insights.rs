@@ -104,6 +104,31 @@ impl From<fastgate_analytics::insights::Insight> for Insight {
     }
 }
 
+impl Insight {
+    /// The key that names this suggestion across refreshes, as its history in `tracked` has it.
+    pub fn key(&self) -> String {
+        let subject = self.subject.as_deref();
+        fastgate_analytics::insights::track::key_of(
+            &self.code,
+            self.kind.word(),
+            &self.target,
+            subject,
+        )
+    }
+}
+
+impl UnitKind {
+    /// The word a document carries.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Test => "test",
+            Self::Lint => "lint",
+            Self::Typecheck => "typecheck",
+            Self::Gate => "gate",
+        }
+    }
+}
+
 impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
     fn from(kind: fastgate_analytics::insights::UnitKind) -> Self {
         use fastgate_analytics::insights::UnitKind as Found;
@@ -140,7 +165,13 @@ mod tests {
                 strength: 24_000,
             };
             let want = serde_json::to_value(&found).unwrap();
+            let key = fastgate_analytics::insights::track::key(&found);
             let copied = Insight::from(found);
+            assert_eq!(
+                copied.key(),
+                key,
+                "the copy names its history as the original does"
+            );
             assert_eq!(serde_json::to_value(&copied).unwrap(), want);
             assert_eq!(serde_json::from_value::<Insight>(want).unwrap(), copied);
         }

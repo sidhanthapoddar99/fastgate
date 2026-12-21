@@ -261,6 +261,12 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "n",
+        "show or hide narrowed runs, those given --filter or --case",
+        &[(Char('n'), Act::Narrowed)],
+    ),
+    key(
+        PAGE,
         "Tab",
         "Analytics: the next tab, and Shift+Tab the one before, also v and V",
         &[

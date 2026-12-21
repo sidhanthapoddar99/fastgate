@@ -305,4 +305,9 @@ impl<'a> Cx<'a> {
     pub(crate) fn shows(&self, project: &str) -> bool {
         self.scope.project.as_deref().is_none_or(|p| p == project)
     }
+
+    /// Whether the project filter and the narrowed toggle let this run through.
+    pub(crate) fn shows_run(&self, run: &CommandRun) -> bool {
+        self.shows(&run.project) && (self.scope.narrowed || !crate::model::runs::narrowed(run))
+    }
 }

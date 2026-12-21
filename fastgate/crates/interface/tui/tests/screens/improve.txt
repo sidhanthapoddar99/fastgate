@@ -2,7 +2,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~5m 16s/day    │ │ 4            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ fastgate       │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -27,7 +27,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
  │ Now           ●3 1 │
- │ Runs             2 │  The last 7 days, always    p  all projects ▾
+ │ Runs             2 │  The last 7 days, always    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Best single change ──╮ ╭ Suggestions ──╮ ╭ Time on runs ──╮ ╭ Written by runs ──────────────╮
  │                    │ │ saves ~5m 16s a day  │ │ 4             │ │ 1h 32m a day   │ │ at least 200 GB a day         │
  │ Speed            4 │ │ fastgate · fastgate  │ │ 4 are strong  │ │ 54% building   │ │ 3 target runs not measured    │
@@ -68,7 +68,7 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
  │ Now           ●3 1 │
- │ Runs             2 │  The last 7 days, always    p  all projects ▾
+ │ Runs             2 │  The last 7 days, always    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Best single change ─────────╮ ╭ Suggestions ─────────────────╮ ╭ Time spent on runs ─────────╮ ╭ Written by runs ───────────────────╮
  │                    │ │ saves ~5m 16s a day         │ │ 4                            │ │ 1h 32m a day                │ │ at least 200 GB a day              │
  │ Speed            4 │ │ fastgate · fastgate         │ │ 4 on strong evidence         │ │ 54% of it building          │ │ 3 target runs not measured         │
@@ -117,7 +117,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~8m 36s/day    │ │ 5            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ +~18 GB wri…   │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -142,7 +142,7 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Improve   What should I change first?
  │ Now           ●3 1 │
- │ Runs             2 │  The last 7 days, always    p  all projects ▾
+ │ Runs             2 │  The last 7 days, always    p  all projects ▾   n  narrowed none hidden
  │ Errors        ✗2 3 │ ╭ Best single change ───╮ ╭ Suggestions ──╮ ╭ Time on runs ──╮ ╭ Written by runs ─────────────╮
  │                    │ │ saves ~8m 36s a day   │ │ 5             │ │ 1h 32m a day   │ │ at least 200 GB a day        │
  │ Speed            4 │ │ and ~18 GB of writes  │ │ 4 are strong  │ │ 54% building   │ │ 3 target runs not measured   │
@@ -183,7 +183,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n
  │ 3 ✗2  │ ╭ Best single c… ╮ ╭ Suggestions ─╮ ╭ Time on runs ╮ ╭ Written by… ╮
  │ 4     │ │ ~5m 16s/day    │ │ 4            │ │ 1h 32m a day │ │ 200 GB/day+ │
  │ 5     │ │ fastgate       │ │ 4 are strong │ │ 54% building │ │ 3 unknown   │
@@ -208,7 +208,7 @@
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Improve   What should I change first?
  │ 1 ?   │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n  narrowed hidden
  │ 3 ?   │ ╭ Best single cha… ╮ ╭ Suggesti… ╮ ╭ Time on r… ╮ ╭ Written by ru… ╮
  │ 4     │ │ unknown          │ │ unknown   │ │ unknown    │ │ unknown        │
  │ 5     │ │                  │ │           │ │            │ │                │
@@ -233,7 +233,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1     │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n  narrowed hidden
  │ 3     │ ╭ Best single cha… ╮ ╭ Suggesti… ╮ ╭ Time on r… ╮ ╭ Written by ru… ╮
  │ 4     │ │ —                │ │ 0         │ │ —          │ │ —              │
  │ 5     │ │                  │ │           │ │ no run     │ │ no run         │
@@ -258,7 +258,7 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Improve   What should I change first?
  │ 1 ●3  │
- │ 2     │  The last 7 days, always    p  all projects ▾
+ │ 2     │  The last 7 days, always    p  all projects ▾   n
  │ 3 ✗2  │ ╭ Best single ch… ╮ ╭ Suggesti… ╮ ╭ Time on runs ╮ ╭ Written by r… ╮
  │ 4     │ │ —               │ │ 0         │ │ 1h 32m a day │ │ 200 GB/day+   │
  │ 5     │ │                 │ │           │ │ 54% building │ │ 3 unknown     │

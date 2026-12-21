@@ -26,12 +26,7 @@ pub(super) fn all(week: &Week<'_>) -> Vec<Suggestion> {
 }
 
 fn kind(kind: UnitKind) -> &'static str {
-    match kind {
-        UnitKind::Test => "test",
-        UnitKind::Lint => "lint",
-        UnitKind::Typecheck => "typecheck",
-        UnitKind::Gate => "gate",
-    }
+    kind.word()
 }
 
 fn one(week: &Week<'_>, project: &str, s: &Insight) -> Suggestion {

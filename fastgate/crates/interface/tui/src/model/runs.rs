@@ -5,6 +5,7 @@ use crate::cx::Cx;
 use crate::model::speed::middle;
 use crate::model::sum::Sum;
 use crate::model::time::DAY_MS;
+use crate::model::totals::Window;
 use crate::theme::Role;
 use fastgate_status::outcome;
 use fastgate_status::{CommandRun, Part, TargetCost};
@@ -175,7 +176,28 @@ pub(crate) fn run_ended(r: &CommandRun) -> i64 {
 /// By the day it ended, as the totals of the days count. Without the local time, by how long ago
 /// that was.
 pub(crate) fn run_in_range(cx: &Cx<'_>, run: &CommandRun) -> bool {
-    let window = cx.scope.range.window();
+    run_in(cx, run, cx.scope.range.window())
+}
+
+/// Whether the run was given `--filter` or `--case`, so it ran only some cases.
+pub(crate) fn narrowed(run: &CommandRun) -> bool {
+    run.filter.is_some()
+}
+
+/// The narrowed runs of the shown projects that ended in `window`, which the toggle hides.
+/// `None` when the runs could not be read or none was kept, so nothing was looked at.
+pub(crate) fn narrowed_in(cx: &Cx<'_>, window: Window) -> Option<u64> {
+    let runs = &cx.commands().ok()?.runs;
+    if runs.is_empty() {
+        return None;
+    }
+    let runs = runs.iter();
+    let hidden = runs.filter(|r| narrowed(r) && cx.shows(&r.project) && run_in(cx, r, window));
+    Some(hidden.count() as u64)
+}
+
+/// As [`run_in_range`], for any window of days.
+fn run_in(cx: &Cx<'_>, run: &CommandRun, window: Window) -> bool {
     let ended = run_ended(run);
     let time = &cx.facts.time;
     match (time.age(time.at_ms), time.age(ended)) {

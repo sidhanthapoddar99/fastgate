@@ -41,6 +41,8 @@ pub(crate) enum Act {
     Sort(i8),
     Project,
     Range,
+    /// Show or hide the runs given `--filter` or `--case`.
+    Narrowed,
     Copy,
     Target(i8),
     /// A setting's pop-up: the option beside the picked one in a shared row; `←` elsewhere closes.
@@ -119,6 +121,7 @@ impl App {
             Act::Sort(by) => self.sort(by),
             Act::Project => self.pick(),
             Act::Range => self.range(),
+            Act::Narrowed => self.narrowed(),
             Act::Copy => return self.copy(),
             Act::Target(by) => return self.turn_target(by),
             Act::Side(by) => self.side(by),
@@ -245,6 +248,20 @@ impl App {
             return;
         };
         self.set_days(days[(at + 1) % days.len()]);
+    }
+
+    /// Shows or hides narrowed runs on every page with the filter line.
+    fn narrowed(&mut self) {
+        if !filter::has_line(self.page) || self.page.is_setup() {
+            self.say("This page has no runs to hide.");
+            return;
+        }
+        self.scope.narrowed = !self.scope.narrowed;
+        self.say(match self.scope.narrowed {
+            true => "Narrowed runs, those given --filter or --case, are shown. n hides them.",
+            false => "Narrowed runs, those given --filter or --case, are hidden. n shows them.",
+        });
+        self.need = Need::Person;
     }
 
     /// The days every page counts. Analytics alone has 92 days; the other pages keep the days

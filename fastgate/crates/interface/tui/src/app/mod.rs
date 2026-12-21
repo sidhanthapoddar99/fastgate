@@ -104,6 +104,7 @@ impl App {
                 project: None,
                 range: Range::Week,
                 look: Default::default(),
+                narrowed: false,
             },
             pages: Default::default(),
             trail: Vec::new(),

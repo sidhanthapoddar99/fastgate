@@ -165,8 +165,18 @@ pub fn key(insight: &Insight) -> String {
         UnitKind::Typecheck => "typecheck",
         UnitKind::Gate => "gate",
     };
-    let subject = insight.subject.as_deref().unwrap_or("");
-    format!("{}:{kind}:{}:{subject}", insight.code, insight.target)
+    key_of(
+        &insight.code,
+        kind,
+        &insight.target,
+        insight.subject.as_deref(),
+    )
+}
+
+/// [`key`] from its parts, for a reader that holds a copy of the suggestion. `kind` is the unit's
+/// word as documents carry it, such as `test`.
+pub fn key_of(code: &str, kind: &str, target: &str, subject: Option<&str>) -> String {
+    format!("{code}:{kind}:{target}:{}", subject.unwrap_or(""))
 }
 
 /// Eight hex digits of the key's hash: short to type, and the same in every refresh.

@@ -239,6 +239,7 @@ fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool
         Chip::Tab(tab) => tab == app.scope.look.tab,
         Chip::Days(days) => days == app.scope.look.days,
         Chip::Project => app.scope.project.is_some(),
+        Chip::Narrowed => app.scope.narrowed,
     }
 }
 
@@ -303,4 +304,64 @@ fn the_tabs_of_analytics_start_where_the_days_do() {
         column(&days, "Today"),
         "\n{screen}"
     );
+}
+
+#[test]
+fn narrowed_runs_are_hidden_at_first_and_n_or_a_click_shows_them_on_every_page() {
+    use crate::shell::bars::filter::{Chip, chips};
+    use crate::shell::layout::Frame;
+    use ratatui::crossterm::event::{MouseButton, MouseEventKind};
+    let mut doc = story();
+    if let Some(Part::Read(c)) = &mut doc.commands {
+        for run in c.runs.iter_mut().take(2) {
+            run.filter = Some("--filter fmt".into());
+        }
+    }
+    let mut s = Stage::new(doc);
+    s.press("2");
+    let hidden = listed(&mut s).len();
+    let screen = s.screen(160, 48);
+    assert!(
+        screen.contains("p  all projects ▾   n  narrowed 2 hidden"),
+        "{screen}"
+    );
+    s.press("n");
+    assert_eq!(
+        listed(&mut s).len(),
+        hidden + 2,
+        "both narrowed runs are rows now"
+    );
+    assert!(s.screen(160, 48).contains("n  narrowed shown"));
+    for page in ["3", "4", "5", "6", "7"] {
+        s.press(page);
+        let screen = s.screen(160, 48);
+        assert!(
+            screen.contains("n  narrowed shown"),
+            "page {page}\n{screen}"
+        );
+    }
+    s.press("2");
+    let _ = s.screen(160, 48);
+    let frame = Frame::of((160, 48));
+    let found = chips(s.app(), frame.filter);
+    let (area, _) = found
+        .iter()
+        .find(|(_, chip)| *chip == Chip::Narrowed)
+        .expect("the narrowed chip");
+    s.mouse(
+        MouseEventKind::Down(MouseButton::Left),
+        (area.x + 1, area.y),
+    );
+    assert!(!s.app().scope.narrowed, "a click hides them again");
+    assert_eq!(listed(&mut s).len(), hidden);
+}
+
+#[test]
+fn the_narrowed_chip_says_its_state_in_words_without_colour() {
+    use crate::theme::{Scheme, Theme};
+    let mut s = Stage::new(story()).theme(Theme::plain(Scheme::Violet));
+    s.press("2");
+    assert!(s.screen(120, 40).contains("narrowed none hidden"));
+    s.press("n");
+    assert!(s.screen(120, 40).contains("narrowed shown"));
 }

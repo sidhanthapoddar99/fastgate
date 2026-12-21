@@ -31,7 +31,7 @@ pub(super) struct Row {
 pub(super) fn rows(cx: &Cx<'_>, c: &Commands) -> Vec<(Item, Row)> {
     let shown = c.runs.iter().enumerate();
     shown
-        .filter(|(_, run)| cx.shows(&run.project) && run_in_range(cx, run))
+        .filter(|(_, run)| cx.shows_run(run) && run_in_range(cx, run))
         .map(|(at, run)| {
             let (name, written) = (run_name(run), run_written(run));
             let item = item(cx, run, &name, &written);
