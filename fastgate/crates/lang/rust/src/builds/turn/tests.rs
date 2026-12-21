@@ -9,15 +9,16 @@ fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
     (dir, run, turns)
 }
 
+/// Whether a launch of 3 GiB, more than a build leaves beside it, must wait.
 fn full(turns: &Turns) -> bool {
-    turns.launch("other", GIB / 2).expect("an answer").is_none()
+    turns.launch("other", 3 * GIB).expect("an answer").is_none()
 }
 
 #[test]
 fn a_grant_goes_back_when_it_is_dropped_and_stays_when_it_is_kept() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let build = turns.line("a", 0).ready(8).unwrap().expect("all is free");
-    assert_eq!(build.jobs(), Some(2));
+    assert_eq!(build.jobs(), Some(1), "it leaves room for one case");
     assert!(full(&turns));
     drop(build);
     assert!(!full(&turns));
@@ -35,14 +36,14 @@ fn a_grant_goes_back_when_it_is_dropped_and_stays_when_it_is_kept() {
 #[test]
 fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
     let (_dir, _run, turns) = turns(4 * GIB);
-    let case = turns.launch("b", GIB).unwrap().expect("free");
+    let case = turns.launch("b", 3 * GIB).unwrap().expect("free");
     let mut first = turns.line("a", 0);
     assert!(first.ready(8).unwrap().is_none(), "it waits for the case");
     let mut second = turns.line("c", 1);
     assert!(second.ready(1).unwrap().is_none(), "a has the turn");
     drop(first);
-    assert!(second.ready(1).unwrap().is_some());
     drop(case);
+    assert!(second.ready(1).unwrap().is_some(), "the turn went on to c");
 }
 
 /// A second process of the run opens the same table, and a loss ends it for both.

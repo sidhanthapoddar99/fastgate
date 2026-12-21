@@ -63,7 +63,7 @@ fn ask(table: &Table, (member, work): Actor) -> Result<(Table, Answer), String> 
 impl World {
     fn new(allowance: Allowance, actors: &[Actor]) -> Self {
         Self {
-            table: Table::new(allowance, JOB),
+            table: Table::new(allowance, JOB, CASE),
             at: vec![At::Asks; actors.len()],
             workers: actors.iter().map(|(m, _)| (*m, Worker::Lives)).collect(),
             lost: false,
@@ -251,32 +251,59 @@ fn granted(table: &mut Table, member: &str, ask: Ask<'_>) -> Option<u64> {
 
 #[test]
 fn the_first_started_target_in_line_builds_next() {
-    let mut table = Table::new(gate(16 << 30), JOB);
+    let mut table = Table::new(gate(16 << 30), JOB, CASE);
     let ask = |place| Ask::Build { place, width: 8 };
-    assert_eq!(granted(&mut table, "a", ask(5)), Some(8));
+    assert_eq!(granted(&mut table, "a", ask(5)), Some(7));
     assert_eq!(granted(&mut table, "c", ask(2)), None);
     assert_eq!(granted(&mut table, "b", ask(1)), None);
     granted(&mut table, "a", Ask::BuildEnded);
     assert_eq!(granted(&mut table, "c", ask(2)), None, "b goes first");
-    assert_eq!(granted(&mut table, "b", ask(1)), Some(8));
+    assert_eq!(granted(&mut table, "b", ask(1)), Some(7));
+}
+
+/// A build leaves room for one case, such as one whose program Cargo has already linked, and
+/// always has one job.
+#[test]
+fn a_build_leaves_room_for_one_case() {
+    for (memory, width, jobs) in [
+        (16 << 30, 8, 7),
+        (8 << 30, 4, 3),
+        (4 << 30, 2, 1),
+        (JOB, 1, 1),
+    ] {
+        let mut table = Table::new(gate(memory), JOB, CASE);
+        let build = Ask::Build { place: 0, width };
+        assert_eq!(granted(&mut table, "a", build), Some(jobs), "{memory}");
+    }
+    let mut table = Table::new(gate(16 << 30), JOB, CASE);
+    granted(&mut table, "a", Ask::Build { place: 0, width: 8 });
+    let case = Ask::Case { each: CASE };
+    assert_eq!(
+        granted(&mut table, "a", case),
+        Some(CASE),
+        "beside the build"
+    );
 }
 
 #[test]
 fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
-    let mut table = Table::new(gate(9 << 30), JOB);
+    let mut table = Table::new(gate(9 << 30), JOB, CASE);
     let (case, build) = (Ask::Case { each: CASE }, Ask::Build { place: 0, width: 8 });
-    assert_eq!(granted(&mut table, "b", case), Some(CASE));
-    assert_eq!(granted(&mut table, "a", build), None);
+    for _ in 0..3 {
+        assert_eq!(granted(&mut table, "b", case), Some(CASE));
+    }
+    assert_eq!(granted(&mut table, "a", build), None, "4.5 GiB are held");
     assert_eq!(granted(&mut table, "b", case), None, "the build is next");
     granted(&mut table, "b", Ask::CaseEnded { bytes: CASE });
-    assert_eq!(granted(&mut table, "a", build), Some(4), "9 GiB hold four");
-    assert_eq!(granted(&mut table, "b", case), None, "1 GiB is left");
+    let started = granted(&mut table, "a", build);
+    assert_eq!(started, Some(3), "9 GiB hold three beside two cases");
+    assert_eq!(granted(&mut table, "b", case), None, "nothing is left");
 }
 
 /// The build waits for a suite, not for the cases, so what is left is theirs meanwhile.
 #[test]
 fn cases_go_on_while_suites_leave_no_room_for_a_build() {
-    let mut table = Table::new(gate(8 << 30), JOB);
+    let mut table = Table::new(gate(8 << 30), JOB, CASE);
     let suite = Ask::Suite {
         processes: 13,
         each: 512 * MIB,
@@ -302,7 +329,7 @@ fn a_plain_run_charges_a_case_its_threads_part_at_most() {
         most: Some(512 * MIB),
     };
     assert_eq!((plain.width(8, CASE), gate(4 << 30).width(8, CASE)), (8, 2));
-    let mut table = Table::new(plain, JOB);
+    let mut table = Table::new(plain, JOB, CASE);
     let case = Ask::Case { each: CASE };
     for _ in 0..8 {
         assert_eq!(granted(&mut table, "a", case), Some(512 * MIB));
@@ -312,7 +339,7 @@ fn a_plain_run_charges_a_case_its_threads_part_at_most() {
 
 #[test]
 fn too_little_memory_and_memory_nobody_held_are_errors() {
-    let tight = Table::new(gate(CASE - 1), JOB);
+    let tight = Table::new(gate(CASE - 1), JOB, CASE);
     let build = Ask::Build { place: 0, width: 1 };
     let why = |ask| tight.next("a", ask).expect_err("refused");
     assert!(why(build).contains("cannot fund one compiler job"));

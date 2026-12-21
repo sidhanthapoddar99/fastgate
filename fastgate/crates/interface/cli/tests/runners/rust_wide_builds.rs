@@ -183,7 +183,8 @@ fn builds_of_one_run_take_turns_and_each_gets_the_full_width() {
     assert_eq!(most(&jobs, 0.0), SHARE, "one build at a time: {jobs:?}");
 }
 
-/// 9 GiB fund four compiler jobs of 2 GiB, over every build of the run together.
+/// 9 GiB fund three compiler jobs of 2 GiB and room for a case of 1.5 GiB, over every build of the
+/// run together.
 #[test]
 fn the_builds_of_a_gate_stay_within_the_jobs_its_memory_funds() {
     if guard_off() {
@@ -196,7 +197,7 @@ fn the_builds_of_a_gate_stay_within_the_jobs_its_memory_funds() {
     let root = sample.dir.path();
     gate(&sample, "9GiB");
     let jobs = spans(root, "build-times");
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (16, 4), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (16, 3), "{jobs:?}");
 }
 
 /// A case takes 1.5 GiB and a compiler job 2 GiB of one amount of memory, whichever of them
@@ -229,7 +230,7 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     let root = sample.dir.path();
     run(&sample, &["big"]);
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 2), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
     assert_eq!((cases.len(), most(&cases, 0.0)), (8, SHARE), "{cases:?}");
 }
 

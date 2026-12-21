@@ -21,6 +21,8 @@ pub(super) struct Table {
     allowance: Allowance,
     /// The memory a compiler job is charged.
     job: u64,
+    /// The memory a Rust case is charged before the allowance's cap, for which a build leaves room.
+    case: u64,
     /// The bytes that each member's cases and other launches hold.
     cases: BTreeMap<String, u64>,
     /// The bytes that each suite of another runner holds for as long as it runs.
@@ -80,11 +82,12 @@ pub(super) enum Answer {
 }
 
 impl Table {
-    pub(super) fn new(allowance: Allowance, job: u64) -> Self {
+    pub(super) fn new(allowance: Allowance, job: u64, case: u64) -> Self {
         Self {
             version: VERSION,
             allowance,
             job,
+            case,
             cases: BTreeMap::new(),
             suites: BTreeMap::new(),
             line: BTreeMap::new(),
@@ -135,7 +138,7 @@ impl Table {
                 self.turn = Some(Turn { member, phase });
             }
         }
-        let jobs = self.jobs_beside_suites(width);
+        let jobs = self.build_jobs(width);
         let room = self.allowance.memory.saturating_sub(self.held());
         match &mut self.turn {
             Some(turn) if turn.member == member => match turn.phase {
@@ -164,6 +167,20 @@ impl Table {
         let suites = self.suites.values().sum::<u64>();
         let fit = self.allowance.memory.saturating_sub(suites) / self.job;
         width.min(u32::try_from(fit).unwrap_or(u32::MAX))
+    }
+
+    /// The jobs of a build of at most `width`: what the memory holds beside the suites and one case,
+    /// so a case can still start beside it, as one that Cargo has linked early. At least one job,
+    /// once the suites leave room for that.
+    fn build_jobs(&self, width: u32) -> u32 {
+        if self.jobs_beside_suites(width) == 0 {
+            return 0;
+        }
+        let suites = self.suites.values().sum::<u64>();
+        let one_case = self.allowance.charge(self.case);
+        let room = self.allowance.memory.saturating_sub(suites + one_case);
+        let fit = u32::try_from(room / self.job).unwrap_or(u32::MAX);
+        width.min(fit.max(1))
     }
 
     /// All the memory that is held now.

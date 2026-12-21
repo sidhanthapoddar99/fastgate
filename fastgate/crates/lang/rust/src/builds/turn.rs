@@ -13,7 +13,7 @@
 mod rule;
 mod table;
 
-use crate::jobs::JOB_BYTES;
+use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use fastgate_base::sync::lock;
@@ -137,7 +137,7 @@ impl Turns {
             folder: Arc::new(folder),
         };
         if new {
-            turns.write(&Table::new(allowance, JOB_BYTES))?;
+            turns.write(&Table::new(allowance, JOB_BYTES, CASE_BYTES))?;
         }
         Ok(turns)
     }
