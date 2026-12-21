@@ -73,12 +73,11 @@ impl Ancestors {
         }
         for (path, before) in &self.names {
             let mut now = at(path, observe(path, Some(window)))?;
-            // The window excused a moved change time only for a link that another checkout made.
             if let (Some(before), Some(now)) = (before, &mut now)
-                && now.entry.linked
+                && now.entry.excused
             {
                 now.entry.changed = before.entry.changed;
-                now.entry.linked = before.entry.linked;
+                now.entry.excused = false;
             }
             if now != *before {
                 return Err(changed(
@@ -133,8 +132,8 @@ struct Stamp {
     owner: (u32, u32),
     changed: (i64, i64),
     modified: (i64, i64),
-    /// Whether it was a regular file with other names too.
-    linked: bool,
+    /// Whether the window let a moved change time pass as a link that another checkout made.
+    excused: bool,
 }
 
 impl Stamp {
@@ -147,7 +146,7 @@ impl Stamp {
             owner: (0, 0),
             changed: (0, 0),
             modified: (0, 0),
-            linked: false,
+            excused: false,
         }
     }
 }
@@ -180,18 +179,19 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
         // A tool creates its own locks here. Bind the directory and its config names.
         Stamp::identity((entry.st_dev, entry.st_ino))
     } else {
-        stamp(&entry, window, path.parent())?
+        stamp(&entry, window, Some(path))?
     };
     Ok(Some(Name { entry, target }))
 }
 
-/// A name in `folder` that another checkout links is no change while the folder did not change.
+/// A `name` that another checkout links is no change while its folder did not change.
 #[cfg(target_os = "linux")]
-fn stamp(st: &Stat, window: Option<&Window>, folder: Option<&Path>) -> io::Result<Stamp> {
+fn stamp(st: &Stat, window: Option<&Window>, name: Option<&Path>) -> io::Result<Stamp> {
+    let mut excused = false;
     if let Some(window) = window {
         window.check_file(st, || {
-            let folder = folder.and_then(|at| statat(CWD, at, AtFlags::empty()).ok());
-            folder.is_some_and(|folder| window.check(&folder).is_ok())
+            excused = name.is_some_and(|name| window.folder_held(name));
+            excused
         })?;
     }
     Ok(Stamp {
@@ -201,7 +201,7 @@ fn stamp(st: &Stat, window: Option<&Window>, folder: Option<&Path>) -> io::Resul
         owner: (st.st_uid, st.st_gid),
         changed: (st.st_ctime, st.st_ctime_nsec as i64),
         modified: (st.st_mtime, st.st_mtime_nsec as i64),
-        linked: FileType::from_raw_mode(st.st_mode) == FileType::RegularFile && st.st_nlink > 1,
+        excused,
     })
 }
 
@@ -248,7 +248,7 @@ fn stamp_path(path: &Path, meta: &std::fs::Metadata, window: Option<&Window>) ->
         owner: file::owner(meta),
         changed: file::changed(meta).unwrap_or_default(),
         modified: file::modified(meta),
-        linked: file::has_other_names(meta),
+        excused: false,
     })
 }
 
@@ -356,6 +356,15 @@ mod tests {
         );
         resize("{}");
         ancestors.verify(&window).unwrap();
+
+        // A change from before the window started is one the window never looked at.
+        let later = Window {
+            not_before: (i64::MAX, 0),
+            threads: 1,
+            reader: Reader::current().unwrap(),
+            left_out: crate::inputs::recent::LeftOut::default(),
+        };
+        assert!(ancestors.verify(&later).is_err(), "no window excused it");
 
         std::fs::write(package.join("new"), "").unwrap();
         assert!(ancestors.verify(&window).is_err(), "its folder changed too");

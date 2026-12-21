@@ -122,22 +122,30 @@ fn a_moved_change_time_on_a_folder_is_still_a_change() {
 }
 
 /// The target of a link can lie in a folder no scan lists, so nothing else would see it replaced.
+/// The folder above the project is one of these, though other work changes it all the time.
 #[test]
 fn an_older_linked_file_put_in_the_place_of_a_links_target_is_still_a_change() {
-    let (linked, _) = Linked::new(|project, elsewhere| {
-        fs::write(elsewhere.join("used"), "one").unwrap();
-        fs::write(elsewhere.join("older"), "two").unwrap();
-        fs::hard_link(elsewhere.join("older"), elsewhere.join("older-too")).unwrap();
-        symlink(elsewhere.join("used"), project.join("outside")).unwrap();
-    });
-    let used = linked.elsewhere.join("used");
-    linked.until_it_shows(&used, |round| {
-        let next = linked.elsewhere.join(format!("next-{round}"));
-        fs::hard_link(linked.elsewhere.join("older"), &next).unwrap();
-        fs::remove_file(&used).unwrap();
-        fs::rename(&next, &used).unwrap();
-    });
-    linked.refused(&used);
+    for beside_the_project in [false, true] {
+        let folder = |project: &Path, elsewhere: &Path| match beside_the_project {
+            true => project.parent().unwrap().to_owned(),
+            false => elsewhere.to_owned(),
+        };
+        let (linked, _) = Linked::new(|project, elsewhere| {
+            let used = folder(project, elsewhere).join("used");
+            fs::write(&used, "one").unwrap();
+            fs::write(elsewhere.join("older"), "two").unwrap();
+            fs::hard_link(elsewhere.join("older"), elsewhere.join("older-too")).unwrap();
+            symlink(used, project.join("outside")).unwrap();
+        });
+        let folder = folder(&linked.project, &linked.elsewhere);
+        let used = folder.join("used");
+        linked.until_it_shows(&used, |round| {
+            let next = folder.join(format!("next-{round}"));
+            fs::hard_link(linked.elsewhere.join("older"), &next).unwrap();
+            fs::rename(&next, &used).unwrap();
+        });
+        linked.refused(&used);
+    }
 }
 
 /// Puts `next`, whose file another checkout links at that moment, in the place of `current`. The
@@ -238,18 +246,21 @@ fn a_swapped_folder_that_holds_a_link_back_into_the_tree_is_still_a_change() {
 /// at then holds the file that was linked, and the tool may have read the other one.
 #[test]
 fn a_swapped_route_to_a_folder_of_the_tree_refuses_a_file_linked_at_that_moment() {
-    let routes = |project: &Path, folder: &Path, link: &str| {
+    let routes = |project: &Path, folder: &Path, packages: &str, link: &str| {
         for (name, package) in [("current", "a"), ("next", "b")] {
-            let package = project.join("lib").join(package);
+            let package = project.join(packages).join(package);
             fs::create_dir_all(&package).unwrap();
             fs::write(package.join("index.js"), name).unwrap();
             fs::create_dir_all(folder.join(name)).unwrap();
             symlink(package, folder.join(name).join("selector")).unwrap();
         }
-        symlink(folder.join("current/selector"), project.join(link)).unwrap();
+        let link = project.join(link);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(folder.join("current/selector"), link).unwrap();
     };
-    // The scan can meet the folder by its own path before or after it meets the link.
-    for link in ["a-first", "z-last"] {
+    // The scan goes level by level, so it meets the folder through the link first, and then by
+    // its own path first.
+    for (packages, link) in [("lib/deep", "link"), ("", "lib/deep/link")] {
         for outside in [true, false] {
             for swapped in [true, false] {
                 let store = |project: &Path, elsewhere: &Path| match outside {
@@ -257,9 +268,9 @@ fn a_swapped_route_to_a_folder_of_the_tree_refuses_a_file_linked_at_that_moment(
                     false => project.join("store"),
                 };
                 let (linked, _) = Linked::new(|project, elsewhere| {
-                    routes(project, &store(project, elsewhere), link);
+                    routes(project, &store(project, elsewhere), packages, link);
                 });
-                let used = linked.project.join("lib/b/index.js");
+                let used = linked.project.join(packages).join("b/index.js");
                 linked.link(&used);
                 let store = store(&linked.project, &linked.elsewhere);
                 if swapped {

@@ -85,7 +85,7 @@ impl Window {
         for entry in &roots.entries {
             let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
             let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
-            at(&entry, scanner.check_file(&entry, &meta))?;
+            at(&entry, scanner.check_target(&entry, &meta))?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
             }
@@ -129,6 +129,13 @@ impl Scanner<'_> {
             self.excused.get_or_init(|| path.to_owned());
             true
         })
+    }
+
+    /// A file the scan did not find by listing its folder, so nothing else looks at that folder.
+    fn check_target(&self, path: &Path, meta: &Stat) -> io::Result<()> {
+        self.window
+            .check_file(meta, || self.window.folder_held(path))?;
+        self.check_file(path, meta)
     }
 
     /// Refuses an excused file when a folder on the way to any input changed too, because one
@@ -238,7 +245,7 @@ impl Scanner<'_> {
             return Ok(());
         };
         let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
-        at(&target, self.check_file(&target, &meta))?;
+        at(&target, self.check_target(&target, &meta))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),
             FileType::RegularFile => {}
@@ -311,6 +318,14 @@ impl Window {
     fn check(&self, meta: &Stat) -> io::Result<()> {
         unchanged(meta, self.not_before)?;
         self.reader.check(meta)
+    }
+
+    /// Whether the folder that `path` lies in did not change, so the name leads to the same file.
+    fn folder_held(&self, path: &Path) -> bool {
+        let folder = path
+            .parent()
+            .and_then(|at| statat(CWD, at, AtFlags::empty()).ok());
+        folder.is_some_and(|folder| self.check(&folder).is_ok())
     }
 
     /// Checks an input, where a link that another checkout made to a file is no change. A package
