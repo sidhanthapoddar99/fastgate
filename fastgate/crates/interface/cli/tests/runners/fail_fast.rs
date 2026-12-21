@@ -105,6 +105,8 @@ fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
             "zz-selected",
             "--filter",
             "selected",
+            "--filter",
+            "a_selected",
             "--json",
         ],
         if parallel { &env } else { &[] },
@@ -182,7 +184,7 @@ fn assert_stopped_report(doc: &Value, parallel: bool) {
         stopped["rerun"]
             .as_str()
             .unwrap()
-            .starts_with("fastgate run --no-fail-fast --filter selected rust")
+            .starts_with("fastgate run --no-fail-fast --filter selected --filter a_selected rust")
     );
 }
 

@@ -118,10 +118,13 @@ impl Queue {
         }
         let slice = match parent {
             Some(_) => None,
-            None => fastgate_base::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
+            None => fastgate_base::bounded_io::within(deadline, || self.choose_slice(&req.run))
+                .map_err(|fault| late(fault, waiting_for, &req.run, None))?,
         };
+        let run = req.run.clone();
         let mut own =
-            fastgate_base::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
+            fastgate_base::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))
+                .map_err(|fault| late(fault, waiting_for, &run, None))?;
         own.parent = parent;
         // The planner may keep a suite of known pace waiting for a better width until it counts as
         // starved. A run that has to start before that, or leave, takes the width it is offered.
@@ -185,22 +188,10 @@ impl Queue {
     }
 
     pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
-        self.attempt_once(pending, waiting_for)
-            .map_err(|mut fault| {
-                if fault.code.id == code::COMMAND_NOT_RUN.id
-                    && let Some(why) = &pending.last_wait
-                    && waiting_for
-                        .mode()
-                        .deadline()
-                        .is_some_and(|end| Instant::now() >= end)
-                {
-                    fault.cause = format!(
-                        "job {} last saw that {why} before the admission deadline expired",
-                        pending.ticket.run
-                    );
-                }
-                fault
-            })
+        self.attempt_once(pending, waiting_for).map_err(|fault| {
+            let why = pending.last_wait.as_deref();
+            late(fault, waiting_for, &pending.ticket.run, why)
+        })
     }
 
     fn attempt_once(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
@@ -389,6 +380,35 @@ impl Queue {
             None => Err(internal("the plan left out the run that asked")),
         }
     }
+}
+
+/// The answer of a waiter whose time ran out, wherever that happened. Its own deadline also stops
+/// a read of the queue's files, and that is no fault of the files.
+fn late(
+    mut fault: Box<Diagnostic>,
+    waiting_for: WaitFor<'_>,
+    run: &fastgate_base::RunId,
+    last_wait: Option<&str>,
+) -> Box<Diagnostic> {
+    if waiting_for
+        .mode()
+        .deadline()
+        .is_none_or(|end| Instant::now() < end)
+    {
+        return fault;
+    }
+    let stopped_read = fastgate_base::bounded_io::read_timeout().to_string();
+    if fault.code.id == code::QUEUE_IO.id && fault.cause.ends_with(&stopped_read) {
+        let cause = format!("job {run}: the admission deadline expired");
+        *fault = Diagnostic::error(&code::COMMAND_NOT_RUN, cause);
+    }
+    if fault.code.id == code::COMMAND_NOT_RUN.id
+        && let Some(why) = last_wait
+    {
+        fault.cause =
+            format!("job {run} last saw that {why} before the admission deadline expired");
+    }
+    fault
 }
 
 #[cfg(test)]
