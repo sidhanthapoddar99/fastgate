@@ -16,7 +16,6 @@
 #
 # The installed fastgate checks and lands work: `fastgate run` tests, `fastgate gate` runs the ladder
 # (lint, typecheck, test, check) and `fastgate merge <branch>` lands a branch on main.
-#   Benchmarks     aws up|status|push|run|stop|pull|down|daily|fleet (tagged servers that end by themselves)
 #
 set -euo pipefail
 # The physical path (pwd -P): a checkout reached through a symlink still has one path, and builds,
@@ -43,16 +42,6 @@ ctl_help() {
   row "worktree trim [--days N] [--dry-run]" "delete Cargo outputs no build used for N days, in every slot"
   printf '\n%sReleases%s (published by the release workflows on GitHub after the CI gate passes)\n' "$C_B" "$C_RESET"
   row "release status"                  "each released part: its version here, its tag, whether the registry and GitHub have it"
-  printf '\n%sBenchmarks on AWS%s (one server tagged project=fastgate; every command takes --dry-run)\n' "$C_B" "$C_RESET"
-  row "aws up [--type T] [--name N] [--hours N]" "start a server, and prove that it ends by itself; --type for a bigger one"
-  row "aws status"                      "each server's id, age, time left, cost so far and plan, and the sum"
-  row "aws push --commit REF | --slot NAME" "send that fastgate, the bench scripts and the private projects, and build there"
-  row "aws run <plan>"                  "start one benchmark plan on the idle server"
-  row "aws stop"                        "end the running plan and everything it started; the server stays"
-  row "aws pull [--to DIR]"             "copy every run's results here"
-  row "aws down [--all] [--force]"      "pull the results, end the server, and prove that it and its disk are gone"
-  row "aws daily --commit REF"          "up, push, run, pull and down in one go"
-  row "aws fleet <file> --commit REF"   "a file's plans on several servers at once; started again, it goes on"
   printf '%s-h/--help works on every command:  ctl <command> --help%s\n' "$C_DIM" "$C_RESET"
 }
 
@@ -71,14 +60,6 @@ case "$cmd" in
               ""|-h|--help) print_help release "what the release workflows on GitHub publish" 'release status [-h]' \
                 $'Subcommands\n  status   each released part: its version here, its tag, and whether the registry and GitHub have it\n\nPublishing runs on GitHub, never here: a release workflow publishes a new version after the CI gate passes.' ;;
               *) err "unknown release subcommand: $sub"; say "run ${C_B}ctl release --help${C_RESET}"; exit 1 ;;
-            esac ;;
-  # ── benchmarks on AWS ────────────────────────────────────
-  aws)      sub="${1:-}"
-            case "$sub" in
-              up|status|push|run|stop|pull|down|daily|fleet) shift; run "aws/$sub" "$@" ;;
-              ""|-h|--help) print_help aws "run benchmarks on AWS servers" 'aws up|status|push|run|stop|pull|down|daily|fleet [-h]' \
-                $'Subcommands\n  up       start the server, and prove that it ends by itself\n  status   its id, age, time left, cost so far and plan\n  push     send a fastgate commit or worktree and the bench scripts, and build there\n  run      start one benchmark plan\n  stop     end the running plan and everything it started\n  pull     copy every run\'s results here\n  down     pull, end the server, and prove that it and its disk are gone\n  daily    all of these in one go\n  fleet    a file of plans on several servers side by side\n\nSeveral servers may run when each has a --name. A command that changes one then needs that --name.\nSettings are in the AWS section of .env. Every subcommand takes --dry-run, which calls neither AWS nor ssh.' ;;
-              *) err "unknown aws subcommand: $sub"; say "run ${C_B}ctl aws --help${C_RESET}"; exit 1 ;;
             esac ;;
   # ── meta ─────────────────────────────────────────────────
   help|-h|--help) ctl_help | help_wrap ;;
