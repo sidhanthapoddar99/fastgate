@@ -32,6 +32,7 @@ pub(super) fn commands() -> Vec<CommandDay> {
             CommandDay {
                 age: age(c[0]),
                 project: project(c[1]).into(),
+                narrowed: false,
                 passed: count(2),
                 failed: count(3),
                 not_run: count(4),

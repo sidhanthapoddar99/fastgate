@@ -282,6 +282,7 @@
         "passed",
         "failed",
         "not_run",
+        "narrowed",
         "interrupted",
         "whole",
         "parts",
@@ -294,6 +295,7 @@
         "failed": {"type": "integer", "minimum": 0},
         "not_run": {"type": "integer", "minimum": 0},
         "interrupted": {"type": "integer", "minimum": 0},
+        "narrowed": {"type": "boolean", "description": "They were given --filter or --case. A day with both kinds has a row of each."},
         "whole": {"$ref": "#/$defs/spread", "description": "How long the commands took, without those that were stopped or could not run."},
         "parts": {"$ref": "#/$defs/command_parts"},
         "parts_unknown": {"type": "integer", "minimum": 0}

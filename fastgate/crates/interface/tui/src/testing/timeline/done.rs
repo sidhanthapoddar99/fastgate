@@ -250,6 +250,7 @@ fn day<'a>(days: &'a mut Vec<CommandDay>, project: &str) -> &'a mut CommandDay {
             CommandDay {
                 age: 0,
                 project: project.into(),
+                narrowed: false,
                 passed: 0,
                 failed: 0,
                 not_run: 0,

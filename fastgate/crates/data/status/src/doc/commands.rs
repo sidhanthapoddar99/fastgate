@@ -251,6 +251,8 @@ pub struct CommandDay {
     /// Days before today.
     pub age: u32,
     pub project: String,
+    /// They were given `--filter` or `--case`. A day with both kinds has a row of each.
+    pub narrowed: bool,
     pub passed: u32,
     pub failed: u32,
     pub not_run: u32,

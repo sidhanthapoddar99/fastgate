@@ -260,15 +260,16 @@ fn state(places: &[CausePlace], not_run: bool) -> CauseState {
     }
 }
 
-/// The commands of each day and project, narrowed ones with the rest, newest day first.
+/// The commands of each day and project, narrowed ones apart, newest day first.
 fn days(rows: &[kept::CommandDayRow]) -> Vec<CommandDay> {
-    let mut by: BTreeMap<(u32, &str), CommandDay> = BTreeMap::new();
+    let mut by: BTreeMap<(u32, &str, bool), CommandDay> = BTreeMap::new();
     for row in rows {
         let day = by
-            .entry((row.age, &row.project))
+            .entry((row.age, &row.project, row.narrowed))
             .or_insert_with(|| CommandDay {
                 age: row.age,
                 project: row.project.clone(),
+                narrowed: row.narrowed,
                 passed: 0,
                 failed: 0,
                 not_run: 0,
@@ -393,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn a_day_reads_its_narrowed_and_full_commands_together_with_each_time_from_its_bucket() {
+    fn a_day_tells_its_narrowed_commands_apart_with_each_time_from_its_bucket() {
         let row = |narrowed, passed, whole: Vec<(i64, u64)>| kept::CommandDayRow {
             age: 0,
             project: "app".into(),
@@ -410,16 +411,17 @@ mod tests {
             whole,
         };
         let nine = kept::spread::bucket_of(9_000);
-        let day = &days(&[
-            row(false, 2, vec![(nine, 2)]),
-            row(true, 1, vec![(nine, 1)]),
-        ])[0];
-        assert_eq!((day.passed, day.interrupted), (3, 2));
-        assert_eq!((day.parts.built_ms, day.parts_unknown), (8_000, 0));
-        let [b] = day.whole.buckets() else {
-            panic!("{:?}", day.whole)
+        let read = days(&[row(false, 2, vec![(nine, 2)]), row(true, 1, vec![(nine, 1)])]);
+        let [full, narrowed] = read.as_slice() else {
+            panic!("{read:?}")
         };
-        assert_eq!(b.n, 3);
+        assert_eq!((full.narrowed, narrowed.narrowed), (false, true));
+        assert_eq!((full.passed, narrowed.passed, full.interrupted), (2, 1, 1));
+        assert_eq!((full.parts.built_ms, full.parts_unknown), (4_000, 0));
+        let [b] = full.whole.buckets() else {
+            panic!("{:?}", full.whole)
+        };
+        assert_eq!(b.n, 2);
         assert!(b.ms.abs_diff(9_000) < 90, "{b:?}");
     }
 
