@@ -159,11 +159,12 @@ stop:
     );
 }
 
+const POOL: &str = "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\ndatabase = \"orders\"\n\
+                # One URL per worker.\nworker-urls-env = \"WORKER_URLS\"\nthreads = 2\n";
+
 #[test]
 fn a_worker_pool_becomes_a_batch_of_private_servers() {
-    let pool = "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\ndatabase = \"orders\"\n\
-                # One URL per worker.\nworker-urls-env = \"WORKER_URLS\"\nthreads = 2\n";
-    let new = project(DATABASE, pool).unwrap();
+    let new = project(DATABASE, POOL).unwrap();
     assert_eq!(
         text(&new, ".fastgate/boundaries/all.toml"),
         "paths = [\"**\"]\n\n[target.py]\nrunner = \"pytest\"\n# One URL per worker.\n\
@@ -184,28 +185,13 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
 
     // The broker sets a pool's own address whatever `env` says.
     let own = DATABASE.replace("env = {", "env = { DATABASE_URL = \"{base-url}\",");
-    let new = project(&own, pool).unwrap();
+    let new = project(&own, POOL).unwrap();
     assert_eq!(
         text(&new, ".fastgate/resources/orders-workers-2.yaml"),
         file
     );
-    let own = DATABASE.replace("env = {", "env = { WORKER_URLS = \"{urls}\",");
-    let refused = project(&own, pool).unwrap_err();
-    assert!(refused.contains("already appears"), "{refused}");
-    let own = DATABASE.replace("env = {", "env = { PGUSER = \"{database}\",");
-    let refused = project(&own, pool).unwrap_err();
-    assert!(refused.contains("libpq defaults"), "{refused}");
-    for hook in ["before-rename", "after-copy", "before-drop"] {
-        let hooked = format!("{DATABASE}\n[database.orders.{hook}]\ncommand = [\"true\"]\n");
-        let refused = project(&hooked, pool).unwrap_err();
-        assert!(refused.contains("no per-case hooks"), "{refused}");
-    }
-    let refused = project(DATABASE, &pool.replace("threads = 2", "threads = 0")).unwrap_err();
-    assert!(refused.contains("set `threads`"), "{refused}");
 
-    let unsized_pool = pool.replace("threads = 2\n", "");
-    let refused = project(DATABASE, &unsized_pool).unwrap_err();
-    assert!(refused.contains("set `threads`"), "{refused}");
+    let unsized_pool = POOL.replace("threads = 2\n", "");
     let inherited = unsized_pool.replacen('\n', "\nthreads = 4\n", 1);
     let new = project(DATABASE, &inherited).unwrap();
     text(&new, ".fastgate/resources/orders-workers-4.yaml");
@@ -214,7 +200,7 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     assert!(boundary.contains("\nthreads = 5\n"), "{boundary}");
 
     // The target's own arguments and comments stay.
-    let own = pool.replace(
+    let own = POOL.replace(
         "threads = 2\n",
         "threads = 2 # Two are enough.\nargs = [\"-q\"] # Quiet.\n",
     );
@@ -222,6 +208,27 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     let boundary = text(&new, ".fastgate/boundaries/all.toml");
     let kept = "threads = 3 # Two are enough.\nargs = [\"-q\", \"--numprocesses=2\"] # Quiet.\n";
     assert!(boundary.ends_with(kept), "{boundary}");
+}
+
+#[test]
+fn a_worker_pool_that_the_config_check_refuses_is_refused() {
+    let own = DATABASE.replace("env = {", "env = { WORKER_URLS = \"{urls}\",");
+    let refused = project(&own, POOL).unwrap_err();
+    assert!(refused.contains("already appears"), "{refused}");
+    let own = DATABASE.replace("env = {", "env = { PGUSER = \"{database}\",");
+    let refused = project(&own, POOL).unwrap_err();
+    assert!(refused.contains("libpq defaults"), "{refused}");
+    for hook in ["before-rename", "after-copy", "before-drop"] {
+        let hooked = format!("{DATABASE}\n[database.orders.{hook}]\ncommand = [\"true\"]\n");
+        let refused = project(&hooked, POOL).unwrap_err();
+        assert!(refused.contains("no per-case hooks"), "{refused}");
+    }
+    let refused = project(DATABASE, &POOL.replace("threads = 2", "threads = 0")).unwrap_err();
+    assert!(refused.contains("set `threads`"), "{refused}");
+
+    let unsized_pool = POOL.replace("threads = 2\n", "");
+    let refused = project(DATABASE, &unsized_pool).unwrap_err();
+    assert!(refused.contains("set `threads`"), "{refused}");
 }
 
 #[test]

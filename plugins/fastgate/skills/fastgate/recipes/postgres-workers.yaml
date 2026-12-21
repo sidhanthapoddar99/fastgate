@@ -1,6 +1,7 @@
 # For a runner that starts its own workers, such as pytest with `-n 2`: a private PostgreSQL server
 # for the runner and one for each worker, whose tests may create databases. The runner gets its own
 # in DATABASE_URL and the workers' in WORKER_DATABASE_URLS, in worker order, separated by spaces.
+# Give the target `threads = 3`, one for each copy, and tell the runner how many workers to start.
 inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
 # The servers run this exact image. Pull it once: docker pull postgres:19.0-alpine
 identity:
