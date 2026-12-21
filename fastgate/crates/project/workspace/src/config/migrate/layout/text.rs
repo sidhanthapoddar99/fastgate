@@ -11,7 +11,7 @@ pub(super) struct Commented {
 }
 
 /// The comment lines in the space around a key, a value or a table's header.
-pub(super) fn comments(raw: Option<&RawString>) -> Vec<String> {
+pub(in crate::config::migrate) fn comments(raw: Option<&RawString>) -> Vec<String> {
     let text = raw.and_then(RawString::as_str).unwrap_or_default();
     let lines = text.lines().map(str::trim);
     lines
@@ -28,7 +28,7 @@ pub(super) fn around(decor: &Decor) -> Vec<String> {
 
 /// The comments that open a file: everything before its first key or header, up to the last blank
 /// line there. They speak of the file and not of the first thing in it.
-pub(super) fn head(text: &str) -> &str {
+pub(in crate::config::migrate) fn head(text: &str) -> &str {
     let mut end = 0;
     let mut at = 0;
     for line in text.split_inclusive('\n') {

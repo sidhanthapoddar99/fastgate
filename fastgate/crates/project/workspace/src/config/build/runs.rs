@@ -556,14 +556,7 @@ fn database_error(file: &ProjectFile, def: &TargetDef, name: &str) -> Option<&'s
     if def.runner != Runner::Pytest {
         return None;
     }
-    if db.shards.value != 1
-        || db.before_rename.is_some()
-        || db.after_copy.is_some()
-        || db.before_drop.is_some()
-    {
-        return Some("needs one controller shard and no per-case hooks for pytest");
-    }
-    fastgate_base::env::worker_database_env_error(&db.env, &def.worker_urls_env.as_ref()?.value)
+    db.worker_error(&def.worker_urls_env.as_ref()?.value)
 }
 
 /// Whether these words start fastgate's own database session: the program `fastgate`, by its

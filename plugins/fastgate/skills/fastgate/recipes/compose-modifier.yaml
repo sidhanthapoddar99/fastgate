@@ -1,0 +1,26 @@
+# A private Compose stack for each test worker, from the project's own compose.yaml and a second file
+# that changes it for tests. See compose-files/compose.modifier.yaml for what the second file must
+# take back. Print the merged stack to check it:
+#   COMPOSE_DISABLE_ENV_FILE=1 docker compose -f compose.yaml -f compose.modifier.yaml config
+#
+# Copy docker.sh to .fastgate/resources/scripts/. Every resource counts the files there as inputs.
+# List every file after a --file flag, and every file those files name, such as an `include` or a
+# mounted config. A changed one then starts a new stack and reruns the tests.
+inputs: [compose.yaml, compose.modifier.yaml]
+# The IDs of the images on this machine. Pull them once, with the same two files.
+identity:
+  run: [sh, .fastgate/resources/scripts/docker.sh, images, --file, compose.yaml, --file, compose.modifier.yaml]
+  env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+start:
+  # Give a variable the files interpolate in `env`, in each step that reads them.
+  - run: [docker, compose, --project-name, "fg-{id}", --file, compose.yaml, --file, compose.modifier.yaml,
+          up, --detach, --wait, --wait-timeout, "60", --no-build, --pull, never]
+    env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+ready:
+  - run: [sh, .fastgate/resources/scripts/docker.sh, export, "com.docker.compose.project=fg-{id}",
+          "6379", "REDIS_URL=redis://127.0.0.1:%p/0"]
+stop:
+  - run: [docker, compose, --project-name, "fg-{id}", --file, compose.yaml, --file, compose.modifier.yaml,
+          down, --volumes, --remove-orphans, --timeout, "0"]
+    env: { COMPOSE_DISABLE_ENV_FILE: "1" }
+  - run: [sh, .fastgate/resources/scripts/docker.sh, removed, "com.docker.compose.project=fg-{id}"]

@@ -79,6 +79,7 @@ Set `min-version` to the newest release whose keys the config uses and that you 
 
 | Version | Keys and values it adds |
 |---|---|
+| 0.5.0 | `resources` on a boundary or a target, and the files in `.fastgate/resources/` |
 | 0.4.3 | `[gate.without-paths]` |
 | 0.4.2 | root and nested `.fastignore` files, `runner = "bun-check"` and `[typescript.typecheck] checker` |
 | 0.4.1 | `rung = "check"`; a `command` target with any `rung` that `fastgate gate` runs; `database` on a `command` target; Clippy `args = ["--target=<triple>"]`; `[retention] listed-runs` in the global config |
@@ -95,7 +96,7 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 | Path | Holds | Git |
 |---|---|---|
 | `.fastgate/boundaries/<name>.toml` | one boundary and the targets that test it. The file's name is the boundary's name | keeps it |
-| `.fastgate/resources/**/*.yaml` | one test service per file, except under `scripts/` | keeps it |
+| `.fastgate/resources/**/*.yaml` | one test resource per file, except under `scripts/` (`18_resources.md`) | keeps it |
 | `.fastgate/resources/scripts/**` | helper files counted by every resource | keeps it |
 | `.fastgate/skip.toml` | the skip list and nothing else (FG2018) | keeps it |
 | `.fastgate/reads.toml` | inputs of single packages and test files (`04_reuse.md` § The reads table) | keeps it |
@@ -111,209 +112,9 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-A boundary can name the resources its tests need. Use a command target or a whole pytest suite with `split = false`. Other launch shapes still stop before pass lookup. Keep existing database suites on `[database.<name>]`.
+A resource file, `.fastgate/resources/**/*.yaml`, describes one thing a test needs outside the checkout, such as a container, a Compose stack, a database or a local server, as plain commands that fastgate runs around the test. A boundary, a `command` target without `per-file` or a `pytest` target with `split = false` names it in `resources`. `18_resources.md` holds the keys, the lifecycle, the recipes for Docker, Compose and PostgreSQL, and the traps. Open it before you write one.
 
-This example assumes a project has a mail server with a wait command. It reads fixture files, runs under supervision and needs no separate cleanup command.
-
-```yaml
-# .fastgate/resources/orders/mail.yaml
-inputs: [bin/mail, "fixtures/mail/*.json"]
-share: per-worker
-identity:
-  run: [bin/mail, version]
-start:
-  - run: [bin/mail, serve, --dir, "{dir}", --port, "{port}"]
-    env:
-      MODE: test
-    background: true
-ready:
-  - run: [bin/mail, wait, --port, "{port}", --write, "{output}"]
-stop: []
-```
-
-```toml
-# .fastgate/boundaries/orders.toml
-paths = ["orders/**"]
-resources = ["mail"]
-
-[target.api]
-runner = "command"
-command = ["pytest", "orders/api"]
-
-[target.unit]
-runner = "command"
-command = ["pytest", "orders/unit"]
-resources = []
-```
-
-- Put one YAML 1.2 mapping in each resource file under `.fastgate/resources/`. Use the `.yaml` extension. Reserve `.fastgate/resources/scripts/` for helpers. Even YAML files there are ordinary inputs. Other subfolders group resource files. The name comes from the filename alone, so `orders/mail.yaml` supplies `mail`. Use a unique name across all folders, even when ignoring case. Start with a letter or digit. Letters, digits, underscores and hyphens are allowed. Links, includes and local overrides are refused.
-- Quote globs that start with `*`, such as `'*.sql'`, because YAML reads a leading star as an alias. Plain `on` and `no` are strings. Quote `"true"` or `"123"` when a string is required. Fastgate reports anchors, aliases, duplicate keys and unknown keys at the file and line.
-- A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
-- Declare all file dependencies under `inputs`, using checkout-relative globs. Write `inputs: []` when the commands read no other project files beyond the helper folder. An optional read-only `identity` command describes an outside dependency. A missing answer prevents reuse. A command that needs this value should bind `{identity}` so setup stops if the probe fails. Use `cache: never` if its result cannot be pinned.
-- Call tools directly. Never route a resource through a task runner or a project wrapper. Never read `.env`. List every executable, script and data file hidden behind a shell, a wrapper, a directory change or a computed search path in `inputs`. For example, if a shell chooses `bin/serve` and reads `fixtures/catalog.json`, declare `inputs: [bin/serve, fixtures/catalog.json]`. Fastgate checks these files before each shared handoff. A mid-run edit to an undeclared tool hidden behind a wrapper may go unnoticed by a later borrower. Incomplete evidence prevents storing a pass or a prepared result.
-- Keep small helpers under `.fastgate/resources/scripts/`. Every resource counts every file there, including nested helpers. Adding, editing or deleting one changes all resource keys and prepared results. Use regular files and keep private settings and links out. If `fastgate check` warns with FG2062 about a repository script, move it there or list all its dependencies in `inputs`. Naming only the script cannot cover files it opens.
-- Each `run` is a nonempty argument list. Its `env` belongs to that command. Reserve `FASTGATE_` for fastgate. Use literal program names. Keep `PATH` stable. Resource commands omit credential directories from their inherited search path. Keep tools in ordinary executable directories. A search path that depends on a private directory, output, port or instance ID makes the consumer run fresh. Arguments and variable values can refer to `{prepared}` after preparation, `{id}`, `{dir}`, `{port}`, `{output}` and the result of a declared identity command, `{identity}`. Escape literal braces by doubling them. The identity command itself cannot use instance values.
-- Write one or more `start` commands. Only the last may set `background: true` and then `ready` must contain a command. Write `stop: []` only for supervised children and private files. Use the default `share: per-worker` for a private copy. A background process needs a separate process scope. If the machine can supervise only one child tree at a time, use a file-only resource there.
-- Commands run from the project root. For shell code, use environment variables such as `$FASTGATE_DIR`, `$FASTGATE_ID`, `$FASTGATE_PORT` and `$FASTGATE_IDENTITY`. Never insert a dynamic placeholder into the shell program. The zero-based copy number `$FASTGATE_COPY` is 0 for one worker. A port is a hint. Confirm the expected instance is ready.
-- A foreground start or ready command can write lines such as `MAIL_API=http://127.0.0.1:8050` to its own `$FASTGATE_ENV` file. Use UTF-8, one `NAME=value` per line, at most 64 KiB per file. Later start and ready steps of the same instance see those variables. With one copy the consuming test sees them too. Other resources, database hooks and recovery records do not. Save cleanup handles in the private directory. Use a secret name such as `MAIL_TOKEN` for credentials. Ordinary values such as ports stay visible in test logs. A recipe can set `DATABASE_URL` and libpq variables when the target uses no broker database. A background server leaves exports to its ready command. A duplicate variable, reserved name, failed readiness check or failed retirement prevents a pass.
-- Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
-
-#### Private copies for a command with workers
-
-Use `copies` when a single command starts workers that need separate state. This example gives a controller and two workers their own temporary directories. Bind `scratch` to the target and set `threads = 3`. Its command reads `WORK_DIRS` as a JSON array, with the controller first.
-
-```yaml
-# .fastgate/resources/scratch.yaml
-inputs: []
-copies: 3
-start:
-  - run: [sh, -c, 'echo "WORK_DIR=$FASTGATE_DIR" > "$FASTGATE_ENV"']
-ready:
-  - run: [python3, .fastgate/resources/scripts/dirs.py]
-stop: []
-```
-
-```python
-# .fastgate/resources/scripts/dirs.py
-import json
-import os
-from pathlib import Path
-
-if "FASTGATE_MANIFEST" in os.environ:
-    rows = json.loads(Path(os.environ["FASTGATE_MANIFEST"]).read_text())
-    paths = [row["WORK_DIR"] for row in rows]
-    Path(os.environ["FASTGATE_ENV"]).write_text("WORK_DIRS=" + json.dumps(paths) + "\n")
-```
-
-The count defaults to one. Above one, use `share: per-worker`, include a `ready` command and give the target at least that many threads. Fastgate reserves memory for every copy. If the grant is too small it stops before starting any copy. For each resource, `start`, `ready` and `stop` receive `FASTGATE_COPIES`, zero-based `FASTGATE_COPY`, `FASTGATE_OWNER_PID` and `FASTGATE_OWNER_BIRTH`. Recovery uses those same values. Stops run in reverse order, including after partial setup.
-
-Only the last copy's final `ready` command sees `FASTGATE_MANIFEST`. It names a private read-only JSON array of each copy's outputs in index order, including the final copy's earlier steps. Read it during that command. Keep credentials out of logs. Write a fresh set of outputs for the test, reusing a name from `start` if needed. Only those final outputs reach the test. The manifest disappears before the test starts.
-
-#### One pytest suite with its own workers
-
-Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. Keep the worker count explicit so fastgate can check it against the number of copies.
-
-```toml
-# .fastgate/boundaries/api.toml
-paths = ["tests/**"]
-resources = ["scratch"]
-
-[target.api]
-runner = "pytest"
-split = false
-threads = 3
-args = ["--numprocesses=2"]
-```
-
-```python
-# tests/conftest.py
-import json
-import os
-from pathlib import Path
-
-import pytest
-
-@pytest.fixture
-def private_dir(worker_id):
-    paths = json.loads(os.environ["WORK_DIRS"])
-    index = 0 if worker_id == "master" else 1 + int(worker_id[2:])
-    return Path(paths[index])
-```
-
-Run the whole suite for a batch. Omit case filters and skip lists because the xdist controller delegates collection to its workers. Give the suite enough CPU and memory for all three processes. On a busy host the queue can grant less. Fastgate then stops before the first copy. Try again when capacity is free. Use one explicit local worker count. Every private resource needs one copy per worker plus one for the controller. A read-only service with `share: run` can serve the whole batch. Keep selectors like `-k`, extra paths, pool limits and worker restarts out of both `args` and pytest addopts. Fastgate checks the effective settings before dispatch. It clears inherited xdist roles and disables worker replacement because a replacement has no clean copy. For a single pytest process use one copy and omit xdist. A single process can run filtered cases.
-
-The suite gets the published values after Python discovery. A resource publishing a database connection replaces inherited database settings, including libpq options. Keep the existing database controller and a resource pool on separate targets. Keep the built-in Python, unittest and doctest collectors enabled. Leave discovery patterns and binding hooks in the project. Give local test paths directly. Omit `--pyargs` because an installed package can have the same name as a folder. An override that narrows collection or disables the hook can leave tests out or send workers to the controller’s database. Fastgate rejects those overrides and xdist’s loop-on-failure mode. A failed or interrupted pytest process ends its batch, even when a worker dies after the last passing test. Fastgate will not run more files against its changed state.
-
-#### Sharing one service
-
-Use `share: run` for a read-only service or one that keeps each client's writes separate. For example, two command targets that list `catalog` can query the same read-only fixture server.
-
-```yaml
-# .fastgate/resources/catalog.yaml
-inputs: [bin/catalog, fixtures/products.json]
-share: run
-start:
-  - run: [bin/catalog, serve, --read-only, fixtures/products.json, --port, "{port}"]
-    background: true
-ready:
-  - run: [bin/catalog, wait, --port, "{port}", --write, "{output}"]
-stop: []
-```
-
-Have the wait command verify the instance and write `CATALOG_URL=http://127.0.0.1:8050` with its actual port. Only targets that need to run borrow the service. Fastgate reserves its memory once and may group its consumers to fit the grant. A timed-out waiter leaves the service available to other clients when fail-fast is off. On hosts where the worker link cannot verify its peer, shared clients use a single serial owner. Cancelling the run stops all borrowers. The last release stops the service. A failed stop withholds every dependent pass. Each new run that needs the service starts a fresh instance, even with `cache: never`. Keep writable databases, shared login sessions and other mutable state private unless the service enforces isolation.
-
-#### Prepared files
-
-Use `prepare` for expensive seed files that many workers need. This example builds a SQLite database from a checked-in SQL file. Give each worker its own writable database.
-
-```yaml
-# .fastgate/resources/orders/seed.yaml
-inputs: [fixtures/orders.sql]
-identity:
-  run: [sqlite3, -version]
-prepare:
-  - run: [sqlite3, "{prepared}/seed.db", ".read fixtures/orders.sql"]
-start:
-  - run: [cp, "{prepared}/seed.db", "{dir}/orders.db"]
-  - run: [sh, -c, 'printf "ORDERS_DB=%s/orders.db\n" "$FASTGATE_DIR" > "$FASTGATE_ENV"']
-stop: []
-```
-
-Run the `prepare` commands in order. Keep links out of the result. Write only ordinary files and directories under `{prepared}` (`$FASTGATE_PREPARED`). Fastgate keeps that directory private and writable. It preserves the permissions of the files and folders inside it. The only other placeholder available during preparation is `{identity}` when declared. Finish all commands before returning. Keep services, connections and per-worker values in `start`. A cached file cannot prove an outside object still exists.
-
-On a test miss, linked worktrees of the same project in one Git repository can reuse a completed seed when the recipe, inputs, tools, platform, environment and identity still match. Each worker gets an independent copy. Changing a copy cannot affect a later worker. A failed build, an empty tree or a missing optional identity cannot publish a seed. An unpinned fetch without an identity skips both caches, even if the fetch runs during startup or readiness. Use `cache: never` on the resource to bypass both caches. `run --no-cache` reruns tests and still allows prepared file reuse.
-
-#### Keeping a prepared service warm
-
-On Linux, add `release` when preparation starts a service that several runs can use. Give the service its own lifetime limit in case the resource home is lost. Each worker normally gets a private copy. Use `share: run` only when all consumers can safely use one copy for that run.
-
-For example, a search server can serve several private indexes. Its release command must tolerate partial preparation and verified absence.
-
-```yaml
-# .fastgate/resources/search.yaml
-inputs: [bin/search, fixtures/catalog.json]
-max-copies: 8
-prepare:
-  - run: [bin/search, start, --owner, "{generation}", --state, "{prepared}", --port, "{port}"]
-  - run: [bin/search, seed, --state, "{prepared}", fixtures/catalog.json]
-release:
-  - run: [bin/search, stop, --owner, "{generation}", --state, "{prepared}"]
-start:
-  - run: [bin/search, clone, --state, "{prepared}", --name, "{id}", --write, "{output}"]
-ready:
-  - run: [bin/search, check, --owner, "{generation}", --state, "{prepared}"]
-stop:
-  - run: [bin/search, drop, --state, "{prepared}", --name, "{id}"]
-```
-
-Use nonempty `prepare`, `ready` and `release` lists together for a live service. `{generation}` and `FASTGATE_GENERATION` identify the service. In `prepare` and `release`, `{id}`, `{dir}` and `{port}` belong to that service. In copy commands they belong to the private copy. A prepare command may pass values through `FASTGATE_ENV` to later prepare commands only. Keep `ready` safe to run against the service without a copy. The optional `max-copies` limits live copies across all runs of a generation. It must be positive and at least `copies`. Run `fastgate check` to compare the two counts.
-
-Fastgate checks the service after preparation and before borrowing it again. In that check `FASTGATE_COPY` is absent. Keep it read-only. Verify the generation owner and endpoint. A failed check closes the generation. Once every copy stops, fastgate runs the recorded release and tries one fresh preparation. A second failed check fails the run. A failed copy start is never retried.
-
-Keep the release safe to repeat. Keep it small enough to run with one thread and at most 256 MiB during collection. The collector reserves that work separately while the service remains charged. Use the generation ID and private state to verify ownership. Fastgate saves the release command and its original project inputs before preparation. A later checkout edit cannot replace that command. The idle period starts when the last copy stops. A later resource run collects unused services after 30 minutes. A queue request that needs the memory may collect them sooner. Inspect retained services with `fastgate resources status`. Use `fastgate resources gc` to retire unborrowed services and retry failed cleanup after checking ownership. A live copy or an unconfirmed stop prevents release.
-
-For a detached service, provide an ordered `stop` list. Record the original endpoint, ownership token and immutable service ID under `$FASTGATE_DIR` before publishing any output. Verify them again before removing anything. A port, tag or name can point at a replacement. Keep stop safe to retry, even after partial startup. If ownership is unclear or creation might still finish, exit nonzero. Cleanup runs after the test tree retires, including on failure. Fastgate gives each resource a separate stop budget of 60 seconds. A failed stop prevents a pass and retains the lease for `fastgate resources gc`. Use a fixed executable. Keep helper files in `.fastgate/resources/scripts/` and name every other file they read. Stop runs in a private snapshot of the verified input files. Use relative project paths in shell code, for example `[sh, -c, 'exec sh .fastgate/resources/scripts/stop.sh']`. Fastgate refuses absolute script paths in shell code before start because they could run a changed file. Keep mutable handles under `$FASTGATE_DIR`. That directory stays in place during stop. Pass a handle as data to a fixed script, for example `[sh, .fastgate/resources/scripts/stop.sh, "{dir}/handle"]`. A mutable handle cannot supply the script or executable. Put variables in the step’s `env` map. Use a fixed program directly if a wrapper needs options or changes where tools are found. Keep inline shell commands in the project root and set PATH in the step’s env map. Fastgate checks the tools selected there for both pass reuse and cleanup. A missing external stop command prevents startup. Keep helper paths relative to the checkout. When the home is in the checkout, resource input globs skip its private `resources/` directory. External cleanup needs Linux with a recoverable systemd scope and mount-safe file removal. A failed automatic retry needs explicit recovery.
-
-Here an installed service tool handles creation and readiness. A small helper checks the recorded owner and removes the exact instance. Its source is counted automatically.
-
-```yaml
-inputs: [fixtures/catalog.json]
-start:
-  - run: [catalogd, create, --data, fixtures/catalog.json, --owner, "{id}", --state, "{dir}"]
-ready:
-  - run: [catalogd, wait, --state, "{dir}", --write, "{output}"]
-stop:
-  - run: [sh, .fastgate/resources/scripts/stop.sh, "{dir}/handle"]
-```
-
-The global `[resources]` table reserves memory for each private instance. Set matching limits in the recipe for any service running outside fastgate’s process tree. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
-
-```toml
-[resources]
-container-memory = "512MiB"
-```
-
-Use a positive size in KiB, MiB, GiB or TiB. Percentages and zero fail validation. A warm generation costs one allowance across all runs, including while idle. Its copies must fit within that allowance or the runner’s budget. Without a warm generation, each live copy costs its own allowance. The queue keeps the full charge when it cannot prove cleanup. Changing `container-memory` changes a consumer’s pass key.
+`[database.<name>]` still works in 0.5.0, and nothing in it has to move now. Keep the existing database settings for native Rust cases and for pytest suites already on the broker (§ A fresh database for each case).
 
 ### Which file takes which key
 
@@ -978,6 +779,8 @@ cases = ["storage::*"]
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
 - A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
 
+`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Resources reach only `command` targets without `per-file`, so keep the table while a native, pytest or `per-file` target uses the database, or while a hook has `cases`. A `before-drop` hook becomes a `stop` step, which sees only the files under `inputs`. A refusal names what to change first, such as `shards`, a case glob with braces, or a pytest target without `threads`.
+
 The machine's database servers take their size from `[db]` in the global config, which only the user edits, because every project on the machine shares the servers:
 
 | Key of `[db]` | Default | Allowed |
@@ -1110,7 +913,7 @@ reads = ["api/input"]
 | `[merge]` | for `fastgate merge`: `into`, the branch that receives a merge; `version`, a command that sets the versions, with `{base}` for the receiving branch's commit; `after`, a command run once the merge landed, with `{commit}`, whose standard output the merge shows last (from 0.4.4). Each command is a list of words, not a shell line (`03_commands.md` § `fastgate merge`), as in the example below |
 | `[gate]` | `without`: the rungs, `"lint"` or `"typecheck"`, that the project checks nothing in on purpose; `[gate.without-paths]`, from 0.4.3: per rung, the paths it leaves unchecked on purpose (§ Lint, format and typecheck units) |
 | `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes: `cpu`, `memory`, `memory-floor`, `disk-floor` (default `5%`, the free space kept on each output filesystem; `0` turns it off) and `starve-after` (default `10m`, how long a run waits before nothing new may pass it). A project file that sets `[reserve]` stops with FG2038. One command can change `reserve.cpu`, `reserve.memory` and `reserve.memory-floor` with `--set` (`06_queue-and-status.md`) |
-| `[resources]` (global config only) | the memory limit per disposable container (§ Test resources) |
+| `[resources]` (global config only) | `container-memory`, the memory each resource reserves (`18_resources.md` § Memory) |
 | `[db]` (global config only) | the size of the machine's test database servers (§ A fresh database for each case) |
 
 ```toml

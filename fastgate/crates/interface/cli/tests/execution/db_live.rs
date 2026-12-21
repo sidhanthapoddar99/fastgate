@@ -15,6 +15,7 @@ mod changed;
 mod command;
 mod pool;
 mod pytest;
+mod recipe;
 mod selection;
 mod target;
 
