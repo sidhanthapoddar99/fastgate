@@ -369,11 +369,11 @@ fn a_target_that_waits_for_threads_gets_them_before_the_run_lends_them() {
     );
 }
 
-/// `long` has two cases that end only once `third` runs one, so it wants a second slot all along.
-/// `quick` ends at once, and `third` can start only on a thread that comes back to the run. So
-/// `quick` must give its thread back to the run, not lend it to `long`, or `third` never starts and
-/// `long` waits for it until its cases fail. Each target has a build folder of its own, so no
-/// build lends a slot.
+/// `long` has a case that ends only once `third` runs one, and more cases waiting, so it wants a
+/// second slot all along. Until `quick` tests, those cases end soon, because `quick` lends its slot
+/// while it waits to build; from then on they too wait for `third`. `third` can start only on a
+/// thread that comes back to the run. So `quick` must give its thread back to the run, not lend it
+/// to `long`, or `third` never starts and `long` waits for it until its cases fail.
 #[test]
 fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
     let rust = |name: &str, more: &str| {
@@ -385,21 +385,31 @@ fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
         rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
         rust("third", "threads = 1\ntarget-dir = 'target-third'\n"),
     );
-    let long = "#[test] fn wait_0() { marks::wait_for(1); }\n\
-                #[test] fn wait_1() { marks::wait_for(1); }\n";
-    let quick = "#[test] fn done() {}\n";
+    let more: String = (0..200)
+        .map(|n| format!("#[test] fn more_{n:03}() {{ soon(); }}\n"))
+        .collect();
+    let long = format!(
+        "#[test] fn a_waits() {{ marks::wait_for(2); }}\n\
+         fn soon() {{\n\
+             let marks = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../case-marks/quick\");\n\
+             if std::path::Path::new(marks).exists() {{ marks::wait_for(2); }}\n\
+             std::thread::sleep(std::time::Duration::from_millis(50));\n\
+         }}\n{more}"
+    );
+    let quick = "#[test] fn done() { marks::mark_and_wait(\"quick\", 1); }\n";
     let third = "#[test] fn mark() { marks::mark_and_wait(\"third\", 1); }\n";
     let sample = workspace(
         &config,
-        &[("long", long), ("quick", quick), ("third", third)],
+        &[("long", long.as_str()), ("quick", quick), ("third", third)],
     );
     let (doc, exit) = run(&sample, &["long", "quick", "third"]);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 4, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 203, "{doc}");
 }
 
 /// `atail` has every case claimed while its slow case still runs, and `third` waits for threads all
-/// along: on three threads `atail` starts on two, `borrower` on one, and `third` waits. `atail`'s quick case ends
+/// along: on three threads `atail` starts on two, `borrower` on one, and `third`, which
+/// needs two, waits. `atail`'s quick case ends
 /// first, and its slot is lent while the slow case runs: `borrower` runs its two cases at once only
 /// on it, and the slow case ends only once both of them ran. A slot kept for the waiting target
 /// would sit idle until the slow case ended, which here is never.
@@ -411,19 +421,15 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
         )
     };
     let config = format!(
-        "[share]\ncpu = '3'\n{}{}{}",
+        "[share]\ncpu = '3'\n{}{}\
+         [target.third]\nrunner = 'command'\nthreads = 4\ncommand = ['true']\n",
         rust("atail", "threads = 4\n"),
         rust("borrower", ""),
-        rust("third", "threads = 1\n"),
     );
     let tail = "#[test] fn quick() {}\n#[test] fn slow() { marks::wait_for(2); }\n";
     let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                     #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
-    let third = "#[test] fn third() {}\n";
-    let sample = workspace(
-        &config,
-        &[("atail", tail), ("borrower", borrower), ("third", third)],
-    );
+    let sample = workspace(&config, &[("atail", tail), ("borrower", borrower)]);
     let (doc, exit) = run(&sample, &["atail", "borrower", "third"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
@@ -433,7 +439,7 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("third"), "threads", "{doc}");
 }
 
-/// Four threads held, two free, and a ready Rust target that needs three to
+/// Four threads held, two free, and a ready command that needs three to
 /// start. `a4` ends at once and leaves its two threads to the run while `borrower` runs on one
 /// and each `hold` on one. No ready target can start on two, so the run lends them: `borrower`
 /// runs its two cases at once only on a lent slot, and each `hold` ends only once both ran, so
@@ -452,16 +458,14 @@ fn free_threads_are_lent_while_the_ready_target_needs_more_than_are_free() {
         "[share]\ncpu = '6'\n{}{}{}\
          [target.a4]\nrunner = 'command'\nthreads = 2\ncommand = ['true']\n\
          [target.borrower]\nrunner = 'rust'\npackages = ['borrower']\nlib = true\n\
-         [target.wide]\nrunner = 'rust'\npackages = ['wide']\nlib = true\nthreads = 6\n\
-         target-dir = 'target-wide'\n",
+         [target.wide]\nrunner = 'command'\nthreads = 6\ncommand = ['true']\n",
         hold("a1"),
         hold("a2"),
         hold("a3"),
     );
     let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                     #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
-    let wide = "#[test] fn wide() {}\n";
-    let sample = workspace(&config, &[("borrower", borrower), ("wide", wide)]);
+    let sample = workspace(&config, &[("borrower", borrower)]);
     let (doc, exit) = run(&sample, &["a1", "a2", "a3", "a4", "borrower", "wide"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 7, "{doc}");

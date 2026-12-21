@@ -4,7 +4,7 @@
 //! spans, not the job count a build was started with.
 
 use crate::common::cargo::{generate_lockfile, write_workspace};
-use crate::common::{FIXED_QUEUE, LIGHT_JOBS, Sample, fixture, guard_off, write};
+use crate::common::{FIXED_QUEUE, LIGHT_JOBS, Sample, fixture, guard_off, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -283,6 +283,79 @@ fn a_build_has_a_lower_priority_than_the_cases() {
     assert!(
         cases.len() == 2 && cases.iter().all(|case| case.nice == own),
         "started from {own}: {cases:?}"
+    );
+}
+
+/// A build script may start as many processes as Cargo tells it to. They step back with it, and
+/// Cargo tells it the jobs that the build itself has.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_a_build_script_starts_has_the_builds_width_and_priority() {
+    let config = format!("[share]\ncpu = '8'\n{}", rust("big"));
+    let sample = workspace(&config, &[("big", 0, 1)]);
+    let root = sample.dir.path();
+    let script = r#"fn main() {
+    let jobs: usize = std::env::var("NUM_JOBS").unwrap().parse().unwrap();
+    let log = "read -r stat < /proc/self/stat; set -- ${stat##*) }; shift 16; echo $1 >> ../fanned";
+    let start = |_| std::process::Command::new("sh").args(["-c", log]).spawn().unwrap();
+    let started: Vec<_> = (0..jobs).map(start).collect();
+    for mut one in started {
+        assert!(one.wait().unwrap().success());
+    }
+}"#;
+    write(root, "big/build.rs", script);
+    let own = rustix::process::nice(0).expect("this test's own priority");
+    run(&sample, &["big"]);
+    let fanned = fs::read_to_string(root.join("fanned")).expect("the script ran");
+    let nice: Vec<i32> = fanned
+        .lines()
+        .map(|n| n.parse().expect("a priority"))
+        .collect();
+    assert_eq!(nice.len(), SHARE, "{nice:?}");
+    assert!(nice.iter().all(|nice| *nice > own), "from {own}: {nice:?}");
+}
+
+/// The worker of `first` dies while its build script still runs. Nothing else of the run builds
+/// until that script is gone, and then the next build does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("[share]\ncpu = '8'\n{}{}", rust("first"), rust("second"));
+    let sample = workspace(&config, &[("first", 0, 1), ("second", 2, 1)]);
+    let root = sample.dir.path();
+    let script = r#"fn main() {
+    let read = |pid: u32, what: &str| std::fs::read_to_string(format!("/proc/{pid}/{what}")).unwrap();
+    let mut worker = std::process::id();
+    while read(worker, "comm").trim() != "fastgate" {
+        let stat = read(worker, "stat");
+        worker = stat.rsplit(") ").next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+    }
+    // `second` stands in line by now.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    std::process::Command::new("kill").args(["-9", &worker.to_string()]).status().unwrap();
+    for _ in 0..200 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        std::fs::write("../alive.new", now.as_secs_f64().to_string()).unwrap();
+        std::fs::rename("../alive.new", "../alive").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}"#;
+    write(root, "first/build.rs", script);
+    let args = ["run", "first", "second", "--json", "--no-fail-fast"];
+    let home = sample.home.path().join("fastgate");
+    let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE]);
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
+    let alive = fs::read_to_string(root.join("alive")).expect("the script outlived its worker");
+    let alive: f64 = alive.parse().expect("a time");
+    let jobs = spans(root, "build-times");
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(
+        jobs.iter().all(|job| job.from > alive),
+        "alive at {alive}: {jobs:?}"
     );
 }
 

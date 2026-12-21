@@ -14,7 +14,7 @@
 //!   has shown the worker's processes retired.
 //! - `waits-<place>`: locked by a build in line for the turn.
 //! - `lost`: what the coordinator makes of `owner` when it could not show that. Nothing builds after.
-//! - `door`: locked while someone collects units, so nobody else takes the ones it waits for.
+//! - `door`: locked while a build collects units, so nobody else takes the ones it waits for.
 //! - `suites`: the units the coordinator holds for suites, which stay held long.
 //! - `unit-<k>`: locked by whoever holds the unit, so it is free the moment its holder ends.
 
@@ -155,14 +155,15 @@ impl Turns {
         Ok(width.min(units.saturating_sub(suites) / JOB))
     }
 
-    /// Starts to collect the memory of a build, or `None` while someone else collects.
-    pub(crate) fn collect(&self) -> Result<Option<Collecting<'_>>, String> {
-        let door = free(&self.file("door"))?;
-        Ok(door.map(|door| Collecting {
+    /// Starts to collect the memory of a build. Only the build that has the turn does.
+    pub(crate) fn collect(&self) -> Result<Collecting<'_>, String> {
+        let door = open_lock_file(&self.file("door")).map_err(|why| why.to_string())?;
+        let door = FileLock::past_looks(door);
+        Ok(Collecting {
             turns: self,
-            _door: door,
+            _door: door.map_err(|_| "another build collects its memory".to_owned())?,
             held: Held::default(),
-        }))
+        })
     }
 
     /// The memory of one case, or of one compiler `job`, or `None` while it is not free.
@@ -183,12 +184,13 @@ impl Turns {
             return Ok(Some(Held::default()));
         }
         self.usable()?;
-        let Some(_door) = free(&self.file("door"))? else {
-            return Ok(None);
-        };
-        if self.orphaned() {
+        // A look, so those who start work at once do not shut each other out.
+        if held(&self.file("door")) != Some(false) || self.orphaned() {
             return Ok(None);
         }
+        // Two workers of one target would each take a part of what is left, and neither enough.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = fastgate_base::sync::lock(&ONE_AT_A_TIME);
         let mut held = Held::default();
         self.gather(&mut held, count)?;
         Ok((held.0.len() == count as usize).then_some(held))

@@ -272,9 +272,11 @@ impl RustRunner<'_> {
             .into_iter()
             .map(|binary| Arc::new(early.configured(binary)))
             .collect();
-        ctx.launcher.authorize_native_cases(deadline)?;
+        ctx.launcher
+            .authorize_native_cases(super::clock::real(deadline))?;
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
+            let _runs = super::clock::running();
             harness::discover(ctx, &binaries, early.choice, width, deadline)?
         };
         match started {

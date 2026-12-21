@@ -543,7 +543,7 @@ pub(super) fn guarded_build(
                 let limit = (deadline, std::thread::sleep as fn(std::time::Duration));
                 super::shared::hold(ctx, &session.retry_lock_path(), member, None, limit)
             },
-            || deadline,
+            || super::clock::real(deadline),
             |why| incomplete(ctx, why),
             |note| ctx.launcher.note(note),
         )?;
@@ -1054,6 +1054,7 @@ fn capture_streamed_with_hook(
     stream: Option<&Stream<'_>>,
     on_cargo_exit: Option<&dyn Fn(&Captured)>,
 ) -> fastgate_diag::Result<Captured> {
+    let _runs = super::clock::running();
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let began = Instant::now();

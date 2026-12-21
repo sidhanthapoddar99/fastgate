@@ -186,7 +186,7 @@ fn a_capped_rust_target_starts_on_any_free_thread() {
 #[test]
 fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
     let ready = [
-        ("big", rust(Some(6))),
+        ("big", go(Some(6))),
         ("late", rust(Some(2))),
         ("quick", rust(Some(2))),
         ("extra", rust(Some(2))),
@@ -207,9 +207,9 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
 #[test]
 fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
     let ready = [
-        ("unknown", rust(Some(8))),
-        ("wide", rust(Some(6))),
-        ("other", rust(Some(3))),
+        ("unknown", go(Some(8))),
+        ("wide", go(Some(6))),
+        ("other", go(Some(3))),
     ];
     let chosen = split(
         8,

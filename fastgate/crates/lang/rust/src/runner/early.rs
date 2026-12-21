@@ -109,7 +109,7 @@ impl Early<'_, '_> {
                 if !*authorized.get_or_insert_with(|| {
                     self.ctx
                         .launcher
-                        .authorize_native_cases(self.deadline)
+                        .authorize_native_cases(super::clock::real(self.deadline))
                         .is_ok()
                 }) {
                     return started;
@@ -206,12 +206,15 @@ impl Early<'_, '_> {
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
-        let slot = loop {
+        let (slot, _memory) = loop {
             if done.load(Ordering::Acquire) || super::clock::now() >= self.deadline {
                 return None;
             }
-            if let Some(slot) = self.member.borrow() {
-                break slot;
+            // It holds neither while it waits for the other.
+            if let Some(slot) = self.member.borrow()
+                && let Some(memory) = self.member.memory(false, &|| true).ok()?
+            {
+                break (slot, memory);
             }
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(SLOT_TICK);

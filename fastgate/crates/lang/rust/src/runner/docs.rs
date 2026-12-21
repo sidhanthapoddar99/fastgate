@@ -317,7 +317,7 @@ fn run_call(
                 let limit = (step.deadline, std::thread::sleep as fn(Duration));
                 super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, limit)
             },
-            || step.deadline,
+            || super::clock::real(step.deadline),
             not_run,
             |note| ctx.launcher.note(note),
         )? {
@@ -407,6 +407,7 @@ fn run_doc_once(
     deadline: Instant,
     beside: Option<Beside<'_>>,
 ) -> fastgate_diag::Result<Captured> {
+    let _runs = super::clock::running();
     let environment = &super::cargo::asking_only(environment);
     let cap = deadline
         .checked_duration_since(super::clock::now())

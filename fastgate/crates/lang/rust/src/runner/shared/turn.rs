@@ -123,12 +123,7 @@ pub(in crate::runner) fn fund(
         turn: Some(turn),
         memory: Held::default(),
     };
-    let mut collecting = loop {
-        if let Some(collecting) = turns.collect().map_err(refused)? {
-            break collecting;
-        }
-        again()?;
-    };
+    let mut collecting = turns.collect().map_err(refused)?;
     funded.jobs = loop {
         if let Some(jobs) = collecting.ready(width).map_err(refused)? {
             break Some(jobs);

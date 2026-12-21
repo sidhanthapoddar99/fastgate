@@ -46,7 +46,7 @@ fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
     let (_dir, turns) = turns(Some(9 * GIB));
     let cases = [turns.one(false).unwrap(), turns.one(false).unwrap()];
     assert!(cases.iter().all(Option::is_some));
-    let mut build = turns.collect().unwrap().expect("nobody else collects");
+    let mut build = turns.collect().unwrap();
     assert_eq!(
         build.ready(8).unwrap(),
         None,
@@ -66,7 +66,7 @@ fn a_build_takes_the_jobs_that_fit_beside_the_suites() {
     let (_dir, turns) = turns(Some(16 * GIB));
     let suite = turns.suite(6 * GIB).unwrap().expect("6 GiB are free");
     turns.suites([&suite].into_iter()).unwrap();
-    let mut build = turns.collect().unwrap().unwrap();
+    let mut build = turns.collect().unwrap();
     assert_eq!(build.ready(8).unwrap(), Some(5));
     drop(build);
     let all = turns.suite(100 * GIB).unwrap();
@@ -77,14 +77,14 @@ fn a_build_takes_the_jobs_that_fit_beside_the_suites() {
         .unwrap()
         .expect("and gets all there is");
     turns.suites([&all].into_iter()).unwrap();
-    let mut build = turns.collect().unwrap().unwrap();
+    let mut build = turns.collect().unwrap();
     assert_eq!(build.ready(8).unwrap(), None, "a build waits for the suite");
 }
 
 #[test]
 fn memory_for_less_than_one_job_is_an_error_and_no_limit_needs_none() {
     let (_dir, tight) = turns(Some(JOB_BYTES - 1));
-    let mut build = tight.collect().unwrap().unwrap();
+    let mut build = tight.collect().unwrap();
     assert!(
         build
             .ready(8)
@@ -93,5 +93,5 @@ fn memory_for_less_than_one_job_is_an_error_and_no_limit_needs_none() {
     );
     let (_dir, free) = turns(None);
     let _all: Vec<_> = (0..50).map(|_| free.one(true).unwrap().unwrap()).collect();
-    assert_eq!(free.collect().unwrap().unwrap().ready(8).unwrap(), Some(8));
+    assert_eq!(free.collect().unwrap().ready(8).unwrap(), Some(8));
 }

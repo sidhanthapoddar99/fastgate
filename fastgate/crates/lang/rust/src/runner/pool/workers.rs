@@ -35,7 +35,8 @@ pub(super) fn home<'s, 'e: 's>(
         .spawn_scoped(scope, move || {
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
                 // Without its memory the call does not run here, and runs after the cases.
-                if let Ok(Some(_memory)) = pool.member.memory(true) {
+                if let Ok(Some(_memory)) = pool.member.memory(true, &|| queue.stopped()) {
+                    let _runs = clock::running();
                     doctests.run(Beside {
                         stop: &|| queue.stopped(),
                         alone: &|| until_no_case(queue, counts),
@@ -209,11 +210,11 @@ fn one(
     case: &Case,
     send: &mpsc::SyncSender<Msg>,
 ) -> bool {
-    counts.ran.fetch_add(1, Ordering::AcqRel);
     let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
     // Held until the case is gone.
-    let _memory = match pool.member.memory(false) {
+    let _memory = match pool.member.memory(false, &|| queue.stopped()) {
         Ok(Some(memory)) => memory,
+        Ok(None) if queue.stopped() => return false,
         Ok(None) => {
             let why = crate::runner::remaining(ctx, deadline).err();
             let why = why.unwrap_or_else(|| incomplete(ctx, "no memory came free for a case"));
@@ -225,6 +226,8 @@ fn one(
             return false;
         }
     };
+    let _runs = clock::running();
+    counts.ran.fetch_add(1, Ordering::AcqRel);
     if clock::now() >= deadline {
         let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
         stopped(queue, send, *why, case);

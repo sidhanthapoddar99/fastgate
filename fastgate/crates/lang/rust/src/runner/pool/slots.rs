@@ -369,8 +369,13 @@ impl Member {
     }
 
     /// Waits for the memory of one case, which is free again once the case is gone, or of one
-    /// compiler `job` beside the cases. `None` when the target's deadline came first.
-    pub(in crate::runner) fn memory(&self, job: bool) -> Result<Option<Held>, String> {
+    /// compiler `job` beside the cases. `None` when the target's deadline came first or `stop` says
+    /// so. Whatever holds the memory is the run's other work, or work of this target that runs.
+    pub(in crate::runner) fn memory(
+        &self,
+        job: bool,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Held>, String> {
         let Some(turns) = &self.turns else {
             return Ok(Some(Held::default()));
         };
@@ -378,11 +383,11 @@ impl Member {
             if let Some(held) = turns.one(job)? {
                 return Ok(Some(held));
             }
-            if clock::now() >= self.deadline {
+            if stop() || clock::now() >= self.deadline {
                 return Ok(None);
             }
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(TICK);
+            clock::wait(TICK);
         }
     }
 
