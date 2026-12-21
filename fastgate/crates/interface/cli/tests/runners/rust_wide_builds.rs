@@ -127,7 +127,12 @@ fn run(sample: &Sample, targets: &[&str]) -> Value {
         &args,
         &[FIXED_QUEUE, RUN_MEMORY[0], RUN_MEMORY[1]],
     );
-    assert_eq!(exit, 0, "{doc}");
+    let logs = || {
+        let rows = doc["targets"].as_array().into_iter().flatten();
+        let read = |row: &Value| fs::read_to_string(row["log"].as_str()?).ok();
+        rows.filter_map(read).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(exit, 0, "{doc}\n{}", logs());
     doc
 }
 

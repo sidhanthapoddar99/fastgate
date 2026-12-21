@@ -355,6 +355,7 @@ fi
     let out = sample
         .kept_command()
         .envs(crate::common::RUN_MEMORY)
+        .envs([crate::common::FIXED_QUEUE])
         .env("PATH", &path)
         .args(["run", "alpha", "beta", "gamma", "zeta"])
         .args(["--json", "--no-fail-fast"])
@@ -388,6 +389,7 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
         let out = sample
             .kept_command()
             .envs(crate::common::RUN_MEMORY)
+        .envs([crate::common::FIXED_QUEUE])
             .env("PATH", &path)
             .arg("run")
             .args(targets)
