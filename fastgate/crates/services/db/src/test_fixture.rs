@@ -89,12 +89,14 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let result = self.retire();
-        if let Err(error) = result {
+        if let Err(error) = self.retire() {
+            // The notes hold what Docker said.
+            let why = format!("{error}\n{}", error.notes.join("\n"));
+            let what = format!("could not retire fixture {}: {why}", self.path.display());
             if std::thread::panicking() {
-                eprintln!("could not retire fixture {}: {error}", self.path.display());
+                eprintln!("{what}");
             } else {
-                panic!("could not retire fixture {}: {error}", self.path.display());
+                panic!("{what}");
             }
         }
     }
