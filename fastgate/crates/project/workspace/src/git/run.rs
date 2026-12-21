@@ -100,9 +100,9 @@ pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<
     git_with(dir, args, allowed, None)
 }
 
-/// As [`git`], reading `index` instead of the checkout's own index when one is given.
-/// Whether Git ignores all of `folder` and tracks nothing in it. Git then names the folder itself and
-/// does not list it, so the answer costs the same for any size.
+/// Whether Git ignores `folder` itself and tracks nothing in it. Git then names the folder and does
+/// not look into it, so the answer costs the same for any size. When only rules for what is in it
+/// match, Git names those files too, and a file that no rule matches could still come.
 pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
     let (Some(parent), Some(name)) = (
         folder.parent(),
@@ -110,7 +110,7 @@ pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
     ) else {
         return Ok(false);
     };
-    let (whole, literal) = (format!("{name}/"), format!(":(literal){name}/"));
+    let literal = format!(":(literal){name}/");
     let args = [
         "ls-files",
         "-z",
@@ -122,12 +122,10 @@ pub fn ignored_whole(folder: &Path) -> fastgate_diag::Result<bool> {
         &literal,
     ];
     let listed = git(parent, &args, &[])?;
-    Ok(listed
-        .stdout
-        .split(|byte| *byte == 0)
-        .any(|it| it == whole.as_bytes()))
+    Ok(listed.stdout == format!("{name}/\0").as_bytes())
 }
 
+/// As [`git`], reading `index` instead of the checkout's own index when one is given.
 pub(super) fn git_with(
     dir: &Path,
     args: &[&str],

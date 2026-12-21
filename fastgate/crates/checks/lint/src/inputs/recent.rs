@@ -13,6 +13,7 @@ mod roots;
 #[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
+use left_out::Builds;
 pub use left_out::LeftOut;
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
@@ -87,6 +88,7 @@ impl Window {
             fifo: AtomicBool::new(false),
             excused: OnceLock::new(),
             moved: Mutex::default(),
+            builds: Builds::default(),
         };
         let mut tasks = Vec::new();
         for tree in &roots.trees {
@@ -118,9 +120,7 @@ impl Window {
         crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
-        for input in self.left_out.passed_by(inputs) {
-            scanner.named(&input)?;
-        }
+        scanner.named(inputs)?;
         scanner.settle()?;
         Ok(scanner.fifo.into_inner())
     }
@@ -135,6 +135,7 @@ struct Scanner<'a> {
     excused: OnceLock<PathBuf>,
     /// The folders a path went through that changed during the check.
     moved: Mutex<BTreeSet<PathBuf>>,
+    builds: Builds,
 }
 
 #[cfg(target_os = "linux")]
@@ -168,18 +169,18 @@ impl Scanner<'_> {
         }
     }
 
-    /// A named input in a folder the scan passed by, or a folder on the way to it.
-    fn named(&self, path: &Path) -> io::Result<()> {
-        let meta = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
-            // The receipt holds what a tool looked for and did not find.
-            Err(rustix::io::Errno::NOENT) => return Ok(()),
-            meta => at(path, meta)?,
-        };
-        at(path, self.check_target(path, &meta))?;
-        if FileType::from_raw_mode(meta.st_mode) == FileType::Symlink {
-            return self.link(path, &mut Vec::new());
+    /// Checks `inputs` in the build folders that the scan passed by.
+    fn named(&self, inputs: &[&Path]) -> io::Result<()> {
+        let named = self.window.left_out.named(inputs, &self.builds)?;
+        for step in &named.steps {
+            let meta = at(step, statat(CWD, step, AtFlags::SYMLINK_NOFOLLOW))?;
+            at(step, self.check_target(step, &meta))?;
         }
-        Ok(())
+        let mut todo = Vec::new();
+        for input in named.inputs {
+            self.link(input, &mut todo)?;
+        }
+        todo.iter().try_for_each(|folder| self.walk(folder))
     }
 
     fn walk(&self, root: &Path) -> io::Result<()> {
@@ -221,7 +222,7 @@ impl Scanner<'_> {
             if self
                 .window
                 .left_out
-                .leaves_out(&child, kind == FileType::Directory)
+                .leaves_out(&child, kind == FileType::Directory, &self.builds)
             {
                 continue;
             }

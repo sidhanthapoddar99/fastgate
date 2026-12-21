@@ -131,6 +131,23 @@ fn a_build_folder_that_git_does_not_ignore_is_scanned() {
 }
 
 #[test]
+fn a_build_folder_that_git_ignores_only_in_part_is_scanned() {
+    for rules in ["*.json\n", "target/*\n", "target/*\n!target/new/\n"] {
+        let build = Build::new();
+        for file in ["target/debug/app.d", "target/gen/deep/types.ts"] {
+            fs::remove_file(build.root.join(file)).unwrap();
+        }
+        build.write(".gitignore", rules);
+        // It is gone before the scan, and only its folder still shows it.
+        let held = build.holds("", &[], |build| {
+            build.write("target/new", "read by the tool");
+            fs::remove_file(build.root.join("target/new")).unwrap();
+        });
+        assert_eq!(refused(&build, held), Path::new("target"), "{rules}");
+    }
+}
+
+#[test]
 fn a_build_folder_that_the_project_keeps_is_scanned() {
     let build = Build::new();
     let change = |build: &Build| build.write("target/debug/app.d", "new");
@@ -181,4 +198,99 @@ fn a_link_into_the_build_folder_is_an_input() {
         build.write("target/gen/deep/types.ts", "new");
     });
     assert_eq!(refused(&build, held), Path::new("target/gen/deep/types.ts"));
+}
+
+/// Whether the scan passes when a tool names `input` below a link to the checkout.
+fn holds_through_a_link(
+    build: &Build,
+    input: &str,
+    change: impl FnOnce(&Build),
+) -> io::Result<bool> {
+    let beside = tempfile::tempdir().unwrap();
+    let link = beside.path().canonicalize().unwrap().join("checkout");
+    symlink(&build.root, &link).unwrap();
+    build.holds("", &[link.join(input).to_str().unwrap()], change)
+}
+
+#[test]
+fn a_named_input_that_is_missing_still_counts_with_its_folder() {
+    let input = "target/gen/deep/missing.d.ts";
+    let come_and_go = |build: &Build| {
+        build.write(input, "read by the tool");
+        fs::remove_file(build.root.join(input)).unwrap();
+    };
+    let build = Build::new();
+    let held = build.holds("", &[input], come_and_go);
+    assert_eq!(refused(&build, held), Path::new("target/gen/deep"));
+    let build = Build::new();
+    let held = holds_through_a_link(&build, input, come_and_go);
+    assert_eq!(
+        refused(&build, held),
+        Path::new("target/gen/deep"),
+        "through a link"
+    );
+    let build = Build::new();
+    assert!(!holds_through_a_link(&build, input, a_run_builds).unwrap());
+}
+
+#[test]
+fn a_link_on_the_way_to_a_named_input_counts() {
+    let input = "target/gen/types.ts";
+    let put_aside = |build: &Build| {
+        let at = |name: &str| build.root.join(name);
+        fs::rename(at(input), at("target/gen/aside")).unwrap();
+        build.write(input, "read by the tool");
+        fs::remove_file(at(input)).unwrap();
+        fs::rename(at("target/gen/aside"), at(input)).unwrap();
+    };
+    for leads_to in ["../../src/lib.rs", "deep/types.ts"] {
+        let linked = || {
+            let build = Build::new();
+            symlink(leads_to, build.root.join(input)).unwrap();
+            build
+        };
+        let build = linked();
+        let held = build.holds("", &[input], put_aside);
+        assert!(
+            refused(&build, held).starts_with("target/gen"),
+            "{leads_to}"
+        );
+        let build = linked();
+        let held = holds_through_a_link(&build, input, put_aside);
+        assert!(
+            refused(&build, held).starts_with("target/gen"),
+            "{leads_to}"
+        );
+        let build = linked();
+        assert!(!holds_through_a_link(&build, input, a_run_builds).unwrap());
+    }
+}
+
+#[test]
+fn a_named_folder_is_scanned_also_through_a_link() {
+    let change = |build: &Build| build.write("target/gen/deep/types.ts", "new");
+    let build = Build::new();
+    let held = build.holds("", &["target/gen"], change);
+    assert_eq!(refused(&build, held), Path::new("target/gen/deep/types.ts"));
+    let build = Build::new();
+    symlink("gen", build.root.join("target/types")).unwrap();
+    let held = build.holds("", &["target/types"], change);
+    assert_eq!(refused(&build, held), Path::new("target/gen/deep/types.ts"));
+}
+
+#[test]
+fn a_named_input_that_is_no_plain_file_is_told() {
+    let build = Build::new();
+    let pipe = build.root.join("target/gen/pipe");
+    rustix::fs::mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    assert!(build.holds("", &["target/gen/pipe"], a_run_builds).unwrap());
+    assert!(
+        !build.holds("", &[], a_run_builds).unwrap(),
+        "nothing names it"
+    );
+
+    let _socket = std::os::unix::net::UnixListener::bind(build.root.join("target/gen/s")).unwrap();
+    build
+        .holds("", &["target/gen/s"], a_run_builds)
+        .unwrap_err();
 }

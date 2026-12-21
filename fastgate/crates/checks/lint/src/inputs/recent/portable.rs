@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
 //! `LeftOut` names, as on Linux.
 
-use super::{LeftOut, Roots, at, changed, invalid, safe};
+use super::{Builds, LeftOut, Roots, at, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -49,6 +49,7 @@ impl Window {
             window: self,
             seen: HashSet::new(),
             fifo: false,
+            builds: Builds::default(),
         };
         let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
         for entry in &roots.entries {
@@ -57,14 +58,19 @@ impl Window {
         while let Some(path) = trees.pop() {
             scan.tree(&path, &mut trees)?;
         }
-        for input in self.left_out.passed_by(inputs) {
-            match input.symlink_metadata() {
-                Ok(meta) if meta.is_dir() => at(&input, self.check(&meta))?,
-                Ok(_) => scan.visit(&input, &mut trees, false)?,
+        let named = self.left_out.named(inputs, &scan.builds)?;
+        for step in &named.steps {
+            at(step, step.symlink_metadata().and_then(|it| self.check(&it)))?;
+        }
+        for input in named.inputs {
+            match scan.visit(input, &mut trees, false) {
                 // The receipt holds what a tool looked for and did not find.
                 Err(why) if why.kind() == io::ErrorKind::NotFound => (),
-                Err(why) => return at(&input, Err(why)),
+                seen => seen?,
             }
+        }
+        while let Some(path) = trees.pop() {
+            scan.tree(&path, &mut trees)?;
         }
         Ok(scan.fifo)
     }
@@ -74,6 +80,7 @@ struct Scan<'a> {
     window: &'a Window,
     seen: HashSet<FileId>,
     fifo: bool,
+    builds: Builds,
 }
 
 impl Scan<'_> {
@@ -111,7 +118,12 @@ impl Scan<'_> {
     fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
         safe(path)?;
         let meta = path.symlink_metadata()?;
-        if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
+        if listed
+            && self
+                .window
+                .left_out
+                .leaves_out(path, meta.is_dir(), &self.builds)
+        {
             return Ok(());
         }
         self.window.check(&meta)?;
