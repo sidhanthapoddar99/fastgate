@@ -88,6 +88,10 @@ impl Actions for Nothing {
         super::catalogue::integrations()
     }
 
+    fn read_lists(&self) -> Result<(), String> {
+        Err("the story asks no network".to_owned())
+    }
+
     fn updates(&self) -> Updates {
         self.updates.known.clone()
     }

@@ -145,6 +145,10 @@ fn deeper(app: &App) -> String {
         Enter::Go {
             page: Page::Speed, ..
         } => "its times",
+        Enter::Go {
+            page: Page::Vulnerabilities,
+            ..
+        } => "its findings",
         Enter::Go { .. } => "its runs",
         Enter::Runs { project, .. } => {
             let name = app.cx().map(|cx| cx.facts.names.project(&project));

@@ -128,7 +128,7 @@ A key in the wrong file stops the load and names the file it belongs in, because
 | `[share]`, `config-dir` | yes | no | `fastgate.local.toml` only | no | no |
 | `all-targets`, `no-deps` under `[rust]`, `[rust.lint]`, `[rust.typecheck]` | yes | included files only | no (FG2018) | no | no |
 | `[gate.without-paths]` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no |
-| `[vulnerabilities]` `fail-on`, `exclude`, `development`, `accept` | yes | included files only | no (FG2018) | no | no |
+| `[vulnerabilities]` `fail-on`, `exclude`, `development`, `accept` | yes | included files only (FG2018 in `fastgate.extra.json`) | no (FG2018) | no (FG2053) | no (FG2018) |
 | `[vulnerabilities]` `enabled`, `refresh-days`, `npm-malware` | no (FG2018) | no | no | no | yes |
 | boundaries and targets | no (FG2057) | no (FG2057) | changes to them, and one person's opt-in targets | yes | no |
 | `[step]`, `[database]`, `[[rule]]`, `[group]`, `[external]`, `[merge]`, `[gate]`, `[selection]`, `[warnings]`, `[cache]`, `[beta]` | yes | yes | yes | no (FG2053) | no, except the `[cache]` keys below |

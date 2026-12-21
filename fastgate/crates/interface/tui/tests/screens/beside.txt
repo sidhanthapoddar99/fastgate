@@ -9,7 +9,7 @@
  │ 5     │ ╰─────────────────╯ ╰──────────────────╯ ╰────────────────────╯ ╰──────────────────────╯
  │ 6     │ ╭ Runs ────────────────────────────────────────────────────────────────────── 9 of 16 ─╮
  │ 7     │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒          │
- │       │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ·░▓▓▓▓▓▓▓▓▓▓█████▒ │
+ │ · !2  │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ·░▓▓▓▓▓▓▓▓▓▓█████▒ │
  │ ·     │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░▓▓▓▓▓█████████▒ ✗ │
  │ ·     │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ···░▓▓▓▓▓▓▓▓▓████▒ │
  │       │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓████████▒ │
@@ -50,20 +50,20 @@
  │ Disk             5 │ ╰─────────────────────────╯ ╰───────────────────╯ ╰─────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────╯
  │ Analytics        6 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────────────────────── 14 of 16 ─╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE  BY             TIME   WHERE THE TIME WENT         WROTE    REUSED │
- │                    │ │▌14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒    8.4 GB    4 of 5 │
- │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓██████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
- │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ····░▓▓▓▓▓▓▓▓▓▓▓▓█████▒    5.2 GB  11 of 12 │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓██████████▒    5.9 GB    0 of 1 │
- │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗    6.9 GB    0 of 1 │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░███████████████████▒    300 MB    3 of 4 │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░ !         —         — │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░█████████████████▒▒    1.0 GB    1 of 2 │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░▒▒▒▒▒         —    6 of 6 │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗    7.3 GB    0 of 1 │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███▒    6.2 GB    0 of 1 │
- │ Help             ? │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓███████▒ ✗   11.4 GB    3 of 5 │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░███████████████████▒ ✗      0 GB         — │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5 │
+ │ Vulnerable    !2 · │ │▌14:27      ✓ passed    harbor     gate        slot-2    ● Claude     2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓███████▒    8.4 GB    4 of 5 │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3    ● Agy           58s   ░▓▓▓▓██████▒ ✗ 1 of 183    1.9 GB    0 of 1 │
+ │ Remote CI        · │ │ 14:19      ✓ passed    fastgate   gate        slot-4    ● Claude     3m 12s   ····░▓▓▓▓▓▓▓▓▓▓▓▓█████▒    5.2 GB  11 of 12 │
+ │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4    ● Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓██████████▒    5.9 GB    0 of 1 │
+ │                    │ │ 14:02      ✗ failed    harbor     api         slot-2    ● Claude     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗    6.9 GB    0 of 1 │
+ │ Settings           │ │ 13:55      ✓ passed    notebook   gate        main        you           24s   ░░░███████████████████▒    300 MB    3 of 4 │
+ │ In force         8 │ │ 13:48      ! not run   lumen      gate        main        you            6s   ░░░░░░░░░░░░░░░░░░░░░ !         —         — │
+ │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main        you           11s   ░░░░█████████████████▒▒    1.0 GB    1 of 2 │
+ │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3    ● Agy           14s   ░░░░░░░░░░░░░░░░░░▒▒▒▒▒         —    6 of 6 │
+ │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2    ● Claude     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗    7.3 GB    0 of 1 │
+ │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1    ● Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███▒    6.2 GB    0 of 1 │
+ │                    │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3    ● Agy        3m 26s   ··░▓▓▓▓▓▓▓▓▓▓███████▒ ✗   11.4 GB    3 of 5 │
+ │ Help             ? │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1    ● Codex         21s   ░███████████████████▒ ✗      0 GB         — │
+ │ Integrations     · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3    ● Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5 │
  │                    │ ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Details ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ Project      harbor                                                                                                       ▐
@@ -96,20 +96,20 @@
  │ Disk             5 │ ╰─────────────────────────────────────────╯ ╰────────────────────────────────╯ ╰──────────────────────────────────╯ ╰──────────────────────────────────╯ ╰────────────────────────────────────────╯
  │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────────────────────────────────────────────────╮
  │ Improve          7 │ │ STARTED    RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                             │ │ Project      harbor                                                                 │
- │                    │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                    │
- │ Remote CI        · │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░░▓▓▓▓▓▓▓▓▓██████████████▒ ✗ 1 of 183 │ │ Started      14:27, by Claude Code                                                  │
- │ Slop guard       · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ Ran on       this machine, dev-desktop                                              │
- │                    │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                            │
- │ Settings           │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Time         2m 41s  no usual time yet                                              │
- │ In force         8 │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ ID           harbor-3c1d2e4f5a6b                                                    │
- │ Global        !1 9 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Reused       4 of 5                                                                 │
- │ Project          · │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │ Project local    · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ │ fastgate gate --all                                                               │
- │ Export           · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │                                                                                     │
- │                    │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
- │ Help             ? │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
- │ Integrations     · │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
- │                    │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ▒ finished up 5s                                                                    │
+ │ Vulnerable    !2 · │ │▌14:27      ✓ passed    harbor     gate        slot-2     2m 41s   ···░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████▒ │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                    │
+ │                    │ │ 14:24      ✗ failed    harbor     web         slot-3        58s   ░░▓▓▓▓▓▓▓▓▓██████████████▒ ✗ 1 of 183 │ │ Started      14:27, by Claude Code                                                  │
+ │ Remote CI        · │ │ 14:19      ✓ passed    fastgate   gate        slot-4     3m 12s   ·······░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ Ran on       this machine, dev-desktop                                              │
+ │ Slop guard       · │ │ 14:11      ✓ passed    fastgate   fastgate    slot-4     2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████▒ │ │ System       Ubuntu 24.04.1 LTS · x86_64                                            │
+ │                    │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Time         2m 41s  no usual time yet                                              │
+ │ Settings           │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ ID           harbor-3c1d2e4f5a6b                                                    │
+ │ In force         8 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Reused       4 of 5                                                                 │
+ │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
+ │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ │ fastgate gate --all                                                               │
+ │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │                                                                                     │
+ │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
+ │                    │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
+ │ Help             ? │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░██████████████████████▒ ✗ plan.rs:88 │ │ · waited in line 12s   ░ got ready 9s   ▓ built 1m 28s   █ tested 47s               │
+ │ Integrations     · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒ │ │ ▒ finished up 5s                                                                    │
  │                    │ │ Thu 16:40  ✓ passed    harbor     gate        slot-3     2m 44s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │                                                                                     │
  │                    │ │ Thu 15:20  ✓ passed    harbor     gate        slot-3     2m 40s   ░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████▒ │ │ ── What it used ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Threads      ━━━━━━━━━╸──────────────  9.6 of 24 busy on average                    │
@@ -157,7 +157,7 @@
  │ 5     │ ╰───────────────────╯ ╰──────────────────╯ ╰───────────────────╯ ╰─────────────────────╯
  │ 6     │ ╭ Causes ────────────────────────────────────────────────── 12 of 15, all passing now ─╮
  │ 7     │ │ NOW           SINCE      KIND       TEST                WHERE                   LAST │
- │       │ │▌✗ failing     new 14:24  failed     sidebar: keeps it…  ● harbor · web         14:24 │
+ │ · !2  │ │▌✗ failing     new 14:24  failed     sidebar: keeps it…  ● harbor · web         14:24 │
  │ ·     │ │ ✗ failing     new 13:12  assertion  create_returns_201  ● harbor · api         14:02 │
  │ ·     │ │ ! not run     new 13:48  not run    uv was not found …  ● lumen · gate         13:48 │
  │       │ │ ~ sometimes   2 Dec      failed     a_full_machine_wa…  ● fastgate             11:08 │
@@ -198,20 +198,20 @@
  │ Disk             5 │ ╰────────────────────────────╯ ╰───────────────────────────╯ ╰────────────────────────────╯ ╰───────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────── ✗ failing ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE          LAST │ │ Test      sidebar: keeps its width                   │
- │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │ │ Kind      failed                                     │
- │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │                                                      │
- │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ ── Why ───────────────────────────────────────────── │
- │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar           │
- │ Settings           │ │ ~  9 Dec      failed     binds_once          ● unit          Thu │ │                                                      │
- │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
- │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● lint          Fri │ │                                                      │
- │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● api           Fri │ │ slot-3    failed 14:24, and no pass is kept          │
- │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate      Fri │ │                                                      │
- │ Export           · │ │ ✓  10 Dec     failed     case                ● types         Thu │ │ Met       once                                       │
- │                    │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
- │ Help             ? │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Integrations     · │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
- │                    │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────── [copy] c copies │
+ │ Vulnerable    !2 · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │ │ Kind      failed                                     │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │ │                                                      │
+ │ Remote CI        · │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │ │ ── Why ───────────────────────────────────────────── │
+ │ Slop guard       · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar           │
+ │                    │ │ ~  9 Dec      failed     binds_once          ● unit          Thu │ │                                                      │
+ │ Settings           │ │ ✓  11 Dec     assertion  rename_returns_200  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web           │
+ │ In force         8 │ │ ✓  11 Dec     failed     unused variable: …  ● lint          Fri │ │                                                      │
+ │ Global        !1 9 │ │ ✓  7 Dec      failed     reindex_while_rea…  ● api           Fri │ │ slot-3    failed 14:24, and no pass is kept          │
+ │ Project          · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate      Fri │ │                                                      │
+ │ Project local    · │ │ ✓  10 Dec     failed     case                ● types         Thu │ │ Met       once                                       │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
+ │                    │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Help             ? │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────── [copy] c copies │
  │                    │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar:   │
  │                    │ │                                                                  │ │ │ keeps its width'                                   │
  │                    │ │                                                                  │ │                                                      │
@@ -244,20 +244,20 @@
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────────────── ✗ failing ─╮
  │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      sidebar: keeps its width                                                  │
- │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web         sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
- │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │                                                                                     │
- │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
- │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate · fastgate  src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
- │ Settings           │ │ ~  9 Dec      failed     binds_once          ● lumen · unit         —                         2     Thu │ │                                                                                     │
- │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api         projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
- │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint      src/plan.rs:88            3     Fri │ │                                                                                     │
- │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api         —                         9     Fri │ │ slot-3    failed 14:24, and no pass is kept                                         │
- │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │                                                                                     │
- │ Export           · │ │ ✓  10 Dec     failed     case                ● harbor · types       —                         2     Thu │ │ Met       once                                                                      │
- │                    │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
- │ Help             ? │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
- │ Integrations     · │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
- │                    │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
+ │ Vulnerable    !2 · │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web         sidebar.spec.ts           1   14:24 │ │ Kind      failed                                                                    │
+ │                    │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api         projects.rs:118           4   14:02 │ │                                                                                     │
+ │ Remote CI        · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate         —                         1   13:48 │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
+ │ Slop guard       · │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate · fastgate  src/lock.rs:204           5   11:08 │ │ │ timed out after 30s waiting for .sidebar                                          │
+ │                    │ │ ~  9 Dec      failed     binds_once          ● lumen · unit         —                         2     Thu │ │                                                                                     │
+ │ Settings           │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api         projects.rs:161           1     Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web                                          │
+ │ In force         8 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint      src/plan.rs:88            3     Fri │ │                                                                                     │
+ │ Global        !1 9 │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api         —                         9     Fri │ │ slot-3    failed 14:24, and no pass is kept                                         │
+ │ Project          · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │                                                                                     │
+ │ Project local    · │ │ ✓  10 Dec     failed     case                ● harbor · types       —                         2     Thu │ │ Met       once                                                                      │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
+ │                    │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
+ │ Help             ? │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
  │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                 │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
@@ -305,7 +305,7 @@
  │ 5     │ ╰────────────────────╯ ╰──────────────────╯ ╰───────────────╯ ╰────────────────────────╯
  │ 6     │ ╭ Tests ────────────────────────────────────────────────────────────────────── 7 of 8 ─╮
  │ 7     │ │ PROJECT      TARGET                            USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │
- │       │ │▌● fastgate   fastgate                         2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
+ │ · !2  │ │▌● fastgate   fastgate                         2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │
  │ ·     │ │ ● harbor     api                              2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │
  │ ·     │ │ ● harbor     vector                           1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │
  │       │ │ ● harbor     web                                 58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │
@@ -346,20 +346,20 @@
  │ Disk             5 │ ╰────────────────────────────╯ ╰───────────────────────────────╯ ╰───────────────────────╯ ╰────────────────────────────────╯
  │ Analytics        6 │ ╭ Tests ───────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────── ▲ 41s slower, 31% ─╮
  │ Improve          7 │ │ PROJECT      TARGET        USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Project   ● fastgate                                 │
- │                    │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Target    fastgate                                   │
- │ Remote CI        · │ │ ● harbor     api          2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                     │
- │ Slop guard       · │ │ ● harbor     vector       1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                            │
- │                    │ │ ● harbor     web             58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                      │
- │ Settings           │ │ ● harbor     db-migrati…     49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                      │
- │ In force         8 │ │ ● notebook   rust            30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                          │
- │ Global        !1 9 │ │ ● lumen      unit            12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                     │
- │ Project          · │ │ ● docs-site  build            8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                         │
- │ Project local    · │ ╰──────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                     │
- │ Export           · │ ╭ Checks ──────────────────────────────────────────────────────────╮ │                                                      │
- │                    │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                the week before ▾            │
- │ Help             ? │ │ ● fastgate   lint            18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████─         │
- │ Integrations     · │ │ ● harbor     lint             9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─        │
- │                    │ │                                                                  │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─       │
+ │ Vulnerable    !2 · │ │▌● fastgate   fastgate     2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Target    fastgate                                   │
+ │                    │ │ ● harbor     api          2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                     │
+ │ Remote CI        · │ │ ● harbor     vector       1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                            │
+ │ Slop guard       · │ │ ● harbor     web             58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                      │
+ │                    │ │ ● harbor     db-migrati…     49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                      │
+ │ Settings           │ │ ● notebook   rust            30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                          │
+ │ In force         8 │ │ ● lumen      unit            12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                     │
+ │ Global        !1 9 │ │ ● docs-site  build            8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                         │
+ │ Project          · │ ╰──────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                     │
+ │ Project local    · │ ╭ Checks ──────────────────────────────────────────────────────────╮ │                                                      │
+ │ Export           · │ │ ● fastgate   typecheck       25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                the week before ▾            │
+ │                    │ │ ● fastgate   lint            18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████─         │
+ │ Help             ? │ │ ● harbor     lint             9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████─        │
+ │ Integrations     · │ │                                                                  │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─       │
  │                    │ │                                                                  │ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████─      │
  │                    │ │                                                                  │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████─  │
  │                    │ │                                                                  │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████─ │
@@ -392,20 +392,20 @@
  │ Disk             5 │ ╰──────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰──────────────────────────────────────╯ ╰───────────────────────────────────╯ ╰─────────────────────────────────────╯
  │ Analytics        6 │ ╭ Tests ──────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ──────────────────────────────────────────────────────── ▲ 41s slower, 31% ─╮
  │ Improve          7 │ │ PROJECT      TARGET                                               USUAL  7 DAYS   AGAINST  ▓BUILT █TEST │ │ Project   ● fastgate                                                                │
- │                    │ │▌● fastgate   fastgate                                            2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Target    fastgate                                                                  │
- │ Remote CI        · │ │ ● harbor     api                                                 2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                                                    │
- │ Slop guard       · │ │ ● harbor     vector                                              1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                                                           │
- │                    │ │ ● harbor     web                                                    58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                                                     │
- │ Settings           │ │ ● harbor     db-migrations                                          49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                                                     │
- │ In force         8 │ │ ● notebook   rust                                                   30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                                                         │
- │ Global        !1 9 │ │ ● lumen      unit                                                   12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                                                    │
- │ Project          · │ │ ● docs-site  build                                                   8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                                                        │
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                                                    │
- │ Export           · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────────────────╮ │                                                                                     │
- │                    │ │ ● fastgate   typecheck                                              25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                                the week before ▾                           │
- │ Help             ? │ │ ● fastgate   lint                                                   18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                     │
- │ Integrations     · │ │ ● harbor     lint                                                    9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                    │
- │                    │ │                                                                                                         │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████─                   │
+ │ Vulnerable    !2 · │ │▌● fastgate   fastgate                                            2m 52s  ▅▅▅▆▆▆▆  ▲ 41s    ▓▓▓▓▓▓█████─ │ │ Target    fastgate                                                                  │
+ │                    │ │ ● harbor     api                                                 2m 20s  ▃▄▄▅▆▆▆  ▲ 25s    ▓▓▓▓▓▓█████─ │ │ Usual     2m 52s                                                                    │
+ │ Remote CI        · │ │ ● harbor     vector                                              1m 44s  ▃▃▃▂▂▂·  ▼ 7s     ▓▓▓▓▓▓▓▓▓██─ │ │ Last ran  14:19 in slot-4                                                           │
+ │ Slop guard       · │ │ ● harbor     web                                                    58s  ▃▃▃▃▄▃▃  ≈        ▓▓▓▓▓██████─ │ │ Threads   keeps 14.2 of 32 busy                                                     │
+ │                    │ │ ● harbor     db-migrations                                          49s  ▃▃▃▃▃·▃  ≈        ███████████─ │ │                                                                                     │
+ │ Settings           │ │ ● notebook   rust                                                   30s  ▃▃▃▃▃▃▃  ≈        ▓▓▓▓▓▓▓████─ │ │ Against   ▲ 41s slower, 31%                                                         │
+ │ In force         8 │ │ ● lumen      unit                                                   12s  ▃▃▃▃▃▃▃  ≈        ████████████ │ │ Slow runs 4m 10s                                                                    │
+ │ Global        !1 9 │ │ ● docs-site  build                                                   8s  ▃··▃▃▃▃  ≈        ████████████ │ │ Runs      63                                                                        │
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────╯ │ Saved     2h 05m                                                                    │
+ │ Project local    · │ ╭ Checks ─────────────────────────────────────────────────────────────────────────────────────────────────╮ │                                                                                     │
+ │ Export           · │ │ ● fastgate   typecheck                                              25s  ▃▃▃▃▃▃▃  ≈        —            │ │ Each day                                the week before ▾                           │
+ │                    │ │ ● fastgate   lint                                                   18s  ▃▃▃▃▃▃▃  ≈        —            │ │ Sun      2m 31s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                     │
+ │ Help             ? │ │ ● harbor     lint                                                    9s  ▃▃▃▃▃▃▃  ≈        —            │ │ Mon      2m 34s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████─                    │
+ │ Integrations     · │ │                                                                                                         │ │ Tue      2m 38s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████─                   │
  │                    │ │                                                                                                         │ │ Wed      2m 49s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████─                │
  │                    │ │                                                                                                         │ │ Thu      3m 10s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████─         │
  │                    │ │                                                                                                         │ │ Fri      3m 14s  ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████████████████─        │

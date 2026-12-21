@@ -4,7 +4,7 @@ use crate::lockfile::Lock;
 use crate::lockfile::graph::{From, Graph, Names};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -54,7 +54,9 @@ pub(in crate::lockfile) fn read(text: &str) -> Result<Lock, String> {
             .find_map(|kind| {
                 let folder = entry.source.get(*kind)?.as_str()?;
                 // A folder outside the lockfile's own is another project's.
-                let outside = Path::new(folder).is_absolute() || folder.starts_with("..");
+                let path = Path::new(folder);
+                let up = path.components().any(|part| part == Component::ParentDir);
+                let outside = path.is_absolute() || up;
                 (!outside).then(|| crate::lockfile::member(folder))
             });
         let from = if entry.source.contains_key("registry") {

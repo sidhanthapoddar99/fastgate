@@ -19,7 +19,7 @@ pub(crate) enum Enter {
         project: String,
         key: String,
     },
-    /// "its runs" or "its times".
+    /// "its runs", "its times" or "its findings".
     Go {
         page: Page,
         project: Option<String>,

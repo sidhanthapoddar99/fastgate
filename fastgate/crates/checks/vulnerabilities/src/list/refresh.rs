@@ -136,10 +136,12 @@ pub fn due(every: Every, language: Language, state: Option<&ListState>, malware:
     let other = |state: &ListState| {
         state.refreshed_ms.is_some() && state.malware != takes_malware(language, malware)
     };
-    // A list read with the other setting is due whatever its age. Only a failed try waits.
+    // A list read with the other setting is due whatever its age. Only a try without success waits.
     let asked = state.filter(|state| other(state)).map(|state| ListState {
         refreshed_ms: None,
-        tried_ms: state.tried_ms.filter(|_| state.error.is_some()),
+        tried_ms: state
+            .tried_ms
+            .filter(|_| state.tried_ms > state.refreshed_ms),
         ..state.clone()
     });
     every.due(asked.as_ref().or(state), now)

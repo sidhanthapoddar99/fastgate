@@ -5,12 +5,16 @@ use super::{check, fault};
 use crate::frame::spec::{Failure, Outcome};
 use crate::version::EMBEDDED;
 use fastgate_base::env::LEASE_ENV;
-use fastgate_store::Home;
+use fastgate_store::{Home, Located};
 use fastgate_vulnerabilities::{Every, Source, Table, When};
+use std::path::Path;
 use std::process::Command;
 
 /// The hidden flag of that process.
 pub(super) const FLAG: &str = "if-due";
+
+/// The same process, when a person in the live view asked for it: it reads every list.
+pub(super) const ASKED: &str = "beside";
 
 /// Starts it when a list that a project here uses is due. Never in CI, where the machine is gone
 /// before the next run, and never inside another run, whose clean-up would wait for it or end it.
@@ -20,7 +24,13 @@ pub(crate) fn start_refresh(home: &Home) {
         return;
     }
     // A refresh that cannot start is tried again after the next answer.
-    let _ = start(home);
+    let _ = start(home.root(), FLAG);
+}
+
+/// Starts one that reads every list now, whatever its age, and does not wait for it.
+pub(crate) fn read_lists(home: &Located) -> Result<(), String> {
+    Source::of_this_process(EMBEDDED)?;
+    start(&home.path, ASKED).map_err(|e| format!("the refresh could not start: {e}"))
 }
 
 /// Whether the network may be asked now, and has something to say. The cheap answers come first.
@@ -46,22 +56,26 @@ fn due(home: &Home) -> bool {
     (table.languages().unwrap_or_default().into_iter()).any(is_due)
 }
 
-fn start(home: &Home) -> std::io::Result<()> {
+fn start(home: &Path, flag: &str) -> std::io::Result<()> {
     let mut command = Command::new(fastgate_base::own_program::startable()?);
-    command.args(["vulnerabilities", "refresh", "--if-due"]);
+    command.args(["vulnerabilities", "refresh"]);
+    command.arg(format!("--{flag}"));
     // Its folder would else keep a removed worktree busy.
-    command.current_dir(home.root());
+    command.current_dir(home);
     fastgate_base::launch::detached(&mut command)
 }
 
 /// What that process does. Its answer goes nowhere: the table keeps why a list was not read.
-pub(super) fn refresh() -> Result<Outcome, Failure> {
+pub(super) fn refresh(asked: bool) -> Result<Outcome, Failure> {
     fastgate_vulnerabilities::confine();
     let home = Home::open(&fastgate_store::locate()?)?;
     let machine = check::machine(&home)?;
-    if machine.enabled {
+    if machine.enabled || asked {
         let source = Source::of_this_process(EMBEDDED).map_err(fault)?;
-        let when = When::Due(Every(machine.refresh_days));
+        let when = match asked {
+            true => When::Now,
+            false => When::Due(Every(machine.refresh_days)),
+        };
         fastgate_vulnerabilities::refresh(&home, &source, &[], machine.npm_malware, when)
             .map_err(fault)?;
     }

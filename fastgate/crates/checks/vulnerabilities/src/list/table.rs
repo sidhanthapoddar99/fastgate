@@ -187,13 +187,13 @@ impl Table {
         self.try_write(|tx| wanted(tx, languages));
     }
 
-    /// Notes that a refresh of these lists began, so one that never ends counts as a failed try.
+    /// Notes that a refresh of these lists began. A try later than the last success is one that
+    /// runs, failed or was stopped, and [`super::refresh::Every::due`] waits after each.
     pub(crate) fn began(&mut self, languages: &[Language], now: u64) -> Result<(), String> {
         self.write(|tx| {
             for language in languages {
-                let sql = "UPDATE list SET tried_ms = ?2, error = ?3 WHERE language = ?1";
-                let why = "it began and has not ended";
-                tx.execute(sql, params![language.id(), now, why])?;
+                let sql = "UPDATE list SET tried_ms = ?2 WHERE language = ?1";
+                tx.execute(sql, params![language.id(), now])?;
             }
             Ok(())
         })

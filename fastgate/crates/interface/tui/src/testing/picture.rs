@@ -92,8 +92,16 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
     ("abyss-runs", "2", (120, 36), Scheme::Abyss),
     ("ember-now", "", (120, 36), Scheme::Ember),
     ("ember-runs", "2", (120, 36), Scheme::Ember),
-    ("remote-ci", "7 tab", (120, 36), Scheme::Violet),
-    ("slop-guard", "7 tab tab", (120, 36), Scheme::Violet),
+    ("vulnerabilities", "7 esc tab", (120, 36), Scheme::Violet),
+    ("vulnerabilities-80", "7 esc tab", (80, 24), Scheme::Violet),
+    (
+        "vulnerabilities-160",
+        "7 esc tab",
+        (160, 48),
+        Scheme::Violet,
+    ),
+    ("remote-ci", "7 esc tab tab", (120, 36), Scheme::Violet),
+    ("slop-guard", "7 esc tab tab tab", (120, 36), Scheme::Violet),
 ];
 
 #[test]

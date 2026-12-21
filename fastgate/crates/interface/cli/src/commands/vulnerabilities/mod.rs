@@ -6,7 +6,7 @@ mod daily;
 mod text;
 
 pub(crate) use check::{Judged, Project};
-pub(crate) use daily::start_refresh;
+pub(crate) use daily::{read_lists, start_refresh};
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{self, Ctx, Doc, EnvVar, Example, Exit, Failure, Group, Outcome, Spec};
@@ -165,6 +165,13 @@ fn command() -> Command {
                         .action(ArgAction::SetTrue)
                         .conflicts_with("clear")
                         .hide(true),
+                )
+                .arg(
+                    Arg::new(daily::ASKED)
+                        .long(daily::ASKED)
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with_all(["clear", daily::FLAG])
+                        .hide(true),
                 ),
         )
         .subcommand(
@@ -181,7 +188,8 @@ fn command() -> Command {
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
-        Some(("refresh", m)) if m.get_flag(daily::FLAG) => daily::refresh(),
+        Some(("refresh", m)) if m.get_flag(daily::FLAG) => daily::refresh(false),
+        Some(("refresh", m)) if m.get_flag(daily::ASKED) => daily::refresh(true),
         Some(("refresh", m)) => refresh(m.get_flag("clear")),
         Some(("show", m)) => show(m.get_one::<String>("id").expect("required")),
         _ => check(ctx, m),

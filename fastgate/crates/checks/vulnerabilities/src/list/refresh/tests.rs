@@ -244,7 +244,7 @@ fn a_refresh_that_was_killed_waits_like_one_that_failed() {
     let mut table = Table::open(&home).expect("a table");
     table.began(&[Npm], now_ms()).expect("noted");
     let state = state(&home, Npm);
-    assert!(state.error.is_some() && !due(Every(1), Npm, Some(&state), false));
+    assert!(state.error.is_none() && !due(Every(1), Npm, Some(&state), false));
     // Neither does a changed setting start it again at once.
     let state = ListState {
         refreshed_ms: Some(1),

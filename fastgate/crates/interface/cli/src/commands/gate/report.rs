@@ -313,6 +313,8 @@ impl Report {
 
     pub(super) fn refused(mut self, error: Failure) -> Self {
         self.failure = Some(3);
+        // The packages of a tree that is not the one asked for answer nothing.
+        self.judged = None;
         self.add(error.0);
         self
     }

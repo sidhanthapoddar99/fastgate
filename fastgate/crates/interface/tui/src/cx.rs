@@ -9,7 +9,7 @@ use crate::theme::Theme;
 use crate::widgets::panel::SIDES;
 use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
-    QueueView, Share, Status,
+    QueueView, Share, Status, Vulnerabilities,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -300,6 +300,10 @@ impl<'a> Cx<'a> {
 
     pub(crate) fn insights(&self) -> Result<&'a ProjectInsights, Gap> {
         maybe(self.doc.insights.as_ref())
+    }
+
+    pub(crate) fn vulnerabilities(&self) -> Result<&'a Vulnerabilities, Gap> {
+        maybe(self.doc.vulnerabilities.as_ref())
     }
 
     pub(crate) fn config(&self) -> Result<&'a ConfigView, Gap> {

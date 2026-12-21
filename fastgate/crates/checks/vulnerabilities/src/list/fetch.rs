@@ -21,14 +21,16 @@ pub struct Source {
 
 impl Source {
     /// The address `FASTGATE_ADVISORIES` names, laid out as OSV's, else OSV for a release build. A
-    /// development build has none, so it never asks the network by itself.
+    /// development build has none, and neither has a release build under test, so neither asks the
+    /// network by itself.
     pub fn of_this_process(release_build: bool) -> Result<Self, String> {
         let named = std::env::var(ADVISORIES_ENV).unwrap_or_default();
         let named = named.trim();
+        let release_build = release_build && std::env::var_os("FG_TEST_RUNTIME").is_none();
         match named {
             "" if release_build => Ok(Self::at(OSV)),
             "" => Err(format!(
-                "this is a development build, which reads no list by itself; set {ADVISORIES_ENV} \
+                "this is a development build or a test, which reads no list by itself; set {ADVISORIES_ENV} \
                  to an address"
             )),
             _ if !named.starts_with("https://") && !named.starts_with("http://") => Err(format!(

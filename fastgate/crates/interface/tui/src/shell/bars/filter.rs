@@ -119,9 +119,14 @@ pub(crate) fn has_line(page: Page) -> bool {
     !page.is_setup() && !matches!(page, Page::RemoteCi | Page::SlopGuard)
 }
 
-/// What hiding narrowed runs leaves out on `page`, for `?`. `None` on a page without the line.
+/// Whether the page counts runs, so hiding the narrowed ones changes it.
+pub(crate) fn counts_runs(page: Page) -> bool {
+    has_line(page) && page != Page::Vulnerabilities
+}
+
+/// What hiding narrowed runs leaves out on `page`, for `?`. `None` on a page that counts none.
 pub(crate) fn narrowed_says(page: Page) -> Option<&'static str> {
-    has_line(page).then_some(())?;
+    counts_runs(page).then_some(())?;
     Some(match page {
         Page::Now => {
             "n hides the runs given --filter or --case that ended today, and their part of the \
@@ -160,6 +165,7 @@ fn pieces(app: &App) -> Vec<Piece> {
         page if !has_line(page) => return line,
         Page::Now => line.push(words(t, Role::Dim, "Right now")),
         Page::Improve => line.push(words(t, Role::Dim, "The last 7 days, always")),
+        Page::Vulnerabilities => line.push(words(t, Role::Dim, "By the lists as they are now")),
         _ => {
             line.extend(key(t, "t"));
             let now = days_now(app);
@@ -181,9 +187,11 @@ fn pieces(app: &App) -> Vec<Piece> {
         app.scope.project.is_some(),
         (Chip::Project, Look::Choice),
     ));
-    line.push(gap(2));
-    line.extend(key(t, "n"));
-    line.push(narrowed(app));
+    if counts_runs(app.page) {
+        line.push(gap(2));
+        line.extend(key(t, "n"));
+        line.push(narrowed(app));
+    }
     line
 }
 

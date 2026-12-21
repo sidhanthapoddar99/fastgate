@@ -140,6 +140,20 @@ fn a_refresh_that_fails_keeps_the_list_and_clear_removes_it() {
 }
 
 #[test]
+fn the_live_views_refresh_reads_a_list_that_is_not_due() {
+    let (sample, osv, address) = project();
+    sample.run(COMMAND);
+    let read = |flag: &str| {
+        let out = refresh(&sample, &address, &[flag]);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        osv.asked().len()
+    };
+    assert!(read("--if-due") > 0);
+    assert_eq!(read("--if-due"), 0, "read a moment ago");
+    assert!(read("--beside") > 0);
+}
+
+#[test]
 fn a_development_build_without_an_address_reads_no_list() {
     let (sample, _osv, _) = project();
     let out = sample.run(&["vulnerabilities", "refresh"]);

@@ -86,6 +86,9 @@ impl Actions for Does {
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {
         Vec::new()
     }
+    fn read_lists(&self) -> Result<(), String> {
+        Err("the world asks no network".into())
+    }
     fn updates(&self) -> Updates {
         crate::testing::newer()
     }
