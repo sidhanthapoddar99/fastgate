@@ -238,7 +238,7 @@ impl Driver<'_, '_> {
             batch
                 .services
                 .close(&self.service_grant(), safe)
-                .map_err(fault)
+                .map_err(services::service_fault)
         } else {
             Ok(())
         };
@@ -780,7 +780,7 @@ impl Driver<'_, '_> {
                 {
                     // The charge is still held. Close admission but preserve the
                     // clients' own results alongside the failed retirement.
-                    batch.warnings.extend(fault(why).0);
+                    batch.warnings.extend(services::service_fault(why).0);
                     completion = Completion::Failed(StopReason::CouldNotRun);
                 }
                 if let Some(prepared) = &mut batch.prepared

@@ -1,5 +1,7 @@
 //! Keep the service under the same capture supervisor until its borrower retires.
+use super::fault::{self, ResourceFault, Stream};
 use crate::machine::WorkCheck;
+use crate::process::redact::Redactor;
 use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_exec::process::capture::{ObservedExit, ObservedRun, Retired, Session};
 use std::{
@@ -20,6 +22,10 @@ pub(super) struct Server {
     exit: Option<ExitWaiter>,
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
+    /// Where its command stands, what it prints, and the secrets among that.
+    source: String,
+    output: Stream,
+    secrets: Redactor,
 }
 
 impl Server {
@@ -29,7 +35,10 @@ impl Server {
         check: WorkCheck,
         until: Instant,
         uncertain: Arc<AtomicBool>,
-    ) -> Result<Self, String> {
+        source: String,
+    ) -> Result<Self, ResourceFault> {
+        let secrets = fault::secrets(&command);
+        let (output, sink) = Stream::open()?;
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
         let ended = Arc::new(AtomicBool::new(false));
@@ -42,7 +51,7 @@ impl Server {
                 let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
-                    None,
+                    sink,
                     &*check,
                     &mut |pid| {
                         if let Some(pid) = pid
@@ -68,14 +77,23 @@ impl Server {
             exit: None,
             until,
             thread: Some(thread),
+            source,
+            output,
+            secrets,
         };
         server.exit = started
             .recv_timeout(until.saturating_duration_since(Instant::now()))
-            .map_err(|_| "resource exited before startup")?;
+            .map_err(|_| server.fault())?;
         if server.exit.is_none() {
-            return Err("background resource ended before handoff".into());
+            return Err(server.fault());
         }
         Ok(server)
+    }
+
+    /// Why nothing is served any more: the server ended by itself.
+    pub(super) fn fault(&self) -> ResourceFault {
+        let why = format!("the background resource at {} exited early", self.source);
+        ResourceFault::new(why, self.output.last(&self.secrets))
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -137,6 +155,7 @@ mod tests {
             Arc::new(|_, _, go| go()),
             until,
             Default::default(),
+            "web.yaml:1:1".into(),
         )
         .unwrap();
         let (_send, wait) = mpsc::channel::<()>();
@@ -159,6 +178,9 @@ mod tests {
             exit: None,
             until,
             thread: Some(thread::spawn(|| panic!("supervisor lost"))),
+            source: String::new(),
+            output: Stream::open().unwrap().0,
+            secrets: Redactor::default(),
         });
         let uncertain = workers.uncertain.clone();
         let _ = workers.retire(None, true);
@@ -180,6 +202,9 @@ mod tests {
                 uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
+                source: String::new(),
+                output: Stream::open().unwrap().0,
+                secrets: Redactor::default(),
                 thread: Some(thread::spawn(move || {
                     if wait {
                         let (_tx, rx) = mpsc::channel::<()>();
@@ -201,6 +226,7 @@ mod tests {
             servers: vec![fake(false, first), fake(true, Arc::default())],
             folders: vec![],
             secrets: Vec::new(),
+            published: Default::default(),
             exports: Default::default(),
             until,
             capture,

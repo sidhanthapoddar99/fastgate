@@ -41,6 +41,26 @@ pub struct ResourceCommand {
     pub background: Option<Sourced<bool>>,
 }
 
+impl ResourceCommand {
+    /// Whether it cannot run without the answer of the identity command.
+    pub fn binds_identity(&self) -> bool {
+        // With every other value known, only a missing identity stops the expansion.
+        let known = Some("");
+        let vars = Bindings {
+            id: known,
+            generation: known,
+            dir: known,
+            prepared: known,
+            port: known,
+            output: known,
+            identity: None,
+        };
+        let env = self.env.values().map(|value| &value.value);
+        let mut words = self.run.value.iter().chain(env);
+        words.any(|word| vars.expand(word).is_err())
+    }
+}
+
 /// One named test resource. Every binding takes its name from the file stem.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

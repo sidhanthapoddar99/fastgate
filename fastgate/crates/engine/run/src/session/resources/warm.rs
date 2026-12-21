@@ -1,6 +1,9 @@
 //! A prepared service has a stable directory and a separate queue charge.
 //! Hold its registration through readiness and the last copy reservation.
-use super::{Claimed, GenerationGuard, ResourceGrant, Session, Worker, Workers, cleanup, worker};
+use super::{
+    Claimed, GenerationGuard, ResourceFault, ResourceGrant, Session, Worker, Workers, cleanup,
+    worker,
+};
 use crate::resource_command::{command, environment, program};
 use fastgate_resources::{Entry, Phase, Pin, Prepared};
 use fastgate_workspace::config::{
@@ -25,7 +28,7 @@ pub(super) fn acquire<'a>(
     until: Instant,
     cancelled: Option<&AtomicBool>,
     parent: Option<&fastgate_exec::isolation::Unit>,
-) -> Result<Option<Locked<'a>>, String> {
+) -> Result<Option<Locked<'a>>, ResourceFault> {
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {
         return Ok(None);
@@ -61,7 +64,10 @@ pub(super) fn acquire<'a>(
         let capture = Session::under(parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise generation")?;
         let mut workers = Workers::new(capture, until);
-        if let Some(result) = setup.obtain(&mut workers)? {
+        let obtained = setup
+            .obtain(&mut workers)
+            .map_err(|why| why.hide(&workers.published.borrow()))?;
+        if let Some(result) = obtained {
             break (guard, result);
         }
         // Another run can need this lock to unwind a conflicting batch.
@@ -111,6 +117,7 @@ struct Setup<'a> {
 impl Setup<'_> {
     fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
         Worker {
+            published: &workers.published,
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             held: &mut workers.held,
@@ -125,7 +132,7 @@ impl Setup<'_> {
         }
     }
 
-    fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, String> {
+    fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, ResourceFault> {
         if let Some(kept) = self.guard.initial() {
             let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
             if let Some(scope) = &stop.cleanup_scope {
@@ -185,7 +192,7 @@ impl Setup<'_> {
         &self,
         worker: &Worker<'_>,
         verified: Option<&str>,
-    ) -> Result<(Option<String>, String), String> {
+    ) -> Result<(Option<String>, String), ResourceFault> {
         let env = environment();
         let identity = worker.answer(self.spec, verified, &env, &self.grant.probe_check()?)?;
         let key = match worker.seed_key(self.spec, &env, identity.as_deref())? {
@@ -199,7 +206,7 @@ impl Setup<'_> {
         Ok((identity, key))
     }
 
-    fn build(&self, workers: &mut Workers) -> Result<Ready, String> {
+    fn build(&self, workers: &mut Workers) -> Result<Ready, ResourceFault> {
         let mut entry = self
             .guard
             .owner()
@@ -223,7 +230,7 @@ impl Setup<'_> {
             worker.generation_steps(&recorded, &self.spec.ready, identity.as_deref())?;
             let shared = self.handoff(&worker, identity.as_deref())?;
             if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
-                return Err("prepared service changed during setup".to_owned());
+                return Err("prepared service changed during setup".into());
             }
             worker.remaining().map(|_| shared)
         })();
@@ -233,8 +240,8 @@ impl Setup<'_> {
                 if !worker.interrupted()
                     && !worker.uncertain.load(std::sync::atomic::Ordering::Acquire)
                 {
-                    self.release(&recorded, workers)
-                        .map_err(|err| format!("{why}. {err}"))?;
+                    let released = self.release(&recorded, workers).err();
+                    return Err(why.then(released));
                 }
                 return Err(why);
             }
@@ -251,7 +258,7 @@ impl Setup<'_> {
         Ok((ready, identity, shared))
     }
 
-    fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), String> {
+    fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), ResourceFault> {
         let cancelled = || {
             self.grant.cancelled()
                 || self
@@ -297,7 +304,7 @@ impl Worker<'_> {
         entry: &Entry,
         steps: &[ResourceCommand],
         identity: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let mut env = environment();
         let mut bound = BTreeMap::new();
         let check = self.grant.probe_check()?;
@@ -315,8 +322,10 @@ impl Worker<'_> {
             let result = self.execute(cmd, &child, &*check);
             let bytes = self.dir.read_bounded(&name, 64 * 1024);
             self.dir.remove(&name)?;
+            let bytes = bytes?;
+            self.publishing(bytes.as_deref().unwrap_or_default(), Some(entry))?;
             result?;
-            let bytes = bytes?.ok_or("missing generation output")?;
+            let bytes = bytes.ok_or("missing generation output")?;
             worker::exports(&bytes, &mut bound, &mut env)?;
         }
         Ok(())

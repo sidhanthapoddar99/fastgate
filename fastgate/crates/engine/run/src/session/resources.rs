@@ -2,10 +2,12 @@
 mod background;
 mod cleanup;
 mod copies;
+mod fault;
 mod prepare;
 mod proof;
 mod shared;
 pub use cleanup::recover_resource;
+pub use fault::ResourceFault;
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
 mod warm;
@@ -19,11 +21,12 @@ use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_resources::{Journal, Owner};
 use worker::Worker;
 
+use crate::process::redact::Redactor;
 use crate::verdict_cache::Run;
 use fastgate_base::fs::{claimed::Claimed, erase};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
-use std::{sync::Arc, time::Instant};
+use std::{cell::RefCell, sync::Arc, time::Instant};
 
 /// An exclusive service registration. Only its holder may add a new pin
 /// or begin release. Retiring workers can still return their own pins.
@@ -58,7 +61,7 @@ pub trait ResourceGrant: Journal + Sync {
     ) -> Result<(), String> {
         Err("generation owner unavailable".into())
     }
-    fn request(&self, _: std::time::Duration) -> Result<(), String> {
+    fn request(&self, _: std::time::Duration) -> Result<(), ResourceFault> {
         Ok(())
     }
     fn remote(&self) -> bool {
@@ -82,23 +85,41 @@ pub trait ResourceGrant: Journal + Sync {
     }
 }
 
-fn diagnostic(t: &In<'_>, why: String) -> Diagnostic {
-    Diagnostic::error(
-        &CANNOT_START,
-        format!(
-            "target {} needs resources {}: {why}",
-            t.name,
-            t.run.resources.join(", ")
-        ),
-    )
+/// The error `t` carries for `why`, without the secrets of the run, and its lines for the log.
+fn diagnostic(req: &Request<'_>, t: &In<'_>, why: ResourceFault) -> (Diagnostic, String) {
+    let secrets = super::run_redactor(req.config, req.filter);
+    let needs = t.run.resources.join(", ");
+    let error = why.hide(&secrets).error(&CANNOT_START, |why| {
+        format!("target {} needs resources {needs}: {why}", t.name)
+    });
+    let mut lines = format!("{error}\n");
+    for note in &error.notes {
+        lines.push_str(note);
+        lines.push('\n');
+    }
+    (error, lines)
 }
 
-pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
-    Leaf::blocked(faulted(
-        t.name,
-        t.dir.path().join(format!("{}.log", t.name)),
-        diagnostic(t, why),
-    ))
+pub(super) fn blocked(req: &Request<'_>, t: &In<'_>, why: ResourceFault) -> Leaf {
+    let (mut error, lines) = diagnostic(req, t, why);
+    let log = format!("{}.log", t.name);
+    // Nothing of the target ran, so no launcher made its log.
+    if let Err(why) = t.dir.replace(&log, lines.as_bytes()) {
+        error
+            .notes
+            .push(format!("the log could not be written: {why}"));
+    }
+    Leaf::blocked(faulted(t.name, t.dir.path().join(log), error))
+}
+
+/// Adds `lines` to the log of a target whose launcher is gone.
+fn append(log: &std::path::Path, lines: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    file.write_all(lines.as_bytes())
 }
 
 pub(super) struct Workers {
@@ -108,6 +129,8 @@ pub(super) struct Workers {
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
     pub(super) secrets: Vec<String>,
+    /// Hides what the resources published, also after the test took it.
+    published: RefCell<Redactor>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -131,6 +154,7 @@ impl Workers {
             uncertain: Default::default(),
             loss: Vec::new(),
             secrets: Vec::new(),
+            published: RefCell::default(),
             exports: Default::default(),
             held: Vec::new(),
             until,
@@ -140,7 +164,13 @@ impl Workers {
         }
     }
 
-    fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
+    /// Hides the secrets among `values` from now on.
+    fn remember<'a>(&self, values: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let known = self.published.take();
+        self.published.replace(known.with_vars(values));
+    }
+
+    fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
         self.finish(grant, borrower_gone, true)
     }
 
@@ -149,17 +179,22 @@ impl Workers {
         grant: Option<&dyn ResourceGrant>,
         borrower_gone: bool,
         case: bool,
-    ) -> Vec<String> {
-        let mut faults = Vec::new();
+    ) -> Vec<ResourceFault> {
+        let mut faults: Vec<ResourceFault> = Vec::new();
         let retired_at = Instant::now();
         for server in &self.servers {
-            if !server.request_stop() {
-                faults.push("background resource exited before borrower retirement".into());
+            // Past its deadline the server was ended, which its join reports.
+            if !server.request_stop() && retired_at < self.until {
+                faults.push(
+                    server
+                        .fault()
+                        .within(|why| format!("{why}, before borrower retirement")),
+                );
             }
         }
         for server in self.servers.iter_mut().rev() {
             if let Err(why) = server.join(retired_at) {
-                faults.push(why);
+                faults.push(why.into());
             }
         }
         let (retired, why) = if case {
@@ -168,14 +203,15 @@ impl Workers {
             (fastgate_exec::process::Retire::Clean, None)
         };
         if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
-            faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
+            let why = why.unwrap_or_else(|| "resource worker left a process running".into());
+            faults.push(why.into());
         } else if borrower_gone
             && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
             && let Some(grant) = grant
         {
             for entry in self.held.iter().rev() {
                 if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
-                    faults.push(format!("{} remains charged: {why}", entry.name));
+                    faults.push(why.within(|why| format!("{} remains charged: {why}", entry.name)));
                 }
             }
         } else if !self.held.is_empty() {
@@ -190,11 +226,20 @@ impl Workers {
             }
         }
         faults
+            .into_iter()
+            .map(|fault| fault.hide(&self.published.borrow()))
+            .collect()
     }
 
     pub(super) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         for why in self.retire(req.languages.resources.map(|(_, g)| g), leaf.retired) {
-            leaf.report.diagnostics.push(diagnostic(t, why));
+            let (mut error, lines) = diagnostic(req, t, why);
+            if let Err(why) = append(&leaf.report.log, &lines) {
+                error
+                    .notes
+                    .push(format!("the log could not be written: {why}"));
+            }
+            leaf.report.diagnostics.push(error);
             // A red test still disproves a previous pass when cleanup also fails.
             if leaf.report.status != crate::TargetStatus::Failed {
                 leaf.report.status = crate::TargetStatus::NotRun;
@@ -211,7 +256,7 @@ pub(super) fn prepare(
     t: &In<'_>,
     cache: Option<&Run<'_>>,
     serial: &mut Serial,
-) -> Result<Option<Workers>, String> {
+) -> Result<Option<Workers>, ResourceFault> {
     if t.run.resources.is_empty() {
         return Ok(None);
     }
@@ -233,9 +278,9 @@ pub(super) fn prepare(
     let count = loaded.copy_width(&t.run.resources);
     let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
     if count > width {
-        return Err(format!(
-            "{count} copies require at least {count} threads, granted {width}"
-        ));
+        return Err(
+            format!("{count} copies require at least {count} threads, granted {width}").into(),
+        );
     }
     let until = Instant::now()
         .checked_add(t.run.timeout)
@@ -264,13 +309,12 @@ pub(super) fn prepare(
         scratch: req.scratch,
     };
     if let Err(why) = batch.launch(t, cache, &mut workers, stage.as_ref()) {
-        let mut faults = vec![why];
+        let why = why.hide(&workers.published.borrow());
         let cleanup = workers.retire(Some(grant), true);
         if !cleanup.is_empty() {
             serial.block_admission();
-            faults.extend(cleanup);
         }
-        return Err(faults.join(". "));
+        return Err(why.then(cleanup));
     }
     workers
         .loss
@@ -293,7 +337,7 @@ impl Batch<'_> {
         cache: Option<&Run<'_>>,
         workers: &mut Workers,
         stage: Option<&Claimed>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
             let verified = cache
@@ -310,11 +354,15 @@ impl Batch<'_> {
             self.start_private(name, t, verified, workers, stage)?;
         }
         self.check_bindings(t, workers)?;
-        if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
-            return Err("resource startup interrupted".into());
-        }
+        // The deadline ends the servers too, so it is looked at before them.
         if Instant::now() >= self.until {
             return Err("resource setup exceeded the test deadline".into());
+        }
+        if let Some(server) = workers.servers.iter().find(|s| s.ended()) {
+            return Err(server.fault());
+        }
+        if self.grant.cancelled() {
+            return Err("resource startup interrupted".into());
         }
         Ok(())
     }
@@ -326,7 +374,7 @@ impl Batch<'_> {
         verified: Option<&str>,
         workers: &mut Workers,
         stage: Option<&Claimed>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ResourceFault> {
         let spec = &self.loaded.project.resource[name].value;
         let check = t
             .share
@@ -357,6 +405,7 @@ impl Batch<'_> {
         copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
+                published: &workers.published,
                 uncertain: &workers.uncertain,
                 servers: &mut workers.servers,
                 held: &mut workers.held,

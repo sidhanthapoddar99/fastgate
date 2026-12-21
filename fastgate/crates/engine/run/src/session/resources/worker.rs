@@ -1,11 +1,16 @@
-use super::{ResourceGrant, Server, copies::Copies};
+use super::{
+    ResourceFault, ResourceGrant, Server,
+    copies::Copies,
+    fault::{self, Output, Result},
+};
 use crate::machine::WorkCheck;
+use crate::process::redact::Redactor;
 use crate::resource_command::{command, environment, identity, program};
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::process::capture::{ObservedExit, Retired, Session};
 use fastgate_workspace::config::keys::resource::{Bindings, ResourceCommand, ResourceDef};
 use std::sync::Arc;
-use std::{collections::BTreeMap, path::Path, time::Instant};
+use std::{cell::RefCell, collections::BTreeMap, path::Path, time::Instant};
 
 pub(super) struct Worker<'a> {
     pub(super) root: &'a Path,
@@ -14,6 +19,7 @@ pub(super) struct Worker<'a> {
     pub(super) grant: &'a dyn ResourceGrant,
     pub(super) capture: &'a Arc<Session>,
     pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
+    pub(super) published: &'a RefCell<Redactor>,
     pub(super) uncertain: &'a Arc<std::sync::atomic::AtomicBool>,
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
@@ -29,7 +35,7 @@ impl Worker<'_> {
         verified: Option<&str>,
         copies: &mut Copies<'_>,
         check: WorkCheck,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<String>> {
         self.remaining()?;
         let mut env = environment();
         let value = copies
@@ -71,12 +77,14 @@ impl Worker<'_> {
             identity: answer,
         };
         copies.begin(&mut env);
+        let mut entry = None;
         if let Some(intent) = intent {
             self.capture.recovery_scope()?;
-            self.held
-                .push(intent.register(None, self.dir, &env, &vars)?);
+            let held = intent.register(None, self.dir, &env, &vars)?;
+            self.held.push(held.clone());
+            entry = Some(held);
         }
-        self.steps(spec, &env, &check, vars, copies)?;
+        self.steps(spec, (&env, &check), vars, copies, entry.as_ref())?;
         Ok(generation)
     }
 
@@ -86,32 +94,42 @@ impl Worker<'_> {
         verified: Option<&str>,
         env: &BTreeMap<String, String>,
         check: &WorkCheck,
-    ) -> Result<Option<String>, String> {
-        Ok(match (verified, &spec.identity) {
-            (Some(value), _) => Some(value.to_owned()),
-            (None, Some(probe)) => {
-                // A probe can be optional evidence. A command binding its
-                // answer still fails expansion before it can start.
-                match program(self.root, probe, env, &Bindings::default()) {
-                    Ok(tool) => {
-                        let cmd = command(self.root, probe, &tool, env, &Bindings::default())?;
-                        identity(&cmd, self.capture, self.remaining()?, &**check)?
-                    }
-                    Err(_) => None,
+    ) -> Result<Option<String>> {
+        let probe = match (verified, &spec.identity) {
+            (Some(value), _) => return Ok(Some(value.to_owned())),
+            (None, None) => return Ok(None),
+            (None, Some(probe)) => probe,
+        };
+        let vars = Bindings::default();
+        let said = match program(self.root, probe, env, &vars) {
+            Ok(tool) => {
+                let cmd = command(self.root, probe, &tool, env, &vars)?;
+                match identity(&cmd, self.capture, self.remaining()?, &**check)? {
+                    Ok(answer) => return Ok(Some(answer)),
+                    Err(said) => fault::last(said.as_bytes(), false, &fault::secrets(&cmd)),
                 }
             }
-            _ => None,
-        })
+            Err(why) => vec![why],
+        };
+        // A probe can be optional evidence. A command that binds its answer cannot run without it.
+        if spec.commands().any(ResourceCommand::binds_identity) {
+            let why = format!(
+                "the identity command at {} gave no single line, and a command needs {{identity}}",
+                probe.run.source
+            );
+            return Err(ResourceFault::new(why, said));
+        }
+        Ok(None)
     }
 
     fn steps(
         &mut self,
         spec: &ResourceDef,
-        env: &BTreeMap<String, String>,
-        check: &WorkCheck,
+        (env, check): (&BTreeMap<String, String>, &WorkCheck),
         vars: Bindings<'_>,
         copies: &mut Copies<'_>,
-    ) -> Result<(), String> {
+        entry: Option<&fastgate_resources::Entry>,
+    ) -> Result<()> {
         let mut step_env = env.clone();
         let steps = spec.start.value.iter().chain(&spec.ready);
         for (i, cmd) in steps.enumerate() {
@@ -130,6 +148,7 @@ impl Worker<'_> {
                     check.clone(),
                     self.server_until,
                     self.uncertain.clone(),
+                    cmd.run.source.to_string(),
                 )?);
                 continue;
             }
@@ -141,11 +160,15 @@ impl Worker<'_> {
             let tool = program(self.root, cmd, &step_env, &vars)?;
             let child = command(self.root, cmd, &tool, &step_env, &vars)?;
             let last = i + 1 == spec.start.value.len() + spec.ready.len();
-            let bound = copies.run(child, last, |child| self.execute(cmd, child, &**check))?;
-            let bytes = self
-                .dir
-                .read_bounded(&file, 64 * 1024)?
-                .ok_or("resource command removed its output")?;
+            let mut wrote = None;
+            let bound = copies.run(child, last, |child| {
+                let result = self.execute(cmd, child, &**check);
+                wrote = self.dir.read_bounded(&file, 64 * 1024)?;
+                // A command can fail after it wrote a secret, and print it too.
+                self.publishing(wrote.as_deref().unwrap_or_default(), entry)?;
+                result
+            })?;
+            let bytes = wrote.ok_or("resource command removed its output")?;
             self.dir.remove(&file)?;
             exports(&bytes, bound, &mut step_env)?;
         }
@@ -158,13 +181,30 @@ impl Worker<'_> {
             || self.grant.cancelled()
     }
 
-    pub(super) fn remaining(&self) -> Result<std::time::Duration, String> {
+    pub(super) fn remaining(&self) -> Result<std::time::Duration> {
+        self.served()?;
+        Ok(self.proceed()?)
+    }
+
+    /// The time left, while nothing asks this worker to stop.
+    pub(super) fn proceed(&self) -> std::result::Result<std::time::Duration, String> {
+        let left = self
+            .until
+            .checked_duration_since(Instant::now())
+            .ok_or("resource deadline expired")?;
         if self.interrupted() || self.servers.iter().any(Server::ended) {
             return Err("resource startup interrupted".into());
         }
-        self.until
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| "resource deadline expired".into())
+        Ok(left)
+    }
+
+    /// A server that ended is why the command that waits for it failed. The deadline ends every
+    /// server, so past it none of them is the reason.
+    fn served(&self) -> Result<()> {
+        match self.servers.iter().find(|server| server.ended()) {
+            Some(server) if Instant::now() < self.until => Err(server.fault()),
+            _ => Ok(()),
+        }
     }
 
     pub(super) fn execute(
@@ -172,11 +212,12 @@ impl Worker<'_> {
         cmd: &ResourceCommand,
         child: &std::process::Command,
         check: fastgate_exec::process::capture::WorkCheck<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
+        let (output, sink) = Output::within(self.dir.path())?;
         let out = self.capture.run_redirected_observed(
             child,
             self.remaining()?,
-            None,
+            sink,
             check,
             &mut |_| {
                 self.interrupted()
@@ -190,7 +231,32 @@ impl Worker<'_> {
             return Err("resource command retirement could not be confirmed".into());
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
-            return Err(format!("resource command failed at {}", cmd.run.source));
+            self.served()?;
+            let why = format!("resource command failed at {}", cmd.run.source);
+            return Err(ResourceFault::new(why, output.last(&fault::secrets(child))));
+        }
+        Ok(())
+    }
+
+    /// Hides from now on the secrets among `bytes`, which a command wrote for later steps and the
+    /// test. A stop that runs after this process learns only that `entry` has one.
+    pub(super) fn publishing(
+        &self,
+        bytes: &[u8],
+        entry: Option<&fastgate_resources::Entry>,
+    ) -> Result<()> {
+        let text = String::from_utf8_lossy(bytes);
+        let values: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .collect();
+        if fastgate_base::secret::values(values.iter().copied()).is_empty() {
+            return Ok(());
+        }
+        let known = self.published.take();
+        self.published.replace(known.with_vars(values));
+        if let Some(entry) = entry {
+            super::cleanup::published_secret(self.grant.home(), entry)?;
         }
         Ok(())
     }
@@ -200,7 +266,7 @@ pub(super) fn exports(
     bytes: &[u8],
     bound: &mut BTreeMap<String, String>,
     step_env: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
+) -> std::result::Result<(), String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "resource output must be UTF-8")?;
     for line in text.lines() {
         let (key, value) = line
@@ -218,7 +284,7 @@ pub(super) fn exports(
     Ok(())
 }
 
-pub(super) fn port() -> Result<String, String> {
+pub(super) fn port() -> std::result::Result<String, String> {
     Ok(std::net::TcpListener::bind(("127.0.0.1", 0))
         .and_then(|s| s.local_addr())
         .map_err(|_| "cannot allocate a loopback port")?

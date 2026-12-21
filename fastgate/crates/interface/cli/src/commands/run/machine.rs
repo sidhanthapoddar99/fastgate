@@ -521,7 +521,7 @@ pub(super) fn gate_launch(
     work: &Work<'_>,
     databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
-    use fastgate_exec::process::capture::{ObservedExit, Session};
+    use fastgate_exec::process::capture::{ObservedExit, Session, Sink};
     use std::process::Command;
 
     let parent = worker_unit(lease)?;
@@ -552,7 +552,7 @@ pub(super) fn gate_launch(
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let result = capture
-        .run_redirected_observed(&command, timeout, Some(out), &check, &mut |_| {
+        .run_redirected_observed(&command, timeout, Sink::Report(out), &check, &mut |_| {
             interrupt.requested()
         })
         .exit;

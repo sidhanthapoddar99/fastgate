@@ -4,8 +4,8 @@
 //! captures run side by side, because retiring one home never waits on or ends another's tools.
 
 use super::{
-    ByteBudget, Failed, GRACE, MAX_OUTPUT, ObservedExit, ObservedRun, Output, Retired, WorkCheck,
-    drain, owned, text, verify_completion,
+    ByteBudget, Failed, GRACE, MAX_OUTPUT, ObservedExit, ObservedRun, Output, Retired, Sink,
+    WorkCheck, drain, owned, text, verify_completion,
 };
 use crate::isolation::Unit;
 use crate::process::Retire;
@@ -118,17 +118,17 @@ impl Session {
         finish(&home, drained, limit)
     }
 
-    /// The workload's stdout goes to `report`, or nowhere without one; its stderr goes nowhere.
     /// `observe` sees the workload's process ID from its start, since a producer here is placed
     /// before it runs, and stops it by returning true. Only the start keeps `startup_limit`; the
     /// workload's own deadlines are the caller's. A home's output always comes through pipes, so
-    /// the report is drained, within the capture's largest output, and kept only when it starts
-    /// with the seal `report` holds, which a workload on a pipe writes first.
+    /// the output is drained, within the capture's largest output, and reaches `sink` at the end. A
+    /// report is kept only when it starts with the seal its file holds, which a workload on a pipe
+    /// writes first.
     pub fn run_redirected_observed(
         &self,
         command: &Command,
         startup_limit: Duration,
-        report: Option<std::fs::File>,
+        sink: Sink,
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
     ) -> ObservedRun {
@@ -222,16 +222,12 @@ impl Session {
             None => Ok(()),
         }
         .and_then(|()| {
-            let [out, _] = std::mem::take(&mut seen.captured);
+            let [out, err] = std::mem::take(&mut seen.captured);
             let out = out.ok_or_else(|| {
                 Failed::Incomplete("the report stream did not reach its end".into())
             })?;
-            if let Some(mut report) = report {
-                super::sealed::keep(&mut report, &out).map_err(|e| {
-                    Failed::Incomplete(format!("the report could not be kept: {e}"))
-                })?;
-            }
-            Ok(())
+            deliver(sink, &out, &err.unwrap_or_default())
+                .map_err(|e| Failed::Incomplete(format!("the report could not be kept: {e}")))
         })
         .map(|()| {
             if stopped {
@@ -245,6 +241,16 @@ impl Session {
             wall,
             retired: Retired::Proved,
         }
+    }
+}
+
+/// Writes what a workload printed to where its caller reads it.
+fn deliver(sink: Sink, out: &[u8], err: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    match sink {
+        Sink::Report(mut file) => super::sealed::keep(&mut file, out),
+        Sink::Both(mut file) => file.write_all(out).and_then(|()| file.write_all(err)),
+        Sink::Piped(mut pipe) => pipe.write_all(out).and_then(|()| pipe.write_all(err)),
     }
 }
 

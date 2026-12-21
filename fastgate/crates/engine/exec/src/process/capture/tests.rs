@@ -58,7 +58,7 @@ fn assert_observed_capture_stops() {
     let run = session.run_redirected_observed(
         &command,
         Duration::from_secs(10),
-        None,
+        Sink::Both(tempfile::tempfile().unwrap()),
         &check,
         &mut |pid| pid.is_some(),
     );

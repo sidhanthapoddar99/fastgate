@@ -7,6 +7,7 @@ use super::{
     TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
 };
 use fastgate_diag::Diagnostic;
+use fastgate_exec::process::capture::Sink;
 use fastgate_workspace::config::{JobId, RunKind};
 use std::fs::File;
 use std::sync::{
@@ -155,9 +156,13 @@ impl Driver<'_, '_> {
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let run =
-            self.capture
-                .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);
+        let run = self.capture.run_redirected_observed(
+            &command,
+            limit,
+            Sink::Report(out),
+            &check,
+            &mut observe,
+        );
         watch.unretired.set(strand_reason(&run));
         Ok(Launched {
             exit: run.exit,
