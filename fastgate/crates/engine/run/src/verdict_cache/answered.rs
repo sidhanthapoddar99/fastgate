@@ -223,7 +223,7 @@ impl Run<'_> {
             .hint
             .map(|text| format!(". {text}"))
             .unwrap_or_default();
-        Some(Unkeyable(format!(
+        Some(Unkeyable::new(format!(
             "{what} changed after the run began and before the target did, as in an earlier run, \
              so its pass is not stored{hint}"
         )))

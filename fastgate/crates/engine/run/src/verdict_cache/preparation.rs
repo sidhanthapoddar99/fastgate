@@ -153,10 +153,19 @@ impl Run<'_> {
             .unwrap_or_default()
     }
 
+    /// Merges this look's rows into `baseline`, whose seeded row for a consumer the look found
+    /// keyless goes, because such a consumer owes the steps no proof.
+    pub fn add_preparation(&mut self, baseline: &mut Revisions) {
+        baseline.extend(self.take_preparation());
+        baseline.retain(|name, _| !self.keyless.contains(name));
+    }
+
     /// Register expected leaves before taking the listing. A failed
-    /// listing never reaches the per-target snapshot callbacks.
+    /// listing never reaches the per-target snapshot callbacks. A target
+    /// with no key by nature stores nothing, so the steps owe it no proof.
     pub fn requires_preparation(&self, target: &str) -> bool {
         self.permits(target)
+            && !self.keyless.contains(target)
             && !self
                 .contracts
                 .uncommitted(self.loaded, &self.place.repo, target)
@@ -167,6 +176,13 @@ impl Run<'_> {
         target: &str,
         before: Result<&Snapshot, &fastgate_cache::Unkeyable>,
     ) {
+        // No key by nature is no evidence of a changed input: such a consumer runs and stores
+        // nothing, and records no row, so it stops no neighbour.
+        if before.is_err_and(fastgate_cache::Unkeyable::is_keyless) {
+            self.keyless.insert(target.to_owned());
+            return;
+        }
+        self.keyless.remove(target);
         let Some(rows) = self.revisions.as_mut() else {
             return;
         };

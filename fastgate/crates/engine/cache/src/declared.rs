@@ -269,6 +269,15 @@ impl RunInputs {
         self.whole.as_ref()?.folder_stamps()
     }
 
+    /// Each folder of a declared read with the digest of its stamp, which
+    /// [`Self::folder_stamps`] joins. Empty with no such folder.
+    pub fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
+        self.whole
+            .as_ref()
+            .map(Whole::folder_stamp_rows)
+            .unwrap_or_default()
+    }
+
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {
@@ -426,7 +435,7 @@ pub(crate) fn settings(path: &Path) -> bool {
 }
 
 fn refusal(why: &str) -> Unkeyable {
-    Unkeyable(why.into())
+    Unkeyable::new(why.into())
 }
 
 /// The refusal for a lookup, `what`, whose candidate `path` the guarded resolver blocked. It names
@@ -435,7 +444,7 @@ fn refusal(why: &str) -> Unkeyable {
 /// skipped as a miss, never refused, so the text does not blame one.
 fn blocked(what: &str, path: &Path) -> Unkeyable {
     let named = path.ancestors().filter(|part| forbidden(part)).last();
-    Unkeyable(match named {
+    Unkeyable::new(match named {
         Some(folder) => format!(
             "{what} crosses `{}`, a name fastgate never opens because it can hold credentials \
              (`.env`, `.env.<name>` other than `.env.template`, or `.cswap`)",

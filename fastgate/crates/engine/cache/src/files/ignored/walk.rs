@@ -370,7 +370,10 @@ impl<'a> Walk<'a> {
         match proof {
             Proof::Made => false,
             Proof::Excluded => self.globs.lifts(path, dir),
-            Proof::Tool | Proof::Tagged | Proof::Cache => {
+            Proof::Cache => {
+                self.globs.opens_cache(path) || self.look.exclude.may_keep_below(path.as_ref())
+            }
+            Proof::Tool | Proof::Tagged => {
                 self.globs.spells(path)
                     || self.globs.named(path)
                     || self.look.exclude.may_keep_below(path.as_ref())

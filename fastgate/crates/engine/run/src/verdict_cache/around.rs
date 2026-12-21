@@ -74,7 +74,7 @@ impl Beside {
     ) -> Result<Self, Unkeyable> {
         let mut beside = Self::started(run);
         for (name, step) in steps {
-            let refuse = |why: &str| Err(Unkeyable(format!("the step `{name}` {why}")));
+            let refuse = |why: &str| Err(Unkeyable::new(format!("the step `{name}` {why}")));
             if step.env.contains_key("PATH") {
                 return refuse("sets its own `PATH`");
             }

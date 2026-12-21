@@ -12,7 +12,7 @@ use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-const CATCH_UP: Duration = Duration::from_millis(100);
+pub(crate) const CATCH_UP: Duration = Duration::from_millis(100);
 const SWEEP_BUDGET: Duration = Duration::from_millis(25);
 
 /// Holds the SIGCHLD wakeup for the worker. A catch-up interval covers coalesced
@@ -63,8 +63,9 @@ fn watch(mut receive: UnixStream) {
     }
 }
 
-/// The listing supplies candidates only. An empty listing does not prove retirement.
-fn candidates() -> io::Result<HashSet<Pid>> {
+/// The children of every thread of this process. The listing supplies candidates only. An empty
+/// listing does not prove retirement.
+pub(crate) fn candidates() -> io::Result<HashSet<Pid>> {
     let mut candidates = HashSet::new();
     let mut listed = false;
     for task in std::fs::read_dir("/proc/self/task")? {
