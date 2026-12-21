@@ -63,14 +63,14 @@ fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
 #[test]
 fn the_row_names_the_file_with_as_many_folders_as_fit() {
     let full = page(story(), ROOMY, "");
-    let row = line(&full, "assertion: creat");
+    let row = line(&full, "create_returns_201");
     assert!(row.contains("  projects.rs:118  "), "{row}");
     // Its line gives way before its name.
     let row = line(&full, "● harbor · web");
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
-    let row = line(&full, "! not run");
+    let row = line(&full, "uv was not found");
     assert!(
-        row.contains("lumen · gate") && row.contains("  —  "),
+        row.contains("not run") && row.contains("lumen · gate") && row.contains("  —  "),
         "{row}"
     );
     // A crate's root file says nothing without its folder.

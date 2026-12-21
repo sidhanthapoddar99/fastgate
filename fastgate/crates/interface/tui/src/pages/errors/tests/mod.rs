@@ -149,7 +149,8 @@ fn the_cause_keeps_its_gist_and_where_keeps_its_target_at_every_size() {
     for size in [SMALL, FULL, WIDE, ROOMY] {
         let screen = page(story(), size, "t / unix_wait");
         let row = line(&screen, "▌✓");
-        assert!(row.contains("assertion: Out"), "{size:?}: {row}");
+        assert!(row.contains("assertion  "), "{size:?}: {row}");
+        assert!(row.contains("an_interrupted"), "{size:?}: {row}");
         assert!(row.contains("cli-tests"), "{size:?}: {row}");
     }
     // The detail keeps the file, its line and the target, not the folders.
@@ -183,7 +184,7 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
     let screen = page(doc, FULL, "t t");
     // `t` went from 7 days to 30 and round to today, on the filter line under the title.
     line(&screen, " t [Today]  7 days   30 days ");
-    line(&screen, "unused variable:");
+    line(&screen, "fastgate · lint");
     assert!(
         !screen.contains("connection refused"),
         "that one passes again:\n{screen}"
@@ -194,22 +195,25 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
 
 #[test]
 fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
-    // The cause keeps its gist first, so the place gives up the project, then the other names.
+    // The test keeps its cells first, so the place gives up the other names, then the project.
     let screen = page(broken(), ROOMY, "");
-    line(&screen, "● api +3 ");
+    line(&screen, "● harbor · api +3 ");
     line(
         &screen,
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
     );
-    assert!(line(&screen, "▌✗ failing").contains(" 5+ "), "a floor");
+    assert!(line(&screen, "▌✗").contains(" 5+ "), "a floor");
     line(&screen, "in at least 5 runs");
     line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
-    line(&page(broken(), ROOMY, "/ worker"), "● api +3 ");
-    // Beside the detail the list names the target, its dot the project, and the detail the file
-    // and line on one line and every target on the next, and the floor.
+    line(&page(broken(), ROOMY, "/ worker"), "● harbor · api +3 ");
+    // Beside the detail the list names the project and the target, and the detail the file and
+    // line on one line and every target on the next, and the floor.
     let screen = page(broken(), WIDE, "");
     selected(&screen, "✗", "failing");
-    assert!(line(&screen, "▌✗").contains("● api +3"), "{screen}");
+    assert!(
+        line(&screen, "▌✗").contains("● harbor · api +3"),
+        "{screen}"
+    );
     told(
         &screen,
         &["crates/core/src/lib.rs:12:5", "api, web, worker and cli"],
@@ -234,7 +238,8 @@ fn a_command_whose_worktree_is_gone_gets_no_folder_and_says_so() {
 fn a_cause_without_words_says_so_and_why() {
     let doc = changed(|c| c.causes[0].cause.clear());
     let screen = page(doc.clone(), FULL, "");
-    line(&page(doc.clone(), ROOMY, ""), "no reason was kept");
+    // The list still names the test; the detail says that no reason was kept.
+    line(&page(doc.clone(), ROOMY, ""), "sidebar: keeps its width");
     line(&screen, "No reason was kept.");
     line(&page(doc, FULL, "?"), "The run kept no words for it.");
 }
@@ -245,8 +250,9 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let doc = changed(|c| c.causes[0].cause = vec![words.join(" ")]);
     // Beside the list, the detail has room for every word.
     let screen = page(doc, WIDE, "");
+    // The list names its kind and test, and leaves the words to the detail.
     let row = line(&screen, "▌✗");
-    assert!(row.contains('…') && !row.contains("word20"), "{row}");
+    assert!(!row.contains("word"), "{row}");
     let says = &screen[screen.find("── Why").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
@@ -291,4 +297,19 @@ fn the_end_of_a_long_list_claims_only_what_is_true() {
     });
     assert_eq!(more(one_gone), "5 of 15");
     assert!(more(busy()).ends_with("the newest 100 causes are listed"));
+}
+
+#[test]
+fn the_list_names_each_cause_by_its_kind_and_its_test() {
+    for size in [SMALL, FULL, WIDE, (220, 48)] {
+        let screen = page(story(), size, "");
+        let head = line(&screen, "SINCE");
+        assert!(
+            head.contains("KIND") && head.contains("TEST") && !head.contains("CAUSE"),
+            "{size:?}: {head}"
+        );
+        // The kind is the shared reader's word; the test keeps its short name, so rows differ.
+        let row = line(&screen, "create_returns_201");
+        assert!(row.contains("assertion"), "{size:?}: {row}");
+    }
 }
