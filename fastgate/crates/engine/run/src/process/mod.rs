@@ -242,6 +242,17 @@ impl Launcher {
         loss: Vec<Arc<AtomicBool>>,
     ) -> Self {
         self.loss = loss;
+        (self.exports, self.connections) = self.resource_env(exports);
+        self.resource_deadline = Some(until);
+        self
+    }
+
+    /// Split a binding once. Database outputs also fence inherited
+    /// settings, including settings supplied by a native runner.
+    pub(crate) fn resource_env(
+        &self,
+        exports: BTreeMap<String, String>,
+    ) -> (BTreeMap<String, String>, Option<Copy>) {
         self.hide(&exports);
         if exports
             .iter()
@@ -249,12 +260,10 @@ impl Launcher {
         {
             let mut binding = Copy::none(&self.launch_env());
             binding.set = exports;
-            self.connections = Some(binding);
+            (BTreeMap::new(), Some(binding))
         } else {
-            self.exports = exports;
+            (exports, None)
         }
-        self.resource_deadline = Some(until);
-        self
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {

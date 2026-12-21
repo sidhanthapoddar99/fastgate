@@ -191,6 +191,40 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
+    /// A native worker takes one place in each private service. Without a
+    /// declared width, an ordinary service reserves one allocation. Warm
+    /// copies use their generation's allocation and its configured limit.
+    pub fn case_limit(&self, run: &crate::config::Run) -> u32 {
+        let cap = run.kind.thread_cap().map(std::num::NonZeroU32::get);
+        run.resources
+            .iter()
+            .filter_map(|name| {
+                let spec = &self.project.resource[name].value;
+                if spec.share == Share::Run {
+                    return None;
+                }
+                if spec.release.is_none() {
+                    return Some(cap.unwrap_or(1));
+                }
+                spec.max_copies.as_ref().map(|v| v.value.get())
+            })
+            .chain(cap)
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
+    /// Fail before cache lookup as well as before launch.
+    pub fn resource_shape(&self, run: &crate::config::Run) -> Result<(), &'static str> {
+        if run.kind.case_resources() {
+            if self.copy_width(run) > 1 {
+                return Err("this runner takes one copy per case");
+            }
+        } else if !run.kind.whole_resource_launch() {
+            return Err("this launch is not yet supported");
+        }
+        Ok(())
+    }
+
     /// One command uses all its private resources at the same worker width.
     pub fn copy_width(&self, run: &crate::config::Run) -> u32 {
         if let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) {

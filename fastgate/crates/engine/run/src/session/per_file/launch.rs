@@ -36,6 +36,7 @@ pub(super) struct Group<'a, 'r> {
     /// file's case home nests in, so the target's unit counts every case's CPU and memory.
     home: Option<Home>,
     /// The target's test database, whose fresh copy each file's launch gets.
+    cases: Option<&'a crate::session::resources::Cases<'a>>,
     database: Option<TargetDatabase<'r>>,
 }
 
@@ -46,6 +47,7 @@ impl<'a, 'r> Group<'a, 'r> {
         settings: &'a PerFile,
         env: BTreeMap<String, String>,
         log_name: &str,
+        cases: Option<&'a crate::session::resources::Cases<'a>>,
     ) -> fastgate_diag::Result<Self> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
         let folder = t.dir.claim_child(t.name).map_err(bad)?;
@@ -85,6 +87,7 @@ impl<'a, 'r> Group<'a, 'r> {
             slice,
             home,
             database,
+            cases,
         })
     }
 
@@ -173,8 +176,9 @@ impl<'a, 'r> Group<'a, 'r> {
         log: &Path,
         progress: &mut dyn FnMut(Event<'_>),
     ) {
-        let width =
-            crate::width::test_width(self.settings.threads, self.t.share.width()).max(1) as usize;
+        let width = crate::width::test_width(self.settings.threads, self.t.share.width())
+            .min(self.cases.map_or(u32::MAX, |c| c.width()))
+            .max(1) as usize;
         let stopped = AtomicBool::new(false);
         let fail_fast = self.req.fail_fast;
         std::thread::scope(|scope| {
@@ -295,6 +299,7 @@ impl<'a, 'r> Group<'a, 'r> {
             deadline: self.deadline,
             case_cap: self.case_cap,
             database: self.database.as_ref(),
+            cases: self.cases,
         })
     }
 }

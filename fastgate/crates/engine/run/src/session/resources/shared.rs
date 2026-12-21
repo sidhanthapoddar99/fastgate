@@ -188,7 +188,15 @@ impl Workers {
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, String> {
         let spec = &loaded.project.resource[name].value;
-        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), parent)?;
+        let warm = super::warm::acquire(
+            loaded,
+            grant,
+            name,
+            None,
+            ready,
+            Some(cancel),
+            parent.into(),
+        )?;
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;

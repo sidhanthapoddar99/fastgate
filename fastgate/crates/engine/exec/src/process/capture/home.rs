@@ -7,7 +7,6 @@ use super::{
     ByteBudget, Failed, GRACE, MAX_OUTPUT, ObservedExit, ObservedRun, Output, Retired, WorkCheck,
     drain, owned, text, verify_completion,
 };
-use crate::isolation::Unit;
 use crate::process::Retire;
 use crate::process::owned::WorkPhase;
 use crate::producer::{Check, Exited, Gate, Home, Producer, Sharing, Spec};
@@ -51,11 +50,11 @@ impl Session {
 
     /// Placement under an enclosing unit's directory is a Linux cgroup's; here a capture runs in
     /// the tree this process already runs in.
-    pub fn under(
-        parent: Option<&Unit>,
+    pub fn under<'a>(
+        parent: impl Into<super::Parent<'a>>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        if parent.is_some() {
+        if parent.into().0.is_some() {
             return Err(Failed::Start("cgroup placement requires Linux".into()));
         }
         let session = Self::new()?;

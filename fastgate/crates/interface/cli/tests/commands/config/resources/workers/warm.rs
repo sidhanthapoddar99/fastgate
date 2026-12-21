@@ -1,7 +1,7 @@
 //! A kept preparation and its private copies have independent lifetimes.
 use super::*;
 
-const SERVICE: &str = r#"inputs: [seed.txt]
+pub(super) const SERVICE: &str = r#"inputs: [seed.txt]
 max-copies: 2
 prepare:
   - run: [sh, .fastgate/resources/scripts/service.sh, build]
@@ -86,9 +86,9 @@ cat "$PRIVATE_FILE" >> "$LOG"
 echo dirty > "$PRIVATE_FILE"
 "#;
 const RUN: &[&str] = &["run", "a", "--no-cache", "--json"];
-const GC: &[&str] = &["resources", "gc", "--json"];
+pub(super) const GC: &[&str] = &["resources", "gc", "--json"];
 
-fn warm(recipe: &str, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
+pub(super) fn warm(recipe: &str, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
     let storage = tempfile::tempdir().unwrap();
     let root = storage.path();
     with_fixture(
@@ -103,12 +103,12 @@ fn warm(recipe: &str, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)]
     );
 }
 
-fn run(p: &Project, args: &[&str], env: &[(&str, &str)]) {
+pub(super) fn run(p: &Project, args: &[&str], env: &[(&str, &str)]) {
     let (doc, out) = p.json(args, env);
     assert!(out.status.success(), "{doc}");
 }
 
-fn entries(root: &Path, phase: &str) -> Vec<String> {
+pub(super) fn entries(root: &Path, phase: &str) -> Vec<String> {
     fs::read_to_string(root.join("log"))
         .unwrap_or_default()
         .lines()

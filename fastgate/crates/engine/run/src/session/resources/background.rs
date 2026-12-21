@@ -195,6 +195,8 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            deferred: Default::default(),
+            case_faults: Default::default(),
             uncertain: Default::default(),
             loss: Vec::new(),
             held: Vec::new(),

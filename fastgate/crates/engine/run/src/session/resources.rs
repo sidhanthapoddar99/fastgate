@@ -1,5 +1,7 @@
 //! Resource endpoints exist only during the consuming test launch.
 mod background;
+mod cases;
+pub(crate) use cases::Cases;
 mod cleanup;
 mod copies;
 mod prepare;
@@ -105,6 +107,8 @@ pub(super) struct Workers {
     pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
     uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
+    deferred: Vec<(String, Option<String>)>,
+    case_faults: std::sync::Mutex<Vec<String>>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
     pub(super) secrets: Vec<String>,
@@ -127,6 +131,10 @@ fn remove_private(folder: &Claimed) -> Result<(), String> {
 
 impl Workers {
     fn new(capture: Session, until: Instant) -> Self {
+        Self::with_capture(Arc::new(capture), until)
+    }
+
+    fn with_capture(capture: Arc<Session>, until: Instant) -> Self {
         Self {
             uncertain: Default::default(),
             loss: Vec::new(),
@@ -135,7 +143,9 @@ impl Workers {
             held: Vec::new(),
             until,
             folders: Vec::new(),
-            capture: Arc::new(capture),
+            capture,
+            deferred: Vec::new(),
+            case_faults: Default::default(),
             servers: Vec::new(),
         }
     }
@@ -150,7 +160,7 @@ impl Workers {
         borrower_gone: bool,
         case: bool,
     ) -> Vec<String> {
-        let mut faults = Vec::new();
+        let mut faults = std::mem::take(&mut *fastgate_base::sync::lock(&self.case_faults));
         let retired_at = Instant::now();
         for server in &self.servers {
             if !server.request_stop() {
@@ -215,9 +225,6 @@ pub(super) fn prepare(
     if t.run.resources.is_empty() {
         return Ok(None);
     }
-    if !t.run.kind.whole_resource_launch() {
-        return Err("resource needs a supported whole-target launch".into());
-    }
     if matches!(t.run.kind, RunKind::Command { .. })
         && t.filter
             .is_some_and(|f| !f.matches(&crate::command::CommandRunner::whole(t.name)))
@@ -231,6 +238,7 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
+    loaded.resource_shape(t.run)?;
     let count = loaded.copy_width(t.run);
     if count > 1
         && matches!(t.run.kind, RunKind::Suite(_))
@@ -263,14 +271,8 @@ pub(super) fn prepare(
     };
     grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
-    let batch = Batch {
-        tickets: &tickets,
-        loaded,
-        grant,
-        until,
-        scratch: req.scratch,
-    };
-    if let Err(why) = batch.launch(t, cache, &mut workers, stage.as_ref()) {
+    let batch = Batch::new(req, t, loaded, grant, until);
+    if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let mut faults = vec![why];
         let cleanup = workers.retire(Some(grant), true);
         if !cleanup.is_empty() {
@@ -286,17 +288,36 @@ pub(super) fn prepare(
 }
 
 struct Batch<'a> {
-    tickets: &'a std::collections::BTreeMap<String, SharedTicket>,
+    check: Option<crate::machine::WorkCheck>,
+    slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
     until: Instant,
     scratch: &'a fastgate_exec::scratch::Scratch,
 }
 
-impl Batch<'_> {
+impl<'a> Batch<'a> {
+    fn new(
+        req: &Request<'a>,
+        t: &In<'a>,
+        loaded: &'a fastgate_workspace::config::Loaded,
+        grant: &'a dyn ResourceGrant,
+        until: Instant,
+    ) -> Self {
+        Self {
+            check: t.share.work_check(),
+            slice: t.slice.into(),
+            loaded,
+            grant,
+            until,
+            scratch: req.scratch,
+        }
+    }
+
     fn launch(
         &self,
         t: &In<'_>,
+        tickets: &std::collections::BTreeMap<String, SharedTicket>,
         cache: Option<&Run<'_>>,
         workers: &mut Workers,
         stage: Option<&Claimed>,
@@ -307,17 +328,33 @@ impl Batch<'_> {
                 .map(|c| c.launch_identity(t.name, name))
                 .transpose()?
                 .flatten();
-            if let Some(ticket) = self.grant.borrowed(name).or_else(|| self.tickets.get(name)) {
+            if let Some(ticket) = self.grant.borrowed(name).or_else(|| tickets.get(name)) {
                 self.receive(ticket, name, verified, workers)?;
                 continue;
             }
             if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
                 return Err("missing shared resource ticket".into());
             }
-            self.start_private(name, t, verified, workers, stage)?;
+            if t.run.kind.case_resources() {
+                workers
+                    .deferred
+                    .push((name.clone(), verified.map(str::to_owned)));
+            } else {
+                self.start_private(name, t.name, verified, workers, stage)?;
+            }
         }
-        self.check_bindings(t, workers)?;
-        if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
+        self.check_bindings(t.name, t.run, workers)?;
+        self.check_ready(workers)
+    }
+
+    fn check_ready(&self, workers: &Workers) -> Result<(), String> {
+        if workers
+            .loss
+            .iter()
+            .any(|v| v.load(std::sync::atomic::Ordering::Acquire))
+            || workers.servers.iter().any(Server::ended)
+            || self.grant.cancelled()
+        {
             return Err("resource startup interrupted".into());
         }
         if Instant::now() >= self.until {
@@ -329,15 +366,15 @@ impl Batch<'_> {
     fn start_private(
         &self,
         name: &str,
-        t: &In<'_>,
+        label: &str,
         verified: Option<&str>,
         workers: &mut Workers,
         stage: Option<&Claimed>,
     ) -> Result<(), String> {
         let spec = &self.loaded.project.resource[name].value;
-        let check = t
-            .share
-            .work_check()
+        let check = self
+            .check
+            .as_ref()
             .ok_or("missing worker admission check")?;
         let warm = warm::acquire(
             self.loaded,
@@ -346,7 +383,7 @@ impl Batch<'_> {
             verified,
             self.until,
             None,
-            t.slice,
+            self.slice,
         )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.
@@ -361,6 +398,7 @@ impl Batch<'_> {
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        copies.label = Some(label);
         copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
@@ -414,59 +452,4 @@ impl Batch<'_> {
         };
         Ok((intent, dir))
     }
-
-    fn check_bindings(&self, t: &In<'_>, workers: &Workers) -> Result<(), String> {
-        if let Some(db) = t.run.database.as_ref() {
-            let database = self
-                .loaded
-                .project
-                .database
-                .get(db)
-                .ok_or("missing database binding")?;
-            let urls = self
-                .loaded
-                .project
-                .target
-                .get(t.name)
-                .and_then(|def| def.value.worker_urls_env.as_ref());
-            if workers.exports.iter().any(|(key, value)| {
-                broker_conflict(
-                    key,
-                    value,
-                    &database.value.env,
-                    urls.map(|v| v.value.as_str()),
-                )
-            }) {
-                return Err("resource output collides with a database binding".into());
-            }
-        }
-        Ok(())
-    }
-}
-
-fn broker_conflict(
-    key: &str,
-    value: &str,
-    env: &std::collections::BTreeMap<String, String>,
-    urls: Option<&str>,
-) -> bool {
-    fastgate_base::env::leads_to_database(&key.to_ascii_uppercase(), value)
-        || env.keys().any(|k| key.eq_ignore_ascii_case(k))
-        || urls.is_some_and(|k| key.eq_ignore_ascii_case(k))
-}
-
-#[test]
-fn resource_exports_cannot_override_broker_settings() {
-    let env = [("DB_PATH".into(), "owned".into())].into();
-    for key in ["DATABASE_URL", "pgservicefile", "db_path", "WORKER_URLS"] {
-        assert!(broker_conflict(key, "other", &env, Some("worker_urls")));
-    }
-    assert!(broker_conflict("OTHER", "host=elsewhere", &env, None));
-    assert!(broker_conflict("OTHER", "postgresql://outside", &env, None));
-    assert!(!broker_conflict(
-        "MAIL_PORT",
-        "1234",
-        &env,
-        Some("worker_urls")
-    ));
 }

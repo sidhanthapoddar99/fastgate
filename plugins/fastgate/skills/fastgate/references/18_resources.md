@@ -2,7 +2,7 @@
 
 From 0.5.0. A resource is anything a test needs that has a state of its own: a container, a Compose stack, a database, a mock API, a local server or a writable folder. You describe it once, in one YAML file of plain commands. fastgate starts it for a test that must run, gives the test its address, stops it afterwards, and counts it in the pass. An unchanged test reuses its pass and starts nothing.
 
-- Use a `command` target without `per-file` or a `pytest` target with `split = false`. Other launch shapes stop with FG6024 before pass lookup.
+- Use a `command` target, including `per-file`, native `rust` cases or a `pytest` target with `split = false`. Other launch shapes stop with FG6024 before pass lookup.
 - `[database.<name>]` still works in 0.5.0. Keep existing broker targets on it (`02_config.md` § A fresh database for each case). `fastgate config migrate --databases` previews a table as a resource file and writes nothing.
 - `container-images` stays for tests that start their own containers, such as Testcontainers (`04_reuse.md` § Containers).
 - A `stop` command and a warm service need Linux with systemd. Elsewhere, use only files or a server that fastgate supervises, with `stop: []`.
@@ -104,6 +104,7 @@ Commands run from the project's root. Write a value as `{name}` in an argument o
 | `{prepared}` | `FASTGATE_PREPARED` | the folder that `prepare` filled |
 | `{generation}` | `FASTGATE_GENERATION` | the kept service's ID, when there is a `release` |
 | | `FASTGATE_COPY`, `FASTGATE_COPIES` | this copy's number from 0, and how many there are |
+| | `FASTGATE_CASE` | in a private copy's `start`, `ready` and `stop`, the Rust test name, checkout-relative file or whole target name. Recovery uses the saved name |
 | | `FASTGATE_OWNER_PID`, `FASTGATE_OWNER_BIRTH` | the process that owns the copy, and when it started |
 
 - Write `{{` and `}}` for a brace of your own. So Docker's `{{.Id}}` is `"{{{{.Id}}}}"`.
@@ -159,6 +160,38 @@ if "FASTGATE_MANIFEST" in os.environ:  # only in the last copy
     dirs = [row["WORK_DIR"] for row in rows]
     Path(os.environ["FASTGATE_ENV"]).write_text("WORK_DIRS=" + json.dumps(dirs) + "\n")
 ```
+
+### One private copy for each Rust case or file
+
+A Rust harness case gets its own copy after listing. A `per-file` command gets one after selection. An omitted case gets none. Each retry gets a new copy. Cargo, listing and doctests receive no private values. A doctest-only target cannot request a resource.
+
+```yaml
+# .fastgate/resources/workspace.yaml
+inputs: []
+start:
+  - run: [sh, -c, 'echo "WORK_DIR=$FASTGATE_DIR" > "$FASTGATE_ENV"']
+stop: []
+```
+
+```toml
+# .fastgate/boundaries/storage.toml
+paths = ["src/**", "samples/**"]
+resources = ["workspace"]
+
+[target.storage-lib]
+runner = "rust"
+lib = true
+threads = 2
+
+[target.samples]
+runner = "command"
+threads = 2
+per-file = { files = ["samples/*.txt"], command = ["check-sample", "{file}"] }
+```
+
+The test reads `WORK_DIR`. A setup command can use `"$FASTGATE_CASE"` to choose fixtures for `storage::write` or `samples/empty.txt`. The name can repeat and can contain spaces. Quote it, and use `FASTGATE_ID` for ownership. A shared service has no case name.
+
+Keep `copies` at one for these targets. Set `threads` to bound concurrent cases. A private resource without `release` reserves one allocation per declared thread, or one in total when `threads` is absent. A warm resource charges the generation once. Its `max-copies` can further reduce concurrency. A failed stop prevents new cases on that target and withholds the pass.
 
 ### One pytest suite with its own workers
 
@@ -317,7 +350,7 @@ A machine without the image then stops with FG6024: "unknown or unavailable reso
 
 | What you see | Do |
 |---|---|
-| "this launch is not yet supported" | use a `command` target without `per-file`, an unsplit `pytest` target or the existing database broker |
+| "this launch is not yet supported" | use a command, native Rust cases, an unsplit pytest suite or the existing database broker |
 | "unknown or unavailable resource placeholder" | `identity` gave no single line. Run its command yourself: usually the image is not pulled or the tool is missing |
 | "resource command failed at" a file and line | fastgate does not show what the command printed, so run it yourself with an ID of your own. The usual causes are a missing image or tool, and a variable that a resource command does not inherit |
 | "stop must use scripts and inputs inside the project" | an absolute path in `stop`. Use a relative path or `{dir}` |

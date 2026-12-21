@@ -24,7 +24,7 @@ pub(super) fn acquire<'a>(
     verified: Option<&str>,
     until: Instant,
     cancelled: Option<&AtomicBool>,
-    parent: Option<&fastgate_exec::isolation::Unit>,
+    parent: fastgate_exec::process::capture::Parent<'_>,
 ) -> Result<Option<Locked<'a>>, String> {
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {

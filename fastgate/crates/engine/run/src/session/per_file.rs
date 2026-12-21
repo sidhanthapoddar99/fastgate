@@ -26,7 +26,10 @@ pub(super) fn execute(
     req: &Request<'_>,
     target: &target::In<'_>,
     settings: &PerFile,
-    env: std::collections::BTreeMap<String, String>,
+    (env, cases): (
+        std::collections::BTreeMap<String, String>,
+        Option<&super::resources::Cases<'_>>,
+    ),
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
@@ -34,7 +37,7 @@ pub(super) fn execute(
     let log_name = format!("{}.log", target.name);
     let log = target.dir.path().join(&log_name);
     let run = verified_plan(req, target).and_then(|plan| {
-        Group::new(req, target, settings, env, &log_name).map(|group| (plan, group))
+        Group::new(req, target, settings, env, &log_name, cases).map(|group| (plan, group))
     });
     let (plan, group) = match run {
         Ok(run) => run,
@@ -84,11 +87,12 @@ pub(super) fn execute(
         wall: started.elapsed(),
         broker_wait_ms: broker.since(),
     };
+    let retired = batch.faults.is_empty();
     let report = report(req, target, (verdict, list), batch, samples, log);
     target::Leaf {
         report,
         outcome,
-        retired: false,
+        retired,
     }
 }
 

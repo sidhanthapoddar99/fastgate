@@ -31,6 +31,7 @@ pub(crate) struct Launch<'a> {
     pub case_cap: Duration,
     /// The target's test database, whose fresh copy this file's launch gets alone.
     pub database: Option<&'a TargetDatabase<'a>>,
+    pub cases: Option<&'a crate::session::resources::Cases<'a>>,
 }
 
 pub(crate) struct Completed {
@@ -62,7 +63,18 @@ impl Completed {
 }
 
 impl Launch<'_> {
-    pub(crate) fn execute(self) -> Completed {
+    pub(crate) fn execute(mut self) -> Completed {
+        let mut instance = match self
+            .cases
+            .map(|c| c.open(self.file, &self.launcher))
+            .transpose()
+        {
+            Ok(copy) => copy,
+            Err(why) => return Completed::stopped(*why),
+        };
+        if let Some(copy) = &mut instance {
+            self.launcher = copy.bind(self.launcher);
+        }
         self.launcher.note(&format!("file {}", self.file));
         // The copy goes once every process of the file is seen to end, before another file runs.
         let mut finished = None;
@@ -96,6 +108,9 @@ impl Launch<'_> {
                     self.file
                 ),
             ));
+        }
+        if let Some(copy) = instance {
+            copy.close(finished.retire == Retire::Clean);
         }
         result.writes = self.launcher.writes();
         result

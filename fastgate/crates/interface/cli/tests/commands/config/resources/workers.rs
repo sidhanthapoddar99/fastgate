@@ -134,6 +134,7 @@ echo "$SERVICE_PID" >> "$LOG"
 }
 
 mod cancellation;
+mod native;
 mod review;
 
 #[cfg(target_os = "linux")]

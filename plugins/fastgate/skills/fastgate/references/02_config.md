@@ -112,7 +112,7 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 
 ### Test resources
 
-A resource file, `.fastgate/resources/**/*.yaml`, describes one thing a test needs outside the checkout, such as a container, a Compose stack, a database or a local server, as plain commands that fastgate runs around the test. A boundary, a `command` target without `per-file` or a `pytest` target with `split = false` names it in `resources`. `18_resources.md` holds the keys, the lifecycle, the recipes for Docker, Compose and PostgreSQL, and the traps. Open it before you write one.
+A resource file, `.fastgate/resources/**/*.yaml`, describes one thing a test needs outside the checkout, such as a container, a Compose stack, a database or a local server, as plain commands that fastgate runs around the test. A boundary or a target names it in `resources`. Use `command`, including `per-file`, native `rust` cases or `pytest` with `split = false`. `18_resources.md` holds the keys, the lifecycle, the recipes for Docker, Compose and PostgreSQL, and the traps. Open it before you write one.
 
 `[database.<name>]` still works in 0.5.0, and nothing in it has to move now. Keep the existing database settings for native Rust cases and for pytest suites already on the broker (§ A fresh database for each case).
 
@@ -779,7 +779,7 @@ cases = ["storage::*"]
 - Arguments are taken as written. `expand = "copy"` fills in `{database}`, `{schema}`, `{owner-pid}` and `{owner-birth}` once per copy, and `expand = "schema"` runs the command once for each schema, with that schema and its URL first. Write `{{` and `}}` for a literal brace. The program's name is never filled in, and a misspelled word stops the load with FG2013. Keep URLs and passwords in the variables.
 - A hook has no time limit of its own yet, and the target's `timeout` does not cover it. A hook that hangs for its own reasons holds its copy, and the run, until it ends, so give a command that can wait, such as a network call, a limit of its own.
 
-`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Resources reach only `command` targets without `per-file`, so keep the table while a native, pytest or `per-file` target uses the database, or while a hook has `cases`. A `before-drop` hook becomes a `stop` step, which sees only the files under `inputs`. A refusal names what to change first, such as `shards`, a case glob with braces, or a pytest target without `threads`.
+`fastgate config migrate --databases` shows how each table would look as a resource file of plain commands, with the helper script it runs and the targets that change. It writes nothing. Keep existing database targets on the broker until the converted recipe proves equivalent isolation, recovery and speed. A hook can use `FASTGATE_CASE` to select its cases. A `before-drop` hook becomes a `stop` step, which sees only the files under `inputs`. A refusal names what to change first, such as `shards`, a case glob with braces, or a pytest target without `threads`.
 
 The machine's database servers take their size from `[db]` in the global config, which only the user edits, because every project on the machine shares the servers:
 

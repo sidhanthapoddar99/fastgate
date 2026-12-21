@@ -84,7 +84,9 @@ impl<'a> Intent<'a> {
         if let Written::DurabilityUnknown(_) =
             fastgate_store::entry_dir(&area).map_err(|why| why.cause)?
         {
-            return Err("cannot make the recovery area durable".into());
+            // Sibling cases can race to create this directory. The winner
+            // might not yet have flushed its entry in the resource home.
+            atomic::flush_dir(grant.home()).map_err(|_| "cannot make the recovery area durable")?;
         }
         let parent = Claimed::claim(&path(grant.home(), &entry))?;
         let data = parent.claim_child("data")?;

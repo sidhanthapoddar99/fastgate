@@ -76,7 +76,8 @@ impl RustRunner<'_> {
             cap: self
                 .settings
                 .threads
-                .map_or(usize::MAX, |threads| threads.get() as usize),
+                .map_or(usize::MAX, |threads| threads.get() as usize)
+                .min(ctx.resource_case_limit() as usize),
             doctests: beside.as_ref(),
             edited: &edited,
         };
