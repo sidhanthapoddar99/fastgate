@@ -181,3 +181,40 @@ fn windows(reader: &crate::Reader) {
         found.total
     );
 }
+
+/// Scrolls the whole list of a copy of a real store from the newest run to the oldest, a window
+/// at a time, as a person holding the down key asks: run it on purpose, in a release build, with
+/// `FG_SPEED_STORE` naming the folder that holds `store.sqlite`.
+#[test]
+#[ignore = "a measure, run on purpose on a copy of a store"]
+fn scroll_speed() {
+    let dir = std::path::PathBuf::from(std::env::var("FG_SPEED_STORE").expect("a store's folder"));
+    let reader = reader(&dir);
+    let now = i64::try_from(fastgate_base::time::now_ms()).expect("a time");
+    let mut ask = WindowAsk {
+        project: None,
+        since_ms: 0,
+        by: By::Started,
+        largest_first: true,
+        find: Vec::new(),
+        anchor: Anchor::Top,
+        around: 100,
+    };
+    let (mut windows, mut slowest, began) = (0, Duration::ZERO, Instant::now());
+    loop {
+        let asked = Instant::now();
+        let w = window(&reader, now, &ask).expect("read").expect("kept");
+        slowest = slowest.max(asked.elapsed());
+        windows += 1;
+        let read = usize::try_from(w.offset).expect("small") + w.runs.len();
+        if read >= usize::try_from(w.total).expect("small") {
+            eprintln!(
+                "{} runs scrolled in {windows} windows: {:?} in all, slowest {slowest:?}",
+                w.total,
+                began.elapsed()
+            );
+            break;
+        }
+        ask.anchor = Anchor::Run(w.runs.last().expect("a run").id.clone());
+    }
+}
