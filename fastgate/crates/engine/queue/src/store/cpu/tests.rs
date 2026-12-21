@@ -209,6 +209,7 @@ fn a_status_read_takes_no_wait_on_a_stale_ring() {
         },
     };
     let mut reads = 0;
+    let before = pauses();
     window
         .look(&mut [], 1.5, |_| {
             reads += 1;
@@ -216,6 +217,7 @@ fn a_status_read_takes_no_wait_on_a_stale_ring() {
         })
         .expect("measured");
     assert_eq!(reads, 1);
+    assert_eq!(pauses(), before, "a reader waited");
 }
 
 /// A quiet machine with no fresh reading is admitted at once: the load fallback lowers nothing,
@@ -673,7 +675,6 @@ fn writes() -> usize {
     WRITES.with(std::cell::Cell::get)
 }
 
-#[cfg(target_os = "linux")]
 fn pauses() -> usize {
     PAUSES.with(std::cell::Cell::get)
 }
