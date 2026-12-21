@@ -66,6 +66,14 @@ pub struct Suite {
 }
 
 impl Suite {
+    /// The controller and local workers of a fixed pytest resource batch.
+    pub fn pytest_batch_width(&self) -> Option<u32> {
+        match self.tool {
+            SuiteTool::Pytest { batch, .. } => batch.map(NonZeroU32::get),
+            _ => None,
+        }
+    }
+
     /// Extra Bun operands can change the set of files the runner selected.
     pub fn selection_refusal(&self) -> Option<&'static fastgate_diag::Code> {
         use fastgate_diag::codes::run::{BUN_EXTRA_ARGS, PROJECT_DRIVER};
@@ -103,6 +111,8 @@ pub enum SuiteTool {
         split: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         database: Option<WorkerDatabase>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        batch: Option<NonZeroU32>,
     },
     Vitest {
         runtime: WebRuntime,

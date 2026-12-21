@@ -40,6 +40,41 @@ pub(super) fn target(file: &ProjectFile, target: &TargetDef, faults: &mut Vec<Di
     }
 }
 
+pub(super) fn pytest_batch(
+    file: &ProjectFile,
+    target: &TargetDef,
+    run: &crate::config::Run,
+    faults: &mut Vec<Diagnostic>,
+) {
+    let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) else {
+        return;
+    };
+    let list = target.resources.as_deref().unwrap_or_default();
+    for binding in list {
+        let Some(resource) = file.resource.get(&binding.value) else {
+            continue;
+        };
+        if resource.value.share != crate::config::keys::resource::Share::PerWorker {
+            continue;
+        }
+        let copies = resource.value.copy_count();
+        if copies != width {
+            let hint = if copies == 1 {
+                "omit xdist for a single copy".to_owned()
+            } else {
+                format!("set args = [\"--numprocesses={}\"]", copies - 1)
+            };
+            faults.push(binding.diagnostic(
+                &code::BAD_VALUE,
+                format!(
+                    "resource {} has {copies} copies. Count the pytest controller and {hint}",
+                    binding.value
+                ),
+            ));
+        }
+    }
+}
+
 pub(super) fn references(
     file: &ProjectFile,
     list: &[Sourced<String>],

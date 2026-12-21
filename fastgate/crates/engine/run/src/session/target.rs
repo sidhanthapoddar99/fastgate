@@ -40,6 +40,13 @@ pub(super) struct In<'a> {
 }
 
 impl In<'_> {
+    pub(super) fn case_width(&self, req: &Request<'_>) -> u32 {
+        match req.languages.case_memory(self.run) {
+            Some(memory) => memory_width(self.share, memory.bytes),
+            None => self.share.width(),
+        }
+    }
+
     pub(super) fn lease_value(&self, name: &str) -> Option<String> {
         if self.run.env.contains_key(name) {
             return None;
@@ -195,10 +202,7 @@ pub(super) fn run(
     if let RunKind::PerFile(settings) = &t.run.kind {
         return super::per_file::execute(req, t, settings, env, watch, progress, phase);
     }
-    let width = match req.languages.case_memory(t.run) {
-        Some(memory) => memory_width(t.share, memory.bytes),
-        None => t.share.width(),
-    };
+    let width = t.case_width(req);
     if width == 0 {
         let why = match req.languages.unfunded_case(t.run) {
             Some(memory) => format!(

@@ -171,6 +171,9 @@ impl<'a> Bench<'a> {
             ctx.root,
             cap,
             ctx.invocation,
+            self.suite
+                .pytest_batch_width()
+                .map(|n| (n - 1, self.suite.paths.as_slice())),
             (ends.as_deref(), ctx.left_out),
         );
         std::fs::write(file("job"), text).map_err(|why| cannot(&why))?;

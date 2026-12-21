@@ -215,11 +215,12 @@ pub(super) fn prepare(
     if t.run.resources.is_empty() {
         return Ok(None);
     }
-    if !matches!(t.run.kind, RunKind::Command { .. }) {
-        return Err("resource requires an ordinary command".into());
+    if !t.run.kind.whole_resource_launch() {
+        return Err("resource needs a supported whole-target launch".into());
     }
-    if t.filter
-        .is_some_and(|f| !f.matches(&crate::command::CommandRunner::whole(t.name)))
+    if matches!(t.run.kind, RunKind::Command { .. })
+        && t.filter
+            .is_some_and(|f| !f.matches(&crate::command::CommandRunner::whole(t.name)))
     {
         return Ok(None);
     }
@@ -230,8 +231,14 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
-    let count = loaded.copy_width(&t.run.resources);
-    let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
+    let count = loaded.copy_width(t.run);
+    if count > 1
+        && matches!(t.run.kind, RunKind::Suite(_))
+        && (t.filter.is_some() || t.run.left_out().next().is_some())
+    {
+        return Err("pytest-xdist requires the full test selection".into());
+    }
+    let width = crate::width::leaf_width(&t.run.kind).min(t.case_width(req));
     if count > width {
         return Err(format!(
             "{count} copies require at least {count} threads, granted {width}"
@@ -454,6 +461,8 @@ fn resource_exports_cannot_override_broker_settings() {
     for key in ["DATABASE_URL", "pgservicefile", "db_path", "WORKER_URLS"] {
         assert!(broker_conflict(key, "other", &env, Some("worker_urls")));
     }
+    assert!(broker_conflict("OTHER", "host=elsewhere", &env, None));
+    assert!(broker_conflict("OTHER", "postgresql://outside", &env, None));
     assert!(!broker_conflict(
         "MAIL_PORT",
         "1234",
