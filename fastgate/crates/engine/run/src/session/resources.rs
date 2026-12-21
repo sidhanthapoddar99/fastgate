@@ -61,7 +61,9 @@ impl Workers {
         let mut faults = Vec::new();
         let retired_at = Instant::now();
         for server in &self.servers {
-            server.request_stop();
+            if !server.request_stop() {
+                faults.push("background resource exited before borrower retirement".into());
+            }
         }
         for server in self.servers.iter_mut().rev() {
             if let Err(why) = server.join(retired_at) {

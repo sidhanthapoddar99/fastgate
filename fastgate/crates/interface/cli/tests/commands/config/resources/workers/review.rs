@@ -13,7 +13,11 @@ fn failed_sample_is_red_even_when_server_also_exits() {
             p.dir.path().join("client.sh"),
             r#"set -eu
 if test -f "$LOG"; then
-    kill -KILL "$SERVICE_PID"
+    python3 -c 'import os, select, signal
+pid=int(os.environ["SERVICE_PID"])
+fd=os.pidfd_open(pid)
+os.kill(pid,signal.SIGKILL)
+assert select.select([fd],[],[],5)[0]'
     exit 1
 fi
 touch "$LOG"

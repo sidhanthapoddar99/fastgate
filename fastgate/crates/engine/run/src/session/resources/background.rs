@@ -1,5 +1,6 @@
 //! Keep the service under the same capture supervisor until its borrower retires.
 use crate::machine::WorkCheck;
+use fastgate_base::process::{ExitWaiter, Identity};
 use fastgate_exec::process::capture::{ObservedExit, ObservedRun, Retired, Session};
 use std::{
     process::Command,
@@ -14,6 +15,7 @@ use std::{
 
 pub(super) struct Server {
     stopping: Arc<AtomicBool>,
+    exit: Option<ExitWaiter>,
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
 }
@@ -38,24 +40,32 @@ impl Server {
                     None,
                     &*check,
                     &mut |pid| {
-                        if pid.is_some()
+                        if let Some(pid) = pid
                             && let Some(sender) = notify.take()
                         {
-                            let _ = sender.send(());
+                            let wait = Identity::of(pid)
+                                .ok()
+                                .flatten()
+                                .and_then(|id| ExitWaiter::new(&id).ok());
+                            let _ = sender.send(wait);
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
                 )
             })
             .map_err(|_| "cannot supervise background resource")?;
-        let server = Self {
+        let mut server = Self {
             stopping,
+            exit: None,
             until,
             thread: Some(thread),
         };
-        started
+        server.exit = started
             .recv_timeout(until.saturating_duration_since(Instant::now()))
             .map_err(|_| "resource exited before startup")?;
+        if server.exit.is_none() {
+            return Err("background resource ended before handoff".into());
+        }
         Ok(server)
     }
 
@@ -63,8 +73,15 @@ impl Server {
         self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    pub(super) fn request_stop(&self) {
+    pub(super) fn request_stop(&self) -> bool {
+        // A pending exit notification can race the stop request. Check
+        // the pinned workload itself before crediting an owner stop.
+        let live = self
+            .exit
+            .as_ref()
+            .is_some_and(|exit| matches!(exit.wait(Instant::now()), Ok(false)));
         self.stopping.store(true, Ordering::Release);
+        live
     }
 
     pub(super) fn join(&mut self, retired_at: Instant) -> Result<(), String> {
@@ -117,6 +134,7 @@ fn resource_stops_are_requested_before_either_join() {
         let signal = slow.clone();
         Server {
             stopping,
+            exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
             until,
             thread: Some(thread::spawn(move || {
                 if wait {
