@@ -308,4 +308,4 @@ stop:
 
 mod scripts;
 
-mod recovery;
+pub(super) mod recovery;

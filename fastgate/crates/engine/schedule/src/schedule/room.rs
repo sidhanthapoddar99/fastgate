@@ -298,6 +298,8 @@ impl Room {
         }
         if memory < as_i64(t.ask.memory) {
             return Err(Reason::ShareMemory {
+                checkout: local_memory.saturating_add(as_i64(credit.checkout.1))
+                    < as_i64(t.ask.memory),
                 need: t.ask.memory,
                 free: memory.max(0) as u64,
             });

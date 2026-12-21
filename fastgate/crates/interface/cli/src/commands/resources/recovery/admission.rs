@@ -8,13 +8,19 @@ pub(in crate::commands) fn for_admission(
     home: &Home,
     ticket: &Ticket,
     reason: &Reason,
+    check: &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<bool> {
     match reason {
         Reason::Memory { .. }
         | Reason::ShareMemory { .. }
         | Reason::Floor { .. }
         | Reason::Cgroup { .. } => {}
-        Reason::Slot { name, .. } if name.starts_with("resource:") => {}
+        Reason::Slot { .. }
+        | Reason::Threads { .. }
+        | Reason::ShareThreads { .. }
+        | Reason::Lock { .. }
+        | Reason::RunsAlone
+        | Reason::BehindAlone { .. } => {}
         _ => return Ok(false),
     }
     let root = home
@@ -28,7 +34,16 @@ pub(in crate::commands) fn for_admission(
         }
         match reason {
             Reason::Slot { name, .. } => other.ask.slots.contains_key(name),
-            Reason::ShareMemory { .. } => other.who.project == ticket.who.project,
+            Reason::Threads { .. } | Reason::RunsAlone => lease.grant.threads > 0,
+            Reason::ShareThreads { .. } => {
+                lease.grant.threads > 0 && other.who.project == ticket.who.project
+            }
+            Reason::BehindAlone { run } => &other.run == run,
+            Reason::Lock { name } => other.ask.locks.contains_key(name),
+            Reason::ShareMemory { checkout, .. } => {
+                other.who.project == ticket.who.project
+                    && (!checkout || other.who.worktree == ticket.who.worktree)
+            }
             Reason::Cgroup { dir, .. } => other.bounds.contains(dir),
             _ => true,
         }
@@ -38,12 +53,8 @@ pub(in crate::commands) fn for_admission(
         pressure: true,
         ..Default::default()
     };
-    report.process(store, root, records, true)?;
-    if report.rows.iter().any(|row| row.state == "retired") {
-        return Ok(true);
-    }
-    match report.errors.into_iter().next() {
-        Some(error) => Err(error.boxed()),
-        None => Ok(false),
-    }
+    report.process(store, root, records, true, check)?;
+    // A failed stop still owns its charge. Another run returning
+    // its own grant can still make room for this ticket.
+    Ok(report.rows.iter().any(|row| row.state == "retired"))
 }

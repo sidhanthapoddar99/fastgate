@@ -85,7 +85,7 @@ impl Report {
         } else {
             store.registered_services()?
         };
-        self.process(store, root, records, gc)?;
+        self.process(store, root, records, gc, &|| Ok(()))?;
         Ok(())
     }
 
@@ -95,6 +95,7 @@ impl Report {
         root: &str,
         mut records: Vec<(Registration, BTreeSet<String>)>,
         gc: bool,
+        check: &dyn Fn() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()> {
         if gc {
             // A dead borrower must drop its copies before the generation
@@ -109,12 +110,29 @@ impl Report {
             });
         }
         for (registration, keys) in records {
+            if self.pressure
+                && keys.iter().all(|key| {
+                    Entry::decode(key, root, registration.run.as_str(), registration.seq)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|entry| {
+                            entry.stop.is_some_and(|stop| {
+                                stop.retried
+                                    && matches!(stop.phase, fastgate_resources::Phase::Ready { .. })
+                            })
+                        })
+                })
+            {
+                continue;
+            }
+            check()?;
             let retired = Retired {
                 store,
                 registration: &registration,
             };
             if gc {
                 if let Some((_lease, current)) = store.claim_service_recovery(&registration)? {
+                    check()?;
                     self.inspect(root, &retired, current, true);
                     if self.pressure && self.rows.iter().any(|r| r.state == "retired") {
                         // Replan against actual capacity after every returned grant.

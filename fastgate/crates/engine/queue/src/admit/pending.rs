@@ -7,7 +7,7 @@ use crate::store::{Admission, TicketFile};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{self, Grant, Registration, Ticket};
-use fastgate_schedule::schedule::{Verdict, share};
+use fastgate_schedule::schedule::{Reason, Verdict, share};
 use std::time::{Duration, Instant};
 
 /// How long a run that does not wait may clean up what holds the machine before it leaves.
@@ -23,12 +23,14 @@ pub(super) struct Pending {
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
     last_wait: Option<String>,
-    may_recover: bool,
+    inventory: Option<u64>,
+    tried: Option<(u64, std::mem::Discriminant<Reason>)>,
 }
 
 pub(super) enum Step {
     Granted(Box<Lease>),
     Waits(Verdict, Duration),
+    Recover(Reason),
 }
 
 enum Planned {
@@ -75,6 +77,7 @@ impl Queue {
         loop {
             match self.attempt(&mut pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
+                Step::Recover(reason) => self.reclaim(&mut pending, waiting_for, &reason)?,
                 Step::Waits(reason, poll) => {
                     waiting(&reason);
                     fastgate_base::trace::record_poll_wakeup();
@@ -82,6 +85,29 @@ impl Queue {
                 }
             }
         }
+    }
+
+    // Cleanup has its own bounded retirement and journal window. Never
+    // inherit the waiting ticket's I/O deadline once a stop has begun.
+    fn reclaim(&self, pending: &mut Pending, waiting: WaitFor<'_>, reason: &Reason) -> Result<()> {
+        let Some((home, reclaim)) = &self.reclaim_services else {
+            return Ok(());
+        };
+        let check = || {
+            let run = &pending.ticket.run;
+            waiting.check(run)?;
+            if self.store.cancelled(&pending.ticket.registration())? {
+                return Err(cancelled(run));
+            }
+            pending.file.touch()
+        };
+        check()?;
+        if reclaim(&self.store, home, &pending.ticket, reason, &check)? {
+            pending.tried = None;
+        }
+        // Return to the outer attempt even on failure. A release may
+        // have changed the disk, the waiter order or the grants.
+        check()
     }
 
     /// Runs an agent starts together register a few milliseconds apart, and the first to plan would
@@ -175,7 +201,8 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
-            may_recover: false,
+            inventory: None,
+            tried: None,
         })
     }
 
@@ -209,7 +236,7 @@ impl Queue {
         // Probe disk outside the admission transaction.
         let (disk, recovery_due, may_recover) =
             fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
-        pending.may_recover = may_recover;
+        pending.inventory = may_recover;
         disk.check(pending.ticket.disk.iter())?;
         waiting_for.check(run)?;
         let step = fastgate_base::bounded_io::within(deadline, || {
@@ -226,9 +253,24 @@ impl Queue {
         step
     }
 
-    fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool, bool)> {
+    fn probe_waiter(
+        &self,
+        pending: &Pending,
+    ) -> Result<(crate::disk::ProbeSet, bool, Option<u64>)> {
         let outside = self.store.scan()?;
-        let may_recover = !outside.unattended.is_empty() || !outside.retiring.is_empty();
+        let may_recover = (self.reclaim_services.is_some()
+            && pending.ticket.allocation_parent().is_none()
+            && (!outside.unattended.is_empty() || !outside.retiring.is_empty()))
+        .then(|| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            for live in &outside.leases {
+                live.lease.ticket.seq.hash(&mut hash);
+            }
+            outside.unattended.hash(&mut hash);
+            outside.retiring.hash(&mut hash);
+            hash.finish()
+        });
         let returned: Vec<_> = outside.returned_tickets().collect();
         let disk = crate::disk::ProbeSet::for_launch(
             &pending.disk_reader,
@@ -307,13 +349,12 @@ impl Queue {
         }
         let run = &pending.ticket.run;
         waiting_for.check(run)?;
-        if pending.may_recover
-            && pending.ticket.allocation_parent().is_none()
-            && let Some((home, reclaim)) = &self.reclaim_services
-            && reclaim(&self.store, home, &pending.ticket, cause)?
-        {
-            pending.file.touch()?;
-            return Ok(None);
+        if let Some(inventory) = pending.inventory {
+            let attempt = (inventory, std::mem::discriminant(cause));
+            if pending.tried != Some(attempt) {
+                pending.tried = Some(attempt);
+                return Ok(Some(Step::Recover(cause.clone())));
+            }
         }
         waiting_for.check(run)?;
         let poll = waiting_for

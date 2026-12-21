@@ -82,6 +82,7 @@ type Reclaim = fn(
     &fastgate_store::Home,
     &Ticket,
     &fastgate_schedule::schedule::Reason,
+    &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<bool>;
 
 /// The machine queue in one home, with the global config's limits.

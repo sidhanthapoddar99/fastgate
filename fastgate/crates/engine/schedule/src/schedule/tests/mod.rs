@@ -423,6 +423,7 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
     assert_eq!(
         reason(&plan, "second"),
         Reason::ShareMemory {
+            checkout: true,
             need: 20 * GIB,
             free: 16 * GIB
         }

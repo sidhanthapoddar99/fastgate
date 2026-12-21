@@ -178,6 +178,8 @@ pub enum Reason {
     ShareMemory {
         need: u64,
         free: u64,
+        #[serde(skip)]
+        checkout: bool,
     },
     Slot {
         name: String,
