@@ -49,14 +49,45 @@ fn a_second_gate_credits_from_its_own_lint_pass_and_never_from_the_first() {
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
     let (first, invocations) = counted(&sample, &["gate", "--changed"], 0);
     assert_eq!(invocations, 1, "{first:#}");
-    // Native Clippy keeps no stored pass, so the next gate checks again under Cargo's own cache
-    // and credits only what that check proved.
+    // A new file ends the lint unit's pass, so the next gate checks again and credits only what
+    // that check proved.
     sample.write("notes.txt", "not a Rust input\n");
     let (doc, invocations) = counted(&sample, &["gate", "--changed"], 0);
     assert_eq!(invocations, 1, "{doc:#}");
     let rung = typecheck(&doc);
     assert_eq!(rung["status"], "passed", "{doc:#}");
     assert_eq!(rung["details"]["lint_credit"]["clippy"][0], "src/child.rs");
+}
+
+#[test]
+fn an_unchanged_gate_credits_from_the_kept_lint_pass() {
+    let sample = lint_clippy_with("");
+    let (first, invocations) = counted(&sample, &["gate", "--all"], 0);
+    assert_eq!(invocations, 1, "{first:#}");
+    let (doc, invocations) = counted(&sample, &["gate", "--all"], 0);
+    assert_eq!(invocations, 0, "{doc:#}");
+    let rung = typecheck(&doc);
+    assert_eq!(rung["status"], "passed", "{doc:#}");
+    assert!(
+        rung["details"]["lint_credit"]["clippy"].is_array(),
+        "{doc:#}"
+    );
+}
+
+/// Its lint twin may be answered by a pass, and such a unit takes no stored answer.
+#[test]
+fn a_typecheck_unit_that_never_reuses_runs_beside_a_kept_lint_pass() {
+    let (_, types) = CONFIG.split_once("[target.rust-types]").unwrap();
+    let (types, _) = types.split_once("[target.format]").unwrap();
+    let types = types.replace("\"declared\"", "\"never\"");
+    let sample = lint_clippy_with(&format!("[target.rust-types]{types}"));
+    let (first, invocations) = counted(&sample, &["gate", "--all"], 0);
+    assert_eq!(invocations, 1, "one fresh run answers both: {first:#}");
+    let (doc, invocations) = counted(&sample, &["gate", "--all"], 0);
+    assert_eq!(invocations, 1, "{doc:#}");
+    let unit = &typecheck(&doc)["details"]["units"][0];
+    assert_eq!(unit["name"], "rust-types", "{doc:#}");
+    assert!(unit["reused"].is_null(), "{doc:#}");
 }
 
 #[test]

@@ -12,6 +12,7 @@ use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::{Scope, inputs::receipt::FileReceipt};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -163,6 +164,12 @@ impl<'a> SharedClippy<'a> {
             else {
                 continue;
             };
+            let definition = loaded.project.target.get(name);
+            let never =
+                definition.is_some_and(|unit| unit.value.cache_inputs == CacheInputs::Never);
+            if never && original.reused_from().is_some() {
+                continue;
+            }
             if pick.gate_sources.iter().any(|path| {
                 path.ends_with(".rs")
                     && job.unit.from_root(path).is_some()
