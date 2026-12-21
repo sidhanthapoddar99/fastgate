@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2
+
+Rust builds
+
+- A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
+- Builds run at a low priority, so the tests beside them keep their speed.
+- In a gate, a build and the Rust and pytest cases beside it share one amount of memory, and what does not fit waits. Before, a gate could start more compiler jobs than its memory holds.
+- The time a target waits for another target's build no longer counts toward its `timeout`.
+- A Rust target whose build is done starts its tests on the first of its threads that is free. Before, one long test of another target on one of them held up the whole target.
+
 ## 0.5.1
 
 Files compiled into a program
@@ -8,12 +18,8 @@ Files compiled into a program
 - fastgate learns these names from the compiler's own report, for Rust and CMake, so nothing is scanned. The list starts with a target's first fresh build under 0.5.1, and all worktrees of a project share it.
 - A machine that never built the target, such as a CI runner, has no such list. The new warning FG2063 names each such file, once in a run and in every `fastgate check`. Add the file to the target's `reads` to select it everywhere.
 
-Rust builds
+Cargo
 
-- A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
-- Builds run at a low priority, so the tests beside them keep their speed.
-- In a gate, a build and the Rust and pytest cases beside it share one amount of memory, and what does not fit waits. Before, a gate could start more compiler jobs than its memory holds.
-- The time a target waits for another target's build no longer counts toward its `timeout`.
 - `fastgate check` names a Rust target that builds into a folder outside the checkout, through `target-dir`, `CARGO_TARGET_DIR` or Cargo's own config. Several checkouts that build into one folder compile each other's crates again and replace each other's programs. It is a hint, and nothing is refused.
 
 Queue
