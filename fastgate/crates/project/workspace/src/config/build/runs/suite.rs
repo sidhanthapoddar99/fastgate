@@ -95,6 +95,20 @@ impl Suite {
     }
 }
 
+impl SuiteTool {
+    pub(in crate::config::build) fn sets_worker_count(
+        def: &crate::config::keys::target::TargetDef,
+    ) -> bool {
+        def.args.iter().any(|a| {
+            let arg = a.value.as_str();
+            arg.starts_with("-n")
+                || ["--numprocesses", "--tx", "--px", "--maxprocesses"]
+                    .iter()
+                    .any(|flag| is_flag(arg, flag))
+        })
+    }
+}
+
 /// The private worker servers for one controller. Its own database is distinct.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct WorkerDatabase {

@@ -25,6 +25,9 @@ pub(super) struct Handed<P> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
     pub resources: u64,
+    /// The complete private batches funded by the root grant, by test leaf.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub copies: std::collections::BTreeMap<String, u32>,
     pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,

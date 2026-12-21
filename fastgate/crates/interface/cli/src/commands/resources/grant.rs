@@ -18,6 +18,7 @@ pub(crate) struct Grant<'a> {
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
     slots: usize,
+    pools: Option<&'a DatabaseWork>,
     root: &'a std::path::Path,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
 }
@@ -27,7 +28,7 @@ impl<'a> Grant<'a> {
         loaded: &'a Loaded,
         home: &'a Home,
         project: &'a fastgate_store::ProjectId,
-        held: Option<(&'a Lease, Option<&DatabaseWork>)>,
+        held: Option<(&'a Lease, Option<&'a DatabaseWork>)>,
     ) -> Self {
         let Some((lease, db)) = held.filter(|_| !loaded.project.resource.is_empty()) else {
             return Self {
@@ -38,11 +39,12 @@ impl<'a> Grant<'a> {
                 lease: None,
                 cancel: None,
                 slots: 0,
+                pools: None,
                 root: &loaded.root,
                 repository: Default::default(),
             };
         };
-        let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT && db.is_none() {
+        let total = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
             // Nothing is split off here, so count the copies that fit beside a cold runner.
             lease
                 .memory()
@@ -71,6 +73,7 @@ impl<'a> Grant<'a> {
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
             root: &loaded.root,
+            pools: db,
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
     }
@@ -214,7 +217,18 @@ impl ResourceGrant for Grant<'_> {
         self.shared.is_some()
     }
     fn slots(&self) -> usize {
-        self.slots
+        // Pool copies are already funded for the whole lease. Only ordinary
+        // slots can be scheduled again as another target returns its share.
+        self.pools
+            .into_iter()
+            .flat_map(|p| p.copies.values())
+            .fold(self.slots, |free, count| {
+                free.saturating_sub(*count as usize)
+            })
+    }
+    fn pool_copies(&self, name: &str) -> Option<u32> {
+        let count = *self.pools?.copies.get(name)?;
+        (count as usize <= self.slots).then_some(count)
     }
     fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
         self.tickets.get()?.get(name)

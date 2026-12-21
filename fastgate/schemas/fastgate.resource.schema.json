@@ -14,10 +14,8 @@
       "default": "per-worker"
     },
     "copies": {
-      "type": "integer",
-      "format": "uint32",
-      "minimum": 1,
-      "description": "Private copies for one command. Above one, the last ready command reads\nFASTGATE_MANIFEST and writes the only values sent to the test."
+      "description": "An exact count, or bounds including the pytest controller. Above one, the last ready command reads\nFASTGATE_MANIFEST and writes the only values sent to the test.",
+      "$ref": "#/$defs/Copies"
     },
     "max-copies": {
       "type": "integer",
@@ -213,6 +211,36 @@
       "enum": [
         "never"
       ]
+    },
+    "Copies": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 2
+            },
+            "max": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 2
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ]
+        }
+      ],
+      "description": "A whole-suite pytest pool may leave its width to admission."
     },
     "Share": {
       "oneOf": [

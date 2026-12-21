@@ -61,6 +61,20 @@ impl ResourceCommand {
     }
 }
 
+/// A whole-suite pytest pool may leave its width to admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Copies {
+    Exact(std::num::NonZeroU32),
+    Range {
+        #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
+        min: u32,
+        #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
+        max: u32,
+    },
+}
+
 /// One named test resource. Every binding takes its name from the file stem.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -70,10 +84,10 @@ pub struct ResourceDef {
     pub inputs: Vec<Sourced<String>>,
     #[serde(default)]
     pub share: Share,
-    /// Private copies for one command. Above one, the last ready command reads
+    /// An exact count, or bounds including the pytest controller. Above one, the last ready command reads
     /// FASTGATE_MANIFEST and writes the only values sent to the test.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub copies: Option<Sourced<std::num::NonZeroU32>>,
+    pub copies: Option<Sourced<Copies>>,
     /// Maximum live copies of one kept generation across all runs.
     #[serde(rename = "max-copies", skip_serializing_if = "Option::is_none")]
     pub max_copies: Option<Sourced<std::num::NonZeroU32>>,
@@ -103,8 +117,17 @@ pub struct ResourceDef {
 pub const SCRIPTS: &str = ".fastgate/resources/scripts";
 
 impl ResourceDef {
-    pub fn copy_count(&self) -> u32 {
-        self.copies.as_ref().map_or(1, |n| n.value.get())
+    pub fn copies(&self) -> Copies {
+        self.copies
+            .as_ref()
+            .map_or(Copies::Exact(std::num::NonZeroU32::MIN), |n| n.value)
+    }
+
+    pub fn fixed_copies(&self) -> Option<u32> {
+        match self.copies() {
+            Copies::Exact(value) => Some(value.get()),
+            Copies::Range { .. } => None,
+        }
     }
 
     pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
@@ -245,6 +268,16 @@ impl crate::config::Loaded {
         Ok(())
     }
 
+    /// Bounds include the controller. Only one private pool may be bound.
+    pub fn copy_range(&self, run: &crate::config::Run) -> Option<(u32, u32)> {
+        run.resources
+            .iter()
+            .find_map(|name| match self.project.resource[name].value.copies() {
+                Copies::Range { min, max } => Some((min, max)),
+                Copies::Exact(_) => None,
+            })
+    }
+
     /// One command uses all its private resources at the same worker width.
     pub fn copy_width(&self, run: &crate::config::Run) -> u32 {
         if let Some(width) = run.kind.suite().and_then(|s| s.pytest_batch_width()) {
@@ -252,7 +285,7 @@ impl crate::config::Loaded {
         }
         run.resources
             .iter()
-            .map(|name| self.project.resource[name].value.copy_count())
+            .filter_map(|name| self.project.resource[name].value.fixed_copies())
             .max()
             .unwrap_or(1)
     }

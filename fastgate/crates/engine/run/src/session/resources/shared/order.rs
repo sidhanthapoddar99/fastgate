@@ -318,13 +318,13 @@ pub fn requests(
             }
             if spec.share == Share::Run {
                 claim.shared.insert(name.clone());
-            } else if spec.release.is_none() {
-                claim.private += places.unwrap_or_else(|| spec.copy_count()) as usize;
-            } else if let Some(max) = &spec.max_copies {
-                claim.limited.insert(
-                    name.clone(),
-                    (places.unwrap_or_else(|| spec.copy_count()), max.value.get()),
-                );
+            } else if let Some(count) = places.or_else(|| spec.fixed_copies()) {
+                // The queue reserves a ranged pool apart from fixed service slots.
+                if spec.release.is_none() {
+                    claim.private += count as usize;
+                } else if let Some(max) = &spec.max_copies {
+                    claim.limited.insert(name.clone(), (count, max.value.get()));
+                }
             }
         }
         Some((id, claim))

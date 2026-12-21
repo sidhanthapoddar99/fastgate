@@ -1,6 +1,5 @@
-//! Split a queue grant before any processes start. PostgreSQL runs in Docker,
-//! outside the runner slice, so each server's hard limit comes out of that
-//! slice's allowance. The queue keeps charging the entire original grant.
+//! Size private pytest pools before launch. The queue charges the original
+//! grant even when the runner gives part of it to external processes.
 use crate::commands::resources::funding::Budget;
 use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
@@ -13,12 +12,28 @@ use fastgate_workspace::config::{Loaded, SuiteTool};
 /// Allow the same amount per worker as the native Python runner.
 const PROCESS: u64 = 1 << 30;
 
+/// One private controller and its workers. The broker sets the same
+/// connection grant for every worker. Recipes use the global copy allowance.
+#[derive(Clone)]
+struct Pool {
+    target: Option<String>,
+    min: u32,
+    max: u32,
+    cost: u64,
+}
+
 pub(super) struct Pools {
-    controllers: u64,
-    shard: u64,
-    widest: u32,
+    groups: Vec<Pool>,
     shared: u64,
     mixed: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Split {
+    pub(super) broker_workers: u32,
+    pub(super) copies: std::collections::BTreeMap<String, u32>,
+    pub(super) resources: u64,
+    pub(super) external: u64,
 }
 
 pub(super) fn pools(
@@ -26,29 +41,46 @@ pub(super) fn pools(
     selection: &[String],
     checkers: bool,
 ) -> fastgate_diag::Result<Option<Pools>> {
-    if loaded.project.database.is_empty() {
+    if loaded.project.database.is_empty() && loaded.project.resource.is_empty() {
         return Ok(None);
     }
-    let mut controllers = 0;
-    let mut widest = 0;
     let mut mixed = checkers;
-    // Equal ordinary server layouts share their Docker caps, even across distinct templates.
     let mut layouts = std::collections::BTreeSet::new();
+    let mut groups = Vec::new();
+    let mut broker = None;
+    let mut shard = || -> fastgate_diag::Result<u64> {
+        match broker {
+            Some(cost) => Ok(cost),
+            None => Ok(*broker.insert(super::served::shard(loaded)?)),
+        }
+    };
     for (name, kind) in selected_leaves(&loaded.config, selection) {
-        if let Some(suite) = kind.suite()
-            && matches!(
-                suite.tool,
-                SuiteTool::Pytest {
-                    database: Some(_),
-                    ..
-                }
-            )
-        {
-            controllers += 1;
-            widest = widest.max(suite.threads.map_or(15, |t| t.get().min(15)));
+        let run = &loaded.config.runs[name];
+        if let Some((min, max)) = loaded.copy_range(run) {
+            let cap = kind.thread_cap().map_or(max, |t| t.get().saturating_add(1));
+            groups.push(Pool {
+                target: Some(name.into()),
+                min,
+                max: max.min(cap),
+                cost: loaded.container_memory(),
+            });
+        } else if matches!(
+            kind.suite().map(|s| &s.tool),
+            Some(SuiteTool::Pytest {
+                database: Some(_),
+                ..
+            })
+        ) {
+            let workers = kind.thread_cap().map_or(15, |t| t.get().min(15));
+            groups.push(Pool {
+                target: None,
+                min: 2,
+                max: workers + 1,
+                cost: shard()?,
+            });
         } else {
             mixed = true;
-            if let Some(name) = &loaded.config.runs[name].database {
+            if let Some(name) = &run.database {
                 let db = &loaded.project.database[name].value;
                 layouts.insert((
                     &db.image.value,
@@ -59,57 +91,126 @@ pub(super) fn pools(
             }
         }
     }
-    if controllers == 0 {
+    if groups.is_empty() {
         return Ok(None);
     }
-    let shared = layouts.iter().map(|layout| u64::from(layout.3)).sum();
+    let shards: u64 = layouts.iter().map(|layout| u64::from(layout.3)).sum();
+    // Ordinary database targets can accompany a recipe without any broker pool.
+    let shared = if shards == 0 {
+        0
+    } else {
+        shards.checked_mul(shard()?).ok_or_else(overflow)?
+    };
     Ok(Some(Pools {
-        controllers,
-        widest,
+        groups,
         shared,
         mixed,
-        shard: super::served::shard(loaded)?,
     }))
 }
 
 pub(super) fn refused(cause: impl Into<String>) -> Box<Diagnostic> {
-    Diagnostic::error(&code::BAD_STATE, cause.into()).boxed()
+    Diagnostic::error(&code::BAD_STATE, cause).boxed()
+}
+
+fn overflow() -> Box<Diagnostic> {
+    refused("worker pool memory exceeds the supported range")
 }
 
 impl Pools {
-    fn fixed(&self) -> u64 {
-        // Keep room for a compiler in mixed selections, plus the shared database servers.
-        self.shard
-            .saturating_mul(self.shared)
-            .saturating_add(if self.mixed { 2 * PROCESS } else { 0 })
-    }
-
     pub(super) fn minimum(&self) -> fastgate_diag::Result<u64> {
-        self.shard
-            .checked_add(PROCESS)
-            .and_then(|bytes| bytes.checked_mul(2))
-            .and_then(|bytes| bytes.checked_mul(self.controllers))
-            .and_then(|bytes| bytes.checked_add(self.fixed()))
-            .ok_or_else(|| refused("database worker memory exceeds the supported range"))
+        let fixed = self
+            .shared
+            .checked_add(if self.mixed { 2 * PROCESS } else { 0 })
+            .ok_or_else(overflow)?;
+        self.groups.iter().try_fold(fixed, |bytes, pool| {
+            pool.cost
+                .checked_add(PROCESS)
+                .and_then(|cost| cost.checked_mul(u64::from(pool.min)))
+                .and_then(|need| bytes.checked_add(need))
+                .ok_or_else(overflow)
+        })
     }
 
-    /// The base and every additional worker cost one shard and one Python process.
-    pub(super) fn split(&self, bytes: u64, threads: u32) -> fastgate_diag::Result<(u32, u64)> {
+    /// Reserve all minima first. The rest is divided evenly as for broker
+    /// controllers. In a mixed run leave half for compilation where possible.
+    pub(super) fn split(&self, bytes: u64, threads: u32) -> fastgate_diag::Result<Split> {
         let minimum = self.minimum()?;
-        if bytes < minimum || threads == 0 {
+        let extra = bytes.checked_sub(minimum).ok_or_else(|| {
+            refused(format!(
+                "worker pools need at least {minimum} bytes, got {bytes}"
+            ))
+        })? / self.groups.len() as u64;
+        let half = (bytes / 2).saturating_sub(self.shared) / self.groups.len() as u64;
+        let mut result = Split {
+            external: self.shared,
+            ..Default::default()
+        };
+        for pool in &self.groups {
+            let mut count = pool.max.min(threads.saturating_add(1));
+            if count < pool.min {
+                return Err(refused(format!(
+                    "worker pool needs at least {} threads, granted {threads}",
+                    pool.min - 1
+                )));
+            }
+            let room = u64::from(pool.min) + extra / (pool.cost + PROCESS);
+            count = u64::from(count).min(room) as u32;
+            if self.mixed {
+                count = u64::from(count).min(half / pool.cost) as u32;
+                count = count.max(pool.min);
+            }
+            let charge = u64::from(count) * pool.cost;
+            result.external += charge;
+            if let Some(name) = &pool.target {
+                result.copies.insert(name.clone(), count);
+                result.resources += charge;
+            } else {
+                result.broker_workers = result.broker_workers.max(count - 1);
+            }
+        }
+        Ok(result)
+    }
+
+    fn ask(
+        &self,
+        ask: &mut fastgate_schedule::Ask,
+        ceiling: u64,
+        fixed: u64,
+    ) -> fastgate_diag::Result<u64> {
+        let minimum = self.minimum()?;
+        let floor = minimum.checked_add(fixed).ok_or_else(overflow)?;
+        if floor > ceiling {
             return Err(refused(format!(
-                "database workers need at least {minimum} bytes and one thread, got {bytes} bytes and {threads} threads"
+                "worker pools need at least {floor} bytes but the memory ceiling is {ceiling} bytes"
             )));
         }
-        let room = (bytes - self.fixed()) / self.controllers;
-        let workers = (room / (self.shard + PROCESS) - 1).min(u64::from(threads.min(self.widest)));
-        // Leave at least half the mixed grant for compilation when it can support one worker.
-        let servers = |n| (self.shared + (n + 1) * self.controllers) * self.shard;
-        let mut n = workers;
-        while self.mixed && n > 1 && servers(n) > bytes / 2 {
-            n -= 1;
+        let mut base = self.shared;
+        let mut maximum = self.shared;
+        let mut controller = self.shared;
+        let mut each = 0u64;
+        for pool in &self.groups {
+            ask.threads_min = ask.threads_min.max(pool.min - 1);
+            base += pool.cost * u64::from(pool.min);
+            maximum = maximum.saturating_add(pool.cost.saturating_mul(u64::from(pool.max)));
+            controller = controller.saturating_add(pool.cost + PROCESS);
+            each = each.saturating_add(pool.cost);
         }
-        Ok((n as u32, servers(n)))
+        ask.memory = ask.memory.saturating_add(base).min(ceiling).max(minimum);
+        if let Some(growth) = &mut ask.grow {
+            growth.min_memory = floor;
+            growth.base = controller.saturating_add(fixed);
+            growth.per_thread = growth
+                .per_thread
+                .max(PROCESS)
+                .saturating_add(each)
+                .min(ceiling);
+            growth.most = growth
+                .most
+                .saturating_add(maximum)
+                .saturating_add(fixed)
+                .min(ceiling);
+        }
+        Ok(minimum)
     }
 }
 
@@ -121,29 +222,20 @@ pub(in crate::commands) fn require_room(
     request: &mut Request,
     queue: &fastgate_queue::Queue,
 ) -> Result<(), Failure> {
+    let budget = Budget::selected(loaded, selection, filter)?;
     let mut reserve = 0;
     if let Some(pool) = pools(loaded, selection, checkers)? {
-        let minimum = pool.minimum()?;
-        reserve = minimum;
-        let (_, ceiling) = queue.stable_capacity(request)?;
-        if minimum > ceiling {
+        let (threads, ceiling) = queue.stable_capacity(request)?;
+        reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;
+        if request.ask.threads_min > threads.min(request.ask.threads_max) {
             return Err(refused(format!(
-                "database workers need {minimum} bytes but the memory ceiling is {ceiling} bytes"
+                "worker pools need at least {} threads",
+                request.ask.threads_min
             ))
             .into());
         }
-        let base = (2 * pool.controllers + pool.shared) * pool.shard;
-        request.ask.memory = request
-            .ask
-            .memory
-            .saturating_add(base)
-            .min(ceiling)
-            .max(minimum);
-        if let Some(growth) = &mut request.ask.grow {
-            growth.per_thread = growth.per_thread.saturating_add(pool.shard).min(ceiling);
-        }
     }
-    Budget::selected(loaded, selection, filter)?.require(request, queue, reserve)
+    budget.require(request, queue, reserve)
 }
 
 pub(in crate::commands) fn reserve(
@@ -159,50 +251,20 @@ pub(in crate::commands) fn reserve(
         return Ok(None);
     };
     let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
-    let (_, bytes) = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
-    lease.reserve_external_memory(bytes + resources)?;
+    let split = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
+    if split.broker_workers > 0 {
+        lease.reserve_external_memory(split.external + resources)?;
+    } else {
+        lease.reserve_copies(split.external + resources)?;
+    }
     Ok(Some(DatabaseWork {
-        resources,
+        resources: resources + split.resources,
+        copies: split.copies,
         filter: filter.cloned(),
         targets: selection.to_vec(),
         checkers,
     }))
 }
 
-#[test]
-fn controller_memory_keeps_room_for_every_worker_and_controller() {
-    let pools = Pools {
-        controllers: 2,
-        shard: 3 * PROCESS,
-        widest: 8,
-        shared: 0,
-        mixed: false,
-    };
-    assert_eq!(pools.minimum().unwrap(), 16 * PROCESS);
-    assert!(pools.split(16 * PROCESS - 1, 8).is_err());
-    assert_eq!(pools.split(16 * PROCESS, 8).unwrap(), (1, 12 * PROCESS));
-    assert_eq!(pools.split(32 * PROCESS, 8).unwrap(), (3, 24 * PROCESS));
-    assert_eq!(pools.split(32 * PROCESS, 2).unwrap(), (2, 18 * PROCESS));
-    assert!(
-        Pools {
-            shard: u64::MAX,
-            ..pools
-        }
-        .minimum()
-        .is_err()
-    );
-}
-
-#[test]
-fn mixed_runs_charge_rust_layouts_and_leave_room_to_compile() {
-    let pools = Pools {
-        controllers: 1,
-        shard: 3 * PROCESS,
-        widest: 8,
-        shared: 1,
-        mixed: true,
-    };
-    assert!(pools.split(13 * PROCESS - 1, 8).is_err());
-    assert_eq!(pools.split(24 * PROCESS, 8).unwrap(), (2, 12 * PROCESS));
-    assert_eq!(pools.split(16 * PROCESS, 8).unwrap(), (1, 9 * PROCESS));
-}
+#[cfg(test)]
+mod tests;

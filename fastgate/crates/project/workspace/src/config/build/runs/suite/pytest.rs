@@ -78,13 +78,7 @@ fn invalid(def: &TargetDef, split: bool, name: &str) -> Option<&'static str> {
             "worker-urls-env must name a free, portable variable outside tool, libpq and fastgate settings",
         );
     }
-    if def.args.iter().any(|a| {
-        let arg = a.value.as_str();
-        arg.starts_with("-n")
-            || ["--numprocesses", "--tx", "--px", "--maxprocesses"]
-                .iter()
-                .any(|flag| super::is_flag(arg, flag))
-    }) {
+    if SuiteTool::sets_worker_count(def) {
         return Some("fastgate sets the xdist worker count from the database grant");
     }
     None

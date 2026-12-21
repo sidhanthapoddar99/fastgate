@@ -9,6 +9,7 @@ pub(super) fn growing(run: &str, threads: (u32, u32), at: u64) -> Ticket {
     ticket.ask.grow = Some(Growth {
         per_thread: 2 * GIB,
         most: 32 * GIB,
+        ..Default::default()
     });
     ticket
 }
@@ -178,4 +179,20 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     assert_eq!(limit(&own, &[]), 2);
     own.remaining_threads = Some(1);
     assert_eq!(limit(&own, &[]), 1);
+}
+
+#[test]
+fn growth_respects_floor_controller_base_and_external_ceiling() {
+    let mut request = growing("pool", (1, 8), 0);
+    request.ask.memory = 8 * GIB;
+    request.ask.grow = Some(
+        serde_json::from_value(serde_json::json!({
+            "per_thread": 4 * GIB, "most": 36 * GIB, "base": 4 * GIB, "min_memory": 8 * GIB,
+        }))
+        .unwrap(),
+    );
+    let tight = Machine::fixed(32, 128 * GIB, budget(&machine()).floor + 6 * GIB);
+    assert!(grants(&run(&tight, &[], vec![request.clone()])).is_empty());
+    let large = Machine::fixed(32, 192 * GIB, 192 * GIB);
+    assert_eq!(grants(&run(&large, &[], vec![request])), [(8, 36)]);
 }
