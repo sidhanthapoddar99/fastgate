@@ -65,6 +65,7 @@ Known limits
 - When a run is killed and you then edit the resource's files, the later clean-up of a resource without a kept server refuses the edited files. Restore the original files, then run `fastgate resources gc`. A resource with a kept server cleans up from its saved files.
 - fastgate cannot see which files a command opens. A file missing from `inputs` can change while an old pass still stands.
 - fastgate reserves memory for each copy (`container-memory`, 1 GiB unless you change it) but cannot limit what Docker runs. Give the container a limit of its own.
+- `copies` is a fixed number and each copy needs one thread, so a pool of 9 cannot start on a machine with 8 cores. `[database.<name>]` starts fewer workers there. Keep a big pool on it for now.
 - Copies start one after another, so several database servers for one pytest suite start more slowly than with `[database.<name>]`.
 - When fastgate is killed while it makes a `[database.<name>]` copy, that copy can stay on the test server. `fastgate db gc` then refuses it with FG7013 until the server stops. This was so in 0.4.x too.
 

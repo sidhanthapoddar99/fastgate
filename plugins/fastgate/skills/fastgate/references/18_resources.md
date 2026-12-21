@@ -135,7 +135,7 @@ A pass counts the resource file, every file under `inputs`, everything in `.fast
 
 - **One for each test** is the default, and right for anything a test writes to.
 - **`share: run`** gives every test of the run the same copy. Use it only for a service that nobody changes, or that keeps its clients apart, such as a read-only catalog. fastgate does not undo what one test writes before the next one reads. Each run still starts a new copy.
-- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker`, a `ready` command and `threads` of at least `n` on the target.
+- **`copies: <n>`** starts `n` private copies before one test command, for a runner that starts its own workers. It needs `share: per-worker`, a `ready` command and `threads` of at least `n` on the target. The number is fixed: fastgate does not start fewer copies on a machine with fewer cores, so `copies: 9` cannot start on 8. `[database.<name>]` starts fewer workers there, so keep a big database pool on it.
 
 With `copies` above 1, the last `ready` command of the last copy gets `FASTGATE_MANIFEST`, a JSON array of what each copy exported, in order. Only what that command writes reaches the test. This gives a controller and two workers a folder each:
 
