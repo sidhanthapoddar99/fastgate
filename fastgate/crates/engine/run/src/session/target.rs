@@ -199,8 +199,28 @@ pub(super) fn run(
         Ok(env) => env,
         Err(fault) => return Leaf::blocked(faulted(t.name, log, *fault)),
     };
+    // Only a selected case may borrow outputs. Cargo and the listing
+    // process use the ordinary target launcher.
+    let (cases, workers) = if t.run.kind.case_resources() {
+        (
+            workers
+                .as_deref()
+                .map(|w| super::resources::Cases::new(req, t, w)),
+            None,
+        )
+    } else {
+        (None, workers)
+    };
     if let RunKind::PerFile(settings) = &t.run.kind {
-        return super::per_file::execute(req, t, settings, env, watch, progress, phase);
+        return super::per_file::execute(
+            req,
+            t,
+            settings,
+            (env, cases.as_ref()),
+            watch,
+            progress,
+            phase,
+        );
     }
     let width = t.case_width(req);
     if width == 0 {
@@ -236,6 +256,7 @@ pub(super) fn run(
         case_order: part_order.as_deref().unwrap_or(priorities),
         changed: req.changed,
         launcher: &launcher,
+        cases: cases.as_ref(),
         invocation: req.invocation,
         placement: Some(&placement),
         builder_compiler: t.compiler,

@@ -164,3 +164,19 @@ fn backtrack_after_a_required_first_consumer() {
 }
 
 mod warm;
+
+#[test]
+fn case_and_batch_claims_count_places_instead_of_targets() {
+    let mut claims = vec![];
+    for (name, n) in [("command", 1), ("cases", 2), ("files", 2)] {
+        let mut c = claim(&[], 0);
+        c.limited.insert("x".into(), (n, 3));
+        claims.push((job(name), c));
+    }
+    let mut order = Claims::new(claims, 1, true).unwrap();
+    assert_eq!(order.ready(), [job("command"), job("cases")]);
+    order.begin(&job("command")).unwrap();
+    order.begin(&job("cases")).unwrap();
+    order.remove(&job("command"));
+    assert!(order.ready().is_empty());
+}

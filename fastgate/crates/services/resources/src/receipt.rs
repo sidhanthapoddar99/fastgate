@@ -95,6 +95,16 @@ impl Pin {
         })
     }
 
+    pub fn prepared_folder(
+        &self,
+        area: &std::path::Path,
+    ) -> Result<fastgate_base::fs::claimed::Claimed, String> {
+        fastgate_base::fs::claimed::Claimed::reopen_claim(
+            &area.join(self.generation.as_str()),
+            self.folder,
+        )
+    }
+
     fn directory(&self, area: &std::path::Path) -> Result<fastgate_base::fs::dir::Dir, String> {
         let path = area.join(self.generation.as_str());
         let dir = fastgate_base::fs::dir::Dir::open_unlinked(&path)

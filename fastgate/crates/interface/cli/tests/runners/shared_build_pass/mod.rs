@@ -3,6 +3,7 @@
 //! coordinator's starting snapshot and the builder's compiler matches. Otherwise it stores no
 //! pass and the run emits one warning naming the affected targets.
 
+mod cold_build;
 mod edges;
 mod guards;
 mod kept_passes;

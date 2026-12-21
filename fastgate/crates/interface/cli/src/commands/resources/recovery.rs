@@ -67,6 +67,7 @@ struct Row {
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    awaiting: Option<String>,
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
@@ -208,12 +209,21 @@ impl Report {
                         "retired"
                     }
                     Err(why) => {
-                        self.errors.push(why.error(&COMMAND_NOT_RUN, |why| {
+                        let error = why.error(&COMMAND_NOT_RUN, |why| {
                             format!("resource {} remains charged: {why}", entry.name)
-                        }));
+                        });
                         if let Err(why) = retired.confirm_after_failure(root) {
+                            self.errors.push(error);
                             self.errors.push(fault(why));
                             return Ok(());
+                        }
+                        // The waiter scans its pins again after this batch.
+                        // An unrelated failed stop stays visible in status
+                        // and charged until gc succeeds.
+                        if !self.awaiting.as_ref().is_some_and(|prefix| {
+                            entry.encode().is_ok_and(|key| !key.starts_with(prefix))
+                        }) {
+                            self.errors.push(error);
                         }
                         "retained"
                     }
@@ -330,6 +340,74 @@ impl Report {
             .field("resources", &self.rows)
             .diagnostics(self.errors)
     }
+}
+
+/// A generation can start draining after the admission sweep, and its
+/// borrower can die while we wait. Collect that registration only, with
+/// the usual proof that its tree and previous cleanup helpers have ended.
+pub(super) fn return_copies(
+    store: &Store,
+    root: &str,
+    prefix: &str,
+    owner: &Registration,
+    interrupted: impl Fn() -> bool,
+) -> Result<(), ResourceFault> {
+    let records = store
+        .abandoned_services_for(prefix, |lease| {
+            !lease.kept_service() && lease.ticket.registration() == *owner
+        })
+        .map_err(|why| why.cause)?;
+    let mut report = Report {
+        automatic: true,
+        awaiting: Some(prefix.into()),
+        ..Default::default()
+    };
+    report
+        .process(store, root, records, true, &|| {
+            if interrupted() {
+                Err(fault("generation drain interrupted").boxed())
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|why| why.cause)?;
+    matching_stops(report.errors)
+}
+
+fn matching_stops(errors: Vec<Diagnostic>) -> Result<(), ResourceFault> {
+    // Each receipt represents an independent stop, even when commands
+    // print identical lines or their output must be withheld.
+    let mut errors = errors.into_iter();
+    let Some(mut first) = errors.next() else {
+        return Ok(());
+    };
+    for next in errors {
+        first.cause.push_str(". ");
+        first.cause.push_str(&next.cause);
+        first.notes.extend(next.notes);
+    }
+    Err(first.into())
+}
+
+#[test]
+fn a_drain_keeps_identical_failures_from_separate_receipts() {
+    let stops = [1, 2].map(|_| fault("copy stop failed").note("output withheld"));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.cause.matches("copy stop failed").count(), 2);
+    assert_eq!(error.notes, ["output withheld", "output withheld"]);
+}
+
+#[test]
+fn a_drain_keeps_all_matching_stop_reasons() {
+    let stops =
+        ["one", "two"].map(|case| fault(format!("stop for {case}")).note(format!("failed {case}")));
+    let error = matching_stops(stops.into())
+        .unwrap_err()
+        .error(&COMMAND_NOT_RUN, str::to_owned);
+    assert_eq!(error.notes, ["failed one", "failed two"]);
+    assert!(error.cause.contains("stop for one") && error.cause.contains("stop for two"));
 }
 
 pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {

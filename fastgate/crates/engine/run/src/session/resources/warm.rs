@@ -20,6 +20,27 @@ pub(super) struct Locked<'a> {
     pub(super) prepared: String,
 }
 
+// A case group checks a particular generation once. Each case still
+// verifies the live receipt and inputs under the generation lock.
+#[derive(Default)]
+pub(super) struct Checks(std::sync::Mutex<BTreeMap<String, Checked>>);
+
+#[derive(Clone)]
+struct Checked {
+    pin: Pin,
+    identity: Option<String>,
+    mask: Mask,
+}
+
+mod mask;
+pub(super) use mask::Mask;
+
+pub(super) struct Scope<'a> {
+    pub(super) parent: fastgate_exec::process::capture::Parent<'a>,
+    pub(super) cases: Option<&'a Checks>,
+    pub(super) borrower: &'a mut Workers,
+}
+
 pub(super) fn acquire<'a>(
     loaded: &Loaded,
     grant: &'a dyn ResourceGrant,
@@ -27,7 +48,7 @@ pub(super) fn acquire<'a>(
     verified: Option<&str>,
     until: Instant,
     cancelled: Option<&AtomicBool>,
-    parent: Option<&fastgate_exec::isolation::Unit>,
+    scope: Scope<'_>,
 ) -> Result<Option<Locked<'a>>, ResourceFault> {
     let spec = &loaded.project.resource[name].value;
     if spec.release.is_none() {
@@ -41,7 +62,7 @@ pub(super) fn acquire<'a>(
         grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
     };
-    let (guard, (entry, identity, shared)) = loop {
+    let (guard, (entry, identity, shared), mask) = loop {
         if interrupted() || Instant::now() >= until {
             return Err("generation wait interrupted".into());
         }
@@ -59,16 +80,22 @@ pub(super) fn acquire<'a>(
             verified,
             guard: guard.as_ref(),
         };
+        if let Some(checks) = scope.cases
+            && let Some((result, mask)) = setup.confirm(checks, scope.borrower)?
+        {
+            break (guard, result, mask);
+        }
         // Recovery may stop this entire scope. It must never own a
         // different resource's background process or a borrower.
-        let capture = Session::under(parent, |p| grant.scratch(p))
+        let capture = Session::under(scope.parent, |p| grant.scratch(p))
             .map_err(|_| "cannot supervise generation")?;
         let mut workers = Workers::new(capture, until);
-        let obtained = setup
+        if let Some(result) = setup
             .obtain(&mut workers)
-            .map_err(|why| why.hide(&workers.published.borrow()))?;
-        if let Some(result) = obtained {
-            break (guard, result);
+            .map_err(|why| workers.protect(why))?
+        {
+            let mask = Mask::capture(grant, &result.0, &workers)?;
+            break (guard, result, mask);
         }
         // Another run can need this lock to unwind a conflicting batch.
         // A closed generation cannot gain pins. Reacquire and verify the
@@ -83,6 +110,17 @@ pub(super) fn acquire<'a>(
         .ok_or("invalid service path")?
         .to_owned();
     let pin = Pin::for_service(&entry)?;
+    if let Some(checks) = scope.cases {
+        fastgate_base::sync::lock(&checks.0).insert(
+            name.into(),
+            Checked {
+                pin: pin.clone(),
+                identity: identity.clone(),
+                mask: mask.clone(),
+            },
+        );
+    }
+    scope.borrower.generations.push(mask);
     Ok(Some(Locked {
         guard,
         pin,
@@ -132,6 +170,53 @@ impl Setup<'_> {
         }
     }
 
+    fn confirm(
+        &self,
+        checks: &Checks,
+        workers: &mut Workers,
+    ) -> Result<Option<(Ready, Mask)>, ResourceFault> {
+        let Some(Checked {
+            pin,
+            identity,
+            mask,
+        }) = fastgate_base::sync::lock(&checks.0).get(self.name).cloned()
+        else {
+            return Ok(None);
+        };
+        let Some(entry) = self.guard.initial() else {
+            return Ok(None);
+        };
+        let stop = entry.stop.as_ref().ok_or("missing release receipt")?;
+        let Some(proof) = entry
+            .kept
+            .as_ref()
+            .filter(|v| !v.releasing)
+            .and_then(|v| v.proof.as_ref())
+        else {
+            return Ok(None);
+        };
+        if stop.retried
+            || stop.cleanup_scope.is_some()
+            || !matches!(stop.phase, Phase::Ready { .. })
+            || Pin::for_service(entry)? != pin
+        {
+            return Ok(None);
+        }
+        let dir = data(self.grant, entry)?;
+        let worker = self.worker(workers, &dir);
+        let (observed, current) = self
+            .evidence(&worker, None)
+            .map_err(|why| mask.protect(why))?;
+        if observed != identity {
+            return Err("prepared service identity changed between cases".into());
+        }
+        if &current != proof {
+            return Err("prepared service inputs changed between cases".into());
+        }
+        worker.remaining()?;
+        Ok(Some(((entry.clone(), identity, None), mask)))
+    }
+
     fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, ResourceFault> {
         if let Some(kept) = self.guard.initial() {
             let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
@@ -146,6 +231,9 @@ impl Setup<'_> {
                 && matches!(stop.phase, Phase::Ready { .. })
                 && stop.cleanup_scope.is_none()
             {
+                if let Some(prior) = Mask::begin_probe(self.grant, kept)? {
+                    workers.generations.push(prior);
+                }
                 let dir = data(self.grant, kept)?;
                 let worker = self.worker(workers, &dir);
                 let (identity, current) = self.evidence(&worker, self.verified)?;
@@ -174,6 +262,9 @@ impl Setup<'_> {
                 return Ok(None);
             }
             self.release(&retiring, workers)?;
+            // A replacement has a new folder and publications of its own.
+            workers.generations.clear();
+            workers.published.take();
         }
         self.build(workers).map(Some)
     }

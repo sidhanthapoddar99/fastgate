@@ -155,7 +155,7 @@ impl SharedService {
         ) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
-                let why = why.hide(&workers.published.borrow());
+                let why = workers.protect(why);
                 Err(why.then(workers.finish(Some(grant), true, false)))
             }
         }
@@ -190,7 +190,19 @@ impl Workers {
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, ResourceFault> {
         let spec = &loaded.project.resource[name].value;
-        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), parent)?;
+        let warm = super::warm::acquire(
+            loaded,
+            grant,
+            name,
+            None,
+            ready,
+            Some(cancel),
+            super::warm::Scope {
+                parent: parent.into(),
+                cases: None,
+                borrower: self,
+            },
+        )?;
         let intent = (warm.is_some() || !spec.supervised())
             .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;

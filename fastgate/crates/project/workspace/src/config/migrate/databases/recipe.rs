@@ -50,6 +50,11 @@ const SET: [&str; 7] = [
     "PGPASSWORD",
     "PGOPTIONS",
 ];
+/// What each hook must know, because the broker started it from what its test's launch starts from.
+const HOOK_ENV: [&str; 2] = [
+    "# This hook no longer gets the variables of the target or of your shell.",
+    "# Set each one it reads in this step's `env`.",
+];
 /// What a hook that ran in the project must know once it is a `stop` step.
 const STOP_FOLDER: [&str; 2] = [
     "# This hook runs in a private copy of the files under `inputs`, and no longer in the project.",
@@ -281,6 +286,7 @@ fn hook(
     let Some(hook) = hook else { return Ok(None) };
     let mut step = verb(&["with"]);
     step.above = db.comments(&[key]);
+    step.above.extend(HOOK_ENV.map(str::to_owned));
     step.run.extend(given.iter().cloned());
     let words = &hook.command.value;
     let at = format!("{}.{key}", db.name);

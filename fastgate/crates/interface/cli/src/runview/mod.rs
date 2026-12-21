@@ -74,11 +74,9 @@ impl Picked {
                 continue;
             };
             if let Some(resource) = run.resources.first()
-                && !run.kind.whole_resource_launch()
+                && let Err(reason) = loaded.resource_shape(run)
             {
-                let why = format!(
-                    "target `{name}` needs resource `{resource}`, but this launch is not yet supported."
-                );
+                let why = format!("target `{name}` needs resource `{resource}`, but {reason}.");
                 return Err(Diagnostic::error(&code::CANNOT_START, why)
                     .next("fastgate config show --effective")
                     .into());

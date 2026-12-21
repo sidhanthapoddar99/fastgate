@@ -8,7 +8,7 @@ use super::{
 use crate::machine::WorkCheck;
 use fastgate_base::fs::erase;
 use fastgate_base::fs::{
-    atomic::{self, Written},
+    atomic,
     claimed::Claimed,
     dir::Dir,
     flock::{self, FileLock},
@@ -29,7 +29,7 @@ const MAX: usize = 1024 * 1024;
 const RECORD: &str = "stop.json";
 /// Marks a resource that published a secret, whose value no record may hold.
 const SECRET: &str = "secret-published";
-const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
+pub(super) const WITHHELD: &str = "what the command printed is not shown, because it may hold a secret that \
 this resource published. Run the command yourself to read it";
 
 fn digest(bytes: &[u8]) -> String {
@@ -48,10 +48,20 @@ pub(super) fn published_secret(home: &Path, entry: &Entry) -> Result<(), String>
 
 /// Whether the resource in `parent` published a secret, or its run was killed before it could
 /// record that.
-fn may_have_published(parent: &Claimed) -> Result<bool, String> {
-    if parent.read_bounded(SECRET, 1)?.is_some() {
-        return Ok(true);
-    }
+pub(super) fn may_have_published(parent: &Claimed) -> Result<bool, String> {
+    published_or_pending(parent, pending_output)
+}
+
+fn published_or_pending(
+    parent: &Claimed,
+    pending: impl FnOnce(&Claimed) -> Result<bool, String>,
+) -> Result<bool, String> {
+    // The producer publishes the permanent marker before removing its
+    // pending output. Read in the opposite order to cover that handoff.
+    Ok(pending(parent)? || parent.read_bounded(SECRET, 1)?.is_some())
+}
+
+fn pending_output(parent: &Claimed) -> Result<bool, String> {
     let unread = |why: std::io::Error| format!("cannot read the resource's data folder: {why}");
     let files = match std::fs::read_dir(parent.path().join("data")) {
         Ok(files) => files,
@@ -75,6 +85,18 @@ pub(super) struct Intent<'a> {
     grant: &'a dyn ResourceGrant,
     journal: &'a dyn Journal,
     pub(super) loaded: &'a Loaded,
+}
+
+fn ensure_area(
+    home: &Path,
+    flush: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let area = Area::Resources.path(home);
+    let _ = fastgate_store::entry_dir(&area).map_err(|why| why.cause)?;
+    // Even a visible directory can have an unflushed parent if a
+    // concurrent creator paused just after mkdir.
+    flush(home).map_err(|_| "cannot make the recovery area durable")?;
+    Ok(())
 }
 
 impl<'a> Intent<'a> {
@@ -114,12 +136,7 @@ impl<'a> Intent<'a> {
         if !erase::CLAIMED_TREE {
             return Err("external cleanup requires mount-safe private directories".into());
         }
-        let area = Area::Resources.path(grant.home());
-        if let Written::DurabilityUnknown(_) =
-            fastgate_store::entry_dir(&area).map_err(|why| why.cause)?
-        {
-            return Err("cannot make the recovery area durable".into());
-        }
+        ensure_area(grant.home(), atomic::flush_dir)?;
         let parent = Claimed::claim(&path(grant.home(), &entry))?;
         let data = parent.claim_child("data")?;
         entry.stop = Some(Stop {
@@ -298,8 +315,23 @@ pub(super) fn close(
         current = now;
         execute(&parent, digest, capture, &*check(current.clone())?).or_else(|why| {
             // The run that published a secret hides it. A later one cannot know what to hide.
-            let known = recovery.is_none() || !may_have_published(&parent)?;
-            Err(if known { why } else { why.withheld(WITHHELD) })
+            if recovery.is_some() {
+                let generation = entry
+                    .pin
+                    .as_ref()
+                    .map(|pin| pin.prepared_folder(&Area::Resources.path(home)))
+                    .transpose()?;
+                if may_have_published(&parent)?
+                    || generation
+                        .as_ref()
+                        .map(may_have_published)
+                        .transpose()?
+                        .unwrap_or(false)
+                {
+                    return Err(why.withheld(WITHHELD));
+                }
+            }
+            Err(why)
         })?;
         let completed = done.stop.as_mut().ok_or("missing receipt")?;
         completed.phase = Phase::Stopped;
@@ -372,6 +404,40 @@ fn execute(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_output_can_become_a_marker_during_recovery() {
+        for remove in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let parent = Claimed::claim(&temp.path().join("resource")).unwrap();
+            let data = parent.claim_child("data").unwrap();
+            data.write_once("output-1", b"ADMIN_TOKEN=fixture").unwrap();
+            assert!(
+                published_or_pending(&parent, |parent| {
+                    parent.write_once(SECRET, b"")?;
+                    data.remove("output-1")?;
+                    if remove {
+                        std::fs::remove_dir(data.path()).unwrap();
+                    }
+                    pending_output(parent)
+                })
+                .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn an_existing_recovery_area_still_needs_a_durable_parent() {
+        let home = tempfile::tempdir().unwrap();
+        let area = Area::Resources.path(home.path());
+        // A creator has made the directory but has not flushed its parent yet.
+        std::fs::create_dir(&area).unwrap();
+        let result = ensure_area(home.path(), |dir| {
+            assert_eq!(dir, home.path());
+            Err(std::io::Error::other("simulated flush failure"))
+        });
+        assert!(result.is_err());
+    }
 
     #[test]
     fn resource_staging_crash_only_erases_the_claimed_private_files() {

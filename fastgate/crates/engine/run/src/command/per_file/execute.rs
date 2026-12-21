@@ -31,9 +31,11 @@ pub(crate) struct Launch<'a> {
     pub case_cap: Duration,
     /// The target's test database, whose fresh copy this file's launch gets alone.
     pub database: Option<&'a TargetDatabase<'a>>,
+    pub cases: Option<&'a crate::session::resources::Cases<'a>>,
 }
 
 pub(crate) struct Completed {
+    pub retired: bool,
     pub row: Option<CaseResult>,
     pub faults: Vec<Diagnostic>,
     pub peak: Option<u64>,
@@ -43,6 +45,7 @@ pub(crate) struct Completed {
 impl Completed {
     pub(crate) fn stopped(fault: Diagnostic) -> Self {
         Self {
+            retired: true,
             row: None,
             faults: vec![fault],
             peak: None,
@@ -62,7 +65,18 @@ impl Completed {
 }
 
 impl Launch<'_> {
-    pub(crate) fn execute(self) -> Completed {
+    pub(crate) fn execute(mut self) -> Completed {
+        let mut instance = match self
+            .cases
+            .map(|c| c.open(self.file, &self.launcher))
+            .transpose()
+        {
+            Ok(copy) => copy,
+            Err(why) => return Completed::stopped(*why),
+        };
+        if let Some(copy) = &mut instance {
+            self.launcher = copy.bind(self.launcher);
+        }
         self.launcher.note(&format!("file {}", self.file));
         // The copy goes once every process of the file is seen to end, before another file runs.
         let mut finished = None;
@@ -77,6 +91,7 @@ impl Launch<'_> {
         });
         let mut result = match result {
             Ok(row) => Completed {
+                retired: false,
                 row: Some(row),
                 faults: Vec::new(),
                 peak: None,
@@ -86,6 +101,7 @@ impl Launch<'_> {
         };
         result.faults.extend(dropped);
         let finished = finished.unwrap_or_else(|| self.launcher.finish());
+        result.retired = finished.retire != Retire::Unknown;
         result.peak = finished.peak_bytes;
         result.faults.extend(finished.faults);
         if finished.retire != Retire::Clean {
@@ -96,6 +112,9 @@ impl Launch<'_> {
                     self.file
                 ),
             ));
+        }
+        if let Some(copy) = instance {
+            copy.close(result.retired);
         }
         result.writes = self.launcher.writes();
         result

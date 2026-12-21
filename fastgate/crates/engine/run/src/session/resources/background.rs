@@ -35,6 +35,7 @@ impl Server {
         check: WorkCheck,
         until: Instant,
         uncertain: Arc<AtomicBool>,
+        shared: bool,
         source: String,
     ) -> Result<Self, ResourceFault> {
         let secrets = fault::secrets(&command);
@@ -48,6 +49,7 @@ impl Server {
             .name("resource-server".into())
             .spawn(move || {
                 let mut notify = Some(notify);
+                let mut retained = None;
                 let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
@@ -57,10 +59,12 @@ impl Server {
                         if let Some(pid) = pid
                             && let Some(sender) = notify.take()
                         {
-                            let wait = Identity::of(pid)
-                                .ok()
-                                .flatten()
-                                .and_then(|id| ExitWaiter::new(&id).ok());
+                            let wait = Identity::of(pid).ok().flatten().and_then(|id| {
+                                if shared {
+                                    retained = Some(capture.retain_server(&id)?);
+                                }
+                                ExitWaiter::new(&id).ok()
+                            });
                             let _ = sender.send(wait);
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
@@ -142,6 +146,20 @@ impl Server {
     }
 }
 
+impl super::Workers {
+    pub(super) fn stop_servers(&mut self) -> Vec<ResourceFault> {
+        let retired_at = Instant::now();
+        // Every server is asked before the first is waited for.
+        let live: Vec<bool> = self.servers.iter().map(Server::request_stop).collect();
+        self.servers
+            .iter_mut()
+            .zip(live)
+            .rev()
+            .filter_map(|(server, live)| server.join(retired_at, live).err())
+            .collect()
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let live = self.request_stop();
@@ -166,6 +184,7 @@ mod tests {
             Arc::new(|_, _, go| go()),
             until,
             Default::default(),
+            false,
             "web.yaml:1:1".into(),
         )
         .unwrap();
@@ -286,6 +305,8 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            deferred: Default::default(),
+            retirement: Default::default(),
             uncertain: Default::default(),
             loss: Vec::new(),
             held: Vec::new(),
@@ -293,6 +314,7 @@ mod tests {
             folders: vec![],
             secrets: Vec::new(),
             published: Default::default(),
+            generations: Default::default(),
             exports: Default::default(),
             until,
             capture,

@@ -137,11 +137,11 @@ impl Session {
     /// Use a verified enclosing lease's unit. Without one, as under a fallback lease or for
     /// captures that run one at a time, each capture runs in this process's own tree: the lease
     /// owns the cgroup and its limits, and each capture still retires its descendants.
-    pub fn under(
-        parent: Option<&crate::isolation::Unit>,
+    pub fn under<'a>(
+        parent: impl Into<super::Parent<'a>>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        let placement = Placement::Leased(parent.and_then(crate::isolation::Unit::dir));
+        let placement = Placement::Leased(parent.into().0.flatten());
         let session =
             tree::with_parallel_children(|| Self::prepare(placement)).map_err(Failed::Start)??;
         register(session.scratch.path()).map_err(Failed::Start)?;
@@ -167,6 +167,10 @@ impl Session {
             slice,
             index: AtomicUsize::new(0),
         })
+    }
+
+    pub fn resource_folder(&self, run: &Scratch) -> io::Result<tempfile::TempDir> {
+        run.resource(&self.scratch)
     }
 
     /// Claim a staging folder that lives until the captured consumers retire.

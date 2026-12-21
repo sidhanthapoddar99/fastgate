@@ -20,7 +20,7 @@ use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -35,7 +35,7 @@ struct Supervisor {
 impl Supervisor {
     fn start() -> io::Result<Self> {
         let (control, theirs) = UnixStream::pair()?;
-        let mut command = Command::new(fastgate_base::own_program::startable()?);
+        let mut command = super::transport::clean_supervisor()?;
         command
             .arg(WORKER)
             .stdin(Stdio::from(OwnedFd::from(theirs)))

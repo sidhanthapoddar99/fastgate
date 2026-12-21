@@ -63,7 +63,9 @@ impl RustRunner<'_> {
             member,
             deadline,
         };
-        let beside = docs::beside::Doctests::new(self.settings, ctx, planned, filter);
+        let beside = (!ctx.exclusive_case_setup())
+            .then(|| docs::beside::Doctests::new(self.settings, ctx, planned, filter))
+            .flatten();
         let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
         let pool = pool::Pool {
             ctx,
@@ -76,7 +78,8 @@ impl RustRunner<'_> {
             cap: self
                 .settings
                 .threads
-                .map_or(usize::MAX, |threads| threads.get() as usize),
+                .map_or(usize::MAX, |threads| threads.get() as usize)
+                .min(ctx.resource_case_limit() as usize),
             doctests: beside.as_ref(),
             edited: &edited,
         };
@@ -315,7 +318,7 @@ impl RustRunner<'_> {
             )
         };
         // Until every binary has been listed, a missing module could invalidate the selection.
-        if !early.choice.prefixes.is_empty() {
+        if early.ctx.exclusive_case_setup() || !early.choice.prefixes.is_empty() {
             return (build(None), Some(Vec::new()));
         }
         let (watch, pieces) = early::channel();
