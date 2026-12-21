@@ -126,13 +126,13 @@ fn store_speed() {
         kept.command_days.len(),
         kept.days.len()
     );
-    let began = Instant::now();
-    let causes = read(&reader, NOW, (Listing::all(0), 50))
-        .expect("read")
-        .expect("kept");
+    // As many causes as the live view reads each time the store changes.
+    let (causes, read_causes) = seven(|| {
+        let read = read(&reader, NOW, (Listing::all(0), 100)).expect("read");
+        read.expect("kept")
+    });
     eprintln!(
-        "commands read with 50 causes, once: {:?}; {} causes",
-        began.elapsed(),
+        "commands read with 100 causes: {read_causes:?}; {} causes",
         causes.causes.len()
     );
     windows(&reader);
