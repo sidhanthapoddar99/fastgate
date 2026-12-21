@@ -388,6 +388,7 @@ impl Inputs {
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
+            (!self.loaded.project.resource.is_empty()).then(|| self.loaded.container_memory()),
             head,
             &index[..],
             self.base(),

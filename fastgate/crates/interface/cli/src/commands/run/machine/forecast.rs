@@ -88,13 +88,14 @@ pub(super) fn after_stop(
     asked: &Request,
     history: Option<&WorkloadHistory>,
     finished: &Finished,
-    cap: u64,
+    lease: &fastgate_queue::Lease,
 ) -> Option<String> {
     if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
         return None;
     }
     let most = queue.most_memory(asked).ok()?;
-    let recorded = history.and_then(|history| history.record_stop(cap).ok());
+    let cap = lease.runner_memory();
+    let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
     // A run starts with a little less than the most when other programs hold the rest.
     if cap >= most - most / 8 {
         return Some(format!(

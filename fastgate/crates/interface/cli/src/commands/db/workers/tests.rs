@@ -335,3 +335,103 @@ fn a_mixed_gate_protects_the_controller_and_every_worker_beside_rust() {
     assert_eq!(grant.external, 27 * PROCESS);
     assert_eq!(grant.protected, 11 * PROCESS);
 }
+
+#[test]
+fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
+    use fastgate_queue::{
+        Ended, Finished, Store,
+        history::{Measured, MeasuredRun},
+    };
+    let (dir, loaded) = fixture();
+    let store = Store::at(&dir.path().join("history")).unwrap();
+    let history = |key: &str| {
+        store
+            .workload_history("p", key, fastgate_schedule::Class::Suite)
+            .unwrap()
+    };
+    let sample = Finished {
+        ended: Ended::Exited(Default::default()),
+        wall_ms: 1,
+        left: 0,
+        measured: Some(Measured {
+            at_ms: 1,
+            wall_ms: 1,
+            cpu_usec: None,
+            peak: 7 * PROCESS / 2,
+        }),
+        cap_at_peak: None,
+        hard_memory_limit: false,
+        memory_max_events: 0,
+        kernel_memory_peak: None,
+        write_cap: None,
+        handoff_wait: None,
+        temp: None,
+        unmeasured: None,
+    };
+    history("pass")
+        .record_whole(MeasuredRun::judged(&sample, 0).unwrap())
+        .unwrap();
+    history("old").record_stop(10 * PROCESS).unwrap();
+    history("retry").record_stop(4 * PROCESS).unwrap();
+    for (key, ceiling, free, expected) in [
+        ("pass", 10, 39 * PROCESS / 4, 39 * PROCESS / 4),
+        ("old", 16, 15 * PROCESS, 15 * PROCESS),
+        ("retry", 16, 16 * PROCESS, 14 * PROCESS),
+    ] {
+        let record = history(key);
+        let forecast = record.needs().unwrap();
+        let mut pool = pools(
+            &loaded,
+            &["api".into()],
+            false,
+            None,
+            record.observed().unwrap_or(0),
+        )
+        .unwrap()
+        .unwrap();
+        let mut ask = fastgate_schedule::Ask::resources(1, forecast);
+        ask.grow = Some(Default::default());
+        pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
+        let hard = if key == "pass" {
+            19 * PROCESS / 2
+        } else {
+            8 * PROCESS
+        };
+        assert_eq!(ask.grow.unwrap().min_memory, hard);
+        let granted = admitted(ask, ceiling * PROCESS, free);
+        assert_eq!(granted, expected);
+        pool.runner = forecast;
+        pool.settle(granted, 0).unwrap();
+        let split = pool.split(granted, 1).unwrap();
+        assert_eq!(split.copies["api"], 2);
+        assert_eq!(split.protected, granted - 6 * PROCESS);
+    }
+}
+
+fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
+    use fastgate_base::amount::Amount;
+    use fastgate_schedule::{
+        Limits, Machine,
+        model::Ticket,
+        schedule::{Verdict, Waiter, plan},
+    };
+    let floor = 2 * PROCESS;
+    let mut limits = Limits::test_defaults();
+    limits.memory_floor = Amount::Count(floor);
+    limits.reserve_memory = Some(Amount::Count(floor));
+    let machine = Machine::fixed(8, ceiling + floor, free + floor);
+    let budget = limits.budget(&machine).unwrap();
+    let mut ticket = Ticket::fixture("retry", 1, ask.memory);
+    ticket.policy.kept = budget.kept();
+    ticket.ask = ask;
+    let waiter = Waiter {
+        ticket,
+        bounds: vec![],
+        waits: true,
+    };
+    let result = plan(&budget, &machine, &[], &[waiter], 1000);
+    let Verdict::Granted { memory, .. } = result.entries[0].1 else {
+        panic!("a feasible run waited: {result:?}")
+    };
+    memory
+}
