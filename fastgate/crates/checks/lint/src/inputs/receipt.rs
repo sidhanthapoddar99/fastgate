@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 const MAX_FILES: usize = 20_000;
 const MAX_PATH_BYTES: usize = 4 * 1024 * 1024;
-const MAX_LINKS: usize = 40;
+pub(super) const MAX_LINKS: usize = 40;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct FileReceipt {
@@ -156,6 +156,15 @@ impl FileReceipt {
     }
 }
 
+/// Two observations of one input, by the change time each of them saw. Checks that run side by side
+/// can hand theirs over in either order.
+fn in_order<'a>(one: &'a Stamp, other: &'a Stamp) -> (&'a Stamp, &'a Stamp) {
+    match one.changed <= other.changed {
+        true => (one, other),
+        false => (other, one),
+    }
+}
+
 /// Receipts from checks running in parallel, accumulated without replacing an earlier observation,
 /// and the versions their tools gave while the scan window watched.
 #[derive(Default)]
@@ -205,9 +214,10 @@ impl FileReceipts {
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
         if receipt.files.iter().any(|(name, stamp)| {
-            all.files.get(name).is_some_and(|first| {
-                // Either may be the earlier one, and only the later one need show the link.
-                !first.same(stamp) && !stamp.same(first)
+            let known = all.files.get(name);
+            known.is_some_and(|known| {
+                let (first, then) = in_order(known, stamp);
+                !first.same(then)
             })
         }) {
             return Err(invalid(
@@ -237,7 +247,11 @@ impl FileReceipts {
         all.ancestors.add(receipt.ancestors)?;
         all.roots.add(receipt.roots);
         for (name, stamp) in receipt.files {
-            all.files.entry(name).or_insert(stamp);
+            // The earlier observation asks more of the file as it stands at the end.
+            match all.files.get(&name) {
+                Some(known) if known.changed <= stamp.changed => (),
+                _ => drop(all.files.insert(name, stamp)),
+            }
         }
         Ok(())
     }
@@ -363,7 +377,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<Stamp> {
     Err(invalid("a native input did not resolve to a regular file"))
 }
 
-fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
+pub(super) fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
     path.components().filter_map(|part| match part {
         Component::Normal(s) => Some(s.to_owned()),
         Component::ParentDir => Some("..".into()),
@@ -502,17 +516,51 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn two_observations_keep_the_refusal_of_a_file_left_with_one_name_in_either_order() {
+        let (_dir, root, file) = package();
+        let copy = root.join("copy");
+        std::fs::hard_link(&file, &copy).unwrap();
+        let take = || FileReceipt::take([file.as_str()]).unwrap();
+        let (linked, also_linked) = (take(), take());
+        until_it_shows(&file, |_| {
+            std::fs::remove_file(&copy).unwrap();
+            std::fs::hard_link(&file, &copy).unwrap();
+        });
+        std::fs::remove_file(&copy).unwrap();
+        assert!(linked.verify().is_err());
+        for order in [[linked, take()], [take(), also_linked]] {
+            let receipts = FileReceipts::default();
+            let added = order.into_iter().try_for_each(|next| receipts.add(next));
+            assert!(added.is_err() || receipts.finish().unwrap().verify().is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_facts_of_an_input_hold_its_owner() {
+        let (_dir, _root, file) = package();
+        let meta = Path::new(&file).metadata().unwrap();
+        let (user, group) = file::owner(&meta);
+        let owner = u64::from(user) << 32 | u64::from(group);
+        assert_eq!(facts(Path::new(&file), &meta).unwrap()[3], owner);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_linked_input_given_to_another_group_is_still_a_change() {
-        let own = rustix::process::getegid();
+        use std::os::unix::fs::MetadataExt;
+        let (_dir, root, file) = package();
+        let group = || Path::new(&file).metadata().unwrap().gid();
+        let own = group();
         let groups = rustix::process::getgroups().unwrap();
-        let Some(&other) = groups.iter().find(|&&group| group != own) else {
+        let Some(&other) = groups.iter().find(|group| group.as_raw() != own) else {
             // An account with one group cannot give a file to another.
             return;
         };
-        let (_dir, root, file) = package();
         link_elsewhere(&root, &file);
         let receipt = FileReceipt::take([file.as_str()]).unwrap();
         rustix::fs::chown(file.as_str(), None, Some(other)).unwrap();
+        assert_ne!(group(), own);
         assert!(receipt.verify().is_err());
     }
 

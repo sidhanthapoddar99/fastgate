@@ -3,6 +3,7 @@
 
 use super::{LeftOut, Roots, Trees, at, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
+use fastgate_base::fs::regular;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::Metadata;
@@ -54,8 +55,19 @@ impl Window {
         if !held() {
             return checked;
         }
-        // The change time can also move with the mode, so the file must still be readable.
-        std::fs::File::open(path).map(drop)
+        // The change time can also move with the mode, so the file must still be readable, and the
+        // file that opens must be the one the check looked at.
+        let open = match regular::open(path) {
+            Ok(Some(open)) => open,
+            Err(regular::Refused::Failed(why)) => return Err(why),
+            Ok(None) | Err(_) => return checked,
+        };
+        let now = open.metadata()?;
+        let same = file::id_from_file(&open)? == file::id_with_metadata(path, meta)?
+            && file::modified(&now) == file::modified(meta)
+            && now.len() == meta.len()
+            && file::has_other_names(&now);
+        if same { Ok(()) } else { checked }
     }
 
     /// Whether nothing about `meta` moved since the window started.
@@ -126,8 +138,8 @@ impl Scan<'_> {
         if listed && self.window.left_out.leaves_out(path, meta.is_dir()) {
             return Ok(());
         }
-        let held = |path: &Path| self.held.hold(path.parent(), self.window);
-        self.window.check_at(path, &meta, || held(path))?;
+        self.window
+            .check_at(path, &meta, || self.held.lead(path, None, self.window))?;
         let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;
             let target = match physical(path) {
@@ -139,7 +151,8 @@ impl Scan<'_> {
                 return Err(changed("a native input link changed during the check"));
             }
             let meta = target.symlink_metadata()?;
-            self.window.check_at(&target, &meta, || held(&target))?;
+            let held = || self.held.lead(path, Some(&target), self.window);
+            self.window.check_at(&target, &meta, held)?;
             (target, meta)
         } else {
             (path.to_owned(), meta)
@@ -190,6 +203,27 @@ mod tests {
         std::fs::hard_link(&input, root.join("copy")).unwrap();
         assert!(window.check(&input.metadata().unwrap()).is_err());
         verify().unwrap();
+
+        // A name that another file takes before the open is not excused, and a pipe there does not
+        // hold the check up.
+        let meta = input.metadata().unwrap();
+        let aside = root.join("aside");
+        for put in [
+            (|at| std::fs::write(at, "two").unwrap()) as fn(&Path),
+            |at| {
+                let status = std::process::Command::new("mkfifo").arg(at).status();
+                assert!(status.unwrap().success());
+            },
+        ] {
+            let swapped = window.check_at(&input, &meta, || {
+                std::fs::rename(&input, &aside).unwrap();
+                put(&input);
+                true
+            });
+            assert!(swapped.is_err());
+            std::fs::rename(&aside, &input).unwrap();
+        }
+        verify().unwrap_err();
 
         use std::os::unix::fs::PermissionsExt;
         let mode = |mode| std::fs::set_permissions(&input, PermissionsExt::from_mode(mode));

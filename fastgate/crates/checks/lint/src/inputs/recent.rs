@@ -86,11 +86,12 @@ impl Window {
             tasks.push(scanner.resolve(tree, 0)?.ok_or_else(invalid)?);
         }
         for entry in &roots.entries {
-            let entry = scanner.resolve(entry, 0)?.ok_or_else(invalid)?;
+            let named = entry;
+            let entry = scanner.resolve(named, 0)?.ok_or_else(invalid)?;
             let meta = at(&entry, statat(CWD, &entry, AtFlags::SYMLINK_NOFOLLOW))?;
             at(
                 &entry,
-                self.check_at(&meta, || trees.hold(entry.parent(), self)),
+                self.check_at(&meta, || trees.lead(named, Some(&entry), self)),
             )?;
             if FileType::from_raw_mode(meta.st_mode) == FileType::Fifo {
                 scanner.fifo.store(true, Ordering::Relaxed);
@@ -169,7 +170,7 @@ impl Scanner<'_> {
             {
                 continue;
             }
-            let same = || *held.get_or_insert_with(|| self.trees.hold(Some(path), self.window));
+            let same = || *held.get_or_insert_with(|| self.trees.hold(path, self.window));
             at(&child, self.window.check_at(&meta, same))?;
             match kind {
                 FileType::Directory => {
@@ -219,7 +220,7 @@ impl Scanner<'_> {
             return Ok(());
         };
         let meta = at(&target, statat(CWD, &target, AtFlags::SYMLINK_NOFOLLOW))?;
-        let held = || self.trees.hold(target.parent(), self.window);
+        let held = || self.trees.lead(path, Some(&target), self.window);
         at(&target, self.window.check_at(&meta, held))?;
         match FileType::from_raw_mode(meta.st_mode) {
             FileType::Directory => todo.push(target),

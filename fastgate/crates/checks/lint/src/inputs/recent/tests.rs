@@ -491,3 +491,46 @@ fn a_links_target_in_a_folder_left_out_passes_only_while_every_folder_above_it_h
     let error = left_out(&linked).unwrap_err();
     assert_eq!(failed_at(&error), Some(used.as_path()));
 }
+
+/// A link outside the trees can lead back into one, so the file it ends at proves nothing about
+/// the folders it went through.
+#[test]
+fn a_swapped_folder_that_holds_a_link_back_into_the_tree_is_still_a_change() {
+    let selectors = |project: &Path, folder: &Path| {
+        fs::create_dir(project.join("lib")).unwrap();
+        for (name, file) in [("current", "a"), ("next", "b")] {
+            let file = project.join("lib").join(file);
+            fs::write(&file, name).unwrap();
+            fs::create_dir_all(folder.join(name)).unwrap();
+            symlink(file, folder.join(name).join("selector")).unwrap();
+        }
+        symlink(folder.join("current/selector"), project.join("bin")).unwrap();
+    };
+    let swap = |folder: &Path| {
+        fs::rename(folder.join("current"), folder.join("retired")).unwrap();
+        fs::rename(folder.join("next"), folder.join("current")).unwrap();
+    };
+    let verify = |linked: &Linked| {
+        let mut roots = Roots::default();
+        roots.tree(linked.project.clone());
+        let left_out = declared(&linked.project, &[(".fastignore", "/store")]);
+        window(linked.not_before, left_out).verify(&roots, &Trees::of(&roots))
+    };
+
+    let (linked, _) = Linked::new(|project, elsewhere| selectors(project, elsewhere));
+    let used = linked.project.join("lib/b");
+    linked.link(&used);
+    swap(&linked.elsewhere);
+    assert_eq!(failed_at(&verify(&linked).unwrap_err()), Some(&*used));
+
+    let store = |project: &Path, _: &Path| selectors(project, &project.join("store"));
+    let (linked, _) = Linked::new(store);
+    linked.link(&linked.project.join("lib/a"));
+    verify(&linked).unwrap();
+
+    let (linked, _) = Linked::new(store);
+    let used = linked.project.join("lib/b");
+    linked.link(&used);
+    swap(&linked.project.join("store"));
+    assert_eq!(failed_at(&verify(&linked).unwrap_err()), Some(&*used));
+}

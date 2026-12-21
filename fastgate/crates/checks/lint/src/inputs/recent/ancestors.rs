@@ -83,31 +83,20 @@ impl Ancestors {
     }
 
     pub(crate) fn add(&mut self, other: Self) -> io::Result<()> {
-        agree(&mut self.directories, other.directories, Id::eq)?;
-        // Either may be the earlier one, and only the later one need show the other checkout's link.
-        agree(&mut self.names, other.names, |one, other| {
-            same_name(one, other) || same_name(other, one)
-        })
-    }
-}
-
-fn agree<T>(
-    existing: &mut BTreeMap<PathBuf, T>,
-    next: BTreeMap<PathBuf, T>,
-    same: impl Fn(&T, &T) -> bool,
-) -> io::Result<()> {
-    for (path, value) in next {
-        match existing.entry(path) {
-            std::collections::btree_map::Entry::Occupied(entry) if !same(entry.get(), &value) => {
+        for (path, id) in other.directories {
+            if *self.directories.entry(path).or_insert(id) != id {
                 return Err(invalid());
             }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(value);
-            }
-            _ => (),
         }
+        for (path, name) in other.names {
+            let name = match self.names.remove(&path) {
+                Some(first) => earlier_name(first, name).ok_or_else(invalid)?,
+                None => name,
+            };
+            self.names.insert(path, name);
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn directory(path: &Path) -> io::Result<Id> {
@@ -157,6 +146,31 @@ impl Stamp {
         let kept = |at: &Self| (at.id, at.size, at.mode, at.owner, at.modified);
         kept(self) == kept(now) && (self.changed == now.changed || now.linked)
     }
+
+    /// The earlier of two observations, or none when the later one saw another state.
+    fn earlier(self, other: Self) -> Option<Self> {
+        let (first, then) = match self.changed <= other.changed {
+            true => (self, other),
+            false => (other, self),
+        };
+        first.same(&then).then_some(first)
+    }
+}
+
+/// The earlier of two observations of one name, or none when they saw different states.
+fn earlier_name(one: Option<Name>, other: Option<Name>) -> Option<Option<Name>> {
+    match (one, other) {
+        (None, None) => Some(None),
+        (Some(one), Some(other)) => Some(Some(Name {
+            entry: one.entry.earlier(other.entry)?,
+            target: match (one.target, other.target) {
+                (None, None) => None,
+                (Some(one), Some(other)) => Some(one.earlier(other)?),
+                _ => return None,
+            },
+        })),
+        _ => None,
+    }
 }
 
 fn same_name(before: &Option<Name>, now: &Option<Name>) -> bool {
@@ -187,7 +201,7 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
             Ok(physical) => {
                 safe(&physical)?;
                 let target = statat(CWD, &physical, AtFlags::SYMLINK_NOFOLLOW)?;
-                Some(stamp(&physical, &target, window)?)
+                Some(stamp(path, Some(&physical), &target, window)?)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -199,15 +213,21 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
         // A tool creates its own locks here. Bind the directory and its config names.
         Stamp::identity((entry.st_dev, entry.st_ino))
     } else {
-        stamp(path, &entry, window)?
+        stamp(path, None, &entry, window)?
     };
     Ok(Some(Name { entry, target }))
 }
 
+/// The state `path` shows, or the state of the file `end` that a link there leads to.
 #[cfg(target_os = "linux")]
-fn stamp(path: &Path, st: &Stat, window: Option<Watched<'_>>) -> io::Result<Stamp> {
+fn stamp(
+    path: &Path,
+    end: Option<&Path>,
+    st: &Stat,
+    window: Option<Watched<'_>>,
+) -> io::Result<Stamp> {
     if let Some((window, trees)) = window {
-        window.check_at(st, || trees.hold(path.parent(), window))?;
+        window.check_at(st, || trees.lead(path, end, window))?;
     }
     Ok(Stamp {
         id: (st.st_dev, st.st_ino),
@@ -233,7 +253,7 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
             Ok(physical) => {
                 safe(&physical)?;
                 let target = physical.symlink_metadata()?;
-                Some(stamp_path(&physical, &target, window)?)
+                Some(stamp_path(path, Some(&physical), &target, window)?)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -245,7 +265,7 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
         let id = file::id_at(path)?;
         Stamp::identity((id.device, id.inode))
     } else {
-        stamp_path(path, &meta, window)?
+        stamp_path(path, None, &meta, window)?
     };
     Ok(Some(Name { entry, target }))
 }
@@ -253,11 +273,12 @@ fn observe(path: &Path, window: Option<Watched<'_>>) -> io::Result<Option<Name>>
 #[cfg(not(target_os = "linux"))]
 fn stamp_path(
     path: &Path,
+    end: Option<&Path>,
     meta: &std::fs::Metadata,
     window: Option<Watched<'_>>,
 ) -> io::Result<Stamp> {
     if let Some((window, trees)) = window {
-        window.check_at(path, meta, || trees.hold(path.parent(), window))?;
+        window.check_at(end.unwrap_or(path), meta, || trees.lead(path, end, window))?;
     }
     let id = file::id_at(path)?;
     Ok(Stamp {
@@ -375,5 +396,24 @@ mod tests {
         let open = std::fs::File::options().write(true).open(&name).unwrap();
         open.set_modified(written).unwrap();
         assert!(compare(&first).is_err(), "another size under the old time");
+    }
+    #[test]
+    fn a_linked_name_under_another_owner_is_a_change_in_either_order() {
+        let at = |changed, group| Stamp {
+            owner: (7, group),
+            changed: (changed, 0),
+            linked: true,
+            ..Stamp::identity((1, 2))
+        };
+        assert!(at(1, 3).same(&at(2, 3)));
+        assert!(!at(1, 3).same(&at(2, 4)));
+        for (one, other) in [(at(1, 3), at(2, 3)), (at(2, 3), at(1, 3))] {
+            assert_eq!(one.earlier(other).unwrap().changed, (1, 0));
+        }
+        let left = Stamp {
+            linked: false,
+            ..at(2, 3)
+        };
+        assert!(left.earlier(at(1, 3)).is_none(), "one name is left");
     }
 }

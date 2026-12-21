@@ -3,8 +3,9 @@
 //! A package manager links one stored file into every checkout, and each link moves the file's
 //! change time while its bytes stay. So a moved change time alone is no change on a regular file
 //! that has other names, when the path still leads to the same file: a scanned tree holds the
-//! file, and no folder from the file up to that tree changed. A tree's own place is bound by the
-//! identity of the folders above it. A file outside every tree keeps the strict check.
+//! file, and no folder from the file up to that tree changed. The same holds for the folder of each
+//! link on the way. A tree's own place is bound by the identity of the folders above it. A path
+//! that leaves every tree keeps the strict check.
 //!
 //! Two changes to such a file slip through, because the window knows its start and no earlier
 //! state: bytes written in place during the check by a writer that then puts the old write time
@@ -13,6 +14,9 @@
 //! and owner.
 
 use super::{Roots, Window};
+use crate::inputs::receipt::{MAX_LINKS, parts};
+use fastgate_base::fs::inspect;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -30,12 +34,56 @@ impl<'a> Trees<'a> {
         }
     }
 
-    /// Whether a scanned tree holds `folder` and no folder from it up to that tree changed.
-    pub(super) fn hold(&self, folder: Option<&Path>, window: &Window) -> bool {
-        let physical = |path: &Path| fastgate_base::path::canonical(path).ok();
-        let Some(folder) = folder.and_then(physical) else {
+    /// Whether `path` led to one file, `end` when it is given, all through the window: a scanned tree holds the folder
+    /// of every link on the way and of `end`, and none of those folders, nor one between them and
+    /// their tree, changed. The folder that `path` itself names is taken as it stands, because the
+    /// caller reached it by its physical path or bound it by its identity.
+    pub(super) fn lead(&self, path: &Path, end: Option<&Path>, window: &Window) -> bool {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return false;
         };
+        let Some(mut at) = physical(parent) else {
+            return false;
+        };
+        let mut remaining = VecDeque::from([name.to_owned()]);
+        let mut links = 0;
+        while let Some(part) = remaining.pop_front() {
+            if part == ".." {
+                at.pop();
+                continue;
+            }
+            at.push(part);
+            let Ok(meta) = at.symlink_metadata() else {
+                return false;
+            };
+            if !meta.is_symlink() {
+                continue;
+            }
+            links += 1;
+            let Ok(target) = at.read_link() else {
+                return false;
+            };
+            at.pop();
+            if links > MAX_LINKS || !self.hold(&at, window) {
+                return false;
+            }
+            if target.is_absolute() {
+                let Ok((root, _)) = inspect::split_absolute(&target) else {
+                    return false;
+                };
+                at = root.to_path_buf();
+            }
+            for part in parts(&target).rev() {
+                remaining.push_front(part);
+            }
+        }
+        end.is_none_or(|end| at == end)
+            && at.parent().is_some_and(|folder| self.hold(folder, window))
+    }
+
+    /// Whether a scanned tree holds the physical `folder` and no folder from it up to that tree
+    /// changed.
+    pub(super) fn hold(&self, folder: &Path, window: &Window) -> bool {
         let trees = self.physical.get_or_init(|| {
             let trees = self.roots.trees.iter();
             trees.filter_map(|tree| physical(tree)).collect()
@@ -50,4 +98,8 @@ impl<'a> Trees<'a> {
             folders.all(|at| at.symlink_metadata().is_ok_and(|meta| window.still(&meta)))
         })
     }
+}
+
+fn physical(path: &Path) -> Option<PathBuf> {
+    fastgate_base::path::canonical(path).ok()
 }
