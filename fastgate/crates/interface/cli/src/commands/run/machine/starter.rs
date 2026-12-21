@@ -274,7 +274,11 @@ impl Starter<'_> {
         peaks: Vec<Option<u64>>,
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Outcome, Failure> {
-        if matches!(finished.0.ended, Ended::Retired(_)) {
+        // A cancelled runner can be killed before its scratch owners drop.
+        if matches!(
+            finished.0.ended,
+            Ended::Retired(_) | Ended::Cancelled(Some(_))
+        ) {
             let _retire = fastgate_base::trace::span("scope_retire");
             fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
         }

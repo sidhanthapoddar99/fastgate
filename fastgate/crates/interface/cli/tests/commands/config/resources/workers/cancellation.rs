@@ -3,7 +3,7 @@ use super::*;
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 
-fn fixture(p: &Project, during_ready: bool) -> TcpListener {
+fn fixture(p: &Project, during_ready: bool, freeze_worker: bool) -> TcpListener {
     let notice = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = notice.local_addr().unwrap().port();
     let root = p.dir.path();
@@ -26,9 +26,18 @@ python3 -c "import os,socket; s=socket.create_connection(('127.0.0.1',{port}),30
 pid=$SERVICE_PID
 . ./barrier.sh"#
     };
+    // Force cancellation to retire the runner without its Drop handlers.
+    let before = if freeze_worker {
+        format!(
+            "if test \"$(wc -l < \"$LOG\")\" -eq 1; then test \"$(readlink /proc/$PPID/exe)\" = '{}' && kill -STOP \"$PPID\" || exit 1; fi",
+            env!("CARGO_BIN_EXE_fastgate")
+        )
+    } else {
+        String::new()
+    };
     fs::write(
         root.join("client.sh"),
-        format!("set -eu\necho \"$PRIVATE_FILE\" >> \"$LOG\"\n{body}\n"),
+        format!("set -eu\necho \"$PRIVATE_FILE\" >> \"$LOG\"\n{before}\n{body}\n"),
     )
     .unwrap();
     common::commit(root, "hold a child and a grandchild");
@@ -67,11 +76,11 @@ fn cancel(p: &Project, env: &[(&str, &str)]) {
     assert!(out.status.success(), "{cancel}");
 }
 
-fn exercise(during_ready: bool) {
+fn exercise(during_ready: bool, freeze_worker: bool) {
     with_fixture(SERVER, |p, _, env| {
         with_fixture(SERVER, |peer, _, other| {
-            let one = fixture(p, during_ready);
-            let two = fixture(peer, false);
+            let one = fixture(p, during_ready, freeze_worker);
+            let two = fixture(peer, false, false);
             std::thread::scope(|scope| {
                 let victim = scope.spawn(|| launch(p, &one, env));
                 let (_blocked, dir, owned) = live(&one);
@@ -105,7 +114,7 @@ fn exercise(during_ready: bool) {
                     .filter(|f| f.path().is_dir())
                     .map(|f| f.file_name())
                     .collect();
-                assert!(leftovers.is_empty(), "{leftovers:?}");
+                assert!(leftovers.is_empty(), "{leftovers:?} {}", stderr(&result));
                 assert!(theirs.exists() && other_pids.iter().all(|p| p.exists()));
                 stream.write_all(b"x").unwrap();
                 assert!(running.join().unwrap().status.success());
@@ -121,10 +130,15 @@ fn exercise(during_ready: bool) {
 
 #[test]
 fn cancellation_retires_the_private_background_server() {
-    exercise(false);
+    exercise(false, false);
 }
 
 #[test]
 fn cancellation_during_readiness_leaves_a_live_peer_alone() {
-    exercise(true);
+    exercise(true, false);
+}
+
+#[test]
+fn forced_cancellation_reclaims_private_scratch_after_the_worker_is_gone() {
+    exercise(false, true);
 }

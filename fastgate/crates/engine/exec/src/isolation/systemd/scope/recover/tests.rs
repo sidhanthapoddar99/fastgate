@@ -76,11 +76,15 @@ fn a_record_this_build_would_not_write_is_kept_and_nothing_is_stopped() {
 }
 
 #[test]
-fn a_slice_is_found_only_alone_or_in_a_lease_or_a_target() {
-    let found = |parent: &str| parents(&format!("{parent}-{}", own()), &own());
+fn a_slice_is_found_only_alone_or_in_a_known_parent() {
+    let found = |parent: &str| parents(&format!("{parent}-{}", own()), &own(), true);
     let [lease, target, run] = ['q', 't', 'r'].map(|kind| name::component(kind, "x"));
-    assert_eq!(parents(&own(), &own()), Some(PathBuf::new()));
-    for leaf in [lease.clone(), format!("{lease}-{run}-{target}")] {
+    assert_eq!(parents(&own(), &own(), true), Some(PathBuf::new()));
+    for leaf in [
+        lease.clone(),
+        format!("{lease}-{run}"),
+        format!("{lease}-{run}-{target}"),
+    ] {
         let folders = found(&format!("cap-a-{leaf}")).expect("a slice this build makes");
         assert!(folders.starts_with("cap.slice/cap-a.slice"), "{folders:?}");
         assert_eq!(
@@ -89,9 +93,10 @@ fn a_slice_is_found_only_alone_or_in_a_lease_or_a_target() {
         );
         assert_eq!(folders.components().count(), 2 + leaf.split('-').count());
     }
+    assert!(parents(&format!("app-{lease}-{run}-{}", own()), &own(), false).is_none());
     for parent in [
         "app".to_owned(),
-        format!("app-{lease}-{run}"),
+        format!("app-{run}"),
         format!("app--{lease}"),
         format!("app-x/y-{lease}"),
         format!("app-{lease}-"),
