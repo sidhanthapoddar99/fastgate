@@ -53,7 +53,7 @@ enum Stop {
 
 impl From<Stop> for Unkeyable {
     fn from(stop: Stop) -> Self {
-        Self(match stop {
+        Self::new(match stop {
             Stop::Late => "could not finish looking at the checkout's files in time".into(),
             Stop::Refused(why) => why,
         })
@@ -289,7 +289,7 @@ impl Files {
             return Ok(None);
         };
         if let Some(why) = self.table.refused.get(&text) {
-            return Err(Unkeyable(why.clone()));
+            return Err(Unkeyable::new(why.clone()));
         }
         let Some(index) = self.table.position(&text) else {
             return Ok(None);

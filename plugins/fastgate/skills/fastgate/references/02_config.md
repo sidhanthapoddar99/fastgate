@@ -352,6 +352,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
 - `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
 - A suite under pytest-xdist whose tests need PostgreSQL: § A PostgreSQL server for each pytest-xdist worker.
+- Keep the virtual environment out of a folder named `.env` (`python -m venv .env`). fastgate never opens a path that holds `.env`, `.env.<name>` or `.cswap`, because it can hold credentials, so it leaves such a folder out of every test's `PATH`. From 0.4.4 the run says so once (FG6024 warning) when that folder is inside the checkout. It stops the target (FG6024, exit 3) when the folder holds the program the target starts first, such as `python3`, `pytest` or a `wrap`'s first word, and when `VIRTUAL_ENV` or `CONDA_PREFIX` names it, rather than start the system's copy. Rename it to `.venv`, which fastgate finds from `cwd` up.
 
 ### CMake
 
@@ -775,7 +776,11 @@ The machine's database servers take their size from `[db]` in the global config,
 | `memory` | `3g` | the memory cap of each server container, in Docker's form: digits and one lowercase `b`, `k`, `m` or `g`. `3G`, `3GiB` and `0g` stop the load (FG2013), unlike every other size key, which takes `GiB` |
 | `tmpfs` | `2g` | the size of each server's in-memory data folder, in the same form |
 | `max-connections` | `400` | 10 to 10,000 |
-| `idle-stop-minutes` | `30` | at least 1. `fastgate db gc` stops a server unused this long |
+| `idle-stop-minutes` | `30` | at least 1. A shared server that no run has held this long stops itself |
+
+- From 0.4.4, a shared server stops itself once no run has held it for `idle-stop-minutes`, even when the fastgate home that started it was deleted, as a CI job or a test does with a temporary home. Each run holds the server from the moment it joins until it ends, and so does the command a `fastgate db run` starts, so the server outlives a starter that died. A process that died lets go with it. So a long quiet test keeps its server, and a run within the idle time joins the warm one. Docker then removes the container and frees its memory. Up to 0.4.3 such a server ran until a later `fastgate db gc` in the same home, so a deleted home left it running for good.
+- The server needs `sh` and `psql` in its image to stop itself, as the official `postgres` images and the images built on them have. Without them fastgate warns once at the server's start, and `fastgate db gc --stop` in that home stops it.
+- A server made for one run alone, as for pytest-xdist workers, ends with its run as before.
 
 ### A PostgreSQL server for each pytest-xdist worker
 

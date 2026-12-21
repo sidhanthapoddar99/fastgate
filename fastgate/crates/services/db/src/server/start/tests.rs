@@ -5,6 +5,9 @@ use std::process::Command;
 
 const IMAGE: &str = "postgres:19.0-alpine";
 
+/// The generation the tests start, so a test can take a name the start will want.
+const GENERATION: &str = "0a1b2c3d";
+
 struct Fixture {
     owner: Owner,
     db_dir: PathBuf,
@@ -51,7 +54,7 @@ impl Fixture {
 
     fn occupy_second_name(&self) -> String {
         let name = format!(
-            "{}{tag}-{identity}-1",
+            "{}{tag}-{identity}-1-{GENERATION}",
             ident::CONTAINER_PREFIX,
             tag = self.tag,
             identity = self.identity
@@ -101,13 +104,12 @@ impl Fixture {
 fn a_second_shard_name_collision_retires_only_the_started_shard() {
     let fixture = Fixture::new(2);
     let collision = fixture.occupy_second_name();
-    let error = start(
-        &fixture.db_dir,
-        &fixture.dir,
-        &fixture.identity,
-        &fixture.image,
+    let error = start_with_setup(
+        (&fixture.db_dir, &fixture.dir),
+        (&fixture.identity, &fixture.image, GENERATION),
         &fixture.spec,
         None,
+        |shard, password| set_up(shard, password, crate::owners::DEFAULT_IDLE),
     )
     .expect_err("the second name belongs to a different container");
     assert_eq!(error.code.id, code::NAME_TAKEN.id, "{error}");
@@ -119,10 +121,8 @@ fn a_second_shard_name_collision_retires_only_the_started_shard() {
 fn a_setup_failure_retires_every_started_shard() {
     let fixture = Fixture::new(2);
     let error = start_with_setup(
-        &fixture.db_dir,
-        &fixture.dir,
-        &fixture.identity,
-        &fixture.image,
+        (&fixture.db_dir, &fixture.dir),
+        (&fixture.identity, &fixture.image, GENERATION),
         &fixture.spec,
         None,
         |shard, password| {

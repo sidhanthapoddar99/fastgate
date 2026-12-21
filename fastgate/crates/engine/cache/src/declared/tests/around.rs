@@ -107,12 +107,12 @@ fn a_stand_in_whose_version_cannot_be_read_gives_no_key() {
         (Some(&failed as &Which<'_>), "did not finish"),
         (Some(&nonsense as &Which<'_>), "names no program"),
     ] {
-        let Unkeyable(why) = stamps(&fixture, &search, "python3", which).unwrap_err();
+        let why = stamps(&fixture, &search, "python3", which).unwrap_err().0;
         assert!(why.contains("`python3`") && why.contains(part), "{why}");
     }
     let gone = Programs::new(&[".pyenv/shims/python3"]);
     let search = gone.search(&[".pyenv/shims"]);
-    let Unkeyable(why) = stamps(&fixture, &search, "python3", None).unwrap_err();
+    let why = stamps(&fixture, &search, "python3", None).unwrap_err().0;
     assert!(why.contains("`pyenv` was not found"), "{why}");
 }
 

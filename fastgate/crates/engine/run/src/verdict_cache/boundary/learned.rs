@@ -136,8 +136,11 @@ impl Run<'_> {
         learned: Recorded,
         after: &Snapshot,
     ) {
-        let record = self.record_of(learned.opened, after);
         let had = learned.record.unwrap_or_default();
+        let top = &self.place.repo.top;
+        let record = self
+            .record_of(learned.opened, after)
+            .with_contents(top, &had);
         // The store is written only when the record changes.
         if record != had {
             self.store.keep_learned(&self.loaded.root, target, record);
@@ -168,6 +171,7 @@ impl Run<'_> {
                 .filter_map(|folder| fastgate_base::path::slashes(folder))
                 .collect(),
             reach: whole.is_some_and(|whole| whole.counts_whole_reach()),
+            contents: BTreeMap::new(),
         }
     }
 }

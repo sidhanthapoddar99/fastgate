@@ -78,7 +78,7 @@ fn names_of(targets: &[Target]) -> Vec<&str> {
 fn targets_first(
     cx: &Cx<'_>,
     targets: &[Target],
-    (facts, now): (Vec<Line<'static>>, Vec<Line<'static>>),
+    (facts, now): (which::Facts, Vec<Line<'static>>),
     room: Room,
 ) -> Vec<Line<'static>> {
     let listed = ran::doing(cx, targets, cx.now_ms, room.width).lines;
@@ -89,7 +89,7 @@ fn targets_first(
     now.into_iter()
         .take(used)
         .chain(lines)
-        .chain(facts)
+        .chain(facts.all())
         .collect()
 }
 

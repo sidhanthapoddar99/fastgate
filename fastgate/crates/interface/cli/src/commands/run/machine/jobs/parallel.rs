@@ -140,6 +140,8 @@ struct Batch {
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
     snapshots: BTreeMap<String, String>,
+    /// The folder stamps of each starting snapshot in `snapshots`, by target.
+    start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
     /// What the run warns about its RAM build folder.
@@ -201,6 +203,7 @@ impl Driver<'_, '_> {
             before_handoff: None,
             baseline: Default::default(),
             snapshots: BTreeMap::new(),
+            start_folders: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             warnings: Vec::new(),
             started_at,
@@ -469,6 +472,13 @@ impl Driver<'_, '_> {
                     logs = LogDirectory::GraphJob(identity);
                 }
                 let coordinator_snapshot = batch.snapshots.get(id.run_name()).cloned();
+                let coordinator_folders = coordinator_snapshot.as_ref().map(|_| {
+                    batch
+                        .start_folders
+                        .get(id.run_name())
+                        .cloned()
+                        .unwrap_or_default()
+                });
                 // Every worker learns that some target may store a pass, so a builder that stores
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
@@ -513,6 +523,7 @@ impl Driver<'_, '_> {
                         .then(|| batch.before_handoff.clone())
                         .flatten(),
                     coordinator_snapshot,
+                    coordinator_folders,
                     started_at,
                     steps: None,
                 };

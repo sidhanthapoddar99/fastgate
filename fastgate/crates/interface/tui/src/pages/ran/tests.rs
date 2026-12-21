@@ -236,9 +236,10 @@ fn the_details_scroll_by_the_wheel_and_the_keys_and_another_row_starts_at_its_to
 fn the_bars_of_the_list_and_of_the_machine_say_what_they_show() {
     let mut runs = stage(story(), SIZE);
     runs.press("2");
+    // The first bar that starts with a wait, whichever row it is: its parts, each with its share.
     has(
         &over(&mut runs, "··░▓"),
-        &["In all", "Waited     12s, 7%", "Built      1m 28s, 55%"],
+        &["│ In all ", "│ Waited ", "│ Built ", "%    │"],
     );
     // A key takes the box away again.
     runs.press("c");

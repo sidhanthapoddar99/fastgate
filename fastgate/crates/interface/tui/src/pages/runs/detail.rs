@@ -23,11 +23,8 @@ pub(super) const NAME: u16 = 13;
 
 pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> Detail {
     let t = cx.theme;
-    let beside = match super::row::set(cx, false) {
-        Set::Few => super::row::told_beside(cx, row, run, room.width),
-        Set::Small => super::row::told_reused(cx, run),
-        Set::Full | Set::Wide => Vec::new(),
-    };
+    let set = super::row::set(cx, false);
+    let beside = super::row::told(cx, row, run, (set, room.width));
     let which = Which {
         project: &run.project,
         worktree: &run.worktree,
@@ -52,8 +49,8 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         return Detail::said(result(cx, run), said);
     }
     // The list's bars have their signs here, last, so they give way first.
-    let signs = match super::row::set(cx, false) {
-        Set::Few => Vec::new(),
+    let signs = match set {
+        Set::Few | Set::Bare => Vec::new(),
         _ if run.parts.read().is_none() => Vec::new(),
         _ => {
             let legend = super::row::legend(cx, room.width.saturating_sub(NAME));

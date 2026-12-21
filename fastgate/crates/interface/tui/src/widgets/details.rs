@@ -16,6 +16,27 @@ pub(crate) const COPY: &str = "[copy]";
 pub(crate) const KEY: &str = "c copies";
 /// What stands before each line of a block of code.
 pub(crate) const GUTTER: &str = "│ ";
+/// The button that follows a link, and the key that does the same.
+pub(crate) const OPEN: &str = "[open]";
+const OPENS: &str = "o opens";
+
+/// A button in the detail's lines. Its text is its place, so drawing and the mouse agree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Button {
+    Copy,
+    Open,
+}
+
+impl Button {
+    const ALL: [Self; 2] = [Self::Copy, Self::Open];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Copy => COPY,
+            Self::Open => OPEN,
+        }
+    }
+}
 
 /// `── Run it again ──────`: a rule across the box with a section's name in it.
 pub(crate) fn heading(t: &Theme, name: &str, width: u16) -> Line<'static> {
@@ -127,14 +148,7 @@ pub(crate) fn command(t: &Theme, name: &str, shown: Shown<'_>, width: u16) -> Ve
         }
         Shown::Command { text, note } => (text, note),
     };
-    let least = fmt::cells(name) + 4 + 1;
-    let both = least + fmt::cells(COPY) + 1 + fmt::cells(KEY) <= usize::from(width);
-    let mut button = vec![Span::styled(COPY, t.style(Role::Accent).patch(t.bold()))];
-    if both {
-        button.push(Span::raw(" "));
-        button.push(t.span(Role::Dim, KEY));
-    }
-    let mut lines = vec![ruled(t, name, button, width)];
+    let mut lines = vec![pressed(t, name, (Button::Copy, KEY), width)];
     let block = code(t, &[text.to_owned()], width);
     lines.extend(block.into_iter().map(|mut line| {
         // The gutter keeps its own look; the command is bold.
@@ -147,6 +161,42 @@ pub(crate) fn command(t: &Theme, name: &str, shown: Shown<'_>, width: u16) -> Ve
         lines.extend(super::wrapped(t, Role::Dim, note, width));
     }
     lines
+}
+
+/// The heading `name` with its button at the end of the rule, and the key that does the same
+/// where both fit.
+fn pressed(t: &Theme, name: &str, (which, key): (Button, &str), width: u16) -> Line<'static> {
+    let label = which.label();
+    let least = fmt::cells(name) + 4 + 1;
+    let both = least + fmt::cells(label) + 1 + fmt::cells(key) <= usize::from(width);
+    let mut button = vec![Span::styled(label, t.style(Role::Accent).patch(t.bold()))];
+    if both {
+        button.push(Span::raw(" "));
+        button.push(t.span(Role::Dim, key.to_owned()));
+    }
+    ruled(t, name, button, width)
+}
+
+/// `── Open the run ──── [open] o opens`, then what the link leads to; or the heading and why
+/// there is nothing to open.
+pub(crate) fn link(
+    t: &Theme,
+    name: &str,
+    to: Result<&str, &str>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    match to {
+        Ok(said) => {
+            let mut lines = vec![pressed(t, name, (Button::Open, OPENS), width)];
+            lines.extend(super::wrapped(t, Role::Text, said, width));
+            lines
+        }
+        Err(why) => {
+            let mut lines = vec![heading(t, name, width)];
+            lines.extend(super::wrapped(t, Role::Dim, why, width));
+            lines
+        }
+    }
 }
 
 /// A box with fewer rows than this has a command on one line where it fits, so the lines above
@@ -179,12 +229,12 @@ pub(crate) fn command_in(
     }
 }
 
-/// The cells of the copy button on this line, when it has one.
-pub(crate) fn button(line: &Line<'_>) -> Option<std::ops::Range<u16>> {
+/// The cells of the `which` button on this line, when it has one.
+pub(crate) fn button(line: &Line<'_>, which: Button) -> Option<std::ops::Range<u16>> {
     let mut x = 0usize;
     for span in &line.spans {
         let cells = span.width();
-        if span.content == COPY {
+        if span.content == which.label() {
             let at = u16::try_from(x).ok()?;
             return Some(at..at + u16::try_from(cells).ok()?);
         }
@@ -193,19 +243,20 @@ pub(crate) fn button(line: &Line<'_>) -> Option<std::ops::Range<u16>> {
     None
 }
 
-/// Whether `at` is on a copy button of `lines`, drawn in `inner` from line `top` on.
+/// The button of `lines` under `at`, drawn in `inner` from line `top` on.
 pub(crate) fn on_button(
     inner: ratatui::layout::Rect,
     lines: &[Line<'_>],
     top: usize,
     at: ratatui::layout::Position,
-) -> bool {
+) -> Option<Button> {
     if !inner.contains(at) {
-        return false;
+        return None;
     }
-    let line = lines.get(usize::from(at.y - inner.y) + top);
-    let cells = line.and_then(button);
-    cells.is_some_and(|cells| cells.contains(&(at.x - inner.x)))
+    let line = lines.get(usize::from(at.y - inner.y) + top)?;
+    let x = at.x - inner.x;
+    let hit = |which: &Button| button(line, *which).is_some_and(|cells| cells.contains(&x));
+    Button::ALL.into_iter().find(hit)
 }
 
 /// How a time stands against the usual one.
@@ -332,7 +383,7 @@ mod tests {
                 "│ fastgate run tui --filter theme::",
             ]
         );
-        assert_eq!(button(&lines[0]), Some(35..41));
+        assert_eq!(button(&lines[0], Button::Copy), Some(35..41));
         assert!(
             lines[1].spans[1]
                 .style
@@ -372,7 +423,7 @@ mod tests {
             40,
         );
         assert_eq!(texts(&lines)[1], "This cause kept no command.");
-        assert!(lines.iter().all(|l| button(l).is_none()));
+        assert!(lines.iter().all(|l| button(l, Button::Copy).is_none()));
     }
 
     #[test]

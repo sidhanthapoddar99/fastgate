@@ -44,7 +44,20 @@ pub fn split_absolute(path: &Path) -> io::Result<(&Path, &Path)> {
     Ok((root, relative))
 }
 
+/// Inspect an absolute path without following a link in an ancestor its user can change. On Unix a
+/// link only root can change, such as `/bin` on Linux or `/var` on macOS, is followed, because it
+/// leads to the same folder on every read, as a plain folder does. The last part is never followed.
+#[cfg(unix)]
+pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
+    let reached = super::reach::reach(path)?;
+    if reached.missing {
+        return Ok(None);
+    }
+    reached.metadata()
+}
+
 /// Inspect an absolute path without following a link in an ancestor.
+#[cfg(not(unix))]
 pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
     let (root, relative) = split_absolute(path)?;
     if relative.as_os_str().is_empty() {
@@ -111,6 +124,17 @@ impl Identity {
     pub fn of_plain_file(path: &Path) -> Option<Self> {
         let meta = std::fs::symlink_metadata(path).ok()?;
         meta.is_file().then(|| Self::from_path(path, &meta).ok())?
+    }
+
+    /// Whether this revision differs from `was` only in its change time, as when a package manager
+    /// links the same file into another folder: the file, its size, its modification time and its
+    /// mode are the same, so only its content can still tell an edit.
+    pub fn moved_only_in_change_time(&self, was: &Self) -> bool {
+        self.changed != was.changed
+            && Self {
+                changed: was.changed,
+                ..self.clone()
+            } == *was
     }
 
     pub const fn device(&self) -> u64 {
@@ -227,6 +251,89 @@ pub fn directories<'a>(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// A link the system put in `/`, such as `/bin` on Linux or `/var` on macOS, leads to the same
+    /// folder for every user, so an absolute path through it is read where it leads.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_follows_a_link_only_root_can_change() {
+        let Some(through) = file_behind_a_root_link() else {
+            return;
+        };
+        let found = absolute(&through).expect("through a system link");
+        let found = found.expect("present");
+        assert!(found.is_file(), "{}", through.display());
+        let real = std::fs::canonicalize(&through).expect("real");
+        let real_entry = std::fs::symlink_metadata(&real).expect("real entry");
+        let id = |path: &Path, entry: &Metadata| file::id_with_metadata(path, entry).expect("id");
+        assert_eq!(id(&through, &found), id(&real, &real_entry));
+        let missing = through.with_file_name("no such entry here");
+        assert!(absolute(&missing).expect("absent").is_none());
+    }
+
+    /// A link in a folder its user can write may be pointed elsewhere between two reads, so an
+    /// absolute path through it is still refused. The folder grants its group write, so the case
+    /// holds even for a test run as root.
+    #[cfg(unix)]
+    #[test]
+    fn an_absolute_path_refuses_a_link_its_user_can_change() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp");
+        let root = std::fs::canonicalize(dir.path()).expect("real temp");
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o770)).expect("mode");
+        std::fs::create_dir(root.join("real")).expect("dir");
+        std::fs::write(root.join("real/f"), "x").expect("file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
+        use std::os::unix::fs::MetadataExt;
+        assert_ne!(std::fs::metadata(&root).expect("temp").mode() & 0o022, 0);
+        assert!(absolute(&root.join("real/f")).expect("plain").is_some());
+        assert!(absolute(&root.join("link/f")).is_err());
+        assert!(absolute(&root.join("link/../real/f")).is_err());
+        let back = absolute(&root.join("real/../real/f")).expect("a parent step");
+        assert!(back.is_some_and(|entry| entry.is_file()));
+        let up = absolute(&root.join("real/..")).expect("ends on a parent step");
+        assert!(up.is_some_and(|entry| entry.is_dir()));
+        std::os::unix::fs::symlink("real", root.join("relative")).expect("link");
+        assert!(absolute(&root.join("relative/f")).is_err());
+    }
+
+    /// A regular file it can read, never a link, inside the first entry of `/` that is a link to a folder. macOS
+    /// always has one (`/var` and `/etc`), and so does a Linux with a merged `/usr` (`/bin`). A
+    /// system without one says so, because the case cannot be checked there.
+    #[cfg(unix)]
+    fn file_behind_a_root_link() -> Option<std::path::PathBuf> {
+        let links = std::fs::read_dir("/").expect("the root folder").flatten();
+        let found = links
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink()))
+            .find_map(|link| {
+                let inside = std::fs::read_dir(link.path()).ok()?.flatten();
+                let file = inside
+                    .into_iter()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                    .find(|entry| std::fs::File::open(entry.path()).is_ok())?;
+                Some(Path::new("/").join(link.file_name()).join(file.file_name()))
+            });
+        if found.is_none() {
+            if cfg!(target_os = "macos") {
+                panic!("macOS links /var and /etc in /");
+            }
+            eprintln!("no link in / leads to a folder that holds a file: not checked here");
+        }
+        found
+    }
+
+    /// A trailing `/.` or `/` asks for a folder, as the kernel reads a path, so a file there is
+    /// refused rather than read.
+    #[test]
+    fn a_trailing_dot_or_slash_after_a_file_is_refused() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::write(dir.path().join("f"), "x").expect("file");
+        for suffix in ["/.", "/"] {
+            let mut path = dir.path().join("f").into_os_string();
+            path.push(suffix);
+            assert!(absolute(Path::new(&path)).is_err(), "{path:?}");
+        }
+    }
 
     #[test]
     fn a_link_in_any_component_is_refused_and_a_missing_one_is_absent() {

@@ -26,48 +26,82 @@ fn widest(cx: &Cx<'_>, texts: impl Iterator<Item = String>) -> u16 {
     widest.clamp(9, (cx.list / 3).max(9))
 }
 
-/// What the cause keeps at least, before the place takes cells from it, because the cause is
-/// what a person reads the list for: `assertion: Output {…}` and a little more.
-const GIST: u16 = 24;
+/// What the test's name keeps at least, before the place takes cells from it, because it tells
+/// one row from another: `create_returns_201` and most other short names.
+const GIST: u16 = 18;
+/// The kind of failure in the reader's word or two, the longest `over budget`.
+const KIND: u16 = 11;
 /// The place keeps at least this, a short target's name and its project's dot.
 const LEAST: u16 = 11;
 
-/// The place as wide as its longest needs, less what the cause lacks of its `GIST`, down to
+/// The place as wide as its longest needs, less what the test lacks of its `GIST`, down to
 /// `LEAST`.
 fn columns(cx: &Cx<'_>, rows: &[Row], several: bool) -> Vec<Column> {
     let places = rows.iter().map(|row| named(cx, row, several, row.target()));
     let wanted = widest(cx, places);
-    let signs = signs(cx);
-    let cause = rest(&laid(cx, wanted, signs), cx.list);
-    let short = GIST.saturating_sub(cause);
-    laid(
-        cx,
-        wanted.saturating_sub(short).max(LEAST.min(wanted)),
-        signs,
-    )
+    let (signs, filed) = (signs(cx), filed(cx));
+    let kind = kind_cells(rows);
+    let test = rest(&laid(cx, (wanted, kind), (signs, filed)), cx.list);
+    let short = GIST.saturating_sub(test);
+    let place = wanted.saturating_sub(short).max(LEAST.min(wanted));
+    laid(cx, (place, kind), (signs, filed))
+}
+
+/// The cells of the longest kind among `rows`, and of the column's name at least.
+fn kind_cells(rows: &[Row]) -> u16 {
+    let words = rows
+        .iter()
+        .map(|row| say::cause::cause(row.cause.newest()).kind.word());
+    let longest = words.map(|w| fmt::cells(&w)).max().unwrap_or(0).max(4);
+    u16::try_from(longest).unwrap_or(KIND).min(KIND)
+}
+
+/// The cells inside its box the list needs for its core columns: the state's sign, since when,
+/// the kind, the test at its `GIST`, the place at its `LEAST` and when last. The detail stands
+/// beside the list only where the list keeps them.
+pub(super) fn least() -> u16 {
+    let core = [
+        Column::left("", 1),
+        Column::left("Since", 9),
+        Column::left("Kind", KIND),
+        Column::left("Test", GIST),
+        Column::left("Where", LEAST),
+        Column::right("Last", 6),
+    ];
+    crate::shell::layout::needs(&core)
 }
 
 /// Whether the list says how a cause stands by its sign alone, which the detail then says in
-/// words: beside the detail, or where the word would leave the cause less than its `GIST` with
+/// words: beside the detail, or where the word would leave the test less than its `GIST` with
 /// the place at its `LEAST`. When the cause was first met stays, because only the list says a
 /// cause is new.
 pub(super) fn signs(cx: &Cx<'_>) -> bool {
-    cx.narrow() || rest(&laid(cx, LEAST, false), cx.list) < GIST
+    cx.narrow() || rest(&laid(cx, (LEAST, KIND), (false, filed(cx))), cx.list) < GIST
 }
 
-/// The columns with the place in `place` cells. Beside the detail, which says how often, the
-/// list keeps only the time.
-fn laid(cx: &Cx<'_>, place: u16, signs: bool) -> Vec<Column> {
+/// Whether the list has the file and how often it was met: where both fit with the test at its
+/// `GIST` and the place at its `LEAST`, because the test tells the rows apart and the detail has
+/// the file.
+pub(super) fn filed(cx: &Cx<'_>) -> bool {
+    !cx.narrow()
+        && cx.width != Width::Compact
+        && rest(&laid(cx, (LEAST, KIND), (true, true)), cx.list) >= GIST
+}
+
+/// The columns with the place and the kind in their cells, the state as a sign or in words, and
+/// the file and how often where `filed`.
+fn laid(cx: &Cx<'_>, (place, kind): (u16, u16), (signs, filed): (bool, bool)) -> Vec<Column> {
     let mut columns = match signs {
         true => vec![Column::left("", 1)],
         false => vec![Column::left("Now", 12)],
     };
     columns.extend([
         Column::left("Since", 9),
-        Column::rest("Cause"),
+        Column::left("Kind", kind),
+        Column::rest("Test"),
         Column::left("Where", place),
     ]);
-    if !cx.narrow() && cx.width != Width::Compact {
+    if filed {
         let file = if cx.width == Width::Wide { 20 } else { 16 };
         columns.extend([Column::left("File", file), Column::right(RUNS, 9)]);
     }
@@ -89,35 +123,35 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16], several: bool) -> Ve
     let t = cx.theme;
     let newest = row.cause.newest();
     let (sign, word, role) = state(row.cause.now());
-    let cause = cause(cx, newest);
+    let [kind, test] = cause(cx, newest);
     let last = Line::raw(cx.facts.time.short(newest.last_ms));
     let now = match signs(cx) {
         true => t.span(role, sign),
         false => t.span(role, format!("{sign} {word}")),
     };
-    let mut cells = vec![Line::from(now), since(cx, row), cause];
+    let mut cells = vec![Line::from(now), since(cx, row), kind, test];
     let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
     cells.push(place(cx, row, several, room(cells.len())));
-    if !cx.narrow() && cx.width != Width::Compact {
+    if filed(cx) {
         cells.extend(placed(row, (room(cells.len()), dash(t))));
     }
     cells.push(last);
     cells
 }
 
-/// `assertion: create returns 201 · create_returns_201`: what went wrong in one short line with
-/// every long value folded, then the test it went wrong in. The detail has the whole message.
-fn cause(cx: &Cx<'_>, cause: &FailureCause) -> Line<'static> {
+/// `assertion` and `create_returns_201`: the kind of failure in the shared reader's word, and the
+/// short name of the test it was met in. With no test kept, what went wrong stands in its place,
+/// dim. The detail has the whole message.
+fn cause(cx: &Cx<'_>, cause: &FailureCause) -> [Line<'static>; 2] {
     let t = cx.theme;
-    let Some(said) = say::cause::said(&say::cause::cause(cause)) else {
-        return Line::from(t.span(Role::Dim, "no reason was kept"));
+    let read = say::cause::cause(cause);
+    let kind = Line::raw(read.kind.word());
+    let test = match (cause.cases.first(), say::cause::said(&read)) {
+        (Some(test), _) => Line::raw(say::cause::short_test(test).to_owned()),
+        (None, Some(said)) => Line::from(t.span(Role::Dim, said)),
+        (None, None) => Line::from(t.span(Role::Dim, "no reason was kept")),
     };
-    let mut line = Line::raw(said);
-    if let Some(test) = cause.cases.first() {
-        let test = say::cause::short_test(test);
-        line.push_span(t.span(Role::Dim, format!(" · {test}")));
-    }
-    line
+    [kind, test]
 }
 
 /// `fastgate-bdcd · api`: the project before the target only where the list shows more than one.

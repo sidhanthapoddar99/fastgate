@@ -1,6 +1,6 @@
 mod truth;
-mod windowed;
 mod waited;
+mod windowed;
 
 use crate::testing::{Stage, blank, committed, fits, fresh, story};
 use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};
@@ -128,8 +128,8 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
 fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     let screen = screen(story(), FULL, "down ".repeat(8).as_str());
     let row = row(&screen, "13:31");
-    // The row says it where it has the columns, else the detail beside it does.
-    match row.contains("passed") {
+    // The row says it where it has the columns, else the detail does.
+    match screen.contains("REUSED") {
         true => assert!(row.contains("—    6 of 6"), "{row}"),
         false => says(&screen, &["Reused 6 of 6", "all reused"]),
     }
@@ -197,7 +197,12 @@ fn a_run_of_no_time_draws() {
     fits(&doc, "2 enter");
     let screen = screen(doc, FULL, "");
     says(&screen, &["0ms"]);
-    assert!(!screen.contains('█'), "no bar and no sign of one\n{screen}");
+    // The head of the bars' column shows their signs; no row has one.
+    let rows = screen.lines().filter(|l| !l.contains("STARTED"));
+    assert!(
+        rows.into_iter().all(|l| !l.contains('█')),
+        "no bar and no sign of one\n{screen}"
+    );
 }
 
 #[test]
@@ -315,4 +320,25 @@ fn a_project_just_picked_is_read_and_never_said_to_have_no_run() {
     says(&screen, &["Reading the runs of quietly…", "still reading"]);
     assert!(!screen.contains("no run is kept"), "{screen}");
     assert!(!screen.contains("none is among"), "{screen}");
+}
+
+#[test]
+fn the_bar_goes_before_any_core_column() {
+    let core = [
+        "STARTED", "RESULT", "PROJECT", "WHAT RAN", "WORKTREE", "TIME",
+    ];
+    for width in 80..=220 {
+        let screen = screen(story(), (width, 40), "");
+        let head = boxes(&screen).find(|l| l.contains("STARTED"));
+        let head = head.unwrap_or_else(|| panic!("no head at {width}\n{screen}"));
+        let bar = head.contains(super::row::BARS[0]) || head.contains("WHERE THE TIME WENT");
+        if bar {
+            for name in core {
+                assert!(
+                    head.contains(name),
+                    "{width}: the bar outlived {name}\n{head}"
+                );
+            }
+        }
+    }
 }

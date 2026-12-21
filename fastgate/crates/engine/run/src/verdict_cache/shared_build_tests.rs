@@ -174,6 +174,41 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     assert_eq!(shared_build_check(&same, &snap2, Some(snap2.key())), None);
 }
 
+/// A coordinator key whose files part matches and whose strict part does not differs only in the
+/// folders' stamps, which says that a name was made or removed in a folder the target reads.
+#[test]
+fn fg6034_tells_moved_folders_from_changed_files() {
+    use super::SharedChange;
+    use super::proof::shared_build_check;
+    use crate::contract::SharedBuild;
+
+    let dir = checkout();
+    let snap = snapshot_fixture("rustc 1.100.1", dir.path());
+    let mut parts = snap.key().split(':');
+    let (inputs, toolchain) = (parts.next().unwrap(), parts.next().unwrap());
+    let same = SharedBuild {
+        compiler: Some("rustc 1.100.1".into()),
+    };
+    let folders = format!("{inputs}:{toolchain}:{}", "f".repeat(64));
+    let found = shared_build_check(&same, &snap, Some(&folders)).map(|(_, change)| change);
+    assert_eq!(found, Some(Some(SharedChange::Folders)));
+    let files = format!("{}:{toolchain}:{}", "e".repeat(64), "f".repeat(64));
+    let found = shared_build_check(&same, &snap, Some(&files)).map(|(_, change)| change);
+    assert_eq!(found, Some(Some(SharedChange::Files)));
+}
+
+/// Folders merged with files say files; anything merged with the compiler says both.
+#[test]
+fn moved_folders_merge_into_files_and_with_the_compiler_into_both() {
+    use super::SharedChange::*;
+    assert_eq!(Folders.merge(Folders), Folders);
+    assert_eq!(Folders.merge(Files), Files);
+    assert_eq!(Files.merge(Folders), Files);
+    assert_eq!(Folders.merge(Compiler), Both);
+    assert_eq!(Compiler.merge(Compiler), Compiler);
+    assert_eq!(Files.merge(Compiler), Both);
+}
+
 #[test]
 fn fg6034_names_shown_paths_after_leaving_out_protected_ones() {
     use std::path::{Path, PathBuf};

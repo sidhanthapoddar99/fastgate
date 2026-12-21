@@ -44,28 +44,46 @@ impl<'a> Candidates<'a> {
     }
 }
 
-/// Each target and the reason a file Git never lists gives to look it up.
+/// Whether a selection may save what it settles in the checkout's records: a command that runs
+/// targets may, and `fastgate plan`, which only reads, may not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settle {
+    Save,
+    ReadOnly,
+}
+
+/// Each target and the reason a file Git never lists gives to look it up. With [`Settle::Save`],
+/// a recorded file that moved but holds the recorded content selects nothing, and the record
+/// keeps its revision now, so later looks read it no more.
 pub(crate) fn unseen(
     loaded: &Loaded,
     candidates: &Candidates<'_>,
     changes: &Changes,
+    settle: Settle,
 ) -> Vec<(String, Reason)> {
     let repo = candidates.repo;
-    let records = records(loaded, repo);
+    let (store, records) = records(loaded, repo);
     let mut found = declared(loaded, candidates, &records);
     if records.is_empty() {
         return found;
     }
     let from_top = from_top(repo, changes);
     let redactor = std::cell::OnceCell::new();
+    let mut settled = Vec::new();
     for (target, learned) in records.iter() {
         if found.iter().any(|(name, _)| name == target) {
             continue;
         }
         let reach = || in_reach(loaded, target, learned, &changes.paths);
-        let reason = learned
-            .moved(&repo.top)
-            .next()
+        let moved = match settle {
+            Settle::Save => {
+                let (moved, fresh) = learned.settle(&repo.top);
+                settled.extend(fresh.map(|fresh| (target, fresh)));
+                moved
+            }
+            Settle::ReadOnly => learned.moved(&repo.top).next(),
+        };
+        let reason = moved
             .map(|path| (path, Unseen::Moved))
             .or_else(|| {
                 learned
@@ -84,6 +102,11 @@ pub(crate) fn unseen(
                 why,
             };
             found.push((target.to_owned(), reason));
+        }
+    }
+    if let Some(store) = store {
+        for (target, fresh) in settled {
+            store.keep_learned(&loaded.root, target, fresh);
         }
     }
     found
@@ -182,9 +205,9 @@ impl<'a> Kept<'a> {
     }
 }
 
-/// The checkout's records, or none when there is no home, no store or no record yet. A home that
-/// is not there is not made.
-fn records(loaded: &Loaded, repo: &Repo) -> Records {
+/// The checkout's store and records, or none when there is no home, no store or no record yet.
+/// A home that is not there is not made.
+fn records(loaded: &Loaded, repo: &Repo) -> (Option<Results>, Records) {
     let read = || {
         let located = fastgate_store::locate().ok()?;
         if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
@@ -193,7 +216,9 @@ fn records(loaded: &Loaded, repo: &Repo) -> Records {
         let home = fastgate_store::Home::open(&located).ok()?;
         let common = || Ok(repo.common_dir()?);
         let project = crate::runview::project_id_with(loaded, common).ok()?;
-        Some(Results::read_learned(&home, &project, &loaded.root))
+        let store = Results::open_read_only(&home, &project).ok()?;
+        let records = store.learned(&loaded.root);
+        Some((Some(store), records))
     };
     read().unwrap_or_default()
 }

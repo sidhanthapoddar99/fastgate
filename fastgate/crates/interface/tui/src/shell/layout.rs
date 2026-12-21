@@ -23,10 +23,13 @@ const MENU: u16 = 22;
 const KEYS: u16 = 9;
 /// From this width the menu has room for the names.
 const NAMES: u16 = 110;
-/// From this width of the page the detail stands beside the list.
+/// Below this width of the page the detail never stands beside the list, because it would have
+/// too few cells itself.
 const BESIDE: u16 = 88;
 /// The rows of a key number: its edges, the value and what to hold it against.
 const TILE: u16 = 4;
+/// The list over a detail keeps at least its edges, its head and two rows to select.
+const STACKED_LIST: u16 = EDGES + 1 + 2;
 /// Under the boxes that span the page, the list and the detail keep at least this many rows.
 const LOWER: u16 = 10;
 
@@ -95,10 +98,10 @@ impl Frame {
 
 /// The widths a page lays its rows out for: the class of the list's own boxes, the list's cells
 /// inside a box, and the class of the boxes that span the whole page.
-pub(crate) fn widths_of(size: (u16, u16), split: u16) -> (Width, u16, Width, u16) {
+pub(crate) fn widths_of(size: (u16, u16), on: Page) -> (Width, u16, Width, u16) {
     let page = Frame::of(size).page.width;
-    let list = match page >= BESIDE {
-        true => list_width(page, split),
+    let list = match beside(page, on) {
+        true => list_width(page, on.split()),
         false => page,
     };
     let inner = |w: u16| w.saturating_sub(SIDES);
@@ -108,6 +111,13 @@ pub(crate) fn widths_of(size: (u16, u16), split: u16) -> (Width, u16, Width, u16
         Width::of(inner(page)),
         inner(page),
     )
+}
+
+/// Whether the detail stands beside the list on a page `page` cells wide: where both have room,
+/// and the list keeps its core columns. Otherwise it stands under the list.
+pub(crate) fn beside(page: u16, on: Page) -> bool {
+    let list = list_width(page, on.split()).saturating_sub(SIDES);
+    page >= BESIDE && list >= on.least_list()
 }
 
 fn list_width(page: u16, split: u16) -> u16 {
@@ -188,7 +198,8 @@ impl Body {
         let rest = down(page, tiles.height);
         // The graph takes at most half of what the tiles leave, and gives way so that the list
         // keeps rows to select and, under it, the detail its rows.
-        let under = match page.width >= BESIDE {
+        let side = beside(page.width, app.page);
+        let under = match side {
             true => LOWER,
             false => detail_rows(app.page, app.size.1) + EDGES + LOWER / 2,
         };
@@ -204,7 +215,7 @@ impl Body {
         };
         let rest = down(rest, graph.height);
         let groups = groups(shown);
-        let beside = page.width >= BESIDE && !groups.is_empty();
+        let beside = side && !groups.is_empty();
         let mut body = Self {
             tiles,
             graph,
@@ -213,7 +224,9 @@ impl Body {
         let top = app.state().top;
         let at = app.position();
         if !beside {
-            let deep = detail_rows(app.page, app.size.1) + EDGES;
+            // On a short page the detail gives way, so the list keeps rows to select.
+            let deep = (detail_rows(app.page, app.size.1) + EDGES)
+                .min(rest.height.saturating_sub(STACKED_LIST));
             let kept = if groups.is_empty() { 0 } else { deep };
             let list = Rect {
                 height: rest.height.saturating_sub(kept),
@@ -471,13 +484,15 @@ pub(crate) fn down(area: Rect, rows: u16) -> Rect {
 }
 
 /// How many rows the detail has under the list when it does not stand beside it. It depends on
-/// the page and the height alone, so a move of the selection never moves the list.
+/// the page and the height alone, so a move of the selection never moves the list. Runs, Errors
+/// and Speed stand under their lists up to wide windows, so their least shows their first part
+/// whole: where it ran, what failed and why, or the target's facts.
 pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
     let (small, large) = match page {
         Page::Now => (3, 6),
-        Page::Runs => (3, 16),
-        Page::Errors => (4, 13),
-        Page::Speed => (3, 13),
+        Page::Runs => (5, 16),
+        Page::Errors => (5, 13),
+        Page::Speed => (5, 13),
         Page::Disk => (4, 16),
         Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
@@ -490,6 +505,22 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
 /// The cells between two columns: one in a list beside a detail, where every cell counts.
 pub(crate) fn gap(whole: u16) -> u16 {
     if whole < 64 { 1 } else { 2 }
+}
+
+/// The cells `columns` need side by side, with the gaps a list of that many cells has. A column
+/// that takes the rest counts as none.
+pub(crate) fn needs(columns: &[Column]) -> u16 {
+    let fixed: u16 = columns
+        .iter()
+        .map(|c| match c.size {
+            Size::Cells(n) => n,
+            Size::Rest => 0,
+        })
+        .sum();
+    let between =
+        |whole: u16| gap(whole) * u16::try_from(columns.len().saturating_sub(1)).unwrap_or(0);
+    // The gap grows with the list, so ask again at the width first found.
+    fixed + between(fixed + between(0))
 }
 
 /// How many cells each column has: what it asks for, and the rest for the one that takes it.

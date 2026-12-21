@@ -95,10 +95,7 @@ impl App {
         // taken for it.
         let asked = self.runs_asked.clone();
         self.runs_asked = self.runs_window();
-        let need = std::mem::replace(&mut self.need, Need::Nothing);
-        if need != Need::Nothing {
-            self.remake(need);
-        }
+        self.remake_now();
         self.scroll();
         let cases = self.page == Page::Speed;
         if cases != (before == Page::Speed) {
@@ -158,6 +155,14 @@ impl App {
         let down = at + NEAR >= rows && paged.offset + rows < paged.total;
         let key = &shown.item(at)?.key.0;
         (up || down).then(|| key.strip_prefix("run:").map(str::to_owned))?
+    }
+
+    /// Lists the page again now, where a step must know at once which row it holds.
+    pub(super) fn remake_now(&mut self) {
+        let need = std::mem::replace(&mut self.need, Need::Nothing);
+        if need != Need::Nothing {
+            self.remake(need);
+        }
     }
 
     fn remake(&mut self, need: Need) {

@@ -6,7 +6,7 @@ use crate::model::look::Tab;
 use crate::pages::{Copied, Page};
 use crate::shell::layout::Body;
 use crate::testing::{Stage, story};
-use crate::widgets::details::{TITLE, button};
+use crate::widgets::details::{Button, TITLE, button};
 use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -101,7 +101,7 @@ fn a_command_block_shows_what_c_copies() {
                 rows: crate::pages::Room::ALL,
             };
             let lines = shown.model.detail(&cx, at, room).lines;
-            let Some(head) = lines.iter().position(|l| button(l).is_some()) else {
+            let Some(head) = lines.iter().position(|l| button(l, Button::Copy).is_some()) else {
                 continue;
             };
             let Copied::Text { text, .. } = shown.model.copy(&cx, at) else {

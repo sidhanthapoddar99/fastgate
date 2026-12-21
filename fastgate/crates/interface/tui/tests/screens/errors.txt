@@ -7,19 +7,19 @@
  │ 4     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 41, 12%      │ │ ! 3 runs        │
  │ 5     │ │ in 1 project │ │ 2 projects │ │ was 9% ▲     │ │ 1 today         │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
- │ 7     │ ╭ Causes ─────────────────────────────── 5 of 15, all passing now ─╮
- │ ·     │ │    SINCE      CAUSE                     WHERE               LAST │
- │ ·     │ │▌✗  new 14:24  timed out after 30s wai…  ● harbor · web     14:24 │
- │ 8     │ │ ✗  new 13:12  assertion: create retur…  ● harbor · api     14:02 │
- │ 9 !1  │ │ !  new 13:48  uv was not found on PATH  ● lumen · gate     13:48 │
- │ ·     │ │ ~  2 Dec      deadline passed while t…  ● fastgate         11:08 │
- │ ·     │ │ ~  9 Dec      could not bind 127.0.0.…  ● lumen · unit       Thu │
+ │ 7     │ ╭ Causes ──────────────────────────────────────────────── 4 of 15 ─╮
+ │ ·     │ │    SINCE      KIND       TEST                WHERE          LAST │
+ │ ·     │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● web         14:24 │
+ │ 8     │ │ ✗  new 13:12  assertion  create_returns_201  ● api         14:02 │
+ │ 9 !1  │ │ !  new 13:48  not run    uv was not found …  ● gate        13:48 │
+ │ ·     │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate    11:08 │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
- │ ·     │ │ Test      sidebar: keeps its width                               │
- │       │ │                                                                  │
- │       │ │ │ timed out after 30s waiting for .sidebar                       │
- │       │ │                                                                  │
+ │ ·     │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
+ │ ?     │ │ Test      sidebar: keeps its width                               │
+ │ ·     │ │ │ timed out after 30s waiting for .sidebar                       │
+ │       │ │ ── Run it again ──────────────────────────────── [copy] c copies │
+ │       │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its     │
+ │       │ │ │ width'                                                         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open log  / find  c copy  t range           ? explain  q quit
@@ -32,38 +32,38 @@
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ─────────────────── ✗ failing ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Test      sidebar: keeps its width     │
- │                    │ │▌✗ new 14:24 timed out after … ● web        14:24 │ │ Kind      failed                       │
- │ Remote CI        · │ │ ✗ new 13:12 assertion: creat… ● api        14:02 │ │                                        │
- │ Slop guard       · │ │ ! new 13:48 uv was not found… ● gate       13:48 │ │ ── Why ─────────────────────────────── │
- │                    │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ │ timed out after 30s waiting for      │
- │ Settings           │ │ ~ 9 Dec     could not bind 1… ● unit         Thu │ │ │ .sidebar                             │
- │ In force         8 │ │ ✓ 11 Dec    assertion: renam… ● api          Fri │ │                                        │
- │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● lint         Fri │ │ Where     tests/sidebar.spec.ts:31:5   │
- │ Project          · │ │ ✓ 7 Dec     connection refus… ● api          Fri │ │           web                          │
- │ Project local    · │ │ ✓ 11 Dec    assertion: left … ● fastgate     Fri │ │                                        │
- │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● types        Thu │ │ slot-3    failed 14:24, and no pass is │
- │                    │ │ ✓ 10 Dec    no space left on… ● build        Thu │ │           kept                         │
- │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● web          Wed │ │                                        │
- │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● lint         Tue │ │ Met       once                         │
- │                    │ │ ✓ 8 Dec     the committed co… ● vector       Tue │ │                                        │
- │ Machine            │ │ ✓ 7 Dec     link target `10_… ● rust         Mon │ │ Log       …b/1a24177b0c5-42d1e/web.log │
- │ Processor      72% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ── Run it again ────── [copy] c copies │
- │ 18.8/23.1/32       │ │                                                  │ │ │ fastgate run --no-fail-fast web      │
- │                    │ │                                                  │ │ │ --case 'sidebar: keeps its width'    │
- │ Memory         65% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 15, all passing now ─╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
+ │                    │ │▌✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
+ │ Remote CI        · │ │ ✗ failing     new 13:12  assertion  create_returns_201        ● harbor · api          14:02 │
+ │ Slop guard       · │ │ ! not run     new 13:48  not run    uv was not found on PATH  ● lumen · gate          13:48 │
+ │                    │ │ ~ sometimes   2 Dec      failed     a_full_machine_waits      ● fastgate · fastgate   11:08 │
+ │ Settings           │ │ ~ sometimes   9 Dec      failed     binds_once                ● lumen · unit            Thu │
+ │ In force         8 │ │ ✓ passes now  11 Dec     assertion  rename_returns_200        ● harbor · api            Fri │
+ │ Global        !1 9 │ │ ✓ passes now  11 Dec     failed     unused variable: `grant`  ● fastgate · lint         Fri │
+ │ Project          · │ │ ✓ passes now  7 Dec      failed     reindex_while_reading     ● harbor · api            Fri │
+ │ Project local    · │ │ ✓ passes now  11 Dec     assertion  a_prefix_matches_its_wo…  ● fastgate · fastgate     Fri │
+ │ Export           · │ │ ✓ passes now  10 Dec     failed     case                      ● harbor · types          Thu │
+ │                    │ │ ✓ passes now  10 Dec     failed     case                      ● docs-site · build       Thu │
+ │ Help             ? │ │ ✓ passes now  9 Dec      failed     case                      ● harbor · web            Wed │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
+ │ Machine            │ │ Test      sidebar: keeps its width                                                          ▐
+ │ Processor      72% │ │ Kind      failed                                                                            ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             ▐
+ │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ │ timed out after 30s waiting for .sidebar                                                  ▐
+ │ Memory         65% │ │                                                                                             ▐
+ │ ━━━━━━━━━━━╸────── │ │ Where     tests/sidebar.spec.ts:31:5 · web                                                  ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                                             ▐
+ │                    │ │ slot-3    failed 14:24, and no pass is kept                                                 │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ Met       once                                                                              │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log                    │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 6 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === 160 by 48 ===
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -74,26 +74,26 @@
  │ Speed            4 │ │ both in harbor     │ │ in harbor and lumen     │ │ a day ▃▆▅▆▅▆▅ was 9% ▲     │ │ came back after a pass     │ │ 1 today            │
  │ Disk             5 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────╯
  │ Analytics        6 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────── ✗ failing ─╮
- │ Improve          7 │ │ NOW           SINCE      CAUSE                     WHERE          LAST │ │ Test      sidebar: keeps its width                       │
- │                    │ │▌✗ failing     new 14:24  timed out after 30s wai…  ● web         14:24 │ │ Kind      failed                                         │
- │ Remote CI        · │ │ ✗ failing     new 13:12  assertion: create retur…  ● api         14:02 │ │                                                          │
- │ Slop guard       · │ │ ! not run     new 13:48  uv was not found on PATH  ● gate        13:48 │ │ ── Why ───────────────────────────────────────────────── │
- │                    │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ │ timed out after 30s waiting for .sidebar               │
- │ Settings           │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● unit          Thu │ │                                                          │
- │ In force         8 │ │ ✓ passes now  11 Dec     assertion: rename retur…  ● api           Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web               │
- │ Global        !1 9 │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● lint          Fri │ │                                                          │
- │ Project          · │ │ ✓ passes now  7 Dec      connection refused (os …  ● api           Fri │ │ slot-3    failed 14:24, and no pass is kept              │
- │ Project local    · │ │ ✓ passes now  11 Dec     assertion: left ["s"], …  ● fastgate      Fri │ │                                                          │
- │ Export           · │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● types         Thu │ │ Met       once                                           │
- │                    │ │ ✓ passes now  10 Dec     no space left on device…  ● build         Thu │ │                                                          │
- │ Help             ? │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● web           Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Integrations     · │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● lint          Tue │ │                                                          │
- │                    │ │ ✓ passes now  8 Dec      the committed contract …  ● vector        Tue │ │ ── Run it again ──────────────────────── [copy] c copies │
- │                    │ │ ✓ passes now  7 Dec      link target `10_setup.m…  ● rust          Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      sidebar: keeps its width                       │
+ │                    │ │▌✗  new 14:24  failed     sidebar: keeps it…  ● harbor · web      14:24 │ │ Kind      failed                                         │
+ │ Remote CI        · │ │ ✗  new 13:12  assertion  create_returns_201  ● harbor · api      14:02 │ │                                                          │
+ │ Slop guard       · │ │ !  new 13:48  not run    uv was not found …  ● lumen · gate      13:48 │ │ ── Why ───────────────────────────────────────────────── │
+ │                    │ │ ~  2 Dec      failed     a_full_machine_wa…  ● fastgate          11:08 │ │ │ timed out after 30s waiting for .sidebar               │
+ │ Settings           │ │ ~  9 Dec      failed     binds_once          ● lumen · unit        Thu │ │                                                          │
+ │ In force         8 │ │ ✓  11 Dec     assertion  rename_returns_200  ● harbor · api        Fri │ │ Where     tests/sidebar.spec.ts:31:5 · web               │
+ │ Global        !1 9 │ │ ✓  11 Dec     failed     unused variable: …  ● fastgate · lint     Fri │ │                                                          │
+ │ Project          · │ │ ✓  7 Dec      failed     reindex_while_rea…  ● harbor · api        Fri │ │ slot-3    failed 14:24, and no pass is kept              │
+ │ Project local    · │ │ ✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate            Fri │ │                                                          │
+ │ Export           · │ │ ✓  10 Dec     failed     case                ● harbor · types      Thu │ │ Met       once                                           │
+ │                    │ │ ✓  10 Dec     failed     case                ● build               Thu │ │                                                          │
+ │ Help             ? │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Integrations     · │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
+ │                    │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────── [copy] c copies │
+ │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps │
  │                    │ │                                                                        │ │ │ its width'                                             │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
+ │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3                            │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -112,7 +112,7 @@
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                                                             ? explain  q quit
 === a broken file, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -122,38 +122,38 @@
  │                    │ │ ✗ 3 causes         │ │ 4 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs              │
  │ Speed            4 │ │ all in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today               │
  │ Disk             5 │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ─────────────────── ✗ failing ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Kind      failed                       │
- │                    │ │▌✗ new 13:12 error[E0425]: ca… ● api +3     14:27 │ │                                        │
- │ Remote CI        · │ │ ✗ new 14:24 timed out after … ● web        14:24 │ │ ── Why ─────────────────────────────── │
- │ Slop guard       · │ │ ✗ new 13:12 assertion: creat… ● api        14:02 │ │ │ error[E0425]: cannot find value      │
- │                    │ │ ! new 13:48 uv was not found… ● gate       13:48 │ │ │ `limit` in this scope                │
- │ Settings           │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ │ |                                    │
- │ In force         8 │ │ ~ 9 Dec     could not bind 1… ● unit         Thu │ │ │ 12 | total.min(limit)                │
- │ Global        !1 9 │ │ ✓ 11 Dec    assertion: renam… ● api          Fri │ │ │ | ^^^^^ not found in this scope      │
- │ Project          · │ │ ✓ 11 Dec    unused variable:… ● lint         Fri │ │                                        │
- │ Project local    · │ │ ✓ 7 Dec     connection refus… ● api          Fri │ │ Where     crates/core/src/lib.rs:12:5  │
- │ Export           · │ │ ✓ 11 Dec    assertion: left … ● fastgate     Fri │ │           api, web, worker and cli     │
- │                    │ │ ✓ 10 Dec    expected `u64`, … ● types        Thu │ │                                        │
- │ Help             ? │ │ ✓ 10 Dec    no space left on… ● build        Thu │ │ slot-2    passed 12:40 at commit       │
- │ Integrations     · │ │ ✓ 9 Dec     snapshot differs… ● web          Wed │ │           4be19c2, failed 14:27, and   │
- │                    │ │ ✓ 8 Dec     unresolved impor… ● lint         Tue │ │           not passed since             │
- │ Machine            │ │ ✓ 8 Dec     the committed co… ● vector       Tue │ │                                        │
- │ Processor      72% │ │ ✓ 7 Dec     link target `10_… ● rust         Mon │ │ Met       in at least 5 runs, first    │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           13:12 at 90ad7f1             │
- │ 18.8/23.1/32       │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Log       …b/1a2416f2a10-41d07/api.log │
- │ Memory         65% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ ── Run it again ────── [copy] c copies │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ │ fastgate run api                     │
- │                    │ │                                                  │ │                                        │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 16, all passing now ─╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                  WHERE                        LAST │
+ │                    │ │▌✗ failing     new 13:12  failed     error[E0425]: canno…  ● harbor · api and 3 more   14:27 │
+ │ Remote CI        · │ │ ✗ failing     new 14:24  failed     sidebar: keeps its …  ● harbor · web              14:24 │
+ │ Slop guard       · │ │ ✗ failing     new 13:12  assertion  create_returns_201    ● harbor · api              14:02 │
+ │                    │ │ ! not run     new 13:48  not run    uv was not found on…  ● lumen · gate              13:48 │
+ │ Settings           │ │ ~ sometimes   2 Dec      failed     a_full_machine_waits  ● fastgate · fastgate       11:08 │
+ │ In force         8 │ │ ~ sometimes   9 Dec      failed     binds_once            ● lumen · unit                Thu │
+ │ Global        !1 9 │ │ ✓ passes now  11 Dec     assertion  rename_returns_200    ● harbor · api                Fri │
+ │ Project          · │ │ ✓ passes now  11 Dec     failed     unused variable: `g…  ● fastgate · lint             Fri │
+ │ Project local    · │ │ ✓ passes now  7 Dec      failed     reindex_while_readi…  ● harbor · api                Fri │
+ │ Export           · │ │ ✓ passes now  11 Dec     assertion  a_prefix_matches_it…  ● fastgate · fastgate         Fri │
+ │                    │ │ ✓ passes now  10 Dec     failed     case                  ● harbor · types              Thu │
+ │ Help             ? │ │ ✓ passes now  10 Dec     failed     case                  ● docs-site · build           Thu │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
+ │ Machine            │ │ Kind      failed                                                                            ▐
+ │ Processor      72% │ │                                                                                             ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │ 18.8/23.1/32       │ │ │ error[E0425]: cannot find value `limit` in this scope                                     ▐
+ │                    │ │ │ |                                                                                         ▐
+ │ Memory         65% │ │ │ 12 | total.min(limit)                                                                     ▐
+ │ ━━━━━━━━━━━╸────── │ │ │ | ^^^^^ not found in this scope                                                           ▐
+ │ 18.6/41.3/64.0 GiB │ │                                                                                             ▐
+ │                    │ │ Where     crates/core/src/lib.rs:12:5 · api, web, worker and cli                            │
+ │ Writes    212 MB/s │ │                                                                                             │
+ │                    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:27, and not passed since                │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │ Met       in at least 5 runs, first 13:12 at 90ad7f1                                        │
+ ╰────────────────────╯ ╰───────────────────────────────────────────────────────────────── ↓ 8 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === some tests passed since, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭────────────────────╮  Errors   What fails, how often, and since when?
@@ -163,38 +163,38 @@
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ─────────────────── ✗ failing ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Test      projects::create_returns_201 ▐
- │                    │ │ ✗ new 14:24 timed out after … ● web        14:24 │ │ Kind      assertion                    ▐
- │ Remote CI        · │ │▌✗ new 13:12 assertion: creat… ● api        14:02 │ │                                        ▐
- │ Slop guard       · │ │ ! new 13:48 uv was not found… ● gate       13:48 │ │ ── Why ─────────────────────────────── ▐
- │                    │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ │ assertion `left == right` failed:    ▐
- │ Settings           │ │ ~ 9 Dec     could not bind 1… ● unit         Thu │ │ │ create returns 201                   ▐
- │ In force         8 │ │ ✓ 11 Dec    assertion: renam… ● api          Fri │ │ Compared  left   409                   ▐
- │ Global        !1 9 │ │ ✓ 11 Dec    unused variable:… ● lint         Fri │ │           right  201                   ▐
- │ Project          · │ │ ✓ 7 Dec     connection refus… ● api          Fri │ │                  ^ first difference    ▐
- │ Project local    · │ │ ✓ 11 Dec    assertion: left … ● fastgate     Fri │ │                                        ▐
- │ Export           · │ │ ✓ 10 Dec    expected `u64`, … ● types        Thu │ │ Where     …api/tests/projects.rs:118:9 ▐
- │                    │ │ ✓ 10 Dec    no space left on… ● build        Thu │ │           api                          ▐
- │ Help             ? │ │ ✓ 9 Dec     snapshot differs… ● web          Wed │ │                                        ▐
- │ Integrations     · │ │ ✓ 8 Dec     unresolved impor… ● lint         Tue │ │ slot-2    passed 12:40 at commit       ▐
- │                    │ │ ✓ 8 Dec     the committed co… ● vector       Tue │ │           4be19c2, failed 14:02, and   ▐
- │ Machine            │ │ ✓ 7 Dec     link target `10_… ● rust         Mon │ │           not passed since             ▐
- │ Processor      72% │ │                                                  │ │           Some tests passed since      ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           (14:07), but no full run     ▐
- │ 18.8/23.1/32       │ │                                                  │ │           has.                         ▐
- │                    │ │                                                  │ │                                        ▐
- │ Memory         65% │ │                                                  │ │ Met       in 4 runs, first 13:12 at    ▐
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │           90ad7f1                      ▐
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        ▐
- │                    │ │                                                  │ │ Also in   projects::create_twice       ▐
- │ Writes    212 MB/s │ │                                                  │ │           projects::rename_keeps_id    │
- │                    │ │                                                  │ │                                        │
- │ fastgate slot-3    │ │                                                  │ │ Log       …b/1a2416f2a10-41d07/api.log │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 4 below, J or the wheel ─╯
+ │ Analytics        6 │ ╭ Causes ───────────────────────────────────────────────────────── 12 of 15, all passing now ─╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
+ │                    │ │ ✗ failing     new 14:24  failed     sidebar: keeps its width  ● harbor · web          14:24 │
+ │ Remote CI        · │ │▌✗ failing     new 13:12  assertion  create_returns_201        ● harbor · api          14:02 │
+ │ Slop guard       · │ │ ! not run     new 13:48  not run    uv was not found on PATH  ● lumen · gate          13:48 │
+ │                    │ │ ~ sometimes   2 Dec      failed     a_full_machine_waits      ● fastgate · fastgate   11:08 │
+ │ Settings           │ │ ~ sometimes   9 Dec      failed     binds_once                ● lumen · unit            Thu │
+ │ In force         8 │ │ ✓ passes now  11 Dec     assertion  rename_returns_200        ● harbor · api            Fri │
+ │ Global        !1 9 │ │ ✓ passes now  11 Dec     failed     unused variable: `grant`  ● fastgate · lint         Fri │
+ │ Project          · │ │ ✓ passes now  7 Dec      failed     reindex_while_reading     ● harbor · api            Fri │
+ │ Project local    · │ │ ✓ passes now  11 Dec     assertion  a_prefix_matches_its_wo…  ● fastgate · fastgate     Fri │
+ │ Export           · │ │ ✓ passes now  10 Dec     failed     case                      ● harbor · types          Thu │
+ │                    │ │ ✓ passes now  10 Dec     failed     case                      ● docs-site · build       Thu │
+ │ Help             ? │ │ ✓ passes now  9 Dec      failed     case                      ● harbor · web            Wed │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ──────────────────────────────────────────────────────────────────────── ✗ failing ─╮
+ │ Machine            │ │ Test      projects::create_returns_201                                                      ▐
+ │ Processor      72% │ │ Kind      assertion                                                                         ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             ▐
+ │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ │ assertion `left == right` failed: create returns 201                                      ▐
+ │ Memory         65% │ │ Compared  left   409                                                                        ▐
+ │ ━━━━━━━━━━━╸────── │ │           right  201                                                                        │
+ │ 18.6/41.3/64.0 GiB │ │                  ^ first difference                                                         │
+ │                    │ │                                                                                             │
+ │ Writes    212 MB/s │ │ Where     crates/api/tests/projects.rs:118:9 · api                                          │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │ slot-2    passed 12:40 at commit 4be19c2, failed 14:02, and not passed since                │
+ │ ○ this project     │ │           Some tests passed since (14:07), but no full run has.                             │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 13 below, J or the wheel ─╯
 
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  o its run  p project  t range                     ? explain  q quit
 === nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
  ╭───────╮  Errors   What fails, how often, and since when?
@@ -255,18 +255,18 @@
  │ 5     │ │ in 1 project │ │ 2 projects │ │ not counted before │ │ 1 today   │
  │ 6     │ ╰──────────────╯ ╰────────────╯ ╰────────────────────╯ ╰───────────╯
  │ 7     │ ╭ Causes ──────────────────────────────────────────────────────────╮
- │ ·     │ │    SINCE      CAUSE                     WHERE               LAST │
- │ ·     │ │▌✓  3 Dec      assertion: Output {…} ·…  ● cli-tests        3 Dec │
+ │ ·     │ │    SINCE      KIND       TEST                WHERE          LAST │
+ │ ·     │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests   3 Dec │
  │ 8     │ │                                                                  │
  │ 9 !1  │ │                                                                  │
  │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ Details ────────────────────────────────────────── ✓ passes now ─╮
- │ ·     │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leav… │
- │       │ │                                                                  │
+ │ ·     │ ╭ Details ────────────────────────────────────────── ✓ passes now ─╮
+ │ ?     │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leav… │
+ │ ·     │ │                                                                  │
  │       │ │ │ assertion `left != right` failed: Output { and 9 more lines    │
  │       │ │ Compared  left   Some(0) and 2 more lines                        │
+ │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
@@ -279,36 +279,36 @@
  │                    │ │ ✗ 2 causes         │ │ 3 causes          │ │ 68 of 645, 11%         │ │ ! 4 runs            │
  │ Speed            4 │ │ both in harbor     │ │ in 2 projects     │ │ not counted before     │ │ 1 today             │
  │ Disk             5 │ ╰────────────────────╯ ╰───────────────────╯ ╰────────────────────────╯ ╰─────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ──────────────── ✓ passes now ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Test      verdict_cache::interrupted:: ▐
- │                    │ │▌✓ 3 Dec     assertion: Outpu… ● cli-tests  3 Dec │ │           an_interrupted_audit_leaves… ▐
- │ Remote CI        · │ │                                                  │ │ Kind      assertion                    ▐
- │ Slop guard       · │ │                                                  │ │                                        ▐
- │                    │ │                                                  │ │ ── Why ─────────────────────────────── ▐
- │ Settings           │ │                                                  │ │ │ assertion `left != right` failed:    ▐
- │ In force         8 │ │                                                  │ │ │ Output {                             ▐
- │ Global        !1 9 │ │                                                  │ │ │   status:                            ▐
- │ Project          · │ │                                                  │ │ │   ExitStatus(unix_wait_status(0)),   ▐
- │ Project local    · │ │                                                  │ │ │   stdout:                            ▐
- │ Export           · │ │                                                  │ │ │     {                                ▐
- │                    │ │                                                  │ │ │       "schema_version": 1,           ▐
- │ Help             ? │ │                                                  │ │ │       "command": "check",            ▐
- │ Integrations     · │ │                                                  │ │ │       "ok": true,                    ▐
- │                    │ │                                                  │ │ │       "exit_code": 0,                ▐
- │ Machine            │ │                                                  │ │ │       "summary": {                   ▐
- │ Processor      72% │ │                                                  │ │ │         "file":                      ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ │         "/tmp/.fastgate-1000…        ▐
- │ 18.8/23.1/32       │ │                                                  │ │ Compared  left   Some(0)               ▐
- │                    │ │                                                  │ │           right  Some(0)               ▐
- │ Memory         65% │ │                                                  │ │                  the two are equal     ▐
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ Where     …t_cache/interrupted.rs:28:5 │
- │                    │ │                                                  │ │           cli-tests                    │
- │ Writes    212 MB/s │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ slot-1    failed 3 Dec 10:30, passed   │
- │ fastgate slot-3    │ │                                                  │ │           again 3 Dec 11:00            │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 9 below, J or the wheel ─╯
+ │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                   WHERE                       LAST │
+ │                    │ │▌✓ passes now  3 Dec      assertion  an_interrupted_audit…  ● fastgate · cli-tests     3 Dec │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
+ │ Machine            │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result                 ▐
+ │ Processor      72% │ │ Kind      assertion                                                                         ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             ▐
+ │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ │ assertion `left != right` failed: Output {                                                ▐
+ │ Memory         65% │ │ │   status: ExitStatus(unix_wait_status(0)),                                                │
+ │ ━━━━━━━━━━━╸────── │ │ │   stdout:                                                                                 │
+ │ 18.6/41.3/64.0 GiB │ │ │     {                                                                                     │
+ │                    │ │ │       "schema_version": 1,                                                                │
+ │ Writes    212 MB/s │ │ │       "command": "check",                                                                 │
+ │                    │ │ │       "ok": true,                                                                         │
+ │ fastgate slot-3    │ │ │       "exit_code": 0,                                                                     │
+ │ ○ this project     │ │ │       "summary": {                                                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 19 below, J or the wheel ─╯
  find: unix_wait▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear
 === a printed value, 160 by 48 ===
@@ -321,8 +321,8 @@
  │ Speed            4 │ │ both in harbor     │ │ in harbor and lumen     │ │ not counted before     │ │ came back after a pass     │ │ 1 today                │
  │ Disk             5 │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────╯
  │ Analytics        6 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ Details ────────────────────────────────── ✓ passes now ─╮
- │ Improve          7 │ │ NOW           SINCE      CAUSE                     WHERE          LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud │
- │                    │ │▌✓ passes now  3 Dec      assertion: Output {…} ·…  ● cli-tests   3 Dec │ │           it_leaves_no_result                            │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                LAST │ │ Test      verdict_cache::interrupted::an_interrupted_aud │
+ │                    │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests         3 Dec │ │           it_leaves_no_result                            │
  │ Remote CI        · │ │                                                                        │ │ Kind      assertion                                      │
  │ Slop guard       · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ ── Why ───────────────────────────────────────────────── │
@@ -354,8 +354,8 @@
  │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leav │
  │                    │ │                                                                        │ │ │ es_no_result'                                          │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │                                                          │
- │ fastgate slot-3    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
+ │ fastgate slot-3    │ │                                                                        │ │ Its newest run is not among the runs listed.             │
  │ ○ this project     │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
  find: unix_wait▏   1 of 18 match
@@ -370,8 +370,8 @@
  │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ not counted before                 │ │ came back after a pass                 │ │ 1 today                            │
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
- │ Improve          7 │ │ NOW           SINCE      CAUSE                     WHERE            FILE              RUNS EVER    LAST │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result         │
- │                    │ │▌✓ passes now  3 Dec      assertion: Output {…} ·…  ● cli-tests      interrupted.rs            1   3 Dec │ │ Kind      assertion                                                                 │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      verdict_cache::interrupted::an_interrupted_audit_leaves_no_result         │
+ │                    │ │▌✓  3 Dec      assertion  an_interrupted_au…  ● cli-tests            interrupted.rs            1   3 Dec │ │ Kind      assertion                                                                 │
  │ Remote CI        · │ │                                                                                                         │ │                                                                                     │
  │ Slop guard       · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ │ assertion `left != right` failed: Output {                                        │
@@ -400,8 +400,8 @@
  │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast cli-tests --case                                      │
  │ Memory         65% │ │                                                                                                         │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'               │
  │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
- │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ Writes    212 MB/s │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ fastgate slot-3    │ │                                                                                                         │ │                                                                                     │
@@ -419,8 +419,8 @@
  │ Speed            4 │ │ both in harbor                 │ │ in harbor and lumen                 │ │ a day ▃▆▅▆▅▆▅ was 9% ▲                 │ │ came back after a pass                 │ │ 1 today                        │
  │ Disk             5 │ ╰────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────╯
  │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────────────────╮ ╭ Details ───────────────────────────────────────────────────────────── ✓ passes now ─╮
- │ Improve          7 │ │ NOW           SINCE      CAUSE                     WHERE            FILE              RUNS EVER    LAST │ │ Test      unseen::spelled::a_prefix_matches_its_word                                │
- │                    │ │▌✓ passes now  11 Dec     assertion: left ["s"], …  ● fastgate       spelled.rs:144            2     Fri │ │ Kind      assertion                                                                 │
+ │ Improve          7 │ │    SINCE      KIND       TEST                WHERE                  FILE              RUNS EVER    LAST │ │ Test      unseen::spelled::a_prefix_matches_its_word                                │
+ │                    │ │▌✓  11 Dec     assertion  a_prefix_matches_…  ● fastgate · fastgate  spelled.rs:144            2     Fri │ │ Kind      assertion                                                                 │
  │ Remote CI        · │ │                                                                                                         │ │                                                                                     │
  │ Slop guard       · │ │                                                                                                         │ │ ── Why ──────────────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ │ assertion `left == right` failed                                                  │
@@ -440,8 +440,8 @@
  │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast fastgate --case                                       │
  │                    │ │                                                                                                         │ │ │ 'unseen::spelled::a_prefix_matches_its_word'                                      │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │                                                                                     │
+ │                    │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
+ │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │                                                                                     │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
@@ -467,36 +467,36 @@
  │                    │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
  │ Speed            4 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
  │ Disk             5 │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ──────────────── ✓ passes now ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Test      contract::names_no_change    │
- │                    │ │▌✓ 8 Dec     the committed co… ● vector       Tue │ │ Kind      failed                       │
- │ Remote CI        · │ │                                                  │ │                                        │
- │ Slop guard       · │ │                                                  │ │ ── Why ─────────────────────────────── │
- │                    │ │                                                  │ │ │ the committed contract names no      │
- │ Settings           │ │                                                  │ │ │ change: {                            │
- │ In force         8 │ │                                                  │ │ │   "schema_version": 1,               │
- │ Global        !1 9 │ │                                                  │ │ │   "command": "run",                  │
- │ Project          · │ │                                                  │ │ │   "ok": true,                        │
- │ Project local    · │ │                                                  │ │ │   "exit_code": 0,                    │
- │ Export           · │ │                                                  │ │ │   "run_id": "1797757765804"          │
- │                    │ │                                                  │ │ │ }                                    │
- │ Help             ? │ │                                                  │ │                                        │
- │ Integrations     · │ │                                                  │ │ Where     …ctor/tests/contract.rs:99:9 │
- │                    │ │                                                  │ │           vector                       │
- │ Machine            │ │                                                  │ │                                        │
- │ Processor      72% │ │                                                  │ │ slot-1    failed Tue 10:30, passed     │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           again Tue 11:00              │
- │ 18.8/23.1/32       │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Met       once                         │
- │ Memory         65% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ Log       …a22f0a1b2c-29e01/vector.log │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ ── Run it again ────── [copy] c copies │
- │ Writes    212 MB/s │ │                                                  │ │ │ fastgate run --no-fail-fast vector   │
- │                    │ │                                                  │ │ │ --case 'contract::names_no_change'   │
- │ fastgate slot-3    │ │                                                  │ │                                        │
- │ ○ this project     │ │                                                  │ │                                        │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                      WHERE                    LAST │
+ │                    │ │▌✓ passes now  8 Dec      failed     names_no_change           ● harbor · vector         Tue │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
+ │ Machine            │ │ Test      contract::names_no_change                                                         ▐
+ │ Processor      72% │ │ Kind      failed                                                                            ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             ▐
+ │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ │ the committed contract names no change: {                                                 ▐
+ │ Memory         65% │ │ │   "schema_version": 1,                                                                    ▐
+ │ ━━━━━━━━━━━╸────── │ │ │   "command": "run",                                                                       │
+ │ 18.6/41.3/64.0 GiB │ │ │   "ok": true,                                                                             │
+ │                    │ │ │   "exit_code": 0,                                                                         │
+ │ Writes    212 MB/s │ │ │   "run_id": "1797757765804"                                                               │
+ │                    │ │ │ }                                                                                         │
+ │ fastgate slot-3    │ │                                                                                             │
+ │ ○ this project     │ │ Where     crates/vector/tests/contract.rs:99:9 · vector                                     │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 12 below, J or the wheel ─╯
  find: contract▏   1 of 15 match
  ↑↓ move  Enter keep  Esc clear
 === an error value, 120 by 40 ===
@@ -508,35 +508,35 @@
  │                    │ │ ✗ 2 causes         │ │ 3 causes          │ │ 68 of 645, 11%         │ │ ! 4 runs            │
  │ Speed            4 │ │ both in harbor     │ │ in 2 projects     │ │ not counted before     │ │ 1 today             │
  │ Disk             5 │ ╰────────────────────╯ ╰───────────────────╯ ╰────────────────────────╯ ╰─────────────────────╯
- │ Analytics        6 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Details ──────────────── ✓ passes now ─╮
- │ Improve          7 │ │   SINCE     CAUSE             WHERE         LAST │ │ Test      config::own_boundaries::this ▐
- │                    │ │▌✓ 1 Dec     panic: called `R… ● rust       1 Dec │ │           _repository_loads            ▐
- │ Remote CI        · │ │                                                  │ │ Kind      panic                        ▐
- │ Slop guard       · │ │                                                  │ │                                        ▐
- │                    │ │                                                  │ │ ── Why ─────────────────────────────── ▐
- │ Settings           │ │                                                  │ │ │ called `Result::unwrap()` on an      ▐
- │ In force         8 │ │                                                  │ │ │ `Err` value: [                       ▐
- │ Global        !1 9 │ │                                                  │ │ │   Diagnostic {                       ▐
- │ Project          · │ │                                                  │ │ │     code: Code { id: "FG2060", exit: ▐
- │ Project local    · │ │                                                  │ │ │     Usage },                         ▐
- │ Export           · │ │                                                  │ │ │     cause: "this config is older     ▐
- │                    │ │                                                  │ │ │     than 0.4.0"                      ▐
- │ Help             ? │ │                                                  │ │ │   }                                  ▐
- │ Integrations     · │ │                                                  │ │ │ ]                                    ▐
- │                    │ │                                                  │ │                                        ▐
- │ Machine            │ │                                                  │ │ Where     …fig/own_boundaries.rs:77:41 ▐
- │ Processor      72% │ │                                                  │ │           rust                         ▐
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        ▐
- │ 18.8/23.1/32       │ │                                                  │ │ slot-1    failed 1 Dec 10:30, passed   ▐
- │                    │ │                                                  │ │           again 1 Dec 11:00            ▐
- │ Memory         65% │ │                                                  │ │                                        ▐
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │ Met       once                         ▐
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        ▐
- │                    │ │                                                  │ │ Log       …/1a22f0a1b2c-29e01/rust.log ▐
- │ Writes    212 MB/s │ │                                                  │ │                                        ▐
- │                    │ │                                                  │ │ ── Run it again ────── [copy] c copies ▐
- │ fastgate slot-3    │ │                                                  │ │ │ fastgate run --no-fail-fast rust     │
- │ ○ this project     │ │                                                  │ │ │ --case                               │
- ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰──────────── ↓ 2 below, J or the wheel ─╯
+ │ Analytics        6 │ ╭ Causes ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ NOW           SINCE      KIND       TEST                   WHERE                       LAST │
+ │                    │ │▌✓ passes now  1 Dec      panic      this_repository_loads  ● notebook · rust          1 Dec │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Settings           │ │                                                                                             │
+ │ In force         8 │ │                                                                                             │
+ │ Global        !1 9 │ │                                                                                             │
+ │ Project          · │ │                                                                                             │
+ │ Project local    · │ │                                                                                             │
+ │ Export           · │ │                                                                                             │
+ │                    │ │                                                                                             │
+ │ Help             ? │ │                                                                                             │
+ │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ───────────────────────────────────────────────────────────────────── ✓ passes now ─╮
+ │ Machine            │ │ Test      config::own_boundaries::this_repository_loads                                     ▐
+ │ Processor      72% │ │ Kind      panic                                                                             ▐
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             ▐
+ │ 18.8/23.1/32       │ │ ── Why ──────────────────────────────────────────────────────────────────────────────────── ▐
+ │                    │ │ │ called `Result::unwrap()` on an `Err` value: [                                            ▐
+ │ Memory         65% │ │ │   Diagnostic {                                                                            ▐
+ │ ━━━━━━━━━━━╸────── │ │ │     code: Code { id: "FG2060", exit: Usage },                                             ▐
+ │ 18.6/41.3/64.0 GiB │ │ │     cause: "this config is older than 0.4.0"                                              │
+ │                    │ │ │   }                                                                                       │
+ │ Writes    212 MB/s │ │ │ ]                                                                                         │
+ │                    │ │                                                                                             │
+ │ fastgate slot-3    │ │ Where     src/config/own_boundaries.rs:77:41 · rust                                         │
+ │ ○ this project     │ │                                                                                             │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────── ↓ 11 below, J or the wheel ─╯
  find: FG2060▏   1 of 18 match
  ↑↓ move  Enter keep  Esc clear

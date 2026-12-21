@@ -9,6 +9,7 @@ use crate::commands::{
 };
 use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
+use crate::selection::unseen::Settle;
 use clap::ArgMatches;
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_workspace::config::Loaded;
@@ -245,7 +246,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                (None, &BTreeMap::new()),
+                (None, &BTreeMap::new(), Settle::Save),
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
@@ -329,7 +330,7 @@ impl Inputs {
                 &self.repo,
                 (**changed).clone(),
                 Some(&inventory.tracked),
-                (None, configs),
+                (None, configs, Settle::Save),
             )?;
             let covered: Vec<_> = made
                 .plan

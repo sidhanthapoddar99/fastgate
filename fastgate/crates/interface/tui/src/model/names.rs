@@ -1,5 +1,5 @@
-//! Short names: a project without its ID, a worktree by its slot, and which project the folder in
-//! view belongs to.
+//! Short names: a project by its name, and by its folder where another project has the same
+//! name; a worktree by its slot; and which project the folder in view belongs to.
 
 use fastgate_status::{Part, Status};
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,8 +7,6 @@ use std::path::Path;
 
 /// Where a project keeps its other worktrees.
 const SLOTS: &str = ".worktrees";
-/// How many signs of the ID stay when two projects have one name.
-const KEPT: usize = 4;
 
 pub(crate) struct Names {
     short: BTreeMap<String, String>,
@@ -35,10 +33,20 @@ impl Names {
         let projects: Vec<String> = found.projects.into_iter().collect();
         let mut mains = BTreeSet::new();
         let mut alone = BTreeSet::new();
+        let mut folders = BTreeMap::new();
         for project in &projects {
             let trees = found.worktrees.iter().filter(|(_, id)| *id == project);
             let trees: Vec<&str> = trees.map(|(path, _)| path.as_str()).collect();
-            mains.extend(main(&trees, split_id(project).0));
+            let main = main(&trees, split_id(project).0);
+            // Without a main checkout, the shortest known one stands for the project's folder.
+            let shortest = trees
+                .iter()
+                .min_by_key(|path| path.len())
+                .map(|p| (*p).to_owned());
+            if let Some(folder) = main.clone().or(shortest) {
+                folders.insert(project.clone(), folder);
+            }
+            mains.extend(main);
             // A slot alone says that there is a main checkout beside it.
             if let [only] = trees.as_slice()
                 && split_slot(only).is_none()
@@ -47,7 +55,7 @@ impl Names {
             }
         }
         Self {
-            short: short(&projects),
+            short: short(&projects, &folders),
             projects,
             worktrees: found.worktrees,
             mains,
@@ -76,17 +84,13 @@ impl Names {
         &self.projects
     }
 
-    /// Without its ID. Two projects of one name keep four characters of it.
+    /// Its name, and where another project has the same name, the end of its folder that tells
+    /// them apart, as `fastgate (fast-gate)`. Every place that shows a project shows this.
     pub(crate) fn project(&self, id: &str) -> String {
         self.short
             .get(id)
             .cloned()
             .unwrap_or_else(|| split_id(id).0.to_owned())
-    }
-
-    /// The project's whole name, without its ID, however long.
-    pub(crate) fn full(&self, id: &str) -> String {
-        split_id(id).0.to_owned()
     }
 
     /// `slot-3`, or `main` for the project's main checkout. Any other folder keeps its own name.
@@ -234,7 +238,9 @@ fn split_id(project: &str) -> (&str, &str) {
     }
 }
 
-fn short(projects: &[String]) -> BTreeMap<String, String> {
+/// Each project's label: its name alone where no other project has it; else with the end of its
+/// folder that tells it from the others of that name; else, where no folder does, its whole ID.
+fn short(projects: &[String], folders: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut by_name: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
     for project in projects {
         by_name
@@ -244,24 +250,57 @@ fn short(projects: &[String]) -> BTreeMap<String, String> {
     }
     let mut out = BTreeMap::new();
     for (name, same) in by_name {
-        let longer: Vec<String> = same
+        if let [only] = same.as_slice() {
+            out.insert((*only).clone(), name.to_owned());
+            continue;
+        }
+        let parts: Vec<Vec<&str>> = same
             .iter()
-            .map(|project| match split_id(project).1.get(..KEPT) {
-                Some(id) => format!("{name}-{id}"),
-                None => (*project).clone(),
-            })
+            .map(|p| folders.get(*p).map_or_else(Vec::new, |f| above(f, name)))
             .collect();
-        let told_apart = longer.iter().collect::<BTreeSet<_>>().len() == longer.len();
-        for (project, longer) in same.iter().zip(longer) {
-            let shown = match () {
-                () if same.len() == 1 => name.to_owned(),
-                () if told_apart => longer,
-                () => (*project).clone(),
+        let ends: Vec<Option<String>> = (0..same.len()).map(|at| end(&parts, at)).collect();
+        for (project, end) in same.iter().zip(&ends) {
+            let told = end
+                .as_ref()
+                .filter(|end| ends.iter().filter(|e| e.as_ref() == Some(*end)).count() == 1);
+            let shown = match told {
+                Some(end) => format!("{name} ({end})"),
+                None => (*project).clone(),
             };
             out.insert((*project).clone(), shown);
         }
     }
     out
+}
+
+/// The folders of `path`, innermost first, without its last one where that is the project's
+/// name, because the name says it already.
+fn above<'a>(path: &'a str, name: &str) -> Vec<&'a str> {
+    let mut parts: Vec<&str> = path
+        .split(SEPARATORS)
+        .filter(|p| !p.is_empty())
+        .rev()
+        .collect();
+    if parts.first() == Some(&name) {
+        parts.remove(0);
+    }
+    parts
+}
+
+/// The fewest of `parts[at]`, innermost first, that no other's as many end with, joined as a
+/// path; all of them where fewer do not; `None` without any.
+fn end(parts: &[Vec<&str>], at: usize) -> Option<String> {
+    let mine = &parts[at];
+    let alone = |k: &usize| {
+        let others = parts.iter().enumerate().filter(|(other, _)| *other != at);
+        others
+            .into_iter()
+            .all(|(_, p)| p.get(..*k) != mine.get(..*k))
+    };
+    let k = (1..=mine.len()).find(alone).unwrap_or(mine.len());
+    let mut end: Vec<&str> = mine.get(..k)?.to_vec();
+    end.reverse();
+    (!end.is_empty()).then(|| end.join("/"))
 }
 
 #[cfg(test)]

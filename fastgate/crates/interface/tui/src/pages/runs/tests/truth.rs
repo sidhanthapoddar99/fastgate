@@ -54,20 +54,20 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
             let screen = screen(doc.clone(), size, "t t");
             let row = selected(&screen).to_owned();
             assert!(row.contains("long"), "{row}");
-            // A row of few columns leaves the bar and what it wrote to the detail, which has
-            // all its lines at this width when the window is tall enough.
-            let (bar, wrote) = match row.contains('╌') {
-                true => (row.clone(), row.clone()),
-                false => {
-                    let tall = super::screen(doc, (size.0, 60), "t t");
-                    let line = |name: &str| {
-                        tall.lines()
-                            .find(|l| l.contains(name))
-                            .unwrap_or_default()
-                            .to_owned()
-                    };
-                    (line("Time went"), line("Wrote"))
-                }
+            // A row of few columns leaves the bar, what it wrote or both to the detail, which
+            // has all its lines at this width when the window is tall enough.
+            let tall = super::screen(doc, (size.0, 60), "t t");
+            let told = |name: &str| {
+                let line = tall.lines().find(|l| l.contains(name));
+                line.unwrap_or_default().to_owned()
+            };
+            let bar = match row.contains('╌') {
+                true => row.clone(),
+                false => told("Time went"),
+            };
+            let wrote = match screen.contains("WROTE") {
+                true => row.clone(),
+                false => told("Wrote"),
             };
             assert!(bar.contains("╌╌╌") && !bar.contains('▒'), "{bar}");
             assert!(wrote.contains("unknown"), "what it wrote: {wrote}");
@@ -97,16 +97,13 @@ fn a_failed_row_says_what_broke_at_every_size() {
         let screen = screen(story(), size, "down ".repeat(11).as_str());
         // The detail of the widest window stands beside the list.
         let row: String = row(&screen, "Fri 16:48").chars().take(110).collect();
-        // A failed row keeps its bar and marks at its end how much failed; the detail says what.
-        match row.contains("failed") {
+        // A failed row with a bar marks at its end how much failed; the detail says what.
+        match row.contains(['▓', '█']) {
+            // How much failed stands after the mark where the bar's column has room, and on the
+            // detail's edge always.
             true => {
-                let mark = if size.0 < 100 {
-                    " ✗"
-                } else {
-                    "▒ ✗ 3 of 1,395"
-                };
-                assert!(row.contains(mark), "{row}");
-                assert!(row.contains(['▓', '█']), "{row}");
+                assert!(row.contains(" ✗"), "{row}");
+                says(&screen, &["3 of 1,395"]);
             }
             false => says(&screen, &["3 of 1,395", "rename returns 200"]),
         }

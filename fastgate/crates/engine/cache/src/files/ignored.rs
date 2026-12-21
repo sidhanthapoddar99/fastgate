@@ -317,6 +317,14 @@ impl Ignored {
     pub fn folder_stamps(&self) -> Option<[u8; 32]> {
         (!self.read_parents.is_empty()).then(|| digest(&self.read_parents))
     }
+
+    /// Each folder of a declared read, relative to the checkout's top, with the digest of its
+    /// stamp in hex, so two looks can name the folder whose stamp moved.
+    pub fn folder_stamp_rows(&self) -> BTreeMap<String, String> {
+        let row =
+            |(path, stamp): (&String, &[u8; 32])| (path.clone(), fastgate_base::hex::encode(stamp));
+        self.read_parents.iter().map(row).collect()
+    }
 }
 
 fn digest(digests: &Digests) -> [u8; 32] {

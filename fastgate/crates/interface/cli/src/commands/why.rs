@@ -87,7 +87,12 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
             runview::named(&loaded, std::slice::from_ref(name))?;
             let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
             let changed = m.get_one::<String>("changed").map(String::as_str);
-            let pick = runview::choose(&loaded, &opened, changed)?;
+            let pick = runview::choose(
+                &loaded,
+                &opened,
+                changed,
+                crate::selection::unseen::Settle::ReadOnly,
+            )?;
             explain::Selection::from_pick(&pick, name).map(|selection| explain::Target {
                 selection,
                 execution: None,

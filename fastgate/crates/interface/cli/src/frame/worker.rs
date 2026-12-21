@@ -100,6 +100,10 @@ pub(crate) struct TargetJob {
     /// that uses another target's build stores a pass only if its inputs did not move.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_snapshot: Option<String>,
+    /// The stamp of each folder of a declared read at the coordinator's starting snapshot, sent
+    /// with that snapshot, so a worker whose folders alone moved names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_folders: Option<std::collections::BTreeMap<String, String>>,
     /// When the coordinator took its starting snapshots, as Unix `(secs, nanos)`, and `None` when
     /// it took none. A shared build that is older than its inputs then names the files that
     /// changed later.
@@ -453,6 +457,7 @@ selection = "opt-in"
             shared_metadata: None,
             before_handoff: None,
             coordinator_snapshot: None,
+            coordinator_folders: None,
             started_at: None,
             steps: None,
         };
@@ -479,6 +484,7 @@ selection = "opt-in"
         assert!(decoded.target().is_some_and(|job| job.sample));
         let with_digest = WorkerPlan::Target(Box::new(TargetJob {
             coordinator_snapshot: Some("a".repeat(64)),
+            coordinator_folders: None,
             ..job.clone()
         }));
         let plain_len = serde_json::to_string(&WorkerPlan::Target(Box::new(job)))

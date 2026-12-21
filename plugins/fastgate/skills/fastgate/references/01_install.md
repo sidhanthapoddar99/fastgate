@@ -60,8 +60,8 @@ The test database server is replaced once on its first use after the update, bec
 
 Two limits of 0.4.3 stop the consumers of shared preparation steps with FG6025, though nothing is wrong:
 
-- An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`).
-- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected.
+- An image that `container-images` or a `[database]` names and that is missing from the machine. Pull the images first (`docker pull`). Gone in 0.4.4: such a target runs every time and stores nothing, and the other consumers go on.
+- A new `.pyc` file in a `__pycache__` folder under a target's declared `**` read, written by a Python program while the consumers wait. Set `PYTHONDONTWRITEBYTECODE=1` for that program. Installed packages in a virtual environment are not affected. Gone in 0.4.4: a `**` read leaves `__pycache__` out.
 
 Three database gaps of 0.4.3 are gone in 0.4.4, so update rather than work around them (`02_config.md` § A fresh database for each case):
 
