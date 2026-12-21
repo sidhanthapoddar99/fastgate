@@ -613,6 +613,7 @@ impl Lease {
         }
         let end = start_write_deadline(deadline);
         let mut record = previous.clone();
+        self.require_reservation()?;
         record.external_memory = std::num::NonZeroU64::new(self.external_memory());
         record
             .advance(LaunchMove::MarkLaunching {

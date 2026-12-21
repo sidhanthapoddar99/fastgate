@@ -86,6 +86,7 @@ impl Batch<'_> {
             grant: self.grant,
             capture: &workers.capture,
             held: &mut workers.held,
+            uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             cancelled: None,
             until: self.until,
@@ -137,20 +138,18 @@ impl SharedService {
             .begin_staging()
             .map_err(|_| "cannot allocate private service scratch")?;
         let handoff = Claimed::claim(&folder.join("handoff"))?;
-        let mut workers = Workers {
-            loss: Vec::new(),
-            servers: Vec::new(),
-            held: Vec::new(),
-            folders: Vec::new(),
-            secrets: Vec::new(),
-            exports: Default::default(),
-            until,
-            capture: Arc::new(capture),
-        };
+        let mut workers = Workers::new(capture, until);
         let ready = Instant::now()
             .checked_add(readiness)
             .ok_or("readiness deadline overflow")?;
-        match workers.start_service(loaded, name, grant, &handoff, order, (ready, cancel)) {
+        match workers.start_service(
+            loaded,
+            name,
+            (grant, parent),
+            &handoff,
+            order,
+            (ready, cancel),
+        ) {
             Ok(ticket) => Ok(Self { workers, ticket }),
             Err(why) => {
                 let mut faults = vec![why];
@@ -183,14 +182,15 @@ impl Workers {
         &mut self,
         loaded: &Loaded,
         name: &str,
-        grant: &dyn ResourceGrant,
+        (grant, parent): (&dyn ResourceGrant, Option<&fastgate_exec::isolation::Unit>),
         handoff: &Claimed,
         order: usize,
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, String> {
         let spec = &loaded.project.resource[name].value;
-        let intent = (!spec.supervised())
-            .then(|| cleanup::Intent::new(grant, loaded, name, order))
+        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), parent)?;
+        let intent = (warm.is_some() || !spec.supervised())
+            .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;
         let dir = match &intent {
             Some(i) => i.data.clone(),
@@ -203,19 +203,16 @@ impl Workers {
             grant,
             capture: &self.capture,
             held: &mut self.held,
+            uncertain: &self.uncertain,
             servers: &mut self.servers,
             cancelled: Some(cancel),
             until: ready,
             server_until: self.until,
         };
+        let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
+        copies.attach(warm);
         let generation = worker
-            .start(
-                intent,
-                spec,
-                None,
-                &mut super::copies::Copies::new(1, None, &mut self.exports)?,
-                grant.probe_check()?,
-            )?
+            .start(intent, spec, None, &mut copies, grant.probe_check()?)?
             .ok_or("expected a shared resource")?;
         let output = Exports {
             name: name.into(),

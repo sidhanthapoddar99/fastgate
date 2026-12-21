@@ -217,3 +217,16 @@ fn suites_that_fill_an_even_part_go_in_turns_rather_than_all_at_once() {
     let plan = floor::plan_at(0.0, &[], four.collect(), 0);
     assert_eq!(widths(&plan), [4, 4], "{plan:?}");
 }
+
+#[test]
+fn warm_allowances_leave_only_the_incremental_peer_charge() {
+    let m = Machine::fixed(32, 128 * GIB, budget(&machine()).floor + 20 * GIB);
+    let mut first = paced("a", (1, 24), 0);
+    let mut second = paced("b", (1, 24), 1);
+    second.ask.memory = 12 * GIB;
+    for t in [&mut first, &mut second] {
+        t.ask.shared_memory.insert("x".into(), 3 * GIB);
+    }
+    let plan = run(&m, &[], vec![first, second]);
+    assert_eq!(grants(&plan), [(12, 10), (12, 13)]);
+}

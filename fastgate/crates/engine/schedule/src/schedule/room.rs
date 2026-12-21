@@ -8,7 +8,7 @@
 //!   Independent usage reads cannot credit a grant: the kernel may already have returned
 //!   those bytes to available memory.
 
-use super::{Live, Reason, child::Children};
+use super::{Live, Reason, charges::Charges, child::Children};
 use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -40,6 +40,7 @@ pub(super) struct Room {
     busy: bool,
     pressure: Option<f64>,
     projects: BTreeMap<String, ProjectShare>,
+    paid: Charges,
     children: Children,
     slots: BTreeMap<String, (i64, i64)>,
     locks: BTreeMap<String, (u32, bool)>,
@@ -51,39 +52,34 @@ struct ProjectShare {
     checkouts: BTreeMap<PathBuf, Share>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Share {
     threads: i64,
-    memory: i64,
+    memory: Charges,
     cap: Cap,
 }
 
 impl Share {
-    fn free(self, cap: Cap, budget: &Budget) -> (i64, i64) {
+    fn free(&self, cap: Cap, budget: &Budget, ticket: &Ticket) -> (i64, i64) {
         let cap = self.cap.strictest(cap).resolved(budget);
         (
             cap.threads
                 .map_or(i64::MAX, |maximum| i64::from(maximum) - self.threads),
-            cap.memory
-                .map_or(i64::MAX, |maximum| as_i64(maximum) - self.memory),
+            cap.memory.map_or(i64::MAX, |maximum| {
+                as_i64(maximum) - as_i64(self.memory.other(ticket))
+            }),
         )
     }
 
-    fn charge(&mut self, threads: i64, memory: i64) {
+    fn charge(&mut self, t: &Ticket, threads: i64, memory: u64) {
         self.threads += threads;
-        self.memory = self.memory.saturating_add(memory);
+        self.memory.take(t, memory);
     }
 }
 
 impl Room {
     pub(super) fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
         let (held_threads, other_threads) = cpu_charges(machine, leases);
-        let held_memory = leases
-            .iter()
-            .filter(|l| super::machine_charge(&l.lease.ticket, leases))
-            .map(Live::charged)
-            .map(as_i64)
-            .fold(0_i64, i64::saturating_add);
         let over_threads = (other_threads - i64::from(budget.reserve_threads)).max(0);
         let mut room = Self {
             budget: *budget,
@@ -92,13 +88,14 @@ impl Room {
             available: machine.memory_available,
             threads: i64::from(budget.threads) - held_threads - over_threads,
             over_threads,
-            memory: as_i64(budget.memory) - held_memory,
-            live: as_i64(machine.memory_available) - held_memory,
+            memory: as_i64(budget.memory),
+            live: as_i64(machine.memory_available),
             floor: as_i64(budget.floor),
             alone: None,
             busy: false,
             pressure: machine.memory_full10,
             projects: BTreeMap::new(),
+            paid: Charges::default(),
             children: Children::from_live(leases),
             slots: BTreeMap::new(),
             locks: BTreeMap::new(),
@@ -135,7 +132,7 @@ impl Room {
     pub(super) fn reachable(&self, t: &Ticket) -> u32 {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
-        let cap = [project.map(|p| p.total), checkout.copied()]
+        let cap = [project.map(|p| &p.total), checkout]
             .into_iter()
             .flatten()
             .map(|share| share.cap)
@@ -198,6 +195,10 @@ impl Room {
         self.fit_claims(t, threads)
     }
 
+    pub(super) fn incremental(&self, t: &Ticket) -> u64 {
+        self.settled(t).saturating_sub(self.paid.covered(t))
+    }
+
     pub(super) fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
         if let Some(reason) = self.alone_blocks(t) {
             return Err(reason);
@@ -212,7 +213,7 @@ impl Room {
             return Err(Reason::Pressure { full10: p });
         }
         // Even a warm job can use its full grant. A forecast cannot fund another grant.
-        let need = self.settled(t);
+        let need = self.incremental(t);
         if self.live.saturating_sub(as_i64(need)) < self.floor {
             return Err(Reason::Floor {
                 available: self.live.max(0) as u64,
@@ -232,7 +233,7 @@ impl Room {
         }
         if memory < as_i64(need) {
             return Err(Reason::Memory {
-                need: t.ask.memory,
+                need,
                 free: memory.max(0) as u64,
             });
         }
@@ -270,14 +271,16 @@ impl Room {
     pub(super) fn share_fits(&self, t: &Ticket) -> Result<i64, Reason> {
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
-        let (project_threads, project_memory) = project
-            .map(|p| p.total)
-            .unwrap_or_default()
-            .free(t.cap, &self.budget);
-        let (local_threads, local_memory) = checkout
-            .copied()
-            .unwrap_or_default()
-            .free(t.checkout_cap, &self.budget);
+        let empty = Share::default();
+        let (project_threads, project_memory) =
+            project
+                .map(|p| &p.total)
+                .unwrap_or(&empty)
+                .free(t.cap, &self.budget, t);
+        let (local_threads, local_memory) =
+            checkout
+                .unwrap_or(&empty)
+                .free(t.checkout_cap, &self.budget, t);
         let credit = self.children.share_credit(t);
         let (threads, memory) = (
             project_threads
@@ -295,6 +298,8 @@ impl Room {
         }
         if memory < as_i64(t.ask.memory) {
             return Err(Reason::ShareMemory {
+                checkout: local_memory.saturating_add(as_i64(credit.checkout.1))
+                    < as_i64(t.ask.memory),
                 need: t.ask.memory,
                 free: memory.max(0) as u64,
             });
@@ -347,8 +352,7 @@ impl Room {
         Ok(())
     }
 
-    /// Takes a grant out of the room. Existing grants were already charged against both ledgers
-    /// when this room was made.
+    /// Takes a grant out of the room. Existing CPU grants were counted at construction.
     pub(super) fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
         self.busy |= !t.ask.claims_only();
         let top = self.children.charges_machine(t);
@@ -359,23 +363,26 @@ impl Room {
         if new {
             self.children.take(t, threads, memory);
         }
-        let (threads, memory) = (i64::from(threads), as_i64(memory));
-        if new && top {
-            self.threads -= threads;
-            self.memory -= memory;
-            self.live -= memory;
+        let threads = i64::from(threads);
+        if top {
+            if new {
+                self.threads -= threads;
+            }
+            let debit = as_i64(self.paid.take(t, memory));
+            self.memory = self.memory.saturating_sub(debit);
+            self.live = self.live.saturating_sub(debit);
         }
         self.note_share(t);
         let project = self.projects.entry(t.who.project.clone()).or_default();
         if !project_covered {
-            project.total.charge(threads, memory);
+            project.total.charge(t, threads, memory);
         }
         if !checkout_covered {
             project
                 .checkouts
                 .entry(t.who.worktree.clone())
                 .or_default()
-                .charge(threads, memory);
+                .charge(t, threads, memory);
         }
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));

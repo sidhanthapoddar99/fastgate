@@ -23,7 +23,11 @@ fn generate_project() -> Value {
     resource["allOf"] = serde_json::json!([{
         "if":{"required":["copies"],"properties":{"copies":{"minimum":2}}},
         "then":{"required":["ready"],"properties":{"ready":{"minItems":1},"share":{"const":"per-worker"}}}
+    },{
+        "if":{"required":["release"]},
+        "then":{"required":["prepare","ready"],"properties":{"prepare":{"minItems":1},"ready":{"minItems":1}}}
     }]);
+    resource["dependentRequired"] = serde_json::json!({"max-copies":["release"]});
     project
 }
 

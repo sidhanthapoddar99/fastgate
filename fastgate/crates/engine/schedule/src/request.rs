@@ -79,6 +79,14 @@ pub fn check_ask(ask: &Ask) -> fastgate_diag::Result<()> {
             "it asks for {} to {} threads; the most must not be below the least",
             ask.threads_min, ask.threads_max
         ))
+    } else if !ask.shared_memory.is_empty()
+        && (ask.external_minimum() >= ask.memory
+            || ask
+                .shared_memory
+                .iter()
+                .any(|(name, bytes)| name.is_empty() || *bytes == 0))
+    {
+        Some("shared services need named positive allowances and room for the runner".into())
     } else if ask.memory == 0 {
         Some("it asks for no memory".to_owned())
     } else {

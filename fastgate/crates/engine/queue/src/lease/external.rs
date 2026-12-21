@@ -17,6 +17,10 @@ impl Lease {
         self.memory() - self.runner_memory
     }
 
+    pub(crate) fn require_reservation(&self) -> Result<()> {
+        minimum(self.record(), self.external_memory())
+    }
+
     /// Reserve part of this root grant once, before launch, for independently capped services.
     /// Every process in the runner's slice shares the lower hard limit. The caller enforces
     /// the services' own limits and closes them before releasing this lease.
@@ -46,6 +50,7 @@ impl LaunchRecord {
     /// Recover the slice budget from the registration that actually launched the worker.
     pub(crate) fn runner_memory(&self, lease: &model::Lease) -> Result<u64> {
         let Some(bytes) = self.external_memory else {
+            minimum(lease, 0)?;
             return Ok(lease.grant.memory);
         };
         if self.registered != Some(lease.ticket.seq) || self.slice_dir.is_none() {
@@ -55,7 +60,15 @@ impl LaunchRecord {
     }
 }
 
+fn minimum(lease: &model::Lease, bytes: u64) -> Result<()> {
+    if bytes < lease.ticket.ask.external_minimum() {
+        return Err(refused("missing shared service reservation"));
+    }
+    Ok(())
+}
+
 fn split(lease: &model::Lease, bytes: NonZeroU64) -> Result<u64> {
+    minimum(lease, bytes.get())?;
     if lease.ticket.allocation_parent().is_some() || lease.ticket.explicit_share() {
         return Err(refused("external memory requires an owned root run slice"));
     }
@@ -78,4 +91,20 @@ fn external_split_requires_one_full_page_for_the_runner() {
     let lease = model::Lease::fixture(ticket, 1);
     assert!(split(&lease, NonZeroU64::new(page + 1).unwrap()).is_err());
     assert_eq!(split(&lease, NonZeroU64::new(page).unwrap()).unwrap(), page);
+}
+
+#[test]
+fn warm_allowances_are_carved_out_of_every_borrower() {
+    let page = crate::machine::runner_minimum_bytes();
+    let mut ticket = model::Ticket::fixture("external", 1, 4 * page);
+    ticket.ask.shared_memory.insert("mail".into(), 2 * page);
+    ticket.ask.shared_memory.insert("store".into(), page);
+    let lease = model::Lease::fixture(ticket, 1);
+    let start = LaunchRecord::for_ticket(&lease.ticket);
+    assert!(start.runner_memory(&lease).is_err());
+    assert!(split(&lease, NonZeroU64::new(2 * page).unwrap()).is_err());
+    assert_eq!(
+        split(&lease, NonZeroU64::new(3 * page).unwrap()).unwrap(),
+        page
+    );
 }

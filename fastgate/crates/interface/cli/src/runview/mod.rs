@@ -70,18 +70,15 @@ impl Picked {
             .iter()
             .flat_map(|n| loaded.config.execution_names(n))
         {
-            if let Some(resource) = loaded
-                .config
-                .runs
-                .get(name)
-                .and_then(|run| run.resources.first())
-            {
-                if matches!(
-                    loaded.config.runs[name].kind,
+            let Some(run) = loaded.config.runs.get(name) else {
+                continue;
+            };
+            if let Some(resource) = run.resources.first()
+                && !matches!(
+                    run.kind,
                     fastgate_workspace::config::RunKind::Command { .. }
-                ) {
-                    continue;
-                }
+                )
+            {
                 let why = format!(
                     "target `{name}` needs resource `{resource}`, but this launch is not yet supported."
                 );

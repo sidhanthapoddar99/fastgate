@@ -56,9 +56,10 @@ pub(super) fn fingerprint(
     root: &Path,
     names: BTreeSet<PathBuf>,
     until: Instant,
-    copy: Option<&Path>,
+    copy: Option<(&Path, bool)>,
 ) -> Result<String, String> {
     let mut hash = Sha256::new();
+    let mut directories = BTreeSet::new();
     for name in names {
         if Instant::now() >= until || fastgate_base::forbidden(&name) {
             return Err(CHANGED.into());
@@ -72,7 +73,7 @@ pub(super) fn fingerprint(
         let bytes = regular::read(&root.join(&name), 64 * 1024 * 1024)
             .map_err(|_| CHANGED)?
             .ok_or(CHANGED)?;
-        if let Some(dir) = copy {
+        if let Some((dir, durable)) = copy {
             let dest = dir.join(&name);
             std::fs::create_dir_all(dest.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
             let mut file = std::fs::File::create_new(&dest).map_err(|_| CHANGED)?;
@@ -80,6 +81,14 @@ pub(super) fn fingerprint(
             file.write_all(&bytes)
                 .and_then(|_| file.set_permissions(meta.permissions()))
                 .map_err(|_| CHANGED)?;
+            if durable {
+                file.sync_all().map_err(|_| CHANGED)?;
+                for folder in dest.ancestors().skip(1) {
+                    if !directories.insert(folder.to_owned()) || folder == dir {
+                        break;
+                    }
+                }
+            }
         }
         hash.update(fastgate_base::fs::file::attributes(&meta).to_le_bytes());
         let path = name.as_os_str().as_encoded_bytes();
@@ -87,6 +96,9 @@ pub(super) fn fingerprint(
         hash.update(path);
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
+    }
+    for folder in directories.into_iter().rev() {
+        fastgate_base::fs::atomic::flush_dir(&folder).map_err(|_| CHANGED)?;
     }
     Ok(fastgate_base::hex::encode(hash.finalize()))
 }

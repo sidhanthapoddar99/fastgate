@@ -3,7 +3,8 @@
 use crate::frame::worker::DatabaseWork;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
-use fastgate_run::session::ResourceGrant;
+use fastgate_run::session::{GenerationGuard, ResourceGrant};
+pub(super) mod kept;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
@@ -17,12 +18,13 @@ pub(crate) struct Grant<'a> {
     lease: Option<&'a Lease>,
     cancel: Option<CancelProbe>,
     slots: usize,
+    root: &'a std::path::Path,
     repository: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
 }
 
 impl<'a> Grant<'a> {
     pub(crate) fn new(
-        loaded: &Loaded,
+        loaded: &'a Loaded,
         home: &'a Home,
         project: &'a fastgate_store::ProjectId,
         held: Option<(&'a Lease, Option<&DatabaseWork>)>,
@@ -36,6 +38,7 @@ impl<'a> Grant<'a> {
                 lease: None,
                 cancel: None,
                 slots: 0,
+                root: &loaded.root,
                 repository: Default::default(),
             };
         };
@@ -60,6 +63,7 @@ impl<'a> Grant<'a> {
             lease: Some(lease),
             cancel: Some(lease.cancel_probe()),
             repository: Default::default(),
+            root: &loaded.root,
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
     }
@@ -71,6 +75,20 @@ impl<'a> Grant<'a> {
         self
     }
 
+    fn service_id(&self, name: &str, cost: u64) -> Result<String, String> {
+        let (root, prefix) = self
+            .repository(self.root)
+            .map(|(dir, prefix)| (dir.as_path(), prefix.as_str()))
+            .unwrap_or((self.root, ""));
+        super::funding::service_id(
+            self.lease()?.store(),
+            self.project.as_str(),
+            (root, prefix),
+            name,
+            cost,
+        )
+    }
+
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
             .filter(|_| self.slots > 0)
@@ -80,13 +98,95 @@ impl<'a> Grant<'a> {
 
 impl Journal for Grant<'_> {
     fn change(&self, old: Option<&str>, new: Option<&str>) -> Result<(), String> {
-        self.lease()?
-            .change_service(Entry::PREFIX, self.slots, old, new)
+        self.change_copy(old, new, None)
+    }
+}
+
+impl Grant<'_> {
+    fn change_copy(
+        &self,
+        old: Option<&str>,
+        new: Option<&str>,
+        held: Option<&Entry>,
+    ) -> Result<(), String> {
+        let lease = self.lease()?;
+        let ask = &lease.record().ticket.ask;
+        let root = self.home.root().to_str().ok_or("unknown resource home")?;
+        let ordinary = || {
+            let mut prefix = Entry::home_prefix(root);
+            prefix.push('{');
+            (prefix, self.slots.saturating_sub(ask.shared_memory.len()))
+        };
+        let owner = self.owner("command/1")?;
+        let entry = Entry::change_receipt(old, new, root, &owner)?;
+        if old.is_none() {
+            match (&entry.pin, held) {
+                (None, None) => {}
+                (Some(pin), Some(service))
+                    if *pin == fastgate_resources::Pin::for_service(service)?
+                        && entry.name == service.name
+                        && entry.memory == service.memory => {}
+                _ => return Err("a copy must pin the locked generation".into()),
+            }
+        }
+        let (prefix, limit) = if let Some(pin) = entry.pin {
+            if ask.shared_memory.get(&pin.service) != Some(&entry.memory)
+                || self.service_id(&entry.name, entry.memory)? != pin.service
+            {
+                return Err("unfunded prepared service".into());
+            }
+            let slot = super::funding::pool(&entry.name, &pin.service);
+            let limit = ask
+                .slots
+                .get(&slot)
+                .map_or(usize::MAX, |slot| slot.count as usize);
+            (Entry::pin_prefix(&entry.owner.home, &pin.service), limit)
+        } else {
+            ordinary()
+        };
+        lease
+            .change_service(&prefix, limit, old, new)
             .map_err(|d| d.cause)
     }
 }
 
 impl ResourceGrant for Grant<'_> {
+    fn kept(&self, name: &str, cost: u64) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
+        kept::claim(self, name, cost)
+    }
+
+    fn wait_kept(
+        &self,
+        name: &str,
+        cost: u64,
+        until: std::time::Instant,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
+        let key = self.service_id(name, cost)?;
+        let id = fastgate_base::RunId::new(&key).map_err(|e| e.cause)?;
+        let path = self.lease()?.store().lease_path(&id);
+        let Some(file) =
+            fastgate_base::fs::regular::open(&path).map_err(|_| "cannot open service lease")?
+        else {
+            return Ok(());
+        };
+        fastgate_base::fs::flock::FileLock::exclusive_until(
+            file,
+            until,
+            || {
+                if self.cancelled()
+                    || cancel.is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    Err("service wait cancelled".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| "could not wait for the prepared service".to_owned(),
+        )
+        .map(drop)
+    }
+
     fn request(&self, timeout: std::time::Duration) -> Result<(), String> {
         let Some(endpoint) = self.shared else {
             return Ok(());
@@ -121,10 +221,7 @@ impl ResourceGrant for Grant<'_> {
     }
     fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)> {
         self.repository
-            .get_or_init(|| {
-                let repo = fastgate_workspace::git::Repo::open(root).ok()?;
-                Some((repo.common_dir().ok()?, repo.prefix))
-            })
+            .get_or_init(|| super::funding::repository(root))
             .as_ref()
     }
     fn project(&self) -> &fastgate_store::ProjectId {

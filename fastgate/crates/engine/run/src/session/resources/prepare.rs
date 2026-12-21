@@ -112,7 +112,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn seed_key(
+    pub(super) fn seed_key(
         &self,
         spec: &ResourceDef,
         env: &Env,
@@ -133,7 +133,7 @@ impl Worker<'_> {
             return Ok(None);
         }
         let mut tools = BTreeMap::new();
-        for step in spec.identity.iter().chain(&spec.prepare) {
+        for step in spec.generation_commands() {
             let (discovery, chains) = self.tool_chains(step, env, &vars)?;
             discovery?;
             for chain in chains.into_values() {

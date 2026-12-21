@@ -31,6 +31,10 @@ impl Session {
         Err("cannot cap a foreign recovery scope".into())
     }
 
+    pub fn recovery_parent(&self) -> Result<&Path, String> {
+        Err("cannot recover a foreign scope".into())
+    }
+
     pub fn recovery_scope(&self) -> Result<String, String> {
         Err("cleanup requires an independently recoverable scope".into())
     }

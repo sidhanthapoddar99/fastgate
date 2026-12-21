@@ -16,7 +16,8 @@ mod per_file;
 mod resources;
 mod reuse;
 pub use resources::{
-    ResourceGrant, RunServices, SharedRequest, SharedTicket, recover_resource, resource_order,
+    GenerationGuard, ResourceGrant, RunServices, SharedRequest, SharedTicket, recover_resource,
+    resource_order,
 };
 pub(crate) mod search_path;
 mod steps;

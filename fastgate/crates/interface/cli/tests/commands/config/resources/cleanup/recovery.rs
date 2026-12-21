@@ -206,7 +206,7 @@ if sys.argv[1]=='first':
     });
 }
 
-fn interrupt_collector(
+pub(in crate::commands::config::resources) fn interrupt_collector(
     p: &Project,
     env: &[(&str, &str)],
     args: &[&str],

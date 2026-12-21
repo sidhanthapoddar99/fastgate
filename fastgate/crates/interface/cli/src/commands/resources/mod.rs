@@ -110,7 +110,7 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(home) = Home::existing(&fastgate_store::locate()?)?
         && let Some(queue) = Store::existing(&home.path(Area::Queue))?
     {
-        report.collect(&queue, &home, gc)?;
+        report.collect(&queue, &home, gc, &|| Ok(()))?;
     }
     Ok(report.outcome(gc))
 }

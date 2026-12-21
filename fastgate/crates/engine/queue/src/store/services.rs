@@ -2,6 +2,11 @@
 //! before starting them. A dead process tree alone cannot give their memory back.
 use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
 use crate::Lease;
+mod kept;
+mod recovery;
+pub use kept::KeptService;
+#[cfg(all(test, target_os = "linux"))]
+mod kept_tests;
 use fastgate_diag::Result;
 use fastgate_schedule::model::Registration;
 use std::collections::BTreeSet;
@@ -50,7 +55,9 @@ impl Lease {
                 {
                     return Err(unknown(self.run(), "the reserved service slots are full"));
                 }
-                held.insert(key.into());
+                if !held.insert(key.into()) {
+                    return Err(unknown(self.run(), "duplicate service receipt"));
+                }
             }
             Ok(())
         })
@@ -77,6 +84,13 @@ impl Lease {
 impl Store {
     /// Read registered handles without retiring any worker or contacting a service.
     pub fn registered_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.registered_services_locked(&self.admission()?)
+    }
+
+    fn registered_services_locked(
+        &self,
+        _guard: &super::Admission,
+    ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let scan = self.scan()?;
         if let Some(damage) = scan.damaged.iter().find(|entry| entry.lease) {
             return Err(super::io(
@@ -106,6 +120,15 @@ impl Store {
         &self,
         prefix: &str,
     ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.abandoned_services_for(prefix, |_| true)
+    }
+
+    /// Ignore unrelated grants before inspecting or retiring any scopes.
+    pub fn abandoned_services_for(
+        &self,
+        prefix: &str,
+        relevant: impl Fn(&fastgate_schedule::model::Lease) -> bool,
+    ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let lock = self.admission()?;
         let scan = self.scan()?;
         let mut abandoned = Vec::new();
@@ -114,6 +137,9 @@ impl Store {
             let Some(lease) = self.read_lease(&path)? else {
                 continue;
             };
+            if !relevant(&lease) {
+                continue;
+            }
             let registration = lease.ticket.registration();
             let launch = self.service_launch(&registration)?;
             if !launch
@@ -143,9 +169,16 @@ impl Store {
         &self,
         owner: &Registration,
     ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
+        self.claim_service_recovery_locked(&self.admission()?, owner)
+    }
+
+    fn claim_service_recovery_locked(
+        &self,
+        _guard: &super::Admission,
+        owner: &Registration,
+    ) -> Result<Option<(fastgate_base::fs::record_lock::RecordLock, BTreeSet<String>)>> {
         use fastgate_base::fs::{file, record_lock::RecordLock, regular};
         let path = self.lease_path(&owner.run);
-        let _guard = self.admission()?;
         let Some(handle) =
             regular::open(&path).map_err(|_| unknown(&owner.run, "cannot open cleanup lease"))?
         else {
@@ -159,10 +192,22 @@ impl Store {
         if !file::id_from_file(held.file())
             .and_then(|id| file::id_at(&path).map(|f| f == id))
             .unwrap_or(false)
-            || self
-                .read_lease(&path)?
-                .is_none_or(|l| l.ticket.registration() != *owner)
         {
+            return Err(unknown(&owner.run, "cleanup lease changed"));
+        }
+        let Some(current) = self.read_lease(&path)? else {
+            return Ok(None);
+        };
+        let actual = current.ticket.registration();
+        if actual != *owner {
+            if actual.run == owner.run
+                && actual.ledger_root == owner.ledger_root
+                && actual.seq > owner.seq
+            {
+                // A new service occupied the name between the candidate
+                // scan and this claim. Its receipt belongs to a later scan.
+                return Ok(None);
+            }
             return Err(unknown(&owner.run, "cleanup lease changed"));
         }
         let launch = self.service_launch(owner)?;
@@ -268,8 +313,16 @@ impl Store {
             .ok()
             .flatten()
             .ok_or_else(|| unknown(&owner.run, "missing service lease"))?;
-        file.sync_all()
+        let cutoff = fastgate_base::bounded_io::cutoff_for(deadline)
             .map_err(|e| super::io(&lease, "flushed", &e))?;
+        #[cfg(test)]
+        let stall = crate::stalls::take(crate::stalls::Point::LeaseFlush);
+        fastgate_base::bounded_io::write_before(cutoff, move || {
+            #[cfg(test)]
+            crate::stalls::hold(stall);
+            file.sync_all()
+        })
+        .map_err(|e| super::io(&lease, "flushed", &e))?;
         loop {
             let before = self.service_launch(owner)?;
             let mut after = before.clone();
@@ -290,6 +343,7 @@ impl Store {
             if !live
                 && !after.external_services.is_empty()
                 && ticket.allocation_parent().is_none()
+                && !ticket.ask.claims_only()
                 && ticket.ask.slots.is_empty()
             {
                 after.remaining_threads = Some(1);

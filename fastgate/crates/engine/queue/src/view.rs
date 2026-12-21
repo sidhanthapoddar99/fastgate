@@ -281,6 +281,7 @@ impl Queue {
         let now = now_ms();
         let mut running: Vec<Running> = scan
             .charged_leases()
+            .filter(|l| !l.lease.kept_service())
             .map(|l| running(&self.store, l, now, &disk, &scan.leases, explain))
             .collect();
         let boards = self.store.boards(running.iter().map(|r| &r.run));

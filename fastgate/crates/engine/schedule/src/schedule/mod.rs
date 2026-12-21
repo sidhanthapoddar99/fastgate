@@ -5,6 +5,7 @@
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
 mod capacity;
+mod charges;
 mod child;
 mod floor;
 mod order;
@@ -66,7 +67,11 @@ impl Live {
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
-        self.lease.grant.memory.max(self.memory_now.unwrap_or(0))
+        self.lease.grant.memory.max(
+            self.memory_now
+                .unwrap_or(0)
+                .saturating_add(self.lease.ticket.ask.external_minimum()),
+        )
     }
 }
 
@@ -173,6 +178,8 @@ pub enum Reason {
     ShareMemory {
         need: u64,
         free: u64,
+        #[serde(skip)]
+        checkout: bool,
     },
     Slot {
         name: String,

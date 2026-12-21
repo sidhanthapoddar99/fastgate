@@ -25,10 +25,12 @@ pub const KNOWN_NEEDS: &[&str] = &[
     CHILD_ALLOCATION,
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
+    SERVICE_RELEASE,
 ];
 
 pub const CHILD_ALLOCATION: &str = "child-allocation";
 pub const APPLICATION_GRANT: &str = "application-grant";
+pub const SERVICE_RELEASE: &str = "service-release";
 pub const EXPLICIT_SHARE: &str = "explicit-lease-share";
 
 pub const CHECKOUT_CAP: &str = "checkout-cap";
@@ -162,6 +164,13 @@ impl Ask {
 }
 
 impl Ask {
+    pub fn external_minimum(&self) -> u64 {
+        self.shared_memory
+            .values()
+            .copied()
+            .fold(0, u64::saturating_add)
+    }
+
     /// Whether this asks for named slots and locks alone: a claim under an enclosing run, which
     /// adds no load to the machine.
     pub fn claims_only(&self) -> bool {
@@ -182,6 +191,11 @@ pub struct Ask {
     pub temp: Option<TempLimits>,
     #[serde(default)]
     pub slots: BTreeMap<String, Slot>,
+    /// Named external allowances included in memory. Each root borrower
+    /// excludes the full amount from its own process limit. Older readers
+    /// count it again for every borrower, which can only reduce admission.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared_memory: BTreeMap<String, u64>,
     #[serde(default)]
     pub locks: BTreeMap<String, LockMode>,
     /// It starts only when no other run holds a lease, and nothing new starts beside it.
@@ -341,6 +355,10 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    pub fn service_release(&self) -> bool {
+        self.needs.iter().any(|need| need == SERVICE_RELEASE)
+    }
+
     pub fn explicit_share(&self) -> bool {
         self.parent.is_none()
             && !self.needs.iter().any(|need| need == APPLICATION_GRANT)
@@ -430,5 +448,15 @@ pub struct Kept {
 impl Lease {
     pub fn run(&self) -> &RunId {
         &self.ticket.run
+    }
+
+    /// A retained service owns memory without a runner or a launch to cancel.
+    pub fn kept_service(&self) -> bool {
+        self.grant.threads == 0
+            && self.grant.memory > 0
+            && self.ticket.parent.is_none()
+            && self.ticket.ask.claims_only()
+            && self.ticket.ask.shared_memory.len() == 1
+            && self.ticket.ask.shared_memory.get(self.run().as_str()) == Some(&self.grant.memory)
     }
 }

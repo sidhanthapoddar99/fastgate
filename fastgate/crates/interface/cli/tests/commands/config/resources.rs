@@ -305,3 +305,41 @@ fn resource_helpers_inside_the_folder_need_no_extra_declaration() {
         "{doc}"
     );
 }
+
+#[test]
+fn warm_resource_checks_the_release_script() {
+    let p = example();
+    let root = p.dir.path();
+    common::write(
+        root,
+        ".fastgate/resources/first.yaml",
+        "inputs: []\nstart: [{run: [touch, launched]}]\nstop: []",
+    );
+    common::write(
+        root,
+        ".fastgate/resources/mail.yaml",
+        r#"inputs: []
+prepare: [{run: [touch, prepared]}]
+release: [{run: [sh, cleanup.sh]}]
+max-copies: 3
+start: [{run: [touch, launched]}]
+ready: [{run: ['true']}]
+stop: []
+"#,
+    );
+    common::write(root, "cleanup.sh", "exit 0");
+    let path = root.join(".fastgate/boundaries/api.toml");
+    std::fs::write(
+        &path,
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("['mail']", "['first','mail']"),
+    )
+    .unwrap();
+    common::commit(root, "warm resource");
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(
+        out.status.success() && doc.to_string().contains("cleanup.sh"),
+        "{doc}"
+    );
+}

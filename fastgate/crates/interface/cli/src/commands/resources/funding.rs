@@ -5,13 +5,41 @@ use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
 use fastgate_run::session::resource_order::{Order, requests};
-use fastgate_schedule::Request;
+use fastgate_schedule::{Request, model::Slot};
 use fastgate_workspace::config::Loaded;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub(super) fn repository(root: &Path) -> Option<(PathBuf, String)> {
+    let repo = fastgate_workspace::git::Repo::open(root).ok()?;
+    Some((repo.common_dir().ok()?, repo.prefix))
+}
+
+/// This name only reserves capacity. A live handoff must independently
+/// confirm the inputs, identity, owner and health of the prepared service.
+pub(super) fn service_id(
+    store: &fastgate_queue::Store,
+    project: &str,
+    scope: (&Path, &str),
+    name: &str,
+    bytes: u64,
+) -> std::result::Result<String, String> {
+    let data = serde_json::to_vec(&("service/1", store.kept(), project, scope, name, bytes))
+        .map_err(|_| "cannot identify service reservation")?;
+    Ok(fastgate_base::hex::encode(Sha256::digest(data)))
+}
+
+pub(super) fn pool(name: &str, id: &str) -> String {
+    format!("resource:{name}:{id}")
+}
 
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     order: Option<(Order, u64)>,
+    pools: BTreeMap<String, Option<Slot>>,
+    root: PathBuf,
 }
 
 impl Budget {
@@ -33,15 +61,56 @@ impl Budget {
                 .map(|leaf| leaf.id.clone())
         });
         let claims = requests(loaded, selected, filter);
-        if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+        let pools = Self::copy_slots(loaded, &claims);
+        let mut budget = if claims
+            .iter()
+            .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
+        {
             let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
             let each = loaded.container_memory();
             let mut budget = Self::for_counts([order.parallel], each)?;
             budget.order = Some((order, each));
-            return Ok(budget);
+            budget
+        } else {
+            let counts = claims.into_iter().map(|(_, claim)| claim.private);
+            Self::for_counts(counts, loaded.container_memory())?
+        };
+        if !pools.is_empty() {
+            budget.root = loaded.root.clone();
         }
-        let counts = claims.into_iter().map(|(_, claim)| claim.private);
-        Self::for_counts(counts, loaded.container_memory())
+        budget.pools = pools;
+        Ok(budget)
+    }
+
+    fn copy_slots(
+        loaded: &Loaded,
+        claims: &[(
+            fastgate_workspace::config::JobId,
+            fastgate_run::session::resource_order::Claim,
+        )],
+    ) -> BTreeMap<String, Option<Slot>> {
+        let mut pools = BTreeMap::new();
+        for (_, claim) in claims {
+            for name in &claim.warm {
+                let spec = &loaded.project.resource[name].value;
+                let entry = pools.entry(name.clone()).or_insert_with(|| {
+                    spec.max_copies.as_ref().map(|limit| Slot {
+                        capacity: limit.value.get(),
+                        count: 0,
+                        per_thread: false,
+                    })
+                });
+                if let Some(slot) = entry {
+                    let count = spec.copy_count();
+                    if slot.count == 0
+                        || !claim.shared.contains(name) && slot.capacity - slot.count >= count
+                    {
+                        slot.count += count;
+                    }
+                }
+            }
+        }
+        pools
     }
 
     pub(super) fn for_counts(counts: impl IntoIterator<Item = usize>, each: u64) -> Result<Self> {
@@ -51,7 +120,10 @@ impl Budget {
         let bytes = count
             .and_then(|n| n.checked_mul(each))
             .ok_or_else(|| fault("container memory exceeds the supported range").boxed())?;
-        Ok(Self { bytes, order: None })
+        Ok(Self {
+            bytes,
+            ..Default::default()
+        })
     }
 
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
@@ -83,6 +155,29 @@ impl Budget {
         queue: &Queue,
         minimum: u64,
     ) -> std::result::Result<(), Failure> {
+        if !self.pools.is_empty()
+            && let Some((_, each)) = &self.order
+        {
+            let (dir, prefix) =
+                repository(&self.root).unwrap_or_else(|| (self.root.clone(), String::new()));
+            for (name, slot) in &self.pools {
+                let id = service_id(&queue.store, &request.project, (&dir, &prefix), name, *each)
+                    .map_err(fault)?;
+                if request
+                    .ask
+                    .shared_memory
+                    .insert(id.clone(), *each)
+                    .is_some()
+                {
+                    return Err(fault("duplicate prepared service").into());
+                }
+                if let Some(slot) = slot
+                    && request.ask.slots.insert(pool(name, &id), *slot).is_some()
+                {
+                    return Err(fault("duplicate resource slot request").into());
+                }
+            }
+        }
         if self.bytes == 0 {
             return Ok(());
         }

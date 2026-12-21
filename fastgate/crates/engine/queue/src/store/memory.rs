@@ -388,14 +388,17 @@ impl Store {
         &self,
         owner: &Registration,
         key: &str,
+        funding: Option<&Registration>,
         deadline: Option<std::time::Instant>,
         allow: &mut dyn FnMut() -> Result<()>,
     ) -> Result<()> {
-        let disk = self.observe_start_disks(owner, &|_| false)?;
+        let payer = funding.unwrap_or(owner);
+        let disk = self.observe_start_disks(payer, &|_| false)?;
         let _guard = self.admission_for_start(deadline)?;
         let scan = self.scan()?;
         let lease = scan
-            .registered(owner)
+            .registered(payer)
+            .filter(|live| funding.is_none() || live.lease.ticket.service_release())
             .ok_or_else(|| super::unknown(&owner.run, "missing cleanup reservation"))?;
         let record = self.registered_launch(owner)?;
         if !record.external_services.contains(key)
@@ -403,7 +406,7 @@ impl Store {
         {
             return Err(super::unknown(&owner.run, "cleanup authority changed"));
         }
-        disk.check(crate::disk::policies_for(&scan.leases, owner, |_| false))?;
+        disk.check(crate::disk::policies_for(&scan.leases, payer, |_| false))?;
         self.start_floors(&Watch::for_lease(&lease.lease), &scan)?;
         crate::launch::check_time(deadline, None)?;
         allow()

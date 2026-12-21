@@ -8,6 +8,7 @@ fn claim(names: &[&str], private: usize) -> Claim {
     Claim {
         shared: names.iter().map(|s| s.to_string()).collect(),
         private,
+        ..Default::default()
     }
 }
 
@@ -74,6 +75,7 @@ fn a_short_grant_always_leaves_memory_for_the_runner() {
     let budget = Budget {
         bytes: 2 * each,
         order: Some((Order::plan(fixture(), false).unwrap(), each)),
+        ..Default::default()
     };
     assert_eq!(
         budget
@@ -100,6 +102,7 @@ fn fund_a_useful_runner_before_another_service() {
     let budget = Budget {
         bytes: 2 * each,
         order: Some((Order::plan(fixture(), false).unwrap(), each)),
+        ..Default::default()
     };
     for grant in [2 * each + 4096, 2 * each + 4097] {
         assert_eq!(budget.fit(grant).unwrap(), each);
@@ -159,3 +162,5 @@ fn backtrack_after_a_required_first_consumer() {
         run.remove(&id);
     }
 }
+
+mod warm;

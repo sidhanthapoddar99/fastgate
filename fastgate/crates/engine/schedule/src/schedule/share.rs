@@ -62,8 +62,8 @@ impl Walk<'_> {
                 continue;
             }
             let memory = ahead.room.settled(&other.ticket);
+            memories.push(ahead.room.incremental(&other.ticket));
             ahead.start(other, ask.threads_min, memory);
-            memories.push(memory);
             widest.push(ask.threads_max);
         }
         widest.truncate(sharers(pace, threads, widest.len()));

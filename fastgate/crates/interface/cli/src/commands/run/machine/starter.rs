@@ -141,6 +141,28 @@ impl Starter<'_> {
         let mut observe = |verdict: &fastgate_schedule::schedule::Verdict| {
             ctx.admission.observe_in(queue, &asked.run, target, verdict)
         };
+        if !work.loaded.project.resource.is_empty() {
+            let check = || {
+                if interrupt.requested() || Instant::now() >= limit {
+                    return Err(Diagnostic::error(
+                        &code::COMMAND_NOT_RUN,
+                        "resource collection interrupted before admission",
+                    )
+                    .boxed());
+                }
+                Ok(())
+            };
+            let sweep = crate::commands::resources::recovery::before_admission(
+                &queue.store,
+                self.home,
+                warnings,
+                &check,
+            );
+            if interrupt.requested() {
+                return Ok(cancelled(ctx, warnings));
+            }
+            sweep?;
+        }
         let admitted = queue.admit_observed(request, Wait::Until(limit), &interrupt, &mut observe);
         if interrupt.requested() {
             return Ok(cancelled(ctx, warnings));
@@ -149,9 +171,6 @@ impl Starter<'_> {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
         let lease = admitted.map_err(queue_fault)?;
-        if !work.loaded.project.resource.is_empty() {
-            crate::commands::resources::recovery::after_admission(&lease, self.home, warnings)?;
-        }
         Ok(Continue(Grant {
             lease,
             lane,

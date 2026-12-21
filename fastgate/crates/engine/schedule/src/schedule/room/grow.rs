@@ -23,15 +23,21 @@ impl Free {
 }
 
 impl Room {
+    fn available_to(&self, t: &Ticket) -> i64 {
+        self.memory
+            .min(self.live.saturating_sub(self.floor))
+            .saturating_add(as_i64(self.paid.covered(t)))
+    }
+
     /// The memory `t` starts with at least: its ask, or what is free when that is at least three
     /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
     /// programs always hold some of the machine's memory, so the rest of it may never be free.
     pub(in crate::schedule) fn settled(&self, t: &Ticket) -> u64 {
         let asked = t.ask.memory;
-        if t.ask.grow.is_none() || t.parent.is_some() {
+        if t.ask.grow.is_none() || t.parent.is_some() || !t.ask.shared_memory.is_empty() {
             return asked;
         }
-        let free = u64::try_from(self.memory.min(self.live.saturating_sub(self.floor)));
+        let free = u64::try_from(self.available_to(t));
         match free {
             Ok(free) if free >= asked - asked / 4 => asked.min(free),
             _ => asked,
@@ -55,20 +61,21 @@ impl Room {
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
         };
-        let memory = self.memory.min(self.live.saturating_sub(self.floor));
+        let memory = self.available_to(t);
         let machine = Free {
             memory: bound.map_or(memory, |room| memory.min(as_i64(room))),
             threads: self.threads,
         };
         let project = self.projects.get(&t.who.project);
         let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
+        let empty = super::Share::default();
         let shares = [
-            (project.map(|p| p.total), t.cap),
-            (checkout.copied(), t.checkout_cap),
+            (project.map(|p| &p.total), t.cap),
+            (checkout, t.checkout_cap),
         ];
         shares
             .into_iter()
-            .map(|(share, cap)| share.unwrap_or_default().free(cap, &self.budget))
+            .map(|(share, cap)| share.unwrap_or(&empty).free(cap, &self.budget, t))
             .map(|(free, memory)| Free {
                 memory,
                 threads: free.min(self.threads),
