@@ -76,7 +76,7 @@ fastgate-exec = { path = "crates/engine/exec" }
 fastgate-link = { path = "crates/engine/link" }
 fastgate-store = { path = "crates/data/store" }
 fastgate-update = { path = "crates/services/update" }
-fastgate-vulnerabilities = { path = "crates/checks/vulnerabilities" }
+fastgate-vulnerabilities = { path = "crates/checks/vulnerabilities", default-features = false }
 fastgate-workspace = { path = "crates/project/workspace", default-features = false }
 fastgate-merge = { path = "crates/project/merge" }
 fastgate-lint = { path = "crates/checks/lint" }

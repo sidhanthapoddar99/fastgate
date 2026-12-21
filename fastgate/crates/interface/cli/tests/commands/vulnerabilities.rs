@@ -31,14 +31,7 @@ const COMMAND: &[&str] = &["vulnerabilities"];
 fn project() -> (Sample, Osv, String) {
     let sample = Sample::without_repo("");
     sample.write("Cargo.lock", LOCK);
-    let git = |args: &[&str]| {
-        let done = std::process::Command::new("git")
-            .args(args)
-            .current_dir(sample.dir.path())
-            .status();
-        assert!(done.expect("git starts").success());
-    };
-    git(&["init", "-q"]);
+    fastgate_base::test_git::git(sample.dir.path(), &["init", "-q"]);
     let osv = Osv::new();
     let mut web = record("GHSA-web1", Language::Rust, "web", "1.2.3", 1);
     web["aliases"] = json!(["CVE-2026-1"]);
@@ -59,7 +52,7 @@ fn refresh(sample: &Sample, address: &str, more: &[&str]) -> std::process::Outpu
 }
 
 #[test]
-fn a_project_is_unknown_until_a_refresh_and_then_shows_its_findings() {
+fn a_project_is_unknown_until_a_refresh_which_names_no_package() {
     let (sample, osv, address) = project();
     let before = sample.run(COMMAND);
     assert_eq!(code(&before), 3, "{}", stdout(&before));
@@ -75,7 +68,13 @@ fn a_project_is_unknown_until_a_refresh_and_then_shows_its_findings() {
     assert_eq!(doc["lists"], lists);
     let asked = osv.asked();
     assert!(asked.iter().all(|file| !file.contains("web")), "{asked:?}");
+}
 
+#[test]
+fn the_findings_are_by_package_and_all_lists_every_record() {
+    let (sample, osv, address) = project();
+    assert_eq!(code(&refresh(&sample, &address, &[])), 0);
+    osv.asked();
     let after = sample.run(&["vulns"]);
     let text = stdout(&after);
     assert_eq!(code(&after), 0, "no finding is red without a rule: {text}");
