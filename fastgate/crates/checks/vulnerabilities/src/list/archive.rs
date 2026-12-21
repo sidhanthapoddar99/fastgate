@@ -47,10 +47,8 @@ pub(crate) fn read(
             .map_err(|e| format!("the list holds a bad name: {e}"))?;
         let name = name.into_owned();
         let harmful = name.starts_with(MALWARE);
-        if malware == Malware::LeaveAndStop {
-            if harmful {
-                break;
-            }
+        if harmful && malware == Malware::LeaveAndStop {
+            break;
         }
         if harmful && malware != Malware::Take {
             continue;

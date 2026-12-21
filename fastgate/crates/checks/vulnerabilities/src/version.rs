@@ -273,6 +273,18 @@ mod tests {
         assert_eq!(at("1.4.0", &last), Within::Yes(None));
         assert_eq!(at("1.4.1", &last), Within::No);
         assert_eq!(at("0.9.0", &last), Within::No);
+        let known = range(&[(Introduced, "0"), (Before, "1.4.0")]);
+        assert_eq!(at("1.3.0", &known), Within::Yes(None));
+        assert_eq!(at("1.4.0", &known), Within::No);
+        let open = range(&[(Introduced, "1.0.0")]);
+        assert_eq!(at("9.0.0", &open), Within::Yes(None));
+        assert_eq!(at("1.0.0", &range(&[(Introduced, "one")])), Within::Unknown);
+        assert_eq!(at("1.0.0", &range(&[])), Within::No);
+    }
+
+    #[test]
+    fn events_at_one_version_end_a_range_before_they_start_the_next() {
+        use Edge::{Fixed, Introduced, Last};
         let single = range(&[(Last, "1.2.0"), (Introduced, "1.2.0")]);
         assert_eq!(at("1.2.0", &single), Within::Yes(None));
         assert_eq!(at("1.2.1", &single), Within::No);
@@ -282,13 +294,6 @@ mod tests {
             (Introduced, "1.0.0"),
         ]);
         assert_eq!(at("1.2.0", &next), Within::Yes(None), "the next range");
-        let known = range(&[(Introduced, "0"), (Before, "1.4.0")]);
-        assert_eq!(at("1.3.0", &known), Within::Yes(None));
-        assert_eq!(at("1.4.0", &known), Within::No);
-        let open = range(&[(Introduced, "1.0.0")]);
-        assert_eq!(at("9.0.0", &open), Within::Yes(None));
-        assert_eq!(at("1.0.0", &range(&[(Introduced, "one")])), Within::Unknown);
-        assert_eq!(at("1.0.0", &range(&[])), Within::No);
     }
 
     #[test]

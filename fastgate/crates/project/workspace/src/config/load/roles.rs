@@ -63,12 +63,10 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     match kind {
         LayerKind::Env | LayerKind::Flags => return,
         LayerKind::Global | LayerKind::Reserve => {
-            for key in PROJECT_KEYS.iter().filter(|k| !GLOBAL_KEYS.contains(k)) {
+            let project = PROJECT_KEYS.iter().filter(|k| !GLOBAL_KEYS.contains(k));
+            for key in project.chain(PROJECT_ONLY_VULNERABILITY_KEYS) {
                 let both = matches!(*key, "share" | "config-dir");
                 refuse(key, if both { &shared } else { PROJECT_FILE });
-            }
-            for key in PROJECT_ONLY_VULNERABILITY_KEYS {
-                refuse(key, PROJECT_FILE);
             }
         }
         _ => {
@@ -90,21 +88,22 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     }
     if matches!(kind, LayerKind::Extra | LayerKind::Local) {
         refuse("ignore", FASTIGNORE);
-        // One person's file must not let a finding through that everybody else's gate stops at.
-        for key in PROJECT_ONLY_VULNERABILITY_KEYS {
-            refuse(key, &format!("{PROJECT_FILE} or a file it includes"));
-        }
-        // A waiver lets a change pass unchecked, so it comes only from the files the project
-        // commits, never from one person's file that a merge does not see.
-        refuse(
-            "gate.without-paths",
-            &format!("{PROJECT_FILE} or a file it includes"),
-        );
+        refuse_waivers(&mut refuse);
     }
     if *kind != LayerKind::Include {
         for key in PROJECT_ONLY_RUST_KEYS {
             refuse(key, PROJECT_FILE);
         }
+    }
+}
+
+/// Refuses what lets a change or a known vulnerability pass unchecked. It comes only from the files
+/// the project commits, never from one person's file that a merge does not see.
+fn refuse_waivers(mut refuse: impl FnMut(&str, &str)) {
+    let committed = format!("{PROJECT_FILE} or a file it includes");
+    refuse("gate.without-paths", &committed);
+    for key in PROJECT_ONLY_VULNERABILITY_KEYS {
+        refuse(key, &committed);
     }
 }
 
