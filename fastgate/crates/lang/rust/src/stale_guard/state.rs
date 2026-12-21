@@ -64,6 +64,9 @@ pub(super) struct UnitRecord {
     pub inputs: BTreeMap<PathBuf, InputRecord>,
     /// The environment variables the compiler or the build script named as read.
     pub env: BTreeSet<String>,
+    /// Whether the compiler or the build script named the inputs. A record from before this was kept
+    /// says no for a build script, and dep-info says yes for a compile unit.
+    pub named: bool,
 }
 
 pub(crate) fn store_dir(output_dir: &Path) -> PathBuf {
@@ -251,6 +254,9 @@ fn encode_unit(rec: &UnitRecord) -> String {
     if let Some((path, id)) = &rec.dep_info {
         let _ = writeln!(out, "dep\t{}\t{}", identity(id), escape_path(path));
     }
+    if rec.named && rec.dep_info.is_none() {
+        let _ = writeln!(out, "named");
+    }
     for name in &rec.env {
         let _ = writeln!(out, "env\t{}", escape_str(name));
     }
@@ -286,6 +292,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
     let mut dep_info = None;
     let mut inputs = BTreeMap::new();
     let mut env = BTreeSet::new();
+    let mut named = false;
     for line in lines.filter(|line| !line.is_empty()) {
         let mut p = line.split('\t');
         match p.next()? {
@@ -294,6 +301,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
             "root" => package_root = Some(unescape_path(p.next()?)?),
             "cc" => compiler = Some(unescape_str(p.next()?)?),
             "env" => drop(env.insert(unescape_str(p.next()?)?)),
+            "named" => named = true,
             "wr" => wrappers = unescape_str(p.next()?)?,
             "dep" => dep_info = Some(decode_dep_info(&mut p)?),
             tag => {
@@ -308,6 +316,7 @@ fn decode_unit(text: &str) -> Option<UnitRecord> {
         package_root: package_root?,
         compiler: compiler?,
         wrappers,
+        named: named || dep_info.is_some(),
         dep_info,
         inputs,
         env,

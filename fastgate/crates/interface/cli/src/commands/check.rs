@@ -1,6 +1,7 @@
 //! Validate the config and measure its rules against the files Git tracks. Warnings allow
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
+mod compiled;
 mod declared;
 mod reads;
 mod rungs;
@@ -170,6 +171,7 @@ pub(super) fn findings(
     diagnostics.extend(fastgate_run::verdict_cache::check_resource_inputs(loaded));
     reads_table(loaded, git_ok, tracked, &mut diagnostics);
     diagnostics.extend(same::warnings(loaded));
+    diagnostics.extend(compiled::warnings(loaded));
     diagnostics.extend(rungs::warnings(loaded, tracked));
     diagnostics.extend(rungs::stale_waivers(loaded, tracked));
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);

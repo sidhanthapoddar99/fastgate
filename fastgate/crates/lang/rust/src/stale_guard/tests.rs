@@ -80,6 +80,7 @@ fn compact_unit_record_round_trips_every_variant_and_special_paths() {
         dep_info: Some((out.join("debug/build/a/1111111111111111/out/a.d"), stat)),
         inputs,
         env: BTreeSet::from(["NAME\twith tab".to_owned(), "PLAIN".to_owned()]),
+        named: true,
     };
     state::save_unit(&out, &rec);
     assert_eq!(state::load_unit(&out, &rec.unit_key), Some(rec));
@@ -100,6 +101,7 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
         dep_info: None,
         inputs: BTreeMap::new(),
         env: BTreeSet::new(),
+        named: false,
     };
     let rec_a = record("debug/build/a/1111111111111111", 123, &ws_a);
     let rec_b = record("debug/build/a/2222222222222222", 456, &ws_b);

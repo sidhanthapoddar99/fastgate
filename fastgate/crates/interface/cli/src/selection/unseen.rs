@@ -68,10 +68,13 @@ pub(crate) fn unseen(
     let repo = candidates.repo;
     let (store, records) = records(loaded, repo);
     let mut found = declared(loaded, candidates, &records);
+    let from_top = from_top(repo, changes);
+    if let Some(store) = store.as_ref().filter(|_| !from_top.is_empty()) {
+        found.extend(compiled(store, &from_top, &found));
+    }
     if records.is_empty() {
         return found;
     }
-    let from_top = from_top(repo, changes);
     let redactor = std::cell::OnceCell::new();
     let mut settled = Vec::new();
     for (target, learned) in records.iter() {
@@ -114,6 +117,29 @@ pub(crate) fn unseen(
         }
     }
     found
+}
+
+/// The targets a build of which read a changed path that the config does not count for them, as the
+/// project's list has it, less those `found` already.
+fn compiled(
+    store: &Results,
+    changed: &[String],
+    found: &[(String, Reason)],
+) -> Vec<(String, Reason)> {
+    let list = store.compiled();
+    let targets = list.iter().map(|(target, _)| target);
+    targets
+        .filter(|target| !found.iter().any(|(name, _)| name == target))
+        .filter_map(|target| {
+            let path = list.first(target, changed)?.to_owned();
+            let why = Why::Unseen {
+                by: Unseen::Compiled,
+                kept_by: None,
+            };
+            let path = Some(path);
+            Some((target.to_owned(), Reason { path, why }))
+        })
+        .collect()
 }
 
 /// The targets whose config spells a path into ignored files, for themselves or for the whole

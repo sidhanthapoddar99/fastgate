@@ -44,6 +44,9 @@ pub(super) fn unit_read(record: &UnitRecord) -> CompiledInputs {
         env_vars: record.env.clone(),
         ..CompiledInputs::default()
     };
+    if !record.named {
+        read.by_default = record.inputs.keys().cloned().collect();
+    }
     for (path, entry) in &record.inputs {
         let digest = match entry {
             InputRecord::Absent => Some(CompiledDigest::Absent),

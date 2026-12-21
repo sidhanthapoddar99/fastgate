@@ -1,5 +1,6 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
+pub mod compiled;
 pub mod ignored;
 pub mod learned;
 mod preparation;

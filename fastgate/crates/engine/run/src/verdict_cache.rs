@@ -35,7 +35,7 @@ mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
-pub use boundary::{Audit, Unclaimed, platform_warning};
+pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use handoff::{BeforeHandoff, SealedFile};
@@ -798,6 +798,7 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable::new)?,
             None => Vec::new(),
         };
+        self.list_compiled(target, &extra_stamps);
         let key = match (&pending.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,

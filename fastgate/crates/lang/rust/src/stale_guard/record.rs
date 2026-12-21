@@ -231,6 +231,7 @@ impl Session {
             dep_info,
             inputs,
             env: read.env,
+            named: read.named,
         })
     }
 
