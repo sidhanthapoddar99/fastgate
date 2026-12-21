@@ -178,8 +178,23 @@ pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spe
 /// Retire the private servers of a worker that has ended. A caller whose worker left a report
 /// adds a failure here to that report, so the verdicts that finished stay beside it.
 pub(in crate::commands) fn retire_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    super::resources::recovery::finish(lease)?;
-    served::finish_workers(lease)
+    retire_both(
+        || super::resources::recovery::finish(lease),
+        || served::finish_workers(lease),
+    )
+}
+
+fn retire_both(
+    resources: impl FnOnce() -> Result<(), Failure>,
+    postgres: impl FnOnce() -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    match (resources(), postgres()) {
+        (Err(mut first), Err(second)) => {
+            first.0.extend(second.0);
+            Err(first)
+        }
+        (Ok(()), result) | (result, Ok(())) => result,
+    }
 }
 
 /// A failed cleanup must block a pass without hiding what stopped the worker.
@@ -205,4 +220,24 @@ fn failed_worker_cleanup_preserves_the_primary_launch_error() {
         .map(|d| d.cause.as_str())
         .collect::<Vec<_>>();
     assert_eq!(causes, ["launch", "cleanup"]);
+}
+
+#[test]
+fn failed_worker_cleanup_attempts_both_and_keeps_both_faults() {
+    use fastgate_diag::{Diagnostic, codes::db::BAD_STATE};
+    let fail = |what| Err(Diagnostic::error(&BAD_STATE, what).into());
+    let Err(failure) = retire_both(|| fail("container"), || fail("database")) else {
+        panic!("cleanup succeeded")
+    };
+    assert_eq!(
+        failure
+            .0
+            .iter()
+            .map(|d| d.cause.as_str())
+            .collect::<Vec<_>>(),
+        ["container", "database"]
+    );
+    assert!(retire_both(|| Ok(()), || fail("database")).is_err());
+    assert!(retire_both(|| fail("container"), || Ok(())).is_err());
+    assert!(retire_both(|| Ok(()), || Ok(())).is_ok());
 }

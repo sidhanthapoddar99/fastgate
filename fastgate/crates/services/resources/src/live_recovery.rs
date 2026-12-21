@@ -7,12 +7,16 @@ struct Fixture<'a> {
     engine: &'a Engine,
     image: String,
     id: Option<String>,
+    volume: Option<String>,
 }
 
 impl Drop for Fixture<'_> {
     fn drop(&mut self) {
         if let Some(id) = &self.id {
             let _ = self.engine.command(&["rm", "-f", "-v", id]);
+        }
+        if let Some(volume) = &self.volume {
+            let _ = self.engine.command(&["volume", "rm", volume]);
         }
         let _ = self.engine.command(&["image", "rm", &self.image]);
     }
@@ -29,6 +33,15 @@ impl Journal for Pending {
 
 #[test]
 fn recover_an_interrupted_create_and_verify_its_anonymous_volume_is_gone() {
+    recover(false);
+}
+
+#[test]
+fn recover_a_volume_left_after_the_container_was_removed() {
+    recover(true);
+}
+
+fn recover(interrupted: bool) {
     let engine = Engine::connect().unwrap();
     let owner = Owner::new("fixture", engine.identity(), "test", 1);
     let mut intent = owner.intent("mail", 1 << 26);
@@ -37,6 +50,7 @@ fn recover_an_interrupted_create_and_verify_its_anonymous_volume_is_gone() {
         engine: &engine,
         image: name.clone(),
         id: None,
+        volume: None,
     };
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("empty.tar");
@@ -73,8 +87,32 @@ fn recover_an_interrupted_create_and_verify_its_anonymous_volume_is_gone() {
         actual.volumes
     );
     assert_eq!(actual.volumes.len(), 1);
+    if interrupted {
+        fixture.volume = Some(actual.volumes[0].clone());
+        let bound = intent.bind(actual.clone()).unwrap();
+        pending
+            .change(
+                Some(&intent.encode().unwrap()),
+                Some(&bound.encode().unwrap()),
+            )
+            .unwrap();
+        intent = bound;
+        engine.command(&["rm", &id]).unwrap();
+        fixture.id = None;
+        engine
+            .command(&["volume", "inspect", &actual.volumes[0]])
+            .unwrap();
+    }
     engine.retire(&mut intent, &pending).unwrap();
     assert_eq!(intent.instance.as_ref(), Some(&actual));
+    let filter = format!("name=^{}$", actual.volumes[0]);
+    assert_eq!(
+        engine
+            .command(&["volume", "ls", "--quiet", "--filter", &filter])
+            .unwrap(),
+        ""
+    );
+    fixture.volume = None;
     fixture.id = None;
     engine.retire(&mut intent, &pending).unwrap();
     assert_eq!(*pending.0.borrow(), intent.encode().unwrap());

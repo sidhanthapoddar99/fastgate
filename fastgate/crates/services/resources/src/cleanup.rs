@@ -78,6 +78,28 @@ impl Engine {
         owned(entry, id, &text)
     }
 
+    // The container may already be gone after an interrupted removal. Only
+    // remove an exact recorded ID, without force so an in-use volume stays.
+    fn retire_volume(&self, volume: &str) -> Result<(), String> {
+        if !valid_id(volume) {
+            return Err("unverified anonymous volume ID".into());
+        }
+        let filter = format!("name=^{volume}$");
+        let listed = || self.command(&["volume", "ls", "--quiet", "--filter", &filter]);
+        let name = listed()?;
+        if name.is_empty() {
+            return Ok(());
+        }
+        if name != volume {
+            return Err("ambiguous anonymous volume ID".into());
+        }
+        self.command(&["volume", "rm", volume])?;
+        if !listed()?.is_empty() {
+            return Err("anonymous storage remains after removal".into());
+        }
+        Ok(())
+    }
+
     /// The caller holds either the private handout or proof from the queue that
     /// its entire worker has exited. Retain volume names over an interrupted rm.
     pub fn retire(&self, entry: &mut Entry, journal: &dyn Journal) -> Result<(), String> {
@@ -102,13 +124,7 @@ impl Engine {
         }
         if let Some(instance) = &entry.instance {
             for volume in &instance.volumes {
-                let filter = format!("name=^{volume}$");
-                if !self
-                    .command(&["volume", "ls", "--quiet", "--filter", &filter])?
-                    .is_empty()
-                {
-                    return Err("anonymous storage remains after removal".into());
-                }
+                self.retire_volume(volume)?;
             }
         }
         let (host, engine) = docker::local_engine(&self.client)?;
