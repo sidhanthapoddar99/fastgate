@@ -59,11 +59,7 @@ fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
         sample.dir.path(),
         &home,
         &args,
-        &[
-            crate::common::FIXED_QUEUE,
-            crate::common::RUN_MEMORY[0],
-            crate::common::RUN_MEMORY[1],
-        ],
+        &[crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY],
     )
 }
 

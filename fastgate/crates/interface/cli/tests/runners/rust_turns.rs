@@ -2,7 +2,7 @@
 //! them take turns: a build on every thread of the run, a doctest pass on its target's own. A
 //! target that is done gives its threads back while another still tests.
 
-use super::rust_group::run;
+use super::rust_group::wide as run;
 use super::rust_pool::{log, workspace};
 use crate::common::{fixture, target};
 use std::fs;

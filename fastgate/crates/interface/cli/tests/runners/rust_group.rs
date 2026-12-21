@@ -110,23 +110,27 @@ pub(super) fn packages(call: &str) -> Vec<&str> {
 
 /// Runs `fastgate run` with `words`, its targets and any flags, as JSON without fail-fast.
 pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
+    run_with(sample, words, &[("PATH", path), crate::common::FIXED_QUEUE])
+}
+
+/// [`run`] with memory for a compiler job on each thread, for a test that counts them.
+pub(super) fn wide(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
+    let env = [
+        ("PATH", path),
+        crate::common::FIXED_QUEUE,
+        crate::common::RUN_MEMORY,
+    ];
+    run_with(sample, words, &env)
+}
+
+fn run_with(sample: &Sample, words: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
     let args: Vec<&str> = ["run"]
         .into_iter()
         .chain(words.iter().copied())
         .chain(["--json", "--no-fail-fast"])
         .collect();
     let home = sample.home.path().join("fastgate");
-    fixture::run_json(
-        sample.dir.path(),
-        &home,
-        &args,
-        &[
-            ("PATH", path),
-            crate::common::FIXED_QUEUE,
-            crate::common::RUN_MEMORY[0],
-            crate::common::RUN_MEMORY[1],
-        ],
-    )
+    fixture::run_json(sample.dir.path(), &home, &args, env)
 }
 
 /// Cargo's exit and its report of the build vouch for each other, alone and in a group's build.
@@ -167,7 +171,7 @@ fn an_uncached_group_run_asks_metadata_once_and_builds_once_on_every_members_thr
     expect_extra(&sample);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
+    let (doc, exit) = wide(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
     assert_eq!(exit, 0, "{doc}");
     let asked = logged(tools.path(), "metadata");
     assert_eq!(asked.len(), 1, "one metadata question: {asked:?}");
@@ -354,7 +358,7 @@ fi
 
     let out = sample
         .kept_command()
-        .envs(crate::common::RUN_MEMORY)
+        .envs([crate::common::RUN_MEMORY])
         .envs([crate::common::FIXED_QUEUE])
         .env("PATH", &path)
         .args(["run", "alpha", "beta", "gamma", "zeta"])
@@ -388,8 +392,8 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
     let run = |targets: &[&str]| {
         let out = sample
             .kept_command()
-            .envs(crate::common::RUN_MEMORY)
-        .envs([crate::common::FIXED_QUEUE])
+            .envs([crate::common::RUN_MEMORY])
+            .envs([crate::common::FIXED_QUEUE])
             .env("PATH", &path)
             .arg("run")
             .args(targets)
