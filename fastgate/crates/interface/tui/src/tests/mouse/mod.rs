@@ -8,6 +8,8 @@ use crate::testing::{Stage, story};
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 
+mod picker;
+
 const CLICK: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
 
 /// The cell of the menu entry whose line holds `name`.

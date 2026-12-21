@@ -38,9 +38,15 @@ enum Asks {
 
 impl App {
     pub(crate) fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
-        // A field that takes text keeps the keys until Enter or Esc, and a small window shows
-        // nothing to click.
-        if matches!(self.place(), Where::Typing | Where::Small) {
+        // A small window shows nothing to click. The list of projects takes the mouse as its
+        // keys; another field that takes text keeps the keys until Enter or Esc.
+        if matches!(self.place(), Where::Small) {
+            return Vec::new();
+        }
+        if matches!(self.mode, Mode::Picking(_)) {
+            return self.picker_mouse(event);
+        }
+        if matches!(self.place(), Where::Typing) {
             return Vec::new();
         }
         if matches!(self.mode, Mode::Setting(_)) {
@@ -214,6 +220,40 @@ impl App {
             }
         }
         Vec::new()
+    }
+
+    /// The list of projects: a click on a row picks it as Enter does, a click outside its box
+    /// closes it as Esc does, and the wheel over the box moves the mark.
+    fn picker_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
+        let Mode::Picking(picker) = &self.mode else {
+            return Vec::new();
+        };
+        let at = Position::new(event.column, event.row);
+        let page = Frame::of(self.size).page;
+        let row = crate::shell::over::picker::row_at(picker, panel::inner(page), at);
+        let inside = page.contains(at);
+        match event.kind {
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp if inside => {
+                let by = if event.kind == MouseEventKind::ScrollUp {
+                    -1
+                } else {
+                    1
+                };
+                self.shift(By::Rows(by));
+                Vec::new()
+            }
+            MouseEventKind::Down(MouseButton::Left) => match row {
+                Some(row) => {
+                    if let Mode::Picking(picker) = &mut self.mode {
+                        picker.at = row;
+                    }
+                    self.act(Act::Keep)
+                }
+                None if inside => Vec::new(),
+                None => self.act(Act::Back),
+            },
+            _ => Vec::new(),
+        }
     }
 
     /// Only the project the view was opened in, or all again. Outside a project, why not.
