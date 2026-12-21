@@ -125,6 +125,20 @@ fn main() {
 }
 "##;
 
+/// Gives the crate `name` a program that its target's build leaves out, so its cases start only once
+/// Cargo ended, on its own slots, and never early on another target's. `more` ends its manifest.
+fn starts_after_its_build(root: &Path, name: &str, more: &str) {
+    let manifest = root.join(name).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).expect("the manifest");
+    text.push_str(
+        "[features]\nprogram = []\n\
+         [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n",
+    );
+    text.push_str(more);
+    fs::write(&manifest, text).expect("the manifest");
+    write(root, &format!("{name}/src/program.rs"), "fn main() {}\n");
+}
+
 /// `first` runs a case on each of three threads until `late` is asked for its cases, and has left
 /// the run before `late` answers. So nobody asked for its slots while it was there, and `late`,
 /// with one thread of its own, still runs its four cases at once. `late` has a program that this
@@ -141,15 +155,7 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
         &[("first", first.as_str()), ("late", "")],
     );
     let root = sample.dir.path();
-    let manifest = root.join("late/Cargo.toml");
-    let mut late = fs::read_to_string(&manifest).expect("the manifest");
-    late.push_str(
-        "[features]\nprogram = []\n\
-         [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n\
-         [[test]]\nname = 'cases'\nharness = false\n",
-    );
-    fs::write(&manifest, late).expect("the manifest");
-    write(root, "late/src/program.rs", "fn main() {}\n");
+    starts_after_its_build(root, "late", "[[test]]\nname = 'cases'\nharness = false\n");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
     let (child, _runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
@@ -167,7 +173,8 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
 /// `first` runs a case on each of three threads, and they end only once `later` runs one, so
 /// `later` has its cases listed by then. `later`'s first four cases then need the whole share at
 /// once. So it is for two parts of one target, and for two targets that each run a step of their
-/// own first.
+/// own first. `first` runs its cases on its own threads alone, because one of them on the only
+/// thread of `later` would wait for a target that cannot start.
 #[test]
 fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let first = waiting();
@@ -179,12 +186,12 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let own_folder = "target-dir = 'target-later'\n";
     let parts = format!(
         "[target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n{}{}",
-        rust("first", part),
+        rust("first", &format!("{part}threads = 3\n")),
         rust("later", &format!("{part}{own_folder}"))
     );
     let after_steps = format!(
         "[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}",
-        rust("first", "needs = ['one']\n"),
+        rust("first", "needs = ['one']\nthreads = 3\n"),
         rust("later", &format!("needs = ['two']\n{own_folder}"))
     );
     for (config, targets) in [
@@ -195,6 +202,7 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
             &format!("[share]\ncpu = '4'\n{config}"),
             &[("first", first.as_str()), ("later", later.as_str())],
         );
+        starts_after_its_build(sample.dir.path(), "first", "");
         let (doc, exit) = run(&sample, targets);
         assert_eq!(exit, 0, "{targets:?}: {doc}");
     }

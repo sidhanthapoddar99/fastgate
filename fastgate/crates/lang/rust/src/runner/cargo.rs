@@ -442,7 +442,7 @@ pub(super) fn guarded_build(
     let first_funded = match member {
         Some(member) => {
             use super::shared::turn::{fund, whole_run};
-            fund(ctx, funding, whole_run(ctx), member, deadline)
+            fund(ctx, funding, whole_run(ctx), Some(member), deadline)
         }?,
         None => super::shared::turn::Funded::own(),
     };
@@ -541,7 +541,7 @@ pub(super) fn guarded_build(
             &mut retry_lock,
             |session| {
                 let limit = (deadline, std::thread::sleep as fn(std::time::Duration));
-                super::shared::hold(ctx, &session.retry_lock_path(), member, None, limit)
+                super::shared::wait_for(ctx, &session.retry_lock_path(), member, None, limit)
             },
             || super::clock::real(deadline),
             |why| incomplete(ctx, why),
@@ -585,7 +585,7 @@ fn run_funded_build(
     let funded = match member {
         Some(member) => {
             use super::shared::turn::{fund, whole_run};
-            fund(ctx, funding, whole_run(ctx), member, deadline)
+            fund(ctx, funding, whole_run(ctx), Some(member), deadline)
         }?,
         None => super::shared::turn::Funded::own(),
     };

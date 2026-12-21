@@ -237,6 +237,33 @@ fn builds_and_cases_that_fill_their_memory_fit_a_small_limit() {
     gate(&sample, "4GiB");
 }
 
+/// `docs` ends its case soon and then runs its doctest, while the many cases of `busy` fill the
+/// memory and run on the slots `docs` lends. The doctest call must not hold the memory those cases
+/// wait for while it waits for the slots they hold.
+#[test]
+fn a_doctest_call_and_the_cases_on_its_targets_slots_never_wait_for_each_other() {
+    if guard_off() {
+        return;
+    }
+    let config = format!("{}{}timeout = '30s'\n", rust("busy"), rust("docs"));
+    let sample = workspace(&config, &[("busy", 0, 0), ("docs", 0, 0)]);
+    let case = |n| {
+        format!(
+            "#[test] fn case{n}() {{ std::thread::sleep(std::time::Duration::from_millis(300)); }}\n"
+        )
+    };
+    let root = sample.dir.path();
+    write(
+        root,
+        "busy/src/lib.rs",
+        &(0..60).map(case).collect::<String>(),
+    );
+    let shown = "/// ```\n/// assert_eq!(1, 1);\n/// ```\npub fn shown() {}\n";
+    write(root, "docs/src/lib.rs", &format!("{shown}{}", case(0)));
+    // Room for the call or for two cases, never for the call and a case.
+    gate(&sample, "3GiB");
+}
+
 /// The build of `long` takes longer than `short` may take in all. Waiting for its turn is not a
 /// part of `short`'s own time.
 #[test]

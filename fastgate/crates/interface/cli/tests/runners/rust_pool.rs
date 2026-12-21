@@ -423,7 +423,9 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
          [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
         &[("quick", AFTER_ONE), ("busy", busy.as_str())],
     );
+    let began = std::time::Instant::now();
     let (doc, exit) = run(&sample, &["quick", "busy"]);
+    let whole = began.elapsed().as_secs_f64() * 1000.0;
     let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(busy["cases"]["passed"], 16, "{doc}");
@@ -433,9 +435,6 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
     let wall = quick["wall_ms"]
         .as_f64()
         .unwrap_or_else(|| panic!("no wall: {doc}"));
-    let whole = doc["wall_ms"]
-        .as_f64()
-        .unwrap_or_else(|| panic!("no wall of the run: {doc}"));
     assert!(
         wall + lent * 1000.0 <= whole,
         "wall {wall} ms of {whole} ms holds the {lent} s lent: {doc}"

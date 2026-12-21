@@ -226,8 +226,7 @@ impl RustRunner<'_> {
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))
         {
             let mut executed = result(Vec::new(), Vec::new(), Vec::new());
-            let member = pool::slots::Member::alone(width as usize, deadline);
-            let docs = self.doctest_pass(ctx, filter, sink, &member, &planned, width, None);
+            let docs = self.doctest_pass(ctx, filter, sink, &planned, width, None);
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }

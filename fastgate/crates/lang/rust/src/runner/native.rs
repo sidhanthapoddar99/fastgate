@@ -178,7 +178,7 @@ impl RustRunner<'_> {
         if begun.is_some() {
             ctx.launcher
                 .note("fastgate: the doctests ran beside the cases, on one of the target's slots");
-            let docs = self.doctest_pass(ctx, filter, sink, member, planned, 1, begun);
+            let docs = self.doctest_pass(ctx, filter, sink, planned, 1, begun);
             docs::append(ctx, native, docs);
             return;
         }
@@ -191,7 +191,7 @@ impl RustRunner<'_> {
                 }));
             return;
         }
-        let docs = self.doctest_pass(ctx, filter, sink, member, planned, planned.width, None);
+        let docs = self.doctest_pass(ctx, filter, sink, planned, planned.width, None);
         docs::append(ctx, native, docs);
     }
 
@@ -204,7 +204,6 @@ impl RustRunner<'_> {
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
-        member: &pool::slots::Member,
         planned: &Planned<'_>,
         tests: u32,
         begun: Option<docs::Begun>,
@@ -212,17 +211,8 @@ impl RustRunner<'_> {
         let take = || {
             let own = |_: &crate::jobs::Funding| tests;
             let funding = self.funding.as_ref();
-            let turn = super::shared::turn::fund(ctx, funding, own, member, planned.deadline)?;
-            // The call runs up to `tests` doctests at once, so it needs every slot.
-            super::shared::take_back(ctx, member, planned.deadline)?;
-            if !member.take_all() {
-                remaining(ctx, planned.deadline)?;
-                return Err(incomplete(
-                    ctx,
-                    "could not take back the target's own test slots",
-                ));
-            }
-            Ok(turn)
+            // The slots are back already, and stay: the call runs up to `tests` doctests at once.
+            super::shared::turn::fund(ctx, funding, own, None, planned.deadline)
         };
         let turns = docs::Turns { tests, take: &take };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);

@@ -229,7 +229,7 @@ fn shared(
     let live = folder.join(format!("{name}.live"));
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
-    let Some(_held) = hold(
+    let Some(_held) = wait_for(
         ctx,
         &lock,
         member,
@@ -388,7 +388,7 @@ fn fresh(
         );
     }
     let captured = if let Some(member) = member {
-        let funded = turn::fund(ctx, funding, turn::whole_run(ctx), member, deadline)?;
+        let funded = turn::fund(ctx, funding, turn::whole_run(ctx), Some(member), deadline)?;
         capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?
     } else {
         // A question compiles nothing, so it waits for no build and has the run's own priority.
@@ -400,25 +400,6 @@ fn fresh(
         stale_guard: None,
         observed_inputs: None,
     })
-}
-
-/// Waits for the lock of a record or of a build folder's retries until the target's own deadline;
-/// `None` when the lock file cannot be opened, so the target builds without it. While another
-/// target holds it, a pool member's test slots are lent to the run, and the first is taken back
-/// before it goes on. `sleep` says whose time the
-/// wait is: a wait for another target of this run leaves the target's own clock alone.
-pub(super) fn hold(
-    ctx: &RunCtx<'_>,
-    path: &Path,
-    member: Option<&Member>,
-    tail: Option<&mut Tail<'_>>,
-    (deadline, sleep): (Instant, fn(Duration)),
-) -> fastgate_diag::Result<Option<FileLock>> {
-    let held = wait_for(ctx, path, member, tail, (deadline, sleep));
-    if let Some(member) = member {
-        take_back(ctx, member, deadline)?;
-    }
-    held
 }
 
 /// Waits for the first of the slots `member` lent while the target waited, and gives how many are
@@ -439,8 +420,11 @@ pub(super) fn take_back(
     ))
 }
 
-/// Waits for the lock at `path` until the target's own deadline, lending `member`'s slots and
-/// following `tail` meanwhile; `None` when the lock file cannot be opened.
+/// Waits for the lock at `path`, of a record or of a build folder's retries, until the target's own
+/// deadline; `None` when the lock file cannot be opened, so the target builds without it. While
+/// another target holds it, it lends `member`'s slots, which stay lent, and follows `tail`. `sleep`
+/// says whose time the wait is: a wait for another target of this run leaves the target's own clock
+/// alone.
 pub(super) fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,

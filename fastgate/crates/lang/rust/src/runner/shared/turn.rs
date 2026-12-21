@@ -3,7 +3,9 @@
 //! The call waits until no other build of the run goes on, then until the memory of its jobs is
 //! free, and holds both until its processes are gone. It never holds the run's turn while it waits
 //! for a lock that another build may hold: a target takes its group's record before the turn, and
-//! gives the turn back before it takes the lock of an output folder's retries.
+//! gives the turn back before it takes the lock of an output folder's retries. Nor does it wait
+//! for a test slot while it holds the turn or any memory, because the case on that slot may wait
+//! for that memory. A call that needs slots has them before it asks.
 
 use crate::builds::turn::{Held, Turn, Turns};
 use crate::jobs::Funding;
@@ -87,13 +89,13 @@ impl Drop for Funded {
     }
 }
 
-/// Waits for the run's turn and the memory for a call of up to `width` jobs. Meanwhile the run's
-/// other targets may use `member`'s slots, and the target's clock stands still.
+/// Waits for the run's turn and the memory for a call of up to `width` jobs. Meanwhile the
+/// target's clock stands still, and the run's other targets may use the slots of `lends`.
 pub(in crate::runner) fn fund(
     ctx: &RunCtx<'_>,
     funding: Option<&Funding>,
     width: impl FnOnce(&Funding) -> u32,
-    member: &Member,
+    lends: Option<&Member>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Funded> {
     let Some(funding) = funding else {
@@ -103,7 +105,9 @@ pub(in crate::runner) fn fund(
     let width = width(funding);
     let began = Instant::now();
     let again = || {
-        member.give_all();
+        if let Some(member) = lends {
+            member.give_all();
+        }
         fastgate_base::trace::record_poll_wakeup();
         clock::wait(TICK);
         remaining(ctx, deadline)
