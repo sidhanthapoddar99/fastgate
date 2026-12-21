@@ -164,13 +164,15 @@ impl Setup<'_> {
             || stop.cleanup_scope.is_some()
             || !matches!(stop.phase, Phase::Ready { .. })
             || Pin::for_service(entry)? != pin
-            || (identity.is_none() && self.spec.identity.is_some())
         {
             return Ok(None);
         }
         let dir = data(self.grant, entry)?;
         let worker = self.worker(workers, &dir);
-        let (_, current) = self.evidence(&worker, identity.as_deref())?;
+        let (observed, current) = self.evidence(&worker, None)?;
+        if observed != identity {
+            return Err("prepared service identity changed between cases".into());
+        }
         if &current != proof {
             return Err("prepared service inputs changed between cases".into());
         }

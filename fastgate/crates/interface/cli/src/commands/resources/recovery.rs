@@ -66,6 +66,7 @@ struct Row {
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
+    awaiting: Option<String>,
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
@@ -207,13 +208,20 @@ impl Report {
                         "retired"
                     }
                     Err(why) => {
-                        self.errors.push(fault(format!(
-                            "resource {} remains charged: {why}",
-                            entry.name
-                        )));
+                        let error =
+                            fault(format!("resource {} remains charged: {why}", entry.name));
                         if let Err(why) = retired.confirm_after_failure(root) {
+                            self.errors.push(error);
                             self.errors.push(fault(why));
                             return Ok(());
+                        }
+                        // The waiter scans its pins again after this batch.
+                        // An unrelated failed stop stays visible in status
+                        // and charged until gc succeeds.
+                        if !self.awaiting.as_ref().is_some_and(|prefix| {
+                            entry.encode().is_ok_and(|key| !key.starts_with(prefix))
+                        }) {
+                            self.errors.push(error);
                         }
                         "retained"
                     }
@@ -344,6 +352,7 @@ pub(super) fn return_copies(
         .map_err(|why| why.cause)?;
     let mut report = Report {
         automatic: true,
+        awaiting: Some(prefix.into()),
         ..Default::default()
     };
     report

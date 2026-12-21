@@ -158,7 +158,9 @@ impl Store {
         drop(lock);
         for (registration, launch) in retiring {
             let handles = self.retire_service_slice(&registration, &launch)?;
-            abandoned.push((registration, handles));
+            if !handles.is_empty() {
+                abandoned.push((registration, handles));
+            }
         }
         Ok(abandoned)
     }
@@ -240,17 +242,25 @@ impl Store {
                 "could not retire the service worker's empty slice",
             ));
         }
+        self.after_service_slice(owner)
+    }
+
+    fn after_service_slice(&self, owner: &Registration) -> Result<BTreeSet<String>> {
         let _lock = self.admission()?;
         let current = self.registered_launch(owner)?;
-        if liveness(&self.lease_path(&owner.run)) != Liveness::Dead
-            || self.launch_presence(&current) != Presence::Absent
-        {
-            return Err(unknown(
+        match (
+            self.launch_presence(&current),
+            liveness(&self.lease_path(&owner.run)),
+        ) {
+            (Presence::Absent, Liveness::Dead) => Ok(current.external_services),
+            // Another collector acquired this exact registration after
+            // the verified slice retired. Leave its batch to it and rescan.
+            (Presence::Absent, Liveness::Alive) => Ok(BTreeSet::new()),
+            _ => Err(unknown(
                 &owner.run,
                 "service worker retirement is unverified",
-            ));
+            )),
         }
-        Ok(current.external_services)
     }
 
     /// A remote engine may outlive the local boot. Read the original registration

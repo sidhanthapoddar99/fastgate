@@ -155,6 +155,15 @@ fn warm_cancel_during_prepare_cleans_the_recorded_service_before_any_copy() {
 
 #[test]
 fn a_borrower_killed_after_the_replacement_is_admitted_is_collected_in_that_run() {
+    drain_after_death(false);
+}
+
+#[test]
+fn warm_drain_keeps_an_unrelated_failed_stop_charged_without_refusing_a_returned_pin() {
+    drain_after_death(true);
+}
+
+fn drain_after_death(unrelated: bool) {
     use crate::commands::config::resources::cleanup::recovery::interrupt_collector;
     warm(SERVICE, |p, root, log, env| {
         let (notice, hold) = barrier();
@@ -169,6 +178,34 @@ fn a_borrower_killed_after_the_replacement_is_admitted_is_collected_in_that_run(
             ),
         )
         .unwrap();
+        if unrelated {
+            let config = fs::read_to_string(&api).unwrap();
+            let (a, b) = config.split_once("[target.b]").unwrap();
+            fs::write(
+                &api,
+                a.replace("resources=['web']", "resources=['aux','web']"),
+            )
+            .unwrap();
+            common::write(
+                p.dir.path(),
+                ".fastgate/boundaries/other.toml",
+                &format!("paths=['seed.txt']\nresources=['web']\n[target.b]{b}"),
+            );
+            common::write(
+                p.dir.path(),
+                ".fastgate/resources/aux.yaml",
+                &format!(
+                    r#"inputs: []
+start:
+  - run: [touch, "{{dir}}/started"]
+stop:
+  - run: [sh, -c, 'test -f "$EVENTS/allow"']
+    env: {{EVENTS: '{}'}}
+"#,
+                    root.display()
+                ),
+            );
+        }
         let mut settings = env.to_vec();
         settings.push(common::FIXED_QUEUE);
         let env = &settings[..];
@@ -212,6 +249,18 @@ fn a_borrower_killed_after_the_replacement_is_admitted_is_collected_in_that_run(
             let (doc, out) = replacement.join().unwrap();
             assert!(out.status.success(), "{doc}");
         });
+        if unrelated {
+            let (doc, _) = p.json(&["resources", "status", "--json"], env);
+            assert!(
+                doc["resources"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["name"] == "aux" && row["state"] == "retained"),
+                "{doc}"
+            );
+            fs::write(root.join("allow"), "").unwrap();
+        }
         assert_eq!(entries(root, "stop").len(), 2);
         assert_eq!(entries(root, "release").len(), 1);
         assert_eq!(fs::read_to_string(log).unwrap(), "one\none\n");
@@ -259,4 +308,44 @@ fn warm_cases_start_together_after_one_check_and_revalidate_inputs() {
         common::write(dir, "seed.txt", "one\n");
         run(p, GC, env);
     })
+}
+
+#[test]
+fn warm_cases_recheck_an_external_answer_before_the_next_start() {
+    let recipe = format!(
+        r#"identity:
+  run: [sh, -c, 'cat "$EVENTS/version"']
+  env: {{EVENTS: 'ROOT'}}
+{SERVICE}"#
+    );
+    warm(&recipe, |p, root, _, env| {
+        let dir = p.dir.path();
+        fs::write(root.join("version"), "v1").unwrap();
+        common::write(
+            dir,
+            ".fastgate/boundaries/api.toml",
+            &format!(
+                "paths=['cases/**']\nresources=['web']\n[target.a]\nthreads=1\n{}",
+                native::FILES
+            ),
+        );
+        for file in ["one", "two"] {
+            common::write(dir, &format!("cases/{file}.txt"), file);
+        }
+        common::write(
+            dir,
+            "client.sh",
+            &format!("printf v2 > '{}/version'\n", root.display()),
+        );
+        common::commit(dir, "external answer changes after first copy");
+        let (doc, out) = p.json(RUN, env);
+        assert_eq!(entries(root, "start").len(), 1, "{doc}");
+        assert!(
+            !out.status.success() && doc.to_string().contains("identity changed between cases"),
+            "{doc}"
+        );
+        assert_eq!(entries(root, "probe").len(), 1);
+        fs::write(root.join("version"), "v1").unwrap();
+        run(p, GC, env);
+    });
 }

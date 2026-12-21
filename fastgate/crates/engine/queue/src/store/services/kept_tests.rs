@@ -437,3 +437,52 @@ fn kept_generation_cannot_launch_after_an_incomplete_helper_flush() {
     assert!(scan.damaged.is_empty());
     assert_eq!(store.registered_services().unwrap().len(), 1);
 }
+
+#[test]
+fn kept_generation_waiters_rescan_when_one_claims_the_retired_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "initial");
+    first.register_service("copy:A".into()).unwrap();
+    let owner = first.registration();
+    first.release().unwrap();
+    let (claim, keys) = store.claim_service_recovery(&owner).unwrap().unwrap();
+    // The second collector arrives after both stopped the same empty
+    // slice, while the first holds the stop command open.
+    let observed = store.after_service_slice(&owner).unwrap();
+    assert!(observed.is_empty());
+    assert!(store.claim_service_recovery(&owner).unwrap().is_none());
+    let b = borrower(&store, "second");
+    let c = borrower(&store, "third");
+    let wait = |requester: Registration, signal: std::sync::mpsc::SyncSender<()>| {
+        let signal = std::cell::Cell::new(Some(signal));
+        store
+            .wait_for_service_return(
+                &requester,
+                ("copy:", "copy:A"),
+                std::time::Instant::now() + Duration::from_secs(5),
+                &|_| panic!("duplicate stop"),
+                &|| {
+                    if let Some(sender) = signal.take() {
+                        sender.send(()).unwrap();
+                    }
+                    false
+                },
+            )
+            .unwrap();
+    };
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let first = tx.clone();
+        let one = b.registration();
+        let two = c.registration();
+        s.spawn(move || wait(one, first));
+        s.spawn(move || wait(two, tx));
+        rx.recv().unwrap();
+        rx.recv().unwrap();
+        store.services_retired(&owner, &keys).unwrap();
+        drop(claim);
+    });
+    b.release().unwrap();
+    c.release().unwrap();
+}
