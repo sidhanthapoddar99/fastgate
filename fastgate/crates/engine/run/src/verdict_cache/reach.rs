@@ -468,12 +468,15 @@ impl Reader<'_> {
 }
 
 impl Reach {
-    /// The words and engines that the commands `of` picks reached, and nothing else.
+    /// The words and engines that the commands `of` picks reached, and nothing else. It keeps
+    /// them per command, so a second pick narrows the first.
     pub(super) fn reached_by(&self, of: impl Fn(usize) -> bool) -> Self {
         let mut reached = Self::default();
-        for (_, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
-            reached.words.extend(words.iter().cloned());
-            reached.engines.extend(engines);
+        for (entry, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
+            reached.saw(*entry, words.iter().cloned());
+            for engine in engines {
+                reached.starts(*entry, engine);
+            }
         }
         reached
     }

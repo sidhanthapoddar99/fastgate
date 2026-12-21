@@ -200,10 +200,10 @@ fn a_relative_module_folder_counts_from_the_folder_the_step_starts_in() {
     }
 }
 
-/// Stand-ins for `docker` and `podman` in `bin`. Each answers `image inspect` with the ID in
+/// Stand-ins for `docker`, `podman` and `nerdctl` in `bin`. Each answers `image inspect` with the ID in
 /// `<images>/<engine>-<DOCKER_HOST or none>`, and runs a container only when that ID is `good`.
 fn engines(bin: &Path, images: &Path) {
-    for engine in ["docker", "podman"] {
+    for engine in ["docker", "podman", "nerdctl"] {
         let script = format!(
             "#!/bin/sh\nid=$(cat '{}'/{engine}-\"${{DOCKER_HOST:-none}}\")\n\
              if [ \"$1 $2\" = 'image inspect' ]; then echo \"$id\"; exit 0; fi\n\
@@ -249,7 +249,7 @@ fn a_declared_image_stays_in_the_key_whatever_engine_a_step_names() {
         image("podman-none", "p1");
         image("docker-none", "d1");
         let path = format!("{}:{SYSTEM}", bin.path().display());
-        let env = [("PATH", path.as_str())];
+        let env = [("PATH", path.as_str()), ("DOCKER_HOST", "")];
         kept(&project, &env);
         image("docker-none", "d2");
         let (report, exit, ran) = run(&project, &env);
@@ -275,4 +275,20 @@ fn a_tool_only_the_target_runs_is_not_asked_in_the_step_s_environment() {
     let config = stepped(&own, "['true']").replace("'sh', 'note'", "'poetry', 'run', 'sh', 'note'");
     let project = Project::command(&config);
     kept(&project, &[("PATH", SYSTEM)]);
+}
+
+/// A target whose own command names Podman or nerdctl asks that engine alone for its images, so
+/// it keeps its pass where Docker holds none.
+#[test]
+fn a_target_that_names_its_engine_keeps_its_pass_without_docker() {
+    for engine in ["podman", "nerdctl"] {
+        let (bin, images) = (folder(), folder());
+        engines(bin.path(), images.path());
+        fs::write(images.path().join(format!("{engine}-none")), "good").expect("written");
+        let shell = format!("'sh', '-c', '{engine} run db:1 && sh note'");
+        let command = COMMAND.replace("'sh', 'note'", &shell);
+        let project = Project::command(&format!("{command}container-images = ['db:1']\n"));
+        let path = format!("{}:{SYSTEM}", bin.path().display());
+        kept(&project, &[("PATH", path.as_str()), ("DOCKER_HOST", "")]);
+    }
 }
