@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub struct Engine {
-    client: PathBuf,
-    host: String,
+    pub(crate) client: PathBuf,
+    pub(crate) host: String,
+    pub(crate) daemon: String,
     identity: String,
 }
 
@@ -23,6 +24,7 @@ impl Engine {
         Ok(Self {
             client,
             host,
+            daemon: engine,
             identity,
         })
     }
@@ -121,6 +123,8 @@ impl Engine {
             if self.find(entry)?.is_some() {
                 return Err("container still present after removal".into());
             }
+        } else if entry.pending() {
+            return Err("container creation may still be in progress. Retry fastgate resources gc after the creation window".into());
         }
         if let Some(instance) = &entry.instance {
             for volume in &instance.volumes {

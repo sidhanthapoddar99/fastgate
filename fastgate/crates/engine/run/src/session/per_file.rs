@@ -85,7 +85,11 @@ pub(super) fn execute(
         broker_wait_ms: broker.since(),
     };
     let report = report(req, target, (verdict, list), batch, samples, log);
-    target::Leaf { report, outcome }
+    target::Leaf {
+        report,
+        outcome,
+        retired: false,
+    }
 }
 
 fn verified_plan<'a>(

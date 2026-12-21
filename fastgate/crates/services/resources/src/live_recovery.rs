@@ -60,6 +60,9 @@ fn recover(interrupted: bool) {
         .unwrap();
     let labels = intent.labels().map(|(k, v)| format!("{k}={v}"));
     let pending = Pending(RefCell::new(intent.encode().unwrap()));
+    // A killed client can leave a create in flight. The first empty listing
+    // cannot discharge that registration.
+    assert!(engine.retire(&mut intent, &pending).is_err());
     let id = engine
         .command(&[
             "create",

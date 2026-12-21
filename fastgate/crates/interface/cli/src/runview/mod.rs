@@ -76,11 +76,19 @@ impl Picked {
                 .get(name)
                 .and_then(|run| run.resources.first())
             {
+                if fastgate_resources::docker::supported()
+                    && matches!(
+                        loaded.config.runs[name].kind,
+                        fastgate_workspace::config::RunKind::Command { .. }
+                    )
+                {
+                    continue;
+                }
                 let why = format!(
-                    "target `{name}` needs resource `{resource}`, but this version cannot yet start containers"
+                    "target `{name}` needs resource `{resource}`, but this launch is not yet supported. Use a command target with local Linux Docker."
                 );
                 return Err(Diagnostic::error(&code::CANNOT_START, why)
-                    .next("fastgate --version")
+                    .next("fastgate config show --effective")
                     .into());
             }
         }

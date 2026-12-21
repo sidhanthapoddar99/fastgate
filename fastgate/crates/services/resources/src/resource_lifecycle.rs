@@ -139,3 +139,21 @@ fn a_reused_name_with_a_foreign_label_is_never_removed() {
     let inspect = format!("{id}\t{{\"fastgate.lease\":\"other\"}}\t[]");
     assert!(crate::cleanup::owned(&entry, &id, &inspect).is_err());
 }
+
+#[test]
+fn ready_only_accepts_a_loopback_mapping_and_http_success() {
+    use crate::container::{mapped, successful};
+    let ports = r#"{"80/tcp":[{"HostIp":"127.0.0.1","HostPort":"12345"}]}"#;
+    assert_eq!(mapped(ports, 80).unwrap(), 12345);
+    assert!(mapped(&ports.replace("127.0.0.1", "0.0.0.0"), 80).is_err());
+    assert!(mapped(ports, 81).is_err());
+    assert!(successful("HTTP/1.1 204 No Content\r\n"));
+    for line in [
+        "HTTP/1.1 302 Found\r\n",
+        "HTTP/1.1 500 No\r\n",
+        "200 ok",
+        "HTTP/1.0 20",
+    ] {
+        assert!(!successful(line));
+    }
+}

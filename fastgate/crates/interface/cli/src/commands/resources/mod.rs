@@ -1,5 +1,7 @@
 //! Status reads queue receipts only. Collection needs proof that the owner exited.
 pub(super) mod funding;
+mod grant;
+pub(crate) use grant::Grant;
 pub(super) mod recovery;
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Project, Spec};

@@ -108,14 +108,16 @@ Every project in the `.fastgate/` layout needs 0.3.3 or newer, so the table star
 - A local file may change a boundary or a target with `[boundary.<name>]` and `[target.<name>]`. It may also define a target of one person's own, which names its `boundary` and is opt-in.
 - fastgate's results, builds and logs never go here. They go to its home, `~/.fastgate`. A `.fastgate` folder that is that home is never read as a project's folder, so a project whose root is the home's parent folder cannot have boundaries. Keep it in a folder of its own.
 
-### Test resources (validation only)
+### Test resources
 
-Use this layout to check a planned service dependency. This build can validate and explain the files without Docker. It stops a selected test needing the service before reuse or launch, including a test inside a parts target. Keep existing runnable database and `container-images` setups until the service adapter ships.
+Use a named resource when a command test needs a self-contained service. The first adapter runs on Linux with a local Docker socket and a queue grant that can fund containers. One invocation of `runner = "command"` gets one private container per named service. This includes commands that write JUnit and command leaves inside `parts`. Native and per-file runners stop before launch if they name a resource. Use `resources = []` on leaves that need none. Configuration checks work without Docker.
+
+This example assumes a prebuilt `orders-mail:test` image with a `mail serve` command that listens on port 8025 and returns HTTP 200 from `/ready`. The project’s tests read `MAIL_API`.
 
 ```toml
 # .fastgate/resources/mail.toml
 kind = "container"
-image = "example.test/mail:1"
+image = "orders-mail:test"
 port = 8025
 health = { http = "/ready", timeout = "20s" }
 command = ["mail", "serve"]
@@ -141,9 +143,11 @@ resources = []
 - Commit each `resource` as a regular file. Use letters, digits, underscores and hyphens, starting with a letter or digit. Avoid names differing only by case. No links, subfolders, includes or local overrides.
 - A test inherits its own boundary’s `resources`. A target list replaces the default. An empty list clears it. A `uses` edge brings no services. Checks and parts parents take no list. Each part keeps its own. An unused definition warns with FG2061. Opt-in consumers count.
 - The only `kind` is `container`. Give a prebuilt `image` and one internal TCP `port` from 1 to 65535. The service must be self-contained. If its answer depends on a live upstream, use `cache-inputs = "never"` on the consumer because an image ID cannot describe that upstream.
-- Choose one `health` probe, either `http` with a local path for a 2xx GET without redirects or `tcp = true` for a connection. The planned default `timeout` is 30 seconds within the run deadline.
+- Choose one `health` probe, either `http` with a local path for a 2xx GET without redirects or `tcp = true` for a connection. The default `timeout` is 30 seconds within the run deadline.
 - Optional `command` replaces the image command and keeps the entrypoint. `container-env` holds literal nonsecret service variables. `env` sets test variables. Only `{host}`, `{port}` and `{endpoint}` expand there. The endpoint is always loopback host and assigned port without a scheme. Avoid reserved names and collisions with another resource, database or target.
 - Run `fastgate check`, then `fastgate config explain api resources` to see the winning file. Use `fastgate config schema --resource` for the editor.
+
+Commit the files. Run `fastgate run api` twice. A matching full pass needs no new container. `fastgate run api --no-cache` starts a fresh one. Docker publishes a private port on 127.0.0.1. Test setup steps receive no service variables. Keep preparation inside the command if it needs the service. Fastgate uses the local image ID and can pull a missing image on a miss. Update a local tag yourself when you want a newer build.
 
 The global `[resources]` table sets the memory limit for each private container. Ask the user before changing a machine setting. For example, a small test server might need only half the default 1 GiB.
 

@@ -30,6 +30,7 @@ impl Owner {
         Entry {
             owner: self.clone(),
             token: RunId::generate(),
+            issued_ms: fastgate_base::time::now_ms(),
             name: name.into(),
             memory,
             instance: None,
@@ -42,6 +43,7 @@ impl Owner {
 pub struct Entry {
     pub owner: Owner,
     pub token: RunId,
+    issued_ms: u64,
     pub name: String,
     pub memory: u64,
     pub instance: Option<Instance>,
@@ -59,6 +61,15 @@ pub(crate) fn valid_id(s: &str) -> bool {
 }
 
 impl Entry {
+    pub(crate) const CREATE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+    // A disconnected client can leave a create in the daemon. Allow the request
+    // window and one more for that daemon to finish before trusting an empty list.
+    pub(crate) fn pending(&self) -> bool {
+        let age = fastgate_base::time::now_ms().saturating_sub(self.issued_ms);
+        self.instance.is_none() && u128::from(age) < 2 * Self::CREATE_LIMIT.as_millis()
+    }
+
     pub const PREFIX: &'static str = "container/1/";
 
     pub fn labels(&self) -> [(&'static str, String); 3] {

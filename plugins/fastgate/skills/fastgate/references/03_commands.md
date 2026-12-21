@@ -10,7 +10,7 @@ Use `fastgate config schema --resource` to print the schema for one resource fil
 
 Use `fastgate resources status --json` to list the current home’s registrations, including interrupted creation. Status reads the queue without asking Docker. `registered` means an ID is on file. It says nothing about readiness.
 
-After an interrupted run, `fastgate resources gc` checks abandoned leases. It leaves live workers alone. A retained charge means cleanup could not be proved. Restore the original local Docker context and repeat the command. `fastgate resources gc --json` reports each result. Database cleanup still uses `fastgate db gc`.
+After an interrupted run, `fastgate resources gc` checks abandoned leases. It leaves live workers alone. A retained charge means cleanup could not be proved. Restore the original local Docker context and repeat the command. A recent create intent can stay charged for two minutes when Docker has no ID yet. This protects a create the daemon may still be finishing. `fastgate resources gc --json` reports each result. Database cleanup still uses `fastgate db gc`.
 
 ## Run in another folder or worktree
 

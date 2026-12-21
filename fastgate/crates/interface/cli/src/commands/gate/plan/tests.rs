@@ -270,7 +270,7 @@ fn unavailable_resources_stop_gate_selection_before_reuse() {
         .unwrap();
         fs::write(
             folder.join("boundaries/fixture.toml"),
-            "paths=['**']\nresources=['mail']\n[target.t]\nrunner='command'\ncommand=['true']",
+            "paths=['**']\nresources=['mail']\n[target.t]\nrunner='go'",
         )
         .unwrap();
         let mode = Mode::Test(vec!["t".into()]);

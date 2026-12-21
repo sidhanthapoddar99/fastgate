@@ -38,6 +38,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6020 | 3 | the cause quotes rustup: `toolchain '…' is not installed` | `rust-toolchain.toml` pins a release this machine lacks, and fastgate never installs one. Run `rustup toolchain install` in the project, then run again |
 | FG6021 | 3 | the runner wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its config. A `command` with `junit = true` must write its report to `{junit}`. One that runs far over its `budget` is stopped before it writes a report |
 | FG6022 | 3 | the runner failed, but every case passed | Something failed outside the cases, such as a crash after the report or a process left running. The cause ends with what the tool said |
+| FG6024 | 3 | a test needs a container resource | Check the named service, local Linux Docker engine and probe. Use `fastgate resources status` for outstanding allocations. Only command tests can borrow a container |
 | FG6024 | 3 | a program could not start | Install the tool that the cause names. When the cause names a version manager's stand-in, set the tool's version there |
 | FG6024 | 3 | `target <name> cannot start in <folder>, its cwd` | From 0.4.3. Make the folder in a step the target `needs`, or point `cwd` at a folder that exists |
 | FG6024 | 3 | `--log` names a path outside the home's `logs/` folder | Leave `--log` out, or name a path below that folder |

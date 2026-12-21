@@ -101,6 +101,7 @@ pub(super) struct Part<'a> {
 }
 
 pub(super) struct Leaf {
+    pub retired: bool,
     pub report: TargetReport,
     pub outcome: Outcome,
 }
@@ -121,6 +122,7 @@ impl Leaf {
         Self {
             report,
             outcome: Outcome::Failed(StopReason::CouldNotRun),
+            retired: true,
         }
     }
 }
@@ -323,7 +325,11 @@ pub(super) fn run(
     };
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
-    Leaf { report, outcome }
+    Leaf {
+        report,
+        outcome,
+        retired: pass.retired,
+    }
 }
 
 /// The broker's waits from a target's start: one process runs one target at a time, so the waits
@@ -375,6 +381,7 @@ fn part_case_order(
 }
 
 pub(super) struct Pass {
+    retired: bool,
     pub verdict: verdict::Verdict,
     pub first_failed: Option<CaseId>,
     tool: Option<String>,
@@ -445,6 +452,7 @@ pub(super) fn judged(
     };
     let first_failed = around::first_failed(&evidence, &verdict);
     Pass {
+        retired: finished.retire != Retire::Unknown,
         verdict,
         first_failed,
         tool: driven.tool,

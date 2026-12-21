@@ -51,6 +51,13 @@ fn resource_schema_matches_the_loader_and_rejects_other_schema_flags() {
 #[test]
 fn unavailable_resources_stop_direct_and_parts_runs_before_reuse_or_launch() {
     let p = example();
+    let api = p.dir.path().join(".fastgate/boundaries/api.toml");
+    let text = std::fs::read_to_string(&api).unwrap();
+    std::fs::write(
+        api,
+        text.replace("runner='command'\ncommand=['touch','ran']", "runner='go'"),
+    )
+    .unwrap();
     for name in ["bound", "suite"] {
         let out = p.run(&["run", name], &[]);
         let why = stderr(&out);
@@ -155,3 +162,6 @@ fn resource_status_and_repeat_gc_need_no_project_or_engine_for_an_empty_home() {
         check(&validator(&schema), &doc, verb);
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod live;

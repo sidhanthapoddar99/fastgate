@@ -33,6 +33,75 @@ pub(super) struct Batch {
 }
 
 impl Run<'_> {
+    fn identity(
+        &self,
+        spec: &ResourceDef,
+        image: &Image,
+        client: &(PathBuf, Identity),
+        memory: u64,
+    ) -> Result<String, String> {
+        let record = ResourceFact::Container {
+            image,
+            spec,
+            client,
+            memory,
+            expansion: 1,
+        };
+        let data = serde_json::to_vec(&record).map_err(|_| "cannot encode container identity")?;
+        Ok(fastgate_base::hex::encode(
+            self.answers.keys().for_result(&Sha256::digest(data).into()),
+        ))
+    }
+
+    /// An absent image made the original snapshot incomplete. Take a new
+    /// pre-test snapshot after the pull. Never key a multiply owned part or
+    /// bless intervening preparation with a later look.
+    pub(crate) fn after_pull(&mut self, target: &str, env: BTreeMap<String, String>) {
+        if self.pending.contains_key(target)
+            || !self.looked.contains(target)
+            || !self.decisions.contains_key(target)
+            || !self.loaded.config.runs[target].needs.is_empty()
+            || self
+                .above
+                .get(target)
+                .is_some_and(|steps| !steps.is_empty())
+        {
+            return;
+        }
+        let decided = self.decide_all(&[(target.to_owned(), env)]);
+        if decided.reused.contains_key(target) {
+            self.forget(target);
+        }
+    }
+
+    /// Verify a launch against the same private facts a pass would keep.
+    pub(crate) fn verify_container_launch(
+        &self,
+        target: &str,
+        client: &(PathBuf, Identity),
+        images: &BTreeMap<String, Image>,
+    ) -> Result<(), String> {
+        let Some(pending) = self.pending.get(target) else {
+            return Ok(());
+        };
+        let memory = self.loaded.container_memory();
+        for name in &self.loaded.config.runs[target].resources {
+            let spec = &self.loaded.project.resource[name].value;
+            let image = images
+                .get(&spec.image.value)
+                .ok_or("missing image at launch")?;
+            let digest = self.identity(spec, image, client, memory)?;
+            if !pending
+                .before
+                .facts()
+                .contains(&(format!("resource {name}"), digest))
+            {
+                return Err(format!("resource {name} changed after lookup"));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn observe_resources<'a>(&mut self, targets: impl Iterator<Item = &'a str>) {
         if self.loaded.project.resource.is_empty() {
             return;
@@ -61,17 +130,7 @@ impl Run<'_> {
                     let image = images
                         .get(&spec.image.value)
                         .ok_or("Docker could not resolve the image locally")?;
-                    let record = ResourceFact::Container {
-                        image,
-                        spec,
-                        client,
-                        memory,
-                        expansion: 1,
-                    };
-                    let data = serde_json::to_vec(&record)
-                        .map_err(|_| "cannot encode container identity")?;
-                    let digest = self.answers.keys().for_result(&Sha256::digest(data).into());
-                    Ok(fastgate_base::hex::encode(digest))
+                    self.identity(spec, image, client, memory)
                 });
             self.resources.facts.insert(name.clone(), fact);
         }

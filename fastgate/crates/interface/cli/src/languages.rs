@@ -86,6 +86,10 @@ pub(crate) fn of_project<T>(
     let pytest = || folder(CacheShare::Pytest);
     let python = Python::new(&pytest).with_databases(&databases);
     let mut languages = run(&go, &python, &web, &cmake, &rust).with_databases(&databases);
+    let grant = crate::commands::resources::Grant::new(loaded, home, lease);
+    if !loaded.project.resource.is_empty() {
+        languages = languages.with_resources(loaded, &grant);
+    }
     languages.go_flags = FLAGS.clone();
     use_languages(&languages)
 }

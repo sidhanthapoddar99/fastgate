@@ -259,6 +259,10 @@ pub struct Languages<'a> {
     languages: Vec<&'a dyn Language>,
     builds: Option<&'a dyn Builds>,
     databases: Option<&'a dyn crate::database::Databases>,
+    pub(crate) resources: Option<(
+        &'a fastgate_workspace::config::Loaded,
+        &'a dyn crate::session::ResourceGrant,
+    )>,
 }
 
 impl<'a> Languages<'a> {
@@ -275,6 +279,15 @@ impl<'a> Languages<'a> {
     /// Sets the crate that places every target's build outputs.
     pub fn with_builds(mut self, builds: &'a dyn Builds) -> Self {
         self.builds = Some(builds);
+        self
+    }
+
+    pub fn with_resources(
+        mut self,
+        loaded: &'a fastgate_workspace::config::Loaded,
+        grant: &'a dyn crate::session::ResourceGrant,
+    ) -> Self {
+        self.resources = Some((loaded, grant));
         self
     }
 

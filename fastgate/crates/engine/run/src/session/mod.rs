@@ -13,7 +13,9 @@ pub(crate) mod go_flags;
 pub mod graph;
 mod parts;
 mod per_file;
+mod resources;
 mod reuse;
+pub use resources::ResourceGrant;
 mod search_path;
 mod steps;
 mod target;
@@ -725,6 +727,10 @@ fn launch(
 ) -> target::Leaf {
     // An audit also watches leaves that were never eligible for a pass.
     let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
+    let services = match resources::prepare(req, t, cache.as_deref_mut()) {
+        Ok(services) => services,
+        Err(why) => return resources::blocked(t, why),
+    };
     let replay = verdict_cache::tool_replay(
         req.config,
         t.name,
@@ -756,14 +762,16 @@ fn launch(
         })
         .and_then(|cache| cache.probes(t.name));
     let test_files = cache.as_deref().and_then(|cache| cache.test_files(t.name));
-    let leaf = target::run(
-        req,
-        &started,
-        watch,
-        stage.progress,
-        stage.phase,
-        (probes, test_files),
-    );
+    let leaf = resources::launch(&started, services, |bound| {
+        target::run(
+            req,
+            bound,
+            watch,
+            stage.progress,
+            stage.phase,
+            (probes, test_files),
+        )
+    });
     if let Some(cache) = cache {
         cache.target_ends(t.name);
     }

@@ -25,6 +25,14 @@ pub fn client() -> Result<PathBuf, String> {
 type Images = BTreeMap<String, Image>;
 
 pub(crate) fn ask(client: &Path, args: &[&str]) -> Result<(bool, String), String> {
+    ask_for(client, args, LIMIT)
+}
+
+pub(crate) fn ask_for(
+    client: &Path,
+    args: &[&str],
+    limit_time: std::time::Duration,
+) -> Result<(bool, String), String> {
     let mut command = Command::new(client);
     command
         .args(args)
@@ -36,7 +44,7 @@ pub(crate) fn ask(client: &Path, args: &[&str]) -> Result<(bool, String), String
             .env_remove("DOCKER_HOST");
     }
     let limit = 4 << 20;
-    let (status, bytes) = fastgate_base::launch::bounded(&mut command, limit, LIMIT)
+    let (status, bytes) = fastgate_base::launch::bounded(&mut command, limit, limit_time)
         .map_err(|_| "Docker inspection did not complete")?;
     if bytes.len() as u64 > limit {
         return Err("Docker inspection exceeded its output limit".into());
@@ -98,9 +106,18 @@ pub fn local_engine(client: &Path) -> Result<(String, String), String> {
 
 pub fn inspect(client: &Path, names: &BTreeSet<&str>) -> Result<Images, String> {
     let (host, engine) = local_engine(client)?;
+    inspect_at(client, names, &host, &engine)
+}
+
+pub(crate) fn inspect_at(
+    client: &Path,
+    names: &BTreeSet<&str>,
+    host: &str,
+    engine: &str,
+) -> Result<Images, String> {
     let mut args = vec![
         "--host",
-        &host,
+        host,
         "image",
         "inspect",
         "--format",
@@ -110,8 +127,8 @@ pub fn inspect(client: &Path, names: &BTreeSet<&str>) -> Result<Images, String> 
     let (ok, answer) = ask(client, &args)?;
     let mut images = rows(names, ok, &answer)?;
     for image in images.values_mut() {
-        image.engine.clone_from(&engine);
-        image.endpoint.clone_from(&host);
+        engine.clone_into(&mut image.engine);
+        host.clone_into(&mut image.endpoint);
     }
     Ok(images)
 }
@@ -120,6 +137,10 @@ fn rows(names: &BTreeSet<&str>, ok: bool, answer: &str) -> Result<Images, String
     let mut images = Images::new();
     let mut requested = names.iter();
     for row in answer.lines() {
+        // Docker emits an empty line for an unresolved name in some versions.
+        if !ok && row.is_empty() {
+            continue;
+        }
         let [id, os, arch, tags, digests] = row.split('\t').collect::<Vec<_>>()[..] else {
             return Err("invalid Docker image inspection".into());
         };
@@ -171,4 +192,8 @@ fn aliases(tags: &str, digests: &str, id: &str) -> Result<Vec<String>, String> {
         }
     }
     Ok(result)
+}
+
+pub fn supported() -> bool {
+    cfg!(target_os = "linux")
 }

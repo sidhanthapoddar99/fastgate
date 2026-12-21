@@ -266,6 +266,7 @@ fn one(
 ) -> target::Leaf {
     if let Some(report) = reused_by(part, pass, cache.as_deref_mut()) {
         return target::Leaf {
+            retired: true,
             report,
             outcome: target::Outcome::Passed,
         };

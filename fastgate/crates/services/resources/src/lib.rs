@@ -2,6 +2,7 @@
 //! until the service and its private storage are both proved gone.
 
 pub mod cleanup;
+pub mod container;
 pub mod docker;
 mod receipt;
 pub use receipt::{Entry, Instance, Owner};
@@ -84,6 +85,10 @@ impl<'a> Bundle<'a> {
         check()?;
         self.ports.insert(entry.name.clone(), port);
         Ok(())
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.held
     }
 
     pub fn ports(&self) -> &BTreeMap<String, u16> {
