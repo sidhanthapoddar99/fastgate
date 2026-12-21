@@ -287,10 +287,24 @@ mod tests {
         let mut inner = Request::fixture("inner", 1, 3 << 30);
         inner.worktree = dir.path().into();
         inner.ask.shared_memory.insert("store".into(), 1 << 30);
+        let mut child = queue.clone();
+        child.parent = Some(crate::admit::child::Parent {
+            registration: outer.registration(),
+            grant: outer.record().grant,
+            dir: dir.path().into(),
+        });
+        let refusal = child
+            .admit(inner.clone(), Wait::No, &mut |_| {})
+            .unwrap_err();
+        assert!(
+            refusal.cause.contains("require a root grant"),
+            "{refusal:?}"
+        );
         let err = queue
             .within(outer, inner, Wait::No, &mut |_| {})
             .unwrap_err();
         assert_eq!(err.code.id, code::ASKS_MORE.id, "{err:?}");
+        assert!(err.cause.contains("require a root grant"), "{err:?}");
     }
 
     #[test]

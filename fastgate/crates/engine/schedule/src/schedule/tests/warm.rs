@@ -127,6 +127,9 @@ fn warm_allowances_with_distinct_sizes_are_independent_of_scan_order() {
     c.ask.shared_memory.insert("x".into(), 21 * GIB);
     for mut jobs in [vec![a.clone(), b.clone()], vec![b, a]] {
         jobs.push(c.clone());
+        for (i, job) in jobs.iter_mut().enumerate() {
+            job.seq = i as u64 + 1;
+        }
         let m = machine();
         assert_eq!(granted(&run(&m, &[], jobs.clone())).len(), 3);
         let owners = jobs
