@@ -52,13 +52,11 @@ impl Tail {
         ))
     }
 
-    fn accept(&self, (pid, birth): (u32, u64)) -> Option<UnixStream> {
+    pub(super) fn verified(&self, (pid, birth): (u32, u64)) -> Option<UnixStream> {
         for _ in 0..ACCEPT_LIMIT {
             let (peer, _) = self.listener.accept().ok()?;
             if exact_peer(&peer, pid) && crate::same_process(pid, birth) {
                 peer.set_nonblocking(true).ok()?;
-                // EOF on the unused direction releases the worker once its identity is proved.
-                let _ = peer.shutdown(Shutdown::Write);
                 return Some(peer);
             }
         }
@@ -69,7 +67,11 @@ impl Tail {
     /// closed the stream or a read failed.
     pub(super) fn read(&mut self, worker: (u32, u64), bytes: &mut Vec<u8>, limit: usize) -> bool {
         if self.peer.is_none() {
-            self.peer = self.accept(worker);
+            self.peer = self.verified(worker);
+            // EOF releases the worker once its identity is proved.
+            if let Some(peer) = &self.peer {
+                let _ = peer.shutdown(Shutdown::Write);
+            }
         }
         let Some(peer) = &mut self.peer else {
             return false;
@@ -120,6 +122,12 @@ pub(super) struct Sink {
 
 impl Sink {
     pub(super) fn open(name: &str, coordinator: u32) -> Option<Sink> {
+        Some(Sink {
+            stream: Self::connect(name, coordinator)?,
+            pending: Vec::new(),
+        })
+    }
+    pub(super) fn connect(name: &str, coordinator: u32) -> Option<UnixStream> {
         let fd = net::socket_with(
             AddressFamily::UNIX,
             SocketType::STREAM,
@@ -130,10 +138,7 @@ impl Sink {
         let destination = net::SocketAddrUnix::new_abstract_name(name.as_bytes()).ok()?;
         net::connect(&fd, &destination).ok()?;
         let stream = UnixStream::from(fd);
-        exact_peer(&stream, coordinator).then(|| Sink {
-            stream,
-            pending: Vec::new(),
-        })
+        exact_peer(&stream, coordinator).then_some(stream)
     }
 
     pub(super) fn send(&mut self, line: &[u8]) {

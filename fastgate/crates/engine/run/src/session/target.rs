@@ -533,7 +533,11 @@ fn launcher(
             )
             .boxed());
         }
-        launcher.borrowing(std::mem::take(&mut workers.exports), workers.until)
+        launcher.borrowing(
+            std::mem::take(&mut workers.exports),
+            workers.until,
+            std::mem::take(&mut workers.loss),
+        )
     } else {
         launcher
     };

@@ -41,7 +41,7 @@ pub use handoff::{BeforeHandoff, SealedFile};
 pub use permit::fresh_steps;
 pub(crate) use permit::tool_replay;
 pub use reach::check_data_names;
-pub use resources::{check_resource_inputs, resource_changes};
+pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
@@ -240,6 +240,7 @@ pub type Notes = BTreeMap<String, VerdictNote>;
 /// target's shadow record.
 #[derive(Default)]
 pub struct Finished {
+    pub deferred: Option<DeferredPass>,
     /// What the run tells a person about a stored pass that a fresh run did not repeat, or one
     /// that each run keeps from being stored.
     pub wrong: Vec<Diagnostic>,
@@ -644,6 +645,7 @@ impl<'a> Run<'a> {
             self.keep_notes(decisions)
         };
         Finished {
+            deferred: self.resources.deferred.take(),
             wrong: std::mem::take(&mut self.wrong),
             notes,
             shadow,
@@ -797,6 +799,10 @@ impl<'a> Run<'a> {
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
             artifacts.extend(std::mem::take(&mut pending.observed));
+            if self.borrows(&target.name) {
+                self.defer(&pending, key, pass, artifacts);
+                return Ok("pass awaits shared resource retirement");
+            }
             let created = (outputs.created, &after);
             let reused = self.remember_created((target, &pending), created, (&pass, &artifacts));
             let saved = self.store.remember_verdict(

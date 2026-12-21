@@ -1,6 +1,5 @@
 //! The worker can consume only the container share of its verified grant.
 
-use super::funding::Budget;
 use crate::frame::worker::DatabaseWork;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
@@ -8,7 +7,11 @@ use fastgate_run::session::ResourceGrant;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
+type Tickets = std::collections::BTreeMap<String, fastgate_run::session::SharedTicket>;
+
 pub(crate) struct Grant<'a> {
+    shared: Option<&'a fastgate_link::events::Endpoint>,
+    tickets: std::sync::OnceLock<Tickets>,
     home: &'a Home,
     project: &'a fastgate_store::ProjectId,
     lease: Option<&'a Lease>,
@@ -26,6 +29,8 @@ impl<'a> Grant<'a> {
     ) -> Self {
         let Some((lease, db)) = held.filter(|_| !loaded.project.resource.is_empty()) else {
             return Self {
+                shared: None,
+                tickets: Default::default(),
                 home,
                 project,
                 lease: None,
@@ -42,12 +47,14 @@ impl<'a> Grant<'a> {
                     .iter()
                     .all(|t| loaded.config.runs.contains_key(t)) =>
             {
-                Budget::selected(loaded, &work.targets).map_or(0, |b| b.bytes.min(total))
+                work.resources.min(total)
             }
             Some(_) => 0,
             None => total,
         };
         Self {
+            shared: None,
+            tickets: Default::default(),
             home,
             project,
             lease: Some(lease),
@@ -56,6 +63,14 @@ impl<'a> Grant<'a> {
             slots: usize::try_from(bytes / loaded.container_memory()).unwrap_or(0),
         }
     }
+    pub(crate) fn with_shared(
+        mut self,
+        shared: Option<&'a fastgate_link::events::Endpoint>,
+    ) -> Self {
+        self.shared = shared;
+        self
+    }
+
     fn lease(&self) -> Result<&Lease, String> {
         self.lease
             .filter(|_| self.slots > 0)
@@ -72,6 +87,28 @@ impl Journal for Grant<'_> {
 }
 
 impl ResourceGrant for Grant<'_> {
+    fn request(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let Some(endpoint) = self.shared else {
+            return Ok(());
+        };
+        let bytes = fastgate_link::events::request::receive(endpoint, timeout)
+            .map_err(|_| "could not reach the shared resource owner")?;
+        let tickets: Result<Tickets, String> =
+            serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource reply")?;
+        self.tickets
+            .set(tickets?)
+            .map_err(|_| "duplicate service request".to_owned())
+    }
+
+    fn remote(&self) -> bool {
+        self.shared.is_some()
+    }
+    fn slots(&self) -> usize {
+        self.slots
+    }
+    fn borrowed(&self, name: &str) -> Option<&fastgate_run::session::SharedTicket> {
+        self.tickets.get()?.get(name)
+    }
     fn owner(&self, engine: &str) -> Result<Owner, String> {
         let registration = self.lease()?.registration();
         let home = self.home.root().to_str().ok_or("unknown resource home")?;

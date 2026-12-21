@@ -44,6 +44,16 @@ pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
     {
         return Err("serial execution preserves the shared external resources".into());
     }
+    if !fastgate_link::Link::host().checks_peer()
+        && graph.nodes().any(|id| {
+            config.runs[id.run_name()].resources.iter().any(|name| {
+                work.loaded.project.resource[name].value.share
+                    == fastgate_workspace::config::keys::resource::Share::Run
+            })
+        })
+    {
+        return Err("serial execution keeps shared services with their verified owner".into());
+    }
     let steps = steps(&config.graph, &work.picked.targets, work.filter);
     if steps
         .iter()

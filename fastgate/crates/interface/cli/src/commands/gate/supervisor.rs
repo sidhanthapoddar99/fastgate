@@ -323,6 +323,7 @@ impl Coordinator<'_, '_> {
         let databases = crate::commands::db::workers::reserve(
             loaded,
             &left.targets,
+            None,
             !admission.test_only,
             &mut lease,
         )?;

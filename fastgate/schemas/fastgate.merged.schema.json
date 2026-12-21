@@ -2605,9 +2605,18 @@
       }
     },
     "Share": {
-      "type": "string",
-      "enum": [
-        "per-worker"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "per-worker"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "run",
+          "description": "One read-only or self-isolating service per run."
+        }
       ]
     },
     "ResourceCache": {

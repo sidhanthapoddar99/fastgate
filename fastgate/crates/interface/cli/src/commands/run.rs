@@ -473,11 +473,13 @@ fn worker_evidence(
     outcome: Outcome,
     job: Option<&crate::frame::TargetJob>,
     report: &Report,
+    deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 ) -> Outcome {
     match job {
         Some(job) if job.steps.is_some() => {
             outcome.job_evidence(crate::frame::worker::JobEvidence {
+                deferred: None,
                 reason: None,
                 filter_missed: false,
                 unmatched: Vec::new(),
@@ -486,7 +488,13 @@ fn worker_evidence(
                 prepared: report.prepared.clone(),
             })
         }
-        Some(job) => leaf_evidence(outcome, job.part.as_deref(), report, stale_shared_build),
+        Some(job) => leaf_evidence(
+            outcome,
+            job.part.as_deref(),
+            report,
+            deferred,
+            stale_shared_build,
+        ),
         None => outcome,
     }
 }
@@ -497,6 +505,7 @@ fn leaf_evidence(
     outcome: Outcome,
     part: Option<&str>,
     report: &Report,
+    deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 ) -> Outcome {
     let [target] = report.targets.as_slice() else {
@@ -508,6 +517,7 @@ fn leaf_evidence(
     };
     outcome.job_evidence(crate::frame::worker::JobEvidence {
         reason,
+        deferred,
         filter_missed: target.filter_missed,
         unmatched: target.unmatched.clone(),
         cases: if part.is_some() {
@@ -579,6 +589,7 @@ fn targets(
         .job
         .and_then(|job| job.funding(&work.loaded.config, run.machine.gate_memory()));
     let running = crate::languages::Running {
+        shared: run.job.and_then(|j| j.shared.as_ref()),
         fresh: run.fresh,
         only_go_source: work.picked.only_go_source,
         funding,

@@ -35,22 +35,7 @@ fn at_once(run: Child) -> Value {
     assert_json_exit(&output, 0)
 }
 
-/// The files of the passes stored in the fastgate home `home`.
-fn passes(home: &Path) -> Vec<PathBuf> {
-    let mut folders = vec![home.join("cache")];
-    let mut found = Vec::new();
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_dir() {
-                folders.push(entry.path());
-            } else if entry.file_name().to_string_lossy().starts_with("pass-") {
-                found.push(entry.path());
-            }
-        }
-    }
-    found
-}
+use crate::common::passes;
 
 fn source(root: &Path, name: &str) -> PathBuf {
     root.join(name).join("src/lib.rs")

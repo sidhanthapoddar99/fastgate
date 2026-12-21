@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub enum Share {
     #[default]
     PerWorker,
+    /// One read-only or self-isolating service per run.
+    Run,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]

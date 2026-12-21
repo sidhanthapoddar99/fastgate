@@ -167,3 +167,37 @@ fn forced_cancellation_reclaims_private_scratch_after_the_worker_is_gone() {
 fn forced_gate_cancellation_reclaims_both_scratch_claims_before_retry() {
     exercise(Case::FrozenGate);
 }
+
+#[test]
+fn cancellation_during_shared_readiness_drains_the_service_tree() {
+    with_fixture(SERVER, |p, log, env| {
+        let notice = fixture(p, true, false);
+        let yaml = p.dir.path().join(".fastgate/resources/team/web.yaml");
+        fs::write(
+            &yaml,
+            format!(
+                "share: run\n{}",
+                fs::read_to_string(&yaml)
+                    .unwrap()
+                    .replace(". ./barrier.sh", "export pid && sh barrier.sh")
+            ),
+        )
+        .unwrap();
+        common::commit(p.dir.path(), "share readiness");
+        std::thread::scope(|scope| {
+            let victim = scope.spawn(|| {
+                let out = p.run(&["run", "a", "b", "--json"], env);
+                let _ = TcpStream::connect(notice.local_addr().unwrap());
+                out
+            });
+            let (_wait, dir, pids) = live(&notice);
+            cancel(p, env);
+            let out = victim.join().unwrap();
+            assert!(!out.status.success() && !log.exists());
+            assert!(
+                !dir.exists() && pids.iter().all(|pid| !pid.exists()),
+                "{dir:?} {pids:?}"
+            );
+        });
+    });
+}

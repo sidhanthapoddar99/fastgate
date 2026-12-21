@@ -100,6 +100,7 @@ impl Starter<'_> {
         crate::commands::db::workers::require_room(
             work.loaded,
             &work.picked.targets,
+            work.filter,
             false,
             &mut request,
             queue,
@@ -208,6 +209,7 @@ impl Starter<'_> {
             databases: crate::commands::db::workers::reserve(
                 work.loaded,
                 &work.picked.targets,
+                work.filter,
                 false,
                 &mut grant.lease,
             )?,

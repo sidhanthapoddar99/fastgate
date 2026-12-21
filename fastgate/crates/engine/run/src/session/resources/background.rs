@@ -14,6 +14,7 @@ use std::{
 };
 
 pub(super) struct Server {
+    pub(super) ended: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
     exit: Option<ExitWaiter>,
     until: Instant,
@@ -29,12 +30,14 @@ impl Server {
     ) -> Result<Self, String> {
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
+        let ended = Arc::new(AtomicBool::new(false));
+        let done = ended.clone();
         let (notify, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("resource-server".into())
             .spawn(move || {
                 let mut notify = Some(notify);
-                capture.run_redirected_observed(
+                let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
                     None,
@@ -51,10 +54,13 @@ impl Server {
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
-                )
+                );
+                done.store(true, Ordering::Release);
+                result
             })
             .map_err(|_| "cannot supervise background resource")?;
         let mut server = Self {
+            ended,
             stopping,
             exit: None,
             until,
@@ -135,6 +141,7 @@ mod tests {
         let fake = |wait: bool, stopping: Arc<AtomicBool>| {
             let signal = slow.clone();
             Server {
+                ended: Default::default(),
                 stopping,
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
@@ -153,6 +160,7 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            loss: Vec::new(),
             held: Vec::new(),
             servers: vec![fake(false, first), fake(true, Arc::default())],
             folders: vec![],
