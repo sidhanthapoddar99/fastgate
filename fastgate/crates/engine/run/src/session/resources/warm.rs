@@ -1,0 +1,269 @@
+//! A prepared service has a stable directory and a separate queue charge.
+//! Hold its registration through readiness and the last copy reservation.
+use super::{Claimed, GenerationGuard, ResourceGrant, Session, Worker, Workers, cleanup, worker};
+use crate::resource_command::{command, environment, program};
+use fastgate_resources::{Entry, Phase, Pin, Prepared};
+use fastgate_workspace::config::{
+    Loaded,
+    keys::resource::{Bindings, ResourceCommand, ResourceDef},
+};
+use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Instant};
+
+pub(super) struct Locked<'a> {
+    pub(super) guard: Box<dyn GenerationGuard + 'a>,
+    pub(super) pin: Pin,
+    pub(super) identity: Option<String>,
+    pub(super) prepared: String,
+}
+
+pub(super) fn acquire<'a>(
+    loaded: &Loaded,
+    grant: &'a dyn ResourceGrant,
+    name: &str,
+    verified: Option<&str>,
+    until: Instant,
+    cancelled: Option<&AtomicBool>,
+    workers: &mut Workers,
+) -> Result<Option<Locked<'a>>, String> {
+    let spec = &loaded.project.resource[name].value;
+    if spec.release.is_none() {
+        return Ok(None);
+    }
+    if !fastgate_base::fs::erase::CLAIMED_TREE {
+        return Err("warm resources need mount-safe cleanup".into());
+    }
+    let cost = loaded.container_memory();
+    let guard = loop {
+        if grant.cancelled()
+            || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+            || Instant::now() >= until
+        {
+            return Err("generation wait interrupted".into());
+        }
+        if let Some(owner) = grant.kept(name, cost)? {
+            break owner;
+        }
+        grant.wait_kept(name, cost, until)?;
+    };
+    let setup = Setup {
+        loaded,
+        name,
+        grant,
+        spec,
+        until,
+        cancelled,
+        verified,
+        guard: guard.as_ref(),
+    };
+    let (entry, identity) = setup.obtain(workers)?;
+    let data = data(grant, &entry)?;
+    let prepared = data
+        .path()
+        .to_str()
+        .ok_or("invalid service path")?
+        .to_owned();
+    let pin = Pin {
+        service: entry.owner.run,
+        generation: entry.token,
+    };
+    Ok(Some(Locked {
+        guard,
+        pin,
+        identity,
+        prepared,
+    }))
+}
+
+fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
+    let stop = entry
+        .stop
+        .as_ref()
+        .ok_or("missing prepared service receipt")?;
+    let root = Claimed::reopen_claim(&cleanup::path(grant.home(), entry), stop.folder)?;
+    Claimed::reopen_claim(&root.path().join("data"), stop.data)
+}
+
+struct Setup<'a> {
+    loaded: &'a Loaded,
+    name: &'a str,
+    grant: &'a dyn ResourceGrant,
+    spec: &'a ResourceDef,
+    until: Instant,
+    cancelled: Option<&'a AtomicBool>,
+    verified: Option<&'a str>,
+    guard: &'a dyn GenerationGuard,
+}
+
+impl Setup<'_> {
+    fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
+        Worker {
+            servers: &mut workers.servers,
+            held: &mut workers.held,
+            root: &self.loaded.root,
+            file: self.loaded.resource_path(self.name),
+            grant: self.grant,
+            capture: &workers.capture,
+            until: self.until,
+            server_until: self.until,
+            cancelled: self.cancelled,
+            dir,
+        }
+    }
+
+    fn obtain(&self, workers: &mut Workers) -> Result<(Entry, Option<String>), String> {
+        if let Some(kept) = self.guard.initial() {
+            let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
+            if let Some(scope) = &stop.cleanup_scope {
+                Session::recover_scope(scope)?;
+            }
+            if stop.retried {
+                return Err("prepared service release failed. Verify ownership and run fastgate resources gc".into());
+            }
+            if let Some(proof) = kept.kept.as_ref().and_then(|v| v.proof.as_ref())
+                && matches!(stop.phase, Phase::Ready { .. })
+                && stop.cleanup_scope.is_none()
+            {
+                let dir = data(self.grant, kept)?;
+                let worker = self.worker(workers, &dir);
+                let (identity, current) = self.evidence(&worker, self.verified)?;
+                if &current == proof
+                    && worker
+                        .generation_steps(kept, &self.spec.ready, identity.as_deref())
+                        .is_ok()
+                {
+                    return Ok((kept.clone(), identity));
+                }
+                worker.remaining()?;
+            }
+            self.release(kept, workers)?;
+        }
+        self.build(workers)
+    }
+
+    fn evidence(
+        &self,
+        worker: &Worker<'_>,
+        verified: Option<&str>,
+    ) -> Result<(Option<String>, String), String> {
+        let env = environment();
+        let identity = worker.answer(self.spec, verified, &env, &self.grant.probe_check()?)?;
+        let key = match worker.seed_key(self.spec, &env, identity.as_deref())? {
+            Some(key) => key,
+            None => format!(
+                "{}:{}",
+                self.grant.owner("command/1")?.run,
+                worker.generation(self.spec, identity.as_deref())?
+            ),
+        };
+        Ok((identity, key))
+    }
+
+    fn build(&self, workers: &mut Workers) -> Result<(Entry, Option<String>), String> {
+        let mut entry = self
+            .guard
+            .owner()
+            .intent(self.name, self.loaded.container_memory());
+        entry.kept = Some(Prepared {
+            port: worker::port()?,
+            proof: None,
+        });
+        let intent = cleanup::Intent::service(self.grant, self.loaded, entry, self.guard)?;
+        let dir = intent.data.clone();
+        let worker = self.worker(workers, &dir);
+        let (identity, key) = self.evidence(&worker, self.verified)?;
+        let building = intent.entry.clone();
+        let vars = bindings(&building, &dir, identity.as_deref())?;
+        let env = environment();
+        let recorded =
+            intent.register(Some(worker.capture.recovery_scope()?), &dir, &env, &vars)?;
+        let result = (|| {
+            worker.generation_steps(&recorded, &self.spec.prepare, identity.as_deref())?;
+            worker.generation_steps(&recorded, &self.spec.ready, identity.as_deref())?;
+            if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
+                return Err("prepared service changed during setup".to_owned());
+            }
+            worker.remaining().map(drop)
+        })();
+        if let Err(why) = result {
+            self.release(&recorded, workers)
+                .map_err(|err| format!("{why}. {err}"))?;
+            return Err(why);
+        }
+        let mut ready = recorded.clone();
+        ready.kept.as_mut().ok_or("missing generation")?.proof = Some(key);
+        ready
+            .stop
+            .as_mut()
+            .ok_or("missing release plan")?
+            .cleanup_scope = None;
+        self.guard
+            .change(Some(&recorded.encode()?), Some(&ready.encode()?))?;
+        Ok((ready, identity))
+    }
+
+    fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), String> {
+        if self.guard.pinned()? {
+            self.guard.drain()?;
+            return Err("prepared service cannot be replaced until existing copies retire".into());
+        }
+        cleanup::close(
+            self.grant.home(),
+            entry,
+            self.guard,
+            &workers.capture,
+            Some(false),
+            |_| self.grant.probe_check(),
+        )
+    }
+}
+
+fn bindings<'a>(
+    entry: &'a Entry,
+    dir: &'a Claimed,
+    identity: Option<&'a str>,
+) -> Result<Bindings<'a>, String> {
+    let service = entry.kept.as_ref().ok_or("missing generation state")?;
+    let path = dir.path().to_str().ok_or("invalid service path")?;
+    let id = entry.token.as_str();
+    Ok(Bindings {
+        id: Some(id),
+        generation: Some(id),
+        prepared: Some(path),
+        dir: Some(path),
+        port: Some(&service.port),
+        identity,
+        output: None,
+    })
+}
+
+impl Worker<'_> {
+    fn generation_steps(
+        &self,
+        entry: &Entry,
+        steps: &[ResourceCommand],
+        identity: Option<&str>,
+    ) -> Result<(), String> {
+        let mut env = environment();
+        let mut bound = BTreeMap::new();
+        let check = self.grant.probe_check()?;
+        let vars = bindings(entry, self.dir, identity)?;
+        for cmd in steps {
+            let name = format!("output-{}", fastgate_base::RunId::generate());
+            let output = self.dir.path().join(&name);
+            let vars = Bindings {
+                output: output.to_str(),
+                ..vars
+            };
+            let tool = program(self.root, cmd, &env, &vars)?;
+            let child = command(self.root, cmd, &tool, &env, &vars)?;
+            self.dir.new_file(&name)?;
+            let result = self.execute(cmd, &child, &*check);
+            let bytes = self.dir.read_bounded(&name, 64 * 1024);
+            self.dir.remove(&name)?;
+            result?;
+            let bytes = bytes?.ok_or("missing generation output")?;
+            worker::exports(&bytes, &mut bound, &mut env)?;
+        }
+        Ok(())
+    }
+}

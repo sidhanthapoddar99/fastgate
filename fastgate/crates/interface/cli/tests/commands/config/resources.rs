@@ -307,7 +307,7 @@ fn resource_helpers_inside_the_folder_need_no_extra_declaration() {
 }
 
 #[test]
-fn warm_resource_is_checked_but_cannot_run_as_a_file_seed() {
+fn warm_resource_checks_the_release_script() {
     let p = example();
     let root = p.dir.path();
     common::write(
@@ -342,13 +342,4 @@ stop: []
         out.status.success() && doc.to_string().contains("cleanup.sh"),
         "{doc}"
     );
-    for name in ["bound", "suite"] {
-        let out = p.run(&["run", name], &[]);
-        let why = stderr(&out);
-        assert!(
-            out.status.code() == Some(3) && why.contains("mail") && why.contains("not yet"),
-            "{why}"
-        );
-        assert!(!root.join("launched").exists() && !root.join("prepared").exists());
-    }
 }

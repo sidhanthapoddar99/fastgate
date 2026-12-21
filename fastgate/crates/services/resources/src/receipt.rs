@@ -37,6 +37,7 @@ impl Owner {
             instance: None,
             stop: None,
             pin: None,
+            kept: None,
         }
     }
 }
@@ -60,6 +61,16 @@ pub struct Entry {
     /// A private copy pins this generation through successful retirement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<Pin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Prepared>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prepared {
+    pub port: String,
+    /// None before publication and once a release has started.
+    pub proof: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,7 +197,9 @@ impl Entry {
         let start = data.find('{').ok_or("missing resource receipt")?;
         let entry: Self =
             serde_json::from_str(&data[start..]).map_err(|_| "invalid container receipt")?;
-        if entry.owner.run != run
+        if entry.kept.is_some()
+            && (entry.pin.is_some() || !valid_id(run) || entry.instance.is_some())
+            || entry.owner.run != run
             || entry.owner.seq != seq
             || entry.encode()? != key
             || !valid_id(&entry.owner.engine)

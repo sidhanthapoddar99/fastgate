@@ -4,7 +4,7 @@ use crate::frame::worker::DatabaseWork;
 use fastgate_queue::{CancelProbe, Lease};
 use fastgate_resources::{Entry, Journal, Owner};
 use fastgate_run::session::{GenerationGuard, ResourceGrant};
-mod kept;
+pub(super) mod kept;
 use fastgate_store::Home;
 use fastgate_workspace::config::Loaded;
 
@@ -154,6 +154,30 @@ impl Grant<'_> {
 impl ResourceGrant for Grant<'_> {
     fn kept(&self, name: &str, cost: u64) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
         kept::claim(self, name, cost)
+    }
+
+    fn wait_kept(&self, name: &str, cost: u64, until: std::time::Instant) -> Result<(), String> {
+        let key = self.service_id(name, cost)?;
+        let id = fastgate_base::RunId::new(&key).map_err(|e| e.cause)?;
+        let path = self.lease()?.store().lease_path(&id);
+        let Some(file) =
+            fastgate_base::fs::regular::open(&path).map_err(|_| "cannot open service lease")?
+        else {
+            return Ok(());
+        };
+        fastgate_base::fs::flock::FileLock::exclusive_until(
+            file,
+            until,
+            || {
+                if self.cancelled() {
+                    Err("service wait cancelled".to_owned())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| "could not wait for the prepared service".to_owned(),
+        )
+        .map(drop)
     }
 
     fn request(&self, timeout: std::time::Duration) -> Result<(), String> {

@@ -73,14 +73,12 @@ impl Picked {
             let Some(run) = loaded.config.runs.get(name) else {
                 continue;
             };
-            for resource in &run.resources {
-                if matches!(
+            if let Some(resource) = run.resources.first()
+                && !matches!(
                     run.kind,
                     fastgate_workspace::config::RunKind::Command { .. }
-                ) && loaded.project.resource[resource].value.release.is_none()
-                {
-                    continue;
-                }
+                )
+            {
                 let why = format!(
                     "target `{name}` needs resource `{resource}`, but this launch is not yet supported."
                 );

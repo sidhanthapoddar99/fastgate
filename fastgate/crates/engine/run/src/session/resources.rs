@@ -8,6 +8,7 @@ mod shared;
 pub use cleanup::recover_resource;
 pub(super) use shared::Serial;
 pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
+mod warm;
 mod worker;
 use super::{
     Request, StopReason, faulted,
@@ -30,6 +31,7 @@ pub trait GenerationGuard: Journal {
     fn owner(&self) -> &Owner;
     fn initial(&self) -> Option<&fastgate_resources::Entry>;
     fn pinned(&self) -> Result<bool, String>;
+    fn drain(&self) -> Result<(), String>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
 }
 
@@ -40,6 +42,9 @@ pub trait ResourceGrant: Journal + Sync {
         _cost: u64,
     ) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
         Err("a prepared service needs its own registration".into())
+    }
+    fn wait_kept(&self, _name: &str, _cost: u64, _until: Instant) -> Result<(), String> {
+        Err("generation owner unavailable".into())
     }
     fn request(&self, _: std::time::Duration) -> Result<(), String> {
         Ok(())
@@ -195,13 +200,6 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
-    if t.run
-        .resources
-        .iter()
-        .any(|name| loaded.project.resource[name].value.release.is_some())
-    {
-        return Err("a warm service requires generation admission".into());
-    }
     let count = loaded.copy_width(&t.run.resources);
     let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
     if count > width {
@@ -313,6 +311,15 @@ impl Batch<'_> {
             .share
             .work_check()
             .ok_or("missing worker admission check")?;
+        let warm = warm::acquire(
+            self.loaded,
+            self.grant,
+            name,
+            verified,
+            self.until,
+            None,
+            workers,
+        )?;
         let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
         // A failed stop on another worker can still hold a slot.
         // Secure the entire batch before the first external effect.
@@ -322,9 +329,11 @@ impl Batch<'_> {
                     name,
                     workers.held.len() + index as usize,
                     &mut workers.folders,
+                    warm.as_ref(),
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
                 servers: &mut workers.servers,
@@ -349,16 +358,17 @@ impl Batch<'_> {
         name: &str,
         held: usize,
         folders: &mut Vec<(tempfile::TempDir, Claimed)>,
+        warm: Option<&warm::Locked<'_>>,
     ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
         if self.grant.cancelled() || Instant::now() >= self.until {
             return Err("resource reservation interrupted".into());
         }
-        let intent = (!self.loaded.project.resource[name].value.supervised())
+        let intent = (warm.is_some() || !self.loaded.project.resource[name].value.supervised())
             .then(|| {
                 // The coordinator acquires all shared services before private ones.
                 // Recover private copies first even after a worker crash.
                 let order = self.loaded.project.resource.len() + held;
-                cleanup::Intent::new(self.grant, self.loaded, name, order)
+                cleanup::Intent::new(self.grant, self.loaded, name, order, warm)
             })
             .transpose()?;
         let dir = match &intent {

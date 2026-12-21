@@ -70,6 +70,20 @@ impl GenerationGuard for Held<'_> {
         pinned(self.grant.lease()?.store(), &self.owner)
     }
 
+    // While copies are live the only permitted transition is to
+    // withdraw the original proof, without changing any ownership.
+    fn drain(&self) -> Result<(), String> {
+        let initial = self.initial().ok_or("no prepared service")?;
+        let mut closed = initial.clone();
+        let service = closed.kept.as_mut().ok_or("missing generation state")?;
+        if service.proof.take().is_some() {
+            self.charge
+                .change(Some(&initial.encode()?), Some(&closed.encode()?))
+                .map_err(|d| d.cause)?;
+        }
+        Ok(())
+    }
+
     fn pin(&self, receipt: &str) -> Result<(), String> {
         let store = self.grant.lease()?.store();
         let handles = store
@@ -80,6 +94,14 @@ impl GenerationGuard for Held<'_> {
             .filter(|_| handles.len() == 1)
             .ok_or("missing prepared service receipt")?;
         let current = self.verify(Some(key), None)?;
+        if current
+            .kept
+            .as_ref()
+            .and_then(|s| s.proof.as_ref())
+            .is_none()
+        {
+            return Err("prepared service is not ready".into());
+        }
         self.grant.change_copy(None, Some(receipt), Some(&current))
     }
 }

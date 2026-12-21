@@ -77,11 +77,23 @@ fn root(home: &Home) -> Result<&str, Failure> {
 impl Report {
     pub(super) fn collect(&mut self, store: &Store, home: &Home, gc: bool) -> Result<(), Failure> {
         let root = root(home)?;
-        let records = if gc {
+        let mut records = if gc {
             store.abandoned_services_matching(&Entry::home_prefix(root))?
         } else {
             store.registered_services()?
         };
+        if gc {
+            // A dead borrower must drop its copies before the generation
+            // can be released in this same collection.
+            records.sort_by_key(|(reg, keys)| {
+                keys.iter().any(|key| {
+                    Entry::decode(key, root, reg.run.as_str(), reg.seq)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|e| e.kept.is_some())
+                })
+            });
+        }
         for (registration, keys) in records {
             let retired = Retired {
                 store,
@@ -123,6 +135,19 @@ impl Report {
             return;
         }
         for mut entry in entries {
+            if gc && let Some(kept) = &entry.kept {
+                if self.automatic && kept.proof.is_some() {
+                    continue;
+                }
+                match super::grant::kept::pinned(retired.store, &entry.owner) {
+                    Ok(false) => {}
+                    Ok(true) => continue,
+                    Err(why) => {
+                        self.errors.push(fault(why));
+                        continue;
+                    }
+                }
+            }
             let state = if gc {
                 match self.retire(root, &mut entry, retired) {
                     Ok(()) => "retired",

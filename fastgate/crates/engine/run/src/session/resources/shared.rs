@@ -189,8 +189,9 @@ impl Workers {
         (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
     ) -> Result<SharedTicket, String> {
         let spec = &loaded.project.resource[name].value;
-        let intent = (!spec.supervised())
-            .then(|| cleanup::Intent::new(grant, loaded, name, order))
+        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), self)?;
+        let intent = (warm.is_some() || !spec.supervised())
+            .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
             .transpose()?;
         let dir = match &intent {
             Some(i) => i.data.clone(),
@@ -208,14 +209,10 @@ impl Workers {
             until: ready,
             server_until: self.until,
         };
+        let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
+        copies.attach(warm);
         let generation = worker
-            .start(
-                intent,
-                spec,
-                None,
-                &mut super::copies::Copies::new(1, None, &mut self.exports)?,
-                grant.probe_check()?,
-            )?
+            .start(intent, spec, None, &mut copies, grant.probe_check()?)?
             .ok_or("expected a shared resource")?;
         let output = Exports {
             name: name.into(),

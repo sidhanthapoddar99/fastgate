@@ -39,16 +39,18 @@ impl Worker<'_> {
         let generation = (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
             .then(|| self.generation(spec, answer))
             .transpose()?;
-        let prepared = self.prepare(spec, &env, answer, &check, &copies.seed)?;
+        let (service, prepared) = match copies.warm.clone() {
+            Some((id, dir)) => (Some(id), Some(dir)),
+            None => (
+                None,
+                self.prepare(spec, &env, answer, &check, &copies.seed)?,
+            ),
+        };
         let id = intent
             .as_ref()
             .map(|i| i.entry.token.clone())
             .unwrap_or_else(fastgate_base::RunId::generate);
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|s| s.local_addr())
-            .map_err(|_| "cannot allocate a loopback port")?
-            .port()
-            .to_string();
+        let port = port()?;
         let path = self
             .dir
             .path()
@@ -56,7 +58,7 @@ impl Worker<'_> {
             .ok_or("non UTF-8 resource directory")?;
         let vars = Bindings {
             id: Some(id.as_str()),
-            generation: None,
+            generation: service.as_deref(),
             dir: Some(path),
             prepared: prepared.as_deref(),
             port: Some(&port),
@@ -67,7 +69,7 @@ impl Worker<'_> {
         if let Some(intent) = intent {
             self.capture.recovery_scope()?;
             self.held
-                .push(intent.register(self.grant, self.dir, &env, &vars)?);
+                .push(intent.register(None, self.dir, &env, &vars)?);
         }
         self.steps(spec, &env, &check, vars, copies)?;
         Ok(generation)
@@ -184,7 +186,7 @@ impl Worker<'_> {
     }
 }
 
-fn exports(
+pub(super) fn exports(
     bytes: &[u8],
     bound: &mut BTreeMap<String, String>,
     step_env: &mut BTreeMap<String, String>,
@@ -204,4 +206,12 @@ fn exports(
         step_env.insert(key.into(), value.into());
     }
     Ok(())
+}
+
+pub(super) fn port() -> Result<String, String> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|s| s.local_addr())
+        .map_err(|_| "cannot allocate a loopback port")?
+        .port()
+        .to_string())
 }

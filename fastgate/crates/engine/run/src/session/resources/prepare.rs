@@ -112,7 +112,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn seed_key(
+    pub(super) fn seed_key(
         &self,
         spec: &ResourceDef,
         env: &Env,

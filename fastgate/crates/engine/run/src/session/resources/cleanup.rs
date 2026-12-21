@@ -29,7 +29,7 @@ fn digest(bytes: &[u8]) -> String {
     fastgate_base::hex::encode(Sha256::digest(bytes))
 }
 
-fn path(home: &Path, entry: &Entry) -> PathBuf {
+pub(super) fn path(home: &Path, entry: &Entry) -> PathBuf {
     Area::Resources.path(home).join(entry.token.as_str())
 }
 
@@ -39,6 +39,7 @@ pub(super) struct Intent<'a> {
     parent: Claimed,
     pub(super) data: Claimed,
     grant: &'a dyn ResourceGrant,
+    journal: &'a dyn Journal,
     pub(super) loaded: &'a Loaded,
 }
 
@@ -48,6 +49,33 @@ impl<'a> Intent<'a> {
         loaded: &'a Loaded,
         name: &str,
         order: usize,
+        warm: Option<&super::warm::Locked<'_>>,
+    ) -> Result<Self, String> {
+        let mut entry = grant
+            .owner("command/1")?
+            .intent(name, loaded.container_memory());
+        if let Some(warm) = warm {
+            entry.pin = Some(warm.pin.clone());
+        }
+        Self::claim(grant, loaded, entry, order, grant, warm)
+    }
+
+    pub(super) fn service(
+        grant: &'a dyn ResourceGrant,
+        loaded: &'a Loaded,
+        entry: Entry,
+        journal: &'a dyn Journal,
+    ) -> Result<Self, String> {
+        Self::claim(grant, loaded, entry, 0, journal, None)
+    }
+
+    fn claim(
+        grant: &'a dyn ResourceGrant,
+        loaded: &'a Loaded,
+        mut entry: Entry,
+        order: usize,
+        journal: &'a dyn Journal,
+        warm: Option<&super::warm::Locked<'_>>,
     ) -> Result<Self, String> {
         if !erase::CLAIMED_TREE {
             return Err("external cleanup requires mount-safe private directories".into());
@@ -58,9 +86,6 @@ impl<'a> Intent<'a> {
         {
             return Err("cannot make the recovery area durable".into());
         }
-        let mut entry = grant
-            .owner("command/1")?
-            .intent(name, loaded.container_memory());
         let parent = Claimed::claim(&path(grant.home(), &entry))?;
         let data = parent.claim_child("data")?;
         entry.stop = Some(Stop {
@@ -72,7 +97,12 @@ impl<'a> Intent<'a> {
             retried: false,
             phase: Phase::Staging,
         });
-        if let Err(why) = grant.change(None, Some(&entry.encode()?)) {
+        let key = entry.encode()?;
+        let issued = match warm {
+            Some(warm) => warm.guard.pin(&key),
+            None => journal.change(None, Some(&key)),
+        };
+        if let Err(why) = issued {
             // Nothing was started. A landed staging receipt can also
             // finish the absence check after an uncertain write.
             let _ = erase::claimed(parent.path(), parent.identity());
@@ -80,6 +110,7 @@ impl<'a> Intent<'a> {
         }
         Ok(Self {
             grant,
+            journal,
             data,
             registered: false,
             entry,
@@ -90,7 +121,7 @@ impl<'a> Intent<'a> {
 
     pub(super) fn register(
         mut self,
-        grant: &dyn ResourceGrant,
+        preparing_scope: Option<String>,
         dir: &Claimed,
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
@@ -102,6 +133,7 @@ impl<'a> Intent<'a> {
             dir,
             env,
             vars,
+            self.entry.kept.is_some().then_some(&self.parent),
         )?;
         let bytes = serde_json::to_vec(&plan).map_err(|_| "cannot encode stop plan")?;
         if bytes.len() > MAX {
@@ -113,16 +145,18 @@ impl<'a> Intent<'a> {
             .write_all(&bytes)
             .and_then(|()| record.sync_all())
             .and_then(|()| atomic::flush_dir(self.parent.path()))
-            .and_then(|()| atomic::flush_dir(&Area::Resources.path(grant.home())))
+            .and_then(|()| atomic::flush_dir(&Area::Resources.path(self.grant.home())))
             .map_err(|_| "cannot persist the stop plan")?;
         let previous = self.entry.encode()?;
-        self.entry.stop.as_mut().ok_or("missing receipt")?.phase = Phase::Ready {
+        let stop = self.entry.stop.as_mut().ok_or("missing receipt")?;
+        stop.cleanup_scope = preparing_scope;
+        stop.phase = Phase::Ready {
             digest: digest(&bytes),
         };
         let key = self.entry.encode()?;
         // A journal error may mean an interrupted acknowledgment.
         self.registered = true;
-        grant.change(Some(&previous), Some(&key))?;
+        self.journal.change(Some(&previous), Some(&key))?;
         Ok(self.entry.clone())
     }
 }
@@ -133,7 +167,7 @@ impl Drop for Intent<'_> {
             && let Ok(key) = self.entry.encode()
             && erase::claimed(self.parent.path(), self.parent.identity()).is_ok()
         {
-            let _ = self.grant.change(Some(&key), None);
+            let _ = self.journal.change(Some(&key), None);
         }
     }
 }
@@ -186,7 +220,7 @@ pub(super) fn retire(
     })
 }
 
-fn close(
+pub(super) fn close(
     home: &Path,
     entry: &Entry,
     journal: &dyn Journal,
@@ -209,6 +243,9 @@ fn close(
     let mut current = key;
     if let Phase::Ready { digest } = &stop.phase {
         let mut done = entry.clone();
+        if let Some(kept) = &mut done.kept {
+            kept.proof = None;
+        }
         let next = done.stop.as_mut().ok_or("missing receipt")?;
         // An ordinary stop remains inside the worker's already recorded
         // queue tree. Only a separate collector needs a new slice claim.
