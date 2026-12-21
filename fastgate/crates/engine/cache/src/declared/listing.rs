@@ -114,10 +114,12 @@ pub struct Listing<'a> {
 }
 
 impl<'a> Listing<'a> {
-    /// Looks at the checkout now.
-    pub fn look(place: Arc<Place<'a>>, until: Instant) -> Result<Self, Unkeyable> {
+    /// Looks at the checkout now. `confirmed` says that a later look confirms every answer of
+    /// this one, so this look may start from the listing that a reader before it made.
+    pub fn look(place: Arc<Place<'a>>, until: Instant, confirmed: bool) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        let files = Files::look(&place.repo, &place.folder, &place.exclude, until)?;
+        let (repo, folder, exclude) = (&place.repo, &place.folder, &place.exclude);
+        let files = Files::look_with(repo, folder, exclude, until, None, confirmed)?;
         Ok(Self::of(place, Arc::new(files), Vec::new()))
     }
 

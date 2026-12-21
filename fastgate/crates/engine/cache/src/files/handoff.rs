@@ -432,7 +432,7 @@ mod tests {
         });
         let deadline = Instant::now() + Duration::from_secs(10);
         let listing =
-            crate::declared::Listing::look_scoped(place, deadline, &loaded.project, ["ta"])
+            crate::declared::Listing::look_scoped(place, deadline, &loaded.project, ["ta"], false)
                 .unwrap();
         let base = listing.files();
         let total_rows = base.table.paths.len();

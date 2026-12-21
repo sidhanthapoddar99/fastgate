@@ -5,31 +5,78 @@
 //! folder and index are does not change under a run unless the checkout itself is replaced, and the
 //! check that it was not opens it again.
 //!
-//! A listing holds the index entries as `git ls-files -z -v -s` prints them and the files Git
-//! would add, as `git ls-files -z --others --exclude-standard` prints them, both read from one
-//! index. The process keeps the listing of each checkout while the index file is the one it was
-//! read from: a commit, a checkout, a merge or a `git add` replaces that file, and the next reader
-//! lists again. So the index entries in a kept listing are the ones Git would list now. The files
-//! Git would add are not: one that came since the listing, or that an ignore rule let in since, is
-//! missing, and one that went or that a rule left out since is still there. So a reader that takes
-//! them holds no answer on them alone: the look that confirms a stored pass and the look after a
-//! run list again, and a reader that only orders work may take them as they are.
+//! A listing holds the index entries as `git ls-files -z -v -s` prints them, read with a sparse
+//! checkout's adjustment off, and the files and whole folders Git would add, all read from one
+//! index by [`LsFiles::read`]. The process keeps the listing of each checkout while the index file
+//! is the one it was read from: a commit, a checkout, a merge or a `git add` replaces that file, and
+//! the next reader lists again. So the index entries in a kept listing are the ones Git would list
+//! now. The files Git would add are not: one that came since the listing, or that an ignore rule
+//! let in since, is missing, and one that went or that a rule left out since is still there. So a
+//! reader that takes them holds no answer on them alone. A reader that only orders work takes them
+//! as they are. The first look at the checkout takes them too, because the look that confirms it
+//! lists again, and so does the look after a run. Each of those hands its listing to the readers
+//! after it.
 
 use super::Repo;
 use fastgate_base::fs::inspect::Identity;
+use fastgate_base::fs::own_output;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
+
+mod kept;
+
+pub use kept::{ForLook, Reading, Turn};
 
 /// One listing of a checkout, each part as Git printed it, with paths relative to the top.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LsFiles {
     /// `<tag> <mode> <blob> <stage>\t<path>` and a NUL for each index entry.
     pub tracked: Vec<u8>,
     /// Each file Git would add, and a NUL.
     pub untracked: Vec<u8>,
+    /// Each folder that holds no tracked file and that Git would add whole, with its slash and a
+    /// NUL, as `--directory` names it. A folder with no file in it is named here alone.
+    #[serde(default)]
+    pub folders: Vec<u8>,
 }
 
+/// The first question of a listing: the index entries and what Git would add, a folder that holds
+/// no tracked file as one name. A sparse checkout can clear an entry's skip flag when the file
+/// happens to be on disk, so the entries are read with that adjustment off.
+const ENTRIES: [&str; 10] = [
+    "-c",
+    "core.sparseCheckout=false",
+    "ls-files",
+    "-z",
+    "-v",
+    "--stage",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--directory",
+];
+
 impl LsFiles {
+    /// Lists a checkout through `read`, which runs Git with the words given against one index.
+    /// Git is asked a second time only for the files inside the folders it named whole. Every
+    /// listing of a checkout is made here, so each reader sees one shape.
+    pub fn read<E>(read: impl Fn(&[&str]) -> Result<Vec<u8>, E>) -> Result<Self, E> {
+        let mut listed = Self::default();
+        for record in records(&read(&ENTRIES)?) {
+            let (part, bytes) = match record.strip_prefix(b"? ") {
+                Some(path) if path.ends_with(b"/") => (&mut listed.folders, path),
+                Some(path) => (&mut listed.untracked, path),
+                None => (&mut listed.tracked, record),
+            };
+            part.extend_from_slice(bytes);
+            part.push(0);
+        }
+        if !listed.folders.is_empty() {
+            listed.untracked = read(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+        }
+        Ok(listed)
+    }
+
     /// The path of each index entry, relative to the top. `None` when Git printed a record of
     /// another form or a path that is not UTF-8.
     fn tracked_names(&self) -> Option<Vec<String>> {
@@ -60,17 +107,6 @@ fn text(path: &[u8]) -> Option<String> {
     String::from_utf8(path.to_vec()).ok()
 }
 
-/// A listing and the checkout and index it was read from.
-struct Kept {
-    top: PathBuf,
-    index: PathBuf,
-    identity: Identity,
-    listed: Arc<LsFiles>,
-}
-
-/// The listings of this process, one for each checkout and index.
-static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
-
 /// The opens of this process, by the folder each was asked for.
 static OPENED: Mutex<Vec<(PathBuf, Repo)>> = Mutex::new(Vec::new());
 
@@ -98,39 +134,6 @@ impl Repo {
     /// What the index file is now: `None` when there is none, which keeps no listing.
     pub fn index_identity(&self) -> Option<Identity> {
         Identity::of_plain_file(&self.index_file())
-    }
-
-    /// The listing this process kept for this checkout, while its index is the file it was read
-    /// from.
-    pub fn kept_listing(&self) -> Option<Arc<LsFiles>> {
-        let (index, now) = (self.index_file(), self.index_identity()?);
-        let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        let found = kept
-            .iter()
-            .find(|kept| kept.top == self.top && kept.index == index && kept.identity == now);
-        found.map(|kept| Arc::clone(&kept.listed))
-    }
-
-    /// Keeps `listed`, which Git read from the index while it was `read_from`, for the readers that
-    /// come later in this process. It replaces the listing of an older index. Without
-    /// `read_from`, which says that the index changed or was missing meanwhile, nothing is kept.
-    /// Every listing enters here, whichever process read it, so one read elsewhere is taken only
-    /// while this checkout's index is still the file it was read from.
-    pub fn keep_listing(&self, read_from: Option<Identity>, listed: LsFiles) -> Arc<LsFiles> {
-        let listed = Arc::new(listed);
-        let Some(identity) = read_from else {
-            return listed;
-        };
-        let index = self.index_file();
-        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.retain(|kept| kept.top != self.top || kept.index != index);
-        kept.push(Kept {
-            top: self.top.clone(),
-            index,
-            identity,
-            listed: Arc::clone(&listed),
-        });
-        listed
     }
 
     /// Paths whose contents the change names alone cannot verify for a directory read.
@@ -166,10 +169,13 @@ impl Repo {
     /// The files under the project root that Git tracks or would add, relative to it and sorted,
     /// as this process first listed the checkout. A file that came since is missing, so only a
     /// reader whose answer a later listing checks may take this. Without a kept listing, Git lists
-    /// them now.
+    /// them now, and the readers after this one take that listing.
     pub fn first_candidates(&self) -> fastgate_diag::Result<Vec<String>> {
-        match self.kept_listing().and_then(|listed| listed.names()) {
-            Some(names) => Ok(self.below_root(names)),
+        match self.listing()?.names() {
+            Some(names) => {
+                let own = |path: &&String| !own_output::is_at(&self.top, path);
+                Ok(self.below_root(names.iter().filter(own)))
+            }
             None => self.file_candidates(),
         }
     }

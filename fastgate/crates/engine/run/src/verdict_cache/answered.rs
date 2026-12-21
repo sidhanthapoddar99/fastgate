@@ -158,7 +158,7 @@ impl Run<'_> {
     /// for no pass. One without a key has no pass that a later run could find.
     pub fn failed(mut self, asked: Vec<Asked>) {
         let asked = self.placed(asked);
-        let Ok(listing) = self.moment(&asked) else {
+        let Ok(listing) = self.moment(&asked, false) else {
             return;
         };
         let jobs = self.prepare_jobs(&asked);

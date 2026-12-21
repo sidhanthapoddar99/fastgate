@@ -184,6 +184,13 @@ impl Fixture {
         self.try_at(&self.root).expect("a look")
     }
 
+    /// A look that a later look confirms.
+    fn confirmed(&self) -> Files {
+        let repo = Repo::open(&self.root).expect("a checkout");
+        let look = Files::look_with(&repo, &self.index(), &self.exclude, until(), None, true);
+        look.expect("a look")
+    }
+
     fn refusal(&self) -> String {
         let files = self.look();
         let refused: Vec<_> = files.refused().map(|(_, why)| why).collect();

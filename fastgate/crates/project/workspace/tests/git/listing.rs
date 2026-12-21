@@ -3,8 +3,9 @@
 
 use crate::child_tests;
 use crate::git::common::{git, none, repo, write};
-use fastgate_workspace::git::{LsFiles, Repo};
+use fastgate_workspace::git::{ForLook, LsFiles, Repo};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// What `git ls-files -z` prints for the checkout, sorted.
 fn listed(dir: &Path, words: &[&str]) -> Vec<String> {
@@ -88,7 +89,7 @@ child_tests! {
         let r = Repo::open(dir).unwrap();
         let listed = LsFiles {
             tracked: git(dir, &["ls-files", "-z", "-v", "-s"]).into_bytes(),
-            untracked: Vec::new(),
+            ..LsFiles::default()
         };
         let (read_from, listed) = carried(&(r.index_identity(), listed));
         r.keep_listing(read_from.clone(), listed);
@@ -96,10 +97,126 @@ child_tests! {
         write(dir, "b.txt", "x\n");
         git(dir, &["add", "b.txt"]);
         assert!(r.kept_listing().is_none(), "a new index is listed again");
-        let stale = LsFiles { tracked: Vec::new(), untracked: Vec::new() };
+        let stale = LsFiles::default();
         r.keep_listing(read_from, stale);
         assert!(r.kept_listing().is_none(), "a listing of an older index is never taken");
         assert_eq!(r.first_candidates().unwrap(), ["a.txt", "b.txt"]);
+    }
+
+    fn a_reader_lists_once_and_the_next_reader_takes_that_listing() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        assert_eq!(r.first_candidates().unwrap(), ["a.txt"]);
+        write(dir, "later.txt", "x\n");
+        assert_eq!(r.first_candidates().unwrap(), ["a.txt"], "taken from the first listing");
+        assert!(r.kept_listing().is_some());
+    }
+
+    fn a_folder_git_names_whole_is_listed_with_its_files() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        write(dir, "new/inner/b.txt", "x\n");
+        let listed = Repo::open(dir).unwrap().listing().unwrap();
+        assert_eq!(listed.folders, b"new/\0");
+        assert_eq!(listed.untracked, b"new/inner/b.txt\0");
+        assert!(listed.tracked.ends_with(b"\ta.txt\0"), "{listed:?}");
+    }
+
+    fn the_first_look_takes_a_readers_listing_and_the_next_look_lists_anew() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        let read = r.listing().unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        let ForLook::Taken(taken) = r.listing_for_look(until) else {
+            panic!("the first look takes the reader's listing");
+        };
+        assert!(std::sync::Arc::ptr_eq(&read, &taken));
+        assert!(matches!(r.listing_for_look(until), ForLook::Own(_)));
+    }
+
+    fn a_reader_that_comes_while_a_look_lists_takes_the_looks_listing() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        let ForLook::Own(turn) = r.listing_for_look(until) else {
+            panic!("nothing was listed yet");
+        };
+        let reader = {
+            let dir = dir.to_owned();
+            std::thread::spawn(move || Repo::open(&dir).unwrap().first_candidates().unwrap())
+        };
+        let seen = LsFiles {
+            untracked: b"seen-by-the-look.txt\0".to_vec(),
+            ..LsFiles::default()
+        };
+        turn.keep(seen);
+        assert_eq!(reader.join().unwrap(), ["seen-by-the-look.txt"]);
+    }
+
+    fn a_look_waits_for_another_listing_only_until_its_time() {
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        let ForLook::Own(_turn) = r.listing_for_look(until) else {
+            panic!("nothing was listed yet");
+        };
+        assert!(matches!(r.listing_for_look(Instant::now()), ForLook::Late));
+    }
+
+    fn a_reader_keeps_no_listing_where_a_sparse_checkout_skips_a_file() {
+        let tmp = repo(&["a.txt", "b.txt"]);
+        let dir = tmp.path();
+        git(dir, &["update-index", "--skip-worktree", "a.txt"]);
+        let r = Repo::open(dir).unwrap();
+        assert_eq!(r.first_candidates().unwrap(), ["a.txt", "b.txt"]);
+        assert!(r.kept_listing().is_none());
+        let until = Instant::now() + Duration::from_secs(60);
+        assert!(matches!(r.listing_for_look(until), ForLook::Own(_)));
+    }
+
+    fn a_listing_that_began_earlier_never_replaces_one_that_began_later() {
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        let (early, late) = (r.reading(), r.reading());
+        let named = |name: &str| LsFiles {
+            untracked: format!("{name}\0").into_bytes(),
+            ..LsFiles::default()
+        };
+        r.keep_look(late, named("late.txt"));
+        r.keep_look(early, named("early.txt"));
+        assert_eq!(r.first_candidates().unwrap(), ["late.txt"]);
+        r.keep_listing(r.index_identity(), named("carried.txt"));
+        assert_eq!(r.first_candidates().unwrap(), ["late.txt"], "a carried one is the oldest");
+    }
+
+    fn a_listing_whose_index_changed_after_it_began_is_never_kept() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        let began = r.reading();
+        write(dir, "b.txt", "x\n");
+        git(dir, &["add", "b.txt"]);
+        let now = r.listing().unwrap();
+        r.keep_look(began, LsFiles::default());
+        let kept = r.kept_listing().expect("the listing of the index as it is");
+        assert!(std::sync::Arc::ptr_eq(&kept, &now), "the older index evicts nothing");
+    }
+
+    fn a_carried_listing_with_an_entry_a_flag_hides_is_never_kept() {
+        let tmp = repo(&["a.txt", "b.txt"]);
+        let dir = tmp.path();
+        git(dir, &["update-index", "--skip-worktree", "a.txt"]);
+        let r = Repo::open(dir).unwrap();
+        let tracked = git(dir, &["-c", "core.sparseCheckout=false", "ls-files", "-z", "-v", "-s"]);
+        let listed = LsFiles {
+            tracked: tracked.into_bytes(),
+            ..LsFiles::default()
+        };
+        r.keep_listing(r.index_identity(), listed);
+        assert!(r.kept_listing().is_none());
     }
 
     fn a_kept_open_is_the_open_of_the_same_folder() {

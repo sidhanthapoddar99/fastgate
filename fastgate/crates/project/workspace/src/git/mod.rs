@@ -24,7 +24,7 @@ pub use diff::Hidden;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
-pub use listing::LsFiles;
+pub use listing::{ForLook, LsFiles, Reading, Turn};
 pub use place::{Place, checkout_top, left_behind, top as checkout_root};
 pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars};
 use run::{fail, git, git_with, line, nul_paths, value};
@@ -333,15 +333,14 @@ impl Repo {
     /// entry whose flag can hide an edit from them. The file that this command writes its own
     /// output to is no change of the project.
     fn changed_paths(&self, base: &str) -> fastgate_diag::Result<Listed> {
+        let began = Some(std::time::Instant::now());
         let (scratch, read_from) = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
             |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
-        // A sparse checkout can clear the bit when an entry happens to be present on disk.
-        // Inspect the copied index with that adjustment disabled, before running either diff.
-        let sparse_off = ["-c", "core.sparseCheckout=false"];
-        let tracked_records = read(&[&sparse_off[..], &["ls-files", "-z", "-v", "-s"]].concat())?;
-        let hidden = diff::require_complete_index(&tracked_records)?;
+        // The entries come before either diff, as the first look of the run takes them.
+        let listed = LsFiles::read(read)?;
+        let hidden = diff::require_complete_index(&listed.tracked)?;
         let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
             // Compare the actual file type, even if Git is configured to stand in for symlinks.
@@ -360,18 +359,16 @@ impl Repo {
         };
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
-        let untracked_records = read(&["ls-files", "-z", "--others", "--exclude-standard"])?;
-        let (own_output, untracked): (Vec<_>, Vec<_>) = nul_paths(&untracked_records)?
+        let (own_output, untracked): (Vec<_>, Vec<_>) = nul_paths(&listed.untracked)?
             .into_iter()
             .partition(|path| own_output::is_at(&self.top, path));
         // With no entry flagged, the adjustment above changes nothing, so the look lists the same.
-        if hidden.is_none() {
-            let listed = LsFiles {
-                tracked: tracked_records.clone(),
-                untracked: untracked_records,
-            };
-            self.keep_listing(read_from, listed);
-        }
+        let tracked_records = listed.tracked.clone();
+        let reading = listing::Reading {
+            identity: read_from,
+            began,
+        };
+        self.keep_read(reading, listed);
         Ok(Listed {
             tracked,
             untracked,

@@ -71,7 +71,7 @@ impl Run<'_> {
             return;
         }
         let _timer = fastgate_base::trace::span("cache_look_after_build_folders");
-        let Ok(listing) = self.moment(asked) else {
+        let Ok(listing) = self.moment(asked, false) else {
             return;
         };
         let jobs = self.prepare_jobs(asked);

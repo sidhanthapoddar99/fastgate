@@ -53,7 +53,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
     }];
     while let Some(mut tree) = next.pop() {
         list.heads.push(tree.head());
-        let (tracked, others) = tree.files(&mut index, look.until)?;
+        let (tracked, others) = tree.files(&mut index, look.until, look.first)?;
         let mut private = Vec::new();
         for entry in tracked {
             match entry {
