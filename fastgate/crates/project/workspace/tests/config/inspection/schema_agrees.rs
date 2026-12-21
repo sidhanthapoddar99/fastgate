@@ -430,6 +430,26 @@ fn command_resource_schema_and_loader_agree() {
         (json!({"start":[{"run":["serve"]}],"stop":[]}), false),
         (json!({"inputs":[],"start":[{"run":["serve"]}]}), false),
         (json!({"inputs":[],"start":[],"stop":[]}), false),
+        (
+            json!({"inputs":[],"copies":1,"start":[{"run":["serve"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"copies":3,"start":[{"run":["serve"]}],"ready":[{"run":["emit"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"copies":0,"start":[{"run":["serve"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"copies":3,"start":[{"run":["serve"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"copies":3,"share":"run","start":[{"run":["serve"]}],"ready":[{"run":["emit"]}],"stop":[]}),
+            false,
+        ),
         (json!({"inputs":[],"start":[{"run":[]}],"stop":[]}), false),
         (
             json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"kind":"container"}),

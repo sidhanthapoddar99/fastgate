@@ -1,6 +1,7 @@
 //! Resource endpoints exist only during the consuming test launch.
 mod background;
 mod cleanup;
+mod copies;
 mod prepare;
 mod proof;
 mod shared;
@@ -177,6 +178,13 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
+    let count = loaded.copy_width(&t.run.resources);
+    let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
+    if count > width {
+        return Err(format!(
+            "{count} copies require at least {count} threads, granted {width}"
+        ));
+    }
     let until = Instant::now()
         .checked_add(t.run.timeout)
         .ok_or("resource deadline overflow")?;
@@ -193,6 +201,15 @@ pub(super) fn prepare(
         capture: Arc::new(capture),
         servers: Vec::new(),
     };
+    let stage = if count > 1 {
+        let path = workers
+            .capture
+            .begin_staging()
+            .map_err(|_| "cannot claim copy scratch")?;
+        Some(Claimed::claim(&path.join("manifests"))?)
+    } else {
+        None
+    };
     grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
     let batch = Batch {
@@ -202,7 +219,7 @@ pub(super) fn prepare(
         until,
         scratch: req.scratch,
     };
-    if let Err(why) = batch.launch(t, cache, &mut workers) {
+    if let Err(why) = batch.launch(t, cache, &mut workers, stage.as_ref()) {
         let mut faults = vec![why];
         faults.extend(workers.retire(Some(grant), true));
         return Err(faults.join(". "));
@@ -227,6 +244,7 @@ impl Batch<'_> {
         t: &In<'_>,
         cache: Option<&Run<'_>>,
         workers: &mut Workers,
+        stage: Option<&Claimed>,
     ) -> Result<(), String> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
@@ -241,47 +259,31 @@ impl Batch<'_> {
             if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
                 return Err("missing shared resource ticket".into());
             }
-            let intent = (!spec.supervised())
-                .then(|| {
-                    // The coordinator acquires all shared services before private ones.
-                    // Recover private copies first even after a worker crash.
-                    let order = self.loaded.project.resource.len() + workers.held.len();
-                    cleanup::Intent::new(self.grant, self.loaded, name, order)
-                })
-                .transpose()?;
-            let dir = match &intent {
-                Some(intent) => intent.data.clone(),
-                None => {
-                    let folder = self
-                        .scratch
-                        .producer()
-                        .map_err(|_| "cannot claim resource scratch")?;
-                    let dir = Claimed::claim(&folder.path().join("data"))?;
-                    workers.folders.push((folder, dir.clone()));
-                    dir
-                }
-            };
-            let mut worker = Worker {
-                servers: &mut workers.servers,
-                held: &mut workers.held,
-                root: &self.loaded.root,
-                file: self.loaded.resource_path(name),
-                grant: self.grant,
-                capture: &workers.capture,
-                until: self.until,
-                server_until: self.until,
-                cancelled: None,
-                dir: &dir,
-            };
-            worker.start(
-                intent,
-                spec,
-                verified,
-                &mut workers.exports,
-                t.share
-                    .work_check()
-                    .ok_or("missing worker admission check")?,
-            )?;
+            let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
+            for _ in 0..spec.copy_count() {
+                let (intent, dir) = self.claim(name, workers.held.len(), &mut workers.folders)?;
+                let mut worker = Worker {
+                    servers: &mut workers.servers,
+                    held: &mut workers.held,
+                    root: &self.loaded.root,
+                    file: self.loaded.resource_path(name),
+                    grant: self.grant,
+                    capture: &workers.capture,
+                    until: self.until,
+                    server_until: self.until,
+                    cancelled: None,
+                    dir: &dir,
+                };
+                worker.start(
+                    intent,
+                    spec,
+                    verified,
+                    &mut copies,
+                    t.share
+                        .work_check()
+                        .ok_or("missing worker admission check")?,
+                )?;
+            }
         }
         self.check_bindings(t, workers)?;
         if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
@@ -291,6 +293,35 @@ impl Batch<'_> {
             return Err("resource setup exceeded the test deadline".into());
         }
         Ok(())
+    }
+
+    fn claim(
+        &self,
+        name: &str,
+        held: usize,
+        folders: &mut Vec<(tempfile::TempDir, Claimed)>,
+    ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
+        let intent = (!self.loaded.project.resource[name].value.supervised())
+            .then(|| {
+                // The coordinator acquires all shared services before private ones.
+                // Recover private copies first even after a worker crash.
+                let order = self.loaded.project.resource.len() + held;
+                cleanup::Intent::new(self.grant, self.loaded, name, order)
+            })
+            .transpose()?;
+        let dir = match &intent {
+            Some(intent) => intent.data.clone(),
+            None => {
+                let folder = self
+                    .scratch
+                    .producer()
+                    .map_err(|_| "cannot claim resource scratch")?;
+                let dir = Claimed::claim(&folder.path().join("data"))?;
+                folders.push((folder, dir.clone()));
+                dir
+            }
+        };
+        Ok((intent, dir))
     }
 
     fn check_bindings(&self, t: &In<'_>, workers: &Workers) -> Result<(), String> {

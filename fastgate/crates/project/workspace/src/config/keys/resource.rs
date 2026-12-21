@@ -24,7 +24,8 @@ pub enum ResourceCache {
 }
 
 /// An argument list and variables for this command. A worker receives FASTGATE_ID,
-/// FASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
+/// FASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,
+/// FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
 /// probe result. Write NAME=value lines to FASTGATE_ENV from a foreground start
 /// or ready step to supply later steps of this instance and the test.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -49,6 +50,10 @@ pub struct ResourceDef {
     pub inputs: Vec<Sourced<String>>,
     #[serde(default)]
     pub share: Share,
+    /// Private copies for one command. Above one, the last ready command reads
+    /// FASTGATE_MANIFEST and writes the only values sent to the test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Sourced<std::num::NonZeroU32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ResourceCache>,
     /// Read-only command identifying an immutable external dependency.
@@ -70,6 +75,10 @@ pub struct ResourceDef {
 pub const SCRIPTS: &str = ".fastgate/resources/scripts";
 
 impl ResourceDef {
+    pub fn copy_count(&self) -> u32 {
+        self.copies.as_ref().map_or(1, |n| n.value.get())
+    }
+
     pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
         use crate::select::Pattern;
         let mut patterns = Vec::with_capacity(self.inputs.len() + 1);
@@ -167,6 +176,15 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
+    /// One command uses all its private resources at the same worker width.
+    pub fn copy_width(&self, names: &[String]) -> u32 {
+        names
+            .iter()
+            .map(|name| self.project.resource[name].value.copy_count())
+            .max()
+            .unwrap_or(1)
+    }
+
     /// The global layer has already rejected invalid amounts.
     pub fn container_memory(&self) -> u64 {
         self.layers

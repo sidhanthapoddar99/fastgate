@@ -47,7 +47,6 @@ pub(crate) fn command(
     }
     for (k, v) in [
         ("FASTGATE_ID", vars.id),
-        ("FASTGATE_COPY", vars.id.map(|_| "0")),
         ("FASTGATE_DIR", vars.dir),
         ("FASTGATE_PREPARED", vars.prepared),
         ("FASTGATE_PORT", vars.port),

@@ -414,3 +414,17 @@ fn resource_helper_links_are_rejected_before_use() {
         .is_err()
     );
 }
+
+#[test]
+fn multiple_resource_copies_are_private_and_need_a_final_ready_command() {
+    let recipe = format!("copies: 3\n{SERVICE}ready: [{{run: [publish]}}]\n");
+    loads(&[(MAIL, &recipe), (API, &api(BOUND))]);
+    for wrong in [
+        recipe.replace("copies: 3", "copies: 0"),
+        format!("share: run\n{recipe}"),
+        format!("copies: 3\n{SERVICE}"),
+    ] {
+        let errors = refused(&[(MAIL, &wrong), (API, &api(BOUND))]);
+        assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
+    }
+}

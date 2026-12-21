@@ -44,7 +44,7 @@ pid=$SERVICE_PID
     notice
 }
 
-fn launch(
+pub(super) fn launch(
     p: &Project,
     notice: &TcpListener,
     env: &[(&str, &str)],
@@ -76,7 +76,7 @@ fn live(notice: &TcpListener) -> (TcpStream, std::path::PathBuf, Vec<std::path::
     (conn, path, pids.to_vec())
 }
 
-fn cancel(p: &Project, env: &[(&str, &str)]) {
+pub(super) fn cancel(p: &Project, env: &[(&str, &str)]) {
     let (queue, out) = p.json(&["queue", "--json"], env);
     assert!(out.status.success(), "{queue}");
     let run = queue["queue"]["running"][0]["run"]

@@ -21,13 +21,14 @@ impl Worker<'_> {
         env: &Env,
         identity: Option<&str>,
         check: &WorkCheck,
+        evidence: &std::cell::OnceCell<Option<String>>,
     ) -> Result<Option<String>, String> {
         if spec.prepare.is_empty() {
             return Ok(None);
         }
         let mut seed = self.dir.claim_child("prepared")?;
         // A builder without reproducible evidence can still build for this worker.
-        let key = self.seed_key(spec, env, identity).unwrap_or(None);
+        let key = evidence.get_or_init(|| self.seed_key(spec, env, identity).unwrap_or(None));
         let cache = key
             .as_deref()
             .map(|k| {
@@ -55,7 +56,7 @@ impl Worker<'_> {
                 slot.stage(&seed, || self.remaining().map(drop))?
             };
             if identity != self.answer(spec, None, env, check)?.as_deref()
-                || self.seed_key(spec, env, identity)? != key
+                || &self.seed_key(spec, env, identity)? != key
             {
                 return Err("resource inputs or identity changed during preparation".into());
             }

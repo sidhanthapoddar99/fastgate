@@ -266,7 +266,7 @@ pub fn requests(
             if loaded.project.resource[name].value.share == Share::Run {
                 claim.shared.insert(name.clone());
             } else {
-                claim.private += 1;
+                claim.private += loaded.project.resource[name].value.copy_count() as usize;
             }
         }
         Some((id, claim))

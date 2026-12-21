@@ -208,7 +208,13 @@ impl Workers {
             server_until: self.until,
         };
         let generation = worker
-            .start(intent, spec, None, &mut self.exports, grant.probe_check()?)?
+            .start(
+                intent,
+                spec,
+                None,
+                &mut super::copies::Copies::new(1, None, &mut self.exports)?,
+                grant.probe_check()?,
+            )?
             .ok_or("expected a shared resource")?;
         let output = Exports {
             name: name.into(),
