@@ -52,6 +52,9 @@ pub(super) struct Reach {
     declared_paths: BTreeSet<PathBuf>,
     /// The container engines that a command starts, when the target names its images.
     pub(super) engines: BTreeSet<&'static str>,
+    /// The words and engines that each command reached, by its place among the commands, so a
+    /// check that asks a tool asks it only in the context of the commands that reach it.
+    by_command: BTreeMap<usize, (BTreeSet<String>, BTreeSet<&'static str>)>,
 }
 
 #[derive(Default)]
@@ -134,6 +137,9 @@ impl Line {
 /// program for every working directory and engine environment.
 #[derive(Ord, PartialOrd, Eq, PartialEq)]
 struct Visit {
+    /// The launch context of the command the line came from: one script read in two
+    /// environments can reach other programs in each.
+    context: usize,
     source: String,
     forwarded: Vec<String>,
     settings: Vec<String>,
@@ -148,6 +154,9 @@ struct Reader<'a> {
     /// The environment each command starts with, by its place among the commands. A line reads
     /// the one of the command it came from.
     envs: Vec<&'a BTreeMap<String, String>>,
+    /// The launch context of each command: the place of the first command that starts in the same
+    /// folder with the same environment.
+    contexts: Vec<usize>,
     /// The target names the images of its containers, so a command may start them.
     containers: bool,
     queue: Vec<Line>,
@@ -196,6 +205,7 @@ fn walk<'a, 'e: 'a>(
         sources,
         files,
         envs: Vec::new(),
+        contexts: Vec::new(),
         containers,
         queue: Vec::new(),
         seen: BTreeMap::new(),
@@ -204,7 +214,14 @@ fn walk<'a, 'e: 'a>(
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
+    let mut places = Vec::new();
     for (entry, (folder, argv, env)) in commands.into_iter().enumerate() {
+        let same = |(at, seen): &(PathBuf, &BTreeMap<String, String>)| {
+            *at == folder && std::ptr::eq(*seen, env)
+        };
+        let context = places.iter().position(same).unwrap_or(entry);
+        places.push((folder.clone(), env));
+        reader.contexts.push(context);
         reader.envs.push(env);
         let folder = folder.strip_prefix(files.root()).unwrap_or(&folder);
         let terminal = proof::direct(&argv, env);
@@ -235,7 +252,7 @@ fn walk<'a, 'e: 'a>(
         }
         reader.judge(&line);
         reader.follow(&line);
-        reader.found.words.extend(line.words);
+        reader.found.saw(line.entry, line.words);
     }
     reader
 }
@@ -252,6 +269,7 @@ impl Reader<'_> {
         settings.sort_unstable();
         settings.dedup();
         let visit = Visit {
+            context: self.contexts[line.entry],
             source,
             forwarded: forwarded.to_vec(),
             settings,
@@ -298,7 +316,7 @@ impl Reader<'_> {
                 return;
             }
             self.candidates(&line, &line.words, Origin::Arguments);
-            self.found.words.extend(line.words.drain(..skip));
+            self.found.saw(line.entry, line.words.drain(..skip));
             for word in &mut line.words {
                 if word.contains('$') {
                     *word = expand(word, self.envs[line.entry]);
@@ -450,6 +468,31 @@ impl Reader<'_> {
 }
 
 impl Reach {
+    /// The words and engines that the commands `of` picks reached, and nothing else.
+    pub(super) fn reached_by(&self, of: impl Fn(usize) -> bool) -> Self {
+        let mut reached = Self::default();
+        for (_, (words, engines)) in self.by_command.iter().filter(|(entry, _)| of(**entry)) {
+            reached.words.extend(words.iter().cloned());
+            reached.engines.extend(engines);
+        }
+        reached
+    }
+
+    /// Records that the command at `entry` reached `words`.
+    fn saw(&mut self, entry: usize, words: impl IntoIterator<Item = String>) {
+        let by_command = &mut self.by_command.entry(entry).or_default().0;
+        for word in words {
+            by_command.insert(word.clone());
+            self.words.insert(word);
+        }
+    }
+
+    /// Records that the command at `entry` starts the container engine `engine`.
+    fn starts(&mut self, entry: usize, engine: &'static str) {
+        self.by_command.entry(entry).or_default().1.insert(engine);
+        self.engines.insert(engine);
+    }
+
     pub(super) fn data_note(&self) -> String {
         self.declarations
             .iter()

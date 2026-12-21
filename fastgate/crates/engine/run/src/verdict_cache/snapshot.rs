@@ -295,7 +295,9 @@ impl Reader<'_> {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
         }
-        let apart = self.apart(&steps, launched, &beside.stepped)?;
+        let same_place = fastgate_base::path::canonical(cwd).ok()
+            == fastgate_base::path::canonical(&loaded.root).ok();
+        let apart = self.apart(&steps, (launched, same_place), &beside.stepped)?;
         beside.join_steps(&apart);
         let root_asked = super::tools::asked_from(&loaded.root, true);
         let whiches: Vec<Box<Which<'_>>> = apart
@@ -354,6 +356,9 @@ impl Reader<'_> {
         };
         facts.extend(self.contracts.rules(loaded, self.repo)?);
         let data_note = reach.data_note();
+        // What the commands that start in the target's own context reached: its own, its hooks'
+        // and those of the steps that start as it does.
+        let own_reach = reach.reached_by(|entry| !apart.iter().any(|step| step.index == entry));
         facts.extend(
             reach
                 .declarations
@@ -441,13 +446,15 @@ impl Reader<'_> {
             );
             if check.is_none() {
                 let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
-                facts.extend(self.reached(run, &reach, reached, listing)?);
+                facts.extend(self.reached(run, (&reach, &own_reach), reached, listing)?);
                 let stepped = (&apart[..], &whiches[..]);
-                facts.extend(self.found_by_steps(stepped, (&place, root_asked), &reach)?);
+                let around = (&place, root_asked, &images[..]);
+                facts.extend(self.found_by_steps(stepped, around, &reach)?);
             }
         }
         let images = (&images[..], asked);
-        facts.extend(self.image_facts(target, &steps, images, &reach, (environment, launched))?);
+        let launch = (environment, launched);
+        facts.extend(self.image_facts(target, &steps, images, &own_reach, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -571,12 +578,12 @@ impl Reader<'_> {
     fn reached(
         &self,
         run: &fastgate_workspace::config::Run,
-        reach: &Reach,
+        (reach, own): (&Reach, &Reach),
         (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
         listing: &Listing<'_>,
     ) -> Result<Facts, Unkeyable> {
         let python = !matches!(run.kind, RunKind::Suite(_));
-        let mut facts = found_in(place, (required, reach), ask, python)?;
+        let mut facts = found_in(place, (required, own), ask, python)?;
         if reach.git || !reach.computed.is_empty() {
             let state = listing.git_state(reach.asks_branch() || !reach.computed.is_empty())?;
             facts.push(("git".into(), fastgate_base::hex::encode(state)));
@@ -584,30 +591,31 @@ impl Reader<'_> {
         Ok(facts)
     }
 
-    /// What the step `step`, which starts in an environment other than its target's, finds in its
-    /// own: the modules a variable adds, its Python, and the settings of the programs the words
-    /// reach, each fact named for the step. It reads every word of the target, because the reach
-    /// does not keep apart whose word is whose; a word that is not the step's adds at most a file
-    /// that counts, never a pass the step does not earn.
-    /// What each step of `apart` finds in its own environment, with the version managers `whiches`
-    /// asks for it.
+    /// What each step of `apart` finds in its own launch context, with the version managers
+    /// `whiches` asks for it.
     fn found_by_steps(
         &self,
         (apart, whiches): (&[Apart], &[Box<Which<'_>>]),
-        (place, asked): (&python::Place<'_>, &Path),
+        (place, asked, images): (&python::Place<'_>, &Path, &[&str]),
         reach: &Reach,
     ) -> Result<Facts, Unkeyable> {
         let mut facts = Facts::new();
         for (step, which) in apart.iter().zip(whiches) {
-            facts.extend(self.found_by_step(step, (place, &**which, asked), reach)?);
+            let own = reach.reached_by(|entry| entry == step.index);
+            let around = (place, &**which, asked, images);
+            facts.extend(self.found_by_step(step, around, &own)?);
         }
         Ok(facts)
     }
 
+    /// What the step `step`, which starts in a launch context other than its target's, finds in
+    /// its own, from the words and engines `reach` that its command reached: the modules a variable
+    /// adds, its Python, the settings of the programs it reaches, and the images of `images` in each
+    /// container engine it starts. Each fact is named for the step.
     fn found_by_step(
         &self,
         step: &Apart,
-        (place, which, asked): (&python::Place<'_>, &Which<'_>, &Path),
+        (place, which, asked, images): (&python::Place<'_>, &Which<'_>, &Path, &[&str]),
         reach: &Reach,
     ) -> Result<Facts, Unkeyable> {
         let root = &self.loaded.root;
@@ -623,7 +631,15 @@ impl Reader<'_> {
             let query = moved(query, (root, asked));
             self.answers.ask(&query, &step.effective, &step.env)
         };
-        let found = found_in(&place, (&step.programs, reach), &ask, true)?;
+        let mut found = found_in(&place, (&step.programs, reach), &ask, true)?;
+        if !reach.engines.is_empty() {
+            let limit = containers::LIMIT;
+            let ask = |query: &ToolQuery| {
+                self.answers
+                    .ask_within(query, &step.effective, &step.env, limit)
+            };
+            found.extend(containers::images(images, &reach.engines, asked, &ask)?);
+        }
         let named = |(name, value)| (format!("step.{}: {name}", step.name), value);
         Ok(found.into_iter().map(named).collect())
     }

@@ -43,12 +43,16 @@ impl Reader<'_> {
             .clone()
     }
 
-    /// The `steps` whose environment differs from `launched`, the target's, on a name the step's
-    /// launch does not set itself, each with the programs `stepped` says it starts.
+    /// The `steps` that start in another context than their target: in another folder, unless
+    /// `same_place` says the target starts at the project root too, or with an environment that
+    /// differs from `launched`, the target's, on a name the step's launch does not set itself. Each
+    /// comes with the programs `stepped` says it starts. A version manager can choose by folder and
+    /// a relative path means another folder, so a step in another folder is apart even with the
+    /// same environment.
     pub(super) fn apart(
         &self,
         steps: &[(&str, &Step)],
-        launched: &BTreeMap<String, String>,
+        (launched, same_place): (&BTreeMap<String, String>, bool),
         stepped: &[Vec<String>],
     ) -> Result<Vec<Apart>, Unkeyable> {
         let mut apart = Vec::new();
@@ -58,7 +62,7 @@ impl Reader<'_> {
                     "the environment of the step `{name}` cannot be read: {why}"
                 ))
             })?;
-            if !differs(&env, launched) {
+            if same_place && !differs(&env, launched) {
                 continue;
             }
             let effective: Vec<(OsString, OsString)> = env
