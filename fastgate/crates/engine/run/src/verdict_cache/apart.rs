@@ -58,7 +58,7 @@ impl Reader<'_> {
         let mut apart = Vec::new();
         for (index, (name, step)) in steps.iter().enumerate() {
             let env = self.step_environment(name, step).map_err(|why| {
-                Unkeyable(format!(
+                Unkeyable::new(format!(
                     "the environment of the step `{name}` cannot be read: {why}"
                 ))
             })?;
