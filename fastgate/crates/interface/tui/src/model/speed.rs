@@ -21,17 +21,12 @@ pub(crate) fn middle(values: &[u64]) -> Option<u64> {
     (values.len() >= ENOUGH).then(|| rank(values, 50))?
 }
 
-/// 19 in 20 are faster. `None` under 3 values.
-pub(crate) fn slow(values: &[u64]) -> Option<u64> {
-    (values.len() >= ENOUGH).then(|| rank(values, 95))?
-}
-
 /// [`middle`] of the times a spread counts.
 pub(crate) fn spread_middle(times: &Spread) -> Option<u64> {
     (times.count() >= ENOUGH as u64).then(|| times.rank(50))?
 }
 
-/// [`slow`] of the times a spread counts.
+/// The time 19 in 20 of the times a spread counts are faster than. `None` under 3 times.
 fn spread_slow(times: &Spread) -> Option<u64> {
     (times.count() >= ENOUGH as u64).then(|| times.rank(95))?
 }
@@ -194,10 +189,8 @@ mod tests {
         assert_eq!(middle(&[1, 2]), None);
         assert_eq!(middle(&[9, 1, 5]), Some(5));
         assert_eq!(middle(&[4, 1, 3, 2]), Some(2), "a run that happened");
-        assert_eq!(slow(&[1, 2]), None);
-        let hundred: Vec<u64> = (1..=100).collect();
-        assert_eq!(slow(&hundred), Some(95));
-        assert_eq!(slow(&[3, 1, 2]), Some(3));
+        assert_eq!(spread_slow(&Spread::of([1, 2])), None);
+        assert_eq!(spread_slow(&Spread::of([3, 1, 2])), Some(3));
     }
 
     #[test]
