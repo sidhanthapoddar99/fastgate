@@ -243,14 +243,18 @@ pub(super) fn close(
     let mut current = key;
     if let Phase::Ready { digest } = &stop.phase {
         let mut done = entry.clone();
-        if let Some(kept) = &mut done.kept {
-            kept.proof = None;
-        }
+        let retry = match &mut done.kept {
+            Some(kept) => {
+                kept.proof = None;
+                std::mem::replace(&mut kept.releasing, true)
+            }
+            None => true,
+        };
         let next = done.stop.as_mut().ok_or("missing receipt")?;
         // An ordinary stop remains inside the worker's already recorded
         // queue tree. Only a separate collector needs a new slice claim.
         if let Some(automatic) = recovery {
-            next.retried |= automatic;
+            next.retried |= automatic && retry;
             next.cleanup_scope = Some(capture.recovery_scope()?);
         }
         let now = done.encode()?;

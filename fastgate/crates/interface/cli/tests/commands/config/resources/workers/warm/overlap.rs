@@ -2,7 +2,7 @@ use super::*;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
-fn barrier() -> (TcpListener, String) {
+pub(super) fn barrier() -> (TcpListener, String) {
     let notice = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = notice.local_addr().unwrap().port();
     let gate = format!(
@@ -11,7 +11,7 @@ fn barrier() -> (TcpListener, String) {
     (notice, gate)
 }
 
-fn wait(notice: &TcpListener) -> TcpStream {
+pub(super) fn wait(notice: &TcpListener) -> TcpStream {
     let (mut conn, _) = notice.accept().unwrap();
     let mut b = [0u8];
     conn.read_exact(&mut b)
@@ -49,17 +49,44 @@ fn concurrent(fail_probe: bool) {
             "client.sh",
             &format!("{CLIENT}\nif mkdir \"$LOG.first\" 2>/dev/null; then {hold}; fi"),
         );
+        let (failed, probe) = barrier();
+        if fail_probe {
+            let helper = TOOL.replace(
+                "test ! -f \"$s/dead\"",
+                &format!("if test -f \"$s/dead\"; then {probe}; exit 1; fi"),
+            );
+            common::write(
+                p.dir.path(),
+                ".fastgate/resources/scripts/service.sh",
+                &helper,
+            );
+        }
         common::commit(p.dir.path(), "hold borrower");
         std::thread::scope(|scope| {
             let active = scope.spawn(|| cancellation::launch(p, &notice, env, false));
             let mut conn = wait(&notice);
-            if fail_probe {
-                fs::write(root.join("unhealthy"), "").unwrap();
-                assert!(!p.run(&["run", "b", "--json"], env).status.success());
-                fs::remove_file(root.join("unhealthy")).unwrap();
+            let replacement = if fail_probe {
+                let id = &entries(root, "build")[0];
+                fs::write(
+                    p.home
+                        .path()
+                        .join(".fastgate/resources")
+                        .join(id)
+                        .join("data/dead"),
+                    "",
+                )
+                .unwrap();
+                let next = scope.spawn(|| {
+                    let out = p.run(&["run", "b", "--json"], env);
+                    let _ = TcpStream::connect(failed.local_addr().unwrap());
+                    out
+                });
+                wait(&failed).write_all(b"x").unwrap();
+                Some(next)
             } else {
                 run(p, &["run", "b", "--json"], env);
-            }
+                None
+            };
             run(p, GC, env);
             assert_eq!(entries(root, "build").len(), 1);
             assert_eq!(entries(root, "start").len(), if fail_probe { 1 } else { 2 });
@@ -73,9 +100,16 @@ fn concurrent(fail_probe: bool) {
                 "{}",
                 String::from_utf8_lossy(&result.stdout)
             );
+            if let Some(next) = replacement {
+                let out = next.join().unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stdout)
+                );
+            }
         });
         if fail_probe {
-            run(p, RUN, env);
             assert_eq!(entries(root, "build").len(), 2);
             assert_eq!(entries(root, "release").len(), 1);
         } else {

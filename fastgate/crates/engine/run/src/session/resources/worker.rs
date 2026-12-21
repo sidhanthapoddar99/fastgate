@@ -14,6 +14,7 @@ pub(super) struct Worker<'a> {
     pub(super) grant: &'a dyn ResourceGrant,
     pub(super) capture: &'a Arc<Session>,
     pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
+    pub(super) uncertain: &'a Arc<std::sync::atomic::AtomicBool>,
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
     pub(super) server_until: Instant,
@@ -36,9 +37,13 @@ impl Worker<'_> {
             .get_or_init(|| self.answer(spec, verified, &env, &check))
             .clone()?;
         let answer = value.as_deref();
-        let generation = (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
-            .then(|| self.generation(spec, answer))
-            .transpose()?;
+        let generation = if copies.warm.is_some() {
+            copies.shared.take()
+        } else {
+            (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
+                .then(|| self.generation(spec, answer))
+                .transpose()?
+        };
         let (service, prepared) = match copies.warm.clone() {
             Some((id, dir)) => (Some(id), Some(dir)),
             None => (
@@ -124,6 +129,7 @@ impl Worker<'_> {
                     child,
                     check.clone(),
                     self.server_until,
+                    self.uncertain.clone(),
                 )?);
                 continue;
             }
@@ -146,7 +152,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn interrupted(&self) -> bool {
+    pub(super) fn interrupted(&self) -> bool {
         self.cancelled
             .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
             || self.grant.cancelled()
@@ -178,8 +184,12 @@ impl Worker<'_> {
                     || self.servers.iter().any(Server::ended)
             },
         );
-        if out.retired != Retired::Proved || !matches!(out.exit, Ok(ObservedExit::Exited(Some(0))))
-        {
+        if out.retired != Retired::Proved {
+            self.uncertain
+                .store(true, std::sync::atomic::Ordering::Release);
+            return Err("resource command retirement could not be confirmed".into());
+        }
+        if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             return Err(format!("resource command failed at {}", cmd.run.source));
         }
         Ok(())

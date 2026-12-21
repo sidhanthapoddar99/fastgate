@@ -27,6 +27,7 @@ impl Server {
         command: Command,
         check: WorkCheck,
         until: Instant,
+        uncertain: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
@@ -55,6 +56,9 @@ impl Server {
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
                 );
+                if result.retired != Retired::Proved {
+                    uncertain.store(true, Ordering::Release);
+                }
                 done.store(true, Ordering::Release);
                 result
             })
@@ -124,7 +128,14 @@ mod tests {
         let mut child = Command::new("python3");
         child.args(["-c", "import signal; signal.pause()"]);
         let until = Instant::now() + Duration::from_secs(1);
-        let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
+        let mut server = Server::start(
+            capture,
+            child,
+            Arc::new(|_, _, go| go()),
+            until,
+            Default::default(),
+        )
+        .unwrap();
         let (_send, wait) = mpsc::channel::<()>();
         let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
         server.request_stop();
@@ -160,6 +171,7 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            uncertain: Default::default(),
             loss: Vec::new(),
             held: Vec::new(),
             servers: vec![fake(false, first), fake(true, Arc::default())],

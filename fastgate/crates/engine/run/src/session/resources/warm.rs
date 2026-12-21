@@ -13,6 +13,7 @@ pub(super) struct Locked<'a> {
     pub(super) guard: Box<dyn GenerationGuard + 'a>,
     pub(super) pin: Pin,
     pub(super) identity: Option<String>,
+    pub(super) shared: Option<String>,
     pub(super) prepared: String,
 }
 
@@ -43,7 +44,7 @@ pub(super) fn acquire<'a>(
         if let Some(owner) = grant.kept(name, cost)? {
             break owner;
         }
-        grant.wait_kept(name, cost, until)?;
+        grant.wait_kept(name, cost, until, cancelled)?;
     };
     let setup = Setup {
         loaded,
@@ -55,7 +56,7 @@ pub(super) fn acquire<'a>(
         verified,
         guard: guard.as_ref(),
     };
-    let (entry, identity) = setup.obtain(workers)?;
+    let (entry, identity, shared) = setup.obtain(workers)?;
     let data = data(grant, &entry)?;
     let prepared = data
         .path()
@@ -67,6 +68,7 @@ pub(super) fn acquire<'a>(
         guard,
         pin,
         identity,
+        shared,
         prepared,
     }))
 }
@@ -94,6 +96,7 @@ struct Setup<'a> {
 impl Setup<'_> {
     fn worker<'b>(&'b self, workers: &'b mut Workers, dir: &'b Claimed) -> Worker<'b> {
         Worker {
+            uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             held: &mut workers.held,
             root: &self.loaded.root,
@@ -107,7 +110,10 @@ impl Setup<'_> {
         }
     }
 
-    fn obtain(&self, workers: &mut Workers) -> Result<(Entry, Option<String>), String> {
+    fn obtain(
+        &self,
+        workers: &mut Workers,
+    ) -> Result<(Entry, Option<String>, Option<String>), String> {
         if let Some(kept) = self.guard.initial() {
             let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
             if let Some(scope) = &stop.cleanup_scope {
@@ -116,6 +122,7 @@ impl Setup<'_> {
             if stop.retried {
                 return Err("prepared service release failed. Verify ownership and run fastgate resources gc".into());
             }
+            let mut retiring = kept.clone();
             if let Some(proof) = kept.kept.as_ref().and_then(|v| v.proof.as_ref())
                 && matches!(stop.phase, Phase::Ready { .. })
                 && stop.cleanup_scope.is_none()
@@ -128,13 +135,37 @@ impl Setup<'_> {
                         .generation_steps(kept, &self.spec.ready, identity.as_deref())
                         .is_ok()
                 {
-                    return Ok((kept.clone(), identity));
+                    let shared = self.handoff(&worker, identity.as_deref())?;
+                    if self.evidence(&worker, None)? != (identity.clone(), current) {
+                        return Err("prepared service changed during readiness".into());
+                    }
+                    worker.remaining()?;
+                    return Ok((kept.clone(), identity, shared));
+                }
+                let uncertain = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
+                retiring = self.guard.drain(
+                    uncertain
+                        .then(|| worker.capture.recovery_scope())
+                        .transpose()?,
+                )?;
+                if uncertain {
+                    return Err("prepared service probe retirement unconfirmed".into());
                 }
                 worker.remaining()?;
             }
-            self.release(kept, workers)?;
+            self.release(&retiring, workers)?;
         }
         self.build(workers)
+    }
+
+    fn handoff(
+        &self,
+        worker: &Worker<'_>,
+        identity: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        (self.spec.share == fastgate_workspace::config::keys::resource::Share::Run)
+            .then(|| worker.generation(self.spec, identity))
+            .transpose()
     }
 
     fn evidence(
@@ -155,7 +186,10 @@ impl Setup<'_> {
         Ok((identity, key))
     }
 
-    fn build(&self, workers: &mut Workers) -> Result<(Entry, Option<String>), String> {
+    fn build(
+        &self,
+        workers: &mut Workers,
+    ) -> Result<(Entry, Option<String>, Option<String>), String> {
         let mut entry = self
             .guard
             .owner()
@@ -163,6 +197,7 @@ impl Setup<'_> {
         entry.kept = Some(Prepared {
             port: worker::port()?,
             proof: None,
+            releasing: false,
         });
         let intent = cleanup::Intent::service(self.grant, self.loaded, entry, self.guard)?;
         let dir = intent.data.clone();
@@ -176,16 +211,24 @@ impl Setup<'_> {
         let result = (|| {
             worker.generation_steps(&recorded, &self.spec.prepare, identity.as_deref())?;
             worker.generation_steps(&recorded, &self.spec.ready, identity.as_deref())?;
+            let shared = self.handoff(&worker, identity.as_deref())?;
             if self.evidence(&worker, None)? != (identity.clone(), key.clone()) {
                 return Err("prepared service changed during setup".to_owned());
             }
-            worker.remaining().map(drop)
+            worker.remaining().map(|_| shared)
         })();
-        if let Err(why) = result {
-            self.release(&recorded, workers)
-                .map_err(|err| format!("{why}. {err}"))?;
-            return Err(why);
-        }
+        let shared = match result {
+            Ok(shared) => shared,
+            Err(why) => {
+                if !worker.interrupted()
+                    && !worker.uncertain.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    self.release(&recorded, workers)
+                        .map_err(|err| format!("{why}. {err}"))?;
+                }
+                return Err(why);
+            }
+        };
         let mut ready = recorded.clone();
         ready.kept.as_mut().ok_or("missing generation")?.proof = Some(key);
         ready
@@ -195,20 +238,28 @@ impl Setup<'_> {
             .cleanup_scope = None;
         self.guard
             .change(Some(&recorded.encode()?), Some(&ready.encode()?))?;
-        Ok((ready, identity))
+        Ok((ready, identity, shared))
     }
 
     fn release(&self, entry: &Entry, workers: &Workers) -> Result<(), String> {
+        let cancelled = || {
+            self.grant.cancelled()
+                || self
+                    .cancelled
+                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+        };
         if self.guard.pinned()? {
-            self.guard.drain()?;
-            return Err("prepared service cannot be replaced until existing copies retire".into());
+            self.guard.wait_for_pins(self.until, &cancelled)?;
+        }
+        if cancelled() || Instant::now() >= self.until {
+            return Err("prepared service release deferred until recovery".into());
         }
         cleanup::close(
             self.grant.home(),
             entry,
             self.guard,
             &workers.capture,
-            Some(false),
+            Some(true),
             |_| self.grant.probe_check(),
         )
     }

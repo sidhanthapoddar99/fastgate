@@ -86,6 +86,7 @@ impl Batch<'_> {
             grant: self.grant,
             capture: &workers.capture,
             held: &mut workers.held,
+            uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             cancelled: None,
             until: self.until,
@@ -138,6 +139,7 @@ impl SharedService {
             .map_err(|_| "cannot allocate private service scratch")?;
         let handoff = Claimed::claim(&folder.join("handoff"))?;
         let mut workers = Workers {
+            uncertain: Default::default(),
             loss: Vec::new(),
             servers: Vec::new(),
             held: Vec::new(),
@@ -204,6 +206,7 @@ impl Workers {
             grant,
             capture: &self.capture,
             held: &mut self.held,
+            uncertain: &self.uncertain,
             servers: &mut self.servers,
             cancelled: Some(cancel),
             until: ready,

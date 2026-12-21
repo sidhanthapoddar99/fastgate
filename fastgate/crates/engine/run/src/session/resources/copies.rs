@@ -12,6 +12,7 @@ pub(super) struct Copies<'a> {
     rows: Vec<Env>,
     test: &'a mut Env,
     pub(super) answer: std::cell::OnceCell<Result<Option<String>, String>>,
+    pub(super) shared: Option<String>,
     pub(super) warm: Option<(String, String)>,
     pub(super) seed: std::cell::OnceCell<Option<String>>,
 }
@@ -31,12 +32,14 @@ impl<'a> Copies<'a> {
             answer: Default::default(),
             seed: Default::default(),
             warm: None,
+            shared: None,
         })
     }
 
     pub(super) fn attach(&mut self, locked: Option<super::warm::Locked<'_>>) {
         if let Some(service) = locked {
             let _ = self.answer.set(Ok(service.identity));
+            self.shared = service.shared;
             self.warm = Some((service.pin.generation.to_string(), service.prepared));
         }
     }

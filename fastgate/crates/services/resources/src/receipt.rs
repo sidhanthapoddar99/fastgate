@@ -71,6 +71,7 @@ pub struct Prepared {
     pub port: String,
     /// None before publication and once a release has started.
     pub proof: Option<String>,
+    pub releasing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

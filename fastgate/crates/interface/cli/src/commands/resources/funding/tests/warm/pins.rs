@@ -40,6 +40,10 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
     let second = Grant::new(&loaded, &home, &project, Some((&next, None)));
     let holder = second.kept("store", 1 << 30).unwrap().unwrap();
     assert!(holder.pinned().unwrap());
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let result = second.wait_kept("store", 1 << 30, until, Some(&cancel));
+    assert!(result.unwrap_err().contains("cancelled"));
     assert_eq!(holder.initial().unwrap().token, recorded.token);
     let (lock, handles) = queue
         .store
@@ -96,6 +100,7 @@ fn leave_pin(grant: &Grant<'_>, id: String) -> (fastgate_resources::Entry, Strin
     recorded.kept = Some(fastgate_resources::Prepared {
         port: "1".into(),
         proof: Some("ready".into()),
+        releasing: false,
     });
     let receipt = recorded.encode().unwrap();
     service.change(None, Some(&receipt)).unwrap();

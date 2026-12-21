@@ -31,7 +31,8 @@ pub trait GenerationGuard: Journal {
     fn owner(&self) -> &Owner;
     fn initial(&self) -> Option<&fastgate_resources::Entry>;
     fn pinned(&self) -> Result<bool, String>;
-    fn drain(&self) -> Result<(), String>;
+    fn drain(&self, scope: Option<String>) -> Result<fastgate_resources::Entry, String>;
+    fn wait_for_pins(&self, until: Instant, cancelled: &dyn Fn() -> bool) -> Result<(), String>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
 }
 
@@ -43,7 +44,13 @@ pub trait ResourceGrant: Journal + Sync {
     ) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
         Err("a prepared service needs its own registration".into())
     }
-    fn wait_kept(&self, _name: &str, _cost: u64, _until: Instant) -> Result<(), String> {
+    fn wait_kept(
+        &self,
+        _name: &str,
+        _cost: u64,
+        _until: Instant,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
         Err("generation owner unavailable".into())
     }
     fn request(&self, _: std::time::Duration) -> Result<(), String> {
@@ -91,6 +98,7 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 
 pub(super) struct Workers {
     pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
+    uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
@@ -142,7 +150,10 @@ impl Workers {
         };
         if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
             faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
-        } else if borrower_gone && let Some(grant) = grant {
+        } else if borrower_gone
+            && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(grant) = grant
+        {
             for entry in self.held.iter().rev() {
                 if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
                     faults.push(format!("{} remains charged: {why}", entry.name));
@@ -215,6 +226,7 @@ pub(super) fn prepare(
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
     let mut workers = Workers {
+        uncertain: Default::default(),
         loss: Vec::new(),
         secrets: Vec::new(),
         exports: Default::default(),
@@ -336,6 +348,7 @@ impl Batch<'_> {
         copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
+                uncertain: &workers.uncertain,
                 servers: &mut workers.servers,
                 held: &mut workers.held,
                 root: &self.loaded.root,

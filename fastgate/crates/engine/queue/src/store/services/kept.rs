@@ -151,3 +151,60 @@ impl Lease {
         }))
     }
 }
+
+impl Store {
+    /// The caller holds the generation lock, so the pin set can only
+    /// shrink. Subscribe before reading to catch a simultaneous stop.
+    pub fn wait_for_service_return(
+        &self,
+        prefix: &str,
+        until: std::time::Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::result::Result<(), String> {
+        use notify::{
+            EventKind, Watcher,
+            event::{AccessKind, AccessMode},
+        };
+        use std::sync::mpsc;
+        let (wake, changes) = mpsc::sync_channel(1);
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if !matches!(event, Ok(event) if matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write))) {
+                let _ = wake.try_send(());
+            }
+        }).map_err(|_| "cannot watch service returns")?;
+        watcher
+            .watch(&self.dir("leases"), crate::machine::ENTRY_WATCH)
+            .map_err(|_| "cannot watch service returns")?;
+        loop {
+            let mut pending = false;
+            for (owner, keys) in self.registered_services().map_err(|d| d.cause)? {
+                if keys.iter().any(|key| key.starts_with(prefix)) {
+                    if liveness(&self.lease_path(&owner.run)) != Liveness::Alive {
+                        if self
+                            .recovering_services(&owner)
+                            .is_ok_and(|current| !current.iter().any(|key| key.starts_with(prefix)))
+                        {
+                            continue;
+                        }
+                        return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
+                    }
+                    pending = true;
+                }
+            }
+            if !pending {
+                return Ok(());
+            }
+            loop {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if cancelled() || left.is_zero() {
+                    return Err("generation drain interrupted".into());
+                }
+                match changes.recv_timeout(left.min(std::time::Duration::from_millis(100))) {
+                    Ok(()) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => return Err("service return watch ended".into()),
+                }
+            }
+        }
+    }
+}

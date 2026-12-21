@@ -155,7 +155,13 @@ impl ResourceGrant for Grant<'_> {
         kept::claim(self, name, cost)
     }
 
-    fn wait_kept(&self, name: &str, cost: u64, until: std::time::Instant) -> Result<(), String> {
+    fn wait_kept(
+        &self,
+        name: &str,
+        cost: u64,
+        until: std::time::Instant,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
         let key = self.service_id(name, cost)?;
         let id = fastgate_base::RunId::new(&key).map_err(|e| e.cause)?;
         let path = self.lease()?.store().lease_path(&id);
@@ -168,7 +174,9 @@ impl ResourceGrant for Grant<'_> {
             file,
             until,
             || {
-                if self.cancelled() {
+                if self.cancelled()
+                    || cancel.is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire))
+                {
                     Err("service wait cancelled".to_owned())
                 } else {
                     Ok(())
