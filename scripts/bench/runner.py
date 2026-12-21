@@ -235,7 +235,7 @@ def plan_faults(plan):
     """What would fail hours later: an unknown repo, scenario or tool, or a config that is not there.
     An unknown own tool is the worst, because an adapter's `case` without a match is a pass in no time."""
     if not isinstance(plan, list) or not plan:
-        return ["expected a nonempty runner plan, not a fleet manifest"]
+        return ["expected a nonempty runner plan: a JSON list of blocks"]
     faults = []
     for block in plan:
         repo = block["repo"]
