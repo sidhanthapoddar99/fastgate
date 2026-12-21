@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod around;
 mod client;
 mod copies;
+mod core;
 mod migrated;
 mod recovery;
 

@@ -153,6 +153,8 @@ ready:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, ready]
 stop:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, settle]
+  # This hook runs in a private copy of the files under `inputs`, and no longer in the project.
+  # List each file it reads there. What it writes beside them is lost.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, with, "APP_URLS={{urls}}", "SHAPE={{x}}", sh, clean.sh, "{{database}}/{{owner-pid}}"]
   - run: [sh, .fastgate/resources/scripts/postgres.sh, drop]
 "#

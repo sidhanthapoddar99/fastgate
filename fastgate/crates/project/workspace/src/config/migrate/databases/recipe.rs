@@ -50,6 +50,11 @@ const SET: [&str; 7] = [
     "PGPASSWORD",
     "PGOPTIONS",
 ];
+/// What a hook that ran in the project must know once it is a `stop` step.
+const STOP_FOLDER: [&str; 2] = [
+    "# This hook runs in a private copy of the files under `inputs`, and no longer in the project.",
+    "# List each file it reads there. What it writes beside them is lost.",
+];
 /// The connections PostgreSQL keeps for its superuser when a server sets none.
 const RESERVED: u32 = 3;
 
@@ -86,7 +91,8 @@ pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Rec
         .start
         .extend(hook(db, "after-copy", &db.values.after_copy, &given)?);
     recipe.ready = vec![verb(&["ready"])];
-    if let Some(before) = hook(db, "before-drop", &db.values.before_drop, &given)? {
+    if let Some(mut before) = hook(db, "before-drop", &db.values.before_drop, &given)? {
+        before.above.extend(STOP_FOLDER.map(str::to_owned));
         // A transaction the test left prepared would hold its locks against the hook.
         recipe.stop = vec![verb(&["settle"]), before];
     }

@@ -7,7 +7,7 @@ use crate::common::{commit, stdout};
 
 /// What a hook or a test sees, a line for each call.
 const NOTE: &str = r#"phase=$1; shift
-echo "$phase [$*] url=$DATABASE_URL app=$APP_URL db=$FASTGATE_DB_URL all=$FASTGATE_DB_URLS base=$FASTGATE_DB_BASE_URL name=$FASTGATE_DB_NAME schemas=$FASTGATE_DB_SCHEMAS case=$FASTGATE_DB_CASE owner=${FASTGATE_DB_WRAPPER_PID:+set}${FASTGATE_DB_WRAPPER_BIRTH:+set}" >> "$NOTES"
+echo "$phase [$*] url=$DATABASE_URL app=$APP_URL db=$FASTGATE_DB_URL all=$FASTGATE_DB_URLS base=$FASTGATE_DB_BASE_URL name=$FASTGATE_DB_NAME schemas=$FASTGATE_DB_SCHEMAS case=$FASTGATE_DB_CASE owner=${FASTGATE_DB_WRAPPER_PID:+set}${FASTGATE_DB_WRAPPER_BIRTH:+set}" >> "${NOTES:-/dev/null}"
 "#;
 
 const BUILD: &str = r#"port=${FASTGATE_DB_URL##*127.0.0.1:}; port=${port%%/*}
@@ -198,4 +198,24 @@ fn a_migrated_database_runs_the_same_hooks_as_the_broker() {
     };
     assert_eq!(hooks(&by_recipe), hooks(&by_broker));
     assert_eq!(hooks(&by_broker).len(), 6, "{by_broker}");
+
+    // The core runs the converted files. It takes no `per-file` target yet and names no test, so the
+    // target runs once and the hook with `cases` runs for every test.
+    let cases = "    env: { CASES: \"other cases/*\" }\n";
+    assert_eq!(file.matches(cases).count(), 1, "{file}");
+    sample.write(".fastgate/resources/d.yaml", &file.replace(cases, ""));
+    let helper = ".fastgate/resources/scripts/postgres.sh";
+    sample.write(helper, &shown(helper));
+    sample.write("fastgate.toml", "");
+    let once = "runner = \"command\"\ncommand = [\"sh\", \"note.sh\", \"test\"]\n";
+    let bound =
+        format!("paths = [\"**\"]\n\n[target.files]\n{once}cache-inputs = \"never\"\n{bound}");
+    sample.write(".fastgate/boundaries/all.toml", &bound);
+    commit(root, "the converted project");
+    for args in [&["run", "files"][..], &["resources", "gc"]] {
+        let mut converted = sample.kept_command();
+        converted.env("DOCKER_HOST", &host).args(args);
+        let ran = converted.output().unwrap();
+        assert!(ran.status.success(), "{}", stdout(&ran));
+    }
 }

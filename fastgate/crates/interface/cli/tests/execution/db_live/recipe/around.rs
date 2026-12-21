@@ -48,6 +48,10 @@ fn a_projects_commands_run_around_the_clone_with_its_address() {
     run(&mut hook(&["open"]));
     assert!(!schemas(names).contains("app"));
     run(hook(&["with", "sh", "-c", note, "sh", "other"]).env("CASES", "ws::* http::get"));
+    // A hook that is not run because nobody named the test would go unseen.
+    let mut unnamed = hook(&["with", "sh", "-c", note, "sh", "unnamed"]);
+    let said = refused(unnamed.env("CASES", "http::*").env_remove("FASTGATE_CASE"));
+    assert!(said.contains("CASES"), "{said}");
     run(hook(&["with", "sh", "-c", note, "sh", "after"]).env("CASES", "ws::* http::*"));
 
     let url = exports(&server.output(1))["DATABASE_URL"].clone();

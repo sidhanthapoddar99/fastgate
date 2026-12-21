@@ -29,7 +29,8 @@
 #                Without it a clone keeps every schema as it is.
 #   CONNECTIONS  the most connections one clone may hold (default 16)
 #   CREATEDB     1 lets the clone's login create databases. Only for a server of its own.
-#   CASES        for `with`: the test names it runs for, as patterns separated by spaces
+#   CASES        for `with`: the test names it runs for, as patterns separated by spaces. It is an
+#                error when FASTGATE_CASE does not name the test.
 #   EACH         for `with`: 1 runs the command once for each schema, with that schema first
 #   INITDB       arguments for the image's initdb
 #   MEMORY       the server's memory limit (default 3g)
@@ -394,6 +395,7 @@ open() {
 with() {
   [ -f "$FASTGATE_DIR/made" ] && of_clone || return 0
   if [ -n "${CASES:-}" ]; then
+    [ -n "${FASTGATE_CASE:-}" ] || fail "CASES names tests, and FASTGATE_CASE does not say which test this copy is for"
     wanted=
     set -f
     for pattern in $CASES; do
