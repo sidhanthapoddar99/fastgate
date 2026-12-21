@@ -165,11 +165,11 @@ if "FASTGATE_MANIFEST" in os.environ:  # only in the last copy
 Use the `scratch` resource above when the project starts two local pytest-xdist workers. The controller uses row zero. The workers use rows one and two. Keep the worker count explicit so fastgate can check it against the number of copies.
 
 ```toml
-# .fastgate/boundaries/api.toml
+# .fastgate/boundaries/billing.toml
 paths = ["tests/**"]
 resources = ["scratch"]
 
-[target.api]
+[target.billing-tests]
 runner = "pytest"
 split = false
 threads = 3
