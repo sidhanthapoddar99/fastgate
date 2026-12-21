@@ -98,7 +98,7 @@ pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
 pub(crate) const FIXED_QUEUE: (&str, &str) = ("FG_TEST_FIXED_QUEUE_CAPACITY", "1");
 
 pub(crate) use crate::limits::{
-    ADMISSION_TIMEOUT, LIGHT_JOBS, NATIVE_MEMORY, THREAD_MEMORY, fixture_admission,
+    ADMISSION_TIMEOUT, LIGHT_JOBS, NATIVE_MEMORY, RUN_MEMORY, fixture_admission,
 };
 /// Takes the portable worker link: the report in a temporary file and each worker's events in an
 /// append-only file, as on every platform but Linux.

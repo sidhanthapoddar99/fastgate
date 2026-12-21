@@ -5,7 +5,7 @@
 
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
-    FIXED_QUEUE, LIGHT_JOBS, Sample, THREAD_MEMORY, fixture, guard_off, target, write,
+    FIXED_QUEUE, LIGHT_JOBS, RUN_MEMORY, Sample, fixture, guard_off, target, write,
 };
 use serde_json::Value;
 use std::fs;
@@ -125,7 +125,7 @@ fn run(sample: &Sample, targets: &[&str]) -> Value {
         sample.dir.path(),
         &home,
         &args,
-        &[FIXED_QUEUE, THREAD_MEMORY],
+        &[FIXED_QUEUE, RUN_MEMORY[0], RUN_MEMORY[1]],
     );
     assert_eq!(exit, 0, "{doc}");
     doc
@@ -457,7 +457,12 @@ fn a_build_that_outlives_its_worker_keeps_the_next_one_waiting() {
     write(root, "first/build.rs", script);
     let args = ["run", "first", "second", "--json", "--no-fail-fast"];
     let home = sample.home.path().join("fastgate");
-    let (doc, exit) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, THREAD_MEMORY]);
+    let (doc, exit) = fixture::run_json(
+        root,
+        &home,
+        &args,
+        &[FIXED_QUEUE, RUN_MEMORY[0], RUN_MEMORY[1]],
+    );
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
     let alive = fs::read_to_string(root.join("alive")).expect("the script outlived its worker");
@@ -586,7 +591,12 @@ fn what_a_build_leaves_behind_is_gone_before_the_next_one_starts() {
     write(root, "first/build.rs", script);
     let args = ["run", "first", "second", "--json", "--no-fail-fast"];
     let home = sample.home.path().join("fastgate");
-    let (doc, _) = fixture::run_json(root, &home, &args, &[FIXED_QUEUE, THREAD_MEMORY]);
+    let (doc, _) = fixture::run_json(
+        root,
+        &home,
+        &args,
+        &[FIXED_QUEUE, RUN_MEMORY[0], RUN_MEMORY[1]],
+    );
     assert_eq!(target(&doc, "second")["status"], "passed", "{doc}");
     let left = fs::read_to_string(root.join("left")).expect("the helper ran");
     let left: f64 = left.trim().parse().expect("a time");
