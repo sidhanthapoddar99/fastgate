@@ -710,13 +710,13 @@ A build that migrates in a container of its own joins the server's network with 
 [database.app]
 image = "postgres:18"
 schemas = ["app"]
-inputs = ["migrations/*.sql", "scripts/migrate-test.sh"]
-build-template = ["sh", "scripts/migrate-test.sh"]
+inputs = ["migrations/*.sql", "scripts/migrate.sh"]
+build-template = ["sh", "scripts/migrate.sh"]
 build-env = { DATABASE_URL = "{url}", SERVER = "{container}" }
 ```
 
 ```sh
-# scripts/migrate-test.sh: the same URL, with the port the server listens on inside its container
+# scripts/migrate.sh: the same URL, with the port the server listens on inside its container
 inside=$(printf '%s' "$DATABASE_URL" | sed 's|@127.0.0.1:[0-9]*/|@127.0.0.1:5432/|')
 exec docker run --rm --network "container:$SERVER" -e DATABASE_URL="$inside" app-migrations
 ```

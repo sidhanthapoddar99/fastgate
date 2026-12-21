@@ -33,5 +33,5 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 Unit tests sit beside the code in each module. Run them with `fastgate run data` from the repo root, or from `fastgate`:
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test -p fastgate-store
+cargo test -p fastgate-store   # under the repository's memory guard, which AGENTS.md names
 ```

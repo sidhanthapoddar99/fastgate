@@ -13,7 +13,7 @@ Every project runs the gate's four rungs from its first commit: lint, typecheck,
 | Complexity threshold | Cyclomatic and cognitive complexity | a rule in the linter's config (§ Linters) | the first commit |
 | Layer and import boundaries | Architecture tests, fitness functions | a rule in a linter's config (§ Layer rules are lint config) | the second app |
 | Type checking | Static typing | a typecheck unit | the first commit |
-| The repository's own contract: layout, settings, the brief | Repo lint, policy as code | a command unit on the check rung, such as `ctl check` | the first commit |
+| The repository's own contract: layout, settings, the brief | Repo lint, policy as code | a command unit on the check rung that runs the repository's own check script | the first commit |
 | Dead code, unused exports and dependencies | Dead-code detection | an opt-in command unit on the check rung | the first dead-code cleanup |
 | Security patterns in source | SAST | an opt-in command unit on the check rung | the first external user or deploy |
 | Known-vulnerable dependencies | SCA, vulnerability scanning | an opt-in command unit on the check rung, with `cache-inputs = "never"` | the same |

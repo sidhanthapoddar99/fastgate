@@ -35,5 +35,5 @@ Its tests also use `jsonschema`, to check documents against the committed schema
 The integration tests are one harness, `tests/main.rs`: config loading, inspection and paths in `tests/config/`, git in `tests/git/`, selection in `tests/select/`. `tests/config/fixtures/every-key/` sets every key. Unit tests sit beside the code. Run them with `fastgate run project` from the repo root, or from `fastgate`:
 
 ```sh
-../scripts/common/memory-scope.sh -- cargo test -p fastgate-workspace
+cargo test -p fastgate-workspace   # under the repository's memory guard, which AGENTS.md names
 ```

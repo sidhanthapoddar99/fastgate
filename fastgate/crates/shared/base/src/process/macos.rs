@@ -93,7 +93,7 @@ pub(super) fn boot_id() -> io::Result<&'static str> {
         return Ok(id);
     }
     let raw = sysctl::Ctl::new(BOOT_SESSION)
-        .and_then(|ctl| ctl.value_string())
+        .and_then(|entry| entry.value_string())
         .map_err(|e| io::Error::other(format!("{BOOT_SESSION} could not be read: {e}")))?;
     let id = super::session_boot(&raw)
         .ok_or_else(|| io::Error::other(format!("{BOOT_SESSION} is no UUID: {raw:?}")))?;
