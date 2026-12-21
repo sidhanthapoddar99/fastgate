@@ -1204,6 +1204,7 @@ dependencies = [
  "fastgate-queue",
  "fastgate-schedule",
  "fastgate-store",
+ "fastgate-vulnerabilities",
  "fastgate-workspace",
  "serde",
  "serde_json",

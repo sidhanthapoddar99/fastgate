@@ -141,6 +141,12 @@ impl Table {
         files(home).iter().map(size).sum()
     }
 
+    /// The table's main file.
+    pub fn file(home: &Home) -> PathBuf {
+        let [path, ..] = files(home);
+        path
+    }
+
     /// Where the list of `language` stands. `None` when no project here needed it yet.
     pub fn state(&self, language: Language) -> Result<Option<ListState>, String> {
         let read = |row: &Row<'_>| {
