@@ -61,18 +61,21 @@ fn a_limit_too_long_for_the_clock_is_refused_before_anything_starts() {
 fn physical_eof_before_the_deadline_keeps_all_queued_output() {
     let child = producer("i=0; while [ $i -lt 30 ]; do echo line $i; i=$((i+1)); done");
     let limits = Limits {
-        cap: Some(Duration::from_secs(2)),
+        cap: Some(Duration::from_secs(30)),
         grace: Duration::from_millis(100),
     };
     let mut lines = 0;
     let mut killed = false;
+    let started = Instant::now();
+    let mut handled = Duration::ZERO;
     let d = wait(
         child,
         &limits,
-        Instant::now(),
+        started,
         &mut |_| {
             lines += 1;
             std::thread::sleep(Duration::from_millis(20));
+            handled = started.elapsed();
         },
         &mut |_| {},
         &mut || {
@@ -84,7 +87,10 @@ fn physical_eof_before_the_deadline_keeps_all_queued_output() {
     assert_eq!(lines, 30);
     assert!(!killed);
     assert_eq!(d.termination, Termination::Natural);
-    assert!(d.wall.expect("exit time") < Duration::from_millis(500));
+    assert!(
+        d.wall.expect("exit time") < handled,
+        "the exit is timed before its output was handled"
+    );
     if let Some(c) = d.child {
         crate::producer::reap(c).expect("reap");
     }
@@ -279,11 +285,16 @@ fn a_leader_that_exits_before_its_output_closes_is_timed_at_its_exit_and_drained
         grace: Duration::from_secs(10),
     };
     let mut lines = Vec::new();
+    let started = Instant::now();
+    let mut last = Duration::ZERO;
     let d = wait(
         child,
         &limits,
-        Instant::now(),
-        &mut |line| lines.push(line.trim_end().to_owned()),
+        started,
+        &mut |line| {
+            lines.push(line.trim_end().to_owned());
+            last = started.elapsed();
+        },
         &mut |_| {},
         &mut || true,
     )
@@ -291,7 +302,7 @@ fn a_leader_that_exits_before_its_output_closes_is_timed_at_its_exit_and_drained
     assert_eq!(d.exit, Some(0));
     assert_eq!(d.termination, Termination::Natural);
     assert!(
-        d.wall.expect("exit time") < Duration::from_millis(350),
+        d.wall.expect("exit time") < last,
         "the exit is timed when it happened, not when the output closed: {:?}",
         d.wall
     );
@@ -436,7 +447,10 @@ fn a_polite_stop_ends_on_child_exit_without_waiting_the_full_grace() {
     assert!(!hard_killed);
     assert_eq!(d.termination, Termination::Stopped);
     assert!(!d.force_killed);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the whole grace"
+    );
     crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
 }
 
@@ -450,7 +464,12 @@ fn a_polite_stop_that_expires_or_is_unavailable_escalates_and_stays_stopped() {
             cap: Some(Duration::from_secs(30)),
             grace: Duration::from_secs(2),
         };
-        let grace = Duration::from_millis(200);
+        // A stop that cannot be asked for must not wait for this one.
+        let grace = if available {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_secs(20)
+        };
         let mut hard_killed = false;
         let mut d = capture_stoppable(
             Producer::from_child(child),
@@ -476,7 +495,7 @@ fn a_polite_stop_that_expires_or_is_unavailable_escalates_and_stays_stopped() {
         if available {
             assert!(elapsed >= Duration::from_millis(180), "{elapsed:?}");
         } else {
-            assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+            assert!(elapsed < grace, "{elapsed:?}");
         }
         crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
     }

@@ -1,7 +1,7 @@
 //! Starting one producer in a Job home: the queue's first check, the producer created suspended
 //! inside the home's Job, then the gate, which resumes it only from the final check's release.
 
-use super::super::super::{Gate, Producer, Stream, texts::not_started};
+use super::super::super::{Gate, Producer, Stream, texts::start_fault};
 use crate::isolation::Unit;
 use crate::isolation::job::producer::gate::{self, Suspended};
 use crate::isolation::job::producer::telemetry::Watch;
@@ -46,8 +46,7 @@ pub(super) fn start(
     let (program, args) = spec.argv.split_first().ok_or_else(|| {
         Diagnostic::error(&code::CANNOT_START, "the producer has no executable").boxed()
     })?;
-    let fault =
-        |e: &io::Error| Diagnostic::error(&code::CANNOT_START, not_started(program, e)).boxed();
+    let fault = |e: &io::Error| start_fault(program, e);
     let deadline = gate.deadline;
     gate::allowed(deadline).map_err(|e| fault(&e))?;
     if let Some(check) = gate.check {

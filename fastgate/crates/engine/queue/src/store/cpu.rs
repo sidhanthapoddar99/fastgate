@@ -310,14 +310,13 @@ fn measure(
     load1: f64,
     unmeasured_cap: Option<(u32, u32)>,
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    measure_from(
-        ring,
-        leases,
-        load1,
-        unmeasured_cap,
-        reading,
-        std::thread::sleep,
-    )
+    measure_from(ring, leases, load1, unmeasured_cap, reading, pause)
+}
+
+fn pause(window: std::time::Duration) {
+    #[cfg(test)]
+    tests::PAUSES.with(|p| p.set(p.get() + 1));
+    std::thread::sleep(window);
 }
 
 /// As [`measure`], with the machine read through `read` and a window waited out with `wait`.

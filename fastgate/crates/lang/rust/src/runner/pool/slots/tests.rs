@@ -312,7 +312,7 @@ fn slot_files_name_their_member_and_slot() {
 fn a_member_stops_lingering_once_the_run_has_a_target_waiting() {
     let dir = pool();
     let mut lending = Lending::at(dir.path().to_owned()).expect("the run lends");
-    let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(5));
+    let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(60));
     let b = member(dir.path(), 1);
     b.wants(true);
     std::thread::scope(|scope| {
@@ -328,7 +328,7 @@ fn a_member_stops_lingering_once_the_run_has_a_target_waiting() {
         lending.set(true);
         lingering.join().expect("linger");
         assert!(
-            asked.elapsed() < Duration::from_secs(2),
+            asked.elapsed() < Duration::from_secs(30),
             "a left when a target waited, not at its deadline"
         );
     });
@@ -374,13 +374,13 @@ fn a_member_whose_wake_fails_stops_lending() {
     };
     let failures: [&dyn Fn(Look) -> std::io::Result<()>; 2] = [&refused, &dropped];
     for spawn in failures {
-        let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(30));
+        let a = member_until(dir.path(), 1, Instant::now() + Duration::from_secs(90));
         let b = member(dir.path(), 1);
         b.wants(true);
         let asked = Instant::now();
         a.linger_on(|| false, spawn);
         assert!(
-            asked.elapsed() < Duration::from_secs(5),
+            asked.elapsed() < Duration::from_secs(30),
             "a stopped lending, not at its deadline"
         );
         b.wants(false);

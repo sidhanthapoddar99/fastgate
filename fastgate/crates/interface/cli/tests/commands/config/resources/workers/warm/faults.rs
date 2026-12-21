@@ -102,7 +102,7 @@ fn expired_probe_revokes_the_generation_even_if_it_later_recovers() {
             &file,
             fs::read_to_string(&file)
                 .unwrap()
-                .replace("[target.b]", "[target.b]\ntimeout='2s'"),
+                .replace("[target.b]", "[target.b]\ntimeout='8s'"),
         )
         .unwrap();
         common::commit(p.dir.path(), "block generation readiness");

@@ -794,7 +794,9 @@ impl Launcher {
 
     fn not_executed(&self, program: &str) -> Box<Diagnostic> {
         let why = texts::not_executed(program, &self.log_path);
-        Diagnostic::error(&code::CANNOT_START, self.redact(&why)).boxed()
+        Diagnostic::error(&code::CANNOT_START, self.redact(&why))
+            .next(fastgate_exec::producer::texts::INSTALL)
+            .boxed()
     }
 
     /// Whether the children run in a measured cgroup slice.

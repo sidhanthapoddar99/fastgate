@@ -103,7 +103,10 @@ a file or folder the check reads could not be read, Git-ignored ones included, s
 ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
 name in `.fastignore`, such as `/pgdata/` for a database volume. \
 The scan leaves out a listed name below the checkout, as every key does, unless Git tracks that \
-path or something below it.",
+path or something below it. It also leaves out Cargo's build folder when Git ignores all of it, because \
+a test run beside the check writes there, so a check that reads a generated file in it without naming \
+the file does not notice a change to that file; a file that the tool names still counts, and \
+`!/target/` in `.fastignore` has the whole folder watched.",
     next: Some("fastgate config show"),
 };
 

@@ -3,7 +3,7 @@
 //! which reaps their trees as their subreaper. Both place a producer with the startup shell: it
 //! blocks on its gate, and leaves a marker just before the workload's exec.
 
-use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_started};
+use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, start_fault};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
@@ -13,7 +13,6 @@ use crate::isolation::{HoldEvidence, Unit, UnitCheck};
 use crate::process::owned::{self, WorkPhase};
 use crate::process::{Retire, writes::Window};
 use fastgate_base::sync::lock;
-use fastgate_diag::{Diagnostic, codes::run as code};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -173,7 +172,7 @@ impl LinuxHome {
             } else {
                 &words[0]
             };
-            Diagnostic::error(&code::CANNOT_START, not_started(program, e)).boxed()
+            start_fault(program, e)
         };
         if let Some(slice) = &self.slice {
             slice

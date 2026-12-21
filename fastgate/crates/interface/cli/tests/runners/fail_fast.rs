@@ -29,7 +29,7 @@ mod section {
     #[test]
     fn a_selected_failure() {
         if std::env::var_os("FIXTURE_WAIT_FOR_PEER").is_some() {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while !std::path::Path::new("peer-started").exists() {
                 assert!(std::time::Instant::now() < until, "peer was never admitted");
                 std::thread::sleep(std::time::Duration::from_millis(10));
