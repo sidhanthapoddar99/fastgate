@@ -2,6 +2,10 @@
 //! before starting them. A dead process tree alone cannot give their memory back.
 use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
 use crate::Lease;
+mod kept;
+pub use kept::KeptService;
+#[cfg(all(test, target_os = "linux"))]
+mod kept_tests;
 use fastgate_diag::Result;
 use fastgate_schedule::model::Registration;
 use std::collections::BTreeSet;
@@ -290,6 +294,7 @@ impl Store {
             if !live
                 && !after.external_services.is_empty()
                 && ticket.allocation_parent().is_none()
+                && !ticket.ask.claims_only()
                 && ticket.ask.slots.is_empty()
             {
                 after.remaining_threads = Some(1);

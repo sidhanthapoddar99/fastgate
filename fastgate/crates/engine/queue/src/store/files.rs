@@ -55,6 +55,13 @@ pub struct LeaseFile {
 }
 
 impl LeaseFile {
+    pub(super) fn from_lock(path: PathBuf, file: RecordLock) -> Self {
+        Self {
+            path,
+            file: Some(file),
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -122,10 +129,7 @@ impl Store {
             let _ = std::fs::remove_file(self.launch_path(lease.run()));
         }
         let (path, file) = placed?;
-        Ok(LeaseFile {
-            path,
-            file: Some(file),
-        })
+        Ok(LeaseFile::from_lock(path, file))
     }
 
     pub(super) fn entry_dir(&self, name: &str) -> fastgate_diag::Result<Dir> {
