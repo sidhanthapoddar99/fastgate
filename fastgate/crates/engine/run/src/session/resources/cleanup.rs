@@ -187,6 +187,7 @@ pub fn recover_resource(
     entry: &Entry,
     journal: &dyn Journal,
     automatic: bool,
+    capture: &Session,
     check: impl Fn(String) -> WorkCheck,
 ) -> Result<(), String> {
     if automatic
@@ -199,13 +200,12 @@ pub fn recover_resource(
             "automatic retry exhausted. Verify ownership and use fastgate resources gc".into(),
         );
     }
-    let capture = Session::new().map_err(|_| "cannot supervise stop")?;
     if let Some(stop) = &entry.stop
         && matches!(stop.phase, Phase::Ready { .. })
     {
         capture.cap_recovery(stop.runner_memory)?;
     }
-    close(home, entry, journal, &capture, Some(automatic), |key| {
+    close(home, entry, journal, capture, Some(automatic), |key| {
         Ok(check(key))
     })
 }
@@ -361,9 +361,14 @@ mod tests {
         });
         parent.write_once(RECORD, b"incomplete record").unwrap();
         let journal = Record(std::cell::Cell::new(false));
-        recover_resource(home.path(), &entry, &journal, false, |_| {
-            panic!("staging ran a command")
-        })
+        recover_resource(
+            home.path(),
+            &entry,
+            &journal,
+            false,
+            &Session::new().unwrap(),
+            |_| panic!("staging ran a command"),
+        )
         .unwrap();
         assert!(journal.0.get() && !parent.path().exists());
     }

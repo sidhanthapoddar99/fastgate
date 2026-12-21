@@ -238,3 +238,12 @@ fn warm_release_runs_its_original_helper_after_a_checkout_edit() {
 mod faults;
 mod idle;
 mod overlap;
+
+fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
+    let runtime = env
+        .iter()
+        .find(|v| v.0 == "FASTGATE_PRIVATE_QUEUE")
+        .unwrap()
+        .1;
+    fastgate_queue::Store::at(&Path::new(runtime).join("fastgate/queue")).unwrap()
+}

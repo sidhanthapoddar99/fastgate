@@ -141,3 +141,90 @@ fn expired_admission_still_commits_a_release_that_already_started() {
         assert_eq!(doc["resources"], serde_json::json!([]), "{doc}");
     });
 }
+
+#[test]
+fn warm_collection_holds_a_real_helper_grant_until_the_release_exits() {
+    warm(SERVICE, |p, root, _, env| {
+        let mut fixed = env.to_vec();
+        fixed.push(common::FIXED_QUEUE);
+        let (listener, gate) = super::overlap::barrier();
+        let helper = TOOL.replace("echo \"release", &format!("{gate}\n    echo \"release"));
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &helper,
+        );
+        common::commit(p.dir.path(), "hold recovery helper");
+        run(p, RUN, &fixed);
+        let all = [
+            "queue",
+            "exec",
+            "--json",
+            "--no-wait",
+            "--threads",
+            "12",
+            "--memory",
+            "64MiB",
+            "--",
+            "true",
+        ];
+        run(p, &all, &fixed);
+        std::thread::scope(|scope| {
+            let gc = scope.spawn(|| {
+                let out = p.run(GC, &fixed);
+                let _ = std::net::TcpStream::connect(listener.local_addr().unwrap());
+                out
+            });
+            let mut peer = super::overlap::wait(&listener);
+            let (doc, other) = p.json(&all, &fixed);
+            let q = queue(&fixed);
+            let leases = q.scan().unwrap().leases;
+            std::io::Write::write_all(&mut peer, b"x").unwrap();
+            let out = gc.join().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            assert!(
+                !other.status.success() && doc.to_string().contains("FG8004"),
+                "{doc}"
+            );
+            assert!(leases.iter().any(|l| l.lease.kept_service()));
+            assert!(
+                leases
+                    .iter()
+                    .any(|l| l.lease.grant.threads == 1 && l.lease.grant.memory > 0)
+            );
+        });
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+        run(p, &all, &fixed);
+    });
+}
+
+#[test]
+fn warm_killed_collector_stays_charged_until_scope_recovery() {
+    warm(SERVICE, |p, root, _, env| {
+        let (listener, gate) = super::overlap::barrier();
+        let helper = TOOL.replace(
+            "echo \"release",
+            &format!("if mkdir \"$EVENTS/first\"; then {gate}; fi\n    echo \"release"),
+        );
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &helper,
+        );
+        common::commit(p.dir.path(), "hold the first release");
+        run(p, RUN, env);
+        let peer = crate::commands::config::resources::cleanup::recovery::interrupt_collector(
+            p, env, GC, listener,
+        );
+        let store = queue(env);
+        assert_eq!(store.registered_services().unwrap().len(), 2);
+        run(p, GC, env);
+        drop(peer);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+        assert!(store.registered_services().unwrap().is_empty());
+    });
+}

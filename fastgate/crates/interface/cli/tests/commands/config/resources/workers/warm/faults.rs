@@ -54,13 +54,7 @@ fn a_changed_seed_during_the_health_check_blocks_the_handoff() {
                     out
                 });
                 let mut conn = super::overlap::wait(&listener);
-                let runtime = env
-                    .iter()
-                    .find(|v| v.0 == "FASTGATE_PRIVATE_QUEUE")
-                    .unwrap()
-                    .1;
-                let queue =
-                    fastgate_queue::Store::at(&Path::new(runtime).join("fastgate/queue")).unwrap();
+                let queue = queue(env);
                 let registered = queue.registered_services().unwrap();
                 let home = p.home.path().join(".fastgate");
                 let service = registered

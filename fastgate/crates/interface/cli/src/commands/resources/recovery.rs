@@ -1,6 +1,7 @@
 //! Recover one registration at a time. A later stop must never overlap
 //! a surviving helper from an interrupted collector.
 mod admission;
+mod helper;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
 pub(in crate::commands) use admission::for_admission;
@@ -148,6 +149,12 @@ impl Report {
 
     fn inspect(&mut self, root: &str, retired: &Retired<'_>, keys: BTreeSet<String>, gc: bool) {
         let owner = retired.registration;
+        if let Some(scope) = helper::scope(root, &keys) {
+            if gc && let Err(why) = helper::finish(retired, &keys, scope) {
+                self.errors.push(fault(why));
+            }
+            return;
+        }
         let mut entries = Vec::new();
         for key in keys {
             let entry = match Entry::decode(&key, root, owner.run.as_str(), owner.seq) {
@@ -171,28 +178,8 @@ impl Report {
             return;
         }
         for mut entry in entries {
-            if gc && let Some(kept) = &entry.kept {
-                match super::grant::kept::pinned(retired.store, &entry.owner) {
-                    Ok(false) => {}
-                    Ok(true) => continue,
-                    Err(why) => {
-                        self.errors.push(fault(why));
-                        continue;
-                    }
-                }
-                if self.automatic && !self.pressure && kept.proof.is_some() {
-                    let area = fastgate_store::Area::Resources.path(root.as_ref());
-                    match fastgate_resources::Pin::for_service(&entry)
-                        .and_then(|pin| pin.idle(&area))
-                    {
-                        Ok(age) if age < std::time::Duration::from_secs(30 * 60) => continue,
-                        Ok(_) => {}
-                        Err(why) => {
-                            self.errors.push(fault(why));
-                            continue;
-                        }
-                    }
-                }
+            if gc && !self.available(root, retired, &entry) {
+                continue;
             }
             let state = if gc {
                 match self.retire(root, &mut entry, retired) {
@@ -226,21 +213,45 @@ impl Report {
         }
     }
 
+    fn available(&mut self, root: &str, retired: &Retired<'_>, entry: &Entry) -> bool {
+        let Some(kept) = &entry.kept else {
+            return true;
+        };
+        let check = || {
+            if super::grant::kept::pinned(retired.store, &entry.owner)? {
+                return Ok(false);
+            }
+            if self.automatic && !self.pressure && kept.proof.is_some() {
+                let area = fastgate_store::Area::Resources.path(root.as_ref());
+                let age = fastgate_resources::Pin::for_service(entry)?.idle(&area)?;
+                return Ok(age >= std::time::Duration::from_secs(30 * 60));
+            }
+            Ok(true)
+        };
+        check().unwrap_or_else(|why: String| {
+            self.errors.push(fault(why));
+            false
+        })
+    }
+
     fn retire(&self, root: &str, entry: &mut Entry, retired: &Retired<'_>) -> Result<(), String> {
         if entry.stop.is_some() {
-            return fastgate_run::session::recover_resource(
-                std::path::Path::new(root),
-                entry,
-                retired,
-                self.automatic,
-                |key| {
-                    let store = retired.store.clone();
-                    let owner = retired.registration.clone();
-                    std::sync::Arc::new(move |_, deadline, allow| {
-                        store.authorize_service_stop(&owner, &key, deadline, allow)
-                    })
-                },
-            );
+            return helper::with_grant(root, entry, retired, self.automatic, |capture| {
+                fastgate_run::session::recover_resource(
+                    std::path::Path::new(root),
+                    entry,
+                    retired,
+                    self.automatic,
+                    capture,
+                    |key| {
+                        let store = retired.store.clone();
+                        let owner = retired.registration.clone();
+                        std::sync::Arc::new(move |_, deadline, allow| {
+                            store.authorize_service_stop(&owner, &key, deadline, allow)
+                        })
+                    },
+                )
+            });
         }
         let engine = self
             .engine
@@ -307,10 +318,10 @@ pub(in crate::commands) fn finish(lease: &Lease) -> Result<(), Failure> {
     report.checked()
 }
 
-/// A failed recovery still owns its old grant. It cannot deny unrelated
-/// work that has already earned its own grant.
-pub(in crate::commands) fn after_admission(
-    lease: &Lease,
+/// Collect before publishing the request. A new run may take all
+/// available threads, leaving none for a release helper.
+pub(in crate::commands) fn before_admission(
+    store: &Store,
     home: &Home,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<(), Failure> {
@@ -318,7 +329,7 @@ pub(in crate::commands) fn after_admission(
         automatic: true,
         ..Default::default()
     };
-    report.collect(lease.store(), home, true)?;
+    report.collect(store, home, true)?;
     for why in report.errors {
         warnings.push(Diagnostic::warning(
             &fastgate_diag::codes::queue::COMMAND_NOT_RUN,

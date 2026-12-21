@@ -3,6 +3,7 @@
 use super::{LaunchRecord, Liveness, Presence, Store, liveness, unknown};
 use crate::Lease;
 mod kept;
+mod recovery;
 pub use kept::KeptService;
 #[cfg(all(test, target_os = "linux"))]
 mod kept_tests;
