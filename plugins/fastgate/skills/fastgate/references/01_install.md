@@ -94,6 +94,16 @@ A known limit of 0.4.4: when a step starts its containers through a helper that 
 - The run store takes steps 16 and 17. The first command after the update fills its summaries from the kept runs once, and the file grows by about 8%. A 0.4.4 on the same machine keeps writing to it.
 - The `starter` and `apps-stack` templates run the project's own check command, `scripts/check.sh` in the example. A config copied from an older template keeps its own command; nothing needs changing.
 
+## After an update to 0.5.0
+
+0.5.0 reads every config 0.4.5 reads. Only a project that already has a `.fastgate/resources/` folder can stop. What changes how you work:
+
+- fastgate reads `.fastgate/resources/`. Each file there must be a resource file ending in `.yaml`, except under `scripts/`. Move any other file out.
+- Describe what a test needs outside the checkout, such as a container, a Compose stack or a database, as a resource file. Start from a recipe (`18_resources.md`). That page says which targets can use one. For the others keep `[database.<name>]`, or a step with `container-images`.
+- Leave each `[database.<name>]` where it is. `fastgate config migrate --databases` only shows how it would look as a resource file. Do not copy its output over the table unless the user asks for the move.
+- Set `[general] min-version = "0.5.0"` when you add the first resource file, so an older fastgate stops and names the version it lacks.
+- `fastgate resources status` lists the services fastgate still holds, and `fastgate resources gc` cleans up what a killed run left (`03_commands.md` § Inspect external resources). Databases of `[database.<name>]` still use `fastgate db gc`.
+
 ## Build it from a checkout
 
 The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.

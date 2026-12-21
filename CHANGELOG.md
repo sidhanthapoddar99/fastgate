@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.5.0
+
+A test can now have a database, a container, a Compose stack or a server of its own. You describe it once, as plain commands in a file. fastgate starts it only for a test that must run, and removes it afterwards.
+
+**Before you update.** Nothing stops a run that passed on 0.4.5, unless your project already has a `.fastgate/resources/` folder:
+
+- fastgate now reads `.fastgate/resources/`. Each file there must be a resource file ending in `.yaml`, except under `scripts/`. Move any other file out.
+- `[database.<name>]` still works, and nothing in it has to move.
+- Set `[general] min-version = "0.5.0"` once your project has a resource file, so an older fastgate names the version it lacks. Without one, your `min-version` can stay.
+- An older fastgate on the same machine counts a shared service's memory once for each run that uses it, so it may wait longer than it needs to.
+
+Resource files
+
+- A file such as `.fastgate/resources/mail.yaml` holds the commands that start, check and stop one thing a test needs. A boundary or a target names it: `resources = ["mail"]`. The commands can be anything: Docker, Compose, a local server program or a file copy. fastgate knows no engine and needs no plugin.
+- An unchanged test reuses its pass and starts nothing. The pass counts the resource file, every file under `inputs`, the tools, and what the `identity` command prints, such as an image's ID. When one of them changes, every test that uses the resource runs again.
+- Each copy gets an ID, a private folder and a port of its own, so runs in several worktrees do not meet. What the commands write to `$FASTGATE_ENV`, such as a URL, reaches the test.
+- Commands do not inherit variables such as `DATABASE_URL` or `DOCKER_HOST` from your shell, so a test does not reach a development service through them.
+- `stop` runs after the test and all its processes have ended, also after a failure or a cancelled run. When a run is killed, a later run stops what it left behind. `fastgate resources status` lists what is still held, and `fastgate resources gc` cleans it up.
+
+Private, shared and kept copies
+
+- Each test command gets a private copy. `share: run` gives all tests of one run the same copy, for a service nobody changes.
+- `copies: 3` starts three private copies before one test command, for a runner that starts its own workers.
+- `prepare` makes files once, such as a seeded SQLite database, and later runs reuse them, also in other worktrees.
+- With `release`, `prepare` can start a server that stays up between runs, and each test gets a cheap private part of it. fastgate checks the server before each reuse, and replaces it once if the check fails. A later run ends a server that sat unused for 30 minutes, and the queue ends it sooner when it needs the memory.
+- `max-copies` limits how many copies of a kept server live at once, over all runs on the machine.
+
+Pytest suites
+
+- A `pytest` target with `split = false` can use resources, also with a fixed number of local pytest-xdist workers. Give it one copy for each worker and one for the controller. fastgate checks the count before anything starts, and a worker that dies fails the suite.
+
+<!-- 210b: per-test isolation (native Rust cases and per-file commands). Add its section here and change the first known limit once it is on main. Remove this comment before the release commit. -->
+
+PostgreSQL and other recipes
+
+- The agent skill has recipes to copy: one container, a Compose file for tests, a project's own Compose file changed for tests, and PostgreSQL.
+- The PostgreSQL recipe keeps one server, runs your migrations once, and gives each test target a private migrated copy. On an 8-core server (EC2 m7a.2xlarge), making and dropping a copy took 82 ms with `psql` installed and 164 ms without.
+- `fastgate config migrate --databases` shows how each `[database.<name>]` would look as a resource file. It writes nothing.
+
+Helper scripts and warnings
+
+- Helper scripts go in `.fastgate/resources/scripts/`. Every resource counts every file there, so an edit to a helper never leaves an old pass.
+- `fastgate check` warns when a command names a file that `inputs` lacks or runs a project script from another folder (FG2062), and when no test uses a resource (FG2061).
+
+When a resource fails
+
+- The error names the file and line of the command and shows the last 15 lines it printed, on screen, in `--json` and in the target's log. Secrets fastgate knows of are hidden. When a later run repeats a `stop` and cannot know the secrets, it leaves the output out and says so.
+
+Fixed
+
+- A filtered pytest run whose Python died before the tests were collected now shows that failure, instead of saying that the filter matched no test.
+
+Known limits
+
+- Resources work for `command` targets without `per-file` and for `pytest` targets with `split = false`. Another target that names one stops with FG6024. Keep `[database.<name>]` or a step for those.
+- A `stop` command and a server kept between runs need Linux with systemd. On macOS and Windows, use files or a server that fastgate runs beside the test (`background: true`), with `stop: []`. On Linux without systemd, use files only.
+- fastgate cannot see which files a command opens. A file missing from `inputs` can change while an old pass still stands.
+- fastgate reserves memory for each copy (`container-memory`, 1 GiB unless you change it) but cannot limit what Docker runs. Give the container a limit of its own.
+- Copies start one after another, so several database servers for one pytest suite start more slowly than with `[database.<name>]`.
+- When fastgate is killed while it makes a `[database.<name>]` copy, that copy can stay on the test server. `fastgate db gc` then refuses it with FG7013 until the server stops. This was so in 0.4.x too.
+
 ## 0.4.5
 
 **Before you update.** These changes can change what a run shows or how you work, though none stops a run that passed on 0.4.4:
