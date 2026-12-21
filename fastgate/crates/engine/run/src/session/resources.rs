@@ -232,14 +232,19 @@ impl Workers {
     pub(super) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
         let faults =
             self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
-        for why in faults {
+        // Show the setup cause before the runner's missing-case report.
+        for (index, why) in faults.into_iter().enumerate() {
             let (mut error, lines) = diagnostic(req, t, why);
             if let Err(why) = append(&leaf.report.log, &lines) {
                 error
                     .notes
                     .push(format!("the log could not be written: {why}"));
             }
-            leaf.report.diagnostics.push(error);
+            if leaf.report.status == crate::TargetStatus::Failed {
+                leaf.report.diagnostics.push(error);
+            } else {
+                leaf.report.diagnostics.insert(index, error);
+            }
             // A red test still disproves a previous pass when cleanup also fails.
             if leaf.report.status != crate::TargetStatus::Failed {
                 leaf.report.status = crate::TargetStatus::NotRun;
