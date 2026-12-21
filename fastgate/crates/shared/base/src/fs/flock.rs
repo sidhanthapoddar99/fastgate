@@ -106,6 +106,30 @@ impl FileLock {
         Ok(Self::from_locked(file))
     }
 
+    /// Both admission and contended work directories can lose their grant
+    /// while a peer holds the lock. Keep the wait on the calling thread.
+    pub fn exclusive_until<E>(
+        file: File,
+        end: Instant,
+        check: impl Fn() -> Result<(), E>,
+        error: impl Fn(io::Error) -> E,
+    ) -> Result<Self, E> {
+        let mut wait = Duration::from_micros(250);
+        while Instant::now() < end {
+            check()?;
+            match file.try_lock() {
+                Ok(()) => return Ok(FileLock::from_locked(file)),
+                Err(TryLockError::WouldBlock) => {
+                    std::thread::sleep(end.saturating_duration_since(Instant::now()).min(wait));
+                    wait = (wait * 2).min(Duration::from_millis(5));
+                }
+                Err(TryLockError::Error(e)) => return Err(error(e)),
+            }
+        }
+        let e = std::io::Error::new(std::io::ErrorKind::TimedOut, "lock deadline elapsed");
+        Err(error(e))
+    }
+
     pub fn try_exclusive(file: File) -> Result<Self, TryLockError> {
         file.try_lock()?;
         Ok(Self::from_locked(file))

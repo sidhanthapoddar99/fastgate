@@ -10,7 +10,7 @@ fn location(root: &Path, path: &Path) -> (bool, std::path::PathBuf) {
     }
 }
 
-pub(super) fn settings<'a>(
+pub(crate) fn settings<'a>(
     root: &Path,
     env: &'a BTreeMap<String, String>,
     programs: &[String],

@@ -312,7 +312,7 @@ fn command_resource_refuses_old_fields_and_unavailable_phases() {
         "kind: container",
         "image: name",
         "share: run",
-        "prepare: []",
+        "prepare: [{run: [seed], background: true}]",
         "postgres: {}",
         "depends_on: []",
         "identity: {run: []}",
@@ -352,4 +352,18 @@ fn only_a_completed_command_can_export_values() {
             .iter()
             .any(|d| d.1 == MAIL && d.2 == Some(2))
     );
+}
+
+#[test]
+fn resource_prepare_commands_can_only_bind_preparation_values() {
+    let prep = SERVICE
+        .replace("start:", "prepare: [{run: [seed, '{prepared}']}]\nstart:")
+        .replace("serve,", "serve, '{prepared}',");
+    loads(&[(MAIL, &prep), (API, &api(BOUND))]);
+    for invalid in ["{dir}", "{id}", "{port}", "{output}"] {
+        let wrong = prep.replacen("{prepared}", invalid, 1);
+        assert!(!refused(&[(MAIL, &wrong), (API, &api(BOUND))]).is_empty());
+    }
+    let missing = SERVICE.replace("{port}", "{prepared}");
+    assert!(!refused(&[(MAIL, &missing), (API, &api(BOUND))]).is_empty());
 }

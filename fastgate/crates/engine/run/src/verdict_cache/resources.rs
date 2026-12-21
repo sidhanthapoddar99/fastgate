@@ -120,12 +120,7 @@ impl Run<'_> {
         let which = super::around::which(&self.answers, root, (&effective, &launched));
         let search = declared::search(&effective);
         let tool = program(root, cmd, env, &vars)?;
-        let words: Vec<_> = cmd
-            .run
-            .value
-            .iter()
-            .map(|word| vars.expand(word).unwrap_or_else(|_| word.clone()))
-            .collect();
+        let words = crate::resource_command::evidence_words(cmd, &vars);
         let mut tools = super::inner_tools(root, &search, &words)?;
         paths.insert(PathBuf::from(&tool));
         tools.insert(tool);
@@ -241,6 +236,25 @@ impl Run<'_> {
             files,
         })
     }
+}
+
+pub(crate) fn preparation_inputs(
+    root: &std::path::Path,
+    spec: &ResourceDef,
+    vars: &Bindings<'_>,
+) -> (Vec<PathBuf>, bool) {
+    let mut inputs = Inputs::default();
+    inputs.include(root, spec.identity.iter().chain(&spec.prepare), vars);
+    let names = inputs.names();
+    // A moving fetch anywhere in the lifecycle defeats both caches.
+    if vars.identity.is_none() && !inputs.moving {
+        inputs.include(
+            root,
+            spec.start.value.iter().chain(&spec.ready).chain(&spec.stop),
+            vars,
+        );
+    }
+    (names, inputs.moving)
 }
 
 pub(crate) fn resource_names(
@@ -362,3 +376,4 @@ impl<'a> Run<'a> {
 }
 
 mod portable;
+pub(crate) use portable::settings as portable_settings;

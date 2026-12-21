@@ -4,7 +4,7 @@ use fastgate_base::fs::dir::Dir;
 use fastgate_base::fs::file::{self, FileId};
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use std::fs::{File, TryLockError};
+use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -127,23 +127,17 @@ fn lock_until(
     end: Instant,
     check: &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<FileLock> {
-    let mut wait = Duration::from_micros(250);
-    while Instant::now() < end {
-        check()?;
-        match file.try_lock() {
-            Ok(()) => return Ok(FileLock::from_locked(file)),
-            Err(TryLockError::WouldBlock) => {
-                std::thread::sleep(end.saturating_duration_since(Instant::now()).min(wait));
-                wait = (wait * 2).min(Duration::from_millis(5));
-            }
-            Err(TryLockError::Error(e)) => return Err(io(path, "locked", &e)),
+    FileLock::exclusive_until(file, end, check, |e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            io(
+                path,
+                "locked",
+                &std::io::Error::new(e.kind(), "admission lock deadline elapsed"),
+            )
+        } else {
+            io(path, "locked", &e)
         }
-    }
-    let e = std::io::Error::new(
-        std::io::ErrorKind::TimedOut,
-        "admission lock deadline elapsed",
-    );
-    Err(io(path, "locked", &e))
+    })
 }
 
 /// Proof that the caller holds both admission locks.

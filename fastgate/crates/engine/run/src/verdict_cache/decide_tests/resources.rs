@@ -122,6 +122,12 @@ impl crate::session::ResourceGrant for Granted {
         }
         Ok(())
     }
+    fn repository(&self, _: &std::path::Path) -> Option<&(std::path::PathBuf, String)> {
+        panic!("lookup requested a preparation scope")
+    }
+    fn project(&self) -> &fastgate_store::ProjectId {
+        panic!("lookup requested a preparation key")
+    }
     fn home(&self) -> &std::path::Path {
         panic!("lookup requested a state directory")
     }

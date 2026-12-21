@@ -1,15 +1,15 @@
 //! Only the original command and its verified inputs can retire an instance.
+use super::super::proof;
 use crate::resource_command::{command, program};
-use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect, regular};
+use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
 use fastgate_cache::declared;
 use fastgate_workspace::{
     config::{Loaded, keys::resource::Bindings},
     select::Pattern,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -34,65 +34,23 @@ struct Step {
     tool: String,
     args: Vec<String>,
     env: BTreeMap<String, String>,
-    chain: BTreeMap<PathBuf, Option<inspect::Identity>>,
+    chain: proof::Tools,
 }
 
 impl Step {
-    fn chain(
-        root: &Path,
-        tool: &str,
-        env: &BTreeMap<String, String>,
-    ) -> Result<BTreeMap<PathBuf, Option<inspect::Identity>>, String> {
-        let search = env.get("PATH").ok_or(CHANGED)?;
-        let mut first = true;
-        let chain =
-            declared::interpreter_chain(tool, Instant::now() + Duration::from_secs(10), |name| {
-                if !first && Path::new(name).starts_with(root) {
-                    return Err(fastgate_cache::Unkeyable::new(
-                        "absolute checkout interpreter".into(),
-                    ));
-                }
-                first = false;
-                declared::program(root, search.as_ref(), name, &|_, _| {
-                    Err("use a fixed cleanup tool".into())
-                })
-            })
-            .map_err(
-                |_| "cannot reproduce the stop program or interpreter from a private snapshot",
-            )?;
-        chain
-            .into_iter()
-            .map(|path| {
-                let real = fastgate_base::path::resolve_guarded(&path).ok_or(CHANGED)?;
-                if let Ok(relative) = path.strip_prefix(root) {
-                    if real != path {
-                        return Err(CHANGED.into());
-                    }
-                    return Ok((relative.to_owned(), None));
-                }
-                if real.starts_with(root) {
-                    return Err(CHANGED.into());
-                }
-                let file = regular::open(&real).map_err(|_| CHANGED)?.ok_or(CHANGED)?;
-                let stamp = inspect::Identity::from_file(&file).map_err(|_| CHANGED)?;
-                Ok((real, Some(stamp)))
-            })
-            .collect()
-    }
-
     fn programs(
         root: &Path,
         tool: &str,
         args: &[String],
         env: &BTreeMap<String, String>,
-    ) -> Result<BTreeMap<PathBuf, Option<inspect::Identity>>, String> {
-        let mut chain = Self::chain(root, tool, env)?;
+    ) -> Result<proof::Tools, String> {
+        let mut chain = proof::chain(root, tool, env)?;
         let mut words = vec![tool.to_owned()];
         words.extend_from_slice(args);
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
         let search = env.get("PATH").ok_or(CHANGED)?;
         for program in crate::verdict_cache::inner_tools(root, search.as_ref(), &words)? {
-            let inner = Self::chain(root, &program, env)?;
+            let inner = proof::chain(root, &program, env)?;
             if inner.keys().any(|path| root.join(path).starts_with(dir)) {
                 return Err("a stop program cannot come from private state".into());
             }
@@ -277,7 +235,7 @@ impl Plan {
         let mut names = declared::explicit_inputs(root, &patterns, until, self.private.as_deref())
             .map_err(|_| CHANGED)?;
         names.extend(self.names.iter().cloned());
-        fingerprint(root, names, until, copy)
+        proof::fingerprint(root, names, until, copy)
     }
 
     pub(super) fn commands(
@@ -301,43 +259,4 @@ impl Plan {
             step.replay(&self.root, snapshot.path())
         })
     }
-}
-
-fn fingerprint(
-    root: &Path,
-    names: BTreeSet<PathBuf>,
-    until: Instant,
-    copy: Option<&Path>,
-) -> Result<String, String> {
-    let mut hash = Sha256::new();
-    for name in names {
-        if Instant::now() >= until || fastgate_base::forbidden(&name) {
-            return Err(CHANGED.into());
-        }
-        let Some(meta) = inspect::metadata(root, &name).map_err(|_| CHANGED)? else {
-            continue;
-        };
-        if meta.is_dir() {
-            continue;
-        }
-        let bytes = regular::read(&root.join(&name), 64 * 1024 * 1024)
-            .map_err(|_| CHANGED)?
-            .ok_or(CHANGED)?;
-        if let Some(dir) = copy {
-            let dest = dir.join(&name);
-            std::fs::create_dir_all(dest.parent().ok_or(CHANGED)?).map_err(|_| CHANGED)?;
-            let mut file = std::fs::File::create_new(&dest).map_err(|_| CHANGED)?;
-            use std::io::Write;
-            file.write_all(&bytes)
-                .and_then(|_| file.set_permissions(meta.permissions()))
-                .map_err(|_| CHANGED)?;
-        }
-        hash.update(fastgate_base::fs::file::attributes(&meta).to_le_bytes());
-        let path = name.as_os_str().as_encoded_bytes();
-        hash.update((path.len() as u64).to_le_bytes());
-        hash.update(path);
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    }
-    Ok(fastgate_base::hex::encode(hash.finalize()))
 }
