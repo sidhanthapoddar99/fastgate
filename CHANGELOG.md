@@ -44,6 +44,10 @@ Install
 
 - `install.sh` now checks that the program it installed is the version of the newest release. Before, it could not read that version from GitHub, said "(newest)" and skipped the check. It also takes the program and its checksums from one release, even while a new one is being published.
 
+Security
+
+- fastgate is built with `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
 ## 0.5.0
 
 A test can now have a database, a container, a Compose stack or a server of its own. You describe it once, as plain commands in a file. fastgate starts it only for a test that must run, and removes it afterwards.
