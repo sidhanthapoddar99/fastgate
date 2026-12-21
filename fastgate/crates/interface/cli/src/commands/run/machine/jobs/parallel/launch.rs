@@ -86,15 +86,15 @@ impl Driver<'_, '_> {
             .map_err(output_fault)?
             .into_file();
         let mut channel = self.channel(job, leaf, watch.send)?;
-        let words = self
+        let worker = self
             .work
             .worker_args(
                 &WorkerPlan::Target(Box::new(job.clone())),
                 Some(channel.address()),
             )
             .map_err(output_fault)?;
-        let mut command = Command::new(&words[0]);
-        command.args(&words[1..]);
+        let mut command = Command::new(&worker.words[0]);
+        command.args(&worker.words[1..]);
         // A start that waits for resources ends as soon as the run stops, and the start is
         // asked once more under admission, just before the worker begins.
         let check = self

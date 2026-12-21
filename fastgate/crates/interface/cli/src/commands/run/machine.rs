@@ -383,7 +383,7 @@ impl Work<'_> {
         &self,
         plan: &crate::frame::WorkerPlan,
         channel: Option<&fastgate_link::events::Endpoint>,
-    ) -> std::io::Result<Vec<std::ffi::OsString>> {
+    ) -> std::io::Result<crate::frame::WorkerCommand> {
         match self.worker_command {
             Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
             None => {
@@ -544,9 +544,9 @@ pub(super) fn gate_launch(
             .and_then(|recipe| recipe.report(c"fastgate-gate-tests"))
             .map_err(output_fault)?
             .into_file();
-    let words = work.worker_args(&plan, None).map_err(output_fault)?;
-    let mut command = Command::new(&words[0]);
-    command.args(&words[1..]);
+    let worker = work.worker_args(&plan, None).map_err(output_fault)?;
+    let mut command = Command::new(&worker.words[0]);
+    command.args(&worker.words[1..]);
     let check = lease.work_check();
     let out = report.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
@@ -723,7 +723,7 @@ fn supervised(
         work.picked.targets.clone(),
         None,
     );
-    let args = work
+    let worker = work
         .worker_args(
             plan,
             channel
@@ -734,7 +734,7 @@ fn supervised(
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let finished = lease.run_to_end(
-        &args,
+        &worker.words,
         StartWait::For(timeout),
         (role, interrupt),
         |cmd| {

@@ -411,3 +411,31 @@ command = ["touch", "later.ran"]
         "{doc}"
     );
 }
+
+/// A worker is told the stamp of every folder its target reads. With this many folders that is
+/// more than one argument of a process can hold.
+#[test]
+fn a_target_that_reads_many_folders_starts_its_worker_and_keeps_its_pass() {
+    const FOLDERS: usize = 1500;
+    let s = Sample::new();
+    let root = s.dir.path();
+    let mut config = String::from("[boundary.data]\npaths = ['data/**']\n");
+    for name in ["first", "second"] {
+        config.push_str(&format!(
+            "[target.{name}]\nboundary = 'data'\nrunner = 'command'\ncommand = ['true']\n\
+             cache-inputs = 'declared'\nreads = ['data/**']\n"
+        ));
+    }
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    for n in 0..FOLDERS {
+        crate::common::write(root, &format!("data/a_folder_of_the_project_{n}/file"), "");
+    }
+    crate::common::commit(root, "many folders");
+    let names = ["first", "second"];
+    let args = ["run", "first", "second", "--json"];
+    let (doc, exit) = crate::common::document(&s.run(&args));
+    assert_eq!(exit, 0, "{doc}");
+    let (doc, exit) = crate::common::document(&s.run(&args));
+    assert_eq!(exit, 0, "{doc}");
+    crate::common::assert_reused(&doc, &names);
+}

@@ -31,15 +31,22 @@ use clap::error::ErrorKind;
 use emit::Printed;
 use fastgate_base::fs::own_output;
 use fastgate_diag::{Diagnostic, codes::cli as code};
-use worker::Handed;
+use worker::PlanFile;
 pub(crate) use worker::{LogDirectory, TargetJob, WorkerPlan};
 
 use events::{Foreground, Mode};
 use spec::{Ctx, Failure};
 use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe, sync::OnceLock};
 
+/// The command line that starts a worker, and the file that holds its plan. Keep it until the
+/// worker ends, because the file goes with it.
+pub(crate) struct WorkerCommand {
+    pub(crate) words: Vec<OsString>,
+    _plan: PlanFile,
+}
+
 /// Replay this invocation with the plan the queue admitted.
-pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
+pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<WorkerCommand> {
     worker_args_for(plan, None, crate::commands::gate::replay_args())
 }
 
@@ -60,12 +67,9 @@ pub(crate) fn worker_args_for(
     plan: &WorkerPlan,
     live: Option<&fastgate_link::events::Endpoint>,
     args: impl IntoIterator<Item = OsString>,
-) -> std::io::Result<Vec<OsString>> {
+) -> std::io::Result<WorkerCommand> {
     let exe = fastgate_base::own_program::startable()?;
-    let selected = serde_json::to_string(&Handed {
-        plan,
-        own_output: own_output::files().to_vec(),
-    })?;
+    let handed = PlanFile::write(plan, own_output::files())?;
     let channel = live.map(serde_json::to_string).transpose()?;
     let (role, target) = match plan {
         WorkerPlan::Target(job) => (
@@ -78,7 +82,7 @@ pub(crate) fn worker_args_for(
     let trace_seed = fastgate_base::trace::seed_for_child(role, target)
         .map(|seed| serde_json::to_string(&seed))
         .transpose()?;
-    Ok(std::iter::once(exe.into_os_string())
+    let words = std::iter::once(exe.into_os_string())
         .chain(crate::commands::gate::starter_handoff_args())
         .chain(trace_seed.into_iter().flat_map(|seed| {
             [
@@ -86,7 +90,7 @@ pub(crate) fn worker_args_for(
                 seed.into(),
             ]
         }))
-        .chain(["__run".into(), selected.into()])
+        .chain(["__run".into(), handed.path().into()])
         .chain(
             channel
                 .into_iter()
@@ -94,7 +98,11 @@ pub(crate) fn worker_args_for(
         )
         .chain(folder::handed())
         .chain(folder::typed(strip_trace_args(args)))
-        .collect())
+        .collect();
+    Ok(WorkerCommand {
+        words,
+        _plan: handed,
+    })
 }
 
 /// Runs fastgate with this process's arguments and returns its exit code.
@@ -134,15 +142,20 @@ pub(crate) fn main() -> std::process::ExitCode {
     }
     let cli_parse = fastgate_base::trace::span("cli_parse");
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
-        let Some(Handed { plan, own_output }) = args
-            .get(2)
-            .and_then(|s| s.to_str())
-            .and_then(|s| serde_json::from_str(s).ok())
-        else {
-            return std::process::ExitCode::from(3);
+        let handed = args.get(2).map(|path| worker::read_plan(path.as_ref()));
+        let (plan, own) = match handed {
+            Some(Ok(handed)) => handed,
+            why => {
+                let why = why.and_then(Result::err).map(|why| format!(": {why}"));
+                eprintln!(
+                    "fastgate: a worker could not read its plan{}",
+                    why.unwrap_or_default()
+                );
+                return std::process::ExitCode::from(3);
+            }
         };
         args.drain(1..3);
-        own_output::keep(own_output);
+        own_output::keep(own);
         Some(plan)
     } else {
         own_output::keep(own_output::of_this_process());
