@@ -119,3 +119,20 @@ fn a_chain_with_equal_width_consumers_can_begin_at_an_end() {
     ];
     assert_eq!(Order::plan(jobs, false).unwrap().slots, 2);
 }
+
+#[test]
+fn start_at_a_feasible_end_even_when_both_greedy_orders_pin_three() {
+    let jobs = vec![
+        (job("a"), claim(&["x"], 1)),
+        (job("b"), claim(&["x", "y"], 0)),
+        (job("c"), claim(&["x", "z"], 0)),
+        (job("d"), claim(&["y"], 1)),
+        (job("e"), claim(&["z"], 1)),
+    ];
+    let mut run = Claims::new(jobs, 2, false).unwrap();
+    for _ in 0..5 {
+        let id = run.ready().into_iter().next().unwrap();
+        run.begin(&id).unwrap();
+        run.remove(&id);
+    }
+}

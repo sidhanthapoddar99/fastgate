@@ -42,8 +42,11 @@ impl Worker<'_> {
         let env = crate::resource_command::environment();
         // A missing optional probe or a dynamic command may still run
         // with the available inputs. The pass key keeps its stricter rule.
-        let tools = self.tools(spec.commands(), &env, &vars).ok();
-        if let Some(tools) = &tools {
+        let tools: Vec<_> = spec
+            .commands()
+            .map(|step| self.tools(std::iter::once(step), &env, &vars).ok())
+            .collect();
+        for tools in tools.iter().flatten() {
             names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         }
         names.push(

@@ -246,7 +246,11 @@ fn verified(
     let pool = pools(loaded, selection, work.checkers)?
         .filter(|_| found && width > 0)
         .ok_or_else(|| refused("could not verify the worker database selection"))?;
-    let containers = crate::commands::resources::funding::Budget::selected(loaded, selection)?;
+    let containers = crate::commands::resources::funding::Budget::selected(
+        loaded,
+        selection,
+        work.filter.as_ref(),
+    )?;
     let resources = containers.fit_after(lease.memory(), pool.minimum()?)?;
     let (max, bytes) = pool.split(lease.memory().saturating_sub(resources), lease.threads())?;
     if work.resources != resources || lease.external_memory() != bytes + resources {

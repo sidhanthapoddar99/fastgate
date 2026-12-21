@@ -23,7 +23,14 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| graph.state(id) == Some(State::Ready))
             .cloned();
-        RunServices::new(self.work.loaded, jobs, self.service_grant().slots(), false).map_err(fault)
+        RunServices::new(
+            self.work.loaded,
+            jobs,
+            self.service_grant().slots(),
+            false,
+            self.work.filter,
+        )
+        .map_err(fault)
     }
 
     pub(super) fn demand(

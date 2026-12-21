@@ -25,6 +25,7 @@ pub(super) struct Handed<P> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct DatabaseWork {
     pub resources: u64,
+    pub filter: Option<fastgate_run::contract::Filter>,
     pub targets: Vec<String>,
     pub checkers: bool,
 }

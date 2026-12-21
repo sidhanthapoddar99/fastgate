@@ -14,6 +14,7 @@ pub struct Order {
     pub slots: usize,
     pub parallel: usize,
     peak: Vec<String>,
+    alternatives: Requests,
 }
 
 type Requests = Vec<(JobId, Claim)>;
@@ -53,12 +54,16 @@ impl Order {
             let pinned = claim.shared.iter().filter(|name| left[*name] > 1).count();
             (pinned, std::cmp::Reverse(claim.private))
         });
-        let edge = Self::witness(pending, left, parallel, false);
-        Ok(if edge.slots < direct.slots {
+        let edge = Self::witness(pending.clone(), left, parallel, false);
+        let mut best = if edge.slots < direct.slots {
             edge
         } else {
             direct
-        })
+        };
+        if best.slots > lower {
+            best.alternatives = pending;
+        }
+        Ok(best)
     }
 
     fn witness(
@@ -73,6 +78,7 @@ impl Order {
             slots: 0,
             parallel,
             peak: Vec::new(),
+            alternatives: Vec::new(),
         };
         pending.reverse();
         while !pending.is_empty() {
@@ -102,15 +108,39 @@ impl Order {
     }
 
     pub fn check(&self, limit: usize) -> Result<(), String> {
+        self.fit(limit).map(drop)
+    }
+
+    fn fit(&self, limit: usize) -> Result<Option<Vec<JobId>>, String> {
         if self.slots <= limit {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} need {} resource slots to finish, but the grant has {limit}",
-                self.peak.join(", "),
-                self.slots
-            ))
+            return Ok(None);
         }
+        // Only search when the ordinary schedule exceeds this grant.
+        // Trying each distinct first claim covers groups with several ends.
+        let jobs = &self.alternatives;
+        if !jobs.is_empty()
+            && jobs
+                .iter()
+                .all(|(_, c)| c.shared.len() + c.private <= limit)
+        {
+            let mut tried = BTreeSet::new();
+            let left = clients(jobs);
+            for (i, (_, c)) in jobs.iter().enumerate() {
+                if tried.insert((&c.shared, c.private)) {
+                    let mut pending = jobs.clone();
+                    pending.swap(0, i);
+                    let candidate = Self::witness(pending, left.clone(), self.parallel, false);
+                    if candidate.slots <= limit {
+                        return Ok(Some(candidate.jobs));
+                    }
+                }
+            }
+        }
+        Err(format!(
+            "the order for {} needs {} resource slots to finish, but the grant has {limit}",
+            self.peak.join(", "),
+            self.slots
+        ))
     }
 }
 
@@ -156,9 +186,9 @@ pub struct Claims {
 impl Claims {
     pub fn new(jobs: Requests, limit: usize, fixed: bool) -> Result<Self, String> {
         let order = Order::plan(jobs.clone(), fixed)?;
-        order.check(limit)?;
+        let order = order.fit(limit)?.unwrap_or(order.jobs);
         Ok(Self {
-            order: order.jobs,
+            order,
             left: clients(&jobs),
             pending: jobs.into_iter().collect(),
             active: BTreeSet::new(),
@@ -217,9 +247,34 @@ impl Claims {
     }
 }
 
-pub fn requests(loaded: &Loaded, jobs: impl Iterator<Item = JobId>) -> Vec<(JobId, Claim)> {
+pub fn requests(
+    loaded: &Loaded,
+    jobs: impl Iterator<Item = JobId>,
+    filter: Option<&crate::contract::Filter>,
+) -> Vec<(JobId, Claim)> {
     jobs.filter_map(|id| {
-        let names = &loaded.config.runs[id.run_name()].resources;
+        use crate::session::parts::Selection;
+        let run = &loaded.config.runs[id.run_name()];
+        if let Some(filter) = filter
+            && matches!(
+                run.kind,
+                fastgate_workspace::config::RunKind::Command { .. }
+            )
+        {
+            let part = match &id {
+                JobId::Part { name, .. } => Selection::for_part(name, Some(filter)),
+                _ => Selection::All,
+            };
+            let effective = match &part {
+                Selection::All => filter,
+                Selection::Case(f) => f,
+                Selection::Excluded => return None,
+            };
+            if !effective.matches(&crate::command::CommandRunner::whole(id.run_name())) {
+                return None;
+            }
+        }
+        let names = &run.resources;
         if names.is_empty() {
             return None;
         }

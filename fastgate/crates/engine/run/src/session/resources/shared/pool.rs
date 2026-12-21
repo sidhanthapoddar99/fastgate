@@ -7,7 +7,7 @@ use crate::session::ResourceGrant;
 use fastgate_base::sync::lock;
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
@@ -18,18 +18,24 @@ use std::{
 
 struct Slot {
     name: String,
-    order: usize,
+    order: AtomicUsize,
     readiness: Duration,
     cancel: AtomicBool,
     service: Mutex<Option<Result<SharedService, String>>>,
 }
 
+#[derive(Clone)]
 pub struct SharedRequest {
+    sequence: Arc<AtomicUsize>,
     slots: Vec<Arc<Slot>>,
     lifetime: Duration,
 }
 
 impl SharedRequest {
+    pub fn lost(&self) -> bool {
+        lost(&self.slots)
+    }
+
     /// Workers request services only after their own prerequisites and
     /// cache decision. Hold just one startup lock at a time.
     pub fn acquire(
@@ -48,13 +54,17 @@ impl SharedRequest {
                 let until = Instant::now()
                     .checked_add(self.lifetime)
                     .ok_or("resource deadline overflow")?;
+                // Reserve an order only when the worker actually requests a
+                // start. Earlier reservations can be skipped or blocked.
+                let order = self.sequence.fetch_add(1, Ordering::Relaxed);
+                slot.order.store(order, Ordering::Release);
                 SharedService::start(
                     loaded,
                     &slot.name,
                     grant,
                     parent,
                     (until, slot.readiness),
-                    slot.order,
+                    order,
                     &slot.cancel,
                 )
             });
@@ -75,7 +85,7 @@ impl SharedRequest {
 pub struct RunServices {
     claims: Option<Claims>,
     live: Vec<Arc<Slot>>,
-    order: usize,
+    sequence: Arc<AtomicUsize>,
     lifetime: Duration,
     readiness: BTreeMap<String, Duration>,
     uncertain: bool,
@@ -87,6 +97,7 @@ impl RunServices {
         jobs: impl Iterator<Item = JobId>,
         slots: usize,
         fixed: bool,
+        filter: Option<&crate::contract::Filter>,
     ) -> Result<Self, String> {
         if !loaded
             .project
@@ -102,6 +113,7 @@ impl RunServices {
             jobs.inspect(|id| {
                 lifetime = lifetime.saturating_add(loaded.config.runs[id.run_name()].timeout);
             }),
+            filter,
         );
         if !selected.iter().any(|(_, claim)| !claim.shared.is_empty()) {
             return Ok(Self::default());
@@ -159,27 +171,23 @@ impl RunServices {
             }
             let slot = Arc::new(Slot {
                 name: name.clone(),
-                order: self.order,
+                order: AtomicUsize::default(),
                 readiness: self.readiness[name],
                 cancel: AtomicBool::new(false),
                 service: Mutex::default(),
             });
-            self.order += 1;
             self.live.push(slot.clone());
             slots.push(slot);
         }
         Ok((!slots.is_empty()).then_some(SharedRequest {
             slots,
+            sequence: self.sequence.clone(),
             lifetime: self.lifetime,
         }))
     }
 
     pub fn lost(&self) -> bool {
-        self.live.iter().any(|slot| {
-            slot.service
-                .try_lock()
-                .is_ok_and(|state| matches!(&*state, Some(Ok(s)) if s.lost()))
-        })
+        lost(&self.live)
     }
     pub fn cancel(&self) {
         for slot in &self.live {
@@ -212,16 +220,29 @@ impl RunServices {
         ready: impl Fn(&String) -> bool,
     ) -> Result<(), String> {
         let mut failures = Vec::new();
+        let mut closing = Vec::new();
         for index in (0..self.live.len()).rev() {
             if !ready(&self.live[index].name) {
                 continue;
             }
             let slot = self.live.remove(index);
             slot.cancel.store(true, Ordering::Release);
-            if let Some(Ok(service)) = lock(&slot.service).take()
-                && let Err(why) = service.retire(grant, !self.uncertain)
-            {
-                failures.push(format!("shared resource {}: {why}", slot.name));
+            closing.push(slot);
+        }
+        let mut acquired = Vec::new();
+        for slot in closing {
+            if let Some(Ok(service)) = lock(&slot.service).take() {
+                acquired.push((
+                    slot.order.load(Ordering::Acquire),
+                    slot.name.clone(),
+                    service,
+                ));
+            }
+        }
+        acquired.sort_unstable_by_key(|(order, ..)| std::cmp::Reverse(*order));
+        for (_, name, service) in acquired {
+            if let Err(why) = service.retire(grant, !self.uncertain) {
+                failures.push(format!("shared resource {name}: {why}"));
             }
         }
         if failures.is_empty() {
@@ -230,4 +251,12 @@ impl RunServices {
             Err(failures.join(". "))
         }
     }
+}
+
+fn lost(slots: &[Arc<Slot>]) -> bool {
+    slots.iter().any(|slot| {
+        slot.service
+            .try_lock()
+            .is_ok_and(|state| matches!(&*state, Some(Ok(s)) if s.lost()))
+    })
 }

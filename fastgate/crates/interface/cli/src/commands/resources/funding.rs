@@ -1,13 +1,12 @@
 //! The selection is already reduced to misses. Count private allocations,
 //! including repeat uses of one definition in independent commands.
 use super::fault;
-use crate::commands::run::selected_leaves;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
 use fastgate_run::session::resource_order::{Order, requests};
 use fastgate_schedule::Request;
-use fastgate_workspace::config::{Loaded, keys::resource::Share};
+use fastgate_workspace::config::Loaded;
 
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
@@ -16,36 +15,32 @@ pub(in crate::commands) struct Budget {
 }
 
 impl Budget {
-    pub(in crate::commands) fn selected(loaded: &Loaded, names: &[String]) -> Result<Self> {
+    pub(in crate::commands) fn selected(
+        loaded: &Loaded,
+        names: &[String],
+        filter: Option<&fastgate_run::contract::Filter>,
+    ) -> Result<Self> {
         if loaded.project.resource.is_empty() {
             return Ok(Self::default());
         }
-        if loaded
-            .project
-            .resource
-            .values()
-            .any(|r| r.value.share == Share::Run)
-        {
-            let selected = names.iter().flat_map(|name| {
-                loaded
-                    .config
-                    .graph
-                    .leaves(name)
-                    .into_iter()
-                    .flatten()
-                    .map(|leaf| leaf.id.clone())
-            });
-            let claims = requests(loaded, selected);
-            if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
-                let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
-                let each = loaded.container_memory();
-                let mut budget = Self::for_counts([order.parallel], each)?;
-                budget.order = Some((order, each));
-                return Ok(budget);
-            }
+        let selected = names.iter().flat_map(|name| {
+            loaded
+                .config
+                .graph
+                .leaves(name)
+                .into_iter()
+                .flatten()
+                .map(|leaf| leaf.id.clone())
+        });
+        let claims = requests(loaded, selected, filter);
+        if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+            let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
+            let each = loaded.container_memory();
+            let mut budget = Self::for_counts([order.parallel], each)?;
+            budget.order = Some((order, each));
+            return Ok(budget);
         }
-        let counts = selected_leaves(&loaded.config, names)
-            .map(|(name, _)| loaded.config.runs[name].resources.len());
+        let counts = claims.into_iter().map(|(_, claim)| claim.private);
         Self::for_counts(counts, loaded.container_memory())
     }
 

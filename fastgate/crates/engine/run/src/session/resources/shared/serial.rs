@@ -32,8 +32,14 @@ impl Serial {
             .map_err(|target| {
                 Diagnostic::error(&CANNOT_START, format!("missing resource consumer {target}"))
             })?;
-        let services = RunServices::new(loaded, graph.nodes().cloned(), grant.slots(), true)
-            .map_err(|why| Diagnostic::error(&CANNOT_START, why))?;
+        let services = RunServices::new(
+            loaded,
+            graph.nodes().cloned(),
+            grant.slots(),
+            true,
+            req.filter,
+        )
+        .map_err(|why| Diagnostic::error(&CANNOT_START, why))?;
         Ok(Self {
             services,
             ..Default::default()

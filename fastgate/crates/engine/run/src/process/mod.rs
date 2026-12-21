@@ -547,15 +547,15 @@ impl Launcher {
                     .then_some(&mut loss as &mut dyn FnMut() -> drain::Observation),
             ),
             RunOutput::Bounded(output, beside) => {
-                let mut observe = beside.map(|beside| {
-                    move || match (beside.stop)() {
-                        true => drain::Observation::Stop,
-                        false => drain::Observation::Waiting,
+                let mut watch = || {
+                    if beside.is_some_and(|b| (b.stop)()) {
+                        drain::Observation::Stop
+                    } else {
+                        loss()
                     }
-                });
-                let observe = observe
-                    .as_mut()
-                    .map(|observe| observe as &mut dyn FnMut() -> drain::Observation);
+                };
+                let observe = (beside.is_some() || !self.loss.is_empty())
+                    .then_some(&mut watch as &mut dyn FnMut() -> drain::Observation);
                 drain::capture(producer, &limits, started, output, &mut kill, observe)
             }
         };

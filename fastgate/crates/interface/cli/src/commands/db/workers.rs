@@ -116,6 +116,7 @@ impl Pools {
 pub(in crate::commands) fn require_room(
     loaded: &Loaded,
     selection: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
     checkers: bool,
     request: &mut Request,
     queue: &fastgate_queue::Queue,
@@ -142,16 +143,17 @@ pub(in crate::commands) fn require_room(
             growth.per_thread = growth.per_thread.saturating_add(pool.shard).min(ceiling);
         }
     }
-    Budget::selected(loaded, selection)?.require(request, queue, reserve)
+    Budget::selected(loaded, selection, filter)?.require(request, queue, reserve)
 }
 
 pub(in crate::commands) fn reserve(
     loaded: &Loaded,
     selection: &[String],
+    filter: Option<&fastgate_run::contract::Filter>,
     checkers: bool,
     lease: &mut Lease,
 ) -> Result<Option<DatabaseWork>, Failure> {
-    let containers = Budget::selected(loaded, selection)?;
+    let containers = Budget::selected(loaded, selection, filter)?;
     let Some(pool) = pools(loaded, selection, checkers)? else {
         lease.reserve_external_memory(containers.fit(lease.memory())?)?;
         return Ok(None);
@@ -161,6 +163,7 @@ pub(in crate::commands) fn reserve(
     lease.reserve_external_memory(bytes + resources)?;
     Ok(Some(DatabaseWork {
         resources,
+        filter: filter.cloned(),
         targets: selection.to_vec(),
         checkers,
     }))

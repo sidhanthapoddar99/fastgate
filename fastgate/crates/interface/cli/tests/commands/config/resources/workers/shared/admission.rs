@@ -1,6 +1,6 @@
 use super::*;
 
-fn target(p: &Project, map: impl FnOnce(String) -> String) {
+pub(super) fn target(p: &Project, map: impl FnOnce(String) -> String) {
     let file = p.dir.path().join(".fastgate/boundaries/api.toml");
     fs::write(&file, map(fs::read_to_string(&file).unwrap())).unwrap();
     common::commit(p.dir.path(), "admission");
@@ -13,8 +13,20 @@ fn filtered_worker_never_requests_its_service() {
             s.replace("[target.a]", "[target.a]\nresources=[]")
                 .replace("command=['sh','client.sh']", "command=['true']")
         });
-        let (doc, _) = p.json(&["run", "a", "b", "--filter", "a", "--json"], env);
-        assert!(!root.join("starts").exists(), "{doc}");
+        let home = p.home.path().join(".fastgate");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(
+            home.join("fastgate.toml"),
+            "[resources]\ncontainer-memory='1024GiB'",
+        )
+        .unwrap();
+        let (doc, out) = p.json(&["run", "a", "b", "--filter", "a", "--json"], env);
+        assert!(
+            out.status.success()
+                && doc["targets"][0]["status"] == "passed"
+                && !root.join("starts").exists(),
+            "{doc}"
+        );
     });
 }
 
@@ -168,5 +180,38 @@ fn a_failed_second_request_unwinds_the_first() {
         let starts = fs::read_to_string(root.join("starts")).unwrap();
         assert_eq!(starts.lines().count(), 1);
         assert_eq!(fs::read_to_string(root.join("stops")).unwrap(), starts);
+    });
+}
+
+#[test]
+fn missing_probe_keeps_evidence_for_a_path_tool() {
+    let recipe = r#"share: run
+inputs: []
+identity:
+  run: [missing-probe]
+start:
+  - run: [serve]
+    env:
+      PATH: bin:/usr/bin:/bin
+stop: []
+"#;
+    with_fixture(recipe, |p, log, env| {
+        let bin = p.dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        common::write_script(&bin.join("serve"), "#!/bin/sh\nexit 0\n");
+        fs::write(
+            p.dir.path().join("client.sh"),
+            "echo used >> \"$LOG\"\necho '# changed' >> bin/serve\n",
+        )
+        .unwrap();
+        common::commit(p.dir.path(), "mutable PATH tool");
+        let (doc, out) = p.json(
+            &["run", "a", "b", "--write-cap", "1073741824", "--json"],
+            env,
+        );
+        assert!(
+            !out.status.success() && fs::read_to_string(log).unwrap_or_default() == "used\n",
+            "{doc}"
+        );
     });
 }

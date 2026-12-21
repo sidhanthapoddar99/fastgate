@@ -114,6 +114,7 @@ impl Driver<'_, '_> {
         let mut birth = None;
         let mut verified_exec = false;
         fastgate_base::trace::record_worker_process();
+        let mut bound = None;
         let mut observe = |pid| {
             if let Some(pid) = pid {
                 verified_exec = true;
@@ -129,6 +130,7 @@ impl Driver<'_, '_> {
                             pending.as_ref().and_then(|d| d.listener.accept(pid, tick))
                             && let Some(d) = pending.take()
                         {
+                            bound = Some(d.request.clone());
                             serve(d.request, reply);
                         }
                     }
@@ -136,7 +138,13 @@ impl Driver<'_, '_> {
             }
             // An interrupt stops the running workers too, so the run settles them as stopped.
             // Only a leaf whose worker was seen running counts as stopped.
-            let stop = watch.abort.load(Ordering::Acquire) || self.stop_for(&job.run);
+            // The dispatcher may be retiring an unrelated service. Keep
+            // observing this client's own services on its supervisor thread.
+            let stop = watch.abort.load(Ordering::Acquire)
+                || self.stop_for(&job.run)
+                || bound
+                    .as_ref()
+                    .is_some_and(fastgate_run::session::SharedRequest::lost);
             if stop
                 && verified_exec
                 && let Some(id) = leaf
