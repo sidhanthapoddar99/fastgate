@@ -122,11 +122,8 @@ pub(super) fn pool(
     let mut env = db.values.env.clone();
     env.remove("DATABASE_URL");
     let given = given(&env, &db.name)?;
-    let limit = (
-        "CONNECTIONS".to_owned(),
-        db.values.connections_per_case().to_string(),
-    );
-    let mut made = copy("copy", &given, vec![limit, ("CREATEDB".into(), "1".into())]);
+    // A pool's servers serve one test command, so the broker never applied the limit of a case.
+    let mut made = copy("copy", &given, vec![("CREATEDB".into(), "workers".into())]);
     made.above = db.comments(&["connections-per-case", "env"]);
     recipe.start.push(made);
     let names = env.keys().map(String::as_str);
@@ -189,6 +186,11 @@ fn built(db: &Definition, machine: Option<&DbSection>) -> Result<Vec<Step>, Stri
         server.run.extend(["-c".to_owned(), setting.clone()]);
     }
     server.above = db.comments(&["settings", "initdb-args", "schemas", "shards"]);
+    let memory = machine.map_or_else(|| DbSection::default().memory, |own| own.memory.clone());
+    server.above.extend([
+        format!("# This server may use {memory} of memory. The queue holds `container-memory` of the global"),
+        "# config for it, 1GiB when unset: set that to as much, or a lower MEMORY in this step.".into(),
+    ]);
     let mut env = vec![("SCHEMAS".to_owned(), values.schemas.value.join(" "))];
     if !values.initdb_args.is_empty() {
         env.push(("INITDB".into(), values.initdb_args.join(" ")));

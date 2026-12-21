@@ -73,7 +73,7 @@ fn a_projects_commands_run_around_the_clone_with_its_address() {
 }
 
 /// A runner with its own workers gets one private server for each, whose login may create
-/// databases, and every address at once.
+/// databases and hold all but one of its connections. The runner's login may not create any.
 #[test]
 fn a_batch_gives_each_worker_a_server_and_the_runner_every_address() {
     let batch = Generation::new("app_a");
@@ -85,7 +85,7 @@ fn a_batch_gives_each_worker_a_server_and_the_runner_every_address() {
         command
             .env_remove("FASTGATE_PREPARED")
             .env("MEMORY", "256m")
-            .env("CREATEDB", "1")
+            .env("CREATEDB", "workers")
             .env("FASTGATE_COPIES", "2")
             .env("FASTGATE_COPY", n.to_string())
             .env("FASTGATE_MANIFEST", batch.dir.path().join("manifest"));
@@ -107,8 +107,8 @@ fn a_batch_gives_each_worker_a_server_and_the_runner_every_address() {
         manifest.push(exports(&batch.output(n)));
         std::fs::remove_file(batch.output(n)).unwrap();
     }
-    let text = serde_json::to_string(&manifest).unwrap();
-    std::fs::write(batch.dir.path().join("manifest"), text).unwrap();
+    let told = serde_json::to_string(&manifest).unwrap();
+    std::fs::write(batch.dir.path().join("manifest"), told).unwrap();
     for n in 0..2 {
         run(&mut own(n, &["workers", "WORKER_URLS"]));
     }
@@ -128,6 +128,20 @@ fn a_batch_gives_each_worker_a_server_and_the_runner_every_address() {
         .unwrap()
         .replace(&all["WORKER_URLS"], "127.0.0.1:5432")
         .into_owned();
+    let logins: Vec<String> = (0..2)
+        .map(|n| {
+            let ask = "SELECT rolcreatedb, rolconnlimit = current_setting('max_connections')::int
+                - current_setting('superuser_reserved_connections')::int
+                - current_setting('reserved_connections')::int - 1 FROM pg_roles WHERE rolname LIKE 'copy%'";
+            let args = ["exec", &container(n), "psql", "-XAtU", "postgres", "-c", ask];
+            text(&run(Command::new("docker").args(args)))
+        })
+        .collect();
+    assert_eq!(
+        logins,
+        ["f|t", "t|t"],
+        "the runner's login, then the worker's"
+    );
     let sql = ["INSERT INTO t VALUES (1)", "CREATE DATABASE shop_gw0"];
     for sql in sql {
         run(Command::new("docker").args(["exec", &container(1), "psql", &inside, "-c", sql]));

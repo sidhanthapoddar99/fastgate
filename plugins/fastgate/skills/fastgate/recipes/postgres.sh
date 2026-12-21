@@ -27,8 +27,10 @@
 # Settings, as variables of the step:
 #   SCHEMAS      schemas of the template, separated by spaces. Each clone gets them under new names.
 #                Without it a clone keeps every schema as it is.
-#   CONNECTIONS  the most connections one clone may hold (default 16)
-#   CREATEDB     1 lets the clone's login create databases. Only for a server of its own.
+#   CONNECTIONS  the most connections one clone may hold (default 16, or all but one where each
+#                copy has a server of its own)
+#   CREATEDB     1 lets the clone's login create databases, and `workers` that of every copy but the
+#                first, which is the runner's. Only where each copy has a server of its own.
 #   CASES        for `with`: the test names it runs for, as patterns separated by spaces. It is an
 #                error when FASTGATE_CASE does not name the test.
 #   EACH         for `with`: 1 runs the command once for each schema, with that schema first
@@ -310,7 +312,9 @@ clone_sql() {
   # Where the template has no schemas of its own, tests use `public`, which only the database's
   # owner may create in.
   owner=; [ -n "$SCHEMAS" ] || owner="OWNER \"$name\""
-  rights='IN ROLE tests'; [ -z "${CREATEDB:-}" ] || rights=CREATEDB
+  creates=${CREATEDB:-}
+  [ "$creates" != workers ] || [ "${FASTGATE_COPY:?a copy of a batch}" -gt 0 ] || creates=
+  rights='IN ROLE tests'; [ -z "$creates" ] || rights=CREATEDB
   cat <<SQL
 SELECT nextval('used') \\g /dev/null
 DO \$late\$ BEGIN
@@ -322,7 +326,13 @@ REVOKE ALL ON DATABASE "$name" FROM PUBLIC;
 GRANT ALL ON DATABASE "$name" TO "$name";
 ALTER DATABASE "$name" ALLOW_CONNECTIONS true;
 SQL
-  [ -z "${CREATEDB:-}" ] || cat <<SQL
+  # Nobody else uses such a server, so its one clone gets the room, less one for this script.
+  [ -n "${CONNECTIONS:-}${FASTGATE_PREPARED:-}" ] || cat <<SQL
+SELECT format('ALTER ROLE %I CONNECTION LIMIT %s', '$name', current_setting('max_connections')::int
+  - current_setting('superuser_reserved_connections')::int
+  - coalesce(current_setting('reserved_connections', true)::int, 0) - 1) \\gexec
+SQL
+  [ -z "$creates" ] || cat <<SQL
 GRANT SET ON PARAMETER session_replication_role, deadlock_timeout, track_functions TO "$name";
 \\connect "$name"
 REASSIGN OWNED BY tests TO "$name";
