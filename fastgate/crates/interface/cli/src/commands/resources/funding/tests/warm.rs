@@ -98,3 +98,26 @@ fn warm_run_sharing_claims_only_one_copy_for_all_consumers() {
     let slot = ask.ask.slots.values().next().expect("shared run copy");
     assert_eq!((slot.count, slot.capacity, slot.per_thread), (1, 3, false));
 }
+
+#[test]
+fn warm_copy_places_require_confirmed_worker_retirement() {
+    let (dir, loaded, _queue) = fixture("per-worker", 2, 2);
+    let home = fastgate_store::Home::open(&fastgate_store::Located {
+        path: dir.path().join("home"),
+        source: fastgate_store::Source::Variable,
+    })
+    .unwrap();
+    let project = fastgate_store::ProjectId::explicit("p").unwrap();
+    let grant = crate::commands::resources::Grant::new(&loaded, &home, &project, None);
+    for gone in [true, false] {
+        let [a, b] = ["a", "b"].map(job);
+        let mut session =
+            RunServices::new(&loaded, [a.clone(), b.clone()].into_iter(), 4, false, None).unwrap();
+        session.claim(&loaded, &a).unwrap();
+        assert!(!session.ready().contains(&b));
+        let released = session.release(&grant, &a, gone);
+        assert_eq!(session.ready().contains(&b), gone);
+        assert_eq!(session.claim(&loaded, &b).is_ok(), gone);
+        assert_eq!(released.is_ok(), gone);
+    }
+}

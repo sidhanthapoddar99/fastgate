@@ -144,6 +144,9 @@ impl RunServices {
         self.claims.is_some()
     }
     pub fn ready(&self) -> BTreeSet<JobId> {
+        if self.uncertain {
+            return BTreeSet::new();
+        }
         self.claims
             .as_ref()
             .map(|c| c.ready().into_iter().collect())
@@ -161,6 +164,9 @@ impl RunServices {
         };
         if !claims.includes(id) {
             return Ok(None);
+        }
+        if self.uncertain {
+            return Err("a previous resource borrower may still be live".into());
         }
         claims.begin(id)?;
         let mut slots = Vec::new();
@@ -207,7 +213,12 @@ impl RunServices {
         let Some(claims) = &mut self.claims else {
             return Ok(());
         };
-        self.uncertain |= !gone;
+        if !gone {
+            // Keep both private places and shared dependencies pinned.
+            // The graph must close admission even without fail-fast.
+            self.uncertain = true;
+            return Err("resource borrower retirement is unconfirmed".into());
+        }
         let last = claims.remove(id);
         self.retire(grant, |name| last.contains(name))
     }
