@@ -3,6 +3,8 @@
 //! JSON output must validate against `lint.json`/`typecheck.json`, and unchanged reruns must
 //! stay clean without spurious retries.
 
+mod passes;
+
 use super::{commit_workspace, write_with_restored_mtime};
 use crate::commands::schemas::{bundled, check, validator};
 use crate::common::cargo::write_workspace;
