@@ -22,7 +22,7 @@
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  type to narrow  Enter use it  Esc keep what was on
+ ↑↓ select  type to narrow  Enter pick  Esc close
 === the help, 80 by 24 ===
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
  ╭───────╮  Help   How did each run go, and where did its time go?

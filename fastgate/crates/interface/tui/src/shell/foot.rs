@@ -89,8 +89,8 @@ fn hints(app: &App) -> Vec<Hint> {
                 word: "to narrow".into(),
                 rank: 3,
             },
-            at(Act::Keep, "use it", 0),
-            at(Act::Back, "keep what was on", 1),
+            at(Act::Keep, "pick", 0),
+            at(Act::Back, "close", 1),
         ],
         Mode::Explaining { .. } => vec![
             at(Act::Back, "close", 0),
