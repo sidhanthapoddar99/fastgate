@@ -4,6 +4,7 @@ mod activity;
 mod causes;
 mod days;
 mod recent;
+mod targets;
 
 pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
 
@@ -133,8 +134,8 @@ pub struct CommandDayRow {
     pub whole: Vec<(i64, u64)>,
 }
 
-/// One day's totals of one target in one worktree. A sum leaves out the runs its `_unknown`
-/// counts, so it is a floor while that is not zero.
+/// One day's totals of one target in one worktree, narrowed runs apart. A sum leaves out the runs
+/// its `_unknown` counts, so it is a floor while that is not zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayRow {
     pub age: u32,
@@ -143,6 +144,8 @@ pub struct DayRow {
     pub kind: String,
     pub target: String,
     pub worktree: String,
+    /// Its runs were given `--filter` or `--case`. A day with both kinds has a row of each.
+    pub narrowed: bool,
     pub runs: u64,
     pub failed: u64,
     pub reused: u64,
@@ -153,14 +156,13 @@ pub struct DayRow {
     pub write_unknown: u64,
     pub cpu: Duration,
     pub cpu_unknown: u64,
-    /// The wall time of the runs whose processor time is in `cpu`. `None` when the kept commands do
-    /// not show every one of them.
-    pub cpu_wall: Option<Duration>,
+    /// The wall time of the runs whose processor time is in `cpu`.
+    pub cpu_wall: Duration,
     pub build: Duration,
     pub test: Duration,
     pub phases_unknown: u64,
     /// The same for `build` and `test`: the wall time of the runs that said how it split.
-    pub phases_wall: Option<Duration>,
+    pub phases_wall: Duration,
     /// The commit of the day's first run here.
     pub first_commit: Option<String>,
     /// How long the passes of the whole target took, in milliseconds, as counts per bucket of
@@ -234,7 +236,7 @@ fn read_rows(
         oldest_ms,
         causes: causes::seen(conn, causes, today.ends_ms)?,
         command_days: days::commands(conn, &mut ages, summed)?,
-        days: days::days(conn, &mut ages, summed)?,
+        days: targets::days(conn, &mut ages, summed)?,
         disks: days::disks(conn, &today.day)?,
         disk_last: days::last(conn)?,
         today,

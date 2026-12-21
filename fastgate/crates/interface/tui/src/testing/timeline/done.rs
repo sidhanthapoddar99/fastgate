@@ -278,6 +278,7 @@ fn saved(template: TargetDay, run: &CommandRun, pass: &ReusedPass) -> TargetDay 
         kind: "test".into(),
         target: pass.target.clone(),
         worktree: run.worktree.clone(),
+        narrowed: run.filter.is_some(),
         runs: 0,
         failed: 0,
         wall_ms: 0,

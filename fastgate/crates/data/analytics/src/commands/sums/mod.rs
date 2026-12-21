@@ -13,14 +13,16 @@ pub(crate) mod days;
 mod hour;
 mod session;
 pub mod spread;
+pub(crate) mod targets;
 
 use command::Queued;
-pub(crate) use days::{DayCommand, DayKey, TargetKey, TargetSum};
+pub(crate) use days::{DayCommand, DayKey};
 pub(crate) use hour::{Hour, HourKey};
 use rusqlite::{Connection, Transaction, params};
 use session::{Run, Session};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+pub(crate) use targets::{TargetKey, TargetSum};
 
 /// Which commands a fold takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +97,7 @@ pub(crate) fn fold(conn: &Connection, source: Source) -> rusqlite::Result<Added>
 /// [`fold`] with the targets of the same commands: what the day lists need, and Analytics not.
 pub(crate) fn fold_all(conn: &Connection, source: Source) -> rusqlite::Result<Added> {
     let mut added = fold(conn, source)?;
-    days::fold_targets(conn, source, &mut added)?;
+    targets::fold(conn, source, &mut added)?;
     Ok(added)
 }
 

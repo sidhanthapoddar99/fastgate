@@ -69,6 +69,7 @@ fn target(c: &[&str]) -> TargetDay {
         kind: c[2].into(),
         target: c[3].into(),
         worktree: tree(project, c[4]),
+        narrowed: false,
         runs,
         failed: number(c[6]),
         wall_ms: time(7),

@@ -326,6 +326,7 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         kind: d.kind.clone(),
         target: d.target.clone(),
         worktree: d.worktree.clone(),
+        narrowed: d.narrowed,
         runs: d.runs,
         failed: d.failed,
         wall_ms: millis(d.wall),
@@ -336,8 +337,8 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         write_unknown: d.write_unknown,
         cpu_ms: millis(d.cpu),
         cpu_unknown: d.cpu_unknown,
-        cpu_wall_ms: d.cpu_wall.map(millis),
-        phases_wall_ms: (d.phases_wall.filter(|_| d.phases_unknown > 0)).map(millis),
+        cpu_wall_ms: Some(millis(d.cpu_wall)),
+        phases_wall_ms: (d.phases_unknown > 0).then(|| millis(d.phases_wall)),
         build_ms: millis(d.build),
         test_ms: millis(d.test),
         phases_unknown: d.phases_unknown,
@@ -411,7 +412,10 @@ mod tests {
             whole,
         };
         let nine = kept::spread::bucket_of(9_000);
-        let read = days(&[row(false, 2, vec![(nine, 2)]), row(true, 1, vec![(nine, 1)])]);
+        let read = days(&[
+            row(false, 2, vec![(nine, 2)]),
+            row(true, 1, vec![(nine, 1)]),
+        ]);
         let [full, narrowed] = read.as_slice() else {
             panic!("{read:?}")
         };

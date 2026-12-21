@@ -126,13 +126,25 @@ CREATE TABLE target_day (
   kind TEXT NOT NULL,
   target TEXT NOT NULL,
   worktree TEXT NOT NULL,
+  narrowed INTEGER NOT NULL CHECK (narrowed IN (0, 1)),
   first_ms INTEGER,
   first_commit TEXT,
-  cpu_runs INTEGER NOT NULL,
+  runs INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  reused INTEGER NOT NULL,
+  wall_ns INTEGER NOT NULL,
+  saved_ns INTEGER NOT NULL,
+  saved_unknown INTEGER NOT NULL,
+  write_bytes INTEGER NOT NULL,
+  write_unknown INTEGER NOT NULL,
+  cpu_ns INTEGER NOT NULL,
+  cpu_unknown INTEGER NOT NULL,
   cpu_wall_ns INTEGER NOT NULL,
-  phases_runs INTEGER NOT NULL,
+  build_ns INTEGER NOT NULL,
+  test_ns INTEGER NOT NULL,
+  phases_unknown INTEGER NOT NULL,
   phases_wall_ns INTEGER NOT NULL,
-  PRIMARY KEY (day, project, kind, target, worktree)
+  PRIMARY KEY (day, project, kind, target, worktree, narrowed)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE target_full_spread (
   day TEXT NOT NULL,

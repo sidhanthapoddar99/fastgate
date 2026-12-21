@@ -400,10 +400,95 @@ fn the_queued_fold_walks_the_queue_and_never_every_kept_command() {
     let source = crate::commands::sums::Source::Queued;
     for sql in [
         crate::commands::sums::command::sql(source),
-        crate::commands::sums::days::targets_sql(source),
+        crate::commands::sums::targets::targets_sql(source),
     ] {
         let steps = plan(dir.path(), &sql);
         let walks_kept = steps.iter().any(|s| s.starts_with("SCAN c"));
         assert!(!walks_kept, "{sql}\n{steps:#?}");
     }
+}
+
+/// The targets' days, narrowed runs apart, add up to the day totals every build writes, and only a
+/// full run gives a full pass.
+#[test]
+fn the_target_days_add_up_to_the_day_totals_with_narrowed_runs_apart() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut ours = store(dir.path());
+    for c in &varied() {
+        keep(&mut ours, c);
+    }
+    let (_, days) = day_lists(dir.path());
+    assert!(days.iter().any(|d| d.narrowed) && days.iter().any(|d| !d.narrowed));
+    assert!(
+        days.iter()
+            .filter(|d| d.narrowed)
+            .all(|d| d.full.is_empty())
+    );
+    let mut summed: std::collections::BTreeMap<(String, String, String, String, String), [u64; 9]> =
+        std::collections::BTreeMap::new();
+    for d in &days {
+        let key = (
+            d.day.clone(),
+            d.project.clone(),
+            d.kind.clone(),
+            d.target.clone(),
+            d.worktree.clone(),
+        );
+        let ns = |t: Duration| u64::try_from(t.as_nanos()).expect("small");
+        let row = [
+            d.runs,
+            d.failed,
+            d.reused,
+            ns(d.wall),
+            ns(d.saved),
+            d.saved_unknown,
+            d.write_unknown,
+            d.cpu_unknown,
+            d.phases_unknown,
+        ];
+        for (sum, n) in summed.entry(key).or_default().iter_mut().zip(row) {
+            *sum += n;
+        }
+    }
+    let reader = reader(dir.path());
+    let mut totals = reader
+        .connection()
+        .prepare(
+            "SELECT day, project, kind, target, worktree, runs, failed, reused, wall_ns, saved_ns,
+               saved_unknown, write_unknown, cpu_unknown, phases_unknown
+             FROM day_total ORDER BY day, project, kind, target, worktree",
+        )
+        .expect("totals");
+    let totals: std::collections::BTreeMap<_, [u64; 9]> = totals
+        .query_map([], |row| {
+            let n = |at: usize| {
+                row.get::<_, i64>(at)
+                    .map(|n| u64::try_from(n).expect("small"))
+            };
+            let key: (String, String, String, String, String) = (
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            );
+            Ok((
+                key,
+                [
+                    n(5)?,
+                    n(6)?,
+                    n(7)?,
+                    n(8)?,
+                    n(9)?,
+                    n(10)?,
+                    n(11)?,
+                    n(12)?,
+                    n(13)?,
+                ],
+            ))
+        })
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(summed, totals);
 }

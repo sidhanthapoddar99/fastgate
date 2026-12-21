@@ -265,8 +265,8 @@ pub struct CommandDay {
     pub parts_unknown: u32,
 }
 
-/// What one target cost in one worktree on one day. Each sum leaves out the runs that its
-/// `_unknown` counts, so it is a floor while that is not zero.
+/// What one target cost in one worktree on one day, narrowed runs apart. Each sum leaves out the
+/// runs that its `_unknown` counts, so it is a floor while that is not zero.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetDay {
     /// Days before today, and the day itself.
@@ -277,6 +277,8 @@ pub struct TargetDay {
     pub kind: String,
     pub target: String,
     pub worktree: String,
+    /// Its runs were given `--filter` or `--case`. A day with both kinds has a row of each.
+    pub narrowed: bool,
     pub runs: u64,
     pub failed: u64,
     pub wall_ms: u64,

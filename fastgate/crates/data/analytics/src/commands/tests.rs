@@ -498,10 +498,10 @@ fn a_store_without_the_means_reads_them_as_unknown() {
     assert_eq!((target.peak_bytes, target.average_bytes), (Some(9), None));
 }
 
-/// A day total counts every run, and the targets' summaries only the runs kept when they were
-/// filled; a day whose run was gone by then has a wall time no one can know.
+/// A target's day counts the runs its summary holds, and the wall time of the measured ones goes
+/// with their processor time; a run gone before the summaries were filled is in neither.
 #[test]
-fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_summed() {
+fn the_wall_time_of_measured_runs_goes_with_their_processor_time() {
     let ms = Duration::from_millis;
     for gone_before_the_summaries in [false, true] {
         let dir = tempfile::tempdir().expect("temp");
@@ -534,8 +534,11 @@ fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_summed() {
         let read = read(&reader, NOW, (Listing::all(0), 0))
             .expect("read")
             .expect("kept");
-        let want = (!gone_before_the_summaries).then_some(ms(1_000));
-        assert_eq!((read.days[0].cpu, read.days[0].cpu_wall), (ms(2_000), want));
+        let want = match gone_before_the_summaries {
+            false => (ms(2_000), ms(1_000)),
+            true => (ms(1_400), ms(700)),
+        };
+        assert_eq!((read.days[0].cpu, read.days[0].cpu_wall), want);
     }
 }
 
@@ -563,7 +566,7 @@ fn the_wall_time_of_split_runs_leaves_out_a_run_that_did_not_split_its_time() {
         .expect("kept");
     let day = &read.days[0];
     assert_eq!((day.wall, day.phases_unknown), (ms(1_500), 1));
-    assert_eq!(day.phases_wall, Some(ms(1_000)));
+    assert_eq!(day.phases_wall, ms(1_000));
 }
 
 #[test]

@@ -8,6 +8,7 @@ fn day(age: u32, project: &str, runs: u64) -> TargetDay {
         kind: "test".into(),
         target: "api".into(),
         worktree: "/w".into(),
+        narrowed: false,
         runs,
         failed: 0,
         wall_ms: runs * 1_000,
