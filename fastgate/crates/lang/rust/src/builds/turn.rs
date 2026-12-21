@@ -196,15 +196,8 @@ impl Turns {
     }
 
     fn ask(&self, member: &str, ask: Ask<'_>) -> Result<Answer, String> {
-        // A look first, so those who wait do not hold up those who change the table. Windows does
-        // not replace a file that another process reads, so there every look takes the lock.
-        if cfg!(unix) {
-            let table = self.read()?;
-            let (next, answer) = table.next(member, ask)?;
-            if next == table {
-                return Ok(answer);
-            }
-        }
+        // Every look takes the lock: a file read without it may be the one a writer has just
+        // replaced, which then has no name left and cannot be shown to be the run's own.
         let _lock = self.lock()?;
         let table = self.read()?;
         let (next, answer) = table.next(member, ask)?;
