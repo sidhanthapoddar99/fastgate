@@ -101,6 +101,7 @@ mod tests {
                 "init",
                 "queue",
                 "report",
+                "resources",
                 "schema",
                 "setup",
                 "tui",
