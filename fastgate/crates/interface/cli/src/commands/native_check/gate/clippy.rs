@@ -14,6 +14,7 @@ use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::git::Repo;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::commands) struct SharedClippy<'a> {
@@ -26,6 +27,9 @@ pub(in crate::commands) struct SharedClippy<'a> {
     /// Whether a rung kept a pass that this evidence proved part of, by credit or by a shared
     /// twin run, so the gate confirms the evidence again after the rung's later work.
     pub(in crate::commands::native_check) lent: bool,
+    /// Whether a process may have changed a file since the evidence was last observed. A look
+    /// proves the checkout as it was, so a second look proves more only after something ran.
+    moved: Cell<bool>,
 }
 
 /// What the lint rung proved, bound to the inputs it saw.
@@ -59,6 +63,7 @@ impl<'a> SharedClippy<'a> {
             providers,
             evidence: None,
             lent: false,
+            moved: Cell::new(false),
         })
     }
 
@@ -84,6 +89,8 @@ impl<'a> SharedClippy<'a> {
                         || self.aliases.values().any(|name| *name == unit.name()))
             })
             .collect();
+        // The rung observed these inputs after its last tool ended.
+        self.moved.set(false);
         if !units.is_empty() {
             stored.retain(|name| units.iter().any(|unit| unit.name() == name));
             self.evidence = Some(Evidence {
@@ -95,14 +102,25 @@ impl<'a> SharedClippy<'a> {
         }
     }
 
+    /// Notes that a rung started a process, which may change a file the evidence covered.
+    pub(in crate::commands) fn ran(&self) {
+        self.moved.set(true);
+    }
+
+    /// Whether the evidence must be observed again before a rung relies on it.
+    pub(in crate::commands) fn moved(&self) -> bool {
+        self.moved.get()
+    }
+
     /// Whether a kept rung used this evidence, as coverage or as an exact twin's shared run.
     pub(in crate::commands) fn lent(&self) -> bool {
         self.lent
     }
 
-    /// Whether the evidence still stands: the lint selection and every input it bound are as they
-    /// were, the fresh units' receipt still verifies, and the store still answers each pass it
-    /// holds. Each call observes the files again.
+    /// Whether the evidence still stands: the fresh units' receipt still verifies and, once a
+    /// process ran since the evidence was last observed, the lint selection and every input it
+    /// bound are as they were and the store still answers each pass it holds. Such a call
+    /// observes the files again.
     pub(in crate::commands) fn confirm(
         &self,
         reference: &str,
@@ -112,16 +130,23 @@ impl<'a> SharedClippy<'a> {
         let Some(evidence) = &self.evidence else {
             return false;
         };
+        let live = evidence.live.as_ref().is_none_or(|live| {
+            live.verify().is_ok() && live.window_has_fifo().is_ok_and(|fifo| !fifo)
+        });
+        if !live || !self.moved.get() {
+            return live;
+        }
         let Ok(observed) = Observation::take(loaded, repo, self.lint, true) else {
             return false;
         };
         let binding = observed.binding(loaded, self.lint, reference);
         let jobs = self.lint.jobs(loaded);
-        binding.is_ok_and(|binding| binding == evidence.binding)
-            && evidence.live.as_ref().is_none_or(|live| {
-                live.verify().is_ok() && live.window_has_fifo().is_ok_and(|fifo| !fifo)
-            })
-            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
+        let holds = binding.is_ok_and(|binding| binding == evidence.binding)
+            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored);
+        if holds {
+            self.moved.set(false);
+        }
+        holds
     }
 
     /// What the typecheck rung takes from the lint rung: each exact twin's result, once its

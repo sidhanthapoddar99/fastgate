@@ -35,6 +35,8 @@ pub(super) struct Work<'a, 'b> {
     pub(super) lease: &'a Lease,
     /// What the gate's supervisor settled before it asked the queue.
     pub(super) answered: &'a Answered,
+    /// Whether a rung started a tool or a command unit, which may change a file the plan read.
+    pub(super) moved: std::cell::Cell<bool>,
 }
 
 impl Work<'_, '_> {
@@ -69,7 +71,8 @@ impl Work<'_, '_> {
                 match index {
                     0 | 1 => self.native_row(index, picks.as_ref(), clippy.as_mut(), start),
                     TESTS => {
-                        if !self.mode.test_only() {
+                        // The plan was bound before the first rung; only a process can have moved it.
+                        if !self.mode.test_only() && self.moved.get() {
                             self.verify_test_selection(binding)?;
                         }
                         let outcome = self.test(
@@ -124,6 +127,12 @@ impl Work<'_, '_> {
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
         let commands = self.commands_row((&self.inputs.loaded, commands.transpose()), start);
+        if commands.is_some() {
+            self.moved.set(true);
+            if let Some(clippy) = clippy.as_deref() {
+                clippy.ran();
+            }
+        }
         let lent = clippy.as_deref().filter(|clippy| clippy.lent());
         let native = match (lent, &commands, picks) {
             (Some(clippy), Some(_), Some([lint, _])) => {
@@ -243,7 +252,10 @@ impl Work<'_, '_> {
                 Ok((checked, current.repo, pick))
             },
         )
-        .map(|outcome| {
+        .map(|(outcome, ran)| {
+            if ran {
+                self.moved.set(true);
+            }
             let outcome = outcome.diagnostics(chosen.notes);
             if chosen.checkers.is_empty() {
                 outcome

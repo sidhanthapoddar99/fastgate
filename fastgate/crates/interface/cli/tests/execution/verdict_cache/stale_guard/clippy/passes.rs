@@ -267,13 +267,25 @@ fn the_workspace_of_a_package_outside_the_checkout_counts() {
 /// the rung's own commands have ended. Git names neither file.
 #[test]
 fn a_file_of_the_build_that_moves_during_the_typecheck_rung_withdraws_the_lent_pass() {
+    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("typecheck");
+}
+
+#[test]
+fn a_file_of_the_build_that_moves_after_the_lint_look_withdraws_the_lent_pass() {
+    // The lint rung's command unit runs after its look, so typecheck must look again.
+    a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass("lint");
+}
+
+fn a_command_unit_that_moves_a_file_of_the_build_withdraws_the_lent_pass(rung: &str) {
     let away = tempfile::tempdir().unwrap();
     let sample = workspace();
     let root = sample.dir.path();
     let outside = away.path().join("outside.in");
     fs::write(root.join(".gitignore"), "/target\n/local.in\n/move.sh\n").unwrap();
-    let command = "\n[target.moves]\nrunner = 'command'\nrung = 'typecheck'\n\
-                   command = ['sh', 'move.sh']\ncache-inputs = 'never'\nboundary = 'sources'\n";
+    let command = format!(
+        "\n[target.moves]\nrunner = 'command'\nrung = '{rung}'\n\
+         command = ['sh', 'move.sh']\ncache-inputs = 'never'\nboundary = 'sources'\n"
+    );
     let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
     crate::common::write_test_project(root.join("fastgate.toml"), format!("{config}{command}"))
         .unwrap();
@@ -291,7 +303,13 @@ fn a_file_of_the_build_that_moves_during_the_typecheck_rung_withdraws_the_lent_p
         let (exit, doc) = run_native_json_with(&sample, &args, &[]);
         let lent = &doc["rungs"][0]["details"]["units"][0]["reused"];
         assert!(!lent.is_null(), "{doc:#}");
-        assert_eq!(exit, 3, "{file:?}: {doc:#}");
-        assert_eq!(doc["rungs"][1]["status"], "could-not-run", "{doc:#}");
+        // Typecheck never passes over the moved file: it either finds its lint evidence moved or
+        // checks the build again, which fails on the file.
+        let typecheck = doc["rungs"][1]["status"].as_str();
+        assert!(matches!(exit, 1 | 3), "{file:?}: {doc:#}");
+        assert!(
+            matches!(typecheck, Some("could-not-run" | "failed")),
+            "{doc:#}"
+        );
     }
 }
