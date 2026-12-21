@@ -19,7 +19,7 @@
 mod kept;
 pub(super) mod turn;
 
-use super::cargo::{GuardedBuild, Stream, capture_streamed, guarded_build};
+use super::cargo::{GuardedBuild, Stream, capture, capture_streamed, guarded_build};
 use super::pool::slots::Member;
 use crate::jobs::Funding;
 use crate::metadata::{proof, runner::Metadata};
@@ -387,11 +387,13 @@ fn fresh(
             deadline,
         );
     }
-    let funded = match member {
-        Some(member) => turn::fund(ctx, funding, turn::whole_run(ctx), member, deadline)?,
-        None => turn::Funded::own(),
+    let captured = if let Some(member) = member {
+        let funded = turn::fund(ctx, funding, turn::whole_run(ctx), member, deadline)?;
+        capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?
+    } else {
+        // A question compiles nothing, so it waits for no build and has the run's own priority.
+        capture(ctx, argv, extra_env, deadline, MAX_OUTPUT, false)?
     };
-    let captured = capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?;
     Ok(GuardedBuild {
         captured,
         compiler: None,
