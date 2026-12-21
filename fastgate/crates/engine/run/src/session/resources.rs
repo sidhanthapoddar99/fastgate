@@ -1,9 +1,14 @@
 //! Resource endpoints exist only during the consuming test launch.
 mod background;
 mod cleanup;
+mod copies;
 mod prepare;
 mod proof;
+mod shared;
 pub use cleanup::recover_resource;
+pub(super) use shared::Serial;
+pub use shared::{RunServices, SharedRequest, SharedTicket, order as resource_order};
+mod warm;
 mod worker;
 use super::{
     Request, StopReason, faulted,
@@ -20,7 +25,51 @@ use fastgate_exec::process::capture::Session;
 use fastgate_workspace::config::RunKind;
 use std::{sync::Arc, time::Instant};
 
+/// An exclusive service registration. Only its holder may add a new pin
+/// or begin release. Retiring workers can still return their own pins.
+pub trait GenerationGuard: Journal {
+    fn owner(&self) -> &Owner;
+    fn initial(&self) -> Option<&fastgate_resources::Entry>;
+    fn pinned(&self) -> Result<bool, String>;
+    fn drain(&self, scope: Option<String>) -> Result<fastgate_resources::Entry, String>;
+    fn checked(&self, scope: &str) -> Result<(), String>;
+    fn wait_for_pins(
+        self: Box<Self>,
+        until: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String>;
+    fn pin(&self, receipt: &str) -> Result<(), String>;
+}
+
 pub trait ResourceGrant: Journal + Sync {
+    fn kept(
+        &self,
+        _name: &str,
+        _cost: u64,
+    ) -> Result<Option<Box<dyn GenerationGuard + '_>>, String> {
+        Err("a prepared service needs its own registration".into())
+    }
+    fn wait_kept(
+        &self,
+        _name: &str,
+        _cost: u64,
+        _until: Instant,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), String> {
+        Err("generation owner unavailable".into())
+    }
+    fn request(&self, _: std::time::Duration) -> Result<(), String> {
+        Ok(())
+    }
+    fn remote(&self) -> bool {
+        false
+    }
+    fn slots(&self) -> usize {
+        0
+    }
+    fn borrowed(&self, _: &str) -> Option<&SharedTicket> {
+        None
+    }
     fn owner(&self, engine: &str) -> Result<Owner, String>;
     fn repository(&self, root: &std::path::Path) -> Option<&(std::path::PathBuf, String)>;
     fn project(&self) -> &fastgate_store::ProjectId;
@@ -53,9 +102,12 @@ pub(super) fn blocked(t: &In<'_>, why: String) -> Leaf {
 }
 
 pub(super) struct Workers {
+    pub(super) loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
+    uncertain: Arc<std::sync::atomic::AtomicBool>,
     servers: Vec<Server>,
     held: Vec<fastgate_resources::Entry>,
     folders: Vec<(tempfile::TempDir, Claimed)>,
+    pub(super) secrets: Vec<String>,
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
@@ -74,7 +126,30 @@ fn remove_private(folder: &Claimed) -> Result<(), String> {
 }
 
 impl Workers {
-    fn retire(mut self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
+    fn new(capture: Session, until: Instant) -> Self {
+        Self {
+            uncertain: Default::default(),
+            loss: Vec::new(),
+            secrets: Vec::new(),
+            exports: Default::default(),
+            held: Vec::new(),
+            until,
+            folders: Vec::new(),
+            capture: Arc::new(capture),
+            servers: Vec::new(),
+        }
+    }
+
+    fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
+        self.finish(grant, borrower_gone, true)
+    }
+
+    fn finish(
+        mut self,
+        grant: Option<&dyn ResourceGrant>,
+        borrower_gone: bool,
+        case: bool,
+    ) -> Vec<String> {
         let mut faults = Vec::new();
         let retired_at = Instant::now();
         for server in &self.servers {
@@ -87,10 +162,17 @@ impl Workers {
                 faults.push(why);
             }
         }
-        let (retired, why) = crate::process::finish_case_group();
+        let (retired, why) = if case {
+            crate::process::finish_case_group()
+        } else {
+            (fastgate_exec::process::Retire::Clean, None)
+        };
         if retired != fastgate_exec::process::Retire::Clean || why.is_some() {
             faults.push(why.unwrap_or_else(|| "resource worker left a process running".into()));
-        } else if borrower_gone && let Some(grant) = grant {
+        } else if borrower_gone
+            && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(grant) = grant
+        {
             for entry in self.held.iter().rev() {
                 if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
                     faults.push(format!("{} remains charged: {why}", entry.name));
@@ -128,6 +210,7 @@ pub(super) fn prepare(
     req: &Request<'_>,
     t: &In<'_>,
     cache: Option<&Run<'_>>,
+    serial: &mut Serial,
 ) -> Result<Option<Workers>, String> {
     if t.run.resources.is_empty() {
         return Ok(None);
@@ -147,6 +230,13 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
+    let count = loaded.copy_width(&t.run.resources);
+    let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
+    if count > width {
+        return Err(format!(
+            "{count} copies require at least {count} threads, granted {width}"
+        ));
+    }
     let until = Instant::now()
         .checked_add(t.run.timeout)
         .ok_or("resource deadline overflow")?;
@@ -154,29 +244,42 @@ pub(super) fn prepare(
         .map_err(|_| "cannot supervise resource commands")?;
     // The run already owns its scratch. The lease separately tracks capture
     // scratch for process recovery, without replacing the run's owner.
-    let mut workers = Workers {
-        exports: Default::default(),
-        held: Vec::new(),
-        until,
-        folders: Vec::new(),
-        capture: Arc::new(capture),
-        servers: Vec::new(),
+    let mut workers = Workers::new(capture, until);
+    let stage = if count > 1 {
+        let path = workers
+            .capture
+            .begin_staging()
+            .map_err(|_| "cannot claim copy scratch")?;
+        Some(Claimed::claim(&path.join("manifests"))?)
+    } else {
+        None
     };
+    grant.request(t.run.timeout)?;
+    let tickets = serial.acquire(req, t)?;
     let batch = Batch {
+        tickets: &tickets,
         loaded,
         grant,
         until,
         scratch: req.scratch,
     };
-    if let Err(why) = batch.launch(t, cache, &mut workers) {
+    if let Err(why) = batch.launch(t, cache, &mut workers, stage.as_ref()) {
         let mut faults = vec![why];
-        faults.extend(workers.retire(Some(grant), true));
+        let cleanup = workers.retire(Some(grant), true);
+        if !cleanup.is_empty() {
+            serial.block_admission();
+            faults.extend(cleanup);
+        }
         return Err(faults.join(". "));
     }
+    workers
+        .loss
+        .extend(workers.servers.iter().map(|s| s.ended.clone()));
     Ok(Some(workers))
 }
 
 struct Batch<'a> {
+    tickets: &'a std::collections::BTreeMap<String, SharedTicket>,
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
     until: Instant,
@@ -189,44 +292,22 @@ impl Batch<'_> {
         t: &In<'_>,
         cache: Option<&Run<'_>>,
         workers: &mut Workers,
+        stage: Option<&Claimed>,
     ) -> Result<(), String> {
         for name in &t.run.resources {
             let spec = &self.loaded.project.resource[name].value;
-            let intent = (!spec.supervised())
-                .then(|| cleanup::Intent::new(self.grant, self.loaded, name, workers.held.len()))
-                .transpose()?;
-            let dir = match &intent {
-                Some(intent) => intent.data.clone(),
-                None => {
-                    let folder = self
-                        .scratch
-                        .producer()
-                        .map_err(|_| "cannot claim resource scratch")?;
-                    let dir = Claimed::claim(&folder.path().join("data"))?;
-                    workers.folders.push((folder, dir.clone()));
-                    dir
-                }
-            };
-            let mut worker = Worker {
-                servers: &mut workers.servers,
-                held: &mut workers.held,
-                root: &self.loaded.root,
-                file: self.loaded.resource_path(name),
-                grant: self.grant,
-                capture: &workers.capture,
-                until: self.until,
-                dir: &dir,
-            };
-            worker.start(
-                intent,
-                spec,
-                cache
-                    .map(|c| c.launch_identity(t.name, name))
-                    .transpose()?
-                    .flatten(),
-                &mut workers.exports,
-                t,
-            )?;
+            let verified = cache
+                .map(|c| c.launch_identity(t.name, name))
+                .transpose()?
+                .flatten();
+            if let Some(ticket) = self.grant.borrowed(name).or_else(|| self.tickets.get(name)) {
+                self.receive(ticket, name, verified, workers)?;
+                continue;
+            }
+            if spec.share == fastgate_workspace::config::keys::resource::Share::Run {
+                return Err("missing shared resource ticket".into());
+            }
+            self.start_private(name, t, verified, workers, stage)?;
         }
         self.check_bindings(t, workers)?;
         if workers.servers.iter().any(Server::ended) || self.grant.cancelled() {
@@ -236,6 +317,95 @@ impl Batch<'_> {
             return Err("resource setup exceeded the test deadline".into());
         }
         Ok(())
+    }
+
+    fn start_private(
+        &self,
+        name: &str,
+        t: &In<'_>,
+        verified: Option<&str>,
+        workers: &mut Workers,
+        stage: Option<&Claimed>,
+    ) -> Result<(), String> {
+        let spec = &self.loaded.project.resource[name].value;
+        let check = t
+            .share
+            .work_check()
+            .ok_or("missing worker admission check")?;
+        let warm = warm::acquire(
+            self.loaded,
+            self.grant,
+            name,
+            verified,
+            self.until,
+            None,
+            t.slice,
+        )?;
+        let mut copies = copies::Copies::new(spec.copy_count(), stage, &mut workers.exports)?;
+        // A failed stop on another worker can still hold a slot.
+        // Secure the entire batch before the first external effect.
+        let claims = (0..spec.copy_count())
+            .map(|index| {
+                self.claim(
+                    name,
+                    workers.held.len() + index as usize,
+                    &mut workers.folders,
+                    warm.as_ref(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        copies.attach(warm);
+        for (intent, dir) in claims {
+            let mut worker = Worker {
+                uncertain: &workers.uncertain,
+                servers: &mut workers.servers,
+                held: &mut workers.held,
+                root: &self.loaded.root,
+                file: self.loaded.resource_path(name),
+                grant: self.grant,
+                capture: &workers.capture,
+                until: self.until,
+                server_until: self.until,
+                cancelled: None,
+                dir: &dir,
+            };
+            worker.start(intent, spec, verified, &mut copies, check.clone())?;
+        }
+        workers.secrets.extend(copies.secrets());
+        Ok(())
+    }
+
+    fn claim(
+        &self,
+        name: &str,
+        held: usize,
+        folders: &mut Vec<(tempfile::TempDir, Claimed)>,
+        warm: Option<&warm::Locked<'_>>,
+    ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
+        if self.grant.cancelled() || Instant::now() >= self.until {
+            return Err("resource reservation interrupted".into());
+        }
+        let intent = (warm.is_some() || !self.loaded.project.resource[name].value.supervised())
+            .then(|| {
+                // The coordinator acquires all shared services before private ones.
+                // Recover private copies first even after a worker crash.
+                let order = self.loaded.project.resource.len() + held;
+                cleanup::Intent::new(self.grant, self.loaded, name, order, warm)
+            })
+            .transpose()?;
+        let dir = match &intent {
+            Some(intent) => intent.data.clone(),
+            None => {
+                let folder = self
+                    .scratch
+                    .producer()
+                    .map_err(|_| "cannot claim resource scratch")?;
+                let dir = Claimed::claim(&folder.path().join("data"))?;
+                folders.push((folder, dir.clone()));
+                dir
+            }
+        };
+        Ok((intent, dir))
     }
 
     fn check_bindings(&self, t: &In<'_>, workers: &Workers) -> Result<(), String> {

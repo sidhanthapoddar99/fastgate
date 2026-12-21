@@ -77,6 +77,14 @@ impl Probe {
     }
 }
 
+type Reclaim = fn(
+    &Store,
+    &fastgate_store::Home,
+    &Ticket,
+    &fastgate_schedule::schedule::Reason,
+    &dyn Fn() -> fastgate_diag::Result<()>,
+) -> fastgate_diag::Result<bool>;
+
 /// The machine queue in one home, with the global config's limits.
 #[derive(Debug, Clone)]
 pub struct Queue {
@@ -101,6 +109,9 @@ pub struct Queue {
     pub disk_paths: Vec<PathBuf>,
     parent: Option<child::Parent>,
     application: Application,
+    /// Optional service owner. Called outside the admission lock, only
+    /// when a blocked request could benefit from returning a grant.
+    pub reclaim_services: Option<(fastgate_store::Home, Reclaim)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +143,7 @@ impl Queue {
             disk_paths: Vec::new(),
             parent: None,
             application: Application::Explicit,
+            reclaim_services: None,
         }
     }
 
@@ -259,6 +271,14 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
+        if let Some(parent) = &self.parent
+            && !req.ask.shared_memory.is_empty()
+        {
+            return Err(child::refused(
+                &parent.registration,
+                "shared services require a root grant",
+            ));
+        }
         let wait = wait::for_fixture(wait)?;
         let waiting_for = WaitFor(wait, interrupt);
         waiting_for.check(&req.run)?;
@@ -388,7 +408,11 @@ impl Queue {
         let mut tickets: Vec<Ticket> = scan
             .tickets
             .iter()
-            .filter(|t| t.run != own.run)
+            // A pending waiter can require exactly the bytes released
+            // by cleanup. Only existing grants compete with that helper.
+            .filter(|t| {
+                !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run)
+            })
             .cloned()
             .collect();
         tickets.extend(scan.returned_tickets());

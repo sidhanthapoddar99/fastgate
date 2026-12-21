@@ -40,3 +40,32 @@ fn resource_membership_widens_only_the_bound_rust_part() {
     assert!(!scopes.contains_key("bound"));
     assert!(scopes.contains_key("other"));
 }
+
+#[test]
+fn resource_helpers_reach_all_resource_bindings_even_on_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".fastgate/resources")).unwrap();
+    fs::write(root.join("fastgate.toml"), "").unwrap();
+    fs::create_dir(root.join(".fastgate/boundaries")).unwrap();
+    fs::write(
+        root.join(".fastgate/boundaries/api.toml"),
+        "paths=['src/**']\n[target.a]\nrunner='command'\ncommand=['true']\nresources=['one','two']",
+    )
+    .unwrap();
+    for name in ["one", "two"] {
+        fs::write(
+            root.join(format!(".fastgate/resources/{name}.yaml")),
+            "inputs: []\nstart: [{run: ['true']}]\nstop: []",
+        )
+        .unwrap();
+    }
+    let loaded = load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    let moved =
+        |path: &str| fastgate_run::verdict_cache::resource_changes(&loaded, &[path.to_owned()]);
+    assert_eq!(moved(".fastgate/resources/scripts/deep/gone.sh").len(), 2);
+    assert!(moved(".fastgate/resources/scripts-extra/gone.sh").is_empty());
+}

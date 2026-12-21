@@ -27,6 +27,8 @@ pub(super) struct Plan {
     names: Vec<PathBuf>,
     inputs: String,
     steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retained: Option<(u64, u64)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,6 +66,7 @@ impl Step {
         tool: &str,
         args: &[String],
         dir: &Path,
+        prepared: Option<&Path>,
         names: &[PathBuf],
     ) -> Result<(), String> {
         let mut words = vec![tool.to_owned()];
@@ -75,7 +78,10 @@ impl Step {
                 .components()
                 .any(|p| p == std::path::Component::ParentDir)
                 && (!path.is_absolute()
-                    || !inline && (path.starts_with(root) || path.starts_with(dir)))
+                    || !inline
+                        && (path.starts_with(root)
+                            || path.starts_with(dir)
+                            || prepared.is_some_and(|base| path.starts_with(base))))
         };
         if !args.iter().all(|arg| portable(arg, false)) {
             return Err("stop must use scripts and inputs inside the project".into());
@@ -117,7 +123,14 @@ impl Step {
             }
         }
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        Self::check_operands(root, &tool, &args, Path::new(dir), names)?;
+        Self::check_operands(
+            root,
+            &tool,
+            &args,
+            Path::new(dir),
+            env.get("FASTGATE_PREPARED").map(Path::new),
+            names,
+        )?;
         let chain = Self::programs(root, &tool, &args, &env)?;
         Ok(Self {
             tool,
@@ -146,6 +159,10 @@ impl Step {
             let (flag, value) = crate::resource_command::operand(arg);
             let path = Path::new(value);
             if !path.starts_with(dir)
+                && !self
+                    .env
+                    .get("FASTGATE_PREPARED")
+                    .is_some_and(|base| path.starts_with(base))
                 && let Ok(relative) = path.strip_prefix(root)
             {
                 *arg = format!("{flag}{}", snapshot.join(relative).display());
@@ -177,6 +194,7 @@ impl Plan {
         dir: &Claimed,
         env: &BTreeMap<String, String>,
         vars: &Bindings<'_>,
+        retained: Option<&Claimed>,
     ) -> Result<Self, String> {
         let root = &loaded.root;
         let spec = &loaded.project.resource[name].value;
@@ -188,12 +206,17 @@ impl Plan {
             names.retain(|name| !name.starts_with(area));
         }
         let mut steps = Vec::new();
-        for cmd in &spec.stop {
+        let commands = if retained.is_some() {
+            &spec.release.as_ref().ok_or("missing release")?.value
+        } else {
+            &spec.stop
+        };
+        for cmd in commands {
             let tool = program(root, cmd, &env, vars)?;
             let child = command(root, cmd, &tool, &env, vars)?;
             steps.push(Step::pin(root, tool, child, &names)?);
         }
-        if steps.is_empty() {
+        if steps.is_empty() && spec.release.is_none() {
             return Err("missing resource stop command".into());
         }
         names.extend(
@@ -208,22 +231,32 @@ impl Plan {
                 .unwrap_or(loaded.resource_path(name))
                 .to_owned(),
         );
+        // An idle service can outlive the checkout edit that invalidated it.
+        // Seal the original release inputs before it starts.
+        let snapshot = retained
+            .map(|parent| parent.claim_child("release"))
+            .transpose()?;
         let mut plan = Self {
             root: root.clone(),
             checkout: checkout(root)?,
             private,
             data: dir.identity(),
-            globs: spec.inputs.iter().map(|s| s.value.clone()).collect(),
+            globs: spec
+                .input_patterns(root)
+                .into_iter()
+                .map(|s| s.glob)
+                .collect(),
             names,
             inputs: String::new(),
             steps,
+            retained: snapshot.as_ref().map(Claimed::identity),
         };
-        plan.inputs = plan.digest(root, None)?;
+        plan.inputs = plan.digest(root, snapshot.as_ref().map(Claimed::path))?;
         Ok(plan)
     }
 
     fn digest(&self, root: &Path, copy: Option<&Path>) -> Result<String, String> {
-        if checkout(&self.root)? != self.checkout {
+        if self.retained.is_none() && checkout(&self.root)? != self.checkout {
             return Err(CHANGED.into());
         }
         let patterns: Vec<_> = self
@@ -235,7 +268,8 @@ impl Plan {
         let mut names = declared::explicit_inputs(root, &patterns, until, self.private.as_deref())
             .map_err(|_| CHANGED)?;
         names.extend(self.names.iter().cloned());
-        proof::fingerprint(root, names, until, copy)
+        let durable = self.retained.is_some() && root == self.root;
+        proof::fingerprint(root, names, until, copy.map(|path| (path, durable)))
     }
 
     pub(super) fn commands(
@@ -249,7 +283,14 @@ impl Plan {
             // Reconstruct exactly the checkout files being verified. After
             // this point a changed checkout cannot supply the actual script.
             let digest = if index == 0 {
-                self.digest(&self.root, Some(snapshot.path()))?
+                let source = self
+                    .retained
+                    .map(|id| Claimed::reopen_claim(&dir.path().join("release"), id))
+                    .transpose()?;
+                self.digest(
+                    source.as_ref().map_or(&self.root, Claimed::path),
+                    Some(snapshot.path()),
+                )?
             } else {
                 self.digest(snapshot.path(), None)?
             };

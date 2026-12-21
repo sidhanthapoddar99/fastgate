@@ -104,6 +104,7 @@ impl Work<'_> {
         let running = held
             .filter(|_| !self.loaded.project.resource.is_empty())
             .map(|lease| crate::languages::Running {
+                shared: None,
                 lease,
                 fresh: false,
                 only_go_source: false,
@@ -322,6 +323,52 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
+    pub(super) fn publish_retired(&self, batch: &mut Batch, dir: &Folder) {
+        let Some(args) = self.work.reuse else { return };
+        let runs = &self.work.loaded.config.runs;
+        let pending: Vec<_> = batch
+            .results
+            .iter_mut()
+            .filter_map(|(id, result)| {
+                let Settled::Judged(packet) = result else {
+                    return None;
+                };
+                let proof = packet.worker.evidence.as_mut()?.deferred.take()?;
+                if packet.exit != 0 {
+                    return None;
+                }
+                let width = packet.worker.document["width"].as_u64();
+                let above = id.names().1.and(runs.get(id.names().0));
+                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
+                Some(((id.run_name().to_owned(), above, width), proof))
+            })
+            .collect();
+        if pending.is_empty()
+            || batch.interrupted
+            || super::super::super::cap_clear(self.lease).is_err()
+        {
+            return;
+        }
+        let lease = self.lease.env();
+        self.work.deciding(
+            self.home,
+            dir,
+            args,
+            Some(self.lease),
+            |verdicts, config, languages| {
+                let Some(verdicts) = verdicts else {
+                    return;
+                };
+                let place = (self.work.loaded.root.as_path(), config, languages);
+                let jobs = pending
+                    .into_iter()
+                    .filter_map(|(leaf, proof)| Some((again::keyed(leaf, &lease, place)?, proof)))
+                    .collect();
+                verdicts.publish_retired(jobs);
+            },
+        );
+    }
+
     /// Takes back each reused pass whose target's files a worker of the run changed.
     pub(super) fn take_back_moved(&self, batch: &mut Batch, dir: &Folder) {
         if batch.spans.is_empty() || batch.interrupted {
@@ -375,7 +422,7 @@ impl Driver<'_, '_> {
         let report = reused_run(vec![target]);
         let shown = (dir, run.as_str());
         let (outcome, row) = self.work.reused_outcome(self.home, shown, &report, &note);
-        let mut outcome = leaf_evidence(outcome, part, &report, None);
+        let mut outcome = leaf_evidence(outcome, part, &report, None, None);
         if let Some(row) = row {
             outcome = outcome.job_timings(row);
         }

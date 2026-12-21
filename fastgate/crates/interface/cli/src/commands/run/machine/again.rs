@@ -47,7 +47,7 @@ pub(in crate::commands::run) fn moved(
 }
 
 /// `leaf` with the environment that its pass is keyed by, or `None` when nothing can key it.
-fn keyed(
+pub(super) fn keyed(
     (name, above, grant): Leaf,
     lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),

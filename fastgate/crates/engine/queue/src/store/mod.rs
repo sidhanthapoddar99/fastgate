@@ -45,6 +45,7 @@ pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod retention;
 mod services;
+pub use services::KeptService;
 
 pub use board::Board;
 pub use cpu::CpuWindow;
@@ -237,7 +238,7 @@ impl Store {
     }
 
     /// The kept folder.
-    pub(crate) fn kept(&self) -> &Path {
+    pub fn kept(&self) -> &Path {
         &self.kept
     }
 

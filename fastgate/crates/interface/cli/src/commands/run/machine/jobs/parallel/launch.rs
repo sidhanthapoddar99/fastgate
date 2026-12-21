@@ -22,8 +22,15 @@ pub(super) struct Launched {
     pub(super) verified_exec: bool,
 }
 
+pub(super) type Serve<'a> =
+    dyn Fn(fastgate_run::session::SharedRequest, fastgate_link::events::request::Reply) + Sync + 'a;
+
 /// What a worker run reports to: the run's events, and whether the run stopped it.
 pub(super) struct Watch<'a> {
+    pub(super) demand: Option<(
+        std::sync::Mutex<Option<super::services::Demand>>,
+        &'a Serve<'a>,
+    )>,
     pub(super) send: &'a mpsc::Sender<WorkerEvent>,
     pub(super) abort: &'a AtomicBool,
     pub(super) unretired: &'a std::cell::Cell<Option<String>>,
@@ -107,6 +114,7 @@ impl Driver<'_, '_> {
         let mut birth = None;
         let mut verified_exec = false;
         fastgate_base::trace::record_worker_process();
+        let mut bound = None;
         let mut observe = |pid| {
             if let Some(pid) = pid {
                 verified_exec = true;
@@ -116,11 +124,27 @@ impl Driver<'_, '_> {
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);
+                    if let Some((demand, serve)) = &watch.demand {
+                        let mut pending = fastgate_base::sync::lock(demand);
+                        if let Some(reply) =
+                            pending.as_ref().and_then(|d| d.listener.accept(pid, tick))
+                            && let Some(d) = pending.take()
+                        {
+                            bound = Some(d.request.clone());
+                            serve(d.request, reply);
+                        }
+                    }
                 }
             }
             // An interrupt stops the running workers too, so the run settles them as stopped.
             // Only a leaf whose worker was seen running counts as stopped.
-            let stop = watch.abort.load(Ordering::Acquire) || self.stop_for(&job.run);
+            // The dispatcher may be retiring an unrelated service. Keep
+            // observing this client's own services on its supervisor thread.
+            let stop = watch.abort.load(Ordering::Acquire)
+                || self.stop_for(&job.run)
+                || bound
+                    .as_ref()
+                    .is_some_and(fastgate_run::session::SharedRequest::lost);
             if stop
                 && verified_exec
                 && let Some(id) = leaf

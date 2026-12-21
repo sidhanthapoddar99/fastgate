@@ -1,4 +1,4 @@
-use super::{In, ResourceGrant, Server};
+use super::{ResourceGrant, Server, copies::Copies};
 use crate::machine::WorkCheck;
 use crate::resource_command::{command, environment, identity, program};
 use fastgate_base::fs::claimed::Claimed;
@@ -14,8 +14,11 @@ pub(super) struct Worker<'a> {
     pub(super) grant: &'a dyn ResourceGrant,
     pub(super) capture: &'a Arc<Session>,
     pub(super) held: &'a mut Vec<fastgate_resources::Entry>,
+    pub(super) uncertain: &'a Arc<std::sync::atomic::AtomicBool>,
     pub(super) servers: &'a mut Vec<Server>,
     pub(super) until: Instant,
+    pub(super) server_until: Instant,
+    pub(super) cancelled: Option<&'a std::sync::atomic::AtomicBool>,
 }
 
 impl Worker<'_> {
@@ -24,25 +27,35 @@ impl Worker<'_> {
         intent: Option<super::cleanup::Intent<'_>>,
         spec: &ResourceDef,
         verified: Option<&str>,
-        bound: &mut BTreeMap<String, String>,
-        t: &In<'_>,
-    ) -> Result<(), String> {
-        let env = environment();
-        let check = t
-            .share
-            .work_check()
-            .ok_or("missing worker admission check")?;
-        let answer = self.answer(spec, verified, &env, &check)?;
-        let prepared = self.prepare(spec, &env, answer.as_deref(), &check)?;
+        copies: &mut Copies<'_>,
+        check: WorkCheck,
+    ) -> Result<Option<String>, String> {
+        self.remaining()?;
+        let mut env = environment();
+        let value = copies
+            .answer
+            .get_or_init(|| self.answer(spec, verified, &env, &check))
+            .clone()?;
+        let answer = value.as_deref();
+        let generation = if copies.warm.is_some() {
+            copies.shared.take()
+        } else {
+            (spec.share == fastgate_workspace::config::keys::resource::Share::Run)
+                .then(|| self.generation(spec, answer))
+                .transpose()?
+        };
+        let (service, prepared) = match copies.warm.clone() {
+            Some((id, dir)) => (Some(id), Some(dir)),
+            None => (
+                None,
+                self.prepare(spec, &env, answer, &check, &copies.seed)?,
+            ),
+        };
         let id = intent
             .as_ref()
             .map(|i| i.entry.token.clone())
             .unwrap_or_else(fastgate_base::RunId::generate);
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .and_then(|s| s.local_addr())
-            .map_err(|_| "cannot allocate a loopback port")?
-            .port()
-            .to_string();
+        let port = port()?;
         let path = self
             .dir
             .path()
@@ -50,18 +63,21 @@ impl Worker<'_> {
             .ok_or("non UTF-8 resource directory")?;
         let vars = Bindings {
             id: Some(id.as_str()),
+            generation: service.as_deref(),
             dir: Some(path),
             prepared: prepared.as_deref(),
             port: Some(&port),
             output: None,
-            identity: answer.as_deref(),
+            identity: answer,
         };
+        copies.begin(&mut env);
         if let Some(intent) = intent {
             self.capture.recovery_scope()?;
             self.held
-                .push(intent.register(self.grant, self.dir, &env, &vars)?);
+                .push(intent.register(None, self.dir, &env, &vars)?);
         }
-        self.steps(spec, &env, &check, vars, bound)
+        self.steps(spec, &env, &check, vars, copies)?;
+        Ok(generation)
     }
 
     pub(super) fn answer(
@@ -94,7 +110,7 @@ impl Worker<'_> {
         env: &BTreeMap<String, String>,
         check: &WorkCheck,
         vars: Bindings<'_>,
-        bound: &mut BTreeMap<String, String>,
+        copies: &mut Copies<'_>,
     ) -> Result<(), String> {
         let mut step_env = env.clone();
         let steps = spec.start.value.iter().chain(&spec.ready);
@@ -112,7 +128,8 @@ impl Worker<'_> {
                     self.capture.clone(),
                     child,
                     check.clone(),
-                    self.until,
+                    self.server_until,
+                    self.uncertain.clone(),
                 )?);
                 continue;
             }
@@ -123,7 +140,8 @@ impl Worker<'_> {
             };
             let tool = program(self.root, cmd, &step_env, &vars)?;
             let child = command(self.root, cmd, &tool, &step_env, &vars)?;
-            self.execute(cmd, &child, &**check)?;
+            let last = i + 1 == spec.start.value.len() + spec.ready.len();
+            let bound = copies.run(child, last, |child| self.execute(cmd, child, &**check))?;
             let bytes = self
                 .dir
                 .read_bounded(&file, 64 * 1024)?
@@ -134,8 +152,14 @@ impl Worker<'_> {
         Ok(())
     }
 
+    pub(super) fn interrupted(&self) -> bool {
+        self.cancelled
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+            || self.grant.cancelled()
+    }
+
     pub(super) fn remaining(&self) -> Result<std::time::Duration, String> {
-        if self.grant.cancelled() || self.servers.iter().any(Server::ended) {
+        if self.interrupted() || self.servers.iter().any(Server::ended) {
             return Err("resource startup interrupted".into());
         }
         self.until
@@ -155,20 +179,24 @@ impl Worker<'_> {
             None,
             check,
             &mut |_| {
-                self.grant.cancelled()
+                self.interrupted()
                     || Instant::now() >= self.until
                     || self.servers.iter().any(Server::ended)
             },
         );
-        if out.retired != Retired::Proved || !matches!(out.exit, Ok(ObservedExit::Exited(Some(0))))
-        {
+        if out.retired != Retired::Proved {
+            self.uncertain
+                .store(true, std::sync::atomic::Ordering::Release);
+            return Err("resource command retirement could not be confirmed".into());
+        }
+        if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             return Err(format!("resource command failed at {}", cmd.run.source));
         }
         Ok(())
     }
 }
 
-fn exports(
+pub(super) fn exports(
     bytes: &[u8],
     bound: &mut BTreeMap<String, String>,
     step_env: &mut BTreeMap<String, String>,
@@ -188,4 +216,12 @@ fn exports(
         step_env.insert(key.into(), value.into());
     }
     Ok(())
+}
+
+pub(super) fn port() -> Result<String, String> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|s| s.local_addr())
+        .map_err(|_| "cannot allocate a loopback port")?
+        .port()
+        .to_string())
 }

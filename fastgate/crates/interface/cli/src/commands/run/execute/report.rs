@@ -156,7 +156,7 @@ impl Plan<'_> {
             .diagnostics(diags)
             .exit(worst(&report));
         let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
-        let outcome = worker_evidence(outcome, job, &report, stale_shared);
+        let outcome = worker_evidence(outcome, job, &report, verdicts.deferred, stale_shared);
         with_timings(
             self.ctx,
             self.home,

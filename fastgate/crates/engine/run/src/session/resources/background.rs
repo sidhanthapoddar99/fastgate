@@ -14,7 +14,9 @@ use std::{
 };
 
 pub(super) struct Server {
+    pub(super) ended: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    uncertain: Arc<AtomicBool>,
     exit: Option<ExitWaiter>,
     until: Instant,
     thread: Option<JoinHandle<ObservedRun>>,
@@ -26,15 +28,18 @@ impl Server {
         command: Command,
         check: WorkCheck,
         until: Instant,
+        uncertain: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
+        let ended = Arc::new(AtomicBool::new(false));
+        let done = ended.clone();
         let (notify, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("resource-server".into())
             .spawn(move || {
                 let mut notify = Some(notify);
-                capture.run_redirected_observed(
+                let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
                     None,
@@ -51,11 +56,15 @@ impl Server {
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
-                )
+                );
+                done.store(true, Ordering::Release);
+                result
             })
             .map_err(|_| "cannot supervise background resource")?;
         let mut server = Self {
+            ended,
             stopping,
+            uncertain,
             exit: None,
             until,
             thread: Some(thread),
@@ -89,7 +98,11 @@ impl Server {
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
-        let result = thread.join().map_err(|_| "resource supervisor failed")?;
+        let joined = thread.join();
+        if !matches!(&joined, Ok(result) if result.retired == Retired::Proved) {
+            self.uncertain.store(true, Ordering::Release);
+        }
+        let result = joined.map_err(|_| "resource supervisor failed")?;
         if expired && result.retired == Retired::Proved {
             return Err("resource deadline expired before the test retired".into());
         }
@@ -118,11 +131,38 @@ mod tests {
         let mut child = Command::new("python3");
         child.args(["-c", "import signal; signal.pause()"]);
         let until = Instant::now() + Duration::from_secs(1);
-        let mut server = Server::start(capture, child, Arc::new(|_, _, go| go()), until).unwrap();
+        let mut server = Server::start(
+            capture,
+            child,
+            Arc::new(|_, _, go| go()),
+            until,
+            Default::default(),
+        )
+        .unwrap();
         let (_send, wait) = mpsc::channel::<()>();
         let _ = wait.recv_timeout(until.saturating_duration_since(Instant::now()));
         server.request_stop();
         assert!(server.join(Instant::now()).is_err());
+    }
+
+    #[test]
+    fn panicking_supervisor_does_not_prove_resource_retirement() {
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let mut workers = super::super::Workers::new(Session::new().unwrap(), until);
+        workers
+            .held
+            .push(fastgate_resources::Owner::new("fixture", "service", "run", 1).intent("mail", 1));
+        workers.servers.push(Server {
+            uncertain: workers.uncertain.clone(),
+            ended: Default::default(),
+            stopping: Default::default(),
+            exit: None,
+            until,
+            thread: Some(thread::spawn(|| panic!("supervisor lost"))),
+        });
+        let uncertain = workers.uncertain.clone();
+        let _ = workers.retire(None, true);
+        assert!(uncertain.load(Ordering::Acquire));
     }
 
     #[test]
@@ -135,7 +175,9 @@ mod tests {
         let fake = |wait: bool, stopping: Arc<AtomicBool>| {
             let signal = slow.clone();
             Server {
+                ended: Default::default(),
                 stopping,
+                uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
                 thread: Some(thread::spawn(move || {
@@ -153,9 +195,12 @@ mod tests {
             }
         };
         let workers = super::super::Workers {
+            uncertain: Default::default(),
+            loss: Vec::new(),
             held: Vec::new(),
             servers: vec![fake(false, first), fake(true, Arc::default())],
             folders: vec![],
+            secrets: Vec::new(),
             exports: Default::default(),
             until,
             capture,

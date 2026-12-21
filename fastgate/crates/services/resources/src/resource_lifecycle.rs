@@ -157,3 +157,37 @@ fn ready_only_accepts_a_loopback_mapping_and_http_success() {
         assert!(!successful(line));
     }
 }
+
+#[test]
+fn warm_copy_receipt_cannot_be_reclassified_or_moved_to_another_service() {
+    let owner = Owner::new("home", "command", "run", 7);
+    let mut entry = owner.intent("store", 1024);
+    let id = "a".repeat(64);
+    let mut service = Owner::new("home", "generation/1", &id, 8).intent("store", 1024);
+    service.stop = Some(Stop {
+        folder: (1, 2),
+        data: (1, 3),
+        order: 0,
+        runner_memory: 8 << 30,
+        cleanup_scope: None,
+        retried: false,
+        phase: Phase::Ready {
+            digest: "f".repeat(64),
+        },
+    });
+    assert_eq!(
+        service.stop.as_ref().unwrap().recovery_memory(true),
+        256 << 20
+    );
+    entry.pin = Some(Pin::for_service(&service).unwrap());
+    let encoded = entry.encode().unwrap();
+    let prefix = Entry::home_prefix("home");
+    let pool = format!("{prefix}copy/{id}/");
+    assert!(encoded.starts_with(&service.copy_prefix()));
+    assert_eq!(service.copy_prefix(), format!("{pool}{}/", service.token));
+    let read = |text: &str| Entry::decode(text, "home", "run", 7);
+    assert!(read(&encoded).unwrap().is_some());
+    assert!(read(&encoded.replacen(service.token.as_str(), "different", 1)).is_err());
+    assert!(read(&encoded.replacen(&pool, &prefix, 1)).is_err());
+    assert!(read(&encoded.replacen(&id, &"b".repeat(64), 1)).is_err());
+}

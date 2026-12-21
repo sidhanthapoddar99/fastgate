@@ -373,6 +373,7 @@ fn render(
             document,
             diagnostics,
             evidence: Some(crate::frame::worker::JobEvidence {
+                deferred: None,
                 reason: cause,
                 filter_missed,
                 unmatched,
@@ -663,6 +664,7 @@ mod tests {
                     } else { json!([]) },
                 }),
                 evidence: Some(crate::frame::worker::JobEvidence {
+                    deferred: None,
                     reason: None,
                     filter_missed: missed,
                     unmatched: Vec::new(),
@@ -697,6 +699,7 @@ mod tests {
         .unwrap()
         .config;
         let batch = Batch {
+            services: Default::default(),
             width: 1,
             peak_width: 1,
             capacity_changed: false,

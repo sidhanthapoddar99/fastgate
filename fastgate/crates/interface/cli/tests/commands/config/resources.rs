@@ -244,3 +244,102 @@ mod live;
 
 #[cfg(target_os = "linux")]
 mod prepare;
+
+#[test]
+fn resource_helpers_warn_on_outside_scripts_even_when_listed() {
+    let p = example();
+    let root = p.dir.path();
+    for file in ["direct", "shell.sh", "nested.py", "data.sh"] {
+        common::write_script(&root.join(file), "#!/bin/sh\ntouch invoked\n");
+    }
+    std::fs::write(
+        root.join(".fastgate/resources/mail.yaml"),
+        r#"inputs: [direct, shell.sh, data.sh]
+start:
+  - run: [./direct]
+  - run: [sh, shell.sh]
+  - run: [sh, -c, 'python3 nested.py']
+  - run: [cat, data.sh]
+stop: []
+"#,
+    )
+    .unwrap();
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(
+        out.status.success() && !root.join("invoked").exists(),
+        "{doc}"
+    );
+    let warnings: Vec<_> = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "FG2062")
+        .collect();
+    assert_eq!(warnings.len(), 3, "{doc}");
+    for file in ["direct", "shell.sh", "nested.py"] {
+        assert!(
+            warnings.iter().any(|d| {
+                let cause = d["cause"].as_str().unwrap();
+                cause.contains(file)
+                    && cause.contains(".fastgate/resources/scripts/")
+                    && cause.contains("inputs")
+            }),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn resource_helpers_inside_the_folder_need_no_extra_declaration() {
+    let p = example();
+    let root = p.dir.path();
+    common::write(root, ".fastgate/resources/scripts/inside.sh", "exit 0");
+    std::fs::write(
+        root.join(".fastgate/resources/mail.yaml"),
+        "inputs: []\nstart: [{run: [sh, .fastgate/resources/scripts/inside.sh]}]\nstop: []",
+    )
+    .unwrap();
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(
+        out.status.success() && !doc.to_string().contains("FG2062"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn warm_resource_checks_the_release_script() {
+    let p = example();
+    let root = p.dir.path();
+    common::write(
+        root,
+        ".fastgate/resources/first.yaml",
+        "inputs: []\nstart: [{run: [touch, launched]}]\nstop: []",
+    );
+    common::write(
+        root,
+        ".fastgate/resources/mail.yaml",
+        r#"inputs: []
+prepare: [{run: [touch, prepared]}]
+release: [{run: [sh, cleanup.sh]}]
+max-copies: 3
+start: [{run: [touch, launched]}]
+ready: [{run: ['true']}]
+stop: []
+"#,
+    );
+    common::write(root, "cleanup.sh", "exit 0");
+    let path = root.join(".fastgate/boundaries/api.toml");
+    std::fs::write(
+        &path,
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("['mail']", "['first','mail']"),
+    )
+    .unwrap();
+    common::commit(root, "warm resource");
+    let (doc, out) = p.json(&["check", "--json"], &[]);
+    assert!(
+        out.status.success() && doc.to_string().contains("cleanup.sh"),
+        "{doc}"
+    );
+}

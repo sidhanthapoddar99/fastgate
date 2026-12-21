@@ -1,0 +1,250 @@
+//! A kept preparation and its private copies have independent lifetimes.
+use super::*;
+
+const SERVICE: &str = r#"inputs: [seed.txt]
+max-copies: 2
+prepare:
+  - run: [sh, .fastgate/resources/scripts/service.sh, build]
+    env: {EVENTS: 'ROOT'}
+  - run: [sh, .fastgate/resources/scripts/service.sh, migrate]
+release:
+  - run: [sh, .fastgate/resources/scripts/service.sh, release]
+    env: {EVENTS: 'ROOT'}
+start:
+  - run: [sh, .fastgate/resources/scripts/service.sh, start]
+    env: {EVENTS: 'ROOT'}
+ready:
+  - run: [sh, .fastgate/resources/scripts/service.sh, ready]
+    env: {EVENTS: 'ROOT'}
+stop:
+  - run: [sh, .fastgate/resources/scripts/service.sh, stop]
+    env: {EVENTS: 'ROOT'}
+"#;
+
+const TOOL: &str = r#"set -eu
+g=$FASTGATE_GENERATION
+s=$FASTGATE_PREPARED
+case "$1" in
+build)
+    test "$g" = "$FASTGATE_ID" && test "$s" = "$FASTGATE_DIR" || exit 1
+    test -z "${FASTGATE_COPY-}"
+    echo "build $g" >> "$EVENTS/log"
+    echo "$g" > "$s/owner"
+    echo "ADMIN_TOKEN=private-build-input" > "$FASTGATE_ENV"
+    test ! -f "$EVENTS/broken"
+    ;;
+migrate)
+    test "$ADMIN_TOKEN" = private-build-input
+    cp seed.txt "$s/template"
+    ;;
+ready)
+    test -z "${ADMIN_TOKEN-}"
+    if test -z "${FASTGATE_COPY-}"; then
+        echo "probe $g" >> "$EVENTS/log"
+        test "$g" = "$FASTGATE_ID"
+        test "$(cat "$s/owner")" = "$g"
+        test ! -f "$EVENTS/unhealthy"
+        test ! -f "$s/dead"
+    else
+        test "$COPY_ID" = "$FASTGATE_ID"
+    fi
+    ;;
+start)
+    test -z "${ADMIN_TOKEN-}"
+    test "$g" != "$FASTGATE_ID"
+    test "$(cat "$s/owner")" = "$g"
+    echo "start $g" >> "$EVENTS/log"
+    cp "$s/template" "$FASTGATE_DIR/data"
+    echo "$FASTGATE_ID" > "$FASTGATE_DIR/copy"
+    printf 'PRIVATE_FILE=%s/data\nCOPY_ID=%s\n' "$FASTGATE_DIR" "$FASTGATE_ID" > "$FASTGATE_ENV"
+    test ! -f "$EVENTS/fail-start"
+    ;;
+stop)
+    test -z "${ADMIN_TOKEN-}"
+    test -e "$FASTGATE_DIR/copy" || exit 0
+    test "$(cat "$FASTGATE_DIR/copy")" = "$FASTGATE_ID"
+    test -f "$s/owner"
+    test ! -e "$EVENTS/blocked"
+    echo "stop $g" >> "$EVENTS/log"
+    if test -e "$EVENTS/poison"; then touch "$s/dead"; fi
+    rm "$FASTGATE_DIR/copy"
+    ;;
+release)
+    test -z "${FASTGATE_COPY-}${ADMIN_TOKEN-}"
+    test "$g" = "$FASTGATE_ID"
+    test -f "$s/owner" || exit 0
+    test "$(cat "$s/owner")" = "$g"
+    echo "release $g" >> "$EVENTS/log"
+    test ! -f "$EVENTS/no-release"
+    rm "$s/owner"
+    ;;
+esac
+"#;
+const CLIENT: &str = r#"set -eu
+test -z "${FASTGATE_GENERATION-}${FASTGATE_PREPARED-}${ADMIN_TOKEN-}"
+cat "$PRIVATE_FILE" >> "$LOG"
+echo dirty > "$PRIVATE_FILE"
+"#;
+const RUN: &[&str] = &["run", "a", "--no-cache", "--json"];
+const GC: &[&str] = &["resources", "gc", "--json"];
+
+fn warm(recipe: &str, check: impl FnOnce(&Project, &Path, &Path, &[(&str, &str)])) {
+    let storage = tempfile::tempdir().unwrap();
+    let root = storage.path();
+    with_fixture(
+        &recipe.replace("ROOT", root.to_str().unwrap()),
+        |p, log, env| {
+            common::write(p.dir.path(), ".fastgate/resources/scripts/service.sh", TOOL);
+            common::write(p.dir.path(), "seed.txt", "one\n");
+            common::write(p.dir.path(), "client.sh", CLIENT);
+            common::commit(p.dir.path(), "warm service");
+            check(p, root, log, env);
+        },
+    );
+}
+
+fn run(p: &Project, args: &[&str], env: &[(&str, &str)]) {
+    let (doc, out) = p.json(args, env);
+    assert!(out.status.success(), "{doc}");
+}
+
+fn entries(root: &Path, phase: &str) -> Vec<String> {
+    fs::read_to_string(root.join("log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|s| {
+            let (name, id) = s.split_once(' ')?;
+            (name == phase).then(|| id.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn warm_service_reuses_the_server_and_rebuilds_after_an_input_edit() {
+    warm(SERVICE, |p, root, log, env| {
+        run(p, &["run", "a", "--json"], env);
+        let before = fs::read_to_string(root.join("log")).unwrap();
+        common::assert_reused(&p.json(&["run", "a", "--json"], env).0, &["a"]);
+        assert_eq!(fs::read_to_string(root.join("log")).unwrap(), before);
+        run(p, RUN, env);
+        assert_eq!(entries(root, "build").len(), 1);
+        assert_eq!(entries(root, "probe").len(), 2);
+        assert!(entries(root, "release").is_empty());
+        common::write(p.dir.path(), "seed.txt", "two\n");
+        common::commit(p.dir.path(), "changed seed");
+        run(p, RUN, env);
+        let built = entries(root, "build");
+        assert_eq!(built.len(), 2);
+        assert_ne!(built[0], built[1]);
+        assert_eq!(entries(root, "release"), built[..1]);
+        assert_eq!(entries(root, "start"), entries(root, "stop"));
+        assert_eq!(fs::read_to_string(log).unwrap(), "one\none\ntwo\n");
+        run(p, GC, env);
+        assert_eq!(entries(root, "release"), built);
+        assert!(
+            p.json(&["resources", "status", "--json"], env).0["resources"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn warm_service_releases_partial_preparation_and_never_retries_start() {
+    for (file, starts) in [("broken", 0), ("fail-start", 1)] {
+        warm(SERVICE, |p, root, log, env| {
+            fs::write(root.join(file), "").unwrap();
+            assert!(!p.run(RUN, env).status.success());
+            assert_eq!(entries(root, "build").len(), 1);
+            assert_eq!(entries(root, "start").len(), starts);
+            assert!(!log.exists());
+            if starts == 0 {
+                assert_eq!(entries(root, "release").len(), 1);
+            }
+            run(p, GC, env);
+            assert_eq!(entries(root, "release"), entries(root, "build"));
+        });
+    }
+}
+
+#[test]
+fn warm_service_replaces_an_unhealthy_generation_once() {
+    warm(SERVICE, |p, root, log, env| {
+        fs::write(root.join("poison"), "").unwrap();
+        run(p, RUN, env);
+        fs::remove_file(root.join("poison")).unwrap();
+        run(p, RUN, env);
+        assert_eq!(entries(root, "build").len(), 2);
+        assert_eq!(entries(root, "release").len(), 1);
+        fs::write(root.join("unhealthy"), "").unwrap();
+        assert!(!p.run(RUN, env).status.success());
+        assert_eq!(entries(root, "build").len(), 3);
+        assert_eq!(entries(root, "release").len(), 3);
+        assert_eq!(fs::read_to_string(log).unwrap(), "one\none\n");
+    });
+}
+
+#[test]
+fn warm_service_does_not_release_before_a_failed_stop_recovers() {
+    warm(SERVICE, |p, root, log, env| {
+        fs::write(root.join("blocked"), "").unwrap();
+        assert!(!p.run(RUN, env).status.success());
+        assert!(log.exists());
+        assert!(!p.run(GC, env).status.success());
+        assert!(entries(root, "release").is_empty());
+        fs::remove_file(root.join("blocked")).unwrap();
+        run(p, GC, env);
+        assert_eq!(entries(root, "stop"), entries(root, "build"));
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+    });
+}
+
+#[test]
+fn warm_run_sharing_uses_one_copy_until_both_targets_finish() {
+    warm(&format!("share: run\n{SERVICE}"), |p, root, log, env| {
+        common::write(
+            p.dir.path(),
+            "client.sh",
+            "cat \"$PRIVATE_FILE\" >> \"$LOG\"",
+        );
+        common::commit(p.dir.path(), "read only");
+        run(p, &["run", "a", "b", "--json"], env);
+        assert_eq!(entries(root, "build").len(), 1);
+        assert_eq!(entries(root, "start").len(), 1);
+        assert_eq!(entries(root, "stop").len(), 1);
+        assert_eq!(fs::read_to_string(log).unwrap(), "one\none\n");
+        run(p, GC, env);
+    });
+}
+
+#[test]
+fn warm_release_runs_its_original_helper_after_a_checkout_edit() {
+    warm(SERVICE, |p, root, _, env| {
+        run(p, RUN, env);
+        let edited = TOOL.replace("echo \"release", "echo \"changed");
+        common::write(
+            p.dir.path(),
+            ".fastgate/resources/scripts/service.sh",
+            &edited,
+        );
+        common::commit(p.dir.path(), "change release helper");
+        run(p, GC, env);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+        assert!(entries(root, "changed").is_empty());
+    });
+}
+
+mod faults;
+mod idle;
+mod overlap;
+mod pressure;
+
+fn queue(env: &[(&str, &str)]) -> fastgate_queue::Store {
+    let runtime = env
+        .iter()
+        .find(|v| v.0 == "FASTGATE_PRIVATE_QUEUE")
+        .unwrap()
+        .1;
+    fastgate_queue::Store::at(&Path::new(runtime).join("fastgate/queue")).unwrap()
+}

@@ -67,7 +67,7 @@ impl Walk {
     }
 
     /// Check the listing already observed by the resource glob, including unmatched entries.
-    pub(super) fn invalid_resource_entry(&self) -> Option<PathBuf> {
+    pub(super) fn invalid_resource_entry(&self, scripts: &Path) -> Option<PathBuf> {
         if let Some(link) = self.links.first() {
             return Some(link.clone());
         }
@@ -77,8 +77,13 @@ impl Walk {
             };
             files.iter().find_map(|(name, kind)| {
                 let path = Path::new(name);
-                (!kind.is_dir()
-                    && (!kind.is_file() || path.extension().is_none_or(|ext| ext != "yaml")))
+                let helper = dir.starts_with(scripts);
+                let private =
+                    helper && (fastgate_base::forbidden(path) || path == Path::new(".git"));
+                (private
+                    || !kind.is_dir()
+                        && (!kind.is_file()
+                            || (!helper && path.extension().is_none_or(|ext| ext != "yaml"))))
                 .then(|| dir.join(name))
             })
         })

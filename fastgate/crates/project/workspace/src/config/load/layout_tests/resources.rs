@@ -311,7 +311,7 @@ fn command_resource_refuses_old_fields_and_unavailable_phases() {
     for extra in [
         "kind: container",
         "image: name",
-        "share: run",
+        "share: global",
         "prepare: [{run: [seed], background: true}]",
         "postgres: {}",
         "depends_on: []",
@@ -366,4 +366,93 @@ fn resource_prepare_commands_can_only_bind_preparation_values() {
     }
     let missing = SERVICE.replace("{port}", "{prepared}");
     assert!(!refused(&[(MAIL, &missing), (API, &api(BOUND))]).is_empty());
+}
+
+#[test]
+fn shared_lifetime_is_opt_in_for_each_resource() {
+    let service = format!("share: run\n{SERVICE}");
+    loads(&[(MAIL, &service), (API, &api(BOUND))]);
+}
+
+#[test]
+fn resource_helpers_are_data_even_when_named_yaml() {
+    let loaded = loads(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (
+            ".fastgate/resources/scripts/deep/build",
+            "#!/bin/sh\nexit 0\n",
+        ),
+        (".fastgate/resources/scripts/mail.yaml", "not a resource"),
+        (".fastgate/resources/scripts/manifest.json", "{}"),
+    ]);
+    assert_eq!(loaded.project.resource.len(), 1);
+    refused(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (".fastgate/resources/scripts-extra/runner.sh", ""),
+    ]);
+    refused(&[
+        (MAIL, SERVICE),
+        (API, &api(BOUND)),
+        (".fastgate/resources/team/scripts/runner.sh", ""),
+    ]);
+}
+
+#[cfg(unix)]
+#[test]
+fn resource_helper_links_are_rejected_before_use() {
+    let (dir, _) = project(&[(MAIL, SERVICE), (API, &api(BOUND)), ("unrelated", "")]);
+    let root = dir.path();
+    let path = root.join(".fastgate/resources/scripts");
+    std::fs::create_dir_all(&path).unwrap();
+    std::os::unix::fs::symlink(root.join("unrelated"), path.join("build")).unwrap();
+    assert!(
+        load(&LoadOptions::files_only(Find::File(
+            root.join("fastgate.toml")
+        )))
+        .is_err()
+    );
+}
+
+#[test]
+fn multiple_resource_copies_are_private_and_need_a_final_ready_command() {
+    let recipe = format!("copies: 3\n{SERVICE}ready: [{{run: [publish]}}]\n");
+    loads(&[(MAIL, &recipe), (API, &api(BOUND))]);
+    for wrong in [
+        recipe.replace("copies: 3", "copies: 0"),
+        format!("share: run\n{recipe}"),
+        format!("copies: 3\n{SERVICE}"),
+    ] {
+        let errors = refused(&[(MAIL, &wrong), (API, &api(BOUND))]);
+        assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
+    }
+}
+
+#[test]
+fn warm_resource_phases_and_limits_are_checked_at_the_source() {
+    let recipe = r#"inputs: []
+prepare: [{run: [build, "{generation}", "{id}", "{port}", "{dir}", "{prepared}", "{output}"]}]
+release: [{run: [retire, "{id}", "{dir}", "{generation}", "{prepared}"]}]
+copies: 2
+max-copies: 2
+start: [{run: [copy, "{generation}", "{prepared}"]}]
+ready: [{run: [probe, "{generation}"]}]
+stop: [{run: [drop, "{generation}"]}]
+"#;
+    loads(&[(MAIL, recipe), (API, &api(BOUND))]);
+    for wrong in [
+        recipe.replace("max-copies: 2", "max-copies: 1"),
+        recipe.replace("max-copies: 2", "max-copies: 0"),
+        recipe.replace("[retire,", r#"[retire, "{output}","#),
+        recipe.replace(recipe.lines().nth(2).unwrap(), "release: []"),
+        format!("max-copies: 2\n{SERVICE}"),
+        format!("release: [{{run: [retire]}}]\n{SERVICE}ready: [{{run: [probe]}}]\n"),
+        format!("prepare: [{{run: [build]}}]\nrelease: [{{run: [retire]}}]\n{SERVICE}"),
+        SERVICE.replace("{port}", "{generation}"),
+        format!("prepare: [{{run: [build, '{{generation}}']}}]\n{SERVICE}"),
+    ] {
+        let errors = refused(&[(MAIL, &wrong), (API, &api(BOUND))]);
+        assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
+    }
 }

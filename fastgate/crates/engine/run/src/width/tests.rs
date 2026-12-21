@@ -67,7 +67,7 @@ fn pooled(
         width,
         active,
         parallel,
-        ready.iter().map(|(name, kind)| (*name, kind, None)),
+        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
         |leaf: &&str, others: &[&&str]| {
             folder(leaf).is_some_and(|key| {
                 running.contains(&key) || others.iter().any(|other| folder(other) == Some(key))
@@ -285,7 +285,7 @@ fn backfill_only_the_jobs_expected_to_finish_before_the_next_release() {
         8,
         &[6],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind, None)),
+        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
         |_, _| false,
         |name, lead| {
             assert!(lead.is_none() || lead.copied() == Some("quick"));
@@ -306,7 +306,7 @@ fn the_first_job_chosen_in_the_walk_can_close_the_backfill_window() {
         8,
         &[2],
         true,
-        ready.iter().map(|(name, kind)| (*name, kind, None)),
+        ready.iter().map(|(name, kind)| (*name, kind, None, 1)),
         |_, _| false,
         |_, lead| lead.copied() != Some("unknown"),
     );
@@ -318,8 +318,8 @@ fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone()
     let service = rust(Some(8));
     let compiler = rust(Some(6));
     let jobs = [
-        ("db", &service, NonZeroU32::new(2)),
-        ("build", &compiler, None),
+        ("db", &service, NonZeroU32::new(2), 1),
+        ("build", &compiler, None, 1),
     ];
     let assign = |count| {
         split(
@@ -338,7 +338,7 @@ fn a_service_uses_measured_cores_beside_a_compiler_and_can_use_the_lease_alone()
 #[test]
 fn spare_cores_return_to_service_clients_within_their_caps_and_the_live_grant() {
     let db = command(Some(3));
-    let ready = [("db", &db, NonZeroU32::new(1)), ("tool", &db, None)];
+    let ready = [("db", &db, NonZeroU32::new(1), 1), ("tool", &db, None, 1)];
     let assign = |used| split(8, &[used], true, ready, |_, _| false, |_, _| false);
     assert_eq!(
         assign(4),
@@ -355,7 +355,10 @@ fn spare_cores_return_to_service_clients_within_their_caps_and_the_live_grant() 
 fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
     let api = go(Some(8));
     let build = rust(None);
-    let ready = [("build", &build, None), ("api", &api, NonZeroU32::new(1))];
+    let ready = [
+        ("build", &build, None, 1),
+        ("api", &api, NonZeroU32::new(1), 1),
+    ];
     let assign = |used| split(8, &[used], true, ready, |_, _| false, |_, _| false);
     assert_eq!(assign(0), BTreeMap::from([("build", 4), ("api", 4)]));
     assert_eq!(
@@ -363,4 +366,16 @@ fn a_share_recorded_on_one_thread_does_not_hold_a_fixed_suite_there() {
         BTreeMap::from([("build", 1)]),
         "the suite waits for half its cap"
     );
+}
+
+#[test]
+fn copy_batches_wait_for_the_full_width_even_with_a_small_measured_share() {
+    let command = command(Some(3));
+    let jobs = [
+        ("a", &command, NonZeroU32::new(1), 3),
+        ("b", &command, None, 3),
+    ];
+    let assign = |used| split(4, &[used], true, jobs, |_, _| false, |_, _| false);
+    assert_eq!(assign(0), BTreeMap::from([("a", 3)]));
+    assert!(assign(2).is_empty());
 }

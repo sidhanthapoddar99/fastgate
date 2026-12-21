@@ -61,6 +61,15 @@ pub(super) fn references(
 }
 
 fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
+    if let Some(n) = &def.copies
+        && n.value.get() > 1
+        && (def.share != crate::config::keys::resource::Share::PerWorker || def.ready.is_empty())
+    {
+        faults.push(n.diagnostic(
+            &code::BAD_VALUE,
+            "multiple copies require per-worker sharing and a ready command",
+        ));
+    }
     for input in &def.inputs {
         if let Err(why) = crate::select::matcher::project_glob(&input.value) {
             faults.push(input.diagnostic(&code::BAD_VALUE, why));
@@ -77,26 +86,16 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
     }
     let prepared = (!def.prepare.is_empty()).then_some("");
     let identity = def.identity.as_ref().map(|_| "");
-    for cmd in &def.prepare {
-        command(
-            cmd,
-            &Bindings {
-                prepared,
-                identity,
-                ..Default::default()
-            },
-            false,
-            faults,
-        );
-    }
     let mut bound = Bindings {
         prepared,
+        generation: def.release.as_ref().map(|_| ""),
         id: Some(""),
         dir: Some(""),
         port: Some(""),
         output: Some(""),
         identity,
     };
+    generation(def, &bound, faults);
     for (index, cmd) in def.start.value.iter().enumerate() {
         let last = index + 1 == def.start.value.len();
         let output = (!cmd.background.as_ref().is_some_and(|b| b.value)).then_some("");
@@ -117,6 +116,40 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
     bound.output = None;
     for cmd in &def.stop {
         command(cmd, &bound, false, faults);
+    }
+}
+
+fn generation(def: &ResourceDef, bound: &Bindings<'_>, faults: &mut Vec<Diagnostic>) {
+    if let Some(limit) = &def.max_copies {
+        if def.release.is_none() {
+            faults
+                .push(limit.diagnostic(&code::BAD_VALUE, "max-copies requires a release command"));
+        } else if limit.value.get() < def.copy_count() {
+            faults.push(limit.diagnostic(&code::BAD_VALUE, "copies exceeds max-copies"));
+        }
+    }
+    let files = Bindings {
+        prepared: bound.prepared,
+        identity: bound.identity,
+        ..Default::default()
+    };
+    let prepare = if def.release.is_some() { bound } else { &files };
+    for cmd in &def.prepare {
+        command(cmd, prepare, false, faults);
+    }
+    let Some(release) = &def.release else { return };
+    if release.value.is_empty() || def.prepare.is_empty() || def.ready.is_empty() {
+        faults.push(release.diagnostic(
+            &code::BAD_VALUE,
+            "a live resource requires nonempty prepare, ready and release commands",
+        ));
+    }
+    let retire = Bindings {
+        output: None,
+        ..*bound
+    };
+    for cmd in &release.value {
+        command(cmd, &retire, false, faults);
     }
 }
 

@@ -1,0 +1,231 @@
+//! A run owns its service. Jobs get only a sealed reference to its private
+//! exports, which expire with the owner's supervised scratch.
+pub mod order;
+mod pool;
+mod serial;
+use super::{Batch, Claimed, ResourceGrant, Session, Worker, Workers, cleanup};
+use crate::verdict_cache::SealedFile;
+use fastgate_workspace::config::Loaded;
+pub use pool::{RunServices, SharedRequest};
+use serde::{Deserialize, Serialize};
+pub(in crate::session) use serial::Serial;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SharedTicket {
+    #[serde(skip)]
+    loss: Vec<Arc<std::sync::atomic::AtomicBool>>,
+    folder: PathBuf,
+    id: (u64, u64),
+    seal: SealedFile,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Exports {
+    name: String,
+    generation: String,
+    values: BTreeMap<String, String>,
+}
+
+impl Worker<'_> {
+    pub(super) fn generation(
+        &self,
+        spec: &fastgate_workspace::config::keys::resource::ResourceDef,
+        identity: Option<&str>,
+    ) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let vars = fastgate_workspace::config::keys::resource::Bindings {
+            identity,
+            ..Default::default()
+        };
+        let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
+        let env = crate::resource_command::environment();
+        // A missing optional probe or a dynamic command may still run
+        // with the available inputs. The pass key keeps its stricter rule.
+        let tools: Vec<_> = spec
+            .commands()
+            .map(|step| self.tool_chains(step, &env, &vars).ok())
+            .collect();
+        for tools in tools
+            .iter()
+            .flatten()
+            .flat_map(|(_, commands)| commands.values().flatten())
+        {
+            names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
+        }
+        names.push(
+            self.file
+                .strip_prefix(self.root)
+                .unwrap_or(self.file)
+                .to_owned(),
+        );
+        let inputs = self.seed_inputs(spec, names)?;
+        let bytes = serde_json::to_vec(&(spec, identity, tools, inputs))
+            .map_err(|_| "invalid shared resource generation")?;
+        Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
+    }
+}
+
+impl Batch<'_> {
+    pub(super) fn receive(
+        &self,
+        ticket: &SharedTicket,
+        name: &str,
+        verified: Option<&str>,
+        workers: &mut Workers,
+    ) -> Result<(), String> {
+        let dir = Claimed::reopen_claim(&ticket.folder, ticket.id)?;
+        let bytes = ticket.seal.read_checked(&dir, 1024 * 1024)?;
+        let exports: Exports =
+            serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
+        let spec = &self.loaded.project.resource[name].value;
+        let worker = Worker {
+            root: &self.loaded.root,
+            file: self.loaded.resource_path(name),
+            dir: &dir,
+            grant: self.grant,
+            capture: &workers.capture,
+            held: &mut workers.held,
+            uncertain: &workers.uncertain,
+            servers: &mut workers.servers,
+            cancelled: None,
+            until: self.until,
+            server_until: self.until,
+        };
+        let env = crate::resource_command::environment();
+        let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
+        if verified.is_some_and(|v| Some(v) != identity.as_deref())
+            || exports.name != name
+            || spec.share != fastgate_workspace::config::keys::resource::Share::Run
+            || worker.generation(spec, identity.as_deref())? != exports.generation
+        {
+            return Err("shared resource generation changed before launch".into());
+        }
+        workers.loss.extend(ticket.loss.iter().cloned());
+        let bound = &mut workers.exports;
+        for (key, value) in exports.values {
+            if bound.keys().any(|k| k.eq_ignore_ascii_case(&key)) {
+                return Err("duplicate shared resource output".into());
+            }
+            bound.insert(key, value);
+        }
+        Ok(())
+    }
+}
+
+#[must_use]
+struct SharedService {
+    workers: Workers,
+    ticket: SharedTicket,
+}
+
+impl SharedService {
+    fn start(
+        loaded: &Loaded,
+        name: &str,
+        grant: &dyn ResourceGrant,
+        parent: Option<&fastgate_exec::isolation::Unit>,
+        (until, readiness): (Instant, std::time::Duration),
+        order: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self, String> {
+        let capture = Session::under(parent, |p| grant.scratch(p))
+            .map_err(|_| "cannot supervise a shared service")?;
+        if !capture.can_overlap() {
+            return Err("a shared service requires independent process isolation".into());
+        }
+        let folder = capture
+            .begin_staging()
+            .map_err(|_| "cannot allocate private service scratch")?;
+        let handoff = Claimed::claim(&folder.join("handoff"))?;
+        let mut workers = Workers::new(capture, until);
+        let ready = Instant::now()
+            .checked_add(readiness)
+            .ok_or("readiness deadline overflow")?;
+        match workers.start_service(
+            loaded,
+            name,
+            (grant, parent),
+            &handoff,
+            order,
+            (ready, cancel),
+        ) {
+            Ok(ticket) => Ok(Self { workers, ticket }),
+            Err(why) => {
+                let mut faults = vec![why];
+                faults.extend(workers.finish(Some(grant), true, false));
+                Err(faults.join(". "))
+            }
+        }
+    }
+
+    fn ticket(&self) -> SharedTicket {
+        self.ticket.clone()
+    }
+
+    fn lost(&self) -> bool {
+        self.workers.servers.iter().any(|s| s.ended())
+    }
+
+    fn retire(self, grant: &dyn ResourceGrant, borrowers_gone: bool) -> Result<(), String> {
+        let errors = self.workers.finish(Some(grant), borrowers_gone, false);
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join(". "))
+        }
+    }
+}
+
+impl Workers {
+    fn start_service(
+        &mut self,
+        loaded: &Loaded,
+        name: &str,
+        (grant, parent): (&dyn ResourceGrant, Option<&fastgate_exec::isolation::Unit>),
+        handoff: &Claimed,
+        order: usize,
+        (ready, cancel): (Instant, &std::sync::atomic::AtomicBool),
+    ) -> Result<SharedTicket, String> {
+        let spec = &loaded.project.resource[name].value;
+        let warm = super::warm::acquire(loaded, grant, name, None, ready, Some(cancel), parent)?;
+        let intent = (warm.is_some() || !spec.supervised())
+            .then(|| cleanup::Intent::new(grant, loaded, name, order, warm.as_ref()))
+            .transpose()?;
+        let dir = match &intent {
+            Some(i) => i.data.clone(),
+            None => handoff.claim_child("data")?,
+        };
+        let mut worker = Worker {
+            root: &loaded.root,
+            file: loaded.resource_path(name),
+            dir: &dir,
+            grant,
+            capture: &self.capture,
+            held: &mut self.held,
+            uncertain: &self.uncertain,
+            servers: &mut self.servers,
+            cancelled: Some(cancel),
+            until: ready,
+            server_until: self.until,
+        };
+        let mut copies = super::copies::Copies::new(1, None, &mut self.exports)?;
+        copies.attach(warm);
+        let generation = worker
+            .start(intent, spec, None, &mut copies, grant.probe_check()?)?
+            .ok_or("expected a shared resource")?;
+        let output = Exports {
+            name: name.into(),
+            generation,
+            values: std::mem::take(&mut self.exports),
+        };
+        let bytes = serde_json::to_vec(&output).map_err(|_| "invalid shared service exports")?;
+        let seal = SealedFile::write(handoff, "exports.json", &bytes)?;
+        Ok(SharedTicket {
+            loss: self.servers.iter().map(|s| s.ended.clone()).collect(),
+            folder: handoff.path().to_owned(),
+            id: handoff.identity(),
+            seal,
+        })
+    }
+}

@@ -36,6 +36,8 @@ impl Owner {
             memory,
             instance: None,
             stop: None,
+            pin: None,
+            kept: None,
         }
     }
 }
@@ -56,6 +58,74 @@ pub struct Entry {
     /// Identity of the private folder and digest of the original stop plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Stop>,
+    /// A private copy pins this generation through successful retirement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<Pin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Prepared>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prepared {
+    pub port: String,
+    /// None before publication and once a release has started.
+    pub proof: Option<String>,
+    pub releasing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub service: String,
+    pub generation: RunId,
+    folder: (u64, u64),
+}
+
+impl Pin {
+    pub fn for_service(entry: &Entry) -> Result<Self, String> {
+        let stop = entry
+            .stop
+            .as_ref()
+            .ok_or("missing prepared service folder")?;
+        Ok(Self {
+            service: entry.owner.run.clone(),
+            generation: entry.token.clone(),
+            folder: stop.folder,
+        })
+    }
+
+    fn directory(&self, area: &std::path::Path) -> Result<fastgate_base::fs::dir::Dir, String> {
+        let path = area.join(self.generation.as_str());
+        let dir = fastgate_base::fs::dir::Dir::open_unlinked(&path)
+            .map_err(|_| "cannot open the prepared service folder")?;
+        let id = dir
+            .id()
+            .map_err(|_| "cannot identify the prepared service folder")?;
+        if (id.device, id.inode) != self.folder {
+            return Err("prepared service folder changed".into());
+        }
+        Ok(dir)
+    }
+
+    // Set the idle clock before the pin disappears. Concurrent copies
+    // cannot age the service out while any of their receipts still exist.
+    pub fn returned(&self, area: &std::path::Path) -> Result<(), String> {
+        self.directory(area)?
+            .file()
+            .set_modified(std::time::SystemTime::now())
+            .map_err(|_| "cannot record prepared service use".into())
+    }
+
+    pub fn idle(&self, area: &std::path::Path) -> Result<std::time::Duration, String> {
+        let modified = self
+            .directory(area)?
+            .file()
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|_| "cannot check prepared service use")?;
+        Ok(modified.elapsed().unwrap_or_default())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +138,16 @@ pub struct Stop {
     pub cleanup_scope: Option<String>,
     pub retried: bool,
     pub phase: Phase,
+}
+
+impl Stop {
+    pub fn recovery_memory(&self, generation: bool) -> u64 {
+        if generation {
+            self.runner_memory.min(256 << 20)
+        } else {
+            self.runner_memory
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,9 +204,60 @@ impl Entry {
         })
     }
 
+    pub fn change_receipt(
+        old: Option<&str>,
+        new: Option<&str>,
+        home: &str,
+        owner: &Owner,
+    ) -> Result<Self, String> {
+        let read = |key| {
+            Self::decode(key, home, &owner.run, owner.seq)?
+                .filter(|e| e.owner == *owner)
+                .ok_or_else(|| "foreign resource owner".to_owned())
+        };
+        let before = old.map(read).transpose()?;
+        let after = new.map(read).transpose()?;
+        if let (Some(a), Some(b)) = (&before, &after)
+            && (a.token != b.token || a.name != b.name || a.memory != b.memory || a.pin != b.pin)
+        {
+            return Err("resource receipt identity changed".into());
+        }
+        before
+            .or(after)
+            .ok_or_else(|| "missing resource receipt".to_owned())
+    }
+
     pub fn encode(&self) -> Result<String, String> {
         let data = serde_json::to_string(self).map_err(|_| "cannot record resource intent")?;
-        Ok(format!("{}{}/{data}", Self::PREFIX, self.owner.home))
+        let prefix = match &self.pin {
+            None => format!("{}{}/", Self::PREFIX, self.owner.home),
+            Some(pin) if valid_id(&pin.service) && self.instance.is_none() => {
+                format!(
+                    "{}{}/",
+                    Self::pin_prefix(&self.owner.home, &pin.service),
+                    pin.generation
+                )
+            }
+            Some(_) => return Err("invalid generation pin".into()),
+        };
+        Ok(format!("{prefix}{data}"))
+    }
+
+    pub fn pin_prefix(home_tag: &str, service: &str) -> String {
+        let base = format!("{}{home_tag}/copy/", Self::PREFIX);
+        if service.is_empty() {
+            base
+        } else {
+            format!("{base}{service}/")
+        }
+    }
+
+    pub fn copy_prefix(&self) -> String {
+        format!(
+            "{}{}/",
+            Self::pin_prefix(&self.owner.home, &self.owner.run),
+            self.token
+        )
     }
 
     pub fn home_prefix(home: &str) -> String {
@@ -137,8 +268,13 @@ impl Entry {
         let Some(data) = key.strip_prefix(&Self::home_prefix(home)) else {
             return Ok(None);
         };
-        let entry: Self = serde_json::from_str(data).map_err(|_| "invalid container receipt")?;
-        if entry.owner.run != run
+        // Re-encoding below must reproduce the exact prefix from the receipt.
+        let start = data.find('{').ok_or("missing resource receipt")?;
+        let entry: Self =
+            serde_json::from_str(&data[start..]).map_err(|_| "invalid container receipt")?;
+        if entry.kept.is_some()
+            && (entry.pin.is_some() || !valid_id(run) || entry.instance.is_some())
+            || entry.owner.run != run
             || entry.owner.seq != seq
             || entry.encode()? != key
             || !valid_id(&entry.owner.engine)

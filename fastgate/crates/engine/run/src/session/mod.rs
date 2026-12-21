@@ -15,7 +15,10 @@ mod parts;
 mod per_file;
 mod resources;
 mod reuse;
-pub use resources::{ResourceGrant, recover_resource};
+pub use resources::{
+    GenerationGuard, ResourceGrant, RunServices, SharedRequest, SharedTicket, recover_resource,
+    resource_order,
+};
 pub(crate) mod search_path;
 mod steps;
 mod target;
@@ -390,14 +393,27 @@ pub fn run(
     } else {
         None
     };
-    supervised(req, |share, homes, watch, done| {
-        let (mut targets, stopped) = each_target(req, share, homes, watch, done, progress, cache);
+    let mut serial = resources::Serial::new(req)?;
+    let mut faults = Vec::new();
+    let mut report = supervised(req, |share, homes, watch, done| {
+        let (mut targets, stopped) = each_target(
+            req,
+            share,
+            homes,
+            watch,
+            (done, &mut serial),
+            progress,
+            cache,
+        );
+        faults = serial.close(req);
         owned::hold_if_stopping();
         if req.filter.is_some() {
             spare_filter_misses(&mut targets);
         }
         (targets, stopped, None)
-    })
+    })?;
+    report.diagnostics.extend(faults);
+    Ok(report)
 }
 
 /// Runs the shared steps `names` once for every leaf of the run that needs them, and leaves their
@@ -619,7 +635,7 @@ fn each_target(
     share: &dyn Share,
     slice: Option<&RunUnit>,
     watch: &LoadWatch,
-    done: &mut steps::Done,
+    (done, serial): (&mut steps::Done, &mut resources::Serial),
     progress: &mut dyn FnMut(Event<'_>),
     mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> (Vec<TargetReport>, Option<Stopped>) {
@@ -659,6 +675,7 @@ fn each_target(
             compiler,
         };
         let mut stage = Stage {
+            serial,
             watch,
             done,
             progress,
@@ -672,7 +689,11 @@ fn each_target(
                 let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                 parts::run(req, &t, names, &mut stage, cache.as_deref_mut())
             }
-            _ => run_target(req, &t, &mut stage, cache.as_deref_mut()),
+            _ => {
+                let report = run_target(req, &t, &mut stage, cache.as_deref_mut());
+                stage.serial.finished(req, &t, true);
+                report
+            }
         };
         progress(Event::End(name, report.status));
         if report.reused.is_none() {
@@ -742,7 +763,7 @@ fn launch(
 ) -> target::Leaf {
     // An audit also watches leaves that were never eligible for a pass.
     let mut cache = cache.filter(|cache| cache.auditing() || reuse::eligible(req, t, cache));
-    let mut workers = match resources::prepare(req, t, cache.as_deref()) {
+    let mut workers = match resources::prepare(req, t, cache.as_deref(), stage.serial) {
         Ok(workers) => workers,
         Err(why) => return resources::blocked(t, why),
     };
@@ -790,6 +811,9 @@ fn launch(
         Some(workers) => workers.close(req, t, leaf),
         None => leaf,
     };
+    if !leaf.retired {
+        stage.serial.finished(req, t, false);
+    }
     if let Some(cache) = cache {
         cache.target_ends(t.name);
     }
@@ -798,6 +822,7 @@ fn launch(
 
 /// What every target of a run shares while it runs.
 struct Stage<'a> {
+    serial: &'a mut resources::Serial,
     watch: &'a LoadWatch,
     done: &'a mut steps::Done,
     progress: &'a mut dyn FnMut(Event<'_>),

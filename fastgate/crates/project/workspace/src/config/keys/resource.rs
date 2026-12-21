@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub enum Share {
     #[default]
     PerWorker,
+    /// One read-only or self-isolating service per run.
+    Run,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -22,7 +24,8 @@ pub enum ResourceCache {
 }
 
 /// An argument list and variables for this command. A worker receives FASTGATE_ID,
-/// FASTGATE_COPY, FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
+/// FASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,
+/// FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
 /// probe result. Write NAME=value lines to FASTGATE_ENV from a foreground start
 /// or ready step to supply later steps of this instance and the test.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -47,14 +50,26 @@ pub struct ResourceDef {
     pub inputs: Vec<Sourced<String>>,
     #[serde(default)]
     pub share: Share,
+    /// Private copies for one command. Above one, the last ready command reads
+    /// FASTGATE_MANIFEST and writes the only values sent to the test.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Sourced<std::num::NonZeroU32>>,
+    /// Maximum live copies of one kept generation across all runs.
+    #[serde(rename = "max-copies", skip_serializing_if = "Option::is_none")]
+    pub max_copies: Option<Sourced<std::num::NonZeroU32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ResourceCache>,
     /// Read-only command identifying an immutable external dependency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<ResourceCommand>,
-    /// Build private seed files under FASTGATE_PREPARED once per verified input set.
+    /// Build seed files under FASTGATE_PREPARED or start a live generation
+    /// with a matching release. FASTGATE_GENERATION identifies that service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prepare: Vec<ResourceCommand>,
+    /// Retire a prepared service after all copies stop. Requires prepare and ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub release: Option<Sourced<Vec<ResourceCommand>>>,
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub start: Sourced<Vec<ResourceCommand>>,
     #[serde(default)]
@@ -63,15 +78,42 @@ pub struct ResourceDef {
     pub stop: Vec<ResourceCommand>,
 }
 
+/// Files in this directory can call one another. Every resource depends
+/// on the full directory, including files not yet named by a command.
+pub const SCRIPTS: &str = ".fastgate/resources/scripts";
+
 impl ResourceDef {
+    pub fn copy_count(&self) -> u32 {
+        self.copies.as_ref().map_or(1, |n| n.value.get())
+    }
+
+    pub fn input_patterns(&self, root: &std::path::Path) -> Vec<crate::select::Pattern> {
+        use crate::select::Pattern;
+        let mut patterns = Vec::with_capacity(self.inputs.len() + 1);
+        for file in &self.inputs {
+            let mut pattern = Pattern::in_file(file.value.clone(), root);
+            if let Some(source) = file.source.location(&file.key) {
+                pattern.source = source;
+            }
+            patterns.push(pattern);
+        }
+        patterns.push(Pattern::in_file(format!("{SCRIPTS}/**"), root));
+        patterns
+    }
+
     pub fn supervised(&self) -> bool {
         self.stop.is_empty()
     }
 
-    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+    pub fn generation_commands(&self) -> impl Iterator<Item = &ResourceCommand> {
         self.identity
             .iter()
             .chain(&self.prepare)
+            .chain(self.release.iter().flat_map(|commands| &commands.value))
+    }
+
+    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+        self.generation_commands()
             .chain(&self.start.value)
             .chain(&self.ready)
             .chain(&self.stop)
@@ -83,6 +125,7 @@ impl ResourceDef {
 #[derive(Default)]
 pub struct Bindings<'a> {
     pub id: Option<&'a str>,
+    pub generation: Option<&'a str>,
     pub dir: Option<&'a str>,
     pub prepared: Option<&'a str>,
     pub port: Option<&'a str>,
@@ -107,6 +150,7 @@ impl Bindings<'_> {
                 .ok_or("unpaired brace")?;
             let value = match key {
                 "id" => self.id,
+                "generation" => self.generation,
                 "dir" => self.dir,
                 "prepared" => self.prepared,
                 "port" => self.port,
@@ -147,6 +191,15 @@ pub(crate) fn memory(text: &str) -> Option<u64> {
 }
 
 impl crate::config::Loaded {
+    /// One command uses all its private resources at the same worker width.
+    pub fn copy_width(&self, names: &[String]) -> u32 {
+        names
+            .iter()
+            .map(|name| self.project.resource[name].value.copy_count())
+            .max()
+            .unwrap_or(1)
+    }
+
     /// The global layer has already rejected invalid amounts.
     pub fn container_memory(&self) -> u64 {
         self.layers

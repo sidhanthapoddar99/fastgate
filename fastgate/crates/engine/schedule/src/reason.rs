@@ -137,7 +137,7 @@ fn memory_text(r: &Reason) -> String {
             dir.display(),
             bytes(*room)
         ),
-        Reason::ShareMemory { need, free } => format!(
+        Reason::ShareMemory { need, free, .. } => format!(
             "it needs {} and its project's share leaves {}",
             bytes(*need),
             bytes(*free)

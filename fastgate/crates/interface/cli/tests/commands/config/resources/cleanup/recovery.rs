@@ -206,7 +206,7 @@ if sys.argv[1]=='first':
     });
 }
 
-fn interrupt_collector(
+pub(in crate::commands::config::resources) fn interrupt_collector(
     p: &Project,
     env: &[(&str, &str)],
     args: &[&str],
@@ -239,4 +239,38 @@ fn interrupt_collector(
     }
     let _ = waiter.join().unwrap();
     connection.unwrap()
+}
+
+#[test]
+fn resource_helper_edit_keeps_the_external_charge_until_original_code_returns() {
+    fixture(|p, path, env| {
+        let root = p.dir.path();
+        let script = ".fastgate/resources/scripts/private/release.sh";
+        common::write(root, script, "exit 0");
+        let stop = root.join("stop.sh");
+        fs::write(
+            &stop,
+            format!(
+                "sh {script} || exit 1\n{}",
+                fs::read_to_string(&stop).unwrap()
+            ),
+        )
+        .unwrap();
+        common::commit(root, "helper");
+        fs::write(path.join("blocked"), "").unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(
+            !out.status.success() && path.join("owner").exists(),
+            "{doc}"
+        );
+        fs::remove_file(path.join("blocked")).unwrap();
+        common::write(root, script, "exit 0\n# different code");
+        assert!(!p.run(GC, env).status.success() && path.join("owner").exists());
+        common::write(root, script, "exit 0");
+        let (doc, out) = p.json(GC, env);
+        assert!(
+            out.status.success() && !path.join("owner").exists(),
+            "{doc}"
+        );
+    });
 }

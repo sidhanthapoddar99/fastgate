@@ -8,10 +8,7 @@ use crate::{
 };
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::declared;
-use fastgate_workspace::{
-    config::keys::resource::{Bindings, ResourceDef},
-    select::Pattern,
-};
+use fastgate_workspace::config::keys::resource::{Bindings, ResourceDef};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -24,13 +21,14 @@ impl Worker<'_> {
         env: &Env,
         identity: Option<&str>,
         check: &WorkCheck,
+        evidence: &std::cell::OnceCell<Option<String>>,
     ) -> Result<Option<String>, String> {
         if spec.prepare.is_empty() {
             return Ok(None);
         }
         let mut seed = self.dir.claim_child("prepared")?;
         // A builder without reproducible evidence can still build for this worker.
-        let key = self.seed_key(spec, env, identity).unwrap_or(None);
+        let key = evidence.get_or_init(|| self.seed_key(spec, env, identity).unwrap_or(None));
         let cache = key
             .as_deref()
             .map(|k| {
@@ -58,7 +56,7 @@ impl Worker<'_> {
                 slot.stage(&seed, || self.remaining().map(drop))?
             };
             if identity != self.answer(spec, None, env, check)?.as_deref()
-                || self.seed_key(spec, env, identity)? != key
+                || &self.seed_key(spec, env, identity)? != key
             {
                 return Err("resource inputs or identity changed during preparation".into());
             }
@@ -114,7 +112,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn seed_key(
+    pub(super) fn seed_key(
         &self,
         spec: &ResourceDef,
         env: &Env,
@@ -134,7 +132,14 @@ impl Worker<'_> {
         if moving && identity.is_none() {
             return Ok(None);
         }
-        let tools = self.seed_tools(spec, env, &vars)?;
+        let mut tools = BTreeMap::new();
+        for step in spec.generation_commands() {
+            let (discovery, chains) = self.tool_chains(step, env, &vars)?;
+            discovery?;
+            for chain in chains.into_values() {
+                tools.extend(chain?);
+            }
+        }
         names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         names.push(
             self.file
@@ -160,17 +165,13 @@ impl Worker<'_> {
         Ok(Some(fastgate_base::hex::encode(Sha256::digest(data))))
     }
 
-    fn seed_inputs(
+    pub(super) fn seed_inputs(
         &self,
         spec: &ResourceDef,
         names: Vec<std::path::PathBuf>,
     ) -> Result<String, String> {
         let private = private_area(self.root, self.grant.home());
-        let patterns: Vec<_> = spec
-            .inputs
-            .iter()
-            .map(|s| Pattern::in_file(s.value.clone(), self.root))
-            .collect();
+        let patterns = spec.input_patterns(self.root);
         let mut paths =
             declared::explicit_inputs(self.root, &patterns, self.until, private.as_deref())
                 .map_err(|e| e.0)?;
@@ -178,29 +179,41 @@ impl Worker<'_> {
         proof::fingerprint(self.root, paths, self.until, None)
     }
 
-    fn seed_tools(
+    /// Keep the evidence for each executable separate. A seed requires
+    /// every chain, but a run-local service can record individual misses.
+    pub(super) fn tool_chains(
         &self,
-        spec: &ResourceDef,
+        step: &fastgate_workspace::config::keys::resource::ResourceCommand,
         env: &Env,
         vars: &Bindings<'_>,
-    ) -> Result<proof::Tools, String> {
-        let mut tools = BTreeMap::new();
-        for step in spec.identity.iter().chain(&spec.prepare) {
-            let mut effective = env.clone();
-            if let Some(path) = step.env.get("PATH") {
-                effective.insert("PATH".into(), vars.expand(&path.value)?);
-            }
-            let search = effective
-                .get("PATH")
-                .ok_or("missing resource tool search path")?;
-            let words = crate::resource_command::evidence_words(step, vars);
-            let mut commands =
-                crate::verdict_cache::inner_tools(self.root, search.as_ref(), &words)?;
-            commands.insert(program(self.root, step, &effective, vars)?);
-            for tool in commands {
-                tools.extend(proof::chain(self.root, &tool, &effective)?);
-            }
+    ) -> Result<Chains, String> {
+        let mut effective = env.clone();
+        if let Some(path) = step.env.get("PATH") {
+            effective.insert("PATH".into(), vars.expand(&path.value)?);
         }
-        Ok(tools)
+        let search = effective
+            .get("PATH")
+            .ok_or("missing resource tool search path")?;
+        let words = crate::resource_command::evidence_words(step, vars);
+        // The direct program remains known even when its inner command
+        // is opaque. Only a live handoff can rely on partial evidence.
+        let mut commands = std::collections::BTreeSet::from([step.run.value[0].clone()]);
+        let discovery = crate::verdict_cache::inner_tools(self.root, search.as_ref(), &words)
+            .map(|inner| commands.extend(inner));
+        Ok((
+            discovery,
+            commands
+                .into_iter()
+                .map(|name| {
+                    let chain = proof::chain(self.root, &name, &effective);
+                    (name, chain)
+                })
+                .collect(),
+        ))
     }
 }
+
+type Chains = (
+    Result<(), String>,
+    BTreeMap<String, Result<proof::Tools, String>>,
+);

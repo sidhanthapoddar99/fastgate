@@ -227,7 +227,9 @@ fn collect(
                     ..*parent
                 };
                 let pass = passes.remove(name);
-                one(req, &part, parent.run, stage, (pass, cache.as_deref_mut()))
+                let leaf = one(req, &part, parent.run, stage, (pass, cache.as_deref_mut()));
+                stage.serial.finished(req, &part, leaf.retired);
+                leaf
             }
             None => target::Leaf::blocked(target::unknown(req, name)),
         };

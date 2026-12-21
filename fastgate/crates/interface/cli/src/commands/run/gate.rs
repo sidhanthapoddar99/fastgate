@@ -34,6 +34,7 @@ pub(in crate::commands) fn gate_request(
     crate::commands::db::workers::require_room(
         loaded,
         &picked.targets,
+        None,
         !test_only,
         &mut request,
         queue,

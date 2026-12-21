@@ -1,5 +1,6 @@
 //! Ticket publication and one planning attempt.
 
+mod recovery;
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
@@ -7,7 +8,7 @@ use crate::store::{Admission, TicketFile};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{self, Grant, Registration, Ticket};
-use fastgate_schedule::schedule::{Verdict, share};
+use fastgate_schedule::schedule::{Reason, Verdict, share};
 use std::time::{Duration, Instant};
 
 /// How long a run that does not wait may clean up what holds the machine before it leaves.
@@ -23,11 +24,14 @@ pub(super) struct Pending {
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
     last_wait: Option<String>,
+    inventory: Option<u64>,
+    tried: Option<(u64, Instant)>,
 }
 
 pub(super) enum Step {
     Granted(Box<Lease>),
     Waits(Verdict, Duration),
+    Recover(Reason),
 }
 
 enum Planned {
@@ -74,6 +78,7 @@ impl Queue {
         loop {
             match self.attempt(&mut pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
+                Step::Recover(reason) => self.reclaim(&mut pending, waiting_for, &reason)?,
                 Step::Waits(reason, poll) => {
                     waiting(&reason);
                     fastgate_base::trace::record_poll_wakeup();
@@ -174,6 +179,8 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
+            inventory: None,
+            tried: None,
         })
     }
 
@@ -205,8 +212,9 @@ impl Queue {
         // runs whatever this waiter's own checks then find, within the waiter's deadline.
         fastgate_base::bounded_io::within(deadline, || self.store.sweep_orphans());
         // Probe disk outside the admission transaction.
-        let (disk, recovery_due) =
+        let (disk, recovery_due, may_recover) =
             fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
+        pending.inventory = may_recover;
         disk.check(pending.ticket.disk.iter())?;
         waiting_for.check(run)?;
         let step = fastgate_base::bounded_io::within(deadline, || {
@@ -223,8 +231,24 @@ impl Queue {
         step
     }
 
-    fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
+    fn probe_waiter(
+        &self,
+        pending: &Pending,
+    ) -> Result<(crate::disk::ProbeSet, bool, Option<u64>)> {
         let outside = self.store.scan()?;
+        let may_recover = (self.reclaim_services.is_some()
+            && pending.ticket.allocation_parent().is_none()
+            && (!outside.unattended.is_empty() || !outside.retiring.is_empty()))
+        .then(|| {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut hash = DefaultHasher::new();
+            for live in &outside.leases {
+                live.lease.ticket.seq.hash(&mut hash);
+            }
+            outside.unattended.hash(&mut hash);
+            outside.retiring.hash(&mut hash);
+            hash.finish()
+        });
         let returned: Vec<_> = outside.returned_tickets().collect();
         let disk = crate::disk::ProbeSet::for_launch(
             &pending.disk_reader,
@@ -235,7 +259,7 @@ impl Queue {
                 .chain(&returned)
                 .filter_map(|peer| peer.disk.as_ref()),
         );
-        Ok((disk, !outside.retiring.is_empty()))
+        Ok((disk, !outside.retiring.is_empty(), may_recover))
     }
 
     fn commit_offer(
@@ -301,8 +325,11 @@ impl Queue {
                 return Ok(None);
             }
         }
+        waiting_for.check(&pending.ticket.run)?;
+        if pending.recovery_due(cause, waiting_for.mode().poll().is_some()) {
+            return Ok(Some(Step::Recover(cause.clone())));
+        }
         let run = &pending.ticket.run;
-        waiting_for.check(run)?;
         let poll = waiting_for
             .mode()
             .poll()
