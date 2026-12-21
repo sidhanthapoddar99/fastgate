@@ -36,7 +36,10 @@ impl Budget {
         });
         let claims = requests(loaded, selected, filter);
         let pools = Self::copy_slots(loaded, &claims);
-        let mut budget = if claims.iter().any(|(_, claim)| !claim.shared.is_empty()) {
+        let mut budget = if claims
+            .iter()
+            .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
+        {
             let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
             let each = loaded.container_memory();
             let mut budget = Self::for_counts([order.parallel], each)?;

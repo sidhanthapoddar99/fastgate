@@ -116,8 +116,34 @@ fn warm_copy_places_require_confirmed_worker_retirement() {
         session.claim(&loaded, &a).unwrap();
         assert!(!session.ready().contains(&b));
         let released = session.release(&grant, &a, gone);
+        assert_eq!(session.includes(&a), !gone);
         assert_eq!(session.ready().contains(&b), gone);
         assert_eq!(session.claim(&loaded, &b).is_ok(), gone);
         assert_eq!(released.is_ok(), gone);
+    }
+}
+
+#[test]
+fn warm_copy_waves_need_one_generation_allowance_even_on_a_tight_host() {
+    for share in ["per-worker", "run"] {
+        let count = if share == "run" { 1 } else { 2 };
+        let (_dir, loaded, mut queue) = fixture(share, count, 5);
+        queue.probe = Probe::Fixed(Machine::fixed(8, 5 << 30, 5 << 30));
+        let req = request(&loaded, &queue, "tight", &["a", "b", "c"]);
+        assert_eq!(req.ask.memory, 2 << 30);
+        let budget =
+            Budget::selected(&loaded, &["a".into(), "b".into(), "c".into()], None).unwrap();
+        assert_eq!(budget.bytes, 1 << 30);
+        assert_eq!(budget.runner(2 << 30).unwrap(), 1 << 30);
+        let mut session = RunServices::new(
+            &loaded,
+            ["a", "b", "c"].map(job).into_iter(),
+            1,
+            false,
+            None,
+        )
+        .unwrap();
+        session.claim(&loaded, &job("a")).unwrap();
+        assert!(session.claim(&loaded, &job("b")).is_ok());
     }
 }

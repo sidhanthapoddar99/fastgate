@@ -103,7 +103,7 @@ impl RunServices {
             .project
             .resource
             .values()
-            .any(|s| s.value.share == Share::Run || s.value.max_copies.is_some())
+            .any(|s| s.value.share == Share::Run || s.value.release.is_some())
         {
             return Ok(Self::default());
         }
@@ -117,7 +117,7 @@ impl RunServices {
         );
         if !selected
             .iter()
-            .any(|(_, claim)| !claim.shared.is_empty() || !claim.limited.is_empty())
+            .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
         {
             return Ok(Self::default());
         }

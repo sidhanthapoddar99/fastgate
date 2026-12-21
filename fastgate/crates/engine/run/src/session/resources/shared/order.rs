@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Claim {
     pub shared: BTreeSet<String>,
     pub private: usize,
+    /// One fixed allocation per prepared service for the entire lease.
+    pub warm: BTreeSet<String>,
     /// Private batches of a named service that fit at once in this run.
     pub limited: BTreeMap<String, u32>,
 }
@@ -16,6 +18,7 @@ pub struct Order {
     pub jobs: Vec<JobId>,
     pub slots: usize,
     pub parallel: usize,
+    warm: BTreeSet<String>,
     peak: Vec<String>,
     alternatives: Requests,
 }
@@ -34,6 +37,27 @@ fn clients(jobs: &Requests) -> BTreeMap<String, usize> {
 
 impl Order {
     pub fn plan(mut pending: Requests, fixed: bool) -> Result<Self, String> {
+        // Reserve the kept services up front. Their copies occupy places,
+        // but use only memory already paid for by the service or runner.
+        let mut warm = BTreeSet::new();
+        for (_, claim) in &mut pending {
+            claim.shared.retain(|name| !claim.warm.contains(name));
+            warm.append(&mut claim.warm);
+        }
+        let mut order = Self::ordinary(pending, fixed)?;
+        order.parallel = order
+            .parallel
+            .checked_add(warm.len())
+            .ok_or("resource count overflow")?;
+        order.slots += warm.len();
+        if order.peak.is_empty() {
+            order.peak.extend(warm.iter().cloned());
+        }
+        order.warm = warm;
+        Ok(order)
+    }
+
+    fn ordinary(mut pending: Requests, fixed: bool) -> Result<Self, String> {
         let left = clients(&pending);
         let parallel = pending
             .iter()
@@ -82,6 +106,7 @@ impl Order {
             parallel,
             peak: Vec::new(),
             alternatives: Vec::new(),
+            warm: BTreeSet::new(),
         };
         pending.reverse();
         while !pending.is_empty() {
@@ -118,7 +143,9 @@ impl Order {
         if self.slots <= limit {
             return Ok(None);
         }
-        if let Some(jobs) = search::fitting(&self.alternatives, limit)? {
+        if let Some(room) = limit.checked_sub(self.warm.len())
+            && let Some(jobs) = search::fitting(&self.alternatives, room)?
+        {
             return Ok(Some(jobs));
         }
         Err(format!(
@@ -165,15 +192,17 @@ pub struct Claims {
     active: BTreeSet<JobId>,
     left: BTreeMap<String, usize>,
     live: BTreeSet<String>,
+    warm: BTreeSet<String>,
     limit: usize,
 }
 
 impl Claims {
     pub fn new(jobs: Requests, limit: usize, fixed: bool) -> Result<Self, String> {
         let order = Order::plan(jobs.clone(), fixed)?;
-        let order = order.fit(limit)?.unwrap_or(order.jobs);
+        let jobs_order = order.fit(limit)?.unwrap_or(order.jobs);
         Ok(Self {
-            order,
+            order: jobs_order,
+            warm: order.warm,
             left: clients(&jobs),
             pending: jobs.into_iter().collect(),
             active: BTreeSet::new(),
@@ -186,7 +215,7 @@ impl Claims {
         self.pending.contains_key(id)
     }
     pub fn ready(&self) -> Vec<JobId> {
-        let mut live = self.live.clone();
+        let mut live = self.live.union(&self.warm).collect::<BTreeSet<_>>();
         let mut private: usize = self.active.iter().map(|id| self.pending[id].private).sum();
         let mut jobs = Vec::new();
         let mut batches = BTreeMap::<&str, u32>::new();
@@ -213,7 +242,7 @@ impl Claims {
             for name in claim.limited.keys() {
                 *batches.entry(name).or_default() += 1;
             }
-            live.extend(claim.shared.iter().cloned());
+            live.extend(&claim.shared);
             private += claim.private;
             if live.len() + private > self.limit {
                 break;
@@ -283,15 +312,17 @@ pub fn requests(
         let mut claim = Claim::default();
         for name in names {
             let spec = &loaded.project.resource[name].value;
+            if spec.release.is_some() {
+                claim.warm.insert(name.clone());
+            }
             if spec.share == Share::Run {
                 claim.shared.insert(name.clone());
-            } else {
+            } else if spec.release.is_none() {
                 claim.private += spec.copy_count() as usize;
-                if let Some(max) = &spec.max_copies {
-                    claim
-                        .limited
-                        .insert(name.clone(), max.value.get() / spec.copy_count());
-                }
+            } else if let Some(max) = &spec.max_copies {
+                claim
+                    .limited
+                    .insert(name.clone(), max.value.get() / spec.copy_count());
             }
         }
         Some((id, claim))
