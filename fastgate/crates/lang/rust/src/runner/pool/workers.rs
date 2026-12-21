@@ -5,6 +5,7 @@ use super::queue::Queue;
 use super::slots::Borrowed;
 use super::{Counts, Msg, Pool};
 use crate::runner::harness::{Case, Completed};
+use crate::runner::{clock, incomplete};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
@@ -14,7 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::Scope;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How often a target with a case waiting and no free slot looks for a lent one.
 const BORROW_TICK: Duration = Duration::from_millis(10);
@@ -33,10 +34,13 @@ pub(super) fn home<'s, 'e: 's>(
         .name(format!("rust-case-{slot}"))
         .spawn_scoped(scope, move || {
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
-                doctests.run(Beside {
-                    stop: &|| queue.stopped(),
-                    alone: &|| until_no_case(queue, counts),
-                });
+                // Without its memory the call does not run here, and runs after the cases.
+                if let Ok(Some(_memory)) = pool.member.memory(true) {
+                    doctests.run(Beside {
+                        stop: &|| queue.stopped(),
+                        alone: &|| until_no_case(queue, counts),
+                    });
+                }
             }
             // Counted before the first claim, so a claimed case is never missed.
             counts.working.fetch_add(1, Ordering::AcqRel);
@@ -121,7 +125,7 @@ fn has_room(pool: &Pool<'_, '_>, queue: &Queue<'_, Arc<Case>>, counts: &Counts) 
         if busy <= pool.cap {
             return true;
         }
-        if queue.finished() || Instant::now() >= pool.deadline {
+        if queue.finished() || clock::now() >= pool.deadline {
             return false;
         }
         fastgate_base::trace::record_poll_wakeup();
@@ -207,7 +211,21 @@ fn one(
 ) -> bool {
     counts.ran.fetch_add(1, Ordering::AcqRel);
     let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
-    if Instant::now() >= deadline {
+    // Held until the case is gone.
+    let _memory = match pool.member.memory(false) {
+        Ok(Some(memory)) => memory,
+        Ok(None) => {
+            let why = crate::runner::remaining(ctx, deadline).err();
+            let why = why.unwrap_or_else(|| incomplete(ctx, "no memory came free for a case"));
+            stopped(queue, send, *why, case);
+            return false;
+        }
+        Err(why) => {
+            stopped(queue, send, *incomplete(ctx, why), case);
+            return false;
+        }
+    };
+    if clock::now() >= deadline {
         let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
         stopped(queue, send, *why, case);
         return false;

@@ -207,7 +207,7 @@ impl Early<'_, '_> {
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
         let slot = loop {
-            if done.load(Ordering::Acquire) || Instant::now() >= self.deadline {
+            if done.load(Ordering::Acquire) || super::clock::now() >= self.deadline {
                 return None;
             }
             if let Some(slot) = self.member.borrow() {

@@ -71,6 +71,24 @@ pub struct Sample {
     pub writes: Option<PathBuf>,
 }
 
+/// The words that start a program at a lower priority, which every process it starts inherits: none
+/// where the system has no such program, and then its processes compete as equals.
+pub fn yielding() -> Vec<String> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    let nice = fastgate_base::executable::which(Path::new("/"), &search, "nice");
+    let words = |nice: PathBuf| {
+        vec![
+            nice.to_string_lossy().into_owned(),
+            "-n".into(),
+            "10".into(),
+        ]
+    };
+    nice.map(words).unwrap_or_default()
+}
+
 /// What one producer is started with.
 pub struct Spec<'a> {
     /// The wrap words, then the runner's argv.
@@ -84,6 +102,9 @@ pub struct Spec<'a> {
     pub removed: &'a [&'a str],
     /// Only the named variables reach the workload.
     pub isolated: bool,
+    /// Its processes yield the CPU to the run's others. A Job's producer starts below the normal
+    /// priority; elsewhere the caller put [`yielding`] before `argv`.
+    pub low: bool,
     pub cwd: &'a Path,
     /// Where the startup shell leaves its marker; unused where placement is atomic or suspended.
     pub marker: PathBuf,

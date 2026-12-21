@@ -584,10 +584,9 @@ fn targets(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<TargetResults, Failure> {
     let work = &run.work;
-    // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job
-        .and_then(|job| job.funding(&work.loaded.config, run.machine.gate_memory()));
+        .and_then(|job| job.funding(run.machine.gate_memory()));
     let running = crate::languages::Running {
         shared: run.job.and_then(|j| j.shared.as_ref()),
         fresh: run.fresh,

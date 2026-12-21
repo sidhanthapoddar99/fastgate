@@ -98,6 +98,7 @@ impl Home {
             environment: spec.env.clone(),
             removed: spec.removed.iter().map(|&name| name.to_owned()).collect(),
             isolated: spec.isolated,
+            low: spec.low,
         })
     }
 
@@ -115,6 +116,7 @@ impl Home {
             unexported: &[],
             removed: &removed,
             isolated: composed.isolated,
+            low: composed.low,
             cwd,
             marker: PathBuf::new(),
         };

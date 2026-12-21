@@ -168,6 +168,7 @@ fn holder() {
         env: &env,
         cwd: None,
         shares_output: false,
+        low: false,
     };
     let mut sleeper = super::super::start::spawn(&job, &plan).expect("a sleeper");
     sleeper.resume().expect("resumed");

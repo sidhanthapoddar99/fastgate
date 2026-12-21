@@ -142,6 +142,8 @@ pub struct Beside<'a> {
 enum Binding<'a> {
     Tool,
     Test(&'a [(String, String)], Option<&'a Copy>),
+    /// A build of the tests, which yields the CPU to the cases beside it.
+    Build(&'a [(String, String)]),
 }
 
 enum RunOutput<'a> {
@@ -493,6 +495,26 @@ impl Launcher {
         self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
+    /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
+    /// run beside it.
+    pub fn run_build(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Duration,
+        bytes: usize,
+        out: Option<drain::Watch>,
+        err: drain::Watch,
+    ) -> fastgate_diag::Result<Captured> {
+        let output = drain::Bounded {
+            budget: ByteBudget::new(bytes),
+            out,
+            err: Some(err),
+        };
+        let output = RunOutput::Bounded(output, None);
+        self.run_producer(argv, Binding::Build(extra_env), Some(cap), output)
+    }
+
     /// [`Launcher::run_bounded`] for a child beside native cases of its target. The caller freezes
     /// the target once those ended too.
     pub fn run_beside(
@@ -638,11 +660,13 @@ impl Launcher {
         binding: Binding<'_>,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
+        let low = matches!(binding, Binding::Build(_));
         let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
             Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
+            Binding::Build(extra_env) => self.bound_env(extra_env, None),
         };
-        let args = self.command_line(argv, env, &removed)?;
+        let args = self.command_line(argv, env, &removed, low)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),
             Err(error) => {

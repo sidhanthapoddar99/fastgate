@@ -12,6 +12,7 @@ fn spec<'a>(argv: &'a [String], cwd: &'a std::path::Path) -> Spec<'a> {
         unexported: &[],
         removed: &[],
         isolated: false,
+        low: false,
         cwd,
         marker: cwd.join("unused-marker"),
     }

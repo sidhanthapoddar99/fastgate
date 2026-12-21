@@ -132,6 +132,7 @@ impl LinuxHome {
             environment: env,
             removed: spec.removed.iter().map(|&name| name.to_owned()).collect(),
             isolated: spec.isolated,
+            low: spec.low,
         })
     }
 

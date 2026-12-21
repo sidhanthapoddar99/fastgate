@@ -118,13 +118,9 @@ pub(crate) struct TargetJob {
     pub coordinator: Coordinator,
     pub run: fastgate_base::RunId,
     pub threads: u32,
-    /// The threads the target's Rust builds may draw on beyond `threads`, as its pool from
-    /// [`build_pool`] says. For a group's one build, the threads of every member the coordinator
-    /// started with it, because each of them waits for that build. For an output folder's builds,
-    /// the threads the folder held when the target started; each build takes those the folder's
-    /// ledger shows idle when it begins.
+    /// How a Rust target builds beside the run's other targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub build_threads: Option<u32>,
+    pub build: Option<BuildShare>,
     pub builds: BuildFolder,
     pub logs: LogDirectory,
     /// Whether the target runs fresh to verify a matching verified pass, because its coordinator
@@ -227,57 +223,25 @@ pub(crate) enum LogDirectory {
     GraphJob((u64, u64)),
 }
 
-/// The pool a leaf's Rust builds join in a run whose Rust groups that build together are
-/// `groups`. A leaf whose steps have finished pools every build by its output folder, whose ledger
-/// keeps the threads of a finished target only while another one waits to build. A leaf that runs
-/// its own steps first could wait long before it builds, and would keep those threads idle, so it
-/// pools only its group's one build, which the group's own lock beside Cargo's outputs keeps to one
-/// at a time.
-pub(crate) fn build_pool(
-    config: &fastgate_workspace::config::Config,
-    groups: &[Vec<String>],
-    target: &str,
-    part: Option<&str>,
-    prepared: bool,
-) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
-    let run = part.unwrap_or(target);
-    let steps = |name| {
-        config
-            .runs
-            .get(name)
-            .is_none_or(|run| !run.needs.is_empty())
-    };
-    let meets = prepared || (!steps(target) && !steps(run));
-    fastgate_lang_rust::builds::group::pool(config, groups, run, meets)
+/// A Rust target's place among the run's builds, which go one at a time, each on all its threads.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub(crate) struct BuildShare {
+    /// The threads of the whole run.
+    pub threads: u32,
+    /// How many targets the run started before this one. Of the builds that wait, the first
+    /// started goes next, and the coordinator starts the longest target first.
+    pub place: u32,
 }
 
 impl TargetJob {
-    /// How the run funds this leaf's Rust builds, as its pool says, within the gate memory
-    /// `memory`, or `None` when the coordinator gave it no wider width or its leaf joins no pool.
-    pub(crate) fn funding(
-        &self,
-        config: &fastgate_workspace::config::Config,
-        memory: Option<u64>,
-    ) -> Option<fastgate_lang_rust::jobs::Funding> {
-        use fastgate_lang_rust::builds::group::{BuildPool, together};
-        use fastgate_lang_rust::jobs::{Funding, Ledgered, funded};
-        let threads = self.build_threads?;
-        let groups = together(config, &self.selection);
-        Some(
-            match build_pool(
-                config,
-                &groups,
-                &self.target,
-                self.part.as_deref(),
-                self.prepared.as_ref().is_some_and(|p| p.failed.is_none()),
-            )? {
-                BuildPool::Folder(_) => Funding::Folder(Ledgered {
-                    member: self.run.as_str().to_owned(),
-                    memory,
-                }),
-                BuildPool::Group(_) => Funding::Group(funded(threads, memory)),
-            },
-        )
+    /// How this leaf's Rust builds take their turn, in a run with the memory limit `memory`.
+    pub(crate) fn funding(&self, memory: Option<u64>) -> Option<fastgate_lang_rust::jobs::Funding> {
+        self.build.map(|build| fastgate_lang_rust::jobs::Funding {
+            member: self.run.as_str().to_owned(),
+            width: build.threads,
+            place: build.place,
+            memory,
+        })
     }
 }
 
@@ -409,76 +373,6 @@ mod tests {
         assert_eq!(BuildFolder::Disk("no RAM".into()).leaves(10), 10);
     }
 
-    /// A Rust leaf pools every build by its output folder, a part as well as a whole target. One
-    /// that runs steps first pools only its group's one build, so no finished target's threads
-    /// wait for its steps.
-    #[test]
-    fn a_leaf_after_steps_pools_only_its_groups_build_and_any_other_its_output_folder() {
-        use fastgate_lang_rust::builds::group::{BuildPool, output_folder, together};
-        let dir = tempfile::tempdir().expect("project");
-        let path = dir.path().join("fastgate.toml");
-        fastgate_workspace::config::migrate::write_test_project(
-            &path,
-            r#"
-[step.prep]
-command = ["true"]
-[boundary.fixture]
-paths = ['**']
-[target.suite]
-boundary = 'fixture'
-runner = "parts"
-parts = ["alpha", "beta"]
-[target.alpha]
-boundary = 'fixture'
-runner = "rust"
-packages = ["alpha"]
-selection = "opt-in"
-[target.beta]
-boundary = 'fixture'
-runner = "rust"
-packages = ["beta"]
-selection = "opt-in"
-[target.after]
-boundary = 'fixture'
-runner = "rust"
-packages = ["gamma"]
-needs = ["prep"]
-[target.prepared]
-boundary = 'fixture'
-runner = "parts"
-parts = ["later"]
-[target.later]
-boundary = 'fixture'
-runner = "rust"
-packages = ["delta"]
-needs = ["prep"]
-selection = "opt-in"
-"#,
-        )
-        .expect("config");
-        let opts = fastgate_workspace::config::LoadOptions::files_only(
-            fastgate_workspace::config::Find::File(path),
-        );
-        let config = fastgate_workspace::config::load(&opts)
-            .expect("loads")
-            .config;
-        let selected = ["alpha", "beta", "after", "later"].map(String::from);
-        let groups = together(&config, &selected);
-        let folder = BuildPool::Folder(output_folder(&config.runs["alpha"]).expect("Rust"));
-        let folder = Some(folder);
-        assert_eq!(build_pool(&config, &groups, "alpha", None, false), folder);
-        let part = build_pool(&config, &groups, "suite", Some("alpha"), false);
-        assert_eq!(part, folder);
-        for (target, part) in [("after", None), ("prepared", Some("later"))] {
-            assert_eq!(build_pool(&config, &groups, target, part, true), folder);
-            let pool = build_pool(&config, &groups, target, part, false);
-            assert!(
-                matches!(pool, Some(BuildPool::Group(_))),
-                "{target}: {pool:?}"
-            );
-        }
-    }
-
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
         let job = TargetJob {
@@ -500,7 +394,7 @@ selection = "opt-in"
             },
             run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
-            build_threads: None,
+            build: None,
             logs: LogDirectory::Invocation((5, 8)),
             sample: false,
             shared_metadata: None,

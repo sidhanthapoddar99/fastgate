@@ -30,18 +30,12 @@
 //!
 //! A target that a run narrows to the packages an edit reaches has a group of its own too: its
 //! whole declared build, which it takes its tests from when the build folder already holds it.
-//!
-//! The targets of a run that write one output folder fund each other's builds with their threads,
-//! because a target waits while another builds in the same output folder: Cargo builds one folder
-//! at a time. Each build then takes the threads of the targets that wait for it, as the folder's
-//! ledger in [`super::funded`] shows them.
 
 use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
     BuildSettings, Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets,
     RustTest,
 };
-use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,16 +57,6 @@ pub fn loaded_for_run<'a>(loaded: &'a Loaded, selection: &[String]) -> Cow<'a, L
         }
     }
     Cow::Owned(planned)
-}
-
-/// The selected members of each group that builds together in a run with `selection`, by the
-/// names their leaves run under. Every member waits for the group's one build, so a coordinator
-/// can fund that build with all of their threads.
-pub fn together(config: &Config, selection: &[String]) -> Vec<Vec<String>> {
-    chosen(config, selection)
-        .into_iter()
-        .map(|(members, _)| members)
-        .collect()
 }
 
 /// For each group that builds together in this run: its selected members and its build.
@@ -214,101 +198,6 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         join(&mut group, share);
     }
     group
-}
-
-/// The builds a Rust target's threads fund together with the other targets a run starts with it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum BuildPool {
-    /// Every Cargo build of the targets that write the output folder this key names. They run one
-    /// at a time, so each may use the threads of those that wait.
-    Folder(String),
-    /// The one build of the group at this place in the run's groups, which one member makes and
-    /// the others read back.
-    Group(usize),
-}
-
-/// The pool a Rust target's builds join in a run whose groups that build together are `groups`,
-/// from [`together`]. A target that `meets` the run's other targets in its output folder's ledger
-/// pools every build by that folder. Any other pools only its group's one build. `None` for a
-/// target of another runner, one that runs documentation tests alone, or one outside every group
-/// that joins no ledger.
-pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) -> Option<BuildPool> {
-    if meets && let Some(folder) = config.runs.get(name).and_then(output_folder) {
-        return Some(BuildPool::Folder(folder));
-    }
-    groups
-        .iter()
-        .position(|members| members.iter().any(|member| member == name))
-        .map(BuildPool::Group)
-}
-
-/// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
-/// every setting that chooses it: folder, command wrapper, manifest, output folder, Cargo profile
-/// name and the variables that can choose it. This key is for funding builds that write to the same
-/// output folder, so it leaves out every other variable, those that tune a build's profile, flags
-/// or jobs included: Cargo locks the folder whatever those say, so two targets of one folder with a
-/// key each would wait for each other's builds and lend them no thread, while two folders under one
-/// key only build in turn. `None` for a target of another runner, or one that runs documentation
-/// tests alone, which builds no tests of its own.
-pub fn output_folder(run: &Run) -> Option<String> {
-    let RunKind::Rust(test) = &run.kind else {
-        return None;
-    };
-    if test.doc_only {
-        return None;
-    }
-    let build = &test.build;
-    let mut digest = Sha256::new();
-    let mut field = |bytes: &[u8]| {
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(bytes);
-    };
-    let settings = [
-        run.cwd
-            .as_deref()
-            .map(|cwd| cwd.as_os_str().as_encoded_bytes()),
-        Some(build.manifest.as_bytes()),
-        build.target_dir.as_deref().map(str::as_bytes),
-        build.profile.as_deref().map(str::as_bytes),
-    ];
-    for setting in settings {
-        // A tag keeps an unset setting apart from an empty one.
-        match setting {
-            Some(bytes) => {
-                field(b"1");
-                field(bytes);
-            }
-            None => field(b"0"),
-        }
-    }
-    field(&(run.wrap.len() as u64).to_le_bytes());
-    for word in &run.wrap {
-        field(word.as_bytes());
-    }
-    for (name, value) in run.env.iter().filter(|(name, _)| chooses_folder(name)) {
-        field(name.as_bytes());
-        field(value.as_bytes());
-    }
-    Some(fastgate_base::hex::encode(&digest.finalize()[..16]))
-}
-
-/// Whether the variable `name` can choose Cargo's output folder or its lock: one that names the
-/// folder or the target triple below it, an unstable flag that can change the layout, Cargo's
-/// home, or one that chooses the toolchain or the home folder, where Cargo and rustup keep their
-/// settings.
-fn chooses_folder(name: &str) -> bool {
-    const FOLDER: [&str; 5] = [
-        "CARGO_HOME",
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-        "CARGO_BUILD_TARGET",
-    ];
-    let name = name.to_ascii_uppercase();
-    FOLDER.contains(&name.as_str())
-        || name.starts_with("CARGO_UNSTABLE_")
-        || name.starts_with("RUSTUP")
-        || ["HOME", "USERPROFILE"].contains(&name.as_str())
 }
 
 /// `shares` without every share whose features would reach another share's tests, judged against

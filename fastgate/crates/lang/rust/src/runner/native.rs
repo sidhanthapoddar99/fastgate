@@ -178,11 +178,7 @@ impl RustRunner<'_> {
         if begun.is_some() {
             ctx.launcher
                 .note("fastgate: the doctests ran beside the cases, on one of the target's slots");
-            let width = docs::Width {
-                own: 1,
-                funded: None,
-            };
-            let docs = docs::run(self.settings, ctx, planned, filter, sink, width, begun);
+            let docs = self.doctest_pass(ctx, filter, sink, member, planned, 1, begun);
             docs::append(ctx, native, docs);
             return;
         }
@@ -195,41 +191,34 @@ impl RustRunner<'_> {
                 }));
             return;
         }
-        let docs = self
-            .funded_doctests(ctx, filter, sink, member, planned)
-            .unwrap_or_else(|why| Executed::stopped(*why));
+        let docs = self.doctest_pass(ctx, filter, sink, member, planned, planned.width, None);
         docs::append(ctx, native, docs);
     }
 
-    /// The doctest pass. Rustdoc compiles each doctest, so a pass its output folder funds waits
-    /// for the folder's other funded builds and then runs as wide as the folder's idle threads.
-    fn funded_doctests(
+    /// The doctest pass, of at most `tests` at once. Rustdoc compiles each doctest, so each Cargo
+    /// call takes a turn among the run's builds, but it runs the tests too, so it is never wider
+    /// than the target itself.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn doctest_pass(
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
         member: &pool::slots::Member,
         planned: &Planned<'_>,
-    ) -> fastgate_diag::Result<Executed> {
-        let funding = self
-            .funding
-            .as_ref()
-            .and_then(crate::jobs::Funding::outside_group);
-        let funded = super::shared::funding::fund(ctx, (funding, None), member, planned.deadline)?;
-        let width = docs::Width {
-            own: planned.width,
-            funded: funded.jobs(),
+        tests: u32,
+        begun: Option<docs::Begun>,
+    ) -> Executed {
+        let take = || {
+            let own = |_: &crate::jobs::Funding| tests;
+            let funding = self.funding.as_ref();
+            let turn = super::shared::turn::fund(ctx, funding, own, member, planned.deadline)?;
+            super::shared::take_back(ctx, member, planned.deadline)?;
+            Ok(turn)
         };
+        let turns = docs::Turns { tests, take: &take };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);
-        Ok(docs::run(
-            self.settings,
-            ctx,
-            planned,
-            filter,
-            sink,
-            width,
-            None,
-        ))
+        docs::run(self.settings, ctx, planned, filter, sink, turns, begun)
     }
 
     /// The pool's feeder: builds the target's tests, starting each binary's cases as it links,
@@ -263,8 +252,9 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<Fed> {
         let (ctx, width, deadline) = (early.ctx, planned.width, planned.deadline);
         let (built, started) = self.build_following(feed, early, planned);
-        // From here the target's own work, listing and cases, runs on its threads.
-        super::shared::funding::mark(ctx, self.funding.as_ref(), early.member, deadline)?;
+        // From here the target's own work, listing and cases, runs on its own slots, which the
+        // run's other targets may have used while it waited for its turn to build.
+        super::shared::take_back(ctx, early.member, deadline)?;
         let cargo::BuiltTarget { build, proof } = built?;
         let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,

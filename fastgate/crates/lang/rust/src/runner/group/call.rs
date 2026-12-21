@@ -24,9 +24,6 @@ pub(super) struct Call<'g> {
     pub targets: RustTargets,
     /// The share of the target that makes the call.
     pub share: &'g RustShare,
-    /// The group builds in one call for each set of kinds its members name, so this call is not
-    /// the group's one build.
-    pub split: bool,
     /// The agreed build settings shared by every member of the group.
     pub build_settings: BuildSettings,
 }
@@ -50,7 +47,6 @@ pub(super) fn of<'g>(
             features: group.features.clone(),
             targets: group.targets.clone(),
             share,
-            split: false,
             build_settings: group.build_settings.clone(),
         });
     }
@@ -63,7 +59,6 @@ pub(super) fn of<'g>(
         features: Vec::new(),
         targets: share.targets.clone(),
         share,
-        split: true,
         build_settings: group.build_settings.clone(),
     };
     for other in group

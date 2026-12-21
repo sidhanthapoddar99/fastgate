@@ -14,6 +14,7 @@ fn started(groups: &Groups, script: &str, cwd: &std::path::Path) -> Producer {
         unexported: &[],
         removed: &[],
         isolated: false,
+        low: false,
         cwd,
         marker: cwd.join("unused-marker"),
     };

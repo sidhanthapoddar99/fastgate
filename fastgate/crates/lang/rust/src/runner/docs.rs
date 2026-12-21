@@ -8,6 +8,7 @@ pub(super) mod stand_in;
 
 use super::cargo::compile_error;
 use super::ids::RUSTDOC_PREFIX;
+use super::shared::turn::Funded;
 use super::{DocPackage, Planned};
 use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -29,18 +30,14 @@ pub(super) fn is_doc(id: &CaseId) -> bool {
         .is_some_and(|group| group.starts_with(RUSTDOC_PREFIX))
 }
 
-/// How wide a doctest pass runs: the target's own width, unless the run funds its Cargo calls
-/// with more compiler jobs, which then set the pass's width too.
+/// How a doctest pass runs beside the run's other work.
 #[derive(Clone, Copy)]
-pub(super) struct Width {
-    pub own: u32,
-    pub funded: Option<u32>,
-}
-
-impl Width {
-    fn tests(self) -> u32 {
-        self.funded.map_or(self.own, |jobs| jobs.max(self.own))
-    }
+pub(super) struct Turns<'a> {
+    /// The most doctests that run at once, before the target's own cap.
+    pub tests: u32,
+    /// Waits for the turn of one Cargo call, which rustdoc compiles in as well as runs tests. Each
+    /// call takes its own, so none is held while a retry waits for another build's lock.
+    pub take: &'a dyn Fn() -> fastgate_diag::Result<Funded>,
 }
 
 pub(super) fn run(
@@ -49,7 +46,7 @@ pub(super) fn run(
     planned: &Planned<'_>,
     filter: Option<&Filter>,
     sink: &mut dyn ResultSink,
-    width: Width,
+    turns: Turns<'_>,
     begun: Option<Begun>,
 ) -> Executed {
     let packages = planned.doc_packages;
@@ -76,7 +73,7 @@ pub(super) fn run(
     if packages.is_empty() {
         return result;
     }
-    let step = step(settings, planned, selection, width);
+    let step = step(settings, planned, selection, turns);
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
         let whole = whole(settings, planned, &stand_in);
         let mut whole_cost = |stdout: &str, took| {
@@ -167,8 +164,7 @@ struct Step<'a> {
     /// The folders of packages that the calls build for other targets only.
     others: &'a BTreeSet<std::path::PathBuf>,
     width: u32,
-    /// The compiler jobs the run funds, when more than the target's own share.
-    jobs: Option<u32>,
+    turn: &'a dyn Fn() -> fastgate_diag::Result<Funded>,
     deadline: Instant,
     profile_config: Option<&'a str>,
     incremental_env: Option<&'static str>,
@@ -180,14 +176,14 @@ fn step<'a>(
     settings: &RustTest,
     planned: &'a Planned<'_>,
     selection: &'a [String],
-    width: Width,
+    turns: Turns<'a>,
 ) -> Step<'a> {
     static NONE: BTreeSet<std::path::PathBuf> = BTreeSet::new();
     Step {
         selection,
         others: planned.asked.get().map_or(&NONE, |asked| &asked.others),
-        width: fastgate_run::width::test_width(settings.threads, width.tests()),
-        jobs: width.funded,
+        width: fastgate_run::width::test_width(settings.threads, turns.tests),
+        turn: turns.take,
         deadline: planned.deadline,
         profile_config: planned.profile_config,
         incremental_env: planned.incremental_env,
@@ -205,6 +201,8 @@ pub(super) struct Begun {
     verified: bool,
     /// Whether its processes are gone, once that was asked.
     frozen: Option<fastgate_diag::Result<Retire>>,
+    /// Held until its processes are gone.
+    turn: Funded,
 }
 
 impl Begun {
@@ -215,7 +213,9 @@ impl Begun {
         step: &Step<'_>,
         beside: Option<Beside<'_>>,
     ) -> fastgate_diag::Result<Self> {
-        let (argv, environment) = invocation(settings, ctx, call, step);
+        // Before the compiler is asked and the folder is read, so both follow the build before.
+        let turn = (step.turn)()?;
+        let (argv, environment) = invocation(settings, ctx, call, step, &turn);
         let (target_dir, build_dir) =
             crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
         let compiler = step
@@ -233,6 +233,7 @@ impl Begun {
             took: began.elapsed(),
             verified: false,
             frozen: None,
+            turn,
         })
     }
 
@@ -254,20 +255,23 @@ fn invocation(
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
     step: &Step<'_>,
+    turn: &Funded,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let argv = super::args::test_command(
         ctx,
         command(
             &call.build,
             settings.run_ignored,
-            step.width,
+            // Each doctest compiles too, so no more run than the memory of the jobs allows.
+            turn.jobs().map_or(step.width, |jobs| jobs.min(step.width)),
             step.selection,
         ),
         step.profile_config,
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
     environment.extend_from_slice(call.stand_in);
-    environment.extend(step.jobs.map(crate::jobs::variable));
+    let jobs = |jobs| crate::jobs::variable(crate::jobs::within(jobs, &ctx.run.env));
+    environment.extend(turn.jobs().map(jobs));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
     (argv, environment)
 }
@@ -294,9 +298,11 @@ fn run_call(
         mut took,
         verified,
         frozen,
+        turn,
     } = begun;
     let not_run = |why: String| call.problem(&code::NOT_RUN, ctx.target, None, &why);
     let frozen = frozen.unwrap_or_else(|| ctx.launcher.freeze());
+    turn.settle(&frozen);
     let mut retirement = retired(ctx, call, captured.end.killed, frozen);
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
@@ -308,7 +314,8 @@ fn run_call(
             call_num,
             &mut retry_lock,
             |session| {
-                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, step.deadline)
+                let limit = (step.deadline, std::thread::sleep as fn(Duration));
+                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, limit)
             },
             || step.deadline,
             not_run,
@@ -316,11 +323,13 @@ fn run_call(
         )? {
             break;
         }
-        let (argv, environment) = invocation(settings, ctx, call, step);
+        let turn = (step.turn)()?;
+        let (argv, environment) = invocation(settings, ctx, call, step, &turn);
         let began = Instant::now();
         captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
         took = began.elapsed();
         let frozen = ctx.launcher.freeze();
+        turn.settle(&frozen);
         retirement = retired(ctx, call, captured.end.killed, frozen);
     }
     guard.record();

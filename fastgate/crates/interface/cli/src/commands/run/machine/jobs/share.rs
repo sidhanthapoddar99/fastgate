@@ -1,9 +1,7 @@
 //! A target's share of the lease's width, from funding to its return. The width goes back to the
 //! lease only once the target's processes are shown retired; a target whose retirement could not
 //! be shown keeps its width for the rest of the run, so no new target starts on top of a tree that
-//! may still run. A target whose threads fund another target's build keeps its width after it
-//! retires, until no such build can still count it: for a group's one build, until every member
-//! of the pool has retired; for an output folder's builds, as its ledger says.
+//! may still run.
 
 /// Where one target's share of the width is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,9 +16,6 @@ pub(super) enum TargetShare {
     Exited { width: u32 },
     /// Its processes are shown gone; the width is about to go back.
     Retired { width: u32 },
-    /// Its processes are shown gone, but its width funds a build another target may still run,
-    /// so it stays held until no such build can count it.
-    Pooled { width: u32 },
     /// The width went back to the lease.
     Returned,
     /// Its processes could not be shown gone, so it keeps its width.
@@ -36,8 +31,6 @@ pub(super) enum ShareMove {
     Start,
     Exit,
     Retire,
-    /// A retired member keeps funding a build another target may run.
-    Pool,
     Strand(String),
     Return,
 }
@@ -68,7 +61,6 @@ impl TargetShare {
             | Self::Started { width }
             | Self::Exited { width }
             | Self::Retired { width }
-            | Self::Pooled { width }
             | Self::Stranded { width, .. } => Some(*width),
         }
     }
@@ -88,7 +80,6 @@ impl TargetShare {
             Self::Started { .. } => "started",
             Self::Exited { .. } => "exited",
             Self::Retired { .. } => "retired",
-            Self::Pooled { .. } => "pooled",
             Self::Returned => "returned",
             Self::Stranded { .. } => "stranded",
         }
@@ -107,8 +98,7 @@ impl TargetShare {
             (Self::Started { width }, ShareMove::Exit) => Self::Exited { width },
             (Self::Exited { width }, ShareMove::Retire) => Self::Retired { width },
             (Self::Exited { width }, ShareMove::Strand(why)) => Self::Stranded { width, why },
-            (Self::Retired { .. } | Self::Pooled { .. }, ShareMove::Return) => Self::Returned,
-            (Self::Retired { width }, ShareMove::Pool) => Self::Pooled { width },
+            (Self::Retired { .. }, ShareMove::Return) => Self::Returned,
             _ => return Err(illegal),
         })
     }
@@ -122,7 +112,6 @@ impl ShareMove {
             Self::Start => "start",
             Self::Exit => "exit",
             Self::Retire => "retire",
-            Self::Pool => "pool",
             Self::Strand(_) => "strand",
             Self::Return => "return",
         }
@@ -133,14 +122,13 @@ impl ShareMove {
 mod tests {
     use super::{ShareMove, TargetShare};
 
-    fn shares() -> [TargetShare; 8] {
+    fn shares() -> [TargetShare; 7] {
         [
             TargetShare::Ready,
             TargetShare::Funded { width: 2 },
             TargetShare::Started { width: 2 },
             TargetShare::Exited { width: 2 },
             TargetShare::Retired { width: 2 },
-            TargetShare::Pooled { width: 2 },
             TargetShare::Returned,
             TargetShare::Stranded {
                 width: 2,
@@ -149,14 +137,13 @@ mod tests {
         ]
     }
 
-    fn moves() -> [ShareMove; 8] {
+    fn moves() -> [ShareMove; 7] {
         [
             ShareMove::Fund(2),
             ShareMove::Unlaunched,
             ShareMove::Start,
             ShareMove::Exit,
             ShareMove::Retire,
-            ShareMove::Pool,
             ShareMove::Strand("unproved".into()),
             ShareMove::Return,
         ]
@@ -173,19 +160,17 @@ mod tests {
         let started = Some(TargetShare::Started { width: 2 });
         let exited = Some(TargetShare::Exited { width: 2 });
         let retired = Some(TargetShare::Retired { width: 2 });
-        let pooled = Some(TargetShare::Pooled { width: 2 });
         let returned = Some(TargetShare::Returned);
         #[rustfmt::skip]
-        let table: [[Option<TargetShare>; 8]; 8] = [
-            //             fund     unlaunched        start    exit    retire   pool    strand            return
-            /* ready */    [funded, None,             None,    None,   None,    None,   None,             None],
-            /* funded */   [None,   returned.clone(), started, None,   None,    None,   None,             None],
-            /* started */  [None,   None,             None,    exited, None,    None,   None,             None],
-            /* exited */   [None,   None,             None,    None,   retired, None,   Some(stranded()), None],
-            /* retired */  [None,   None,             None,    None,   None,    pooled, None,             returned.clone()],
-            /* pooled */   [None,   None,             None,    None,   None,    None,   None,             returned],
-            /* returned */ [None,   None,             None,    None,   None,    None,   None,             None],
-            /* stranded */ [None,   None,             None,    None,   None,    None,   None,             None],
+        let table: [[Option<TargetShare>; 7]; 7] = [
+            //             fund     unlaunched        start    exit    retire   strand            return
+            /* ready */    [funded, None,             None,    None,   None,    None,             None],
+            /* funded */   [None,   returned.clone(), started, None,   None,    None,             None],
+            /* started */  [None,   None,             None,    exited, None,    None,             None],
+            /* exited */   [None,   None,             None,    None,   retired, Some(stranded()), None],
+            /* retired */  [None,   None,             None,    None,   None,    None,             returned],
+            /* returned */ [None,   None,             None,    None,   None,    None,             None],
+            /* stranded */ [None,   None,             None,    None,   None,    None,             None],
         ];
         for (share, row) in shares().into_iter().zip(table) {
             for (step, expected) in moves().into_iter().zip(row) {
@@ -205,16 +190,7 @@ mod tests {
         let held: Vec<_> = shares().iter().map(TargetShare::held).collect();
         assert_eq!(
             held,
-            [
-                None,
-                Some(2),
-                Some(2),
-                Some(2),
-                Some(2),
-                Some(2),
-                None,
-                Some(2)
-            ]
+            [None, Some(2), Some(2), Some(2), Some(2), None, Some(2)]
         );
         let kept = TargetShare::Ready
             .advance(ShareMove::Fund(3))

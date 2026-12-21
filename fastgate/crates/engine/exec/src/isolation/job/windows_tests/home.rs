@@ -64,6 +64,7 @@ fn start_with(
         unexported: &[],
         removed: &[],
         isolated,
+        low: false,
         cwd: &cwd,
         marker: PathBuf::new(),
     };

@@ -188,7 +188,7 @@ impl<'q, T: Named> Queue<'q, T> {
             if state.stopped || !state.open {
                 return None;
             }
-            let left = deadline.checked_duration_since(Instant::now())?;
+            let left = deadline.checked_duration_since(crate::runner::clock::now())?;
             state = self
                 .changed
                 .wait_timeout(state, left)

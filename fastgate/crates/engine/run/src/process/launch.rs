@@ -3,11 +3,13 @@
 use super::Launcher;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::producer::{ComposeFault, Composed, Gate, Producer, Spec};
+use fastgate_exec::producer::{ComposeFault, Composed, Gate, Producer, Spec, yielding};
 use std::{sync::atomic::Ordering, time::Instant};
 
 pub(super) struct ChildArgs {
     pub(super) raw_argv: Vec<String>,
+    /// The command yields the CPU to the run's others.
+    pub(super) low: bool,
     pub(super) words: Vec<String>,
     pub(super) marker: std::path::PathBuf,
     pub(super) environment: Vec<(String, String)>,
@@ -82,6 +84,7 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
         removed: &[&str],
+        low: bool,
     ) -> fastgate_diag::Result<ChildArgs> {
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
@@ -94,13 +97,20 @@ impl Launcher {
             .as_ref()
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
-        let argv: Vec<String> = self.wrap.iter().chain(argv).cloned().collect();
+        let first = if low { yielding() } else { Vec::new() };
+        let argv: Vec<String> = first
+            .iter()
+            .chain(&self.wrap)
+            .chain(argv)
+            .cloned()
+            .collect();
         let spec = Spec {
             argv: &argv,
             env,
             unexported: &self.unexported_env,
             removed,
             isolated: self.isolated_environment,
+            low,
             cwd: &self.root,
             marker,
         };
@@ -116,6 +126,7 @@ impl Launcher {
         let marker = spec.marker;
         Ok(ChildArgs {
             raw_argv: argv,
+            low,
             words: composed.words,
             marker,
             environment: composed.environment,
@@ -136,6 +147,7 @@ impl Launcher {
             environment: args.environment.clone(),
             removed: args.removed.clone(),
             isolated: self.isolated_environment,
+            low: args.low,
         };
         let mut placed = |_pid: u32| {
             lock(&self.charges).starting(self.home.locate().as_deref());

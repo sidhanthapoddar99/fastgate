@@ -118,6 +118,7 @@ impl Session {
             removed: &[],
             // The whole environment is named above, so nothing else reaches the tool.
             isolated: true,
+            low: false,
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
@@ -179,6 +180,7 @@ impl Session {
             unexported: &[],
             removed: &[],
             isolated: true,
+            low: false,
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };

@@ -125,7 +125,7 @@ impl Driver<'_, '_> {
             coordinator: crate::frame::worker::Coordinator::current(RunId::new(self.work.run_id)?)?,
             run: RunId::generate(),
             threads: width,
-            build_threads: None,
+            build: None,
             builds: builds.clone(),
             logs: LogDirectory::Invocation(identity),
             sample: false,

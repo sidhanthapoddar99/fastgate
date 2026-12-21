@@ -42,6 +42,8 @@ pub struct Composed {
     pub removed: Vec<String>,
     /// The producer gets only `environment`, nothing of this process's own.
     pub isolated: bool,
+    /// As [`Spec::low`] says.
+    pub low: bool,
 }
 
 /// Why a producer's start could not be composed.

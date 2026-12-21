@@ -88,7 +88,7 @@ pub(super) mod tests {
             steps.iter().map(lent).collect::<Vec<u32>>()
         };
         let runs = |width| TargetShare::Started { width };
-        let kept = TargetShare::Pooled { width: 5 };
+        let kept = TargetShare::Retired { width: 5 };
         let stranded = TargetShare::Stranded {
             width: 5,
             why: "unproved".into(),

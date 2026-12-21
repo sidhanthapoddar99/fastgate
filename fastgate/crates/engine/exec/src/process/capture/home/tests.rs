@@ -28,6 +28,7 @@ fn a_job_that_could_not_be_made_fails_the_first_start_with_its_cause() {
         unexported: &[],
         removed: &[],
         isolated: true,
+        low: false,
         cwd: Path::new("."),
         marker: PathBuf::new(),
     };

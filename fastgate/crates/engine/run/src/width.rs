@@ -21,28 +21,20 @@ struct Leaf<Id> {
     max: u32,
     ceiling: u32,
     copies: u32,
-    /// Whether its least width is half its cap when no other leaf funds its builds.
-    capped: bool,
     /// Whether its width stays as it starts, so its least width is always half its cap.
     fixed: bool,
 }
 
 impl<Id> Leaf<Id> {
     /// The fewest threads the leaf starts on, within the lease: half its declared cap when its
-    /// width cannot grow once it starts, half its most when it is a Rust target nobody funds, else
-    /// one. Starting on `s` of `c` threads stretches the part that cannot grow by `c / s`, and the
+    /// width cannot grow once it starts, else one, because a Rust target's build gets the run's
+    /// whole width and its cases borrow slots. Starting on `s` of `c` threads stretches the part that cannot grow by `c / s`, and the
     /// wait for more threads is unknown, so half bounds the loss at twice the time either way. A
     /// fixed leaf's half comes from its cap, not from a measured share, because its share was
     /// measured on the threads it last got: a run on one thread would hold every later one there.
-    fn least(&self, alone: bool, width: u32) -> u32 {
+    fn least(&self, width: u32) -> u32 {
         let half = |most: u32| most.min(width).div_ceil(2).max(1);
-        let min = if self.fixed {
-            half(self.ceiling)
-        } else if alone {
-            half(self.max)
-        } else {
-            1
-        };
+        let min = if self.fixed { half(self.ceiling) } else { 1 };
         // Wait for peers to release the full batch. If even an empty
         // lease cannot fit it, launch the worker to report the shortfall
         // after its last pass lookup and before starting any services.
@@ -62,16 +54,12 @@ impl<Id> Leaf<Id> {
 /// back to clients, so a lone job can still use its full ceiling.
 ///
 /// The backfill predicate sees the candidate and the first job chosen in this walk.
-/// A capped leaf whose width cannot grow once it starts takes half its cap as its minimum. A capped
-/// Rust target builds on its own width, so it starts at one thread only when `pooled` says another
-/// leaf funds its builds: one of the other leaves chosen with it, or one that already runs.
-/// Otherwise half its cap is its minimum, and the walk runs again without it at one thread.
+/// A capped leaf whose width cannot grow once it starts takes half its cap as its minimum.
 pub fn split<'a, Id>(
     width: u32,
     active: &[u32],
     parallel: bool,
     ready: impl IntoIterator<Item = (Id, &'a RunKind, Option<NonZeroU32>, u32)>,
-    pooled: impl Fn(&Id, &[&Id]) -> bool,
     backfill: impl Fn(&Id, Option<&Id>) -> bool,
 ) -> BTreeMap<Id, u32>
 where
@@ -83,30 +71,8 @@ where
     let spare = width.saturating_sub(active.iter().sum());
     let mut ready = ready.into_iter();
     let mut seen = Vec::new();
-    let mut alone = std::collections::BTreeSet::new();
-    loop {
-        let (chosen, left) = walk(
-            width, spare, parallel, &mut ready, &mut seen, &alone, &backfill,
-        );
-        let lonely: Vec<usize> = chosen
-            .iter()
-            .copied()
-            .filter(|at| seen[*at].capped && !alone.contains(at))
-            .filter(|at| {
-                let others: Vec<&Id> = chosen
-                    .iter()
-                    .filter(|other| *other != at)
-                    .map(|other| &seen[*other].id)
-                    .collect();
-                !pooled(&seen[*at].id, &others)
-            })
-            .collect();
-        if lonely.is_empty() {
-            return fill(&seen, chosen, &alone, width, left);
-        }
-        // Each pass raises one more leaf's minimum, so the walk ends.
-        alone.extend(lonely);
-    }
+    let (chosen, left) = walk(width, spare, parallel, &mut ready, &mut seen, &backfill);
+    fill(&seen, chosen, width, left)
 }
 
 /// The leaves the walk chooses, by their place in `seen`, and the width they leave spare. Leaves
@@ -117,7 +83,6 @@ fn walk<'a, Id>(
     parallel: bool,
     ready: &mut impl Iterator<Item = (Id, &'a RunKind, Option<NonZeroU32>, u32)>,
     seen: &mut Vec<Leaf<Id>>,
-    alone: &std::collections::BTreeSet<usize>,
     backfill: &impl Fn(&Id, Option<&Id>) -> bool,
 ) -> (Vec<usize>, u32) {
     let mut chosen = Vec::<usize>::new();
@@ -137,13 +102,12 @@ fn walk<'a, Id>(
                 max: share.map_or(ceiling, |cores| ceiling.min(cores.get())),
                 ceiling,
                 copies,
-                capped: kind.starts_at_cap(),
                 fixed: kind.fixed_by_cap(),
                 command: matches!(kind, RunKind::Command { .. } | RunKind::PerFile(_)),
             });
         }
         let leaf = &seen[at];
-        let min = leaf.least(alone.contains(&at), width);
+        let min = leaf.least(width);
         if min > spare {
             blocked = true;
             continue;
@@ -165,7 +129,6 @@ fn walk<'a, Id>(
 fn fill<Id: Ord + Clone>(
     seen: &[Leaf<Id>],
     mut chosen: Vec<usize>,
-    alone: &std::collections::BTreeSet<usize>,
     width: u32,
     mut spare: u32,
 ) -> BTreeMap<Id, u32> {
@@ -177,7 +140,7 @@ fn fill<Id: Ord + Clone>(
     let mut left = chosen.len() as u32;
     for &at in &chosen {
         let leaf = &seen[at];
-        let min = leaf.least(alone.contains(&at), width);
+        let min = leaf.least(width);
         let offered = if share { spare.div_ceil(left) } else { spare };
         let extra = offered.min(leaf.max.saturating_sub(min));
         spare -= extra;

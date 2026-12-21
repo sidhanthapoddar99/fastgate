@@ -11,6 +11,7 @@ use super::{Begun, Call, RustTest, Step, stand_in, step, whole};
 use crate::builds::notes::Notes;
 use crate::runner::Planned;
 use crate::runner::pretty;
+use crate::runner::shared::turn::Funded;
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_run::contract::{Filter, RunCtx};
@@ -67,9 +68,9 @@ impl<'p, 'c> Doctests<'p, 'c> {
         lock(&self.state).started = true;
         let _docs = fastgate_base::trace::target_span("doctest", self.ctx.target);
         let call = whole(self.settings, self.planned, &self.stand_in);
-        let one = super::Width {
-            own: 1,
-            funded: Some(1),
+        let one = super::Turns {
+            tests: 1,
+            take: &|| Ok(Funded::of(Some(1))),
         };
         let step = step(self.settings, self.planned, &[], one);
         let begun = self.begin(&call, &step, beside);

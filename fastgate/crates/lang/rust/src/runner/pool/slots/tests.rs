@@ -282,29 +282,6 @@ fn slot_files_name_their_member_and_slot() {
     assert_eq!(slot_name("12-34-0.slot-x"), None);
 }
 
-/// A member's mark that its own work runs on its threads is taken once and dropped only when it
-/// leaves, once every slot it lent is back.
-#[test]
-fn a_member_holds_its_mark_until_it_leaves() {
-    let dir = pool();
-    let marks = tempfile::tempdir().expect("marks");
-    let path = marks.path().join("using");
-    let held = || {
-        FileLock::try_exclusive(open_lock_file(&path).expect("file"))
-            .map(drop)
-            .is_err()
-    };
-    let a = member(dir.path(), 1);
-    let take =
-        || FileLock::try_exclusive(open_lock_file(&path).unwrap()).map_err(|e| e.to_string());
-    a.mark(take).expect("marked");
-    assert!(held());
-    a.mark(|| Err("a second mark is never taken".into()))
-        .expect("the first mark stays");
-    assert!(a.leave());
-    assert!(!held(), "the mark goes with the member");
-}
-
 /// A finished member stops lending the moment the run has a target that waits for threads, so its
 /// width goes back to the run for that target rather than to one that only borrows.
 #[test]

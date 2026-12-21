@@ -24,7 +24,9 @@
 //! for another target's build it may run its own early cases on its own lent slots, like any
 //! borrower, until it reclaims them.
 
-use crate::builds::funded::child;
+use crate::builds::child;
+use crate::builds::turn::{Held, Turns};
+use crate::runner::clock;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_base::sync::lock;
@@ -178,9 +180,8 @@ pub(in crate::runner) struct Member {
     deadline: Instant,
     /// Set once the member stops running its own cases on its own lent slots.
     reclaimed: Arc<AtomicBool>,
-    /// A mark that the member's own work runs on its threads, which others read, held until the
-    /// member leaves.
-    mark: Mutex<Option<FileLock>>,
+    /// The memory the run's cases and builds share, when the run has a limit.
+    turns: Option<Turns>,
 }
 
 /// What this member tells the others through its `wants` and `busy` files.
@@ -228,7 +229,7 @@ impl Member {
             member: Mutex::new(None),
             deadline,
             reclaimed: Arc::new(AtomicBool::new(true)),
-            mark: Mutex::new(None),
+            turns: None,
         }
     }
 
@@ -255,7 +256,7 @@ impl Member {
             member: Mutex::new(Some(member)),
             deadline,
             reclaimed: Arc::new(AtomicBool::new(false)),
-            mark: Mutex::new(None),
+            turns: None,
         })
     }
 
@@ -294,7 +295,7 @@ impl Member {
             if !matches!(*own, Own::Lent(_)) {
                 return true;
             }
-            if Instant::now() >= self.deadline {
+            if clock::now() >= self.deadline {
                 return false;
             }
             fastgate_base::trace::record_poll_wakeup();
@@ -361,22 +362,28 @@ impl Member {
         }
     }
 
-    /// Holds the mark `take` makes, once, until the member leaves: that its own work runs on its
-    /// threads from now on. A member that already holds one keeps it and takes no other.
-    pub(in crate::runner) fn mark(
-        &self,
-        take: impl FnOnce() -> Result<FileLock, String>,
-    ) -> Result<(), String> {
-        let mut mark = lock(&self.mark);
-        if mark.is_none() {
-            *mark = Some(take()?);
-        }
-        Ok(())
+    /// The member, whose cases take their memory from `turns`.
+    pub(in crate::runner) fn sharing(mut self, turns: Option<Turns>) -> Self {
+        self.turns = turns;
+        self
     }
 
-    /// Whether the member holds its mark.
-    pub(in crate::runner) fn marked(&self) -> bool {
-        lock(&self.mark).is_some()
+    /// Waits for the memory of one case, which is free again once the case is gone, or of one
+    /// compiler `job` beside the cases. `None` when the target's deadline came first.
+    pub(in crate::runner) fn memory(&self, job: bool) -> Result<Option<Held>, String> {
+        let Some(turns) = &self.turns else {
+            return Ok(Some(Held::default()));
+        };
+        loop {
+            if let Some(held) = turns.one(job)? {
+                return Ok(Some(held));
+            }
+            if clock::now() >= self.deadline {
+                return Ok(None);
+            }
+            fastgate_base::trace::record_poll_wakeup();
+            std::thread::sleep(TICK);
+        }
     }
 
     /// Stops running this member's own cases on its own lent slots, so it can take them back.
@@ -449,7 +456,7 @@ impl Member {
         let mut started = None;
         // The wants come first: a borrower takes a slot before it stops wanting one, so a slot
         // taken between the two looks is seen by the second.
-        while Instant::now() < self.deadline
+        while clock::now() < self.deadline
             && !stop()
             && (another_waits(dir, &self.name) || self.lent_in_use(dir))
         {
@@ -504,8 +511,6 @@ impl Member {
         signals.busy_file.held = None;
         drop(signals);
         *lock(&self.member) = None;
-        // Its threads run nothing of its own once every lent slot is back.
-        *lock(&self.mark) = None;
         back
     }
 

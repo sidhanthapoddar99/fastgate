@@ -1,14 +1,13 @@
 //! How much of a lease one Rust test process and one Cargo compiler job take, and the compiler
 //! job count a target gets from it.
 
-use crate::builds::funded::Idle;
 use fastgate_run::machine::Share;
 use std::collections::BTreeMap;
 
 // Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.
 pub const CASE_BYTES: u64 = 1536 << 20;
 // A compiler job shares the memory cap with its linker, artifacts and page cache.
-const JOB_BYTES: u64 = 2 << 30;
+pub(crate) const JOB_BYTES: u64 = 2 << 30;
 const JOBS: &str = "CARGO_BUILD_JOBS";
 
 /// Caps `CARGO_BUILD_JOBS` at what the share's memory funds, when the run is one queue job or the
@@ -41,39 +40,18 @@ pub fn cases(width: u32, gate_memory: Option<u64>) -> u32 {
     })
 }
 
-/// How a run funds a target's Cargo builds beyond its own share.
+/// How the run funds a target's Cargo builds, which take turns with the run's other builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Funding {
-    /// Only the one build of the target's group, which no other member makes at the same time,
-    /// with this many compiler jobs: the threads of every member started with it.
-    Group(u32),
-    /// Every Cargo build the target makes, each one alone among its output folder's funded
-    /// builds, as wide as the threads the folder's ledger shows idle.
-    Folder(Ledgered),
-}
-
-/// A target whose builds its output folder's ledger funds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Ledgered {
-    /// The target's name in the ledger: its run ID.
+pub struct Funding {
+    /// The target's name in the run: its run ID.
     pub member: String,
-    /// The gate memory that caps the compiler jobs, when the share has one.
+    /// The threads of the whole run, which its one build may use.
+    pub width: u32,
+    /// The target's place in the order the run started its targets. Of the builds that wait, the
+    /// first goes next.
+    pub place: u32,
+    /// The run's memory limit, which its builds and cases share, when it has one.
     pub memory: Option<u64>,
-}
-
-impl Funding {
-    /// The funding of a build other than the group's one build: only an output folder's.
-    pub fn outside_group(&self) -> Option<&Self> {
-        matches!(self, Self::Folder(_)).then_some(self)
-    }
-}
-
-/// The compiler jobs a build its output folder funds runs. The threads it may take are its own and
-/// those of the members that wait, and the memory those threads leave is the gate's less one case
-/// for each thread other members use. It never runs narrower than its own share alone would.
-pub(crate) fn pooled(idle: Idle, memory: Option<u64>) -> u32 {
-    let free = memory.map(|memory| memory.saturating_sub(u64::from(idle.used) * CASE_BYTES));
-    funded(idle.own, memory).max(funded(idle.free, free))
 }
 
 /// The compiler jobs a funded build runs: the funded jobs, or fewer when the target's own
@@ -98,9 +76,7 @@ fn asked(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CASE_BYTES, Funding, Idle, JOB_BYTES, Ledgered, cases, funded, pooled, variable, within,
-    };
+    use super::{CASE_BYTES, JOB_BYTES, cases, funded, variable, within};
     use std::collections::BTreeMap;
 
     #[test]
@@ -135,35 +111,5 @@ mod tests {
         assert_eq!(jobs(4, Some("0")), 4);
         assert_eq!(jobs(4, Some("many")), 4);
         assert_eq!(variable(4), ("CARGO_BUILD_JOBS".to_owned(), "4".to_owned()));
-    }
-
-    #[test]
-    fn only_an_output_folder_funds_a_build_other_than_the_groups() {
-        let folder = Funding::Folder(Ledgered {
-            member: "a".into(),
-            memory: None,
-        });
-        assert_eq!(Funding::Group(8).outside_group(), None);
-        assert_eq!(folder.outside_group(), Some(&folder));
-    }
-
-    /// A build takes the threads no other member uses, and the memory their cases leave.
-    #[test]
-    fn a_folder_build_takes_the_idle_threads_within_the_memory_cases_leave() {
-        let idle = |own, free, used| Idle { own, free, used };
-        assert_eq!(pooled(idle(1, 8, 0), None), 8);
-        assert_eq!(pooled(idle(1, 3, 5), None), 3, "five threads run cases");
-        assert_eq!(pooled(idle(5, 5, 3), None), 5);
-        let memory = Some(16 * JOB_BYTES);
-        assert_eq!(pooled(idle(1, 8, 0), memory), 8);
-        // Seven cases take 10.5 GiB of 32 GiB, which leaves ten jobs' memory for one thread.
-        assert_eq!(pooled(idle(1, 1, 7), memory), 1);
-        let tight = Some(8 * JOB_BYTES);
-        // Four cases take 6 GiB of 16 GiB, which funds five jobs, but only four threads are idle.
-        assert_eq!(pooled(idle(1, 4, 4), tight), 4);
-        // Eight cases take 12 GiB, which funds two jobs.
-        assert_eq!(pooled(idle(1, 8, 8), tight), 2);
-        // Ten cases take all of it, and the build still has its own share.
-        assert_eq!(pooled(idle(2, 6, 10), tight), 2);
     }
 }

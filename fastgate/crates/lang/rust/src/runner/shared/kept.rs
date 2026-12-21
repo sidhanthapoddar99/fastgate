@@ -46,7 +46,9 @@ pub(super) fn question(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> 
     );
     let seen = ctx.launcher.tool_environment(|_| true).into_iter();
     let env = seen.filter_map(|(name, value)| Some((name.into_string().ok()?, value)));
-    let limit = deadline.checked_duration_since(Instant::now())?.min(PROBE);
+    let limit = deadline
+        .checked_duration_since(crate::runner::clock::now())?
+        .min(PROBE);
     Question::keyed(key, cwd, env.collect(), limit, |q| ctx.ask_initial(q, None))
 }
 
