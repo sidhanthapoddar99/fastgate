@@ -21,6 +21,12 @@ Queue
 - A short pause of the machine while fastgate read the CPU could make a running run look busier than it was, so work outside fastgate went unseen and the next run got too many threads.
 - Cancel marks from before a restart, and folders that a launch left when it died early, no longer stay in the queue's folder.
 
+Resources
+
+- `copies` in a resource file also takes a range, such as `copies: { min: 2, max: 9 }`. A whole pytest suite then starts as many private servers and workers as its share of the machine has room for, so one config runs on 8 cores and on 32. Both numbers count pytest's own controller. A plain number stays exact.
+- `fastgate config migrate --databases` proposes such a range for a pytest suite.
+- A test server that Docker is already removing no longer fails its target with FG7002. fastgate waits for Docker to finish, for at most 30 seconds.
+
 Large projects
 
 - A target that reads very many folders no longer stops with FG8011, "Argument list too long". A worker now gets its plan in a private file instead of on its command line.
@@ -29,6 +35,7 @@ Large projects
 
 Lint and type checks
 
+- **A Clippy unit no longer passes when another unit's build hid its finding**, which could happen in 0.5.0 and older when two Clippy units have the same `root` and pick different packages, such as `--package=a` beside `--package=b` or beside the whole workspace, so if your project has such units, run `fastgate gate --all` once after the update.
 - On Linux, a package install in another checkout no longer stops a check here with FG9013. Package managers such as Bun link one stored file into every checkout, which moves the file's change time but not its content. An edit, a replaced file and a changed folder still stop the check, and so does an install that also changes a folder a link leads through. An edit in place that also puts the file's old write time back can go unseen on a linked file.
 - FG9013 names the file that changed.
 - The help says that `gate --no-cache` saves no pass, which is how it is meant to work.
@@ -37,6 +44,14 @@ Databases
 
 - A pytest suite whose workers create and drop their own databases, on `[database.<name>]` or on the shipped PostgreSQL recipe, no longer ends with exit 3 after every test passed. It happened now and then, when PostgreSQL's own cleanup was working in a database that a worker dropped with `DROP DATABASE ... WITH (FORCE)`. If you copied `postgres.sh` into your project, copy it again.
 - When a run has too little memory or too few threads for the servers of a pytest suite's workers, it now stops with a code of its own, FG7023, which says so. Before, it said that the broker's state could not be read. The exit is still 3.
+
+Install
+
+- `install.sh` now checks that the program it installed is the version of the newest release. Before, it could not read that version from GitHub, said "(newest)" and skipped the check. It also takes the program and its checksums from one release, even while a new one is being published.
+
+Security
+
+- fastgate is built with `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
 
 ## 0.5.0
 
