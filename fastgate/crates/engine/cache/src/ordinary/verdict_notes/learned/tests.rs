@@ -66,3 +66,27 @@ fn a_changed_path_behind_a_link_is_found_by_whole_names() {
     let found = changed(&["src/b", "docs/guide.md"]);
     assert_eq!(learned.behind_link(&found), Some("docs/guide.md"));
 }
+
+/// A refresh takes the revision now of a file that still holds the recorded content, and keeps
+/// the old one of a file whose content changed, so that file still selects its target.
+#[test]
+fn a_refresh_takes_new_revisions_only_for_the_recorded_content() {
+    let top = tempfile::tempdir().unwrap();
+    let top = top.path();
+    for name in ["same", "edited"] {
+        std::fs::write(top.join(name), "A").unwrap();
+    }
+    let mut learned = opened(top, "same");
+    learned.opened.extend(opened(top, "edited").opened);
+    let learned = learned.with_contents(top, &Learned::default());
+    assert_eq!(learned.contents.len(), 2);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(top.join("same"), "A").unwrap();
+    std::fs::write(top.join("edited"), "B").unwrap();
+    assert_eq!(learned.moved(top).count(), 2);
+    let fresh = learned
+        .refreshed(top)
+        .expect("one file moved with its content");
+    assert_eq!(fresh.moved(top).collect::<Vec<_>>(), [Some("edited")]);
+    assert_eq!(fresh.opened["edited"], learned.opened["edited"]);
+}

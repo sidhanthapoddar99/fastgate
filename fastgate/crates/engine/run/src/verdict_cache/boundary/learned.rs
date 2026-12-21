@@ -129,6 +129,18 @@ impl Run<'_> {
         None
     }
 
+    /// After `target`'s pass is reused, keeps the revision now of each recorded file that moved
+    /// with the same content, such as one another checkout's install linked, so the next plan does
+    /// not pick the target for it again. Only a record with a moved file is written.
+    pub(in crate::verdict_cache) fn refresh_learned(&mut self, target: &str) {
+        let records = (self.records).get_or_insert_with(|| self.store.learned(&self.loaded.root));
+        let top = &self.place.repo.top;
+        let Some(fresh) = records.get(target).and_then(|record| record.refreshed(top)) else {
+            return;
+        };
+        self.store.keep_learned(&self.loaded.root, target, fresh);
+    }
+
     /// Replaces the record of `target` with what its new pass counts that Git never lists.
     pub(in crate::verdict_cache) fn keep_learned(
         &self,
@@ -136,8 +148,11 @@ impl Run<'_> {
         learned: Recorded,
         after: &Snapshot,
     ) {
-        let record = self.record_of(learned.opened, after);
         let had = learned.record.unwrap_or_default();
+        let top = &self.place.repo.top;
+        let record = self
+            .record_of(learned.opened, after)
+            .with_contents(top, &had);
         // The store is written only when the record changes.
         if record != had {
             self.store.keep_learned(&self.loaded.root, target, record);
@@ -168,6 +183,7 @@ impl Run<'_> {
                 .filter_map(|folder| fastgate_base::path::slashes(folder))
                 .collect(),
             reach: whole.is_some_and(|whole| whole.counts_whole_reach()),
+            contents: BTreeMap::new(),
         }
     }
 }

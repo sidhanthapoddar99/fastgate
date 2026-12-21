@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 /// The record's name in the checkout's store. A new shape takes a new name, so a record of an old
 /// shape is a missing one.
-const NAME: &str = "ignored inputs of the passes v1";
+const NAME: &str = "ignored inputs of the passes v2";
 
 /// What one target's last stored pass counts that Git never lists. Paths are relative to the
 /// checkout's top.
@@ -34,6 +34,10 @@ pub struct Learned {
     /// filters leave out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reach: bool,
+    /// The content of each file in `opened` and `named` at its recorded revision, by path, as a
+    /// hex SHA-256. A file with none here is told by its revision alone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub contents: BTreeMap<String, String>,
 }
 
 impl Learned {
@@ -43,12 +47,61 @@ impl Learned {
 
     /// The recorded files whose revision is not the one the pass recorded, each looked at once,
     /// below `top`. A file that is gone or unreadable still selects its target but supplies no name.
+    /// One whose change time alone moved, as another checkout's install that links the same file
+    /// moves it, is read and counts as moved only when its content is not the recorded one.
     pub fn moved<'a>(&'a self, top: &'a Path) -> impl Iterator<Item = Option<&'a str>> + 'a {
         let files = self.opened.iter().chain(&self.named);
         files.filter_map(move |(path, was)| {
             let now = revision(top, path);
-            (now.as_ref() != Some(was)).then(|| now.map(|_| path.as_str()))
+            let linked =
+                |now: &Identity| now.moved_only_in_change_time(was) && self.holds(top, path, now);
+            let same = now.as_ref().is_some_and(|now| now == was || linked(now));
+            (!same).then(|| now.map(|_| path.as_str()))
         })
+    }
+
+    /// This record with each moved file's revision now, where its content is still the recorded
+    /// one, as a reused pass proves it; `None` when no file moved that way. A file whose content
+    /// differs keeps its old revision, so it still selects its target.
+    pub fn refreshed(&self, top: &Path) -> Option<Self> {
+        let mut fresh = self.clone();
+        let mut moved = false;
+        let maps = [
+            (&self.opened, &mut fresh.opened),
+            (&self.named, &mut fresh.named),
+        ];
+        for (was, now_map) in maps {
+            for (path, was) in was {
+                let Some(now) = revision(top, path).filter(|now| now != was) else {
+                    continue;
+                };
+                if self.holds(top, path, &now) {
+                    now_map.insert(path.clone(), now);
+                    moved = true;
+                }
+            }
+        }
+        moved.then_some(fresh)
+    }
+
+    /// This record with the content of each recorded file, taken from `had` where the file's
+    /// revision there is the same, else read once now.
+    pub fn with_contents(mut self, top: &Path, had: &Self) -> Self {
+        let files = self.opened.iter().chain(&self.named);
+        self.contents = files
+            .filter_map(|(path, at)| {
+                let same = had.opened.get(path).or(had.named.get(path)) == Some(at);
+                let kept = had.contents.get(path).filter(|_| same).cloned();
+                Some((path.clone(), kept.or_else(|| content(top, path, at))?))
+            })
+            .collect();
+        self
+    }
+
+    /// Whether the file at `path`, at revision `now`, holds the recorded content.
+    fn holds(&self, top: &Path, path: &str, now: &Identity) -> bool {
+        let kept = self.contents.get(path);
+        kept.is_some_and(|kept| content(top, path, now).as_ref() == Some(kept))
     }
 
     /// The first changed path, relative to the checkout's top, that lies in a folder the pass
@@ -70,6 +123,26 @@ pub fn revision(top: &Path, path: &str) -> Option<Identity> {
     fastgate_base::fs::inspect::identity(top, Path::new(path))
         .ok()
         .flatten()
+}
+
+/// The content of the regular file at `path` below `top`, as a hex SHA-256, read only while it is
+/// the file at revision `at`; `None` when it is another file or changed while it was read.
+pub fn content(top: &Path, path: &str, at: &Identity) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(top.join(path)).ok()?;
+    let same = |file: &std::fs::File| Identity::from_file(file).ok().as_ref() == Some(at);
+    if !same(&file) {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match std::io::Read::read(&mut file, &mut chunk).ok()? {
+            0 => break,
+            read => hasher.update(&chunk[..read]),
+        }
+    }
+    same(&file).then(|| fastgate_base::hex::encode(hasher.finalize()))
 }
 
 /// Every target's record in one checkout.

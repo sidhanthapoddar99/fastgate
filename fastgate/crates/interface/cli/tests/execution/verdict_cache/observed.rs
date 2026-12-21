@@ -385,3 +385,58 @@ fn a_watched_program_in_a_declared_target_dir_is_never_suggested_as_scratch() {
         }
     }
 }
+
+/// `fastgate <args> --json` in `project`, which must exit 0.
+fn quiet_run(project: &Project, args: &[&str]) -> Value {
+    let out = project.sample.kept_command().args(args).output().unwrap();
+    let (report, exit) = crate::common::document(&out);
+    assert_eq!(exit, 0, "{report}");
+    report
+}
+
+fn picks(project: &Project) -> bool {
+    let plan = quiet_run(project, &["plan", "--changed", "HEAD", "--json"]);
+    plan.to_string().contains("ignored-moved")
+}
+
+/// A package manager that links one stored file into several checkouts moves only that file's
+/// change time when it links it once more. The next plan does not pick the target that read it.
+/// An edit that keeps the size and the modification time still does.
+#[test]
+fn a_learned_file_linked_elsewhere_leaves_the_plan_alone_and_an_edit_still_picks() {
+    let project = lane("cat data/dist/*.bin > /dev/null\n");
+    let path = "data/dist/package.bin";
+    project.write(path, "one");
+    quiet_run(&project, &["run", "t", "--json"]);
+    assert!(!picks(&project));
+    let file = project.root().join(path);
+    fs::hard_link(&file, project.git.join("linked-package.bin")).unwrap();
+    assert!(!picks(&project), "a new link alone picked the target");
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(&file, "two").unwrap();
+    let handle = fs::File::options().write(true).open(&file).unwrap();
+    handle.set_modified(modified).unwrap();
+    assert!(
+        picks(&project),
+        "an edit behind the same size and time was missed"
+    );
+}
+
+/// A recorded file that moved with the same content, as a reinstall that rewrites it leaves it,
+/// picks the target once. Its pass is reused, and the plan after that does not pick it again.
+#[test]
+fn a_reused_pass_refreshes_the_record_so_the_next_plan_does_not_pick_it_again() {
+    let project = lane("cat data/dist/*.bin > /dev/null\n");
+    let path = "data/dist/package.bin";
+    project.write(path, "one");
+    quiet_run(&project, &["run", "t", "--json"]);
+    std::thread::sleep(Duration::from_millis(20));
+    project.write(path, "one");
+    assert!(picks(&project));
+    let reused = quiet_run(&project, &["run", "t", "--json"]);
+    assert_eq!(target(&reused, "t")["cache"]["state"], "reused", "{reused}");
+    assert!(
+        !picks(&project),
+        "the plan picked a target whose pass was just reused"
+    );
+}
