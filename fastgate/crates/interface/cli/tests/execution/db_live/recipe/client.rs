@@ -57,14 +57,42 @@ fn client(on_path: &str, installed: &[&str]) -> String {
         .args(["--entrypoint", "sh", IMAGE, "-c", &setup])))
 }
 
-/// Debian and Ubuntu put a script on PATH that looks for the newest client at every start.
+/// Debian and Ubuntu put a script in `/usr/bin` that looks for the newest client at every start.
 #[test]
-fn a_script_in_front_of_psql_is_passed_by() {
-    let script = "cp fake /usr/local/bin/psql";
-    let newest = client(script, &["9.6", "16", "17"]);
+fn debians_script_in_front_of_psql_is_passed_by() {
+    let debian = "rm /usr/local/bin/psql; cp fake /usr/bin/psql";
+    let newest = client(debian, &["9.6", "16", "17", "nightly"]);
     assert_eq!(newest, "/usr/lib/postgresql/17/bin/psql");
     // A script with no such folder behind it is all there is.
-    assert_eq!(client(script, &[]), "/usr/local/bin/psql");
-    // A program on PATH is the one the machine's owner chose.
+    assert_eq!(client(debian, &[]), "/usr/bin/psql");
+    // Any other client on PATH, a script or not, is the one the machine's owner chose.
+    let own = "cp fake /usr/local/bin/psql";
+    assert_eq!(client(own, &["17"]), "/usr/local/bin/psql");
     assert_eq!(client(":", &["17"]), "its own");
+}
+
+/// Systems write a different number of bytes on a line of `od`.
+#[test]
+fn random_names_do_not_depend_on_ods_lines() {
+    let server = Generation::sealed("app_a app_b", "CREATE TABLE orders (id int)");
+    let bin = server.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let od = bin.join("od");
+    let path = std::env::var("PATH").unwrap();
+    std::fs::write(
+        &od,
+        format!("#!/bin/sh\nPATH='{path}' od \"$@\" | tr ' ' '\\t' | fold -w 9\n"),
+    )
+    .unwrap();
+    run(Command::new("chmod").arg("+x").arg(&od));
+    let mut copy = server.copy_command(1, &["copy", "SCHEMAS={schema:0} {schema:1}"]);
+    run(copy.env("PATH", format!("{}:{path}", bin.display())));
+    let one = exports(&server.output(1));
+    let schemas = one["SCHEMAS"].split(' ');
+    let names = schemas.map(|name| name.strip_prefix("test_").unwrap());
+    let mut names: Vec<&str> = names.chain([one["PGPASSWORD"].as_str()]).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 3, "{one:?}");
+    assert!(names.iter().all(|name| name.len() == 32), "{one:?}");
 }

@@ -51,8 +51,16 @@ plain() {
   case $1 in ''|*[!A-Za-z0-9_.-]*) fail "\`$1\` is no plain name" ;; esac
 }
 
-# randoms <count>: that many random names, one a line. `od` writes 16 bytes on each.
-randoms() { od -An -v -tx1 -N $((16 * $1)) /dev/urandom | tr -d ' '; }
+# randoms <count>: that many random names of 32 digits, one a line, from one read
+randoms() {
+  digits=$(od -An -v -tx1 -N $((16 * $1)) /dev/urandom | tr -d ' \t\n')
+  [ ${#digits} -eq $((32 * $1)) ] || fail "the system gave too few random bytes"
+  while [ -n "$digits" ]; do
+    rest=${digits#????????????????????????????????}
+    printf '%s\n' "${digits%"$rest"}"
+    digits=$rest
+  done
+}
 
 # fresh_schemas [NAME...]: a new name for each template schema, in $renamed, from the random NAMEs
 fresh_schemas() {
@@ -68,18 +76,19 @@ load() {
   { read -r container; read -r port; read -r password; read -r SCHEMAS; } < "$state"
 }
 
-# The `psql` on PATH, in $client. Debian and Ubuntu put a script there that looks for the newest
-# version at every start, which takes longer than the SQL of a drop. So behind a script the newest
+# The `psql` on PATH, in $client. Debian and Ubuntu put a script in /usr/bin that looks for the newest
+# version at every start, which takes longer than the SQL of a drop. So behind that script the newest
 # version's own program is taken, where these systems keep it.
 find_client() {
   client=$(command -v psql) || return 1
+  case $client in /usr/bin/psql|/bin/psql) ;; *) return 0 ;; esac
   head=
   { read -r head < "$client"; } 2> /dev/null || :
   case $head in '#!'*) ;; *) return 0 ;; esac
   newest=0
   for own in /usr/lib/postgresql/*/bin/psql; do
     major=${own#/usr/lib/postgresql/}; major=${major%%[!0-9]*}
-    if [ -x "$own" ] && [ "$major" -gt "$newest" ]; then newest=$major client=$own; fi
+    if [ -n "$major" ] && [ -x "$own" ] && [ "$major" -gt "$newest" ]; then newest=$major client=$own; fi
   done
 }
 
