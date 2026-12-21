@@ -10,10 +10,13 @@ set -eu
 fail() { echo "docker.sh: $*" >&2; exit 1; }
 
 images() {
-  names=$(docker compose "$@" config --images | sort -u)
+  # Apart from `sort`, because a pipe would hide that Compose failed.
+  names=$(docker compose "$@" config --images)
+  names=$(printf '%s\n' "$names" | sort -u)
   [ -n "$names" ] || fail "the stack names no image"
   # shellcheck disable=SC2086 # one word for each image
   ids=$(docker image inspect --format '{{.Id}}' $names)
+  # shellcheck disable=SC2086 # one line for all of them
   echo $ids
 }
 
@@ -50,8 +53,11 @@ remove() {
 }
 
 removed() {
-  left="$(docker ps -aq --filter "label=$1")$(docker network ls -q --filter "label=$1")$(docker volume ls -q --filter "label=$1")"
-  [ -z "$left" ] || fail "these are left: $left"
+  # One at a time, because a failed query must stop the script and not read as nothing left.
+  containers=$(docker ps -aq --filter "label=$1")
+  networks=$(docker network ls -q --filter "label=$1")
+  volumes=$(docker volume ls -q --filter "label=$1")
+  [ -z "$containers$networks$volumes" ] || fail "these are left: $containers $networks $volumes"
 }
 
 verb=${1:?a verb}; shift

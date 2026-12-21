@@ -127,3 +127,33 @@ fn clean(doc: &Value) {
         assert!(!["FG2061", "FG2062"].contains(&code), "{diagnostic}");
     }
 }
+
+/// A Docker that did not answer proves nothing, so each query of the helper must count.
+#[test]
+fn the_docker_helper_fails_when_any_of_its_queries_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    // Answers every query with one word, but fails the one whose first word is $BROKEN.
+    let fake = "#!/bin/sh\n[ \"$1\" != \"$BROKEN\" ] || exit 1\n\
+                [ \"$1\" = compose ] || [ \"$1\" = image ] || exit 0\necho word\n";
+    common::write_script(&dir.path().join("docker"), fake);
+    let search = format!("{}:/usr/bin:/bin", dir.path().display());
+    let run = |args: &[&str], broken: &str| {
+        let mut command = Command::new("/bin/sh");
+        command.arg(recipes().join("docker.sh")).args(args);
+        command.env("PATH", &search).env("BROKEN", broken);
+        command.output().unwrap().status.success()
+    };
+    for (args, queries) in [
+        (&["removed", "a=b"][..], &["ps", "network", "volume"][..]),
+        (&["remove", "a=b"], &["ps"]),
+        (&["images", "--file", "x.yaml"], &["compose", "image"]),
+    ] {
+        assert!(run(args, "none"), "{args:?}");
+        for query in queries {
+            assert!(
+                !run(args, query),
+                "{args:?} hides a failed `docker {query}`"
+            );
+        }
+    }
+}
