@@ -347,7 +347,8 @@ A machine without the image then stops with FG6024, at the `identity` command fo
 1. Copy `postgres.sh` to `.fastgate/resources/scripts/`. The comment at its top explains its commands and settings, such as `SCHEMAS`, `CONNECTIONS` and `MEMORY`.
 2. Replace the `sqlx migrate run` step with the project's own migration command, called directly, and list every file it reads in `inputs`.
 3. Pull the image that `identity` names.
-4. Install `psql` on the machine for speed. A copy and its drop then took 80 ms together on an 8-core server, against 164 ms through `docker exec`, which the script uses otherwise.
+4. Check the memory. Each server may use `MEMORY`, 3 GiB by default, and the queue holds only the global `container-memory` for it (§ Memory), so set the two to the same size. With `postgres-workers.yaml` that is one server for the runner and one for each worker.
+5. Install `psql` on the machine for speed. A copy and its drop then took 80 ms together on an 8-core server, against 164 ms through `docker exec`, which the script uses otherwise.
 
 ## When a resource fails
 

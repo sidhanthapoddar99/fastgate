@@ -96,6 +96,8 @@ identity:
   run: [docker, image, inspect, "--format", "{{{{.Id}}}}", "postgres:19.0-alpine"]
 
 prepare:
+  # This server may use 3g of memory. The queue holds `container-memory` of the global
+  # config for it, 1GiB when unset: set that to as much, or a lower MEMORY in this step.
   - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}", "-c", "max_prepared_transactions=4", "-c", "max_connections=400"]
     env: { SCHEMAS: "app_a app_b" }
   - run: [sh, .fastgate/resources/scripts/postgres.sh, each, sh, migrate.sh]
@@ -186,7 +188,8 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
         copies.contains("workers, WORKER_URLS, APP_URLS, SHAPE]"),
         "{copies}"
     );
-    assert!(copies.contains("CREATEDB: \"1\""), "{copies}");
+    // The broker gave each worker its whole server, whatever a case of the database may hold.
+    assert!(copies.contains("env: { CREATEDB: workers }"), "{copies}");
     assert!(copies.ends_with("postgres.sh, release]\n"), "{copies}");
     let none = |file: &New| file.path != Path::new(".fastgate/resources/orders.yaml");
     assert!(new.iter().all(none), "no test uses a copy of its own");
