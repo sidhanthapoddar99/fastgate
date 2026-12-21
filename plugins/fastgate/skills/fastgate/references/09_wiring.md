@@ -61,7 +61,7 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 - When `[vulnerabilities] fail-on` is set, run `fastgate vulnerabilities refresh` in a step before the gate, because fastgate never reads a list by itself in CI, and a gate without one exits 3. The step downloads the whole list for each language of the project, 3 to 39 MB, so keep `vulnerabilities/` in fastgate's home in the CI's cache between jobs: the step then fetches only what changed. On GitHub Actions, after fastgate is installed (`path` is the folder in fastgate's home, `~/.fastgate` unless `FASTGATE_HOME` names another):
 
 ```yaml
-- uses: actions/cache@v4
+- uses: actions/cache@v6
   with:
     path: ~/.fastgate/vulnerabilities
     key: fastgate-lists-${{ github.run_id }}   # a new key each time, so the newer lists are saved
