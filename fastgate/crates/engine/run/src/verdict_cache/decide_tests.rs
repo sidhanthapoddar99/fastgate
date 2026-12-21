@@ -278,6 +278,8 @@ struct StubRust {
     panic_pkg: Option<&'static str>,
     panic_on_call: usize,
     calls: AtomicUsize,
+    /// The folder that every target's build writes.
+    builds: Option<std::path::PathBuf>,
 }
 
 impl Language for StubRust {
@@ -324,6 +326,7 @@ impl Language for StubRust {
             folders: vec![root.join(pkg)],
             files: Vec::new(),
             facts: vec![("rustc".into(), version)],
+            build_outputs: self.builds.clone().into_iter().collect(),
             ignored: Ignored::OwnPackages,
             ..PassInputs::default()
         }))
@@ -757,6 +760,7 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
     assert_eq!(run.answers.calls(), 1, "a lookup starts no tool");
 }
 
+mod build_folders;
 #[cfg(all(test, unix))]
 mod legacy;
 

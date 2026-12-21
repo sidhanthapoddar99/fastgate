@@ -362,7 +362,8 @@ impl<'a> Run<'a> {
         if asked.is_empty() {
             return BTreeSet::new();
         }
-        let decided = self.decide_leaves(asked, &BTreeSet::new());
+        let asked = self.placed(asked);
+        let decided = self.decide_batch(&asked, &BTreeSet::new(), || {});
         decided
             .reused
             .into_keys()

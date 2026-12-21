@@ -4,6 +4,7 @@ mod answered;
 mod apart;
 mod around;
 mod boundary;
+mod build_folders;
 mod cargo_advice;
 mod check;
 mod checks;
@@ -150,6 +151,8 @@ pub struct Run<'a> {
     /// The stamp of each folder of a declared read at the starting snapshot, by target, so a
     /// target whose folders alone moved names them.
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
+    /// The build folders in the checkout that each target's last look found missing.
+    unbuilt: BTreeMap<String, Vec<PathBuf>>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
     /// or `None` when it took none. A file that changed later is named when a shared build is
     /// older than it.
@@ -349,6 +352,7 @@ impl<'a> Run<'a> {
             preparation: BTreeMap::new(),
             starting_snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
+            unbuilt: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
@@ -958,7 +962,7 @@ impl<'a> Run<'a> {
     }
 
     /// Notes the starting snapshot `before` of `target`: its key, which goes in `snapshots`, and
-    /// the first stamps of its folders, which a later look in this process never replaces.
+    /// the first stamps of its folders, which stay until the build folders are made.
     fn note_start(
         &mut self,
         target: &str,
@@ -1078,7 +1082,13 @@ impl Run<'_> {
         if once.is_empty() {
             return Decided::default();
         }
-        self.decide_all(&once)
+        let mut decided = self.decide_all(&once);
+        // A worker's looks are compared with those of its coordinator, which made the folders.
+        let own = |(target, _): &(String, _)| !self.starting_snapshots.contains_key(target);
+        if self.revisions.is_none() && once.iter().all(own) {
+            self.make_build_folders(&once, &mut decided);
+        }
+        decided
     }
 
     /// The worker's ordinary first lookup also verifies any prepared artifacts
@@ -1173,7 +1183,7 @@ impl Run<'_> {
         if self.run_started.is_none() {
             self.run_started = unix_now();
         }
-        self.starting_snapshots = self.snapshots(asked);
+        self.starting_snapshots = self.starting_looks(asked);
     }
 
     /// A target of a multi-target serial run ran its commands, which may have changed a tool that
