@@ -150,6 +150,20 @@ impl Workers {
         }
     }
 
+    fn retire_for_run(
+        self,
+        req: &Request<'_>,
+        grant: Option<&dyn ResourceGrant>,
+        gone: bool,
+    ) -> Vec<String> {
+        let uncertain = self.uncertain.clone();
+        let faults = self.retire(grant, gone);
+        if !gone || uncertain.load(std::sync::atomic::Ordering::Acquire) {
+            req.scratch.retain_for_recovery();
+        }
+        faults
+    }
+
     fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<String> {
         self.finish(grant, borrower_gone, true)
     }
@@ -216,7 +230,9 @@ impl Workers {
     }
 
     pub(super) fn close(self, req: &Request<'_>, t: &In<'_>, mut leaf: Leaf) -> Leaf {
-        for why in self.retire(req.languages.resources.map(|(_, g)| g), leaf.retired) {
+        let faults =
+            self.retire_for_run(req, req.languages.resources.map(|(_, g)| g), leaf.retired);
+        for why in faults {
             leaf.report.diagnostics.push(diagnostic(t, why));
             // A red test still disproves a previous pass when cleanup also fails.
             if leaf.report.status != crate::TargetStatus::Failed {
@@ -287,7 +303,7 @@ pub(super) fn prepare(
     let batch = Batch::new(req, t, loaded, grant, until);
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let mut faults = vec![why];
-        let cleanup = workers.retire(Some(grant), true);
+        let cleanup = workers.retire_for_run(req, Some(grant), true);
         if !cleanup.is_empty() {
             serial.block_admission();
             faults.extend(cleanup);
@@ -412,6 +428,7 @@ impl<'a> Batch<'a> {
                     name,
                     workers.held.len() + index as usize,
                     &mut workers.folders,
+                    &workers.capture,
                     warm.as_ref(),
                 )
             })
@@ -443,6 +460,7 @@ impl<'a> Batch<'a> {
         name: &str,
         held: usize,
         folders: &mut Vec<(tempfile::TempDir, Claimed)>,
+        capture: &Session,
         warm: Option<&warm::Locked<'_>>,
     ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
         if self.grant.cancelled() || Instant::now() >= self.until {
@@ -459,9 +477,8 @@ impl<'a> Batch<'a> {
         let dir = match &intent {
             Some(intent) => intent.data.clone(),
             None => {
-                let folder = self
-                    .scratch
-                    .producer()
+                let folder = capture
+                    .resource_folder(self.scratch)
                     .map_err(|_| "cannot claim resource scratch")?;
                 let dir = Claimed::claim(&folder.path().join("data"))?;
                 folders.push((folder, dir.clone()));

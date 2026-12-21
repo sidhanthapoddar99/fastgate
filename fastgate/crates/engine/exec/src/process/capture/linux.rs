@@ -169,6 +169,10 @@ impl Session {
         })
     }
 
+    pub fn resource_folder(&self, run: &Scratch) -> io::Result<tempfile::TempDir> {
+        run.resource(&self.scratch)
+    }
+
     /// Claim a staging folder that lives until the captured consumers retire.
     pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
         let path = self.scratch.staging();

@@ -62,6 +62,13 @@ impl Session {
         Ok(session)
     }
 
+    pub fn resource_folder(
+        &self,
+        run: &crate::scratch::Scratch,
+    ) -> std::io::Result<tempfile::TempDir> {
+        run.producer()
+    }
+
     /// Claim a staging folder that lives until the captured consumers retire.
     pub fn begin_staging(&self) -> std::io::Result<PathBuf> {
         let path = self.folder.path().join("stage");

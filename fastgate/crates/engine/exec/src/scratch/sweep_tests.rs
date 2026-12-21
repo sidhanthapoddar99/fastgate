@@ -101,3 +101,50 @@ fn a_run_folder_without_a_claim_marker_is_told_and_never_opened() {
         warning.cause
     );
 }
+
+#[test]
+fn private_resource_survives_raw_purge_until_run_and_capture_retire() {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+    };
+    let root = tempfile::tempdir_in("/dev/shm").unwrap();
+    let run = Scratch::for_test(root.path(), "resource-run");
+    let capture = Scratch::for_test(root.path(), "tool_private");
+    let raw = run.producer().unwrap().keep();
+    let private = run.resource(&capture).unwrap().keep();
+    let data = private.join("held");
+    std::fs::write(&data, "in use").unwrap();
+    let mut helper = Command::new("sh")
+        .args(["-c", r#"exec 3< "$1"; printf x; read line"#, "sh"])
+        .arg(&data)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    helper.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+    let unresolved = capture.path().join("group-pending");
+    std::fs::write(&unresolved, "unresolved").unwrap();
+    capture.retain_for_recovery();
+    drop(capture);
+    let borrower = run.path().join("group-borrower");
+    run.retain_for_recovery();
+    drop(run);
+    let check = || {
+        let mut warnings = Vec::new();
+        sweep_existing(root.path(), &mut warnings, open_run).unwrap();
+        data.is_file()
+    };
+    let held = !raw.exists() && data.exists() && check();
+    std::fs::write(&borrower, "unresolved").unwrap();
+    drop(helper.stdin.take());
+    helper.wait().unwrap();
+    std::fs::remove_file(unresolved).unwrap();
+    assert!(
+        held,
+        "private data was purged alongside raw producer output"
+    );
+    assert!(check(), "a borrower remained unverified");
+    std::fs::remove_file(borrower).unwrap();
+    assert!(!check(), "both ownership records are settled");
+}

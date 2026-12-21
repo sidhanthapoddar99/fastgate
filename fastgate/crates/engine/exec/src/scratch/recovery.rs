@@ -65,6 +65,17 @@ pub(super) fn recover(path: &Path, boot: &io::Result<BootId>) -> io::Result<Reco
 
 fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io::Result<()> {
     let name = entry.file_name();
+    if let Some(resource) = name.to_str().and_then(|s| s.strip_prefix("resource-")) {
+        let (tool, _) = resource
+            .split_once('.')
+            .filter(|(tool, _)| tool.starts_with("tool_"))
+            .ok_or_else(|| io::Error::other("invalid resource capture name"))?;
+        let capture = path.with_file_name(tool);
+        if capture.try_exists()? || super::claim::marker(&capture)?.try_exists()? {
+            return Err(io::Error::other("private resource capture has not retired"));
+        }
+        return Ok(());
+    }
     let is_scope = name == "scope";
     if !is_scope && !name.as_encoded_bytes().starts_with(b"group-") {
         return Ok(());

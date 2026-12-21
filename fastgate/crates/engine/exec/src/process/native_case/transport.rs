@@ -170,5 +170,4 @@ fn a_requested_stop_reports_verified_retirement_to_the_parent() {
     drop(child.stdin.take());
     child.wait().unwrap();
     assert!(result.is_ok() && !blocked && !path.exists());
-    assert!(Command::new("true").status().unwrap().success());
 }

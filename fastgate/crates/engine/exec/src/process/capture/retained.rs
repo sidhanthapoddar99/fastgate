@@ -48,7 +48,7 @@ pub(crate) fn only_servers() -> Option<bool> {
         return None;
     }
     let leaders = servers.keys().map(|&pid| pid as i32).collect();
-    Some(
+    Some(settled(|| {
         owned::children() == leaders
             && tree::only_children(&leaders, |pid, birth| {
                 let Ok(dir) = cgroup::of_process(pid) else {
@@ -56,8 +56,8 @@ pub(crate) fn only_servers() -> Option<bool> {
                 };
                 belongs(&servers, pid, birth, &dir)
             })
-            && owned::children() == leaders,
-    )
+            && owned::children() == leaders
+    }))
 }
 
 fn belongs(servers: &BTreeMap<u32, Server>, pid: u32, birth: u64, dir: &std::path::Path) -> bool {
@@ -88,4 +88,17 @@ fn a_shared_server_cannot_exempt_another_tool_or_a_reused_pid() {
         12,
         &dir.with_file_name("borrower.scope")
     ));
+}
+
+fn settled(mut check: impl FnMut() -> bool) -> bool {
+    // The reaper may have consumed an adopted helper between the
+    // process table and cgroup reads. Recheck the same pinned leaders.
+    crate::isolation::group::reaper::drained(|| Ok(check())).unwrap_or(false)
+}
+
+#[test]
+fn a_disappearing_adopted_helper_requires_a_fresh_census() {
+    let mut pending = true;
+    assert!(settled(|| !std::mem::take(&mut pending)));
+    assert!(!settled(|| false));
 }

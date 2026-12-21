@@ -3,15 +3,27 @@ use super::*;
 
 #[test]
 fn serial_file_consumers_keep_one_live_server_until_the_last_group_ends() {
-    serial_server(false);
+    serial_server(Helper::None);
 }
 
 #[test]
 fn serial_server_keeps_its_adopted_helper_between_groups() {
-    serial_server(true);
+    serial_server(Helper::Live);
 }
 
-fn serial_server(helper: bool) {
+#[test]
+fn serial_server_survives_an_adopted_helper_exiting_at_the_group_boundary() {
+    serial_server(Helper::Exiting);
+}
+
+enum Helper {
+    None,
+    Live,
+    Exiting,
+}
+
+fn serial_server(mode: Helper) {
+    let helper = !matches!(mode, Helper::None);
     if common::guard_off() {
         return;
     }
@@ -28,11 +40,13 @@ fn serial_server(helper: bool) {
                 r#"import os,signal
 from pathlib import Path
 d=Path(os.environ['FASTGATE_DIR'])
+os.mkfifo(d/'finish')
 pid=os.fork()
 if pid==0:
     child=os.fork()
     if child==0:
-        signal.pause()
+        with (d/'finish').open() as notice:
+            notice.read()
         os._exit(0)
     (d/'helper').write_text(str(child))
     os._exit(0)
@@ -69,6 +83,19 @@ pid=$(cat "$(dirname "$PRIVATE_FILE")/helper")
 kill -0 "$SERVICE_PID"
 kill -0 "$pid"
 echo "$pid" >> "$LOG"
+"#,
+            );
+        }
+        if matches!(mode, Helper::Exiting) {
+            common::write(
+                root,
+                "client.sh",
+                r#"set -eu
+kill -0 "$SERVICE_PID"
+echo "$SERVICE_PID" >> "$LOG"
+if test "$(basename "$1")" = b.txt && mkdir "$LOG.once" 2>/dev/null; then
+  echo x > "$(dirname "$PRIVATE_FILE")/finish"
+fi
 "#,
             );
         }

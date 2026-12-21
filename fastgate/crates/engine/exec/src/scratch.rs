@@ -159,6 +159,25 @@ impl Scratch {
         self.retain.load(Ordering::Relaxed)
     }
 
+    /// A resource belongs to the run but can also be in use by a separate
+    /// capture. Keep its name outside the unconditional raw-output purge.
+    pub(crate) fn resource(&self, capture: &Scratch) -> io::Result<tempfile::TempDir> {
+        let name = capture
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.starts_with("tool_") && !name.contains('.'))
+            .ok_or_else(|| io::Error::other("invalid resource capture"))?;
+        if capture.path.parent() != self.path.parent() {
+            return Err(io::Error::other(
+                "resource capture outside the run scratch root",
+            ));
+        }
+        tempfile::Builder::new()
+            .prefix(&format!("resource-{name}."))
+            .tempdir_in(&self.path)
+    }
+
     pub fn producer(&self) -> io::Result<tempfile::TempDir> {
         tempfile::Builder::new()
             .prefix("producer-")

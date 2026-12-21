@@ -11,6 +11,10 @@ use fastgate_diag::Result;
 use fastgate_schedule::model::Registration;
 use std::collections::BTreeSet;
 
+fn succeeds(actual: &Registration, prior: &Registration) -> bool {
+    actual.run == prior.run && actual.ledger_root == prior.ledger_root && actual.seq > prior.seq
+}
+
 impl Lease {
     /// Add a handle only under this grant's locked registration. The service owner
     /// interprets the opaque handle and verifies its retirement.
@@ -202,10 +206,7 @@ impl Store {
         };
         let actual = current.ticket.registration();
         if actual != *owner {
-            if actual.run == owner.run
-                && actual.ledger_root == owner.ledger_root
-                && actual.seq > owner.seq
-            {
+            if succeeds(&actual, owner) {
                 // A new service occupied the name between the candidate
                 // scan and this claim. Its receipt belongs to a later scan.
                 return Ok(None);
@@ -247,11 +248,23 @@ impl Store {
 
     fn after_service_slice(&self, owner: &Registration) -> Result<BTreeSet<String>> {
         let _lock = self.admission()?;
-        let current = self.registered_launch(owner)?;
-        match (
-            self.launch_presence(&current),
-            liveness(&self.lease_path(&owner.run)),
-        ) {
+        let path = self.lease_path(&owner.run);
+        let current = match self.registered_launch(owner) {
+            Ok(current) => current,
+            Err(why) => {
+                // A competing collector can finish and admission can
+                // archive or supersede the lease before this recheck.
+                self.check_pinned()?;
+                return match self.read_lease(&path)? {
+                    None if self.archived_registration(owner)? => Ok(BTreeSet::new()),
+                    Some(lease) if succeeds(&lease.ticket.registration(), owner) => {
+                        Ok(BTreeSet::new())
+                    }
+                    _ => Err(why),
+                };
+            }
+        };
+        match (self.launch_presence(&current), liveness(&path)) {
             (Presence::Absent, Liveness::Dead) => Ok(current.external_services),
             // Another collector acquired this exact registration after
             // the verified slice retired. Leave its batch to it and rescan.
