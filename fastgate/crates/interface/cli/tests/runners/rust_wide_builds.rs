@@ -279,3 +279,74 @@ fn a_build_has_a_lower_priority_than_the_cases() {
         "started from {own}: {cases:?}"
     );
 }
+
+/// A target beside a service, whose first width fastgate takes from the CPU its past runs used,
+/// and `peer`, which could use every thread and runs until `ends`.
+fn beside_a_service(ends: &str) -> String {
+    format!(
+        "[share]\ncpu = '8'\n{}container-images = ['db:1']\n\
+        [target.peer]\nrunner = 'command'\nthreads = 8\n\
+        command = ['sh', '-c', 'i=0; until {ends} || [ $i -ge 300 ]; do sleep 0.1; i=$((i + 1)); done']\n",
+        rust("service")
+    )
+}
+
+/// Its first run hardly used the CPU, because its build scripts sleep. That says nothing about
+/// what the next build can use.
+#[test]
+fn a_build_is_wide_after_a_run_that_used_little_cpu() {
+    let config = beside_a_service("true");
+    let sample = workspace(&config, &[("service", 24, 1)]);
+    let root = sample.dir.path();
+    run(&sample, &["service"]);
+    fs::remove_file(root.join("build-times")).expect("the first build ran");
+    fs::remove_dir_all(root.join("target-service")).expect("the first build's output");
+    run(&sample, &["service", "peer"]);
+    let jobs = spans(root, "build-times");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (24, SHARE), "{jobs:?}");
+}
+
+/// The first run builds for some seconds on no CPU, then its cases keep eight threads busy. The
+/// next run has nothing to build, so the wait must not leave its cases on one thread. `peer` holds
+/// what it got until the cases are done, so no thread is lent.
+#[test]
+fn waiting_for_a_build_does_not_count_as_low_cpu_use_of_the_cases() {
+    let config = beside_a_service("[ $(cat case-times 2>/dev/null | wc -l) -ge 16 ]");
+    let sample = workspace(&config, &[("service", 48, 0)]);
+    let root = sample.dir.path();
+    let busy = "let end = std::time::Instant::now() + std::time::Duration::from_millis(500); \
+        while std::time::Instant::now() < end { std::hint::spin_loop(); } timed(\"case-times\", 1);";
+    let cases =
+        (0..16).map(|n| format!("#[test]\nfn case{n}() {{ let _seat = seat(); {busy} }}\n"));
+    write(
+        root,
+        "service/src/lib.rs",
+        &format!("#![cfg(test)]\n{TIMED}{SEAT}{}", cases.collect::<String>()),
+    );
+    run(&sample, &["service"]);
+    fs::remove_file(root.join("case-times")).expect("the first cases ran");
+    fs::remove_file(root.join("most-seats")).expect("the first cases ran");
+    run(&sample, &["service", "peer"]);
+    let most = fs::read_to_string(root.join("most-seats")).expect("the cases ran again");
+    let most = most.lines().filter_map(|n| n.parse::<usize>().ok()).max();
+    assert!(most >= Some(SHARE / 2), "{most:?} cases at once");
+}
+
+/// A case's seat in the folder `seats`, which logs how many are taken with it in `most-seats`.
+const SEAT: &str = r#"
+struct Seat(std::path::PathBuf);
+impl Drop for Seat {
+    fn drop(&mut self) { std::fs::remove_file(&self.0).unwrap(); }
+}
+fn seat() -> Seat {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let seats = root.join("seats");
+    std::fs::create_dir_all(&seats).unwrap();
+    let mine = Seat(seats.join(std::process::id().to_string()));
+    std::fs::write(&mine.0, "").unwrap();
+    let line = format!("{}\n", std::fs::read_dir(&seats).unwrap().count());
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(root.join("most-seats")).unwrap();
+    std::io::Write::write_all(&mut log, line.as_bytes()).unwrap();
+    mine
+}
+"#;
