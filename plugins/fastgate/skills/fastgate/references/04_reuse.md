@@ -369,6 +369,8 @@ When a target with `container-images` has to run, it takes nothing from a tool's
 
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
+Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
+
 ## Typecheck units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
