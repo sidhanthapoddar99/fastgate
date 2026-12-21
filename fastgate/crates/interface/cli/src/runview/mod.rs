@@ -70,16 +70,15 @@ impl Picked {
             .iter()
             .flat_map(|n| loaded.config.execution_names(n))
         {
-            if let Some(resource) = loaded
-                .config
-                .runs
-                .get(name)
-                .and_then(|run| run.resources.first())
-            {
+            let Some(run) = loaded.config.runs.get(name) else {
+                continue;
+            };
+            for resource in &run.resources {
                 if matches!(
-                    loaded.config.runs[name].kind,
+                    run.kind,
                     fastgate_workspace::config::RunKind::Command { .. }
-                ) {
+                ) && loaded.project.resource[resource].value.release.is_none()
+                {
                     continue;
                 }
                 let why = format!(

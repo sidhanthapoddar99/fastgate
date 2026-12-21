@@ -179,6 +179,13 @@ pub(super) fn prepare(
     if grant.cancelled() {
         return Err("resource acquisition cancelled".into());
     }
+    if t.run
+        .resources
+        .iter()
+        .any(|name| loaded.project.resource[name].value.release.is_some())
+    {
+        return Err("a warm service requires generation admission".into());
+    }
     let count = loaded.copy_width(&t.run.resources);
     let width = crate::width::leaf_width(&t.run.kind).min(t.share.width());
     if count > width {

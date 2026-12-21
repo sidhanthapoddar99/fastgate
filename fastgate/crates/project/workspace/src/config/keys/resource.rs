@@ -54,14 +54,22 @@ pub struct ResourceDef {
     /// FASTGATE_MANIFEST and writes the only values sent to the test.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copies: Option<Sourced<std::num::NonZeroU32>>,
+    /// Maximum live copies of one kept generation across all runs.
+    #[serde(rename = "max-copies", skip_serializing_if = "Option::is_none")]
+    pub max_copies: Option<Sourced<std::num::NonZeroU32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ResourceCache>,
     /// Read-only command identifying an immutable external dependency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identity: Option<ResourceCommand>,
-    /// Build private seed files under FASTGATE_PREPARED once per verified input set.
+    /// Build seed files under FASTGATE_PREPARED or start a live generation
+    /// with a matching release. FASTGATE_GENERATION identifies that service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prepare: Vec<ResourceCommand>,
+    /// Retire a prepared service after all copies stop. Requires prepare and ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub release: Option<Sourced<Vec<ResourceCommand>>>,
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub start: Sourced<Vec<ResourceCommand>>,
     #[serde(default)]
@@ -97,10 +105,15 @@ impl ResourceDef {
         self.stop.is_empty()
     }
 
-    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+    pub fn generation_commands(&self) -> impl Iterator<Item = &ResourceCommand> {
         self.identity
             .iter()
             .chain(&self.prepare)
+            .chain(self.release.iter().flat_map(|commands| &commands.value))
+    }
+
+    pub fn commands(&self) -> impl Iterator<Item = &ResourceCommand> {
+        self.generation_commands()
             .chain(&self.start.value)
             .chain(&self.ready)
             .chain(&self.stop)
@@ -112,6 +125,7 @@ impl ResourceDef {
 #[derive(Default)]
 pub struct Bindings<'a> {
     pub id: Option<&'a str>,
+    pub generation: Option<&'a str>,
     pub dir: Option<&'a str>,
     pub prepared: Option<&'a str>,
     pub port: Option<&'a str>,
@@ -136,6 +150,7 @@ impl Bindings<'_> {
                 .ok_or("unpaired brace")?;
             let value = match key {
                 "id" => self.id,
+                "generation" => self.generation,
                 "dir" => self.dir,
                 "prepared" => self.prepared,
                 "port" => self.port,

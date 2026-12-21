@@ -428,3 +428,31 @@ fn multiple_resource_copies_are_private_and_need_a_final_ready_command() {
         assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
     }
 }
+
+#[test]
+fn warm_resource_phases_and_limits_are_checked_at_the_source() {
+    let recipe = r#"inputs: []
+prepare: [{run: [build, "{generation}", "{id}", "{port}", "{dir}", "{prepared}", "{output}"]}]
+release: [{run: [retire, "{id}", "{dir}", "{generation}", "{prepared}"]}]
+copies: 2
+max-copies: 2
+start: [{run: [copy, "{generation}", "{prepared}"]}]
+ready: [{run: [probe, "{generation}"]}]
+stop: [{run: [drop, "{generation}"]}]
+"#;
+    loads(&[(MAIL, recipe), (API, &api(BOUND))]);
+    for wrong in [
+        recipe.replace("max-copies: 2", "max-copies: 1"),
+        recipe.replace("max-copies: 2", "max-copies: 0"),
+        recipe.replace("[retire,", r#"[retire, "{output}","#),
+        recipe.replace(recipe.lines().nth(2).unwrap(), "release: []"),
+        format!("max-copies: 2\n{SERVICE}"),
+        format!("release: [{{run: [retire]}}]\n{SERVICE}ready: [{{run: [probe]}}]\n"),
+        format!("prepare: [{{run: [build]}}]\nrelease: [{{run: [retire]}}]\n{SERVICE}"),
+        SERVICE.replace("{port}", "{generation}"),
+        format!("prepare: [{{run: [build, '{{generation}}']}}]\n{SERVICE}"),
+    ] {
+        let errors = refused(&[(MAIL, &wrong), (API, &api(BOUND))]);
+        assert!(errors.iter().any(|e| e.1 == MAIL), "{errors:?}");
+    }
+}

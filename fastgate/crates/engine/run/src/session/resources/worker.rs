@@ -56,6 +56,7 @@ impl Worker<'_> {
             .ok_or("non UTF-8 resource directory")?;
         let vars = Bindings {
             id: Some(id.as_str()),
+            generation: None,
             dir: Some(path),
             prepared: prepared.as_deref(),
             port: Some(&port),

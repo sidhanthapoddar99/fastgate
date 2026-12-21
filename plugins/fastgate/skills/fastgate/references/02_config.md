@@ -207,6 +207,8 @@ stop: []
 
 Have the wait command verify the instance and write `CATALOG_URL=http://127.0.0.1:8050` with its actual port. Only targets that need to run borrow the service. Fastgate reserves its memory once and may group its consumers to fit the grant. A timed-out waiter leaves the service available to other clients when fail-fast is off. On hosts where the worker link cannot verify its peer, shared clients use a single serial owner. Cancelling the run stops all borrowers. The last release stops the service. A failed stop withholds every dependent pass. Each new run that needs the service starts a fresh instance, even with `cache: never`. Keep writable databases, shared login sessions and other mutable state private unless the service enforces isolation.
 
+#### Prepared files
+
 Use `prepare` for expensive seed files that many workers need. This example builds a SQLite database from a checked-in SQL file. Give each worker its own writable database.
 
 ```yaml
@@ -225,6 +227,31 @@ stop: []
 Run the `prepare` commands in order. Keep links out of the result. Write only ordinary files and directories under `{prepared}` (`$FASTGATE_PREPARED`). Fastgate keeps that directory private and writable. It preserves the permissions of the files and folders inside it. The only other placeholder available during preparation is `{identity}` when declared. Finish all commands before returning. Keep services, connections and per-worker values in `start`. A cached file cannot prove an outside object still exists.
 
 On a test miss, linked worktrees of the same project in one Git repository can reuse a completed seed when the recipe, inputs, tools, platform, environment and identity still match. Each worker gets an independent copy. Changing a copy cannot affect a later worker. A failed build, an empty tree or a missing optional identity cannot publish a seed. An unpinned fetch without an identity skips both caches, even if the fetch runs during startup or readiness. Use `cache: never` on the resource to bypass both caches. `run --no-cache` reruns tests and still allows prepared file reuse.
+
+#### Checking a live preparation
+
+This build can check a recipe with `release` and include it in the schema. It stops before lookup or launch if a selected target needs one. Keep live projects on their existing setup until the runner supports keeping a service warm.
+
+For example, a search server can serve several private indexes. Its release command must tolerate partial preparation and verified absence.
+
+```yaml
+# .fastgate/resources/search.yaml
+inputs: [bin/search, fixtures/catalog.json]
+max-copies: 8
+prepare:
+  - run: [bin/search, start, --owner, "{generation}", --state, "{prepared}", --port, "{port}"]
+  - run: [bin/search, seed, --state, "{prepared}", fixtures/catalog.json]
+release:
+  - run: [bin/search, stop, --owner, "{generation}", --state, "{prepared}"]
+start:
+  - run: [bin/search, clone, --state, "{prepared}", --name, "{id}", --write, "{output}"]
+ready:
+  - run: [bin/search, check, --owner, "{generation}", --state, "{prepared}"]
+stop:
+  - run: [bin/search, drop, --state, "{prepared}", --name, "{id}"]
+```
+
+Use nonempty `prepare`, `ready` and `release` lists together for a live service. `{generation}` and `FASTGATE_GENERATION` identify the service. In `prepare` and `release`, `{id}`, `{dir}` and `{port}` belong to that service. In copy commands they belong to the private copy. A prepare command may pass values through `FASTGATE_ENV` to later prepare commands only. Keep `ready` safe to run against the service without a copy. The optional `max-copies` limits live copies across all runs of a generation. It must be positive and at least `copies`. Run `fastgate check` to compare the two counts.
 
 For a detached service, provide an ordered `stop` list. Record the original endpoint, ownership token and immutable service ID under `$FASTGATE_DIR` before publishing any output. Verify them again before removing anything. A port, tag or name can point at a replacement. Keep stop safe to retry, even after partial startup. If ownership is unclear or creation might still finish, exit nonzero. Cleanup runs after the test tree retires, including on failure. Fastgate gives each resource a separate stop budget of 60 seconds. A failed stop prevents a pass and retains the lease for `fastgate resources gc`. Use a fixed executable. Keep helper files in `.fastgate/resources/scripts/` and name every other file they read. Stop runs in a private snapshot of the verified input files. Use relative project paths in shell code, for example `[sh, -c, 'exec sh .fastgate/resources/scripts/stop.sh']`. Fastgate refuses absolute script paths in shell code before start because they could run a changed file. Keep mutable handles under `$FASTGATE_DIR`. That directory stays in place during stop. Pass a handle as data to a fixed script, for example `[sh, .fastgate/resources/scripts/stop.sh, "{dir}/handle"]`. A mutable handle cannot supply the script or executable. Put variables in the step’s `env` map. Use a fixed program directly if a wrapper needs options or changes where tools are found. Keep inline shell commands in the project root and set PATH in the step’s env map. Fastgate checks the tools selected there for both pass reuse and cleanup. A missing external stop command prevents startup. Keep helper paths relative to the checkout. When the home is in the checkout, resource input globs skip its private `resources/` directory. External cleanup needs Linux with a recoverable systemd scope and mount-safe file removal. A failed automatic retry needs explicit recovery.
 

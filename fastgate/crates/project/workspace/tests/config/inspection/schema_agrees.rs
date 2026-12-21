@@ -450,6 +450,26 @@ fn command_resource_schema_and_loader_agree() {
             json!({"inputs":[],"copies":3,"share":"run","start":[{"run":["serve"]}],"ready":[{"run":["emit"]}],"stop":[]}),
             false,
         ),
+        (
+            json!({"inputs":[],"prepare":[{"run":["build"]}],"release":[{"run":["clean"]}],"max-copies":2,"start":[{"run":["copy"]}],"ready":[{"run":["probe"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"prepare":[{"run":["build"]}],"release":[],"start":[{"run":["copy"]}],"ready":[{"run":["probe"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"release":[{"run":["clean"]}],"start":[{"run":["copy"]}],"ready":[{"run":["probe"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"prepare":[{"run":["build"]}],"release":[{"run":["clean"]}],"start":[{"run":["copy"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"max-copies":2,"start":[{"run":["copy"]}],"stop":[]}),
+            false,
+        ),
         (json!({"inputs":[],"start":[{"run":[]}],"stop":[]}), false),
         (
             json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"kind":"container"}),

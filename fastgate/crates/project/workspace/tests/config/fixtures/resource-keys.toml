@@ -13,6 +13,9 @@ resources = ["mail", "cache"]
 inputs = ["fixtures/*.json"]
 share = "per-worker"
 copies = 1
+max-copies = 4
+prepare = [{ run = ["mail", "prepare", "{generation}"] }]
+release = [{ run = ["mail", "release", "{generation}"], env = { MODE = "test" } }]
 cache = "never"
 identity = { run = ["mail", "version"], env = { MODE = "test" } }
 start = [{ run = ["mail", "serve", "{port}"], env = { MODE = "test" }, background = true }]

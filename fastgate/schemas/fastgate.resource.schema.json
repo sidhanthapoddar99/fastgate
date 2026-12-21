@@ -19,6 +19,12 @@
       "minimum": 1,
       "description": "Private copies for one command. Above one, the last ready command reads\nFASTGATE_MANIFEST and writes the only values sent to the test."
     },
+    "max-copies": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 1,
+      "description": "Maximum live copies of one kept generation across all runs."
+    },
     "cache": {
       "$ref": "#/$defs/ResourceCache"
     },
@@ -31,7 +37,15 @@
       "items": {
         "$ref": "#/$defs/ResourceCommand"
       },
-      "description": "Build private seed files under FASTGATE_PREPARED once per verified input set."
+      "description": "Build seed files under FASTGATE_PREPARED or start a live generation\nwith a matching release. FASTGATE_GENERATION identifies that service."
+    },
+    "release": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ResourceCommand"
+      },
+      "description": "Retire a prepared service after all copies stop. Requires prepare and ready.",
+      "minItems": 1
     },
     "start": {
       "type": "array",
@@ -112,8 +126,34 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "required": [
+          "release"
+        ]
+      },
+      "then": {
+        "required": [
+          "prepare",
+          "ready"
+        ],
+        "properties": {
+          "prepare": {
+            "minItems": 1
+          },
+          "ready": {
+            "minItems": 1
+          }
+        }
+      }
     }
   ],
+  "dependentRequired": {
+    "max-copies": [
+      "release"
+    ]
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "ResourceCommand": {
