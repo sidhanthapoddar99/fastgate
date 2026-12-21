@@ -149,7 +149,8 @@ fn pool(
 ) -> Result<String, String> {
     let count = threads
         .and_then(Item::as_integer)
-        .and_then(|n| u32::try_from(n).ok());
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0);
     let count = count.ok_or_else(|| {
         format!("{at}: a resource starts a fixed number of servers; set `threads` to the number of workers first")
     })?;

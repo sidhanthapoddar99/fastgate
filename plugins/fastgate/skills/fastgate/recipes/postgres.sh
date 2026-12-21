@@ -312,12 +312,23 @@ fill() {
 }
 
 export_clone() {
+  own=' '
+  for pair in "$@"; do own="$own${pair%%=*} "; done
   {
-    printf 'DATABASE_URL=%s\nPGHOST=127.0.0.1\nPGPORT=%s\nPGDATABASE=%s\nPGUSER=%s\nPGPASSWORD=%s\n' \
-      "$main" "$port" "$name" "$name" "$secret"
-    [ -z "$first" ] || printf 'PGOPTIONS=-c search_path=%s\n' "$first"
+    unless_own DATABASE_URL "$main"
+    unless_own PGHOST 127.0.0.1
+    unless_own PGPORT "$port"
+    unless_own PGDATABASE "$name"
+    unless_own PGUSER "$name"
+    unless_own PGPASSWORD "$secret"
+    [ -z "$first" ] || unless_own PGOPTIONS "-c search_path=$first"
     for pair in "$@"; do printf '%s=%s\n' "${pair%%=*}" "$(fill "${pair#*=}")"; done
   } > "$FASTGATE_ENV"
+}
+
+# A name the project gives itself is written once, with the project's text.
+unless_own() {
+  case $own in *" $1 "*) ;; *) printf '%s=%s\n' "$1" "$2" ;; esac
 }
 
 copy() {
@@ -459,7 +470,7 @@ workers() {
 # told <NAME>: the value each copy exported under it, one per line in the copies' order
 told() {
   plain "$1"
-  found=$(grep -o "\"$1\" *: *\"\([^\"\\\\]\|\\\\.\)*\"" "$FASTGATE_MANIFEST" | sed 's/^"[^"]*" *: *"\(.*\)"$/\1/')
+  found=$(grep -E -o "\"$1\" *: *\"([^\"\\\\]|\\\\.)*\"" "$FASTGATE_MANIFEST" | sed 's/^"[^"]*" *: *"\(.*\)"$/\1/')
   case $found in *\\*) fail "the value of $1 needs escaping in JSON, which this script does not read" ;; esac
   printf '%s\n' "$found"
 }

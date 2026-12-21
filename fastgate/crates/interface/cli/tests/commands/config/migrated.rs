@@ -49,6 +49,7 @@ fn a_preview_of_the_databases_writes_nothing() {
     std::fs::remove_dir_all(root.join(".fastgate")).unwrap();
     write(root, "fastgate.toml", DATABASE);
     write(root, ".fastgate/boundaries/all.toml", TARGET);
+    write(root, ".fastgate/boundaries/.DS_Store", "no boundary");
     let (doc, code, _) = migrate(&project, &["--databases"]);
     assert_eq!(code, Some(0), "{doc}");
     assert_eq!(doc["dry_run"], true, "{doc}");
@@ -62,6 +63,13 @@ fn a_preview_of_the_databases_writes_nothing() {
     );
     let (doc, code, _) = migrate(&project, &["--databases", "--check"]);
     assert_eq!(code, Some(1), "{doc}");
+
+    let home = root.join(".fastgate");
+    let own = [("FASTGATE_HOME", home.to_str().unwrap())];
+    let out = project.run(&["config", "migrate", "--databases", "--json"], &own);
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("fastgate's own home"), "{said}");
 
     write(
         root,

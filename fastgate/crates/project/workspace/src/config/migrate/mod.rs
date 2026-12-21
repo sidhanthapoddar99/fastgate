@@ -129,7 +129,7 @@ fn preview_databases(
         let why = "it still has an older layout or old keys; run `fastgate config migrate` first";
         return Err(project::refused(root, why.to_owned()));
     }
-    let planned = project::databases(root, targets, home)?;
+    let planned = project::databases(root, targets, home, in_folder)?;
     let preview = MigrateOptions {
         dry_run: true,
         ..MigrateOptions::default()

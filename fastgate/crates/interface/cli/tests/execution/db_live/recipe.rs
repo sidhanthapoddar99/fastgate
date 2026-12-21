@@ -169,6 +169,18 @@ fn text(out: &Output) -> String {
 
 fn exports(path: &Path) -> BTreeMap<String, String> {
     let lines = std::fs::read_to_string(path).unwrap();
+    let mut names: Vec<String> = lines
+        .lines()
+        .map(|line| line.split('=').next().unwrap().to_ascii_uppercase())
+        .collect();
+    names.sort();
+    let count = names.len();
+    names.dedup();
+    assert_eq!(
+        names.len(),
+        count,
+        "a run refuses a name given twice: {names:?}"
+    );
     lines
         .lines()
         .map(|line| line.split_once('=').unwrap())

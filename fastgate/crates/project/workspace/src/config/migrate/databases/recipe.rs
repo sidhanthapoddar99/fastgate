@@ -40,6 +40,16 @@ const FILLED: [&str; 9] = [
     "owner-pid",
     "owner-birth",
 ];
+/// The variables that the helper script sets for every copy.
+const SET: [&str; 7] = [
+    "DATABASE_URL",
+    "PGHOST",
+    "PGPORT",
+    "PGDATABASE",
+    "PGUSER",
+    "PGPASSWORD",
+    "PGOPTIONS",
+];
 /// The connections PostgreSQL keeps for its superuser when a server sets none.
 const RESERVED: u32 = 3;
 
@@ -60,7 +70,7 @@ pub(super) fn copies(db: &Definition, machine: Option<&DbSection>) -> Result<Rec
     recipe.release = vec![verb(&["release"])];
     let comments = db.comments(&["connections-per-case"]);
     recipe.copies = Some((comments, "max-copies", room));
-    let given = given(db)?;
+    let given = given(&db.values.env, &db.name)?;
     let limit = ("CONNECTIONS".to_owned(), each.to_string());
     recipe.start = match hook(db, "before-rename", &db.values.before_rename, &given)? {
         None => vec![copy("copy", &given, vec![limit])],
@@ -92,9 +102,15 @@ pub(super) fn pool(
     variable: &str,
 ) -> Result<Recipe, String> {
     let mut recipe = base(db)?;
+    if let Some(why) = db.values.worker_error(variable) {
+        return Err(format!("`database.{}` {why}", db.name));
+    }
     recipe.copies = Some((Vec::new(), "copies", workers + 1));
     recipe.start = built(db, machine)?;
-    let given = given(db)?;
+    // The broker sets a pool's `DATABASE_URL` itself, whatever `env` says.
+    let mut env = db.values.env.clone();
+    env.remove("DATABASE_URL");
+    let given = given(&env, &db.name)?;
     let limit = (
         "CONNECTIONS".to_owned(),
         db.values.connections_per_case().to_string(),
@@ -102,7 +118,7 @@ pub(super) fn pool(
     let mut made = copy("copy", &given, vec![limit, ("CREATEDB".into(), "1".into())]);
     made.above = db.comments(&["connections-per-case", "env"]);
     recipe.start.push(made);
-    let names = db.values.env.keys().map(String::as_str);
+    let names = env.keys().map(String::as_str);
     let words: Vec<&str> = ["workers", variable].into_iter().chain(names).collect();
     recipe.ready = vec![verb(&words)];
     recipe.stop = vec![verb(&["release"])];
@@ -201,8 +217,23 @@ fn copy(name: &str, given: &[String], env: Vec<(String, String)>) -> Step {
 }
 
 /// The variables that each test gets, as the helper's `NAME=text` words.
-fn given(db: &Definition) -> Result<Vec<String>, String> {
-    pairs(&db.values.env, &db.name)
+fn given(env: &BTreeMap<String, String>, name: &str) -> Result<Vec<String>, String> {
+    let mut seen: Vec<String> = SET.iter().map(|own| (*own).to_owned()).collect();
+    for key in env.keys() {
+        let upper = key.to_ascii_uppercase();
+        let why = if !fastgate_base::env::resource_output_name(key) {
+            "is a name that a resource may not set"
+        } else if !SET.contains(&key.as_str()) && seen.contains(&upper) {
+            "differs only in case from another variable, and a resource sets each name once"
+        } else {
+            seen.push(upper);
+            continue;
+        };
+        return Err(format!(
+            "`database.{name}`, `{key}`: {why}; rename it first"
+        ));
+    }
+    pairs(env, name)
 }
 
 fn pairs(env: &BTreeMap<String, String>, name: &str) -> Result<Vec<String>, String> {
@@ -214,14 +245,19 @@ fn pairs(env: &BTreeMap<String, String>, name: &str) -> Result<Vec<String>, Stri
         .collect()
 }
 
+/// The helper takes `NAME=text` words before a program, so a program cannot look like one.
+fn check_program(words: &[String], name: &str) -> Result<(), String> {
+    match words.first().filter(|program| program.contains('=')) {
+        Some(program) => Err(format!(
+            "`database.{name}`: the program `{program}` reads as a variable; rename it first"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// A command whose words the broker took literally.
 fn command(words: &[String], name: &str) -> Result<Vec<String>, String> {
-    let program = words.first().map(String::as_str).unwrap_or_default();
-    if program.contains('=') {
-        return Err(format!(
-            "`database.{name}`: the program `{program}` reads as a variable; rename it first"
-        ));
-    }
+    check_program(words, name)?;
     match words.iter().find(|word| placeholders(word) > 0) {
         Some(word) => Err(format!(
             "`database.{name}`: `{word}` is a literal word that a resource would fill in; reword it first"
@@ -245,6 +281,7 @@ fn hook(
     match hook.expand {
         None => step.run.extend(command(words, &at)?),
         Some(expand) => {
+            check_program(words, &at)?;
             // The same grammar as the broker's, with each name standing for its own placeholder.
             let names = HookArgs {
                 database: "{database}",

@@ -182,6 +182,27 @@ fn a_worker_pool_becomes_a_batch_of_private_servers() {
     let none = |file: &New| file.path != Path::new(".fastgate/resources/orders.yaml");
     assert!(new.iter().all(none), "no test uses a copy of its own");
 
+    // The broker sets a pool's own address whatever `env` says.
+    let own = DATABASE.replace("env = {", "env = { DATABASE_URL = \"{base-url}\",");
+    let new = project(&own, pool).unwrap();
+    assert_eq!(
+        text(&new, ".fastgate/resources/orders-workers-2.yaml"),
+        file
+    );
+    let own = DATABASE.replace("env = {", "env = { WORKER_URLS = \"{urls}\",");
+    let refused = project(&own, pool).unwrap_err();
+    assert!(refused.contains("already appears"), "{refused}");
+    let own = DATABASE.replace("env = {", "env = { PGUSER = \"{database}\",");
+    let refused = project(&own, pool).unwrap_err();
+    assert!(refused.contains("libpq defaults"), "{refused}");
+    for hook in ["before-rename", "after-copy", "before-drop"] {
+        let hooked = format!("{DATABASE}\n[database.orders.{hook}]\ncommand = [\"true\"]\n");
+        let refused = project(&hooked, pool).unwrap_err();
+        assert!(refused.contains("no per-case hooks"), "{refused}");
+    }
+    let refused = project(DATABASE, &pool.replace("threads = 2", "threads = 0")).unwrap_err();
+    assert!(refused.contains("set `threads`"), "{refused}");
+
     let unsized_pool = pool.replace("threads = 2\n", "");
     let refused = project(DATABASE, &unsized_pool).unwrap_err();
     assert!(refused.contains("set `threads`"), "{refused}");
@@ -235,6 +256,20 @@ fn what_a_resource_cannot_say_is_refused_with_its_reason() {
     ] {
         let refused = converted(&[("fastgate.toml", &text)], None).unwrap_err();
         assert!(refused.contains(why), "{why}: {refused}");
+    }
+    for expand in ["", "expand = \"copy\"\n"] {
+        let hook =
+            format!("{DATABASE}\n[database.orders.after-copy]\n{expand}command = [\"A=1\"]\n");
+        let refused = project(&hook, BOUNDARY).unwrap_err();
+        assert!(refused.contains("reads as a variable"), "{refused}");
+    }
+    for (name, why) in [
+        ("FASTGATE_X", "FASTGATE_X"),
+        ("database_url", "differs only in case"),
+    ] {
+        let own = with("env = {", &format!("env = {{ {name} = \"x\","));
+        let refused = project(&own, BOUNDARY).unwrap_err();
+        assert!(refused.contains(why), "{refused}");
     }
     let twice = [("fastgate.toml", DATABASE), ("more.toml", DATABASE)];
     let refused = converted(&twice, None).unwrap_err();

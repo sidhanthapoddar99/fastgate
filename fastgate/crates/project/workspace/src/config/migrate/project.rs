@@ -92,10 +92,7 @@ pub(super) fn with_layout(
     let plain: Vec<Old> = old.iter().map(|(_, old)| plain(old)).collect();
     let changes = layout::convert(&plain, &project).map_err(|why| refused(root, why))?;
     if !changes.is_empty() && !in_folder {
-        let why = format!(
-            "{PROJECT_FOLDER} here is fastgate's own home, which holds no project's files; move the project into a folder of its own"
-        );
-        return Err(refused(root, why));
+        return Err(in_home(root));
     }
     let (mut made, mut changed, mut gone) = (Vec::new(), Vec::new(), Vec::new());
     for new in changes {
@@ -232,15 +229,26 @@ pub(super) fn remove(path: &Path) -> Result<(), Vec<Diagnostic>> {
     Ok(())
 }
 
+/// The project's `.fastgate/` is fastgate's own home.
+fn in_home(root: &Path) -> Vec<Diagnostic> {
+    let why = format!(
+        "{PROJECT_FOLDER} here is fastgate's own home, which holds no project's files; move the project into a folder of its own"
+    );
+    refused(root, why)
+}
+
 /// Every `[database.<name>]` of a project in today's layout as resource files, as a plan only.
 pub(super) fn databases(
     root: &Path,
     files: &[PathBuf],
     home: Option<&Path>,
+    in_folder: bool,
 ) -> Result<Vec<Planned>, Vec<Diagnostic>> {
     let mut old = Vec::new();
     let boundaries = entries(&root.join(boundary_file::FOLDER))?;
-    let boundaries = boundaries.into_iter().filter(|file| file.is_file());
+    let boundaries = boundaries
+        .into_iter()
+        .filter(|file| Part::of(root, file) == Some(Part::Boundary));
     for (index, file) in files.iter().cloned().chain(boundaries).enumerate() {
         let path = shown_path(root, &file);
         let role = match Part::of(root, &root.join(&path)) {
@@ -288,6 +296,9 @@ pub(super) fn databases(
     };
     let texts: Vec<Old> = old.iter().map(|(_, old)| plain(old)).collect();
     let changes = databases::convert(&texts, &project).map_err(|why| refused(root, why))?;
+    if !changes.is_empty() && !in_folder {
+        return Err(in_home(root));
+    }
     let mut planned = Vec::new();
     for new in changes {
         let label = new.path.display().to_string();

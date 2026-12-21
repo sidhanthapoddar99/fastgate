@@ -94,6 +94,18 @@ impl DatabaseDef {
             .as_ref()
             .map_or(DEFAULT_CONNECTIONS_PER_CASE, |n| n.value)
     }
+
+    /// Why this database cannot serve a runner's own workers, whose URLs go into `variable`.
+    pub(in crate::config) fn worker_error(&self, variable: &str) -> Option<&'static str> {
+        if self.shards.value != 1
+            || self.before_rename.is_some()
+            || self.after_copy.is_some()
+            || self.before_drop.is_some()
+        {
+            return Some("needs one controller shard and no per-case hooks for pytest");
+        }
+        fastgate_base::env::worker_database_env_error(&self.env, variable)
+    }
 }
 
 /// How often a hook expands its arguments.

@@ -119,3 +119,19 @@ fn a_reserved_schema_name_is_refused_before_a_server_starts() {
         assert_eq!(server.containers(), "");
     }
 }
+
+/// A name that the copy sets anyway may be given its own text, and then it stands there once.
+#[test]
+fn a_projects_own_value_takes_the_place_of_the_copys() {
+    let server = Generation::sealed("app_a", "CREATE TABLE orders (id int)");
+    let own = [
+        "DATABASE_URL={base-url}",
+        "PGOPTIONS=-c lock_timeout=5s",
+        "APP={url}",
+    ];
+    let one = server.copy(1, &own);
+    assert!(!one["DATABASE_URL"].contains("search_path"), "{one:?}");
+    assert_eq!(one["PGOPTIONS"], "-c lock_timeout=5s");
+    assert!(one["APP"].starts_with(&one["DATABASE_URL"]), "{one:?}");
+    assert_eq!(one.len(), 8, "{one:?}");
+}
