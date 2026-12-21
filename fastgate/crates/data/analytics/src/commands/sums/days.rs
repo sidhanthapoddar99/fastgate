@@ -85,14 +85,10 @@ impl TargetSum {
     }
 }
 
-/// Adds the started targets of the commands of `source` to their days. A part of a target's tests
-/// is no time to compare a whole run with, so a narrowed run gives no full pass.
-pub(super) fn fold_targets(
-    conn: &Connection,
-    source: Source,
-    added: &mut Added,
-) -> rusqlite::Result<()> {
-    let mut statement = conn.prepare_cached(&format!(
+/// The started targets of the commands of `source`, each with its day and whether it was a full
+/// pass.
+pub(crate) fn targets_sql(source: Source) -> String {
+    format!(
         "SELECT date({ENDED_S}, 'unixepoch', 'localtime'), c.project, t.kind, t.target,
            c.worktree, c.commit_id, c.started_ms, t.wall_ns,
            t.status = 'passed' AND c.filter IS NULL, t.cpu_ns IS NOT NULL,
@@ -100,7 +96,17 @@ pub(super) fn fold_targets(
          FROM {from} JOIN command_target t ON t.command_id = c.id
          WHERE t.wall_ns > 0",
         from = source.commands(),
-    ))?;
+    )
+}
+
+/// Adds the started targets of the commands of `source` to their days. A part of a target's tests
+/// is no time to compare a whole run with, so a narrowed run gives no full pass.
+pub(super) fn fold_targets(
+    conn: &Connection,
+    source: Source,
+    added: &mut Added,
+) -> rusqlite::Result<()> {
+    let mut statement = conn.prepare_cached(&targets_sql(source))?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let key: TargetKey = (

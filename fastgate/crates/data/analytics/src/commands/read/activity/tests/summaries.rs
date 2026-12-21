@@ -373,3 +373,37 @@ fn a_store_the_build_before_wrote_reads_its_analytics_before_this_builds_first_c
     }
     assert_eq!(theirs, read(ours.path()));
 }
+
+/// The steps SQLite plans for `sql`.
+fn plan(dir: &Path, sql: &str) -> Vec<String> {
+    let reader = reader(dir);
+    let mut plan = reader
+        .connection()
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("plan");
+    let unbound = vec![None::<String>; plan.parameter_count()];
+    plan.query_map(rusqlite::params_from_iter(unbound), |row| row.get(3))
+        .expect("steps")
+        .collect::<Result<_, _>>()
+        .expect("steps")
+}
+
+/// A write adds the queue, and a store keeps every command for 92 days, so the fold walks the
+/// queue and looks each command up, never the other way round.
+#[test]
+fn the_queued_fold_walks_the_queue_and_never_every_kept_command() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut ours = store(dir.path());
+    for c in &varied() {
+        keep(&mut ours, c);
+    }
+    let source = crate::commands::sums::Source::Queued;
+    for sql in [
+        crate::commands::sums::command::sql(source),
+        crate::commands::sums::days::targets_sql(source),
+    ] {
+        let steps = plan(dir.path(), &sql);
+        let walks_kept = steps.iter().any(|s| s.starts_with("SCAN c"));
+        assert!(!walks_kept, "{sql}\n{steps:#?}");
+    }
+}

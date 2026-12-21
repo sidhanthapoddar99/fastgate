@@ -33,7 +33,7 @@ pub(super) const ENDED_S: &str = "(c.started_ms + c.whole_ns / 1000000) / 1000";
 
 /// Each command of `source` with its started targets and reused passes added up, oldest first. A
 /// target that never started ran nothing, so it lacks nothing.
-pub(super) fn sql(source: Source) -> String {
+pub(crate) fn sql(source: Source) -> String {
     format!(
         "SELECT c.project, {starter}, {session}, c.exit, c.whole_ns, c.waited_ns, c.built_ns,
            c.tested_ns, c.waited_ns IS NOT NULL AND c.ready_ns IS NOT NULL

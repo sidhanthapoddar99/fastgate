@@ -8,8 +8,8 @@
 //! reads. A store from before the summaries has neither queue nor summaries, so a reader folds
 //! every kept command instead.
 
-mod command;
-mod days;
+pub(crate) mod command;
+pub(crate) mod days;
 mod hour;
 mod session;
 pub mod spread;
@@ -36,7 +36,9 @@ impl Source {
     /// The `FROM` of its commands, as `c`.
     fn commands(self) -> &'static str {
         match self {
-            Self::Queued => "command_unsummed u JOIN command_run c ON c.id = u.id",
+            // CROSS JOIN keeps the queue outside: SQLite would otherwise walk every kept command
+            // in start order to save a sort of the few queued, and look each up in the queue.
+            Self::Queued => "command_unsummed u CROSS JOIN command_run c ON c.id = u.id",
             Self::Every(_) => "command_run c",
         }
     }

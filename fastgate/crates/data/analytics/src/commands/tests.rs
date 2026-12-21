@@ -1,4 +1,5 @@
 mod dispatch;
+mod reuse;
 use super::*;
 use crate::store::MIGRATIONS;
 use crate::{Reader, Store};

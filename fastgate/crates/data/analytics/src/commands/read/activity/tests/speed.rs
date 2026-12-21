@@ -39,7 +39,7 @@ fn busy(n: i64, started_ms: i64) -> Command {
     }
     if n % 10 == 3 {
         c.reused = vec![Reused {
-            target: "t9".into(),
+            target: "t1".into(),
             origin: "o".into(),
             saved: Some(Duration::from_secs(4)),
         }];
