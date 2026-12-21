@@ -136,3 +136,22 @@ fn start_at_a_feasible_end_even_when_both_greedy_orders_pin_three() {
         run.remove(&id);
     }
 }
+
+#[test]
+fn backtrack_after_a_required_first_consumer() {
+    let jobs = vec![
+        (job("t"), claim(&["h"], 2)),
+        (job("a"), claim(&["h", "x"], 1)),
+        (job("b"), claim(&["h", "x", "y"], 0)),
+        (job("c"), claim(&["h", "x", "z"], 0)),
+        (job("d"), claim(&["h", "y"], 1)),
+        (job("e"), claim(&["h", "z"], 1)),
+    ];
+    assert!(Claims::new(jobs.clone(), 3, true).is_err());
+    let mut run = Claims::new(jobs, 3, false).unwrap();
+    for _ in 0..6 {
+        let id = run.ready().into_iter().next().unwrap();
+        run.begin(&id).unwrap();
+        run.remove(&id);
+    }
+}

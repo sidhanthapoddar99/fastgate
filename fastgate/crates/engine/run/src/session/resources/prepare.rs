@@ -134,7 +134,12 @@ impl Worker<'_> {
         if moving && identity.is_none() {
             return Ok(None);
         }
-        let tools = self.tools(spec.identity.iter().chain(&spec.prepare), env, &vars)?;
+        let mut tools = BTreeMap::new();
+        for step in spec.identity.iter().chain(&spec.prepare) {
+            for (_, chain) in self.tool_chains(step, env, &vars)? {
+                tools.extend(chain?);
+            }
+        }
         names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         names.push(
             self.file
@@ -178,29 +183,32 @@ impl Worker<'_> {
         proof::fingerprint(self.root, paths, self.until, None)
     }
 
-    pub(super) fn tools<'a>(
+    /// Keep the evidence for each executable separate. A seed requires
+    /// every chain, but a run-local service can record individual misses.
+    pub(super) fn tool_chains(
         &self,
-        steps: impl Iterator<Item = &'a fastgate_workspace::config::keys::resource::ResourceCommand>,
+        step: &fastgate_workspace::config::keys::resource::ResourceCommand,
         env: &Env,
         vars: &Bindings<'_>,
-    ) -> Result<proof::Tools, String> {
-        let mut tools = BTreeMap::new();
-        for step in steps {
-            let mut effective = env.clone();
-            if let Some(path) = step.env.get("PATH") {
-                effective.insert("PATH".into(), vars.expand(&path.value)?);
-            }
-            let search = effective
-                .get("PATH")
-                .ok_or("missing resource tool search path")?;
-            let words = crate::resource_command::evidence_words(step, vars);
-            let mut commands =
-                crate::verdict_cache::inner_tools(self.root, search.as_ref(), &words)?;
-            commands.insert(program(self.root, step, &effective, vars)?);
-            for tool in commands {
-                tools.extend(proof::chain(self.root, &tool, &effective)?);
-            }
+    ) -> Result<Chains, String> {
+        let mut effective = env.clone();
+        if let Some(path) = step.env.get("PATH") {
+            effective.insert("PATH".into(), vars.expand(&path.value)?);
         }
-        Ok(tools)
+        let search = effective
+            .get("PATH")
+            .ok_or("missing resource tool search path")?;
+        let words = crate::resource_command::evidence_words(step, vars);
+        let mut commands = crate::verdict_cache::inner_tools(self.root, search.as_ref(), &words)?;
+        commands.insert(step.run.value[0].clone());
+        Ok(commands
+            .into_iter()
+            .map(|name| {
+                let chain = proof::chain(self.root, &name, &effective);
+                (name, chain)
+            })
+            .collect())
     }
 }
+
+type Chains = BTreeMap<String, Result<proof::Tools, String>>;

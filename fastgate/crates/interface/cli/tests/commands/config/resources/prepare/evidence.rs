@@ -120,6 +120,8 @@ fn a_contended_hit_confirms_the_borrowers_inputs_before_start() {
         owner.lock().unwrap();
         let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).unwrap();
         inotify::add_watch(&fd, &key, WatchFlags::OPEN | WatchFlags::CLOSE_NOWRITE).unwrap();
+        let pending = key.parent().unwrap().parent().unwrap().join("preparing");
+        let sweep = inotify::add_watch(&fd, pending, WatchFlags::ACCESS).unwrap();
         let input =
             inotify::add_watch(&fd, other.join("seed/one.txt"), WatchFlags::CLOSE_NOWRITE).unwrap();
         std::thread::scope(|scope| {
@@ -131,7 +133,7 @@ fn a_contended_hit_confirms_the_borrowers_inputs_before_start() {
                     env,
                 )
             });
-            let waited = wait_for_lock(fd, input);
+            let waited = wait_for_lock(fd, input, sweep);
             fs::write(other.join("seed/one.txt"), "changed\n").unwrap();
             owner.unlock().unwrap();
             let result = worker.join().unwrap();
@@ -181,7 +183,7 @@ fn cold_and_restored_workers_get_the_same_private_root_mode() {
     });
 }
 
-fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32) -> bool {
+fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32, sweep: i32) -> bool {
     use rustix::event::{PollFd, PollFlags, poll};
     use rustix::fs::inotify;
     use std::time::{Duration, Instant};
@@ -192,6 +194,9 @@ fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32) -> bool {
     // second verifies its claim after the attempt found it locked.
     let mut verified = 0;
     let mut observed = false;
+    // Other work can open the key before preparation. Count verification
+    // only after the borrower has read the input and swept pending builds.
+    let mut swept = false;
     let mut walked = false;
     while verified < 2 {
         let event = match reader.next() {
@@ -210,12 +215,17 @@ fn wait_for_lock(fd: rustix::fd::OwnedFd, input: i32) -> bool {
         };
         if event.wd() == input {
             observed = true;
+            swept = false;
+            verified = 0;
+        } else if event.wd() == sweep {
+            swept = observed;
+            walked = false;
             verified = 0;
         } else if event.file_name().is_some() {
             // The queue may walk the cache for disk accounting.
             walked = true;
         } else if event.events().contains(inotify::ReadFlags::CLOSE_NOWRITE) {
-            if observed && !walked {
+            if swept && !walked {
                 verified += 1;
             }
             walked = false;

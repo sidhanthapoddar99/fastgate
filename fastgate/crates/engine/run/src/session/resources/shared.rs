@@ -44,9 +44,13 @@ impl Worker<'_> {
         // with the available inputs. The pass key keeps its stricter rule.
         let tools: Vec<_> = spec
             .commands()
-            .map(|step| self.tools(std::iter::once(step), &env, &vars).ok())
+            .map(|step| self.tool_chains(step, &env, &vars).ok())
             .collect();
-        for tools in tools.iter().flatten() {
+        for tools in tools
+            .iter()
+            .flatten()
+            .flat_map(|commands| commands.values().flatten())
+        {
             names.extend(tools.keys().filter(|p| p.is_relative()).cloned());
         }
         names.push(

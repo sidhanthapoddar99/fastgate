@@ -1,5 +1,6 @@
 //! A run reserves service slots only for a complete order. A started
 //! service stays charged through its last remaining consumer.
+mod search;
 use fastgate_workspace::config::{JobId, Loaded, keys::resource::Share};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,26 +116,8 @@ impl Order {
         if self.slots <= limit {
             return Ok(None);
         }
-        // Only search when the ordinary schedule exceeds this grant.
-        // Trying each distinct first claim covers groups with several ends.
-        let jobs = &self.alternatives;
-        if !jobs.is_empty()
-            && jobs
-                .iter()
-                .all(|(_, c)| c.shared.len() + c.private <= limit)
-        {
-            let mut tried = BTreeSet::new();
-            let left = clients(jobs);
-            for (i, (_, c)) in jobs.iter().enumerate() {
-                if tried.insert((&c.shared, c.private)) {
-                    let mut pending = jobs.clone();
-                    pending.swap(0, i);
-                    let candidate = Self::witness(pending, left.clone(), self.parallel, false);
-                    if candidate.slots <= limit {
-                        return Ok(Some(candidate.jobs));
-                    }
-                }
-            }
+        if let Some(jobs) = search::fitting(&self.alternatives, limit)? {
+            return Ok(Some(jobs));
         }
         Err(format!(
             "the order for {} needs {} resource slots to finish, but the grant has {limit}",

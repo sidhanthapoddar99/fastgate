@@ -185,6 +185,15 @@ fn a_failed_second_request_unwinds_the_first() {
 
 #[test]
 fn missing_probe_keeps_evidence_for_a_path_tool() {
+    path_edit("[serve]");
+}
+
+#[test]
+fn missing_shell_fallback_does_not_hide_a_resolved_tool() {
+    path_edit("[sh, -c, 'serve || missing-fallback']");
+}
+
+fn path_edit(start: &str) {
     let recipe = r#"share: run
 inputs: []
 identity:
@@ -195,7 +204,7 @@ start:
       PATH: bin:/usr/bin:/bin
 stop: []
 "#;
-    with_fixture(recipe, |p, log, env| {
+    with_fixture(&recipe.replace("[serve]", start), |p, log, env| {
         let bin = p.dir.path().join("bin");
         fs::create_dir(&bin).unwrap();
         common::write_script(&bin.join("serve"), "#!/bin/sh\nexit 0\n");
@@ -210,7 +219,9 @@ stop: []
             env,
         );
         assert!(
-            !out.status.success() && fs::read_to_string(log).unwrap_or_default() == "used\n",
+            !out.status.success()
+                && doc.to_string().contains("generation changed")
+                && fs::read_to_string(log).unwrap_or_default() == "used\n",
             "{doc}"
         );
     });
