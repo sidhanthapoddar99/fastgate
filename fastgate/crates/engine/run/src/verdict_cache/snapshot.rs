@@ -454,7 +454,8 @@ impl Reader<'_> {
         }
         let images = (&images[..], asked);
         let launch = (environment, launched);
-        facts.extend(self.image_facts(target, &steps, images, &own_reach, launch)?);
+        let reached = (&reach, &own_reach);
+        facts.extend(self.image_facts(target, &steps, images, reached, launch)?);
         let outputs = listing.outputs(&request)?;
         let inputs = if check.is_none() {
             scope(inputs, &request, target, listing, &outputs, &reach)?
@@ -474,7 +475,7 @@ impl Reader<'_> {
         target: &str,
         steps: &[(&str, &Step)],
         (images, asked): (&[&str], &Path),
-        reach: &Reach,
+        (reach, own): (&Reach, &Reach),
         (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
     ) -> Result<Facts, Unkeyable> {
         if images.is_empty() {
@@ -482,10 +483,15 @@ impl Reader<'_> {
         }
         let config = &self.loaded.config;
         let root = &self.loaded.root;
-        let mut facts = containers::images(images, &reach.engines, asked, &|query| {
-            let limit = containers::LIMIT;
-            self.answers.ask_within(query, environment, launched, limit)
-        })?;
+        let mut facts = Facts::new();
+        // With no engine named anywhere the tests start their containers themselves, in the
+        // target's context. An engine only an apart step names is asked in the step's context.
+        if !own.engines.is_empty() || reach.engines.is_empty() {
+            facts = containers::images(images, &own.engines, asked, &|query| {
+                let limit = containers::LIMIT;
+                self.answers.ask_within(query, environment, launched, limit)
+            })?;
+        }
         facts.extend(
             crate::session::go_flags::image_inputs(
                 self.languages,

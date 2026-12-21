@@ -200,7 +200,8 @@ fn a_relative_module_folder_counts_from_the_folder_the_step_starts_in() {
     }
 }
 
-/// The images a step's containers start from are asked of the engine the step reaches.
+/// The images a step's containers start from are asked of the engine the step reaches, and only
+/// there: the target's own engine, which holds no such image, is not asked.
 #[test]
 fn a_container_image_counts_in_the_engine_the_step_reaches() {
     let (bin, images) = (folder(), folder());
@@ -211,7 +212,6 @@ fn a_container_image_counts_in_the_engine_the_step_reaches() {
         images.path().display()
     );
     crate::common::write_script(&bin.path().join("docker"), &docker);
-    fs::write(images.path().join("target-host"), "t1").expect("written");
     fs::write(images.path().join("step-host"), "good").expect("written");
     let path = format!("{}:{SYSTEM}", bin.path().display());
     let own = "DOCKER_HOST = 'target-host'";
@@ -239,4 +239,18 @@ fn a_tool_only_the_target_runs_is_not_asked_in_the_step_s_environment() {
     let config = stepped(&own, "['true']").replace("'sh', 'note'", "'poetry', 'run', 'sh', 'note'");
     let project = Project::command(&config);
     kept(&project, &[("PATH", SYSTEM)]);
+}
+
+/// A step that starts its containers with Podman alone keeps its pass where no Docker is found:
+/// the plain engine is assumed only when no command names one.
+#[test]
+fn a_step_that_starts_podman_alone_keeps_its_pass_without_docker() {
+    let bin = folder();
+    let podman = "#!/bin/sh\n[ \"$1 $2\" = 'image inspect' ] && echo same\nexit 0\n";
+    crate::common::write_script(&bin.path().join("podman"), podman);
+    let config = stepped("VARIANT = 'fixture'", "['podman', 'run', 'db:1']")
+        .replace("needs =", "container-images = ['db:1']\nneeds =");
+    let project = Project::command(&config);
+    let path = format!("{}:{SYSTEM}", bin.path().display());
+    kept(&project, &[("PATH", path.as_str())]);
 }

@@ -119,14 +119,24 @@ pub(super) fn images(
     Ok(facts)
 }
 
-/// The image that `before` and `after` name differently.
+/// The image that `before` and `after` name differently, the target's or a step's.
 pub(super) fn changed<'a>(
     before: &'a [(String, String)],
     after: &[(String, String)],
 ) -> Option<&'a str> {
-    let mut images = before.iter().filter(|(key, _)| key.starts_with(IMAGE));
+    let mut images = before.iter().filter(|(key, _)| image_fact(key).is_some());
     let (key, _) = images.find(|fact| !after.contains(fact))?;
-    key.split_once(": ").map(|(_, name)| name)
+    image_fact(key)?.split_once(": ").map(|(_, name)| name)
+}
+
+/// The image fact `key` names, without the `step.<name>: ` a step's fact starts with, or `None`
+/// when it names no image.
+fn image_fact(key: &str) -> Option<&str> {
+    let own = key
+        .strip_prefix("step.")
+        .and_then(|key| key.split_once(": "));
+    let fact = own.map_or(key, |(_, fact)| fact);
+    fact.starts_with(IMAGE).then_some(fact)
 }
 
 #[cfg(test)]
