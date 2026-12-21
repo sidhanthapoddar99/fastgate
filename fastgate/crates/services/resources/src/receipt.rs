@@ -222,7 +222,11 @@ impl Entry {
         let prefix = match &self.pin {
             None => format!("{}{}/", Self::PREFIX, self.owner.home),
             Some(pin) if valid_id(&pin.service) && self.instance.is_none() => {
-                Self::pin_prefix(&self.owner.home, &pin.service)
+                format!(
+                    "{}{}/",
+                    Self::pin_prefix(&self.owner.home, &pin.service),
+                    pin.generation
+                )
             }
             Some(_) => return Err("invalid generation pin".into()),
         };
@@ -236,6 +240,14 @@ impl Entry {
         } else {
             format!("{base}{service}/")
         }
+    }
+
+    pub fn copy_prefix(&self) -> String {
+        format!(
+            "{}{}/",
+            Self::pin_prefix(&self.owner.home, &self.owner.run),
+            self.token
+        )
     }
 
     pub fn home_prefix(home: &str) -> String {

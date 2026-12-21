@@ -34,34 +34,42 @@ pub(super) fn acquire<'a>(
         return Err("warm resources need mount-safe cleanup".into());
     }
     let cost = loaded.container_memory();
-    let guard = loop {
-        if grant.cancelled()
+    let interrupted = || {
+        grant.cancelled()
             || cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-            || Instant::now() >= until
-        {
+    };
+    let (guard, (entry, identity, shared)) = loop {
+        if interrupted() || Instant::now() >= until {
             return Err("generation wait interrupted".into());
         }
-        if let Some(owner) = grant.kept(name, cost)? {
-            break owner;
+        let Some(guard) = grant.kept(name, cost)? else {
+            grant.wait_kept(name, cost, until, cancelled)?;
+            continue;
+        };
+        let setup = Setup {
+            loaded,
+            name,
+            grant,
+            spec,
+            until,
+            cancelled,
+            verified,
+            guard: guard.as_ref(),
+        };
+        // Recovery may stop this entire scope. It must never own a
+        // different resource's background process or a borrower.
+        let capture = Session::under(parent, |p| grant.scratch(p))
+            .map_err(|_| "cannot supervise generation")?;
+        let mut workers = Workers::new(capture, until);
+        if let Some(result) = setup.obtain(&mut workers)? {
+            break (guard, result);
         }
-        grant.wait_kept(name, cost, until, cancelled)?;
+        // Another run can need this lock to unwind a conflicting batch.
+        // A closed generation cannot gain pins. Reacquire and verify the
+        // current receipt from scratch after waiting for this token alone.
+        drop(workers);
+        guard.wait_for_pins(until, &interrupted)?;
     };
-    let setup = Setup {
-        loaded,
-        name,
-        grant,
-        spec,
-        until,
-        cancelled,
-        verified,
-        guard: guard.as_ref(),
-    };
-    // Recovery may stop this entire scope. It must never own a
-    // different resource's background process or a borrower.
-    let capture =
-        Session::under(parent, |p| grant.scratch(p)).map_err(|_| "cannot supervise generation")?;
-    let mut workers = Workers::new(capture, until);
-    let (entry, identity, shared) = setup.obtain(&mut workers)?;
     let data = data(grant, &entry)?;
     let prepared = data
         .path()
@@ -86,6 +94,8 @@ fn data(grant: &dyn ResourceGrant, entry: &Entry) -> Result<Claimed, String> {
     let root = Claimed::reopen_claim(&cleanup::path(grant.home(), entry), stop.folder)?;
     Claimed::reopen_claim(&root.path().join("data"), stop.data)
 }
+
+type Ready = (Entry, Option<String>, Option<String>);
 
 struct Setup<'a> {
     loaded: &'a Loaded,
@@ -115,10 +125,7 @@ impl Setup<'_> {
         }
     }
 
-    fn obtain(
-        &self,
-        workers: &mut Workers,
-    ) -> Result<(Entry, Option<String>, Option<String>), String> {
+    fn obtain(&self, workers: &mut Workers) -> Result<Option<Ready>, String> {
         if let Some(kept) = self.guard.initial() {
             let stop = kept.stop.as_ref().ok_or("missing release receipt")?;
             if let Some(scope) = &stop.cleanup_scope {
@@ -148,7 +155,7 @@ impl Setup<'_> {
                     }
                     worker.remaining()?;
                     self.guard.checked(&scope)?;
-                    return Ok((kept.clone(), identity, shared));
+                    return Ok(Some((kept.clone(), identity, shared)));
                 }
                 let uncertain = worker.uncertain.load(std::sync::atomic::Ordering::Acquire);
                 if uncertain {
@@ -156,9 +163,12 @@ impl Setup<'_> {
                 }
                 worker.remaining()?;
             }
+            if self.guard.pinned()? {
+                return Ok(None);
+            }
             self.release(&retiring, workers)?;
         }
-        self.build(workers)
+        self.build(workers).map(Some)
     }
 
     fn handoff(
@@ -189,10 +199,7 @@ impl Setup<'_> {
         Ok((identity, key))
     }
 
-    fn build(
-        &self,
-        workers: &mut Workers,
-    ) -> Result<(Entry, Option<String>, Option<String>), String> {
+    fn build(&self, workers: &mut Workers) -> Result<Ready, String> {
         let mut entry = self
             .guard
             .owner()
@@ -251,9 +258,6 @@ impl Setup<'_> {
                     .cancelled
                     .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
         };
-        if self.guard.pinned()? {
-            self.guard.wait_for_pins(self.until, &cancelled)?;
-        }
         if cancelled() || Instant::now() >= self.until {
             return Err("prepared service release deferred until recovery".into());
         }

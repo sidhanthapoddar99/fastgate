@@ -153,8 +153,8 @@ impl Lease {
 }
 
 impl Store {
-    /// The caller holds the generation lock, so the pin set can only
-    /// shrink. Subscribe before reading to catch a simultaneous stop.
+    /// The caller closed this generation before dropping the lock, so
+    /// its pin set can only shrink. Subscribe before reading it.
     pub fn wait_for_service_return(
         &self,
         requester: &Registration,
@@ -221,7 +221,16 @@ impl Store {
             }
             // Runs holding copies can wait only for a later registration.
             // A cycle must have a last participant, which unwinds its pins.
-            if holding && owner.seq <= requester.seq {
+            if holding
+                && owner.seq <= requester.seq
+                && (owner == *requester
+                    || self
+                        .read_lease(&self.lease_path(&owner.run))
+                        .map_err(|d| d.cause)?
+                        .is_some_and(|l| {
+                            l.ticket.registration() == owner && l.ticket.ask.shared_memory.len() > 1
+                        }))
+            {
                 return Err("conflicting prepared service generations. Finish the earlier run before replacing its service".into());
             }
             pending = true;

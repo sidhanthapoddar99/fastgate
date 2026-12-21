@@ -29,6 +29,23 @@ fn warm_copy_places_stay_pinned_until_their_owning_receipts_retire() {
     let grant = Grant::new(&loaded, &home, &project, Some((&lease, None)));
     let (recorded, b) = leave_pin(&grant, id);
     let receipt = recorded.encode().unwrap();
+    let mut third = request(&loaded, &queue, "third", &["a"]);
+    third.ask.slots.values_mut().next().unwrap().count = 1;
+    let mut waiting = queue.admit(third, Wait::No, &mut |_| {}).unwrap();
+    waiting.reserve_external_memory(1 << 30).unwrap();
+    let third = Grant::new(&loaded, &home, &project, Some((&waiting, None)));
+    {
+        let guard = third.kept("store", 1 << 30).unwrap().unwrap();
+        let released = std::cell::Cell::new(false);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let _ = guard.wait_for_pins(until, &|| {
+            released.set(grant.kept("store", 1 << 30).unwrap().is_some());
+            true
+        });
+        assert!(released.get(), "waiting on a pin held the generation lock");
+    }
+    drop(third);
+    waiting.release().unwrap();
     let registration = lease.registration();
     drop(grant);
     lease.release().unwrap();

@@ -110,13 +110,17 @@ impl GenerationGuard for Held<'_> {
     }
 
     fn wait_for_pins(
-        &self,
+        self: Box<Self>,
         until: std::time::Instant,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
-        let prefix = Entry::pin_prefix(&self.owner.home, &self.owner.run);
+        let prefix = self
+            .initial()
+            .ok_or("generation unavailable")?
+            .copy_prefix();
         let lease = self.grant.lease()?;
         let all = Entry::pin_prefix(&self.owner.home, "");
+        drop(self);
         lease.store().wait_for_service_return(
             &lease.registration(),
             (&all, &prefix),

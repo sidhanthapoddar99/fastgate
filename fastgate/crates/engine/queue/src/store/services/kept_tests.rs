@@ -7,7 +7,14 @@ const KEY: &str = "warm-mail";
 const COST: u64 = 1 << 30;
 
 fn borrower(store: &Store, name: &str) -> Lease {
+    borrower_with_count(store, name, 1)
+}
+
+fn borrower_with_count(store: &Store, name: &str, count: u64) -> Lease {
     let mut ticket = Ticket::fixture(name, 2, COST * 3);
+    for i in 1..count {
+        ticket.ask.shared_memory.insert(format!("second-{i}"), COST);
+    }
     (ticket.who.pid, ticket.who.pid_start) = crate::machine::procs::this_process().unwrap();
     ticket.who.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
     ticket.ask.shared_memory.insert(KEY.into(), COST);
@@ -27,7 +34,7 @@ fn borrower(store: &Store, name: &str) -> Lease {
     let queue = crate::Queue::new(store.clone(), model::Limits::fixture(1));
     let mut lease = Lease::held(&queue, record, file, Duration::ZERO, 1);
     lease.slice = Some(crate::scope::Slice::for_run(lease.run()));
-    lease.reserve_external_memory(COST).unwrap();
+    lease.reserve_external_memory(COST * count).unwrap();
     lease
 }
 
@@ -169,8 +176,8 @@ fn kept_generation_detects_a_pin_abandoned_without_a_write_event() {
 fn kept_generation_breaks_opposite_pin_order_before_deadline() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path()).unwrap();
-    let first = borrower(&store, "older");
-    let next = borrower(&store, "younger");
+    let first = borrower_with_count(&store, "older", 2);
+    let next = borrower_with_count(&store, "younger", 2);
     first.register_service("pin/x".into()).unwrap();
     next.register_service("pin/y".into()).unwrap();
     let end = std::time::Instant::now() + Duration::from_secs(1);
@@ -183,6 +190,27 @@ fn kept_generation_breaks_opposite_pin_order_before_deadline() {
         .wait_for_service_return(&first.registration(), ("pin/", "pin/y"), end, &|| {
             if let Some(peer) = peer.take() {
                 peer.change_service("pin/y", 1, Some("pin/y"), None)
+                    .unwrap();
+            }
+            false
+        })
+        .unwrap();
+}
+
+#[test]
+fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let first = borrower(&store, "one");
+    let next = borrower(&store, "two");
+    first.register_service("pin/x".into()).unwrap();
+    next.register_service("pin/z".into()).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    let peer = std::cell::Cell::new(Some(first));
+    store
+        .wait_for_service_return(&next.registration(), ("pin/", "pin/x"), end, &|| {
+            if let Some(peer) = peer.take() {
+                peer.change_service("pin/x", 1, Some("pin/x"), None)
                     .unwrap();
             }
             false

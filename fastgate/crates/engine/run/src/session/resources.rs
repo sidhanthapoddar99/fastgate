@@ -33,7 +33,11 @@ pub trait GenerationGuard: Journal {
     fn pinned(&self) -> Result<bool, String>;
     fn drain(&self, scope: Option<String>) -> Result<fastgate_resources::Entry, String>;
     fn checked(&self, scope: &str) -> Result<(), String>;
-    fn wait_for_pins(&self, until: Instant, cancelled: &dyn Fn() -> bool) -> Result<(), String>;
+    fn wait_for_pins(
+        self: Box<Self>,
+        until: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String>;
     fn pin(&self, receipt: &str) -> Result<(), String>;
 }
 
