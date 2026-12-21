@@ -29,6 +29,7 @@ impl Server {
         check: WorkCheck,
         until: Instant,
         uncertain: Arc<AtomicBool>,
+        shared: bool,
     ) -> Result<Self, String> {
         let stopping = Arc::new(AtomicBool::new(false));
         let requested = stopping.clone();
@@ -39,6 +40,7 @@ impl Server {
             .name("resource-server".into())
             .spawn(move || {
                 let mut notify = Some(notify);
+                let mut retained = None;
                 let result = capture.run_redirected_observed(
                     &command,
                     until.saturating_duration_since(Instant::now()),
@@ -48,10 +50,12 @@ impl Server {
                         if let Some(pid) = pid
                             && let Some(sender) = notify.take()
                         {
-                            let wait = Identity::of(pid)
-                                .ok()
-                                .flatten()
-                                .and_then(|id| ExitWaiter::new(&id).ok());
+                            let wait = Identity::of(pid).ok().flatten().and_then(|id| {
+                                if shared {
+                                    retained = Some(capture.retain_server(&id)?);
+                                }
+                                ExitWaiter::new(&id).ok()
+                            });
                             let _ = sender.send(wait);
                         }
                         requested.load(Ordering::Acquire) || Instant::now() >= until
@@ -137,6 +141,7 @@ mod tests {
             Arc::new(|_, _, go| go()),
             until,
             Default::default(),
+            false,
         )
         .unwrap();
         let (_send, wait) = mpsc::channel::<()>();

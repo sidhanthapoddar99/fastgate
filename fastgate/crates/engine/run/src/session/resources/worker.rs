@@ -130,6 +130,7 @@ impl Worker<'_> {
                     check.clone(),
                     self.server_until,
                     self.uncertain.clone(),
+                    spec.share == fastgate_workspace::config::keys::resource::Share::Run,
                 )?);
                 continue;
             }

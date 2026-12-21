@@ -24,7 +24,21 @@ pub(super) use home::stop_scopes;
 #[cfg(target_os = "linux")]
 pub use linux::Session;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::only_captures;
+mod retained;
+#[cfg(target_os = "linux")]
+pub use retained::ServerScope;
+#[cfg(target_os = "linux")]
+pub(crate) use retained::only_servers;
+
+#[cfg(not(target_os = "linux"))]
+pub struct ServerScope;
+
+#[cfg(not(target_os = "linux"))]
+impl Session {
+    pub fn retain_server(&self, _: &fastgate_base::process::Identity) -> Option<ServerScope> {
+        Some(ServerScope)
+    }
+}
 #[cfg(target_os = "linux")]
 pub(super) use linux::stop_scopes;
 #[cfg(all(test, target_os = "linux"))]

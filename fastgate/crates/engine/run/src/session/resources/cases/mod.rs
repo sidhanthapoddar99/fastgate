@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 #[derive(Default)]
 pub(super) struct Retirement {
+    pub(super) setup_uncertain: bool,
     pub(super) faults: Vec<String>,
     pub(super) folders: Vec<(tempfile::TempDir, super::Claimed)>,
 }
@@ -29,9 +30,13 @@ impl Retirement {
                 .push("resource case retirement unconfirmed".into());
             state.folders.append(&mut workers.folders);
         }
+        let uncertain = workers.uncertain.clone();
         let faults = workers.finish(grant, gone, false);
-        if !faults.is_empty() {
-            lock(owner).faults.extend(faults);
+        let unknown = uncertain.load(std::sync::atomic::Ordering::Acquire);
+        if unknown || !faults.is_empty() {
+            let mut state = lock(owner);
+            state.setup_uncertain |= unknown;
+            state.faults.extend(faults);
         }
     }
 }
@@ -157,25 +162,60 @@ impl Drop for Instance<'_> {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
-    use super::{Claimed, Session};
-    let capture = Arc::new(Session::new().unwrap());
-    let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
-    let mut case = Workers::with_capture(capture, std::time::Instant::now());
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("data/held");
-    let data = Claimed::claim(&dir.path().join("data")).unwrap();
-    std::fs::write(&file, "active borrower").unwrap();
-    case.folders.push((dir, data));
-    Retirement::end(&owner.retirement, case, None, false);
-    let state = lock(&owner.retirement);
-    assert!(
-        !state.faults.is_empty() && file.exists(),
-        "unproved case released private state"
-    );
-    drop(state);
-    assert!(!owner.finish(None, true, false).is_empty());
-    assert!(!file.exists());
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn loss_without_a_receipt_holds_private_files_until_the_group_retires() {
+        private_files(false);
+    }
+
+    #[test]
+    fn unconfirmed_private_setup_holds_files_past_the_case_group() {
+        private_files(true);
+    }
+
+    fn private_files(stuck: bool) {
+        use super::super::{Claimed, Session};
+        let capture = Arc::new(Session::new().unwrap());
+        let owner = Workers::with_capture(capture.clone(), std::time::Instant::now());
+        let mut case = Workers::with_capture(capture, std::time::Instant::now());
+        let outer = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
+        let file = dir.path().join("data/held");
+        let data = Claimed::claim(&dir.path().join("data")).unwrap();
+        std::fs::write(&file, "active borrower").unwrap();
+        case.folders.push((dir, data));
+        let child = stuck.then(|| {
+            use std::{
+                io::Read,
+                process::{Command, Stdio},
+            };
+            let mut child = Command::new("sh")
+                .args(["-c", "exec 3< \"$1\"; printf x; read line", "sh"])
+                .arg(&file)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdout.take().unwrap().read_exact(&mut [0]).unwrap();
+            child
+        });
+        case.uncertain
+            .store(stuck, std::sync::atomic::Ordering::Release);
+        Retirement::end(&owner.retirement, case, None, stuck);
+        let state = lock(&owner.retirement);
+        assert!(
+            !state.faults.is_empty() && file.exists(),
+            "unproved case released private state"
+        );
+        drop(state);
+        assert!(!owner.finish(None, true, false).is_empty());
+        let held = file.exists();
+        if let Some(mut child) = child {
+            drop(child.stdin.take());
+            child.wait().unwrap();
+        }
+        assert_eq!(held, stuck);
+    }
 }

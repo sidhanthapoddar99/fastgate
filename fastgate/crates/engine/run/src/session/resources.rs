@@ -162,6 +162,10 @@ impl Workers {
     ) -> Vec<String> {
         let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
         self.folders.append(&mut state.folders);
+        if state.setup_uncertain {
+            self.uncertain
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         let mut faults = state.faults;
         let retired_at = Instant::now();
         for server in &self.servers {

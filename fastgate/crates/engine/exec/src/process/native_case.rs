@@ -390,6 +390,15 @@ pub fn retire_idle() -> Result<(), String> {
 /// Proves the tree every case of a group shared retired, once every case joined and reaped its
 /// own child. Unknown blocks later launches.
 pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
+    finish(grace, false)
+}
+
+/// Allow explicitly retained services until their serial owner closes.
+pub fn finish_borrowers(grace: Duration) -> (super::Retire, Option<String>) {
+    finish(grace, true)
+}
+
+fn finish(grace: Duration, borrowing: bool) -> (super::Retire, Option<String>) {
     use super::{Retire, owned};
     #[cfg(target_os = "linux")]
     {
@@ -397,9 +406,18 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
         if let Err(why) = retire_idle() {
             return (Retire::Unknown, Some(why));
         }
-        if (owned::children().is_empty() && tree::no_children() == Ok(true))
-            || super::capture::only_captures()
-        {
+        if borrowing && let Some(clean) = super::capture::only_servers() {
+            return if clean {
+                (Retire::Clean, None)
+            } else {
+                owned::block_launches();
+                (
+                    Retire::Unknown,
+                    Some("cannot verify children alongside retained servers".into()),
+                )
+            };
+        }
+        if owned::children().is_empty() && tree::no_children() == Ok(true) {
             return (Retire::Clean, None);
         }
         let (retired, why) = retire::tree(grace, || {});
@@ -411,7 +429,7 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = grace;
+        let _ = (grace, borrowing);
         if owned::launches_blocked() {
             let why = "a native case did not prove its tree retired".to_owned();
             (Retire::Unknown, Some(why))

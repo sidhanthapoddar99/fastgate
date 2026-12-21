@@ -111,19 +111,20 @@ pub(super) fn supervise(
         Ok(false) => !drain(&mut group, Instant::now() + grace, &interrupted)?,
         Ok(true) | Err(_) => true,
     };
-    // Read the exit before the group is retired, because retiring it reaps the leader.
-    let mut status = group.try_wait()?;
     let survivors = if needs_stop {
         group.stop(StopStep::Hard).map_err(io::Error::other)?;
-        status = status.or(group.try_wait()?);
         group.retire(Instant::now() + super::CLEANUP)?.is_err()
     } else {
         false
     };
-    let raw_status = status
+    // Retirement records the final leader status, including a leader
+    // still running when the stop signal was sent.
+    let raw_status = group
+        .try_wait()?
         .ok_or_else(|| io::Error::other("the case has no verified exit status"))?
         .into_raw();
-    let timed_out = ended?;
+    let timed_out =
+        super::transport::timed_out(ended, interrupted.load(Ordering::Acquire), survivors)?;
     let (cpu, peak) = super::unix_usage();
     Ok(Outcome {
         raw_status,
