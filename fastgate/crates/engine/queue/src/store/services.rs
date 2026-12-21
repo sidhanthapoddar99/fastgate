@@ -83,6 +83,13 @@ impl Lease {
 impl Store {
     /// Read registered handles without retiring any worker or contacting a service.
     pub fn registered_services(&self) -> Result<Vec<(Registration, BTreeSet<String>)>> {
+        self.registered_services_locked(&self.admission()?)
+    }
+
+    fn registered_services_locked(
+        &self,
+        _guard: &super::Admission,
+    ) -> Result<Vec<(Registration, BTreeSet<String>)>> {
         let scan = self.scan()?;
         if let Some(damage) = scan.damaged.iter().find(|entry| entry.lease) {
             return Err(super::io(

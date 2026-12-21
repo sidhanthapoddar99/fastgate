@@ -199,7 +199,10 @@ impl Store {
         requester: &Registration,
         (all, wanted): (&str, &str),
     ) -> std::result::Result<bool, String> {
-        let owners = self.registered_services().map_err(|d| d.cause)?;
+        let lock = self.admission().map_err(|d| d.cause)?;
+        let owners = self
+            .registered_services_locked(&lock)
+            .map_err(|d| d.cause)?;
         let holding = owners
             .iter()
             .any(|(owner, keys)| owner == requester && keys.iter().any(|key| key.starts_with(all)));
@@ -209,15 +212,7 @@ impl Store {
                 continue;
             }
             if liveness(&self.lease_path(&owner.run)) != Liveness::Alive {
-                let still_held = self.registered_services().map_err(|d| d.cause)?.iter().any(
-                    |(reg, current)| {
-                        reg == &owner && current.iter().any(|key| key.starts_with(wanted))
-                    },
-                );
-                if still_held {
-                    return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
-                }
-                continue;
+                return Err("prepared service has an abandoned copy. Verify ownership and run fastgate resources gc".into());
             }
             // Runs holding copies can wait only for a later registration.
             // A cycle must have a last participant, which unwinds its pins.

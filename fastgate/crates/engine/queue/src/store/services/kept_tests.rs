@@ -217,3 +217,35 @@ fn kept_generation_allows_waiting_for_an_older_single_service_borrower() {
         })
         .unwrap();
 }
+
+#[test]
+fn kept_generation_reads_a_single_registration_during_turnover() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path()).unwrap();
+    let worker = borrower(&store, "owner");
+    let service = worker.claim_kept_service(KEY).unwrap().unwrap();
+    service.change(None, Some("old")).unwrap();
+    let old = service.registration().clone();
+    drop(service);
+    let guard = store.admission().unwrap();
+    let (enter, entered) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::scope(|s| {
+        let read = &store;
+        s.spawn(move || {
+            enter.send(()).unwrap();
+            tx.send(read.registered_services()).unwrap();
+        });
+        entered.recv().unwrap();
+        let early = rx.recv_timeout(Duration::from_millis(150));
+        let mut record = store.registered_launch(&old).unwrap();
+        record.external_services.clear();
+        store.write_launch(&guard, &old.run, &record).unwrap();
+        drop(guard);
+        assert!(
+            early.is_err(),
+            "observed a retiring lease before its admission commit"
+        );
+        assert!(rx.recv().unwrap().unwrap().is_empty());
+    });
+}
