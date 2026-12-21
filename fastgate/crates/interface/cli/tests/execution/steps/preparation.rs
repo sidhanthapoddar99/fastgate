@@ -649,3 +649,44 @@ fn a_missing_container_image_stops_no_consumer_of_the_shared_steps() {
         }
     }
 }
+
+/// Bytecode an interpreter writes under a `**` read is no input: it is made from the source
+/// beside it, which the read still counts, and Python never loads it without that source. So a
+/// `.pyc` that a consumer of the steps writes while others wait stops no later consumer.
+#[test]
+fn bytecode_written_under_a_read_stops_no_later_consumer() {
+    let s = Sample::new();
+    let mut text = String::from(
+        "[boundary.fixture]\npaths=['src/**']\n[step.stage]\ncommand=['sh','src/prepare']\ninputs=['src/seed','src/prepare']\n",
+    );
+    for (name, reads) in [
+        ("maker", ""),
+        ("a1", "reads=['app/**']\n"),
+        ("z1", "reads=['app/**']\n"),
+    ] {
+        text.push_str(&format!(
+            "[target.{name}]\nneeds=['stage']\nrunner='command'\ncommand=['sh','src/check','{name}']\nthreads=99\n{reads}"
+        ));
+    }
+    common::write_project(s.dir.path().join("fastgate.toml"), text).unwrap();
+    s.write("src/prepare", "mkdir -p out && cp src/seed out/seed\n");
+    s.write(
+        "src/check",
+        r#"if test "$1" = maker; then mkdir -p app/__pycache__ && echo code > app/__pycache__/mod.cpython-314.pyc; fi
+echo "$1" >> .git/order
+test "$(cat out/seed)" = good
+"#,
+    );
+    s.write("src/seed", "good");
+    s.write("app/mod.py", "V = 1\n");
+    s.write(".gitignore", "out\n__pycache__/\n");
+    s.write(".fastignore", "out\n");
+    common::commit(s.dir.path(), "a consumer whose interpreter writes bytecode");
+    let (doc, out) = s.json_env(&["run", "--cache"], &[common::FIXED_QUEUE]);
+    let order = std::fs::read_to_string(s.dir.path().join(".git/order")).unwrap_or_default();
+    assert_eq!(code(&out), 0, "{order}{}", doc["diagnostics"]);
+    for name in ["maker", "a1", "z1"] {
+        let target = common::target(&doc, name);
+        assert_eq!(target["status"], "passed", "{order}{target}");
+    }
+}
