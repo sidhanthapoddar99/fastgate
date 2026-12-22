@@ -13,9 +13,9 @@ mod remove;
 pub(crate) use find::list_with_label;
 pub(crate) use find::{Found, inspect, list};
 pub(crate) use memory::{engine_memory, reserve_memory, total_memory};
-pub(crate) use remove::remove;
 #[cfg(feature = "test-fixtures")]
 pub(crate) use remove::remove_fixture;
+pub(crate) use remove::{ended, remove};
 
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::path::Path;
@@ -259,7 +259,8 @@ pub(crate) fn exec_detached(id: &str, password: &str, script: &str) -> fastgate_
 }
 
 /// Waits until the container `id` has stopped, as Docker reports it, for at most `time`. A
-/// container that is already gone has stopped.
+/// container that is already gone has stopped. One that has stopped may be there for a moment yet:
+/// [`ended`] waits for that too.
 pub(crate) fn wait_stopped(id: &str, time: std::time::Duration) {
     let mut command = Command::new("docker");
     command.args(["wait", id]);

@@ -52,6 +52,20 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
     Err(failed(&format!("remove {id}"), &out))
 }
 
+/// Whether the broker's container `id` ended and is gone. The broker's containers carry `--rm`, so
+/// Docker removes one that has stopped a moment later, and this waits for that. `false` for one
+/// that runs, that never started, or that Docker still has after the wait.
+pub(crate) fn ended(id: &str) -> fastgate_diag::Result<bool> {
+    let Some(left) = inspect(id)? else {
+        return Ok(true);
+    };
+    if left.running || left.never_started {
+        return Ok(false);
+    }
+    wait_removed(id);
+    Ok(inspect(id)?.is_none())
+}
+
 /// The longest a removal that Docker already began may take.
 const REMOVAL_TIME: Duration = Duration::from_secs(30);
 

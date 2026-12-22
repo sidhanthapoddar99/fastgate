@@ -1,5 +1,6 @@
 //! The canonical systemd object address for an activation already proved by its invocation ID.
 
+use crate::isolation::systemd::bus::{ROOT, label};
 use crate::isolation::systemd::client::valid_invocation;
 
 pub(super) fn for_invocation(invocation: &str) -> Result<String, String> {
@@ -8,13 +9,7 @@ pub(super) fn for_invocation(invocation: &str) -> Result<String, String> {
     }
     let id = invocation.to_ascii_lowercase();
     // The manager decodes the label and resolves a 128-bit ID before trying unit names.
-    // Its bus label encoder escapes a leading digit as the hex code of that digit.
-    let escape = if id.as_bytes()[0].is_ascii_digit() {
-        "_3"
-    } else {
-        ""
-    };
-    Ok(format!("/org/freedesktop/systemd1/unit/{escape}{id}"))
+    Ok(format!("{ROOT}/unit/{}", label(&id)))
 }
 
 #[cfg(test)]

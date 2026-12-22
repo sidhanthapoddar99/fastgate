@@ -130,7 +130,7 @@ sysinfo = { version = "=0.40.5", default-features = false, features = ["system",
 # Lint only parses Rust files and reads their module attributes; it never prints or derives.
 syn = { version = "2.0.119", default-features = false, features = ["full", "parsing"] }
 tempfile = "3.27.0"
-zbus = { version = "=6.8.0", default-features = false, features = ["default-rt", "p2p"] }
+zbus = { version = "=6.8.0", default-features = false, features = ["core"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 winapi-util = "=0.1.11"

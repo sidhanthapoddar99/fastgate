@@ -1,7 +1,7 @@
-use super::start::start_with;
 use super::*;
 use crate::isolation::poll::wait;
 use crate::isolation::systemd::client::Capture;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::io;
 use std::process::{Command, Stdio};
 
@@ -267,19 +267,27 @@ fn a_missing_manager_leaves_no_pending_slice_record() {
 }
 
 #[test]
-fn a_slice_client_with_open_stderr_releases_startup_at_the_deadline() {
-    let (mut client, holder) = client::fixture::pipe_holding_client();
-    let result = start_with(
-        &mut client,
-        "fixture.slice",
-        Instant::now() + Duration::from_millis(100),
-    );
-    holder.release();
-    let error = result.expect_err("the helper's open stderr cannot keep the startup lock");
-    let StartFailure::Uncertain(why) = error else {
-        panic!("a submitted client may have created its slice");
-    };
-    assert!(why.contains("deadline elapsed"), "{why}");
+fn a_slice_start_without_an_answer_releases_startup_at_the_deadline() {
+    const CHILD: &str = "FG_TEST_SILENT_SLICE_START";
+    if std::env::var_os(CHILD).is_some() {
+        let claim = SliceClaim::new("fixture.slice", "fixture").expect("claim");
+        let end = Instant::now() + Duration::from_millis(100);
+        let error = start::start_transient(&claim, None, end).expect_err("no answer came");
+        let StartFailure::Uncertain(why) = error else {
+            panic!("a submitted request may have created its slice");
+        };
+        assert!(why.contains("deadline elapsed"), "{why}");
+        return;
+    }
+    let bus = FakeSystemd::start(vec![Rule::any().answer(Answer::Hang)]).expect("fake bus");
+    let name = "a_slice_start_without_an_answer_releases_startup_at_the_deadline";
+    let output = bus
+        .point(&mut crate::rerun::again(module_path!(), name))
+        .env(CHILD, "1")
+        .output()
+        .expect("start a slice through a silent manager");
+    crate::rerun::passed(&output, name);
+    assert_eq!(bus.calls_to("StartTransientUnit").len(), 1);
 }
 
 fn pending_runner(root: &Path, id: &str) -> RunSlice {
@@ -489,7 +497,7 @@ fn a_runner_create_collision_and_sweep_leave_the_other_unit_intact() {
 }
 
 fn stop_fixture_by_name(original: &RunSlice) {
-    let mut stop = manager_command("systemctl");
+    let mut stop = manager::user_command("systemctl");
     stop.args(["--user", "stop", "--", &original.name]);
     let (status, _) = client::run(&mut stop, Capture::None, Duration::from_secs(5))
         .expect("stop the original test slice");
@@ -515,7 +523,7 @@ struct RunningFixture {
 impl RunningFixture {
     fn start(slice: LiveRunner) -> Self {
         let unit = slice.0.name.trim_end_matches(".slice");
-        let payload = manager_command("systemd-run")
+        let payload = manager::user_command("systemd-run")
             .args(["--user", "--scope", "--quiet"])
             .arg(format!("--unit={unit}_payload.scope"))
             .arg(format!("--slice={}", slice.0.name))

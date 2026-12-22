@@ -8,7 +8,7 @@
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::cgroup::manager::{self, user_command as manager_command};
+use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};

@@ -10,7 +10,8 @@ publish.workspace = true
 futures-core.workspace = true
 rustix.workspace = true
 tempfile.workspace = true
-zbus.workspace = true
+# The fake plays the bus itself, on a socket of its own.
+zbus = { workspace = true, features = ["default-rt", "p2p"] }
 
 [lints]
 workspace = true

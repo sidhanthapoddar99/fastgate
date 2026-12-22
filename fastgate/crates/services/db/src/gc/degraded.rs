@@ -22,7 +22,7 @@ pub(crate) fn recover_degraded(
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     for (index, shard) in record.shards.iter().enumerate() {
-        if !available.contains(&index) && crate::docker::inspect(&shard.container_id)?.is_some() {
+        if !available.contains(&index) && !crate::docker::ended(&shard.container_id)? {
             return Err(problem(format!(
                 "the broker cannot verify the contents of {}",
                 shard.container
@@ -144,4 +144,66 @@ fn forget_without_files(
 
 fn problem(cause: impl Into<String>) -> Box<Diagnostic> {
     Diagnostic::error(&code::SERVER_NOT_READY, cause).boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::Shard;
+    use std::process::Command;
+    use std::time::Duration;
+
+    fn docker(args: &[&str]) -> String {
+        let out = Command::new("docker").args(args).output().expect("docker");
+        assert!(out.status.success(), "docker {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// A container of `fixture` that runs `script`, without `--rm`, so the test says when it goes.
+    fn container(fixture: &crate::test_fixture::Fixture, script: &str) -> String {
+        let label = fixture.label();
+        let mut args = vec!["run", "-d", "--memory", "64m", "--label", &label];
+        args.extend(["postgres:19.0-alpine", "sh", "-c", script]);
+        docker(&args)
+    }
+
+    fn recover(dir: &Path, id: &str) -> fastgate_diag::Result<()> {
+        let shard = Shard {
+            container: "fastgate-pg-ending".into(),
+            container_id: id.into(),
+            port: 1,
+        };
+        let record = Record {
+            format: 0,
+            identity: "ending".into(),
+            image: String::new(),
+            image_id: String::new(),
+            settings: Vec::new(),
+            shards: vec![shard],
+            dedicated: true,
+        };
+        recover_degraded(dir, &record, "", &[], None, &mut Report::default())
+    }
+
+    /// Docker removes a stopped server a moment after its end. A run that comes in that moment
+    /// waits for the removal. A server that still runs is never taken for a lost one.
+    #[test]
+    fn a_stopped_shard_that_docker_has_yet_to_remove_is_waited_for() {
+        let fixture = crate::test_fixture::Fixture::new().expect("fixture");
+        let home = tempfile::tempdir().unwrap();
+        let stopped = container(&fixture, "exit 0");
+        docker(&["wait", &stopped]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_secs(1));
+                docker(&["rm", &stopped]);
+            });
+            recover(home.path(), &stopped).expect("the lost shard's server starts again");
+        });
+
+        let running = container(&fixture, "sleep 60");
+        let refused = recover(home.path(), &running).unwrap_err();
+        assert!(refused.cause.contains("cannot verify"), "{refused:?}");
+        docker(&["rm", "-f", &running]);
+    }
 }

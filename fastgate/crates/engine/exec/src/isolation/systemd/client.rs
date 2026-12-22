@@ -201,7 +201,7 @@ fn collect(child: &mut Child, capture: Capture, end: Instant) -> io::Result<(Exi
     }
 }
 
-fn elapsed() -> io::Error {
+pub(crate) fn elapsed() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "systemd client deadline elapsed")
 }
 
@@ -305,26 +305,6 @@ pub(crate) fn signal_unreaped(
 pub fn stop(mut child: Child) {
     let _ = signal_child(&child, rustix::process::Signal::KILL);
     let _ = std::thread::Builder::new().spawn(move || child.wait());
-}
-
-/// Read a small set of manager properties through the same bounded client as creation.
-pub fn properties(
-    cmd: &mut Command,
-    unit: &str,
-    names: &[&str],
-    end: Instant,
-) -> Result<String, String> {
-    cmd.args(["--user", "show"]);
-    for name in names {
-        cmd.args(["-p", name]);
-    }
-    let (status, stdout) = run_until(cmd.args(["--", unit]), Capture::Stdout, end)
-        .map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    let text = String::from_utf8(stdout).map_err(|e| format!("systemctl for {unit}: {e}"))?;
-    if !status.success() && property(&text, "LoadState") != Some("not-found") {
-        return Err(format!("cannot read {unit} from systemd: {status}"));
-    }
-    Ok(text)
 }
 
 pub fn property<'a>(output: &'a str, name: &str) -> Option<&'a str> {

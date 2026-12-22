@@ -252,20 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_whose_accepted_reply_failed_to_print_is_followed_past_the_grace() {
-        use std::os::unix::process::ExitStatusExt;
-
-        followed_to_late_unlink(false, |_, _| {
-            let printed = b"Failed to dump DBus message to JSON object: Cannot allocate memory\n";
-            crate::isolation::systemd::scope::stop_outcome(Ok((
-                std::process::ExitStatus::from_raw(1 << 8),
-                printed.to_vec(),
-            )))
-            .map(|()| StopSubmitted { kill_error: None })
-        });
-    }
-
-    #[test]
     fn an_interrupt_or_cancel_ends_the_wait_after_any_failed_stop() {
         let late = Duration::from_millis(100);
         for (failure, stop_after) in [

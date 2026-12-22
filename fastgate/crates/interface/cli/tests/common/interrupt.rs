@@ -113,32 +113,28 @@ impl RefusedStop {
     /// whose reply was lost, so a caller that waits for the slice to unlink stops only when it is
     /// interrupted or cancelled.
     pub(crate) fn new(sample: Sample) -> Self {
-        Self::with_stop(sample, Answer::Drop)
+        Self::with_rules(sample, Answer::Drop, Vec::new())
     }
 
     /// Stop fails as systemd refuses it, before it adds a job, so a caller waits only for the
     /// short grace.
     pub(crate) fn by_manager(sample: Sample) -> Self {
-        Self::with_stop(
-            sample,
-            Answer::error(
-                "org.freedesktop.systemd1.OnlyByDependency",
-                "Operation refused, unit fixture.slice may be requested by dependency only (it \
-                 is configured to refuse manual start/stop).",
-            ),
-        )
+        let refusal = Answer::error(
+            "org.freedesktop.systemd1.OnlyByDependency",
+            "Operation refused, unit fixture.slice may be requested by dependency only (it is \
+             configured to refuse manual start/stop).",
+        );
+        Self::with_rules(sample, refusal, Vec::new())
     }
 
-    fn with_stop(sample: Sample, stop: Answer) -> Self {
-        let bus = FakeSystemd::start_in(
-            &sample.runtime(),
-            vec![
-                Rule::on("Stop")
-                    .and(|call| call.interface == "org.freedesktop.systemd1.Unit")
-                    .answer(stop),
-            ],
-        )
-        .expect("fake systemd bus");
+    /// Every Stop gets the answer `stop`, and `rules` change other calls.
+    pub(crate) fn with_rules(sample: Sample, stop: Answer, mut rules: Vec<Rule>) -> Self {
+        rules.push(
+            Rule::on("Stop")
+                .and(|call| call.interface == "org.freedesktop.systemd1.Unit")
+                .answer(stop),
+        );
+        let bus = FakeSystemd::start_in(&sample.runtime(), rules).expect("fake systemd bus");
         let real_path = std::env::var("PATH").expect("PATH");
         let path = format!("{}:{real_path}", sample.dir.path().display());
         Self {
@@ -219,6 +215,11 @@ fn await_empty_linked_slice(dir: &Path) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The reads of a scope's properties.
+pub(crate) fn scope_reads() -> Rule {
+    Rule::on("GetAll").and(|call| call.path.ends_with("_2escope"))
 }
 
 impl Drop for RefusedStop {
