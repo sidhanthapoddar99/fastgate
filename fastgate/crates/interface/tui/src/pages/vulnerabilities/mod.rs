@@ -11,8 +11,8 @@ mod tiles;
 
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{
-    Column, Copied, Detail, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section, Sort, Tile,
-    Val,
+    Column, Copied, Detail, Drawn, Enter, Fixed, Item, Page, PageModel, Room, RowKey, Section,
+    Sort, Tile, Val,
 };
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -234,17 +234,12 @@ impl PageModel for Shown {
         vec![Section::new(Some(title.into()), true, self.columns(cx))]
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
-        let columns = self.columns(cx);
-        let cells = columns.iter().enumerate().map(|(i, column)| {
-            let width = widths.get(i).copied().unwrap_or(0);
-            match &self.rows[at] {
-                Row::Project(p) => cells::project(cx, p, column.name),
-                Row::Finding(f) => cells::finding(cx, f, column.name, width),
-                Row::Unknown(u) => cells::unknown(cx, u, column.name, width),
-            }
-        });
-        cells.collect()
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
+        drawn.row(|name, width| match &self.rows[at] {
+            Row::Project(p) => cells::project(cx, p, name),
+            Row::Finding(f) => cells::finding(cx, f, name, width),
+            Row::Unknown(u) => cells::unknown(cx, u, name, width),
+        })
     }
 
     fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {

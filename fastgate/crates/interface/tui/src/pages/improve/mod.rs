@@ -10,8 +10,8 @@ mod tiles;
 
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{
-    Column, Copied, Detail, Enter, Fixed, Item, Mark, Page, PageModel, Room, RowKey, Section, Sort,
-    Tile, Val, tiles,
+    Column, Copied, Detail, Drawn, Enter, Fixed, Item, Mark, Page, PageModel, Room, RowKey,
+    Section, Sort, Tile, Val, tiles,
 };
 use crate::say;
 use crate::theme::Role;
@@ -152,28 +152,22 @@ impl PageModel for Improve {
         vec![Section::new(title, true, columns(cx))]
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let s = &self.rows[at];
-        let columns = columns(cx);
-        let width = |i: usize| widths.get(i).copied().unwrap_or(0);
-        let cells = columns
-            .iter()
-            .enumerate()
-            .map(|(i, column)| match column.name {
-                "#" => Line::from(cx.theme.span(Role::Dim, (at + 1).to_string())),
-                PROJECT => self.project(cx, s, width(i)),
-                TEST => Line::raw(s.test.clone()),
-                SUGGESTION => Line::raw(s.change.clone()),
-                SEEN => s
-                    .seen
-                    .clone()
-                    .map_or_else(|| Line::from(dash(cx.theme)), Line::raw),
-                EVIDENCE => evidence(cx, s.evidence),
-                STATUS => cells::status(cx, s.state()),
-                TIME => self.time(cx, s, width(i)),
-                _ => self.written(cx, s, width(i)),
-            });
-        cells.collect()
+        drawn.row(|name, width| match name {
+            "#" => Line::from(cx.theme.span(Role::Dim, (at + 1).to_string())),
+            PROJECT => self.project(cx, s, width),
+            TEST => Line::raw(s.test.clone()),
+            SUGGESTION => Line::raw(s.change.clone()),
+            SEEN => s
+                .seen
+                .clone()
+                .map_or_else(|| Line::from(dash(cx.theme)), Line::raw),
+            EVIDENCE => evidence(cx, s.evidence),
+            STATUS => cells::status(cx, s.state()),
+            TIME => self.time(cx, s, width),
+            _ => self.written(cx, s, width),
+        })
     }
 
     fn empty(&self, _: &Cx<'_>) -> Vec<Line<'static>> {

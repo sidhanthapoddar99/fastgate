@@ -7,8 +7,8 @@ use crate::fmt;
 use crate::model::totals::{Range, Window, covered, days};
 use crate::pages::{Column, Sort};
 
-/// The columns of the ranges.
-const NAMES: [&str; 3] = ["Today", "7 days", "30 days"];
+/// The columns of the ranges, in the order of [`RANGES`].
+pub(super) const NAMES: [&str; 3] = ["Today", "7 days", "30 days"];
 
 pub(super) const SORTS: &[Sort] = &[
     Sort::up("Who wrote"),
@@ -50,7 +50,7 @@ const NAME: u16 = 17;
 
 /// Whether only the range in view has a column, and the detail says the others: beside the
 /// detail, or where a column for every range would cut the names.
-pub(super) fn few(cx: &Cx<'_>) -> bool {
+fn few(cx: &Cx<'_>) -> bool {
     let every = of(cx, &ranges(cx));
     let widths = crate::shell::layout::widths(&every, cx.list);
     cx.narrow() || widths.first().is_some_and(|name| *name < NAME)

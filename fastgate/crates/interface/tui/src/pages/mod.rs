@@ -241,8 +241,9 @@ pub(crate) trait PageModel {
     fn heading(&self, _at: usize) -> Option<&'static str> {
         None
     }
-    /// One line per column of the row's section. Called only for rows on the screen.
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>>;
+    /// One line for each column drawn, those of the row's section. Called only for rows on the
+    /// screen.
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>>;
     /// In place of the table when there is no row: what would fill it and the command that does.
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>>;
     /// The page's items are a window of a longer list that the store found and ordered, so they
@@ -464,6 +465,25 @@ impl Section {
             note: None,
             columns,
         }
+    }
+}
+
+/// The columns a table drew, and the cells each has.
+#[derive(Clone, Copy)]
+pub(crate) struct Drawn<'a> {
+    pub(crate) columns: &'a [Column],
+    pub(crate) widths: &'a [u16],
+}
+
+impl Drawn<'_> {
+    pub(crate) fn has(self, name: &str) -> bool {
+        self.columns.iter().any(|c| c.name == name)
+    }
+
+    /// The line `cell` gives for each column, from its name and its cells.
+    pub(crate) fn row(self, cell: impl Fn(&str, u16) -> Line<'static>) -> Vec<Line<'static>> {
+        let drawn = self.columns.iter().zip(self.widths);
+        drawn.map(|(c, width)| cell(c.name, *width)).collect()
     }
 }
 

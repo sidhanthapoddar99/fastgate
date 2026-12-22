@@ -17,7 +17,9 @@ mod tiles;
 use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::causes::cause_rows;
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile};
+use crate::pages::{
+    Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile,
+};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -90,8 +92,8 @@ impl PageModel for Errors {
         table::sections(cx, &self.rows, self.several)
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
-        table::cells(cx, &self.rows[at], widths, self.several)
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
+        table::cells(cx, &self.rows[at], drawn, self.several)
     }
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {

@@ -10,7 +10,7 @@ use crate::model::runs::{
 use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
 use crate::pages::opened::{facts, fault};
-use crate::pages::{Column, Item, RowKey, Size, Val};
+use crate::pages::{Column, Drawn, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
 use crate::widgets::{bar, dash, label};
@@ -216,62 +216,42 @@ fn full(wide: bool, old: bool) -> Vec<Column> {
     columns
 }
 
-/// One line per column of [`columns`].
+/// One line for each of the columns the list drew.
 pub(super) fn cells(
     cx: &Cx<'_>,
     row: &Row,
     run: &CommandRun,
-    widths: &[u16],
+    drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let (t, names) = (cx.theme, &cx.facts.names);
-    let text = |text: String| Line::raw(text);
-    let started = match widths.first() {
-        Some(0..12) | None => brief(cx, run.started_ms),
-        _ => say::moment(&cx.facts.time, run.started_ms),
-    };
-    // The widths are those of one set, and each set has its own number of columns.
-    let set = [Set::Wide, Set::Full, Set::Core, Set::Bare, Set::Few]
-        .into_iter()
-        .find(|s| of(*s, false).len() == widths.len())
-        .unwrap_or(Set::Few);
-    if set == Set::Few {
-        let (sign, _, role) = outcome(&run.result);
-        let mut state = Line::from(t.span(role, sign));
-        if run.edited.is_some() {
-            state.push_span(t.span(Role::Warn, "!"));
+    // The smallest set has the result's sign alone, and the project with its dot.
+    let few = drawn.has("");
+    drawn.row(|name, width| match name {
+        "Started" if width < 12 => Line::raw(brief(cx, run.started_ms)),
+        "Started" => Line::raw(say::moment(&cx.facts.time, run.started_ms)),
+        "" => {
+            let (sign, _, role) = outcome(&run.result);
+            let edited = run.edited.is_some().then(|| t.span(Role::Warn, "!"));
+            Line::from_iter(std::iter::once(t.span(role, sign)).chain(edited))
         }
-        return vec![
-            text(started),
-            state,
-            crate::say::project(cx, &run.project),
-            text(row.name.clone()),
-            whole(cx, row, run, set),
-        ];
-    }
-    let core = matches!(set, Set::Core | Set::Bare);
-    let mut cells = vec![
-        text(started),
-        result(cx, run),
-        text(names.project(&run.project)),
-        text(row.name.clone()),
-        text(names.worktree(&run.worktree)),
-    ];
-    if !core {
-        cells.push(starter::cell(t, &run.started_by));
-    }
-    cells.push(whole(cx, row, run, set));
-    if set != Set::Bare {
-        let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
-        cells.push(went(cx, run, bar_cells));
-    }
-    if !core {
-        cells.push(written(cx, row, run));
-        cells.push(reused(cx, run));
-    }
-    if set == Set::Wide {
-        cells.extend(wide(cx, row, run));
-    }
-    cells
+        "Result" => result(cx, run),
+        "Project" if few => say::project(cx, &run.project),
+        "Project" => Line::raw(names.project(&run.project)),
+        "What ran" => Line::raw(row.name.clone()),
+        "Worktree" => Line::raw(names.worktree(&run.worktree)),
+        "By" => starter::cell(t, &run.started_by),
+        "Time " => whole(cx, row, run, ""),
+        "Whole time" => whole(cx, row, run, " "),
+        "Wrote" => written(cx, row, run),
+        "Reused" => reused(cx, run),
+        "Threads" => known(cx, run, facts::threads(run).cell(fmt::threads)),
+        "Memory" => known(cx, run, facts::peak(run).map(|(bytes, _)| fmt::gib(bytes))),
+        "Usual" => {
+            let usual = row.usual_ms.map(fmt::took);
+            usual.map_or_else(|| Line::from(dash(t)), Line::raw)
+        }
+        _ => went(cx, run, width),
+    })
 }
 
 /// A time of at most 9 columns. One after today keeps its date and loses its time.
@@ -297,10 +277,10 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
     line
 }
 
-/// The time, and a column for the mark of a slow run, so the digits stay under each other.
-fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, set: Set) -> Line<'static> {
+/// The time, and after `gap` a column for the mark of a slow run, so the digits stay under each
+/// other.
+fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, gap: &str) -> Line<'static> {
     let t = cx.theme;
-    let gap = if set == Set::Wide { " " } else { "" };
     Line::from(vec![
         Span::raw(format!("{}{gap}", fmt::took(run.whole_ms))),
         match say::usual::marked(run, row.usual_ms) {
@@ -406,22 +386,13 @@ fn reused(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
     }
 }
 
-/// What only the widest table shows: threads kept busy, most memory, the usual time.
-fn wide(cx: &Cx<'_>, row: &Row, run: &CommandRun) -> [Line<'static>; 3] {
-    let none = nothing_ran(run);
-    let or_unknown = |text: Option<String>| match text {
-        _ if none => Line::from(dash(cx.theme)),
+/// What was measured of what ran.
+fn known(cx: &Cx<'_>, run: &CommandRun, measured: Option<String>) -> Line<'static> {
+    match measured {
+        _ if nothing_ran(run) => Line::from(dash(cx.theme)),
         Some(text) => Line::raw(text),
         None => unknown(cx),
-    };
-    [
-        or_unknown(facts::threads(run).cell(fmt::threads)),
-        or_unknown(facts::peak(run).map(|(bytes, _)| fmt::gib(bytes))),
-        match row.usual_ms {
-            Some(ms) => Line::raw(fmt::took(ms)),
-            None => Line::from(dash(cx.theme)),
-        },
-    ]
+    }
 }
 
 fn unknown(cx: &Cx<'_>) -> Line<'static> {

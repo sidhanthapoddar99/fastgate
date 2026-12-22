@@ -13,7 +13,7 @@ mod say;
 mod tiles;
 
 use crate::cx::{Cx, Gap};
-use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
 use crate::say::unread;
 use crate::theme::Role;
 use columns::{ENDED, RUNNING, UNREAD, WAITING};
@@ -141,10 +141,10 @@ impl PageModel for Now {
         columns::sections(self, cx)
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         match self.at(cx, at) {
-            Some(Row::Run(r)) => cells::run::cells(cx, r, &self.runs(cx), widths),
-            Some(Row::Wait(w)) => cells::wait::cells(cx, w, widths),
+            Some(Row::Run(r)) => cells::run::cells(cx, r, &self.runs(cx), drawn.widths),
+            Some(Row::Wait(w)) => cells::wait::cells(cx, w, drawn.widths),
             Some(Row::Ended(r)) => cells::ended(cx, r),
             Some(Row::Unread(why)) => {
                 let text = format!("? {why}");

@@ -6,7 +6,7 @@ use crate::fmt;
 use crate::model::speed::Change;
 use crate::model::sum::Sum;
 use crate::model::totals::{Range, Split, target_threads};
-use crate::pages::{Column, Section, Size, Sort};
+use crate::pages::{Column, Drawn, Section, Size, Sort};
 use crate::say::fitting;
 use crate::theme::{Phase, Role};
 use crate::widgets::{bar, dash, dotted, label, strip};
@@ -113,41 +113,31 @@ fn full(cx: &Cx<'_>, wide: bool) -> Vec<Column> {
     columns
 }
 
-pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>> {
+pub(super) fn cells(cx: &Cx<'_>, row: &Row, drawn: Drawn<'_>) -> Vec<Line<'static>> {
     let t = cx.theme;
     let s = &row.speed;
-    let width = |at: usize| widths.get(at).copied().unwrap_or_default();
-    let usual = match (s.usual, s.whole_runs) {
-        (Some(ms), _) => Line::raw(fmt::took(ms)),
-        (None, 0) => Line::from(dash(t)),
-        (None, n) => Line::from(t.span(Role::Dim, fmt::count(n as u64, "run", "runs"))),
-    };
-    let week = Line::from(t.span(Role::Measure, strip::around(&s.week, s.before)));
-    if short(cx) {
-        let project = dotted(Some(t.project(&s.project)), row.project.clone());
-        let target = Line::raw(s.target.clone());
-        let mut cells = vec![project, target, usual, week, change(cx, row, width(4))];
-        if !cx.narrow() {
-            cells.push(split(cx, row, width(5)));
-        }
-        return cells;
-    }
-    let mut cells = vec![Line::raw(row.project.clone()), Line::raw(s.target.clone())];
-    cells.push(usual);
-    let slow = s.slow.map(fmt::took).map(Line::raw);
-    cells.extend([
-        slow.unwrap_or_else(|| Line::from(dash(t))),
-        week,
-        against(cx, row, width(5)),
-        split(cx, row, width(6)),
-        Line::raw(fmt::number(s.totals.runs)),
-        saved(cx, row, width(8)),
-    ]);
-    if wide(cx) {
-        cells.push(threads(cx, row));
-        cells.push(written(cx, row));
-    }
-    cells
+    let took = |ms: Option<u64>| ms.map(fmt::took).map(Line::raw);
+    let short = drawn.has("Change");
+    drawn.row(|name, width| match name {
+        "Project" if short => dotted(Some(t.project(&s.project)), row.project.clone()),
+        "Project" => Line::raw(row.project.clone()),
+        "Target" => Line::raw(s.target.clone()),
+        "Usual" => took(s.usual).unwrap_or_else(|| {
+            Line::from(match s.whole_runs {
+                0 => dash(t),
+                n => t.span(Role::Dim, fmt::count(n as u64, "run", "runs")),
+            })
+        }),
+        "Slow runs" => took(s.slow).unwrap_or_else(|| dash(t).into()),
+        "7 days" => Line::from(t.span(Role::Measure, strip::around(&s.week, s.before))),
+        "Change" => change(cx, row, width),
+        "Against before" => against(cx, row, width),
+        "Runs" => Line::raw(fmt::number(s.totals.runs)),
+        "Saved" => saved(cx, row, width),
+        "Threads" => threads(cx, row),
+        "Wrote a run" => written(cx, row),
+        _ => split(cx, row, width),
+    })
 }
 
 /// The change in a sign and a time, `▲ 41s`, or only the sign where the time has no room. A

@@ -16,7 +16,7 @@ use tabs::{activity, agents, counts, machine, summary};
 
 use crate::cx::{Cx, Gap};
 use crate::model::look::{Look, Tab};
-use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Tile};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, Item, PageModel, Room, Section, Tile};
 use crate::theme::Role;
 use crate::widgets::wrapped;
 use data::Data;
@@ -86,25 +86,24 @@ impl PageModel for Analytics {
         }
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
         let Ok(data) = &self.data else {
             return Vec::new();
         };
         let mut cells = match self.look.tab {
             Tab::Summary => self
                 .starter(at)
-                .map_or_else(Vec::new, |(d, s)| summary::cells(cx, d, s, widths)),
-            Tab::Runs => counts::cells(cx, data, at),
-            Tab::Machine => machine::cells(cx, data, at),
+                .map_or_else(Vec::new, |(d, s)| summary::cells(cx, d, s, drawn)),
+            Tab::Runs => counts::cells(cx, data, at, drawn),
+            Tab::Machine => machine::cells(cx, data, at, drawn),
             Tab::Agents => self
                 .starter(at)
-                .map_or_else(Vec::new, |(_, s)| agents::cells(cx, s)),
+                .map_or_else(Vec::new, |(_, s)| agents::cells(cx, s, drawn)),
             Tab::Activity => activity::cells(cx, data, at),
         };
         // A slot without numbers has the graphs' sign for one in each cell.
-        let columns = self.sections(cx).first().map_or(0, |s| s.columns.len());
         let fill = cells.last().cloned().unwrap_or_default();
-        cells.resize(columns, fill);
+        cells.resize(drawn.columns.len(), fill);
         cells
     }
 

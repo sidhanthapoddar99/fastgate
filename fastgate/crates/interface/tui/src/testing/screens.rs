@@ -168,7 +168,14 @@ fn room(stage: &mut Stage, at: &str) {
         let columns = &shown.sections[boxed.group].columns;
         let widths = widths(columns, boxed.area.width.saturating_sub(SIDES));
         for row in boxed.rows.iter().take(200) {
-            let cells = shown.model.row(&cx, shown.rows[*row], &widths);
+            let cells = shown.model.row(
+                &cx,
+                shown.rows[*row],
+                crate::pages::Drawn {
+                    columns,
+                    widths: &widths,
+                },
+            );
             assert_eq!(
                 cells.len(),
                 columns.len(),

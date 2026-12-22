@@ -9,7 +9,7 @@ use crate::pages::analytics::data::Data;
 use crate::pages::analytics::say::{self, amount, measured, who};
 use crate::pages::analytics::sums::{Slot, Sums};
 use crate::pages::analytics::timeline::{self, slot};
-use crate::pages::{Column, Detail, Room, Section};
+use crate::pages::{Column, Detail, Drawn, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, scaled};
 use crate::widgets::stacks::{self, Bar, bars, cursor};
@@ -219,6 +219,7 @@ pub(in crate::pages::analytics) fn cells(
     cx: &Cx<'_>,
     data: &Data,
     at: usize,
+    drawn: Drawn<'_>,
 ) -> Vec<Line<'static>> {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
@@ -229,20 +230,18 @@ pub(in crate::pages::analytics) fn cells(
         return vec![when, crate::pages::analytics::say::missing(t)];
     }
     let a = &s.all;
-    let red = match a.red() {
-        0 => Line::from(t.span(Role::Dim, "0")),
-        n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
-    };
-    let mut cells = vec![when, Line::raw(fmt::number(a.runs)), red];
-    if !crate::pages::analytics::few(cx) {
-        cells.push(measured_cell(t, a, Measure::Tests));
-    }
-    cells.push(Line::raw(fmt::took(a.whole_ms)));
-    if !crate::pages::analytics::few(cx) {
-        cells.push(measured_cell(t, a, Measure::Cpu));
-        cells.push(Line::raw(fmt::took(a.saved_ms)));
-    }
-    cells
+    drawn.row(|name, _| match name {
+        "When" => when.clone(),
+        "Runs" => Line::raw(fmt::number(a.runs)),
+        "Red" => match a.red() {
+            0 => Line::from(t.span(Role::Dim, "0")),
+            n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
+        },
+        "Tests run" => measured_cell(t, a, Measure::Tests),
+        "Time" => Line::raw(fmt::took(a.whole_ms)),
+        "Processor" => measured_cell(t, a, Measure::Cpu),
+        _ => Line::raw(fmt::took(a.saved_ms)),
+    })
 }
 
 /// A measure in a cell: the amount, `+` when some runs are not counted, or `unknown`.

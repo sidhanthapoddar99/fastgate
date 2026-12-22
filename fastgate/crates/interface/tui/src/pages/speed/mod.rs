@@ -15,7 +15,7 @@ mod tests;
 mod tiles;
 
 use crate::cx::{Cx, Gap};
-use crate::pages::{Copied, Detail, Enter, Fixed, Page, PageModel, Room, Section, Tile};
+use crate::pages::{Copied, Detail, Drawn, Enter, Fixed, Page, PageModel, Room, Section, Tile};
 use crate::say;
 use crate::theme::Role;
 use crate::widgets::wrapped;
@@ -51,8 +51,8 @@ impl PageModel for Speed {
         table::sections(cx, self.rows.iter().any(Row::is_test))
     }
 
-    fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
-        table::cells(cx, &self.rows[at], widths)
+    fn row(&self, cx: &Cx<'_>, at: usize, drawn: Drawn<'_>) -> Vec<Line<'static>> {
+        table::cells(cx, &self.rows[at], drawn)
     }
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
