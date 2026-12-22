@@ -228,6 +228,8 @@ fn fails_meanwhile(during: &str, name: &str, known: bool) {
     project.write("web/tsconfig.json", "{\"extends\":\"../out/base.json\"}\n");
     project.write("out/base.json", base);
     project.write("moved/sub/input.md", "one\n");
+    let other = "{\"compilerOptions\":{\"strict\":true}}\n";
+    project.write(".git/other/base.json", other);
     if known {
         if name == "extra.md" {
             project.write(name, "old\n");
@@ -246,7 +248,11 @@ fn fails_meanwhile(during: &str, name: &str, known: bool) {
     fs::remove_file(project.root().join(".git/fail")).expect("removed");
     match name {
         "notes.md" => project.write(name, "one\n"),
-        "out/base.json" => project.write(name, base),
+        "out/base.json" => {
+            // Nothing is there, or a folder in the place of the file.
+            let _ = fs::remove_dir(&at);
+            project.write(name, base);
+        }
         _ => fs::rename(&at, project.root().join(".git/away")).expect("the check made it"),
     }
     project.settled("ts", during);
@@ -285,4 +291,47 @@ fn a_check_that_fails_while_an_ignored_config_goes_ends_its_pass() {
 #[test]
 fn a_check_that_fails_while_the_folder_of_an_ignored_config_goes_ends_its_pass() {
     fails_meanwhile("mv ../out ../.git/gone\n", "out/base.json", false);
+}
+
+/// The other file has old times too, and Git tells of neither.
+#[test]
+fn a_check_that_fails_while_the_folder_of_an_ignored_config_is_swapped_ends_its_pass() {
+    let swap = "mv ../out ../.git/was; mv ../.git/other ../out\n";
+    fails_meanwhile(swap, "out/base.json", false);
+}
+
+#[test]
+fn a_check_that_fails_while_an_ignored_config_becomes_a_folder_ends_its_pass() {
+    let turn = "rm ../out/base.json; mkdir ../out/base.json\n";
+    fails_meanwhile(turn, "out/base.json", false);
+}
+
+/// Nothing watches a folder outside the checkout, and the file in the other one has old times.
+#[test]
+fn a_check_that_fails_while_the_folder_of_an_outside_config_is_swapped_ends_its_pass() {
+    let project = Project::new();
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside.path().canonicalize().unwrap();
+    let [used, other, was] = ["used", "other", "was"].map(|name| outside.join(name));
+    for (folder, strict) in [(&used, false), (&other, true)] {
+        let options = format!("{{\"compilerOptions\":{{\"strict\":{strict}}}}}\n");
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("base.json"), options).unwrap();
+    }
+    let config = format!("{{\"extends\":\"{}/base.json\"}}\n", used.display());
+    project.write("web/tsconfig.json", &config);
+    project.settled("ts", "the check before the failure");
+    std::thread::sleep(Duration::from_millis(1_100));
+    let (from, to) = (used.display(), was.display());
+    let swap = format!("mv '{from}' '{to}'; mv '{}' '{from}'\n", other.display());
+    project.write(".git/fail", "");
+    project.write(".git/during", &swap);
+    let (doc, exit) = document(&project.run(&["typecheck", "ts", "--no-cache", "--json"]));
+    assert_ne!(exit, 0, "{doc}");
+    assert!(was.is_dir(), "the check swapped the folders: {doc}");
+    project.write(".git/during", "true\n");
+    fs::remove_file(project.root().join(".git/fail")).expect("removed");
+    fs::rename(&used, &other).unwrap();
+    fs::rename(&was, &used).unwrap();
+    project.settled("ts", "the check failed over the other folder");
 }

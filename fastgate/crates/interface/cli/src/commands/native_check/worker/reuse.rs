@@ -10,6 +10,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::declared::Opens;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::{Status, UnitResult};
+use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_lint::run::{Basis, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
@@ -205,15 +206,18 @@ impl<'a> Ground<'a> {
             return;
         };
         if let Some(mut verdicts) = ground.verdicts() {
-            // The key leaves out a config that is gone. One that Git ignores, or that lies outside the
-            // checkout, can go with its whole folder and leave no other trace.
+            // The key holds the configs as they are now, and leaves out one that is gone. One that Git
+            // ignores, or that lies outside the checkout, can go or come with its whole folder and
+            // keep its times, so each must still be the file that stood when the checks began.
             let before = observed.baseline();
-            let gone = |file: &String| {
-                before.identities.has_file(file) && !loaded.root.join(file).is_file()
-            };
             let loses = |name: &str| {
-                let configs = before.configs.get(name);
-                configs.is_some_and(|all| all.iter().any(gone))
+                let now = before.configs.get(name);
+                let now = now.map(|configs| Snapshot::take(&loaded.root, configs));
+                now.is_some_and(|now| {
+                    now.map_or(true, |now| {
+                        !now.changed_since(&before.identities).is_empty()
+                    })
+                })
             };
             let names = whole.iter().map(|job| job.unit.name.clone());
             let (keyed, unkeyed): (Vec<_>, _) =
