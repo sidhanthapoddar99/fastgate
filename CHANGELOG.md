@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+Reuse
+
+- **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.
+
 ## 0.6.0
 
 Gate
