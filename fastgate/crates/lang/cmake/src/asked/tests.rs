@@ -258,8 +258,8 @@ fn a_file_on_the_ram_disk_counts_and_a_devices_times_do_not() {
         build: &root.join("build"),
         cmake: None,
     };
-    // The call started after the files were written, by more than a file's clock is late.
-    let started = (crate::changes::now().0 + 1, 0);
+    // The call started well after the files were written, or their contents count as not known.
+    let started = (crate::changes::now().0 + 5, 0);
     let before = tree(root, None).expect("the files");
     let asked = Asked::read(&root.join("trace.json"), &own, started, before).expect("an answer");
     let now = || asked.configure(root, None);
