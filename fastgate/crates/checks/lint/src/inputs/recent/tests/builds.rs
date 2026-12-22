@@ -41,6 +41,15 @@ impl Build {
             "" => declared(&self.root, &[]),
             rules => declared(&self.root, &[(".fastignore", rules)]),
         };
+        self.holds_with(left_out, inputs, change)
+    }
+
+    fn holds_with(
+        &self,
+        left_out: LeftOut,
+        inputs: &[&str],
+        change: impl FnOnce(&Self),
+    ) -> io::Result<bool> {
         let start = self.quiet();
         change(self);
         let sent = serde_json::to_vec(&window(start, left_out)).unwrap();
@@ -119,6 +128,31 @@ fn a_folder_without_cargos_file_is_scanned() {
     let build = Build::new();
     fs::remove_file(build.root.join("target/.rustc_info.json")).unwrap();
     let held = build.holds("", &[], |build| build.write("target/debug/app.d", "new"));
+    assert_eq!(refused(&build, held), Path::new("target/debug/app.d"));
+}
+
+#[test]
+fn the_folder_that_the_check_builds_in_needs_no_file_of_cargo() {
+    let build = Build::new();
+    fs::remove_file(build.root.join("target/.rustc_info.json")).unwrap();
+    let left_out = || declared(&build.root, &[]).building_in([build.root.join("target")]);
+    let held = build.holds_with(left_out(), &[], a_run_builds);
+    assert!(!held.unwrap());
+    // A file that a tool names in it still counts, and so does the rest of the checkout.
+    for (inputs, name) in [
+        (
+            &["target/gen/deep/types.ts"][..],
+            "target/gen/deep/types.ts",
+        ),
+        (&[], "src/lib.rs"),
+    ] {
+        let held = build.holds_with(left_out(), inputs, |build| build.write(name, "an edit"));
+        assert_eq!(refused(&build, held), Path::new(name));
+    }
+    build.write(".gitignore", "");
+    let held = build.holds_with(left_out(), &[], |build| {
+        build.write("target/debug/app.d", "new")
+    });
     assert_eq!(refused(&build, held), Path::new("target/debug/app.d"));
 }
 
