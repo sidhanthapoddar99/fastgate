@@ -5,6 +5,7 @@ use super::{home_of_rustup, names_a_day, pin};
 use fastgate_base::executable::{candidates, is_executable, which};
 use fastgate_base::launch::{Unanswered, bounded};
 use fastgate_base::sync::lock;
+use fastgate_workspace::config::session_environment;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -24,10 +25,11 @@ pub(crate) type Get<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 
 /// What came of the question.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Answer {
+pub enum Answer {
     /// The whole output of `-vV`.
     Version(String),
-    /// No compiler answers: the call failed or printed nothing, or rustup has no toolchain for it.
+    /// There is no compiler: the program itself failed or printed nothing, or rustup has no
+    /// toolchain for it.
     Nothing,
     /// Nothing is known: the answer did not come in time or could not be read, or nobody was asked.
     Unknown,
@@ -73,12 +75,16 @@ pub(crate) fn chooses_compiler(name: &str) -> bool {
 }
 
 /// The digest of a question: the program, the folder, and each variable that can choose a compiler,
-/// where an empty one counts as none.
+/// where an empty one counts as none. A mark of the session, such as `MISE_SHELL`, chooses none, and
+/// fastgate's restart drops it.
 fn question(cwd: &Path, program: &OsStr, set: &[(String, String)]) -> String {
     let mut variables: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     variables.extend(set.iter().map(|(name, value)| (name.into(), value.into())));
-    variables
-        .retain(|name, value| !value.is_empty() && name.to_str().is_some_and(chooses_compiler));
+    variables.retain(|name, value| {
+        !value.is_empty()
+            && name.to_str().is_some_and(chooses_compiler)
+            && !session_environment::strips(name, value, &[], &[])
+    });
     let variables = variables.iter().flat_map(|(name, value)| [name, value]);
     let mut key = Sha256::new();
     for part in [cwd.as_os_str(), program]
@@ -130,24 +136,34 @@ fn ask_within(cwd: &Path, program: &OsStr, set: &[(String, String)], limit: Dura
         .map_or(Answer::Nothing, Answer::Version)
 }
 
-/// As [`ask`], for the compiler `rustc` that a Cargo in `cwd` starts with the variables `get`. An old
-/// rustup installs a toolchain it does not have for any question, and the limit would stop it in the
-/// middle, so it is not asked for one.
+/// As [`ask`], for the compiler `rustc` that a Cargo in `cwd` starts with the variables `get`. Only
+/// rustup itself can say that there is none: another program, such as a version manager's shim, can
+/// fail once and start a compiler for Cargo later.
 pub(super) fn ask_of_cargo(
     cwd: &Path,
     rustc: &str,
     get: &Get<'_>,
     set: &[(String, String)],
 ) -> Answer {
+    if would_install(cwd, rustc, get) {
+        return Answer::Nothing;
+    }
+    match ask(cwd, rustc.as_ref(), set) {
+        Answer::Nothing if !starts_rustup(cwd, rustc, get) => Answer::Unknown,
+        answer => answer,
+    }
+}
+
+/// Whether `program`, started in `cwd` with the variables `get`, is rustup's own and rustup lacks the
+/// toolchain it is to start. An old rustup installs one for any question, and a limit would stop it in
+/// the middle, so it must not be asked.
+pub(crate) fn would_install(cwd: &Path, program: &str, get: &Get<'_>) -> bool {
     let named = get(crate::pinned::VARIABLE).filter(|name| !name.is_empty());
     let lacks = match &named {
         Some(name) => name.to_str().is_some_and(|name| lacks(name, get)),
         None => pin(cwd).is_some_and(|channel| lacks(&channel, get)) && !may_override(get),
     };
-    if lacks && starts_rustup(cwd, rustc, get) {
-        return Answer::Nothing;
-    }
-    ask(cwd, rustc.as_ref(), set)
+    lacks && starts_rustup(cwd, program, get)
 }
 
 /// Whether rustup certainly has no toolchain of `channel`. A name can leave out the system, or give a
@@ -192,13 +208,28 @@ pub(super) fn starts_rustup(cwd: &Path, rustc: &str, get: &Get<'_>) -> bool {
     which(cwd, &search, rustc).is_some_and(|rustc| beside_rustup(&rustc))
 }
 
-/// Whether `rustc` is one of rustup's own programs, which read its settings.
+/// Whether `rustc` is one of rustup's own programs, which read its settings. They are links to one
+/// program, or copies of it, and it has rustup's name. A version manager can have a shim for each of
+/// them too: mise links all to itself, and asdf writes a script for each.
 pub(crate) fn beside_rustup(rustc: &Path) -> bool {
     let Some(bin) = rustc.parent() else {
         return false;
     };
-    let has = |name| candidates(bin, bin.as_os_str(), name).any(|at| is_executable(&at));
-    has("rustup") && has("cargo") && has("rustc")
+    let file = |name| {
+        let mut found = candidates(bin, bin.as_os_str(), name).filter(|at| is_executable(at));
+        let real = std::fs::canonicalize(found.next()?).ok()?;
+        let size = real.metadata().ok()?.len();
+        Some((real, size))
+    };
+    let Some((rustup, size)) = file("rustup") else {
+        return false;
+    };
+    let named = rustup.file_name().and_then(OsStr::to_str);
+    named.is_some_and(|name| name.starts_with("rustup"))
+        && ["cargo", "rustc"].map(file).iter().all(|other| {
+            let same = other.as_ref().map(|(_, size)| *size);
+            same == Some(size)
+        })
 }
 
 #[cfg(all(test, unix))]
@@ -251,6 +282,47 @@ mod tests {
         lock(&LATE).clear();
         know_late(known);
         assert_eq!(ask(&[unnamed]), 2, "a process that was told of it");
+    }
+
+    /// A restart drops the marks of the session, and the process after it must know the question.
+    #[test]
+    fn the_marks_of_a_session_make_no_other_question() {
+        let digest = |name: &str| {
+            let set = [(name.to_owned(), "1".to_owned())];
+            question(Path::new("/a"), OsStr::new("rustc"), &set)
+        };
+        let plain = digest("OF_A_TEST");
+        for name in ["MISE_SHELL", "XDG_SESSION_ID", "XDG_SEAT"] {
+            assert_eq!(digest(name), plain, "{name}");
+        }
+        for name in ["MISE_ENV", "XDG_CONFIG_HOME", "RUSTUP_TOOLCHAIN", "PATH"] {
+            assert_ne!(digest(name), plain, "{name}");
+        }
+    }
+
+    /// Rustup says that it has no toolchain. A shim that fails says nothing of what it starts later.
+    #[test]
+    fn only_rustup_can_say_that_there_is_no_compiler() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        program(&at("alone/rustc"), "exit 1");
+        program(&at("mise"), "exit 1");
+        std::fs::create_dir(at("links")).unwrap();
+        for name in ["rustup", "cargo", "rustc"] {
+            program(&at("rustup").join(name), "exit 1");
+            program(&at("scripts").join(name), &format!("exit 1 # {name}"));
+            std::os::unix::fs::symlink(at("mise"), at("links").join(name)).unwrap();
+        }
+        let ask = |bin: &str| {
+            let search = dir.path().join(bin).display().to_string();
+            let get = |name: &str| (name == "PATH").then(|| OsString::from(&search));
+            let set = [("PATH".to_owned(), search.clone())];
+            ask_of_cargo(dir.path(), "rustc", &get, &set)
+        };
+        for shims in ["alone", "links", "scripts"] {
+            assert_eq!(ask(shims), Answer::Unknown, "{shims}");
+        }
+        assert_eq!(ask("rustup"), Answer::Nothing);
     }
 
     /// What a fake rustup with the toolchains `installed` and the settings `settings` is asked in a

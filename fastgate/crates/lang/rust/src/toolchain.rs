@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod asked;
-pub(crate) use asked::{Answer, Get, ask, beside_rustup, chooses_compiler, lacks};
-pub use asked::{know_late, late};
+pub use asked::{Answer, know_late, late};
+pub(crate) use asked::{Get, ask, beside_rustup, chooses_compiler, lacks, would_install};
 
 /// Cargo treats an empty CARGO_HOME as unset and resolves a relative value from its cwd.
 pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -166,7 +166,7 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
 /// the first of [`crate::pass::TOOLCHAIN_FILES`] in the nearest folder that holds one, and the one
 /// without `.toml` holds either a single line, which is the channel alone, or TOML.
-pub(crate) fn pin(cwd: &Path) -> Option<String> {
+pub fn pin(cwd: &Path) -> Option<String> {
     let path = cwd
         .ancestors()
         .flat_map(|folder| crate::pass::TOOLCHAIN_FILES.map(|name| folder.join(name)))
@@ -185,12 +185,12 @@ pub(crate) fn pin(cwd: &Path) -> Option<String> {
 /// What the compiler that a Cargo in `cwd` starts says of itself, with the variables in `set` over
 /// this process's own. The compiler is asked, because a variable, an override of rustup's, a Cargo
 /// config and a version manager's shim can each choose another than the toolchain file does.
-pub fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
+pub(crate) fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
     ask_compiler(cwd, set).version()
 }
 
 /// As [`compiler`], for a caller that must know why there is no answer.
-pub(crate) fn ask_compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Answer {
+pub fn ask_compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Answer {
     let get = over_own(set);
     let given: Vec<_> = set.clone().into_iter().collect();
     asked::ask_of_cargo(cwd, &cargo_programs(cwd, &get).rustc, &get, &given)

@@ -62,16 +62,22 @@ fn passes(config: &Config) -> bool {
 /// `None` when no release is pinned, when the folders of the Rust targets do not share one pin, when
 /// the project passes the shell's choice on, and when no variable makes the pinned one the compiler,
 /// as with a `RUSTC` in the shell. The shell's compiler then stays. A shell that chooses nothing and
-/// has the pinned one costs one question and changes nothing.
+/// has the pinned one costs one question and changes nothing. Where the shell's compiler does not say
+/// what it is, the pinned one still takes its place when it can, and nothing is said of the other.
 pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if passes(config) {
         return None;
     }
     let (folder, channel) = one_pin(root, config)?;
-    let shell = toolchain::compiler(&folder, &Variables::new())?;
+    let shell = match toolchain::ask_compiler(&folder, &Variables::new()) {
+        Answer::Version(said) => Some(said),
+        Answer::Unknown => None,
+        // Rustup says the same to Cargo.
+        Answer::Nothing => return None,
+    };
     let is_pinned = |said: &str| toolchain::is_channel(&channel, said);
     let named = std::env::var_os(VARIABLE).is_some_and(|name| !name.is_empty());
-    let right = is_pinned(&shell);
+    let right = shell.as_deref().is_some_and(is_pinned);
     let unnamed = BTreeMap::from([(VARIABLE.to_owned(), String::new())]);
     if right && !named {
         return Some(Pinned {
@@ -96,13 +102,13 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     let (at, variables, said) = first_right(tries, ask, is_pinned)?;
     let shim = (at == 2).then(|| first_rustc(&folder)).flatten();
     let shim = shim.filter(|at| !toolchain::beside_rustup(at));
-    if right {
+    let Some(shell) = shell.filter(|_| !right) else {
         return Some(Pinned {
             variables,
             folder,
             aside: None,
         });
-    }
+    };
     let pinned = said
         .as_deref()
         .and_then(toolchain::release)
@@ -116,8 +122,8 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
 }
 
 /// The first of `tries` that makes the pinned release the compiler, with its place and what the
-/// compiler said. No compiler at all is right too: the pinned release is not installed, and rustup
-/// says so and how to install it. Any other compiler would answer for a release the project does not
+/// compiler said. No compiler at all is right too: rustup does not have the pinned release, and says
+/// so to Cargo and how to install it. Any other compiler would answer for a release the project does not
 /// use, and so could one that nothing is known of.
 fn first_right(
     tries: [Option<Variables>; 3],

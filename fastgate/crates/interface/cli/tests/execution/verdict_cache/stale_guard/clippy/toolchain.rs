@@ -167,6 +167,84 @@ fn the_pinned_compiler_wins_over_a_version_managers_shim() {
     set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
 }
 
+/// The words of a shim that keeps each call in `log` and hands a compiler that says `OTHER` to Cargo,
+/// but fails fastgate's own question when `when` holds. A shim that stalls takes the same way.
+fn failing(log: &Path, when: &str) -> String {
+    format!(
+        "echo \"$0\" >> '{}'; if [ \"$1$RUSTUP_AUTO_INSTALL\" = -vV0 ] && {when}; then exit 1; fi; RUSTUP_TOOLCHAIN=other",
+        log.display()
+    )
+}
+
+/// Whether `log` names a call of the shim for Cargo itself.
+fn started_cargo(log: &Path) -> bool {
+    let calls = fs::read_to_string(log).unwrap();
+    assert!(calls.contains("/rustc\n"), "{calls}");
+    calls.lines().any(|call| call.ends_with("/cargo"))
+}
+
+/// A shim that does not say what it starts can still start another release for Cargo, so the pinned
+/// one takes its place.
+#[test]
+fn the_pinned_compiler_wins_over_a_shim_that_does_not_say_what_it_starts() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let log = rustup.path().join("log");
+    let (_shims, search, home) = shims(&failing(&log, "[ -z \"$RUSTUP_TOOLCHAIN\" ]"));
+    let mut env = shell(rustup.path(), "").to_vec();
+    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
+    let doc = run(&sample, &TESTS, &env);
+    assert!(told(&doc).is_empty(), "{doc}");
+    assert!(!started_cargo(&log), "{doc}");
+}
+
+/// A shim that fails once does not say that the pinned release is missing, and it starts the other
+/// one for Cargo.
+#[test]
+fn a_shim_that_fails_once_is_not_taken_for_a_missing_release() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let (log, failed) = (rustup.path().join("log"), rustup.path().join("failed"));
+    let when = format!(
+        "[ -n \"$RUSTUP_TOOLCHAIN\" ] && mkdir '{}' 2>/dev/null",
+        failed.display()
+    );
+    let (shims, search, home) = shims(&failing(&log, &when));
+    let mut env = shell(rustup.path(), "").to_vec();
+    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
+    let doc = run(&sample, &TESTS, &env);
+    assert!(failed.is_dir(), "the shim failed once: {doc}");
+    set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
+    assert!(!started_cargo(&log), "{doc}");
+}
+
+/// Where rustup's own programs are not to be found, the shim stays, and a green result must not look
+/// like one of the pinned release.
+#[test]
+fn a_run_says_that_its_compiler_is_not_known() {
+    let command = format!(
+        "{}command = [\"cargo\", \"test\", \"--offline\"]\n",
+        RUST.replace("\"rust\"", "\"command\"")
+    );
+    for rust in [RUST, &command] {
+        let (sample, rustup) = (workspace(true, rust, &[""]), two_toolchains());
+        let log = rustup.path().join("log");
+        // Cargo gets an answer from the shim, and fastgate does not.
+        let (_shims, search, _) = shims(&failing(&log, "! ps -o comm= -p $PPID | grep -q cargo"));
+        let search = std::env::split_paths(&search).filter(|bin| !bin.join("rustup").exists());
+        let search = std::env::join_paths(search).unwrap();
+        let mut env = shell(rustup.path(), "").to_vec();
+        let home = rustup.path().join("cargo-home");
+        env.push(("PATH", search.to_str().unwrap()));
+        env.push(("CARGO_HOME", home.to_str().unwrap()));
+        let doc = run(&sample, &TESTS, &env);
+        assert!(started_cargo(&log), "{doc}");
+        let told = told(&doc);
+        assert_eq!(told.len(), 1, "{doc}");
+        for part in ["not known", "`unit`", "pins 1.100.1"] {
+            assert!(told[0].contains(part), "{part}: {told:?}");
+        }
+    }
+}
+
 /// A project that tests several releases lets the shell choose, in its own config.
 #[test]
 fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
