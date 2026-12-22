@@ -18,6 +18,11 @@ struct Always {
 
 impl Always {
     fn new() -> Self {
+        Self::asking("", "")
+    }
+
+    /// The same project, whose units first run `ask` and a script of `lines`.
+    fn asking(ask: &str, lines: &str) -> Self {
         let outside = tempfile::tempdir().unwrap();
         let at = outside.path().display();
         let unit = |name: &str, more: &str| {
@@ -26,9 +31,11 @@ impl Always {
             )
         };
         let units = unit("scan", "rung = 'check'\n") + &unit("probe", "");
+        let units = units.replace("'echo ran", &format!("'{ask}echo ran"));
         let sample = stored(&units);
         sample.write(".gitignore", "target/\nprivate/\n");
         sample.write("private/list.txt", "one\n");
+        sample.write("ask.sh", lines);
         crate::common::commit(sample.dir.path(), "ignore a folder");
         let always = Self { sample, outside };
         // The first gate may build, which moves ignored files under the units. The second does not.
@@ -242,4 +249,47 @@ fn a_gate_with_work_left_runs_the_units_that_always_run() {
     let text = fs::read_to_string(&source).unwrap();
     fs::write(&source, format!("{text}\n// a comment\n")).unwrap();
     always.runs_again("an edit of the code");
+}
+
+/// What a script asks Git is in the pass's key, and what it asks a container engine is what the
+/// pass's day is for. Words that only name a command that shows the last failure choose no test.
+const ASKS: &str = r#"row() { :; }
+row "fastgate last --failed" "the last failure again"
+git diff --name-only HEAD > /dev/null
+git merge-base HEAD HEAD > /dev/null
+if test -e nowhere; then docker ps; ssh nowhere true; fi
+"#;
+const ASK: &str = "git status --short > /dev/null; sh ask.sh; ";
+
+#[test]
+fn a_unit_that_asks_git_and_a_container_engine_is_answered_until_the_checkout_moves() {
+    let always = Always::asking(ASK, ASKS);
+    always.at_once("nothing changed");
+    let root = always.sample.dir.path();
+    let write = |text: &str| fs::write(root.join("unread.txt"), text).unwrap();
+    let moves: [(&str, &dyn Fn()); 6] = [
+        ("a new file", &|| write("one\n")),
+        ("a changed index", &|| git(root, &["add", "unread.txt"])),
+        ("a commit", &|| git(root, &["commit", "-qm", "a file"])),
+        ("an edit", &|| write("two\n")),
+        ("another branch", &|| {
+            git(root, &["switch", "-qc", "beside"])
+        }),
+        ("a removed file", &|| {
+            fs::remove_file(root.join("unread.txt")).unwrap();
+        }),
+    ];
+    for (why, change) in moves {
+        change();
+        always.runs_again(why);
+        always.at_once(why);
+    }
+}
+
+/// A green run of the tests that failed last says nothing about the others.
+#[test]
+fn a_unit_that_may_choose_its_tests_by_the_last_run_is_never_answered() {
+    let always = Always::asking("sh ask.sh; ", "if test -e nowhere; then pytest --lf; fi\n");
+    always.runs_again("nothing changed");
+    always.runs_again("nothing changed again");
 }

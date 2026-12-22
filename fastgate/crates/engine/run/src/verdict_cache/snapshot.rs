@@ -2,7 +2,7 @@
 
 use super::apart::Apart;
 use super::around::{self, Beside};
-use super::reach::{Reach, reach};
+use super::reach::{Allowed, Reach, reach};
 use super::{Check, Run, containers, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
@@ -368,11 +368,16 @@ impl Reader<'_> {
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         let inspect = !compiles || !beside_it.is_empty() || !run.wrap.is_empty();
+        let everything = check.is_none() && super::always_runs(loaded, target);
+        let allowed = Allowed {
+            containers: !images.is_empty(),
+            everything,
+        };
         let reach = if inspect && check.is_none() {
             self.commands(
                 target,
                 &steps,
-                (beside_it, !images.is_empty()),
+                (beside_it, allowed),
                 (launched, &apart),
                 listing,
                 preparation.filter(|_| !steps.is_empty()),
@@ -394,7 +399,6 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
-        let everything = check.is_none() && super::always_runs(loaded, target);
         let all = computed || reach.needs_checkout || everything;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
@@ -536,7 +540,7 @@ impl Reader<'_> {
         &self,
         target: &str,
         steps: &[(&str, &Step)],
-        (beside_it, images): (Vec<Vec<String>>, bool),
+        (beside_it, allowed): (Vec<Vec<String>>, Allowed),
         (env, apart): (&BTreeMap<String, String>, &[Apart]),
         listing: &Listing<'_>,
         mut preparation: Option<&mut Option<Unkeyable>>,
@@ -581,7 +585,7 @@ impl Reader<'_> {
         let found = reach(
             self.sources,
             listing.files(),
-            images,
+            allowed,
             commands.clone(),
             uses_go,
             preparation.as_deref_mut(),
@@ -592,7 +596,7 @@ impl Reader<'_> {
             let mut complete = reach(
                 self.sources,
                 all.files(),
-                images,
+                allowed,
                 commands,
                 uses_go,
                 preparation,

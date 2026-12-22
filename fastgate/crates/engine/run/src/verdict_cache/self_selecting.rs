@@ -2,28 +2,32 @@
 //! pass because it ran nothing, and the next one over the same files can choose other tests, so a
 //! pass of it answers for no files.
 
-/// Options that make a test tool choose by change or by its last run, whichever tool it is.
-const OPTIONS: [&str; 23] = [
+/// Options that make a test tool choose by change, whichever tool it is.
+const CHANGE: [&str; 9] = [
     "--affected",
     "--changed",
     "--changed-since",
     "--changedSince",
+    "--lastCommit",
+    "--only-changed",
+    "--onlyChanged",
+    "--picked",
+    "--since",
+];
+
+/// Options that make one choose by its last run.
+const LAST_RUN: [&str; 14] = [
     "--failed",
     "--failed-first",
     "--ff",
     "--lastfailed",
     "--last-failed",
     "--last-run",
-    "--lastCommit",
     "--lf",
     "--next-failure",
-    "--only-changed",
     "--only-failures",
-    "--onlyChanged",
     "--onlyFailures",
-    "--picked",
     "--rerun-failed",
-    "--since",
     "--stepwise",
     "--sw",
     "--testmon",
@@ -50,10 +54,7 @@ const NAMES: [&str; 3] = ["--name-only", "--name-status", "merge-base"];
 /// the command runs them for certain. A script holds much that a test never reaches, so there only
 /// a Git command that lists changed files counts.
 pub(super) fn choices(words: &[&str], own: bool) -> Vec<String> {
-    let option = |word: &&&str| {
-        let name = word.split_once('=').map_or(**word, |(name, _)| name);
-        OPTIONS.contains(&name)
-    };
+    let option = |word: &&&str| CHANGE.contains(&name(word)) || LAST_RUN.contains(&name(word));
     let mut choices: Vec<_> = words
         .iter()
         .filter(option)
@@ -86,6 +87,25 @@ pub(super) fn choices(words: &[&str], own: bool) -> Vec<String> {
     }
     choices.extend(reads_history(words).map(|command| format!("git {command}")));
     choices
+}
+
+/// Whether `choice`, one of the [`choices`] of `words`, follows an earlier run, which nothing in the
+/// checkout or in Git shows. An option of `fastgate last` does not: that command shows the last run
+/// and starts no test. `words` can hold more than one command, so each place of the option counts.
+pub(super) fn follows_last_run(choice: &str, words: &[&str]) -> bool {
+    let shown = |at: usize| {
+        let before = words[..at].iter().rposition(|word| !word.starts_with('-'));
+        before.is_some_and(|last| {
+            words[last] == "last" && last > 0 && base(words[last - 1]) == "fastgate"
+        })
+    };
+    let mut places = (0..words.len()).filter(|&at| words[at] == choice);
+    LAST_RUN.contains(&name(choice)) && !places.all(shown)
+}
+
+/// An option without its value.
+fn name(word: &str) -> &str {
+    word.split_once('=').map_or(word, |(name, _)| name)
 }
 
 /// A caller can declare its argument array before the program. In that
@@ -149,6 +169,31 @@ mod tests {
             ),
         ] {
             assert_eq!(choice(words, true).as_deref(), Some(want));
+        }
+    }
+
+    #[test]
+    fn only_a_choice_by_the_last_run_follows_it() {
+        for (words, follows) in [
+            (&["pytest", "--lf"][..], true),
+            (&["cargo", "nextest", "run", "--rerun-failed=yes"], true),
+            (&["fastgate", "run", "--failed"], true),
+            (&["fastgate", "last", "pytest", "--lf"], true),
+            (
+                &["row", "fastgate", "last", "--json", "--failed", "again"],
+                false,
+            ),
+            (&["fastgate", "last", "--failed", "ctest", "--failed"], true),
+            (&["last", "--failed"], true),
+            (&["vitest", "--changed"], false),
+            (&["git", "status"], false),
+        ] {
+            let choice = choice(words, true).unwrap();
+            assert_eq!(
+                super::follows_last_run(&choice, words),
+                follows,
+                "{words:?}"
+            );
         }
     }
 
