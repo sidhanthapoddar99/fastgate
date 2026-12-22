@@ -39,6 +39,7 @@ pub(super) fn run(
         owner,
         troubled: false,
         pressure: SlicePressure::Clear,
+        elected: None,
         witness,
     };
     if let Some(why) = trouble {
@@ -63,6 +64,8 @@ struct Supervisor<'a> {
     owner: Option<OwnerLife>,
     troubled: bool,
     pressure: SlicePressure,
+    /// Why the machine's memory ended this run. The queue's own record of it can be missing.
+    elected: Option<String>,
     witness: Option<GroupWitness>,
 }
 
@@ -263,12 +266,12 @@ impl Supervisor<'_> {
     /// Memory retirement takes priority over a regular, graceful cancellation.
     fn why_end(&mut self) -> Result<Option<StopReason>, String> {
         if let Some(watch) = &self.call.watch
-            && self
+            && let Some(why) = self
                 .store
                 .memory_stop(&self.call.registration, watch)
                 .map_err(|d| d.cause)?
-                .is_some()
         {
+            self.elected = Some(why);
             return Ok(Some(StopReason::OverLimit));
         }
         if let Tree::Slice(dir) = &self.call.tree
@@ -384,8 +387,11 @@ impl Supervisor<'_> {
         // The election and this acknowledgement share the lock. A command that returned
         // successfully after election still could not run to an accepted end.
         match self.store.retirement_for(&self.call.registration) {
-            Ok(Some(why)) => self.note(&format!("retired {why}")),
-            Ok(None) => {}
+            Ok(committed) => {
+                if let Some(why) = committed.or(self.elected.take()) {
+                    self.note(&format!("retired {why}"));
+                }
+            }
             Err(d) => self.trouble(&d.cause),
         }
         // The last retirement read wins, and a kill at the budget is the most exact cause.
