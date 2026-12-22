@@ -35,18 +35,32 @@ pub(super) enum Placement<'a> {
     Leased(Option<&'a Path>),
 }
 
-pub(super) enum CaptureOutput<'a, 'observer> {
+pub(super) enum CaptureOutput<'a> {
     Bounded(ByteBudget),
-    Redirected(Redirected<'a, 'observer>),
+    /// The caller owns the streams, and sees the workload's PID once it runs.
+    Redirected([Stdio; 2], &'a mut dyn FnMut(Option<u32>) -> bool),
 }
 
-pub(super) type Observer<'a> = &'a mut dyn FnMut(Option<u32>) -> bool;
+/// What one capture learned. A capture gives it as a whole, never as an error alone, so each way
+/// out has to say whether the process tree is shown gone.
+struct Ran {
+    exit: Result<Output, Failed>,
+    wall: Option<Duration>,
+    /// The observer asked for the stop.
+    stopped: bool,
+    retired: Retired,
+}
 
-pub(super) struct Redirected<'a, 'observer> {
-    streams: [Stdio; 2],
-    wall: &'a std::cell::Cell<Option<Duration>>,
-    stopped: &'a std::cell::Cell<bool>,
-    observe: Option<Observer<'observer>>,
+impl Ran {
+    /// A capture that shows no tree gone.
+    fn unproved(why: Failed) -> Self {
+        Self {
+            exit: Err(why),
+            wall: None,
+            stopped: false,
+            retired: Retired::Unproved,
+        }
+    }
 }
 
 /// The target slice a capture ran in, with the OOM kills of the scope it was placed in.
@@ -198,13 +212,8 @@ impl Session {
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
         fastgate_base::trace::observe_command(command);
-        self.run_with_gate(
-            command,
-            limit,
-            CaptureOutput::Bounded(bytes.into()),
-            check,
-            &std::cell::Cell::new(false),
-        )
+        self.run_with_gate(command, limit, CaptureOutput::Bounded(bytes.into()), check)
+            .exit
     }
 
     /// Observe a verified workload PID, or request retirement before one is available.
@@ -229,111 +238,82 @@ impl Session {
                 };
             }
         };
-        let run = self.redirect(command, startup_limit, streams, check, Some(observe));
-        #[cfg(feature = "test-isolation")]
-        let run = unproved_for_test(command, run);
-        run
-    }
-
-    fn redirect(
-        &self,
-        command: &Command,
-        limit: Duration,
-        streams: [Stdio; 2],
-        check: WorkCheck<'_>,
-        observe: Option<Observer<'_>>,
-    ) -> ObservedRun {
-        let wall = std::cell::Cell::new(None);
-        let stopped = std::cell::Cell::new(false);
-        let proved = std::cell::Cell::new(false);
         fastgate_base::trace::observe_command(command);
-        let exit = self
-            .run_with_gate(
-                command,
-                limit,
-                CaptureOutput::Redirected(Redirected {
-                    streams,
-                    wall: &wall,
-                    stopped: &stopped,
-                    observe,
-                }),
-                Some(check),
-                &proved,
-            )
-            .map(|output| {
-                if stopped.get() {
+        let ran = self.run_with_gate(
+            command,
+            startup_limit,
+            CaptureOutput::Redirected(streams, observe),
+            Some(check),
+        );
+        let run = ObservedRun {
+            exit: ran.exit.map(|output| {
+                if ran.stopped {
                     ObservedExit::Stopped
                 } else {
                     ObservedExit::Exited(output.code)
                 }
-            });
-        ObservedRun {
-            exit,
-            wall: wall.into_inner(),
-            retired: if proved.get() {
-                Retired::Proved
-            } else {
-                Retired::Unproved
-            },
-        }
+            }),
+            wall: ran.wall,
+            retired: ran.retired,
+        };
+        #[cfg(feature = "test-isolation")]
+        let run = unproved_for_test(command, run);
+        run
     }
 
     fn run_with_gate(
         &self,
         command: &Command,
         limit: Duration,
-        output: CaptureOutput<'_, '_>,
+        output: CaptureOutput<'_>,
         check: Option<WorkCheck<'_>>,
-        proved: &std::cell::Cell<bool>,
-    ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, limit, output, check, proved);
-        if self.slice.is_some() {
-            tree::with_parallel_children(run).map_err(Failed::Start)?
+    ) -> Ran {
+        let run = || self.run_owned(command, limit, output, check);
+        let ran = if self.slice.is_some() {
+            tree::with_parallel_children(run)
         } else {
-            tree::with_exclusive_children(run).map_err(Failed::Start)?
-        }
+            tree::with_exclusive_children(run)
+        };
+        ran.unwrap_or_else(|why| Ran::unproved(Failed::Start(why)))
     }
 
     fn run_owned(
         &self,
         command: &Command,
         limit: Duration,
-        output: CaptureOutput<'_, '_>,
+        output: CaptureOutput<'_>,
         check: Option<WorkCheck<'_>>,
-        proved: &std::cell::Cell<bool>,
-    ) -> Result<Output, Failed> {
+    ) -> Ran {
         let index = self.index.fetch_add(1, Ordering::Relaxed);
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
-        let mut command = launcher(command, slice.as_ref(), &marker)?;
-        let (bytes, redirect) = match output {
-            CaptureOutput::Bounded(bytes) => (bytes, None),
-            CaptureOutput::Redirected(Redirected {
-                streams: [out, err],
-                wall,
-                stopped,
-                observe,
-            }) => {
-                command.stdout(out).stderr(err);
-                (ByteBudget::new(0), Some((wall, stopped, observe)))
+        let (bytes, streams, observer) = match output {
+            CaptureOutput::Bounded(bytes) => (bytes, None, None),
+            CaptureOutput::Redirected(streams, observe) => {
+                (ByteBudget::new(0), Some(streams), Some(observe))
             }
         };
-        // Even when the worker owns its execution deadlines, the startup limit must fit.
+        let redirected = streams.is_some();
         let limits = drain::Limits {
             cap: Some(limit),
             grace: GRACE,
         };
         let stop_grace =
             crate::process::retirement_grace() + crate::process::COORDINATOR_STOP_MARGIN;
-        limits.check_with_stop(stop_grace).map_err(Failed::Start)?;
-        let (delivered, observer) = match redirect {
-            Some((wall, stopped, observe)) => (Some((wall, stopped)), observe),
-            None => (None, None),
+        let begun = launcher(command, slice.as_ref(), &marker).and_then(|mut command| {
+            if let Some([out, err]) = streams {
+                command.stdout(out).stderr(err);
+            }
+            // Even when the worker owns its execution deadlines, the startup limit must fit.
+            limits.check_with_stop(stop_grace).map_err(Failed::Start)?;
+            let started = Instant::now();
+            self.start(&mut command, slice.as_ref(), check, started + limit, limit)
+                .map(|begun| (started, begun))
+        });
+        let (started, (opened, spawned, kills)) = match begun {
+            Ok(begun) => begun,
+            Err(why) => return Ran::unproved(why),
         };
-        let started = Instant::now();
-        let deadline = started + limit;
-        let (opened, spawned, kills) =
-            self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
         let pid = opened.child.id() as i32;
         let mut poll = observer.map(|observe| {
             let marker = &marker;
@@ -381,16 +361,14 @@ impl Session {
             observed,
         )
         .map(|mut seen| {
-            if let Some((wall, stopped)) = delivered {
-                wall.set(seen.wall.map(|wall| wall.saturating_sub(spawned - started)));
-                stopped.set(seen.termination == drain::Termination::Stopped);
+            seen.wall = seen.wall.map(|wall| wall.saturating_sub(spawned - started));
+            if redirected {
                 // The caller owns and settles the output streams.
                 seen.captured = [Some(Vec::new()), Some(Vec::new())];
             }
             seen
         });
-        let placed = Placed { slice, kills };
-        self.finish(captured, placed, &marker, limit, proved)
+        self.finish(captured, Placed { slice, kills }, &marker, limit)
     }
 
     fn start(
@@ -415,11 +393,11 @@ impl Session {
                 allow()
             }
         };
-        let spawned = std::cell::Cell::new(Instant::now());
-        let kills = std::cell::Cell::new(None);
-        let unplaced = std::cell::Cell::new(false);
+        let mut spawned = Instant::now();
+        let mut kills = None;
+        let mut unplaced = false;
         // When the command's own limit ends, once the wait for its slice and scope is left out.
-        let end = std::cell::Cell::new(deadline);
+        let mut end = deadline;
         // The scope ends as a whole on an OOM kill, and its count is taken, before the gate opens.
         let place = |pid| {
             let Some(slice) = slice else {
@@ -429,19 +407,16 @@ impl Session {
             let held = slice
                 .place(pid)
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
-            end.set(drain::later(deadline, began.elapsed()));
-            unplaced.set(held.is_err());
-            kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
+            end = drain::later(deadline, began.elapsed());
+            unplaced = held.is_err();
+            kills = Some(held.map_err(|why| fault(&io::Error::other(why)))?);
             Ok(())
         };
         authorize(owned::WorkPhase::Preflight, Some(deadline), &mut || Ok(()))
             .and_then(|()| {
                 owned::launch_in(
                     || {
-                        if Instant::now() >= deadline {
-                            return Err(io::ErrorKind::TimedOut.into());
-                        }
-                        spawned.set(Instant::now());
+                        spawned = Instant::now();
                         command.spawn()
                     },
                     Some(self.scratch.path()),
@@ -450,16 +425,16 @@ impl Session {
                     |end, open| authorize(owned::WorkPhase::Handoff, end, open),
                     fault,
                 )
-                .map(|opened| (opened, spawned.get(), kills.take()))
             })
+            .map(|opened| (opened, spawned, kills))
             .map_err(|error| {
                 if owned::launches_blocked() {
                     self.scratch.retain_for_recovery();
                     Failed::Start(error.cause)
-                } else if unplaced.get() {
+                } else if unplaced {
                     // The tool never ran, so it was not too slow, however late this is.
                     Failed::Start(error.cause)
-                } else if Instant::now() >= end.get() {
+                } else if Instant::now() >= end {
                     Failed::Timeout(limit)
                 } else if error.code.id == codes::run::CANNOT_START.id {
                     Failed::Start(error.cause)
@@ -475,15 +450,19 @@ impl Session {
         Placed { slice, kills }: Placed,
         marker: &Path,
         limit: Duration,
-        proved: &std::cell::Cell<bool>,
-    ) -> Result<Output, Failed> {
+    ) -> Ran {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
-                self.retire(failure.child.into_child(), slice, true, false, proved)?;
-                return Err(Failed::Incomplete(failure.why));
+                let (retired, ended) = self.retire(failure.child.into_child(), slice, true, false);
+                return Ran {
+                    retired,
+                    ..Ran::unproved(ended.err().unwrap_or(Failed::Incomplete(failure.why)))
+                };
             }
         };
+        let wall = seen.wall;
+        let stopped = seen.termination == drain::Termination::Stopped;
         let Some(child) = seen.child.take().map(crate::producer::Exited::into_child) else {
             self.scratch.retain_for_recovery();
             if slice.is_none() {
@@ -492,55 +471,37 @@ impl Session {
                 owned::block_launches();
                 let _ = tree::kill_all();
             }
-            return Err(Failed::Incomplete(
-                "the child's exit could not be confirmed".into(),
-            ));
+            let why = Failed::Incomplete("the child's exit could not be confirmed".into());
+            return Ran {
+                wall,
+                stopped,
+                ..Ran::unproved(why)
+            };
         };
-        let requested = seen.termination == drain::Termination::Stopped;
         let force_kill = seen.force_killed
-            || (seen.termination != drain::Termination::Natural && !requested)
+            || (seen.termination != drain::Termination::Natural && !stopped)
             || seen.unread.is_some();
-        let retire = self.retire(child, slice, force_kill, requested, proved);
-        let ready = std::fs::read(marker);
+        let (retired, ended) = self.retire(child, slice, force_kill, stopped);
+        let ready = std::fs::read(marker).is_ok_and(|bytes| bytes == b"ready");
         let _ = std::fs::remove_file(marker);
-        let retire = retire?;
-        if let Some(why) = seen.unread.or(seen.unseen) {
-            return Err(Failed::Incomplete(why));
+        Ran {
+            exit: ended.and_then(|ended| completed(seen, ended, limit, kills, ready)),
+            wall,
+            stopped,
+            retired,
         }
-        verify_completion(seen.termination, limit, retire, seen.abandoned)?;
-        if requested {
-            return Ok(Output::default());
-        }
-        // The watch ends the scope on a kill, but the leader may exit before it acts, so its
-        // output is no pass once a kill is counted, or while one cannot be ruled out.
-        if let Some(kills) = kills
-            && kills.killed().map_err(Failed::Incomplete)?
-        {
-            return Err(Failed::Incomplete(oom_killed()));
-        }
-        if !ready.is_ok_and(|bytes| bytes == b"ready") {
-            return Err(Failed::Start("could not start the launcher".into()));
-        }
-        let [stdout, stderr] = seen.captured;
-        Ok(Output {
-            code: seen.exit,
-            stdout: text(stdout)?,
-            stderr: text(stderr)?,
-        })
     }
 
-    /// Retires the capture's tree, and sets `proved` once it is shown retired, whatever fault
-    /// follows.
+    /// Retires the capture's tree, and says whether it is shown gone, whatever fault follows.
     fn retire(
         &self,
         child: Child,
         slice: Option<scope::Slice>,
         force_kill: bool,
         stopped: bool,
-        proved: &std::cell::Cell<bool>,
-    ) -> Result<Retire, Failed> {
+    ) -> (Retired, Result<Retire, Failed>) {
         let pid = child.id() as i32;
-        settle(&self.scratch, pid, proved, || {
+        settle(&self.scratch, pid, || {
             self.retire_unit(child, slice, force_kill, stopped)
         })
     }
@@ -605,27 +566,64 @@ impl Session {
     }
 }
 
-/// Runs `retirement` for the capture whose leader was `pid`, and sets `proved` only once it shows
-/// the tree retired: never before it runs, and never when it could not tell. A fault after the
-/// proof, such as a record that could not be removed, still fails the capture, but the tree is
-/// known to be gone.
+/// The output of a capture whose tree `ended`, once nothing says that the tool was cut short, was
+/// killed for memory or never ran.
+fn completed(
+    seen: drain::Drained,
+    ended: Retire,
+    limit: Duration,
+    kills: Option<ScopeKills>,
+    ready: bool,
+) -> Result<Output, Failed> {
+    if let Some(why) = seen.unread.or(seen.unseen) {
+        return Err(Failed::Incomplete(why));
+    }
+    let stopped = seen.termination == drain::Termination::Stopped;
+    verify_completion(seen.termination, limit, ended, seen.abandoned)?;
+    if stopped {
+        return Ok(Output::default());
+    }
+    // The watch ends the scope on a kill, but the leader may exit before it acts, so its
+    // output is no pass once a kill is counted, or while one cannot be ruled out.
+    if let Some(kills) = kills
+        && kills.killed().map_err(Failed::Incomplete)?
+    {
+        return Err(Failed::Incomplete(oom_killed()));
+    }
+    if !ready {
+        return Err(Failed::Start("could not start the launcher".into()));
+    }
+    let [stdout, stderr] = seen.captured;
+    Ok(Output {
+        code: seen.exit,
+        stdout: text(stdout)?,
+        stderr: text(stderr)?,
+    })
+}
+
+/// Runs `retirement` for the capture whose leader was `pid`, and gives the proof beside what
+/// followed. The tree is proved gone only once `retirement` shows it retired, never when it could
+/// not tell. A fault after the proof, such as a record that could not be removed, still fails the
+/// capture, but the tree is known to be gone.
 pub(super) fn settle(
     scratch: &Scratch,
     pid: i32,
-    proved: &std::cell::Cell<bool>,
     retirement: impl FnOnce() -> Result<(Retire, Option<String>), Failed>,
-) -> Result<Retire, Failed> {
-    let (retired, fault) = retirement()?;
+) -> (Retired, Result<Retire, Failed>) {
+    let (retired, fault) = match retirement() {
+        Ok(ended) => ended,
+        Err(why) => return (Retired::Unproved, Err(why)),
+    };
     if retired == Retire::Unknown {
         scratch.retain_for_recovery();
-        return Err(Failed::Incomplete(fault.unwrap_or_else(|| {
-            "process retirement could not be confirmed".into()
-        })));
+        let why = fault.unwrap_or_else(|| "process retirement could not be confirmed".into());
+        return (Retired::Unproved, Err(Failed::Incomplete(why)));
     }
-    proved.set(true);
     let record = scratch.path().join(format!("group-{pid}"));
-    std::fs::remove_file(record).map_err(incomplete)?;
-    fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
+    let ended = std::fs::remove_file(record)
+        .map_err(incomplete)
+        .and_then(|()| fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why))));
+    (Retired::Proved, ended)
 }
 
 /// In a test build, a capture with an argument that holds the text in
