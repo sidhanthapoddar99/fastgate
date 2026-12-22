@@ -306,6 +306,7 @@ stop:
     });
 }
 
+mod programs;
 mod scripts;
 
 pub(super) mod recovery;

@@ -143,6 +143,30 @@ pub(crate) fn program(
         .map_err(|_| "resource command path is not UTF-8".into())
 }
 
+/// What the programs of a step are looked up with: `env` and each of the step's own values that is
+/// the same for every copy. A folder, a port or an ID of one copy chooses no version of a program,
+/// so a version manager is asked without them.
+pub(crate) fn lookup_environment(
+    cmd: &ResourceCommand,
+    env: &BTreeMap<String, String>,
+    vars: &Bindings<'_>,
+) -> Result<BTreeMap<String, String>, String> {
+    let alike = Bindings {
+        identity: vars.identity,
+        memory: vars.memory,
+        ..Bindings::default()
+    };
+    let mut known = env.clone();
+    for (name, value) in &cmd.env {
+        if let Ok(value) = alike.expand(&value.value) {
+            known.insert(name.clone(), value);
+        } else if name == "PATH" {
+            return Err("resource PATH depends on instance values".into());
+        }
+    }
+    Ok(known)
+}
+
 /// Only an option assignment splits at equals. A positional filename
 /// such as stop=blue.sh is one path, including the equals sign.
 pub(crate) fn operand(arg: &str) -> (&str, &str) {

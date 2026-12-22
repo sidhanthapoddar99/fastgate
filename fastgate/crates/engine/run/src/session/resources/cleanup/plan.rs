@@ -1,15 +1,18 @@
 //! Only the original command and its verified inputs can retire an instance.
 use super::super::proof;
-use crate::resource_command::{command, program};
+use crate::resource_command::{command, environment, lookup_environment};
 use fastgate_base::fs::{claimed::Claimed, dir::Dir, file::FileId, inspect};
 use fastgate_cache::declared;
 use fastgate_workspace::{
-    config::{Loaded, keys::resource::Bindings},
+    config::{
+        Loaded,
+        keys::resource::{Bindings, ResourceCommand},
+    },
     select::Pattern,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -37,28 +40,43 @@ struct Step {
     args: Vec<String>,
     env: BTreeMap<String, String>,
     chain: proof::Tools,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    installed: BTreeSet<PathBuf>,
+}
+
+/// A stop runs in a copy of the project's files, where a version manager can choose another version
+/// than in the project. So it starts the programs that were chosen when the resource started.
+fn no_manager(_: &Path, _: &str) -> Result<Option<String>, String> {
+    Err("a stop does not ask it".into())
 }
 
 impl Step {
+    /// The path of the program `name`, and all that it starts with `args`.
     fn programs(
         root: &Path,
-        tool: &str,
-        args: &[String],
+        (name, args): (&str, &[String]),
         env: &BTreeMap<String, String>,
-    ) -> Result<proof::Tools, String> {
-        let mut chain = proof::chain(root, tool, env)?;
-        let mut words = vec![tool.to_owned()];
-        words.extend_from_slice(args);
+        which: &declared::Which<'_>,
+        untold: &dyn Fn(&str, &str) -> String,
+    ) -> Result<(String, proof::Look), String> {
+        let search = env.get("PATH").ok_or(CHANGED)?.as_ref();
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
-        let search = env.get("PATH").ok_or(CHANGED)?;
-        for program in crate::verdict_cache::inner_tools(root, search.as_ref(), &words)? {
-            let inner = proof::chain(root, &program, env)?;
-            if inner.keys().any(|path| root.join(path).starts_with(dir)) {
-                return Err("a stop program cannot come from private state".into());
-            }
-            chain.extend(inner);
+        let mut look = proof::Look::default();
+        let mut add = |name: &str| {
+            look.add(root, name, search, which)
+                .map_err(|why| untold(name, &why))
+        };
+        let tool = add(name)?.into_os_string().into_string();
+        let tool = tool.map_err(|_| "resource command path is not UTF-8")?;
+        let mut words = vec![tool.clone()];
+        words.extend_from_slice(args);
+        for program in crate::verdict_cache::inner_tools(root, search, &words)? {
+            add(&program)?;
         }
-        Ok(chain)
+        if look.tools.keys().any(|p| root.join(p).starts_with(dir)) {
+            return Err("a stop program cannot come from private state".into());
+        }
+        Ok((tool, look))
     }
 
     fn check_operands(
@@ -108,7 +126,15 @@ impl Step {
         Ok(())
     }
 
-    fn pin(root: &Path, tool: String, cmd: Command, names: &[PathBuf]) -> Result<Self, String> {
+    fn pin(
+        root: &Path,
+        step: &ResourceCommand,
+        env: &BTreeMap<String, String>,
+        vars: &Bindings<'_>,
+        names: &[PathBuf],
+    ) -> Result<Self, String> {
+        let name = &step.run.value[0];
+        let cmd = command(root, step, name, env, vars)?;
         let args: Vec<String> = cmd
             .get_args()
             .map(|arg| arg.to_str().map(str::to_owned).ok_or(CHANGED))
@@ -122,6 +148,10 @@ impl Step {
                 );
             }
         }
+        let known = lookup_environment(step, &environment(), vars)?;
+        let which = proof::remembered(root, &known);
+        let untold = |name: &str, why: &str| proof::untold(step, name, why);
+        let (tool, look) = Self::programs(root, (name, &args), &env, &which, &untold)?;
         let dir = env.get("FASTGATE_DIR").ok_or(CHANGED)?;
         Self::check_operands(
             root,
@@ -131,12 +161,21 @@ impl Step {
             env.get("FASTGATE_PREPARED").map(Path::new),
             names,
         )?;
-        let chain = Self::programs(root, &tool, &args, &env)?;
+        let search = env.get_mut("PATH").ok_or(CHANGED)?;
+        if let Some(direct) = look.direct(root, (*search).as_ref())? {
+            *search = direct;
+            let (_, again) = Self::programs(root, (&tool, &args), &env, &no_manager, &untold)?;
+            if again.tools != look.tools {
+                let why = "two versions of a program are in the folders that its command needs";
+                return Err(untold(name, why));
+            }
+        }
         Ok(Self {
             tool,
             args,
             env,
-            chain,
+            chain: look.tools,
+            installed: look.installed,
         })
     }
 
@@ -145,10 +184,20 @@ impl Step {
             Ok(relative) => snapshot.join(relative),
             Err(_) => path.to_owned(),
         };
-        let tool = relocate(Path::new(&self.tool));
+        let mut tool = PathBuf::from(&self.tool);
+        if tool
+            .strip_prefix(root)
+            .is_ok_and(|relative| self.chain.contains_key(relative))
+        {
+            tool = relocate(&tool);
+        }
         let mut env = self.env.clone();
         let search = env.get_mut("PATH").ok_or(CHANGED)?;
-        let parts = std::env::split_paths(search).map(|p| relocate(&p));
+        let parts = std::env::split_paths(search).flat_map(|part| {
+            let place = root.join(&part);
+            let installed = self.installed.contains(&place).then_some(place);
+            std::iter::once(relocate(&part)).chain(installed)
+        });
         *search = std::env::join_paths(parts)
             .map_err(|_| CHANGED)?
             .into_string()
@@ -168,7 +217,10 @@ impl Step {
                 *arg = format!("{flag}{}", snapshot.join(relative).display());
             }
         }
-        if Self::programs(snapshot, tool.to_str().ok_or(CHANGED)?, &args, &env)? != self.chain {
+        let name = tool.to_str().ok_or(CHANGED)?;
+        let gone = |name: &str, why: &str| format!("{CHANGED}. `{name}`: {why}");
+        let (_, look) = Self::programs(snapshot, (name, &args), &env, &no_manager, &gone)?;
+        if look.tools != self.chain {
             return Err(CHANGED.into());
         }
         let mut cmd = Command::new(tool);
@@ -217,9 +269,7 @@ impl Plan {
         // The retained tree also supplies each copy's stop. A checkout
         // tool found through PATH may not be named by an input pattern.
         for cmd in commands.iter().chain(copy_stops) {
-            let tool = program(root, cmd, &env, vars)?;
-            let child = command(root, cmd, &tool, &env, vars)?;
-            steps.push(Step::pin(root, tool, child, &names)?);
+            steps.push(Step::pin(root, cmd, &env, vars, &names)?);
         }
         if steps.is_empty() && spec.release.is_none() {
             return Err("missing resource stop command".into());

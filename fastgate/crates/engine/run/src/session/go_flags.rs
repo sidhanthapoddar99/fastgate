@@ -2,7 +2,7 @@
 //! value before the first guarded launch and pin it for the invocation.
 
 use crate::language::{Languages, ToolQuery};
-use crate::verdict_cache::ask_tool;
+use crate::verdict_cache::{ask_managers, ask_tool};
 use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Env = BTreeMap<String, String>;
-type Answers = BTreeMap<String, Result<String, String>>;
+/// `None` where a version manager's stand-in is all there is of Go.
+type Answers = BTreeMap<String, Result<Option<String>, String>>;
 
 /// The variables besides Go's own `GO…` ones that find Go and its settings file.
 const SETTINGS: [&str; 5] = ["PATH", "HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"];
@@ -118,18 +119,27 @@ impl GoFlags {
         let go = go.to_str().ok_or("Go's path is not valid UTF-8")?;
         let key = context(command.cwd, go, env);
         let mut answers = lock(&self.answers);
-        answers
+        let flags = answers
             .entry(key)
             .or_insert_with(|| {
                 let query = ToolQuery::new(go, ["env", "GOFLAGS"], command.cwd);
-                let answer = ask_tool(&query, env, Duration::from_secs(5))?;
+                let answer = match ask_tool(&query, env, Duration::from_secs(5)) {
+                    Err(_) if starts_nothing(command.cwd, go, env) => return Ok(None),
+                    asked => asked?,
+                };
                 if answer.len() > 32 * 1024 || answer.contains('\0') {
                     return Err("`go env GOFLAGS` gave an unusable environment value".into());
                 }
-                Ok(answer.trim_end_matches(['\r', '\n']).to_owned())
+                Ok(Some(answer.trim_end_matches(['\r', '\n']).to_owned()))
             })
-            .clone()
-            .map(Some)
+            .clone()?;
+        if flags.is_none() && is_go(command.program) {
+            return Err(format!(
+                "the version manager behind `{go}` starts no Go in `{}`. Choose a Go version there",
+                command.cwd.display()
+            ));
+        }
+        Ok(flags)
     }
 
     /// Prefix the count so a requested repetition count still wins.
@@ -172,6 +182,16 @@ impl GoFlags {
         env.insert("GOFLAGS".into(), flags);
         Ok(())
     }
+}
+
+/// Whether `go` is the stand-in of a version manager that has no Go for `cwd`.
+fn starts_nothing(cwd: &Path, go: &str, env: &Env) -> bool {
+    let search = lookup(env, "PATH").unwrap_or_default();
+    let program = fastgate_cache::declared::program;
+    matches!(
+        program(cwd, search.as_ref(), go, &ask_managers(cwd, env)),
+        Ok(None)
+    )
 }
 
 /// Tool selection and the location of Go's user settings can differ for each command.

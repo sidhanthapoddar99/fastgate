@@ -270,6 +270,9 @@ mod cleanup;
 mod live;
 
 #[cfg(target_os = "linux")]
+mod manager;
+
+#[cfg(target_os = "linux")]
 mod prepare;
 
 #[cfg(target_os = "linux")]

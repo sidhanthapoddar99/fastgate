@@ -48,7 +48,7 @@ pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
-pub use tools::{LIMIT as TOOL_LIMIT, SharedMetadata, manager_answer, run as ask_tool, toolset};
+pub use tools::{SharedMetadata, ask_managers, run as ask_tool, toolset};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};

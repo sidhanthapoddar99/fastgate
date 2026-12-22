@@ -1,0 +1,63 @@
+//! A version manager with a stand-in for one program, `keep`. It runs a shell script, which finds
+//! the version that started it in `KEPT`.
+use crate::common::write_script;
+use std::{fs, os::unix::fs::symlink};
+
+pub(super) struct Manager {
+    dir: tempfile::TempDir,
+    /// The search path, with the stand-in in front and version 2 behind it.
+    pub(super) search: String,
+}
+
+impl Manager {
+    /// It chooses version 1 in the project, and version 2 in any other folder.
+    pub(super) fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().display();
+        for version in ["1", "2", "3"] {
+            fs::create_dir(dir.path().join(version)).unwrap();
+            write_script(
+                &dir.path().join(version).join("keep"),
+                &format!("#!/bin/sh\nKEPT={version} exec sh \"$@\"\n"),
+            );
+        }
+        write_script(
+            &dir.path().join("mise"),
+            &format!(
+                r#"#!/bin/sh
+choose() {{
+    if test -e fastgate.toml; then cat '{at}/chosen'; else echo '{at}/2/keep'; fi
+}}
+if test "$(basename "$0")" = mise; then
+    test "$1 $2" = 'which keep' && echo "$PWD" >> '{at}/asked' && choose
+    exit
+fi
+program=$(choose) || program='{at}/2/keep'
+exec "$program" "$@"
+"#
+            ),
+        );
+        fs::create_dir(dir.path().join("shims")).unwrap();
+        symlink(dir.path().join("mise"), dir.path().join("shims/keep")).unwrap();
+        let search = format!("{at}/shims:{at}/2:/usr/local/bin:/usr/bin:/bin");
+        let this = Self { dir, search };
+        this.choose("1");
+        this
+    }
+
+    /// It has no version for the project, so its stand-in starts version 2, which is behind it.
+    pub(super) fn idle() -> Self {
+        let this = Self::new();
+        fs::remove_file(this.dir.path().join("chosen")).unwrap();
+        this
+    }
+
+    pub(super) fn choose(&self, version: &str) {
+        let program = self.dir.path().join(version).join("keep");
+        fs::write(self.dir.path().join("chosen"), program.to_str().unwrap()).unwrap();
+    }
+
+    pub(super) fn asked(&self) -> usize {
+        fs::read_to_string(self.dir.path().join("asked")).map_or(0, |text| text.lines().count())
+    }
+}

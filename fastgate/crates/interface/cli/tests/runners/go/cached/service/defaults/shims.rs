@@ -96,3 +96,49 @@ command = ["sh", "-c", "echo go test"]
     assert_eq!(code, 0, "{again}");
     assert!(again["targets"][0]["reused"].is_null(), "{again}");
 }
+
+/// `go` is the stand-in of a version manager that has no Go for the project.
+fn without_a_version(config: &str) -> Service {
+    let guard = without_go(config);
+    let bin = guard.dir.path().join("bin");
+    common::write_script(&bin.join("mise"), "#!/bin/sh\nexit 1\n");
+    fs::remove_file(bin.join("go")).unwrap();
+    std::os::unix::fs::symlink(bin.join("mise"), bin.join("go")).unwrap();
+    guard
+}
+
+#[test]
+fn a_stand_in_without_a_go_version_costs_no_pass_and_no_warning() {
+    let guard = without_a_version(
+        r#"
+[target.plain]
+runner = "command"
+container-images = ["fixture:1"]
+command = ["sh", "-c", "echo go test"]
+"#,
+    );
+    for state in ["fresh", "reused"] {
+        let (doc, code) = guard.check(&["plain"]);
+        assert_eq!(code, 0, "{doc}");
+        assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc}");
+        assert!(!doc["diagnostics"].to_string().contains("GOFLAGS"), "{doc}");
+    }
+}
+
+#[test]
+fn a_go_command_behind_a_stand_in_without_a_version_says_what_to_do() {
+    let guard = without_a_version(
+        r#"
+[target.tests]
+runner = "command"
+cache-inputs = "never"
+command = ["go", "test", "./..."]
+"#,
+    );
+    let (doc, code) = guard.check(&["tests"]);
+    assert_eq!(code, 3, "{doc}");
+    assert!(
+        doc.to_string().contains("Choose a Go version there"),
+        "{doc}"
+    );
+}
