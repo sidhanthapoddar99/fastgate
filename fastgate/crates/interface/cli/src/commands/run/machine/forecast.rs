@@ -98,9 +98,10 @@ pub(super) fn after_stop(
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
     if cap > most {
         return Some(format!(
-            "the run already had {}, and the next one gets no more for as many threads. Run it on \
-             fewer threads (`threads` on the target, or `[share] cpu`)",
-            bytes(cap)
+            "the run already had {}, and the next run waits for no more than {}. Run it on fewer \
+             threads (`threads` on the target, or `[share] cpu`)",
+            bytes(cap),
+            bytes(most)
         ));
     }
     // A run starts with a little less than the most when other programs hold the rest.
