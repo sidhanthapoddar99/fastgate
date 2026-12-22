@@ -1,6 +1,7 @@
 //! Waits for the end of a slice. Only the directory's unlink proves retirement: a group can be empty
 //! long before systemd removes it.
 
+use crate::isolation::outcome::RetirementError;
 use crate::isolation::systemd::cgroup::{self, unlink::Removal};
 use rustix::fd::OwnedFd;
 use std::sync::Arc;
@@ -27,6 +28,26 @@ pub(super) fn wait_for_unlink(
         removal.wait(remaining);
     }
     true
+}
+
+/// Whether the slice at `pin` ended although a stop of it `failed`. It can end between the caller's
+/// last look and the Stop, and systemd then refuses, because it knows the unit no longer. The
+/// refusal does not prove that, so the failure stands while the cgroup is there.
+pub(in crate::isolation::systemd::scope) fn ended_meanwhile(
+    pin: &Arc<OwnedFd>,
+    failed: RetirementError,
+    deadline: Instant,
+) -> Result<(), RetirementError> {
+    let until = failed.follow_until(deadline);
+    let removed = || {
+        let pin = Arc::clone(pin);
+        cgroup::within(until, move || cgroup::unlinked(&pin)).unwrap_or(false)
+    };
+    if wait_for_unlink(pin, until, removed) {
+        Ok(())
+    } else {
+        Err(failed)
+    }
 }
 
 #[cfg(test)]

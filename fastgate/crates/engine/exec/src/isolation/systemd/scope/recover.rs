@@ -4,7 +4,7 @@
 //! systemd must refuse goes before anything is read, because no unit by that name can exist.
 
 use super::fault::{Fault, Kind};
-use super::{SliceClaim, client, manager, name, stop_object};
+use super::{RetirementError, SliceClaim, client, manager, name, stop_object};
 use rustix::fd::OwnedFd;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -21,7 +21,7 @@ pub(super) fn recover_with(
     run: &str,
     record: &str,
     deadline: Instant,
-    stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+    stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
 ) -> Result<(), Fault> {
     let unchecked = |why: &str| Fault::new(Kind::Unchecked, why);
     let claim: SliceClaim = serde_json::from_str(record)

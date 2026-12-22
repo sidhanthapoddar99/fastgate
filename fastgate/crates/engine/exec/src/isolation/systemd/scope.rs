@@ -227,7 +227,7 @@ impl RunSlice {
     fn stop_with(
         &self,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
     ) -> Result<(), String> {
         // A confirmed start bound this pin to this invocation. An interrupted start must
         // still prove ownership through the manager before it can stop anything.
@@ -525,5 +525,7 @@ fn missing(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod argv_snapshot;
+#[cfg(test)]
+mod late_stop_tests;
 #[cfg(test)]
 mod tests;

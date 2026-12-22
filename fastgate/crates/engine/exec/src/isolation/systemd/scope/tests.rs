@@ -685,7 +685,7 @@ fn replace_at_dispatch(
     object: &str,
     group: &OwnedFd,
     replacement: &mut Option<RunningFixture>,
-) -> Result<(), String> {
+) -> Result<(), RetirementError> {
     *replacement = Some(RunningFixture::start(replace_runner(original)));
     stop_object(object, group, client::default_deadline())
 }

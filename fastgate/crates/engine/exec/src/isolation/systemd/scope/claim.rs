@@ -1,7 +1,7 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
 use super::fault::{Fault, Kind};
-use super::{CGROUP_ROOT, invocation_path, missing};
+use super::{CGROUP_ROOT, RetirementError, invocation_path, missing};
 use crate::isolation::systemd::bus::properties;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::client::{property, valid_invocation};
@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-mod events;
+pub(super) mod events;
 
 /// The name and unique description recorded before submitting a transient slice.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -182,7 +182,7 @@ impl SliceClaim {
         &self,
         dir: &Path,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
     ) -> Result<(), Fault> {
         match self.observe_kept(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
@@ -205,7 +205,7 @@ impl SliceClaim {
         pin: &Arc<OwnedFd>,
         invocation: &str,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), RetirementError>,
     ) -> Result<(), String> {
         let mut read_error = None;
         let mut removed = || {
@@ -224,7 +224,9 @@ impl SliceClaim {
         if removed() {
             return Ok(());
         }
-        stop(&invocation_path::for_invocation(invocation)?, pin)?;
+        if let Err(failed) = stop(&invocation_path::for_invocation(invocation)?, pin) {
+            return events::ended_meanwhile(pin, failed, deadline).map_err(|e| e.to_string());
+        }
         if events::wait_for_unlink(pin, deadline, removed) {
             return Ok(());
         }

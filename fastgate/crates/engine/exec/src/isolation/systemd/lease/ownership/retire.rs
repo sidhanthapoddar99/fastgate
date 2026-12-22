@@ -11,11 +11,6 @@ use rustix::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How long a refused or unsent Stop may still race with collection that systemd had already
-/// begun. A refusal starts no collection, so waiting out the whole cutoff would only delay the
-/// caller.
-const COLLECTION_GRACE: Duration = Duration::from_secs(1);
-
 pub(in crate::isolation::systemd::lease) fn pinned(
     group: OwnedFd,
     invocation: &str,
@@ -98,17 +93,17 @@ fn pinned_with(
     })
 }
 
-/// A Stop that the manager accepted, or that may have reached it without a confirmed reply, is
-/// followed until the cutoff. After a refusal or a request that never left, only a collection
-/// already in progress can unlink the pin, so the wait is short.
+/// A Stop that the manager accepted is followed until the cutoff.
 fn follow_until(
     requested: Result<StopSubmitted, RetirementError>,
     deadline: Instant,
 ) -> (Option<RetirementError>, Instant) {
     match requested {
         Ok(submitted) => (submitted.kill_error, deadline),
-        Err(error) if error.stop_may_be_queued() => (Some(error), deadline),
-        Err(error) => (Some(error), deadline.min(Instant::now() + COLLECTION_GRACE)),
+        Err(error) => {
+            let until = error.follow_until(deadline);
+            (Some(error), until)
+        }
     }
 }
 
@@ -150,6 +145,7 @@ mod wiring_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::isolation::outcome::COLLECTION_GRACE;
     use crate::isolation::systemd::cgroup::unlink::retry_delay;
 
     const POLL: Duration = Duration::from_millis(20);
