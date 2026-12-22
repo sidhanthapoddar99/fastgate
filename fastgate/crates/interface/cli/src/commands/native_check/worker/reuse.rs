@@ -138,7 +138,7 @@ impl<'a> Ground<'a> {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
             builds: BTreeSet::new(),
-            environment: environment(scope.lease.is_some())?,
+            environment: environment(&loaded.root, scope.lease.is_some())?,
             languages: Languages::new(),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
                 .ok()?,
@@ -344,8 +344,9 @@ impl<'a> Ground<'a> {
 
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
 /// sees what the caller's shell or systemd set for one process. A grant gives the tool a temporary
-/// folder of its own, so a look that is not `granted` leaves out the caller's.
-fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
+/// folder of its own, so a look that is not `granted` leaves out the caller's. The search path is
+/// the one the tools of the project at `root` get.
+fn environment(root: &Path, granted: bool) -> Option<BTreeMap<String, String>> {
     let unseen = |name: &str| {
         LAUNCHER_STRIPPED_NAMES.contains(&name) || (!granted && OWN_TMPDIR && name == "TMPDIR")
     };
@@ -357,6 +358,9 @@ fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
     };
     let mut all: BTreeMap<_, _> = std::env::vars_os().map(text).collect::<Option<_>>()?;
     all.retain(|name, _| !unseen(name));
+    if let Some(search) = fastgate_base::search_path::own(root) {
+        all.insert("PATH".into(), search.into_string().ok()?);
+    }
     Some(all)
 }
 

@@ -29,13 +29,13 @@ pub fn hidden_program(
     run_env: &BTreeMap<String, String>,
     name: &str,
 ) -> Option<String> {
-    crate::session::search_path::refused((root, cwd), run_env, name)
+    fastgate_base::search_path::refused((root, cwd), run_env, name)
 }
 
 /// Why a runner must not use `folder`, such as an active virtual environment, when its path holds
 /// a name fastgate never opens.
 pub fn hidden_folder(what: &str, folder: &Path) -> Option<String> {
-    use crate::session::search_path::{RENAME, never_opened};
+    use fastgate_base::search_path::{RENAME, never_opened};
     fastgate_base::forbidden(folder).then(|| {
         format!(
             "{what} names `{}`, and {}. {RENAME}",

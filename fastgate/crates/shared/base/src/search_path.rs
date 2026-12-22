@@ -1,8 +1,9 @@
-//! The search path every workload gets. It is the inherited or configured one without the entries
-//! that differ between two terminals and find no program, so a new terminal keeps the passes of the
-//! last one. The order stays, so each program is still found at its first place.
+//! The search path every workload and every lint, format and type-check tool gets. It is the
+//! inherited or configured one without the entries that differ between two terminals and find no
+//! program, so a new terminal keeps the passes of the last one. The order stays, so each program is
+//! still found at its first place.
 
-use fastgate_base::executable::which;
+use crate::executable::which;
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -13,11 +14,11 @@ const SESSION_FOLDERS: [(&str, &str); 1] = [(".codex", "tmp")];
 /// `search` without its repeated, empty and missing entries, the folders of one agent session and
 /// the private folders fastgate never opens, because no key could name a program found there. A
 /// missing folder inside the project at `root` stays, because the run itself may make it.
-pub(crate) fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
+pub fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
     let mut kept: Vec<PathBuf> = Vec::new();
     for entry in std::env::split_paths(search) {
         if !entry.as_os_str().is_empty()
-            && !fastgate_base::forbidden(&root.join(&entry))
+            && !crate::forbidden(&root.join(&entry))
             && !of_one_session(&entry)
             && !missing(root, &entry)
             && !kept.contains(&entry)
@@ -36,23 +37,16 @@ pub(crate) fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str
 
 /// The entries of `search` that [`tidied`] leaves out because a part of their path is a name
 /// fastgate never opens, such as a virtual environment at `<project>/.env`, in their order.
-pub(crate) fn hidden(root: &Path, search: &OsStr) -> Vec<PathBuf> {
+pub fn hidden(root: &Path, search: &OsStr) -> Vec<PathBuf> {
     std::env::split_paths(search)
-        .filter(|entry| {
-            !entry.as_os_str().is_empty() && fastgate_base::forbidden(&root.join(entry))
-        })
+        .filter(|entry| !entry.as_os_str().is_empty() && crate::forbidden(&root.join(entry)))
         .collect()
 }
 
 /// When [`tidied`] changes which `name` a workload starts from `cwd`: the folder it left out of
 /// `search` that holds `name` before any folder it keeps. It asks a left-out folder only whether
 /// `name` is a program there, and asks nothing when `search` leaves no folder out.
-pub(crate) fn hidden_program(
-    root: &Path,
-    cwd: &Path,
-    search: &OsStr,
-    name: &str,
-) -> Option<PathBuf> {
+pub fn hidden_program(root: &Path, cwd: &Path, search: &OsStr, name: &str) -> Option<PathBuf> {
     let hidden = hidden(root, search);
     if hidden.is_empty() || name.contains(['/', '\\']) {
         return None;
@@ -72,19 +66,19 @@ pub(crate) fn hidden_program(
 }
 
 /// Why [`tidied`] leaves `folder` out: the part of its path that fastgate never opens.
-pub(crate) fn left_out(folder: &Path) -> String {
+pub fn left_out(folder: &Path) -> String {
     format!(
-        "`{}` is left out of every test's `PATH`, because {}",
+        "`{}` is left out of the `PATH` of every test and check tool, because {}",
         folder.display(),
         never_opened(folder)
     )
 }
 
 /// The part of `folder`'s path that fastgate never opens, and why.
-pub(crate) fn never_opened(folder: &Path) -> String {
+pub fn never_opened(folder: &Path) -> String {
     let part = (folder.components())
         .map(|part| Path::new(part.as_os_str()))
-        .find(|part| fastgate_base::forbidden(part))
+        .find(|part| crate::forbidden(part))
         .unwrap_or(folder);
     let part = part.display();
     format!("its path holds `{part}`, a name fastgate never opens since it can hold credentials")
@@ -92,12 +86,12 @@ pub(crate) fn never_opened(folder: &Path) -> String {
 
 /// [`refusal`] when tidying the `PATH` of a workload whose own `env` is `own` changes which
 /// `name` it starts from `cwd`.
-pub(crate) fn refused(
+pub fn refused(
     (root, cwd): (&Path, &Path),
     own: &std::collections::BTreeMap<String, String>,
     name: &str,
 ) -> Option<String> {
-    let fold = |name: &String| fastgate_base::env::fold_name(name.clone()) == "PATH";
+    let fold = |name: &String| crate::env::fold_name(name.clone()) == "PATH";
     let configured = own
         .iter()
         .find(|(name, _)| fold(name))
@@ -107,11 +101,10 @@ pub(crate) fn refused(
 }
 
 /// What to do about a folder [`left_out`] names.
-pub(crate) const RENAME: &str =
-    "Rename the folder, such as a virtual environment at `.env` to `.venv`.";
+pub const RENAME: &str = "Rename the folder, such as a virtual environment at `.env` to `.venv`.";
 
 /// The refusal of a workload whose `name` [`hidden_program`] found in `folder`.
-pub(crate) fn refusal(folder: &Path, name: &str) -> String {
+pub fn refusal(folder: &Path, name: &str) -> String {
     format!(
         "{}. It holds `{name}`, so the run would start another `{name}` than your shell does. \
          {RENAME}",
@@ -120,10 +113,17 @@ pub(crate) fn refusal(folder: &Path, name: &str) -> String {
 }
 
 /// The search path a workload starts from: the configured one, else fastgate's own.
-pub(super) fn of(configured: Option<&String>) -> Option<OsString> {
+pub fn of(configured: Option<&String>) -> Option<OsString> {
     configured
         .map(OsString::from)
         .or_else(|| std::env::var_os("PATH"))
+}
+
+/// fastgate's own `PATH` as a tool for the project at `root` gets it: [`tidied`], or as it is when
+/// it cannot be tidied, because a tool without a `PATH` would search other places.
+pub fn own(root: &Path) -> Option<OsString> {
+    let search = std::env::var_os("PATH")?;
+    Some(tidied(root, &search).map_or(search, OsString::from))
 }
 
 fn of_one_session(entry: &Path) -> bool {
@@ -210,29 +210,17 @@ mod tests {
                 std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
             let search = |order: [&PathBuf; 2]| std::env::join_paths(order).unwrap();
-            let first = crate::session::search_path::hidden_program(
-                root,
-                root,
-                &search([&hidden, &kept]),
-                "tool",
-            );
+            let first =
+                crate::search_path::hidden_program(root, root, &search([&hidden, &kept]), "tool");
             assert_eq!(first, Some(hidden.clone()));
-            let after = crate::session::search_path::hidden_program(
-                root,
-                root,
-                &search([&kept, &hidden]),
-                "tool",
-            );
+            let after =
+                crate::search_path::hidden_program(root, root, &search([&kept, &hidden]), "tool");
             assert_eq!(after, None);
-            let elsewhere = crate::session::search_path::hidden_program(
-                root,
-                root,
-                &search([&hidden, &kept]),
-                "other",
-            );
+            let elsewhere =
+                crate::search_path::hidden_program(root, root, &search([&hidden, &kept]), "other");
             assert_eq!(elsewhere, None);
             assert_eq!(
-                crate::session::search_path::hidden(root, &search([&kept, &hidden])),
+                crate::search_path::hidden(root, &search([&kept, &hidden])),
                 [hidden]
             );
         }

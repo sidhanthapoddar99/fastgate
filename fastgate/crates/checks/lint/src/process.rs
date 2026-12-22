@@ -35,12 +35,13 @@ pub(crate) fn run(
     }
 }
 
-/// The child's command: `argv` started in `cwd`, with the settings every tool takes and then the
-/// tool's own. A version manager in front of the tool only asks, whatever the tool's settings say,
-/// so a pinned version that is not installed fails and nothing is downloaded.
+/// The child's command: `argv` started in `cwd` for the project at `root`, with the search path and
+/// the settings every tool takes and then the tool's own. A version manager in front of the tool
+/// only asks, whatever the tool's settings say, so a pinned version that is not installed fails and
+/// nothing is downloaded.
 pub(crate) fn command(
     argv: &[String],
-    cwd: &Path,
+    (root, cwd): (&Path, &Path),
     configure: impl FnOnce(&mut Command),
 ) -> Result<Command, Failed> {
     let (program, args) = argv
@@ -50,6 +51,9 @@ pub(crate) fn command(
     command.args(args).current_dir(cwd);
     for name in crate::tools::removed_env() {
         command.env_remove(name);
+    }
+    if let Some(search) = fastgate_base::search_path::own(root) {
+        command.env("PATH", search);
     }
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
     configure(&mut command);
@@ -67,7 +71,7 @@ mod tests {
         limit: Duration,
         configure: impl FnOnce(&mut Command),
     ) -> Result<Output, Failed> {
-        let command = command(argv, Path::new("."), configure)?;
+        let command = command(argv, (Path::new("."), Path::new(".")), configure)?;
         run(&command, 1, limit, Control::default())
     }
 
@@ -75,7 +79,7 @@ mod tests {
     #[test]
     fn a_tool_never_sees_what_a_shell_sets_for_each_process() {
         let argv = ["/usr/bin/env".to_owned()];
-        let command = command(&argv, Path::new("."), |_| {}).expect("a command");
+        let command = command(&argv, (Path::new("."), Path::new(".")), |_| {}).expect("a command");
         for name in fastgate_base::env::LAUNCHER_STRIPPED_NAMES {
             let removed =
                 |(key, value): (&std::ffi::OsStr, Option<_>)| key == name && value.is_none();

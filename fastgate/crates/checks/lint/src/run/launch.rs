@@ -7,6 +7,7 @@ use crate::inputs::receipt::{FileReceipt, failed_at};
 use crate::inputs::{Roots, config_pins::ConfigPins};
 use crate::language::{self, Toolchain};
 use crate::tools::{self, js::packages};
+use fastgate_base::search_path;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
 use fastgate_workspace::check::Unit;
@@ -30,14 +31,12 @@ impl Inputs {
         ctx: &Ctx<'_>,
         toolchain: Option<&dyn Toolchain>,
     ) -> invoke::Result<Self> {
-        let entries = Entries::resolve(unit, ctx.root, toolchain).map_err(|_| {
-            invoke::error(
-                &code::TOOL_MISSING,
-                format!(
-                    "{}: the configured tool or launcher could not be resolved",
-                    unit.name
-                ),
-            )
+        let entries = Entries::resolve(unit, ctx.root, toolchain).map_err(|why| {
+            let why = told(
+                &why,
+                "the configured tool or launcher could not be resolved",
+            );
+            invoke::error(&code::TOOL_MISSING, format!("{}: {why}", unit.name))
         })?;
         let bind = || -> io::Result<FileReceipt> {
             let cwd = unit.cwd(ctx.root);
@@ -63,8 +62,9 @@ impl Inputs {
             }
             Ok(receipt)
         };
-        let receipt = bind().map_err(|_| {
-            invoke::unreadable(unit, "the native launch inputs could not be verified")
+        let receipt = bind().map_err(|why| {
+            let why = told(&why, "the native launch inputs could not be verified");
+            invoke::unreadable(unit, &why)
         })?;
         Ok(Self { entries, receipt })
     }
@@ -205,7 +205,7 @@ impl InputPaths {
     ) -> io::Result<Self> {
         let mut paths = Self::default();
         let bun = if let Some(launcher) = &entries.launcher {
-            program_inputs(launcher, cwd, false, &mut paths.files)?;
+            program_inputs(launcher, (root, cwd), false, &mut paths.files)?;
             if standalone {
                 packages::inputs(launcher, &mut paths)?;
             }
@@ -214,7 +214,12 @@ impl InputPaths {
             false
         };
         let bun_replaces_node = bun && unit.launcher.iter().any(|flag| flag == "--bun");
-        program_inputs(&entries.tool, cwd, bun_replaces_node, &mut paths.files)?;
+        program_inputs(
+            &entries.tool,
+            (root, cwd),
+            bun_replaces_node,
+            &mut paths.files,
+        )?;
         if standalone {
             packages::inputs(&entries.tool, &mut paths)?;
         }
@@ -280,7 +285,7 @@ impl Entries {
         let launcher = unit
             .launcher
             .first()
-            .map(|name| program(&cwd, name, true))
+            .map(|name| program((root, &cwd), name, true))
             .transpose()?;
         let name = unit.executable.as_deref().unwrap_or(unit.tool.executable());
         let installed = if name.contains('/') {
@@ -305,13 +310,41 @@ impl Entries {
             .map(|toolchain| toolchain.program(unit.tool));
         let tool = match pinned.or(installed) {
             Some(path) => path,
-            None => program(&cwd, name, launcher.is_none())?,
+            None => program((root, &cwd), name, launcher.is_none())?,
         };
         Ok(Self { launcher, tool })
     }
 }
 
-pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+/// The refusal of a program that only a private folder puts first on `PATH`, in words for a person.
+#[derive(Debug)]
+struct Hidden(String);
+
+impl std::fmt::Display for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Hidden {}
+
+/// The words of [`Hidden`] when `why` is one, else `otherwise`.
+fn told(why: &io::Error, otherwise: &str) -> String {
+    let hidden = why.get_ref().is_some_and(|inner| inner.is::<Hidden>());
+    if hidden {
+        why.to_string()
+    } else {
+        otherwise.into()
+    }
+}
+
+/// The program `name` starts from `cwd` in the project at `root`, on the search path its tools get.
+/// A program that this path leaves out is refused, because a later one of its name is another.
+pub(crate) fn program(
+    (root, cwd): (&Path, &Path),
+    name: &str,
+    executable: bool,
+) -> io::Result<PathBuf> {
     if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         let path = cwd.join(name);
         if path
@@ -322,7 +355,13 @@ pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<Pa
         }
         return candidate(path, executable).ok_or_else(invalid);
     }
-    let path = std::env::var_os("PATH").ok_or_else(invalid)?;
+    let own = std::env::var_os("PATH").ok_or_else(invalid)?;
+    if let Some(folder) = search_path::hidden_program(root, cwd, &own, name) {
+        return Err(io::Error::other(Hidden(search_path::refusal(
+            &folder, name,
+        ))));
+    }
+    let path = search_path::own(root).ok_or_else(invalid)?;
     std::env::split_paths(&path)
         .find_map(|dir| candidate(cwd.join(dir).join(name), true))
         .ok_or_else(invalid)
@@ -354,7 +393,7 @@ fn candidate(path: PathBuf, executable: bool) -> Option<PathBuf> {
 
 fn program_inputs(
     path: &Path,
-    cwd: &Path,
+    (root, cwd): (&Path, &Path),
     bun_replaces_node: bool,
     files: &mut BTreeSet<String>,
 ) -> io::Result<()> {
@@ -378,7 +417,7 @@ fn program_inputs(
                 if interpreter == Path::new("/usr/bin/env") {
                     let name = env_program(&head)?;
                     if !bun_replaces_node || name != "node" {
-                        pending.push(program(cwd, name, true)?);
+                        pending.push(program((root, cwd), name, true)?);
                     }
                 }
                 pending.push(interpreter);

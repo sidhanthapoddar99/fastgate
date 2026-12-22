@@ -75,7 +75,7 @@ pub fn choose(unit: &Unit, root: &Path, keeps_tsc: bool) -> Choice {
     if let Some(why) = refused_setup(&setup, &cwd, root) {
         return Choice::Tsc(Some(why));
     }
-    let (bun, version) = match found(&cwd) {
+    let (bun, version) = match found(root, &cwd) {
         Ok(found) => found,
         Err(why) => {
             return Choice::Tsc(Some(format!(
@@ -372,8 +372,8 @@ fn asked(bun: &Path, dir: &Path, words: &[&str]) -> Result<String, String> {
         .chain(words.iter().copied())
         .map(str::to_owned)
         .collect();
-    let command =
-        crate::process::command(&argv, dir, |_| {}).map_err(|_| "Bun did not start".to_owned())?;
+    let command = crate::process::command(&argv, (dir, dir), |_| {})
+        .map_err(|_| "Bun did not start".to_owned())?;
     let out = crate::process::run(&command, 1, PATIENCE, crate::run::Control::default()).map_err(
         |failed| match failed {
             Failed::Timeout(_) => format!(
@@ -393,8 +393,8 @@ fn asked(bun: &Path, dir: &Path, words: &[&str]) -> Result<String, String> {
 
 /// The `bun` on `PATH` and the version it prints, asked in the unit's folder so that a shim follows
 /// the project's pin.
-fn found(cwd: &Path) -> Result<(PathBuf, String), String> {
-    let bun = program(cwd, "bun", true).map_err(|_| "no Bun on PATH")?;
+fn found(root: &Path, cwd: &Path) -> Result<(PathBuf, String), String> {
+    let bun = program((root, cwd), "bun", true).map_err(|_| "no Bun on PATH")?;
     let version = ask(&bun, Some(cwd), &["--version"])?;
     Ok((bun, version))
 }

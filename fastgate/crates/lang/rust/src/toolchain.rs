@@ -55,7 +55,12 @@ impl Toolchain for Launch {
     }
 
     fn apply(&self, command: &mut Command) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        // The search path the command already has, because it is the one its pass is kept under.
+        let set = command.get_envs().find(|(name, _)| *name == "PATH");
+        let path = set.and_then(|(_, value)| value).map(OsStr::to_owned);
+        let path = path
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
         if let Ok(path) = std::env::join_paths(
             std::iter::once(self.bin.clone()).chain(std::env::split_paths(&path)),
         ) {

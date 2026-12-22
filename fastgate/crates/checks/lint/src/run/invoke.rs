@@ -127,7 +127,7 @@ fn command(
             .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
     }
     let configure = environment(unit, ctx, env, toolchain);
-    process::command(&argv, &cwd, configure).map_err(|f| failed(unit, f))
+    process::command(&argv, (ctx.root, &cwd), configure).map_err(|f| failed(unit, f))
 }
 
 /// Whether `launcher` takes the next word as the name of a package task when the package defines
