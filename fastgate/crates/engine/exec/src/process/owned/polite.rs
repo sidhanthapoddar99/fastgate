@@ -39,10 +39,14 @@ impl Drop for SigchldPipe {
     }
 }
 
-/// Sends one `SIGTERM` to the owned tree and waits up to `grace` for it to empty on kernel events.
-/// Returns `true` when the tree is already empty, or `false` when the caller must escalate to
-/// `SIGKILL`.
-pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, unguarded: bool, grace: Duration) -> bool {
+/// How soon a look that could not settle whether anything still runs is repeated.
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
+
+/// Sends one `SIGTERM` to the owned tree and waits up to `grace`, counted from here, for it to
+/// empty on kernel events. Returns `true` when the tree is already empty, or `false` when the
+/// caller must escalate to `SIGKILL`.
+pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
     super::linux::reap_exited_children();
     if grace.is_zero() {
         return false;
@@ -50,21 +54,72 @@ pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, unguarded: bool, grace:
     let Ok(sigchld) = SigchldPipe::open() else {
         return false;
     };
-    let mut events = slice.and_then(open_events);
-    if tree_empty(&mut events) {
+    let mut tree = RunTree {
+        slice,
+        deadline,
+        sigchld,
+        events: slice.and_then(open_events),
+    };
+    fastgate_base::bounded_io::within(Some(deadline), || stop_until(&mut tree, deadline))
+}
+
+/// What the stop loop does to a tree.
+trait Tree {
+    /// Looks once at what is left, and keeps what it saw in `looks`.
+    fn left(&mut self, looks: &mut Looks) -> Left;
+    /// Asks every process of the tree to end.
+    fn ask(&mut self);
+    /// Waits for an event, up to `limit`. False when it could not wait.
+    fn wait(&mut self, limit: Duration) -> bool;
+}
+
+fn stop_until(tree: &mut impl Tree, deadline: Instant) -> bool {
+    if tree.left(&mut Looks::default()) == Left::Nothing {
         return true;
     }
-    signal_once(slice, unguarded);
-    let deadline = Instant::now() + grace;
+    tree.ask();
+    // Fresh, because asking can have found a process that the look before it missed.
+    let mut looks = Looks::default();
     loop {
-        sigchld.drain();
-        if tree_empty(&mut events) {
-            return true;
-        }
+        let left = tree.left(&mut looks);
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || !wait_event(&sigchld, events.as_ref(), remaining) {
+        let limit = match left {
+            Left::Nothing => return true,
+            Left::Unsure => remaining.min(LOOK_AGAIN),
+            Left::Running => remaining,
+        };
+        if remaining.is_zero() || !tree.wait(limit) {
             return false;
         }
+    }
+}
+
+struct RunTree<'a> {
+    slice: Option<&'a scope::RunSlice>,
+    deadline: Instant,
+    sigchld: SigchldPipe,
+    events: Option<File>,
+}
+
+impl Tree for RunTree<'_> {
+    fn left(&mut self, looks: &mut Looks) -> Left {
+        self.sigchld.drain();
+        super::linux::reap_exited_children();
+        if !cgroup_empty(&mut self.events) || !super::children().is_empty() {
+            return looks.running();
+        }
+        if tree::no_children() == Ok(true) {
+            return Left::Nothing;
+        }
+        looks.settle(tree::look_until(self.deadline))
+    }
+
+    fn ask(&mut self) {
+        signal_all(self.slice, self.deadline);
+    }
+
+    fn wait(&mut self, limit: Duration) -> bool {
+        wait_event(&self.sigchld, self.events.as_ref(), limit)
     }
 }
 
@@ -103,85 +158,111 @@ fn cgroup_empty(events: &mut Option<File>) -> bool {
     }
 }
 
-fn tree_empty(events: &mut Option<File>) -> bool {
-    super::linux::reap_exited_children();
-    let empty_cgroup = cgroup_empty(events);
-    empty_cgroup && super::children().is_empty() && tree::no_children() == Ok(true)
+/// What a stop still has to wait for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Nothing,
+    /// No process was seen running, but that is not settled yet. No event may announce it.
+    Unsure,
+    Running,
 }
 
-fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
-    let direct = super::children();
-    let mut pids = BTreeSet::new();
-    for &pid in &direct {
-        if let Ok(pid) = u32::try_from(pid) {
-            pids.insert(pid);
+/// The looks at a tree whose last children may have ended while the threads that own them have not
+/// collected their exits. The kernel sends nothing when that happens, so only a look can tell.
+#[derive(Default)]
+struct Looks {
+    /// The ended children of the last look, when it saw nothing running.
+    ended: Option<BTreeSet<u32>>,
+}
+
+impl Looks {
+    /// One look can miss a process that was forked during it, by a parent that ended before its
+    /// own entry was read. A second look that finds only children the first one saw ended settles
+    /// it, because an ended process forks nothing and every orphan becomes a child of this one.
+    fn settle(&mut self, look: tree::Look) -> Left {
+        if !look.live.is_empty() {
+            return self.running();
+        }
+        if !look.whole || look.ended.is_empty() {
+            self.ended = None;
+            return Left::Unsure;
+        }
+        let seen = self.ended.replace(look.ended);
+        match (seen, &self.ended) {
+            (Some(before), Some(now)) if now.is_subset(&before) => Left::Nothing,
+            _ => Left::Unsure,
         }
     }
+
+    /// Something still runs and may fork, so no look before this one counts.
+    fn running(&mut self) -> Left {
+        self.ended = None;
+        Left::Running
+    }
+}
+
+/// Sends `SIGTERM` once to each process the stop waits for: the slice's, and each live descendant,
+/// such as a database's build script, which runs beside the slice.
+fn signal_all(slice: Option<&scope::RunSlice>, deadline: Instant) {
+    let direct = super::children();
+    let missed = ask_all(
+        deadline,
+        || running(slice, deadline),
+        |pid| {
+            members::signal_descendants_best_effort([pid], Signal::TERM)
+                .1
+                .is_none()
+        },
+    );
+    // A child whose own signal failed is still held by its register, so its ID is its own. The
+    // rest of its group is not proved to be this run's.
+    for pid in direct {
+        if Instant::now() < deadline && u32::try_from(pid).is_ok_and(|pid| missed.contains(&pid)) {
+            super::linux::terminate_child_leader(pid);
+        }
+    }
+}
+
+/// Asks each process `running` lists once, and returns those that `ask` could not reach. A process
+/// asked here can have forked just before, so the search repeats until it finds nobody new. No
+/// search and no signal starts after `deadline`.
+fn ask_all(
+    deadline: Instant,
+    mut running: impl FnMut() -> BTreeSet<u32>,
+    mut ask: impl FnMut(u32) -> bool,
+) -> BTreeSet<u32> {
+    let mut asked = BTreeSet::new();
+    let mut missed = BTreeSet::new();
+    while Instant::now() < deadline {
+        let new: Vec<u32> = running().difference(&asked).copied().collect();
+        if new.is_empty() {
+            break;
+        }
+        for pid in new {
+            if Instant::now() >= deadline {
+                return missed;
+            }
+            if !ask(pid) {
+                missed.insert(pid);
+            }
+            asked.insert(pid);
+        }
+    }
+    missed
+}
+
+fn running(slice: Option<&scope::RunSlice>, deadline: Instant) -> BTreeSet<u32> {
+    let mut pids: BTreeSet<u32> = super::children()
+        .into_iter()
+        .filter_map(|pid| u32::try_from(pid).ok())
+        .collect();
     if let Some(slice) = slice
         && let Ok(in_slice) = slice_members::members(&slice.dir)
     {
         pids.extend(in_slice);
     }
-    if unguarded {
-        let (live, _) = tree::leftovers();
-        pids.extend(live.into_iter().map(|proc| proc.pid));
-    }
-    let (delivered, err) = members::signal_descendants_best_effort(pids, Signal::TERM);
-    if err.is_some() {
-        for action in fallback_actions(&direct, &delivered, |pid| {
-            i32::try_from(pid)
-                .ok()
-                .and_then(|raw| tree::group_start(raw).ok().flatten())
-                .map(|(group, _)| group)
-        }) {
-            match action {
-                Fallback::Group(pid) => {
-                    super::linux::terminate_child(pid);
-                }
-                Fallback::Leader(pid) => {
-                    super::linux::terminate_child_leader(pid);
-                }
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fallback {
-    /// No member of `pid`'s process group received `SIGTERM` yet; safe to signal the group.
-    Group(i32),
-    /// A same-group helper already received `SIGTERM` (or a delivered PID's group could not be
-    /// proven distinct); retry only the held leader PID to avoid repeating `SIGTERM` to helpers.
-    Leader(i32),
-}
-
-fn fallback_actions(
-    direct: &BTreeSet<i32>,
-    delivered: &BTreeSet<u32>,
-    mut group_of: impl FnMut(u32) -> Option<i32>,
-) -> Vec<Fallback> {
-    let mut delivered_groups = BTreeSet::new();
-    let mut unknown_group = false;
-    for &pid in delivered {
-        match group_of(pid) {
-            Some(group) => {
-                delivered_groups.insert(group);
-            }
-            None => unknown_group = true,
-        }
-    }
-    direct
-        .iter()
-        .copied()
-        .filter(|&pid| u32::try_from(pid).is_ok_and(|raw| !delivered.contains(&raw)))
-        .map(|pid| {
-            if unknown_group || delivered_groups.contains(&pid) {
-                Fallback::Leader(pid)
-            } else {
-                Fallback::Group(pid)
-            }
-        })
-        .collect()
+    pids.extend(tree::look_until(deadline).live);
+    pids
 }
 
 fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration) -> bool {
@@ -205,29 +286,5 @@ fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Fallback, fallback_actions};
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn failed_leader_with_successful_same_group_helper_retries_leader_only() {
-        let direct = BTreeSet::from([100, 200, 300]);
-        // Leader 100 failed, same-group helper 101 succeeded; leader 200 succeeded;
-        // leader 300 had no deliveries in its group.
-        let delivered = BTreeSet::from([101, 200]);
-        let actions = fallback_actions(&direct, &delivered, |pid| match pid {
-            101 => Some(100),
-            200 => Some(200),
-            _ => None,
-        });
-        assert_eq!(actions, vec![Fallback::Leader(100), Fallback::Group(300)]);
-    }
-
-    #[test]
-    fn unreadable_delivered_group_falls_back_to_leader_only_never_group() {
-        let direct = BTreeSet::from([100]);
-        let delivered = BTreeSet::from([101]);
-        let actions = fallback_actions(&direct, &delivered, |_| None);
-        assert_eq!(actions, vec![Fallback::Leader(100)]);
-    }
-}
+#[path = "polite_tests.rs"]
+mod tests;
