@@ -149,7 +149,7 @@ fn work(
         drawn: &worker.drawn(),
         moved: std::cell::Cell::new(false),
     };
-    work.run(tests, &binding, report)?;
+    work.run(&lease, tests, &binding, report)?;
     Ok(machine.warnings)
 }
 
@@ -300,7 +300,7 @@ impl Coordinator<'_, '_> {
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
         if selected && left.targets.is_empty() {
-            match self.look(&tests, &answered, (&id, &binding))? {
+            match self.look(&tests, &answered, (&id, &binding), interrupt)? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
                     return Ok(());

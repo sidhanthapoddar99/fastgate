@@ -382,6 +382,7 @@ impl Pick {
         let keeps = |job: &Job<'_>| {
             let unit = loaded.project.target.get(&job.unit.name);
             matches!(job.scope, Scope::Full)
+                && fastgate_lint::tools::keeps_pass(job.unit.tool)
                 && unit.is_none_or(|unit| unit.value.cache_inputs != CacheInputs::Never)
         };
         self.no_work(loaded) || self.jobs(loaded).iter().all(keeps)

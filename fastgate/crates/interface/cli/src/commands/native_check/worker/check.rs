@@ -82,16 +82,17 @@ pub(in crate::commands::native_check) fn check(
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
     jobs.retain(|job| !given(&shared, job));
+    // Another rung's passes may have answered every unit already. A look that cannot answer every
+    // unit would only be made again under the grant.
+    let looks = scope.lease.is_none() && !jobs.is_empty();
+    let may = || pick.may_be_answered(loaded) && Results::holds_a_pass(home, project);
+    if looks && !may() {
+        return Ok(Looked::Left(BTreeSet::new()));
+    }
     let ground = Ground::of(loaded, &jobs, observed, scope, repo);
-    // Another rung's passes may have answered every unit already.
-    if scope.lease.is_none() && !jobs.is_empty() {
-        // A look that cannot answer every unit would only be made again under the grant.
-        let may = ground
-            .as_ref()
-            .is_some_and(|ground| ground.holds_all(&jobs));
-        if !may || !Results::holds_a_pass(home, project) {
-            return Ok(Looked::Left(BTreeSet::new()));
-        }
+    let holds = |ground: &Ground<'_>| ground.holds_all(&jobs);
+    if looks && !ground.as_ref().is_some_and(holds) {
+        return Ok(Looked::Left(BTreeSet::new()));
     }
     let mut answers = ground.as_ref().and_then(|ground| ground.look());
     let mut answered = answers

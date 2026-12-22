@@ -24,8 +24,10 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::time::{Duration, Instant};
+
+/// The rungs that native checks run on, in the gate's order.
+pub(super) const NATIVE: [(&str, Kind); 2] = [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)];
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
@@ -36,7 +38,7 @@ pub(super) struct Work<'a, 'b> {
     pub(super) project: &'a ProjectId,
     pub(super) queue: &'a Queue,
     pub(super) run: &'a RunId,
-    /// Without one the rungs start nothing: each is answered from stored passes, or left.
+    /// Without one no tool starts: a native check is answered from stored passes, or left.
     pub(super) lease: Option<&'a Lease>,
     /// What the gate's supervisor settled before it asked the queue.
     pub(super) answered: &'a Answered,
@@ -48,7 +50,7 @@ pub(super) struct Work<'a, 'b> {
 
 /// A native rung's outcome, and the native units whose config files its pick found changed, when it
 /// made one.
-type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
+pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
 
 /// Something of a rung is left to run, and there is no grant to run it under. Holds the units that
 /// were drawn for a verification sample.
@@ -68,6 +70,7 @@ impl Work<'_, '_> {
     /// Runs the requested rungs in order under the grant, up to one that stops the gate.
     pub(super) fn run(
         &self,
+        lease: &Lease,
         tests: Result<Picked, Failure>,
         binding: &str,
         report: &mut Report,
@@ -88,8 +91,7 @@ impl Work<'_, '_> {
                     self.verify_test_selection(binding)?;
                 }
                 let given = (&mut tests, &mut report.leaf_insight_memory);
-                self.rung(index, picks.as_ref(), clippy.as_mut(), given)
-                    .map_err(|Left(_)| fault("a gate rung under a grant left units to run"))?
+                self.rung(lease, index, picks.as_ref(), clippy.as_mut(), given)?
             };
             row.write_bytes = fastgate_exec::process::writes::by_ended_children()
                 .zip(written)
@@ -104,34 +106,13 @@ impl Work<'_, '_> {
         Ok(())
     }
 
-    /// The row of each of `rungs` when stored passes and the built-in check alone pass them all.
-    /// The first rung that is not green ends the look, so it never reports another gate.
-    pub(super) fn look(
-        &self,
-        tests: &Picked,
-        picks: Option<&[Pick; 2]>,
-        rungs: Range<usize>,
-    ) -> Result<Vec<(usize, Row)>, Left> {
-        let mut clippy = picks.and_then(|picks| self.shared_clippy(picks));
-        let mut tests = Some(Ok(tests.clone()));
-        let mut rows = Vec::new();
-        for index in rungs {
-            let given = (&mut tests, &mut Vec::new());
-            let row = self.rung(index, picks, clippy.as_mut(), given)?;
-            if !row.status.passes() {
-                return Err(Left(BTreeSet::new()));
-            }
-            rows.push((index, row));
-        }
-        Ok(rows)
-    }
-
-    fn shared_clippy<'p>(&'p self, picks: &'p [Pick; 2]) -> Option<SharedClippy<'p>> {
+    pub(super) fn shared_clippy<'p>(&'p self, picks: &'p [Pick; 2]) -> Option<SharedClippy<'p>> {
         SharedClippy::new(&self.inputs.loaded, picks, self.scope())
     }
 
     fn rung(
         &self,
+        lease: &Lease,
         index: usize,
         picks: Option<&[Pick; 2]>,
         clippy: Option<&mut SharedClippy<'_>>,
@@ -139,59 +120,58 @@ impl Work<'_, '_> {
             &mut Option<Result<Picked, Failure>>,
             &mut Vec<fastgate_analytics::insights::MemorySample>,
         ),
-    ) -> Result<Row, Left> {
+    ) -> Result<Row, Failure> {
         let start = Instant::now();
         // The tests time their own stages.
         let _check =
             (index != TESTS).then(|| fastgate_base::trace::target_span("check_run", RUNGS[index]));
         match index {
-            0 | 1 => self.native_row(index, picks, clippy, start),
+            0 | 1 => self.native_row(lease, index, picks, clippy, start),
             TESTS => {
-                let outcome = self.test(tests.take().expect("one test rung"), memory);
+                let outcome = self.test(lease, tests.take().expect("one test rung"), memory);
                 Ok(Row::outcome("run", outcome, start.elapsed()))
             }
-            _ => self.check_row(start),
+            _ => Ok(self.check_row(lease, start)),
         }
     }
 
     /// The row of the check rung, selected from the tree as this rung finds it, not as the tests
-    /// found it. Without a grant nothing ran, and the look asks at its end whether the tree moved.
-    fn check_row(&self, start: Instant) -> Result<Row, Left> {
-        let found = match self.lease {
-            Some(_) => match self.inputs.current(self.args, self.mode) {
-                Ok(found) => Some(found),
-                Err(failure) => return Ok(Row::outcome("check", Err(failure), start.elapsed())),
-            },
-            None => None,
+    /// found it.
+    fn check_row(&self, lease: &Lease, start: Instant) -> Row {
+        let current = match self.inputs.current(self.args, self.mode) {
+            Ok(current) => current,
+            Err(failure) => return Row::outcome("check", Err(failure), start.elapsed()),
         };
-        let current = found.as_ref().unwrap_or(self.inputs);
         let row = Row::outcome("check", current.check(), start.elapsed());
         let commands = current.commands(self.mode, &[Rung::Check], None);
-        let commands = self.commands_row((&current.loaded, commands.transpose()), start)?;
-        Ok(match commands {
+        let commands = (&current.loaded, commands.transpose());
+        match self.commands_row(lease, commands, start) {
             Some(commands) => row.with_commands(commands),
             None => row,
-        })
+        }
     }
 
     /// The row of native rung `index`, lint or typecheck, joined to its command units.
     fn native_row(
         &self,
+        lease: &Lease,
         index: usize,
         picks: Option<&[Pick; 2]>,
         mut clippy: Option<&mut SharedClippy<'_>>,
         start: Instant,
-    ) -> Result<Row, Left> {
-        let (name, kind) = [("lint", Kind::Lint), ("typecheck", Kind::Typecheck)][index];
+    ) -> Result<Row, Failure> {
+        let (name, kind) = NATIVE[index];
         let prepared = picks.map(|picks| &picks[index]);
-        let (outcome, configs) = self.native(kind, prepared, clippy.as_deref_mut())?;
+        let (outcome, configs) = self
+            .native(kind, prepared, clippy.as_deref_mut())
+            .map_err(|Left(_)| fault("a gate rung under a grant left units to run"))?;
         let commands = self
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
         let native = Row::outcome(name, outcome, start.elapsed());
-        let commands = self.commands_row((&self.inputs.loaded, commands.transpose()), start)?;
-        // Without a grant they answered from stored passes, so no process ran.
-        let ran = commands.is_some() && self.lease.is_some();
+        let commands = (&self.inputs.loaded, commands.transpose());
+        let commands = self.commands_row(lease, commands, start);
+        let ran = commands.is_some();
         if ran {
             self.moved.set(true);
             if let Some(clippy) = clippy.as_deref() {
@@ -222,28 +202,27 @@ impl Work<'_, '_> {
     /// The row of the rung's command units, run by the test runner inside the gate's lease.
     fn commands_row(
         &self,
+        lease: &Lease,
         (loaded, commands): (&Loaded, Option<Result<Picked, Failure>>),
         start: Instant,
-    ) -> Result<Option<Row>, Left> {
-        let picked = match commands {
-            None => return Ok(None),
-            Some(Err(why)) => return Ok(Some(Row::outcome("run", Err(why), start.elapsed()))),
-            Some(Ok(picked)) => picked,
-        };
-        let tests = run::Tests {
+    ) -> Option<Row> {
+        let outcome = commands?.and_then(|picked| {
+            let tests = self.tests(loaded, &picked);
+            let answered = tests.look(self.queue, self.drawn);
+            tests.run(self.ctx, (self.queue, lease), (&answered, false))
+        });
+        Some(Row::outcome("run", outcome, start.elapsed()))
+    }
+
+    /// The run of `picked`, test targets or the command units of a rung.
+    pub(super) fn tests<'t>(&'t self, loaded: &'t Loaded, picked: &'t Picked) -> run::Tests<'t> {
+        run::Tests {
             args: self.args,
             loaded,
-            picked: &picked,
+            picked,
             home: self.home,
             project: self.project,
-        };
-        let answered = tests.look(self.queue, self.drawn);
-        let outcome = match self.lease {
-            Some(lease) => tests.run(self.ctx, (self.queue, lease), (&answered, false)),
-            None if tests.left(&answered).targets.is_empty() => tests.reused(self.ctx, &answered),
-            None => return Err(Left(answered.sampled)),
-        };
-        Ok(Some(Row::outcome("run", outcome, start.elapsed())))
+        }
     }
 
     /// `row`, a native rung that kept a pass with the lint rung's Clippy evidence, once its command
@@ -272,7 +251,7 @@ impl Work<'_, '_> {
 
     /// The rung's native outcome, and the native units whose config files its pick found changed,
     /// when it made one.
-    fn native(
+    pub(super) fn native(
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
@@ -332,6 +311,7 @@ impl Work<'_, '_> {
 
     fn test(
         &self,
+        lease: &Lease,
         picked: Result<Picked, Failure>,
         memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
     ) -> Result<Outcome, Failure> {
@@ -342,19 +322,10 @@ impl Work<'_, '_> {
                 insight_receipts: Some(&receipts),
                 ..self.ctx.clone()
             };
-            let tests = run::Tests {
-                args: self.args,
-                loaded: &self.inputs.loaded,
-                picked: &picked,
-                home: self.home,
-                project: self.project,
-            };
             let given = (self.answered, self.moved.get());
-            let outcome = match self.lease {
-                Some(lease) => tests.run(&ctx, (self.queue, lease), given)?,
-                // The gate looks at its other rungs only once every test is answered.
-                None => tests.reused(&ctx, self.answered)?,
-            };
+            let outcome =
+                self.tests(&self.inputs.loaded, &picked)
+                    .run(&ctx, (self.queue, lease), given)?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

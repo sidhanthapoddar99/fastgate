@@ -169,6 +169,11 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
         .or_else(|| crate::language::of(tool)?.pass_reads(tool))
 }
 
+/// Whether a pass of `tool` is kept at all.
+pub fn keeps_pass(tool: Tool) -> bool {
+    pass_reads(tool).is_some()
+}
+
 /// The virtual environment whose packages the tool loads, when one of its programs or variables
 /// names it.
 pub(crate) use python::launch::environment_of;

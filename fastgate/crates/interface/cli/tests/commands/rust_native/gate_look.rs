@@ -85,6 +85,36 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     assert!(doc["lease"].is_string(), "{doc:#}");
 }
 
+/// How often the history and the logs hold a run of each target of the gate.
+fn recorded(sample: &Sample) -> (Vec<(String, i64)>, usize) {
+    let home = sample.home.path().join("fastgate");
+    let reader = fastgate_analytics::timings::open_reader_at(&home);
+    let reader = reader.expect("the history opens").expect("a history");
+    let sql = "SELECT target, count(*) FROM target_run GROUP BY target ORDER BY target";
+    let mut statement = reader.connection().prepare(sql).expect(sql);
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    let rows = rows.expect(sql).map(|row| row.expect("a count")).collect();
+    let logs = fs::read_dir(home.join("logs")).expect("the logs").flatten();
+    let runs = logs.filter_map(|project| fs::read_dir(project.path().join("logs")).ok());
+    (rows, runs.flatten().count())
+}
+
+/// The look finds passes for every rung but the last. The worker reports them, so the look itself
+/// leaves no run behind.
+#[test]
+fn a_look_that_ends_at_the_last_rung_records_no_run() {
+    let sample = stored("");
+    let (once, logs) = recorded(&sample);
+    assert!(once.iter().all(|(_, count)| *count == 1), "{once:?}");
+    assert!(once.len() > COMMANDS.len(), "{once:?}");
+    sample.write("notes/layout.txt", "ok\nand more\n");
+    let doc = report(&sample, &["gate", "--all"], 0);
+    assert!(doc["lease"].is_string(), "{doc:#}");
+    let (twice, more) = recorded(&sample);
+    assert!(twice.iter().all(|(_, count)| *count == 2), "{twice:?}");
+    assert_eq!(more, 2 * logs);
+}
+
 /// Such a unit keeps no pass, so every gate runs it and no gate says green without it.
 #[test]
 fn a_unit_that_always_runs_still_runs_in_an_unchanged_gate() {
