@@ -87,3 +87,39 @@ fn one_look_reads_a_common_folder_and_package_record_once_for_every_consumer() {
     assert_eq!(times(&read, OnDisk::Record, &checkout, manifest), 1);
     assert_eq!(edited, consumers(&checkout, false).0);
 }
+
+/// A first look that starts from the listing of the look before it reads nothing ignored again. The
+/// look that confirms it does, so a change that came between the two looks ends its answer.
+#[test]
+fn a_first_look_shares_what_the_look_before_it_read_and_the_confirming_one_does_not() {
+    let checkout = checkout();
+    let root = checkout.dir.path().join("app");
+    let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    let place = Arc::new(place(&request));
+    let first = || Listing::look(Arc::clone(&place), deadline(), true).unwrap();
+    let key = |listing: &Listing<'_>| {
+        let inputs = collect_shared_verdict(&request, &Derived::default(), listing, deadline());
+        inputs.unwrap().whole().unwrap().parts()
+    };
+    let manifest = "app/node_modules/left/package.json";
+    let counts = |read: &[(OnDisk, PathBuf)]| {
+        let inventory = times(read, OnDisk::Inventory, &checkout, "");
+        (inventory, times(read, OnDisk::Record, &checkout, manifest))
+    };
+    taken_on_disk();
+    let before = key(&first());
+    assert_eq!(counts(&taken_on_disk()), (1, 1));
+    // Nobody said that nothing ran since, so this look reads everything itself.
+    assert_eq!(key(&first()), before);
+    assert_eq!(counts(&taken_on_disk()), (1, 1));
+    place.repo.offer_listing();
+    checkout.write(manifest, r#"{"version":"2.0.0"}"#);
+    let shared = first();
+    assert_eq!(key(&shared), before, "the moment of the look before it");
+    assert_eq!(counts(&taken_on_disk()), (0, 0));
+    let confirming = shared.next(deadline()).unwrap();
+    assert_ne!(key(&confirming), before);
+    assert_eq!(counts(&taken_on_disk()), (1, 1));
+}

@@ -6,6 +6,7 @@ use serde_json::Value;
 
 const FRONT: &str = ".fastgate/boundaries/front.toml";
 const IGNORED: &str = ".fastignore";
+const MADE: &str = "web/gen/out.txt";
 
 /// One target that reads `web/input`, in a boundary whose extra lines are `front`.
 fn project(front: &str) -> Sample {
@@ -61,13 +62,13 @@ fn the_global_block_decides_for_a_boundary_that_sets_nothing() {
     run(&sample, "fresh");
 }
 
-/// `file` holding `first` counts no generated file, and holding `second` counts one. Uncommitted,
-/// it never authorizes a scoped pass; once committed, its lines decide what counts.
-fn decides_once_committed(sample: &Sample, file: &str, [first, second]: [&str; 2]) {
+/// `file` holding `first` does not count the generated file `made`, and holding `second` does.
+/// Uncommitted, it never authorizes a scoped pass; once committed, its lines decide what counts.
+fn decides_once_committed(sample: &Sample, file: &str, made: &str, [first, second]: [&str; 2]) {
     sample.write(file, first);
     commit(sample.dir.path(), "leave the generated files out");
     run(sample, "fresh");
-    sample.write("web/gen/out.txt", "second");
+    sample.write(made, "second");
     run(sample, "reused");
 
     sample.write(file, second);
@@ -79,7 +80,7 @@ fn decides_once_committed(sample: &Sample, file: &str, [first, second]: [&str; 2
     }
     commit(sample.dir.path(), "count the generated file");
     run(sample, "reused");
-    sample.write("web/gen/out.txt", "third");
+    sample.write(made, "third");
     run(sample, "fresh");
 }
 
@@ -92,13 +93,38 @@ fn a_boundarys_file_must_be_committed_before_its_lines_decide_a_pass() {
         with("'web/gen/**'"),
         with("'web/gen/**', '!web/gen/out.txt'"),
     ];
-    decides_once_committed(&sample, FRONT, [&texts[0], &texts[1]]);
+    decides_once_committed(&sample, FRONT, MADE, [&texts[0], &texts[1]]);
 }
 
 #[test]
 fn the_ignore_list_must_be_committed_before_its_lines_decide_a_pass() {
     let texts = ["web/gen/*\n", "web/gen/*\n!/web/gen/out.txt\n"];
-    decides_once_committed(&project(""), IGNORED, texts);
+    decides_once_committed(&project(""), IGNORED, MADE, texts);
+}
+
+/// A folder may have the name of a secret. Its ignore list counts like any other, and the project
+/// keeps its passes.
+#[test]
+fn an_ignore_list_in_a_folder_named_like_a_secret_decides_a_pass() {
+    let sample = project("");
+    let made = "web/api-key/gen/out.txt";
+    sample.write(made, "first");
+    let texts = ["gen/*\n", "gen/*\n!/gen/out.txt\n"];
+    decides_once_committed(&sample, "web/api-key/.fastignore", made, texts);
+}
+
+#[test]
+fn a_boundary_named_like_a_secret_keeps_its_pass() {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        "[boundary.private]\npaths = [\"web/**\"]\n[target.ui]\nboundary = \"private\"\n\
+         runner = \"command\"\ncommand = [\"cat\", \"web/input\"]\n",
+    );
+    sample.write("web/input", "first");
+    commit(sample.dir.path(), "a boundary for private pages");
+    run(&sample, "fresh");
+    run(&sample, "reused");
 }
 
 /// A run that stops on the config, with the one code it names.

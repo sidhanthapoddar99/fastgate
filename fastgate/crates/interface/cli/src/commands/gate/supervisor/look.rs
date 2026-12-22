@@ -142,7 +142,8 @@ impl Work<'_, '_> {
     }
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
-        let tests = self.tests(&self.inputs.loaded, picked);
+        let tests = self.tests(self.inputs, picked);
+        self.offer_look();
         let answered = tests.look_at_all(self.queue, self.drawn);
         if tests.left(&answered).targets.is_empty() {
             Ok((picked, answered))
@@ -155,7 +156,7 @@ impl Work<'_, '_> {
     fn told(&self, found: Found<'_>) -> (usize, Row) {
         let row = match found.commands {
             Some((picked, answered)) => {
-                let tests = self.tests(&self.inputs.loaded, picked);
+                let tests = self.tests(self.inputs, picked);
                 let outcome = tests.reused(self.ctx, &answered);
                 found
                     .own
@@ -170,7 +171,7 @@ impl Work<'_, '_> {
     fn told_tests(&self, picked: &Picked) -> (usize, Row) {
         let start = Instant::now();
         let outcome = run_selected_tests(picked, || {
-            self.tests(&self.inputs.loaded, picked)
+            self.tests(self.inputs, picked)
                 .reused(self.ctx, self.answered)
         });
         (TESTS, Row::outcome("run", outcome, start.elapsed()))
