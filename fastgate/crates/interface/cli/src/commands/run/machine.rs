@@ -506,8 +506,8 @@ pub(super) fn launch(
         tracked.as_deref(),
     )?;
     drop(tracked);
-    let off_pin = super::off_pin::find(work.loaded, &work.picked.targets, &answered);
-    warnings.extend(off_pin.iter().map(super::off_pin::OffPin::warning));
+    let rust = super::other_rust::find(work.loaded, &work.picked.targets, &answered);
+    warnings.extend(rust.into_iter().map(|said| said.warning));
     let picked = look::left(work.picked, &answered);
     if picked.targets.is_empty() {
         // No worker will render the change set's own warnings.

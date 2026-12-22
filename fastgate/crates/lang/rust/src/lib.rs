@@ -13,6 +13,7 @@ pub mod language;
 pub mod lint;
 pub mod metadata;
 pub mod pass;
+pub mod pinned;
 pub mod runner;
 pub mod rustfmt;
 pub(crate) mod stale_guard;

@@ -293,8 +293,10 @@ impl Coordinator<'_, '_> {
             project: self.project,
         };
         let answered = tests.look(queue);
-        report.off_pin = run::off_pin::find(loaded, &picked.targets, &answered);
-        warnings.extend(report.off_pin.iter().map(run::off_pin::OffPin::warning));
+        for said in run::other_rust::find(loaded, &picked.targets, &answered) {
+            warnings.push(said.warning);
+            report.other_rust.push(said.words);
+        }
         let left = tests.left(&answered);
         if self.admission.test_only && left.targets.is_empty() && !picked.targets.is_empty() {
             // Every answer is stored, so the gate needs no grant and no worker. An edit since the

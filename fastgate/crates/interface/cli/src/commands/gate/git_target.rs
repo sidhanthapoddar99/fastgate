@@ -14,7 +14,8 @@ use clap::ArgMatches;
 use fastgate_workspace::git::Target;
 
 pub(crate) use handed::{
-    display_handoff_args, display_term, handoff_args, replay_args, started_by, starter_handoff_args,
+    display_handoff_args, display_term, handoff_args, replay_args, rust_aside, rust_handoff_args,
+    started_by, starter_handoff_args,
 };
 
 /// Resolves `--git`, once per gate, and enters the worktree it names. A gate worker never

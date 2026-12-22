@@ -23,7 +23,7 @@ mod disks;
 mod execute;
 mod gate;
 mod machine;
-pub(super) mod off_pin;
+pub(super) mod other_rust;
 mod reuse;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;

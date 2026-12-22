@@ -102,10 +102,7 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
             "requires Cargo 1.97 or newer to deny warnings without changing build flags",
         ));
     }
-    let rustup = std::env::var_os("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| user_home().map(|home| home.join(".rustup")))
-        .ok_or_else(bad_pin)?;
+    let rustup = rustup_home().ok_or_else(bad_pin)?;
     let environment = if cfg!(target_env = "musl") {
         "musl"
     } else {
@@ -195,6 +192,27 @@ pub fn off_pin(cwd: &Path, compiler: &str) -> Option<(String, String)> {
     };
     (!holds(release, &pinned, '.') && !holds(&pinned, release, '-'))
         .then(|| (pinned, release.to_owned()))
+}
+
+fn rustup_home() -> Option<PathBuf> {
+    let set = std::env::var_os("RUSTUP_HOME").map(PathBuf::from);
+    set.or_else(|| user_home().map(|home| home.join(".rustup")))
+}
+
+/// The folder of the installed toolchain that rustup means by `channel` on this machine: of that
+/// very name, or with this machine's system after it.
+pub(crate) fn installed(channel: &str) -> Option<PathBuf> {
+    let toolchains = rustup_home()?.join("toolchains");
+    let system = match std::env::consts::OS {
+        "macos" => "apple-darwin",
+        "windows" => "pc-windows-msvc",
+        _ => "unknown-linux-gnu",
+    };
+    let named = format!("{channel}-{}-{system}", std::env::consts::ARCH);
+    let mut folders = [channel, named.as_str()]
+        .map(|name| toolchains.join(name))
+        .into_iter();
+    folders.find(|folder| folder.join("bin").is_dir())
 }
 
 fn user_home() -> Option<PathBuf> {

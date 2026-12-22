@@ -1,5 +1,5 @@
-//! The compiler a Rust target builds with is the one Cargo gets, which the shell can choose over the
-//! project's toolchain file. Clippy always runs from the file's.
+//! The Rust a project pins in its toolchain file builds its tests, whatever the shell chose, unless
+//! the project's own config names another. Clippy always runs from the file's.
 
 use super::shared::{LINT, RUST, TESTS, outside_checked, workspace};
 use super::{host_rustup_home, run_native_json_in};
@@ -7,7 +7,7 @@ use crate::common::{self, RUN_MEMORY, Sample};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const OTHER: &str = "1.99.9";
 
@@ -44,14 +44,19 @@ fn two_toolchains() -> tempfile::TempDir {
     home
 }
 
-/// Runs fastgate in a shell that chose the toolchain `other`.
-fn run(sample: &Sample, rustup: &Path, args: &[&str]) -> (i32, Value) {
-    let given = [
+/// A shell with the toolchains of `rustup` that chose `chosen`.
+fn shell<'a>(rustup: &'a Path, chosen: &'a str) -> [(&'a str, &'a str); 3] {
+    [
         RUN_MEMORY,
         ("RUSTUP_HOME", rustup.to_str().unwrap()),
-        ("RUSTUP_TOOLCHAIN", "other"),
-    ];
-    run_native_json_in(sample, sample.dir.path(), args, &given)
+        ("RUSTUP_TOOLCHAIN", chosen),
+    ]
+}
+
+fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> Value {
+    let (rc, doc) = run_native_json_in(sample, sample.dir.path(), args, env);
+    assert_eq!(rc, 0, "{doc}");
+    doc
 }
 
 /// What the document says of a compiler that is not the pinned one.
@@ -61,69 +66,140 @@ fn told(doc: &Value) -> Vec<&str> {
     ours.map(|one| one["cause"].as_str().unwrap()).collect()
 }
 
+/// The one warning of `doc`, which names both releases and `chose`, what chose the other one.
+fn set_aside(doc: &Value, chose: &str) {
+    let told = told(doc);
+    assert_eq!(told.len(), 1, "{doc}");
+    for part in [OTHER, "1.100.1", "rust-toolchain.toml", chose] {
+        assert!(told[0].contains(part), "{part}: {told:?}");
+    }
+}
+
 /// Two compilers in one folder compile every outside crate twice, and each run of one makes the
-/// other start over.
+/// other start over. A toolchain the target's own `env` names is the project's choice, so nothing
+/// warns of it.
 #[test]
 fn clippy_leaves_the_folder_of_tests_that_another_compiler_builds() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let rust = format!("{RUST}env = {{ RUSTUP_TOOLCHAIN = \"other\" }}\n");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let env = shell(rustup.path(), "1.100.1");
     for _ in 0..2 {
-        let (rc, doc) = run(&sample, rustup.path(), &TESTS);
-        assert_eq!(rc, 0, "{doc}");
-        let (rc, doc) = run(&sample, rustup.path(), &LINT);
-        assert_eq!(rc, 0, "{doc}");
+        assert!(told(&run(&sample, &TESTS, &env)).is_empty());
+        run(&sample, &LINT, &env);
         assert_eq!(outside_checked(&sample), (0, 1));
     }
 }
 
-/// A green from another compiler than the pinned one says so once: from a fresh run, from a stored
-/// pass and from a run that stores none.
+/// The pinned compiler builds, so its pass answers in every shell, and Clippy shares its folder.
 #[test]
-fn a_run_names_the_compiler_that_is_not_the_pinned_one() {
+fn the_pinned_compiler_wins_over_the_shells() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    for (args, reused) in [
-        (&["run", "unit"][..], false),
-        (&["run", "unit"], true),
-        (&TESTS, false),
-    ] {
-        let (rc, doc) = run(&sample, rustup.path(), args);
-        assert_eq!(rc, 0, "{doc}");
-        assert_eq!(doc["targets"][0]["reused"].is_object(), reused, "{doc}");
-        let told = told(&doc);
-        assert_eq!(told.len(), 1, "{args:?}: {doc}");
-        for part in ["`unit`", OTHER, "1.100.1", "rust-toolchain.toml"] {
-            assert!(told[0].contains(part), "{part}: {told:?}");
-        }
+    let (other, pinned) = (
+        shell(rustup.path(), "other"),
+        shell(rustup.path(), "1.100.1"),
+    );
+    let unit = ["run", "unit"];
+    let doc = run(&sample, &unit, &other);
+    set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
+    let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
+    assert!(told(&doc)[0].contains(line), "{doc}");
+    for (env, warns) in [(&other, true), (&pinned, false)] {
+        let doc = run(&sample, &unit, env);
+        assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
+        assert_eq!(!told(&doc).is_empty(), warns, "{doc}");
     }
-    // The pinned compiler is no news.
-    let given = [RUN_MEMORY, ("RUSTUP_TOOLCHAIN", "1.100.1")];
-    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &given);
-    assert_eq!(rc, 0, "{doc}");
-    assert!(told(&doc).is_empty(), "{doc}");
+    run(&sample, &LINT, &other);
+    assert_eq!(outside_checked(&sample), (1, 0));
 }
 
-/// An agent reads the end of a gate, so the verdict line itself names the compiler.
+/// Rustup reads an override of a folder before the toolchain file.
 #[test]
-fn a_gate_names_the_compiler_that_is_not_the_pinned_one_on_its_verdict_line() {
+fn the_pinned_compiler_wins_over_a_rustup_override() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let gate = ["gate", "--all"];
-    for _ in 0..2 {
-        let (rc, doc) = run(&sample, rustup.path(), &gate);
-        assert_eq!(rc, 0, "{doc}");
-        assert_eq!(told(&doc).len(), 1, "{doc}");
+    let folder = fs::canonicalize(sample.dir.path()).unwrap();
+    let settings = format!(
+        "version = \"12\"\n[overrides]\n\"{}\" = \"other\"\n",
+        folder.display()
+    );
+    fs::write(rustup.path().join("settings.toml"), settings).unwrap();
+    let env = shell(rustup.path(), "");
+    set_aside(&run(&sample, &["run", "unit"], &env), "rustup override");
+}
+
+/// A version manager's shim sets the toolchain itself, whatever variable it is given.
+#[test]
+fn the_pinned_compiler_wins_over_a_version_managers_shim() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let shims = tempfile::tempdir().unwrap();
+    let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+    let home = home.unwrap_or_else(|| std::env::home_dir().unwrap().join(".cargo"));
+    for program in ["cargo", "rustc", "rustdoc"] {
+        let real = home.join("bin").join(program);
+        let script = format!(
+            "#!/bin/sh\nRUSTUP_TOOLCHAIN=other exec '{}' \"$@\"\n",
+            real.display()
+        );
+        fs::write(shims.path().join(program), script).unwrap();
+        fs::set_permissions(
+            shims.path().join(program),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
     }
-    let env = [
-        common::LIGHT_JOBS,
-        RUN_MEMORY,
-        ("CARGO_BUILD_JOBS", "2"),
-        ("RUSTUP_HOME", rustup.path().to_str().unwrap()),
-        ("RUSTUP_TOOLCHAIN", "other"),
-    ];
+    let search = std::env::var_os("PATH").unwrap();
+    let entries = std::iter::once(shims.path().to_owned()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let mut env = shell(rustup.path(), "").to_vec();
+    env.push(("PATH", search.to_str().unwrap()));
+    env.push(("CARGO_HOME", home.to_str().unwrap()));
+    let doc = run(&sample, &["run", "unit"], &env);
+    set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
+}
+
+/// A project that tests several releases lets the shell choose, in its own config.
+#[test]
+fn the_shells_compiler_counts_when_the_project_passes_its_variable() {
+    let rust = format!("{RUST}[cache]\npass-env = [\"RUSTUP_TOOLCHAIN\"]\n");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    for (chosen, reused) in [("other", false), ("1.100.1", false), ("other", true)] {
+        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        assert!(told(&doc).is_empty(), "{doc}");
+        assert_eq!(
+            doc["targets"][0]["reused"].is_object(),
+            reused,
+            "{chosen}: {doc}"
+        );
+    }
+}
+
+/// What chooses the compiler of the build itself beats every toolchain, so the result says which one
+/// it stands for.
+#[test]
+fn a_run_names_a_compiler_that_the_pin_cannot_replace() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let rustc = rustup.path().join("toolchains/other/bin/rustc");
+    let mut env = shell(rustup.path(), "1.100.1").to_vec();
+    env.push(("RUSTC", rustc.to_str().unwrap()));
+    for _ in 0..2 {
+        let doc = run(&sample, &["run", "unit"], &env);
+        set_aside(&doc, "`RUSTC=");
+        assert!(told(&doc)[0].contains("`unit`"), "{doc}");
+    }
+}
+
+/// An agent reads the end of a gate, so the verdict line itself names both compilers.
+#[test]
+fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let gate = ["gate", "--test-all"];
+    let mut env = shell(rustup.path(), "other").to_vec();
+    for _ in 0..2 {
+        set_aside(&run(&sample, &gate, &env), "`RUSTUP_TOOLCHAIN=other`");
+    }
+    env.extend([common::LIGHT_JOBS, ("CARGO_BUILD_JOBS", "2")]);
     let out = sample.run_in(sample.dir.path(), &gate, &env);
     let text = common::stdout(&out);
-    let verdict = text
-        .lines()
-        .find(|line| line.starts_with("fastgate gate "))
-        .unwrap();
-    let wanted = format!("Rust {OTHER}, not the pinned 1.100.1");
-    assert!(verdict.contains(&wanted), "{text}");
+    let verdict = text.lines().find(|line| line.starts_with("fastgate gate "));
+    let wanted = format!("pinned Rust 1.100.1, not {OTHER}");
+    assert!(verdict.unwrap().contains(&wanted), "{text}");
 }
