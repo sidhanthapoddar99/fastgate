@@ -278,3 +278,40 @@ fn a_pinned_day_counts_like_a_pinned_release() {
     let doc = run(&sample, &unit, &shell(rustup.path(), ""));
     assert!(told(&doc).is_empty(), "{doc}");
 }
+
+/// Every run pays for each question to a compiler. A pin costs an unchanged run one more than the
+/// key of its pass asks, and a project that pins nothing pays for none.
+#[test]
+fn a_pin_costs_an_unchanged_run_one_question() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let programs = tempfile::tempdir().unwrap();
+    let asked = programs.path().join("asked");
+    let search = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&search)
+        .map(|bin| bin.join("rustc"))
+        .find(|at| at.is_file())
+        .unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        asked.display(),
+        real.display()
+    );
+    let rustc = programs.path().join("rustc");
+    fs::write(&rustc, script).unwrap();
+    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755)).unwrap();
+    let entries = std::iter::once(programs.path().to_owned()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let questions = [true, false].map(|pinned| {
+        if !pinned {
+            fs::remove_file(sample.dir.path().join("rust-toolchain.toml")).unwrap();
+        }
+        let mut env = shell(rustup.path(), if pinned { "" } else { "1.100.1" }).to_vec();
+        env.push(("PATH", search.to_str().unwrap()));
+        run(&sample, &["run", "unit"], &env);
+        fs::write(&asked, "").unwrap();
+        let doc = run(&sample, &["run", "unit"], &env);
+        assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
+        fs::read_to_string(&asked).unwrap().lines().count()
+    });
+    assert_eq!(questions[0], questions[1] + 1, "{questions:?}");
+}

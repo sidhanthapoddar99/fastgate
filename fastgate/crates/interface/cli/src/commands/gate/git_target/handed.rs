@@ -8,7 +8,7 @@ use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
 use fastgate_base::os_str::{Unit, ascii, ascii_units, from_units, to_units};
 use fastgate_base::starter::Starter;
-use fastgate_lang_rust::pinned::Aside;
+use fastgate_lang_rust::pinned::Pinned;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -81,23 +81,24 @@ pub(crate) fn starter_handoff_args() -> [OsString; 2] {
 }
 
 /// The answer to which Rust the project's commands use, once this process has it.
-static RUST: OnceLock<Option<Aside>> = OnceLock::new();
+static RUST: OnceLock<Option<Pinned>> = OnceLock::new();
 
-/// The compiler of the shell that the project's pinned one replaces, as this process or the one
-/// that started or restarted it found it, else as `find` does. Asked once for a whole run.
-pub(crate) fn rust_aside(find: impl FnOnce() -> Option<Aside>) -> Option<&'static Aside> {
+/// The project's pinned Rust with what it replaces, or `None` where the shell's stays, as this
+/// process or the one that started or restarted it found it, else as `find` does. Asked once for a
+/// whole run.
+pub(crate) fn pinned_rust(find: impl FnOnce() -> Option<Pinned>) -> Option<&'static Pinned> {
     let handed = || serde_json::from_str(invocation().0.rust?.to_str()?).ok();
     RUST.get_or_init(|| handed().unwrap_or_else(find)).as_ref()
 }
 
-/// Hidden arguments that carry the answer of [`rust_aside`]. A restart sets the variables that make
+/// Hidden arguments that carry the answer of [`pinned_rust`]. A restart sets the variables that make
 /// the pinned compiler the one in use, so nothing after it could tell what the shell had chosen.
 pub(crate) fn rust_handoff_args() -> Vec<OsString> {
-    let Some(aside) = RUST.get() else {
+    let Some(pinned) = RUST.get() else {
         return Vec::new();
     };
-    let aside = serde_json::to_string(aside).expect("it serializes");
-    vec![RUST_HANDOFF.into(), aside.into()]
+    let pinned = serde_json::to_string(pinned).expect("it serializes");
+    vec![RUST_HANDOFF.into(), pinned.into()]
 }
 
 fn invocation() -> (Handed, impl Iterator<Item = OsString>) {

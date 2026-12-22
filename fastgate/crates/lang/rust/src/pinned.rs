@@ -24,8 +24,10 @@ pub struct Aside {
 
 /// The variables that make every Cargo the pinned one, where an empty one is to be removed, and the
 /// compiler they replace, if any.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pinned {
+    /// Never handed on: a process that got the answer from another has them set.
+    #[serde(skip)]
     pub variables: BTreeMap<String, String>,
     pub aside: Option<Aside>,
 }
@@ -35,6 +37,20 @@ pub struct Pinned {
 pub fn project_chooses(config: &Config, run: &Run) -> bool {
     let names = [VARIABLE, "RUSTC", "CARGO_BUILD_RUSTC"];
     passes(config) || names.iter().any(|name| run.env.contains_key(*name))
+}
+
+/// Whether the compiler of `run` can be another than `pinned`, which a start of Cargo without the
+/// run's own variables uses. A folder that pins no release has none to differ from.
+pub fn can_differ(pinned: Option<&Pinned>, cwd: &Path, run: &Run) -> bool {
+    let chooses = |name: &String| {
+        let name = fastgate_base::env::fold_name(name.clone());
+        ["PATH", "HOME", "USERPROFILE"].contains(&name.as_str())
+            || ["RUST", "CARGO"]
+                .iter()
+                .any(|start| name.starts_with(start))
+    };
+    let pin = || toolchain::pin(cwd).is_some_and(|channel| toolchain::names_a_release(&channel));
+    (pinned.is_none() || run.env.keys().any(chooses)) && pin()
 }
 
 fn passes(config: &Config) -> bool {

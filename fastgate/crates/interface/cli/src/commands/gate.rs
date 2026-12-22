@@ -9,7 +9,7 @@ mod report;
 mod supervisor;
 
 pub(crate) use git_target::{
-    display_handoff_args, display_term, handoff_args, replay_args, rust_aside, rust_handoff_args,
+    display_handoff_args, display_term, handoff_args, pinned_rust, replay_args, rust_handoff_args,
     started_by, starter_handoff_args,
 };
 

@@ -56,12 +56,9 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
     let set_locale = locale
         .filter(|_| !pass_lc_all && !pass_other_locale)
         .filter(|want| std::env::var_os("LC_ALL").as_deref() != Some(OsStr::new(*want)));
-    let mut rust = std::collections::BTreeMap::new();
-    crate::commands::gate::rust_aside(|| {
-        let pinned = fastgate_lang_rust::pinned::settle(root, config)?;
-        rust = pinned.variables;
-        pinned.aside
-    });
+    let pinned =
+        crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
+    let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
     let wanted = |value: &str| (!value.is_empty()).then(|| OsStr::new(value).to_owned());
     rust.retain(|name, value| std::env::var_os(name) != wanted(value));
     if names.is_empty() && set_locale.is_none() && rust.is_empty() {

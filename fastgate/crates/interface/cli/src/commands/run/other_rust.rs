@@ -2,7 +2,7 @@
 //! one replaced, or one that still built the tests.
 
 use fastgate_diag::{Diagnostic, codes::run::OTHER_COMPILER};
-use fastgate_lang_rust::pinned::{Aside, VARIABLE, project_chooses};
+use fastgate_lang_rust::pinned::{Aside, VARIABLE, can_differ, project_chooses};
 use fastgate_lang_rust::toolchain;
 use fastgate_run::verdict_cache::Answered;
 use fastgate_workspace::config::{Loaded, Run, RunKind};
@@ -31,13 +31,17 @@ pub(in crate::commands) fn find(
     if runs.is_empty() {
         return Vec::new();
     }
-    if let Some(aside) = crate::commands::gate::rust_aside(|| None) {
+    let pinned = crate::commands::gate::pinned_rust(|| None);
+    if let Some(aside) = pinned.and_then(|pinned| pinned.aside.as_ref()) {
         return vec![replaced(aside)];
     }
     let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
     for (name, run) in runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        if !can_differ(pinned, cwd, run) {
+            continue;
+        }
         let compiler = match answered.compilers.get(name) {
             Some(said) => Some(said.as_str()),
             None => ask(&mut asked, cwd, run),
