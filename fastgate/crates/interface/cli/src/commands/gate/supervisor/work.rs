@@ -222,6 +222,7 @@ impl Work<'_, '_> {
             picked,
             home: self.home,
             project: self.project,
+            whole: !self.mode.test_only(),
         }
     }
 

@@ -1,0 +1,245 @@
+//! The passes of the units that always run. Only a gate with nothing else to run answers from one,
+//! and whatever a command could have read in the checkout makes the unit run again.
+
+use super::gate_look::{kept, stored};
+use super::{Sample, Value, fs};
+use crate::analysis::gate::packages::{LOCK, served_list};
+use crate::common::{assert_json_exit, conforms, git};
+use std::path::PathBuf;
+
+const GATE: [&str; 3] = ["gate", "--all", "--json"];
+
+/// A project with a check and a test target that always run. Each notes its runs in a folder
+/// outside the checkout, and is red while that folder holds a file `red`.
+struct Always {
+    sample: Sample,
+    outside: tempfile::TempDir,
+}
+
+impl Always {
+    fn new() -> Self {
+        let outside = tempfile::tempdir().unwrap();
+        let at = outside.path().display();
+        let unit = |name: &str, more: &str| {
+            format!(
+                "\n[target.{name}]\nboundary = 'lane-style'\nrunner = 'command'\n{more}command = ['/bin/sh', '-c', 'echo ran >> {at}/{name}; test ! -e {at}/red']\ncache-inputs = 'never'\n"
+            )
+        };
+        let units = unit("scan", "rung = 'check'\n") + &unit("probe", "");
+        let sample = stored(&units);
+        sample.write(".gitignore", "target/\nprivate/\n");
+        sample.write("private/list.txt", "one\n");
+        crate::common::commit(sample.dir.path(), "ignore a folder");
+        let always = Self { sample, outside };
+        // The first gate may build, which moves ignored files under the units. The second does not.
+        always.gate(0);
+        always.gate(0);
+        always
+    }
+
+    fn json(&self, args: &[&str], exit: i32) -> Value {
+        assert_json_exit(&kept(&self.sample, args).output().unwrap(), exit)
+    }
+
+    fn gate(&self, exit: i32) -> Value {
+        self.json(&GATE, exit)
+    }
+
+    /// How often each unit ran.
+    fn runs(&self) -> [usize; 2] {
+        ["scan", "probe"].map(|name| {
+            let ran = fs::read_to_string(self.outside.path().join(name));
+            ran.map_or(0, |ran| ran.lines().count())
+        })
+    }
+
+    /// Asserts that the next gate answers everything from passes.
+    fn at_once(&self, why: &str) -> Value {
+        let before = self.runs();
+        let doc = self.gate(0);
+        assert_eq!(self.runs(), before, "{why}: {doc:#}");
+        assert!(doc["lease"].is_null(), "{why}: {doc:#}");
+        doc
+    }
+
+    /// Asserts that the next gate runs both units.
+    fn runs_again(&self, why: &str) {
+        let before = self.runs();
+        let doc = self.gate(0);
+        assert_eq!(self.runs(), before.map(|ran| ran + 1), "{why}: {doc:#}");
+        assert!(doc["always_run_reused"].is_null(), "{why}: {doc:#}");
+    }
+
+    fn red(&self) -> PathBuf {
+        self.outside.path().join("red")
+    }
+}
+
+#[test]
+fn an_unchanged_gate_answers_for_the_units_that_always_run_and_says_so() {
+    let always = Always::new();
+    let doc = always.at_once("nothing changed");
+    conforms(&always.sample, &["gate"], &doc);
+    let said = &doc["always_run_reused"];
+    let mut named = said["targets"].as_array().unwrap().clone();
+    named.sort_by_key(|target| target["name"].to_string());
+    assert_eq!(named.len(), 2, "{doc:#}");
+    for (target, name) in named.iter().zip(["probe", "scan"]) {
+        assert_eq!(target["name"], name, "{doc:#}");
+        assert!(target["started_ms"].as_i64() > Some(1_600_000_000_000));
+        let line = said["line"].as_str().unwrap();
+        assert!(line.contains(&format!("{name} (")), "{line}");
+    }
+    let text = kept(&always.sample, &GATE[..2]).output().unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    for part in [
+        "reused though they always run",
+        "s ago)",
+        "--no-cache runs everything",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("ago ago"), "{text}");
+
+    // Every other command runs them as before.
+    let before = always.runs();
+    always.json(&["run", "scan", "probe", "--json"], 0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 1));
+    always.json(&["gate", "--all", "--no-cache", "--json"], 0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 2));
+}
+
+#[test]
+fn whatever_a_command_could_read_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let root = always.sample.dir.path();
+    let write = |path: &str, text: &str| {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), text).unwrap();
+    };
+    let moves: [(&str, &dyn Fn()); 12] = [
+        ("an ignored file", &|| write("private/list.txt", "two\n")),
+        ("a new ignored file", &|| write("private/deep/new.txt", "")),
+        // No other target's key holds these two.
+        ("an ignored log", &|| write("private/run.log", "a line\n")),
+        ("a program in Cargo's folder", &|| {
+            write("target/debug/helper", "#!/bin/sh\n")
+        }),
+        ("a file no unit names", &|| write("unread.txt", "text\n")),
+        ("Git's attributes", &|| {
+            write(".git/info/attributes", "*.rs -diff\n")
+        }),
+        ("a setting of Git", &|| {
+            git(root, &["config", "diff.renames", "false"])
+        }),
+        ("a tag", &|| git(root, &["tag", "seen"])),
+        ("a branch named like a folder of Git", &|| {
+            git(root, &["branch", "logs/secret"]);
+        }),
+        ("a linked file of Git", &|| {
+            fs::write(always.outside.path().join("shared"), "one\n").unwrap();
+            let exclude = root.join(".git/info/exclude");
+            let _ = fs::remove_file(&exclude);
+            std::os::unix::fs::symlink(always.outside.path().join("shared"), exclude).unwrap();
+        }),
+        ("what that link leads to", &|| {
+            fs::write(always.outside.path().join("shared"), "# two\n").unwrap();
+        }),
+        ("the objects of another repository", &|| {
+            let objects = always.outside.path().display();
+            write(".git/objects/info/alternates", &format!("{objects}\n"));
+        }),
+    ];
+    for (why, change) in moves {
+        change();
+        always.runs_again(why);
+        always.at_once(why);
+    }
+}
+
+#[test]
+fn a_red_run_ends_the_pass_of_a_unit_that_always_runs() {
+    let always = Always::new();
+    let runs: [&[&str]; 3] = [
+        &["run", "scan", "probe", "--json"],
+        &["run", "scan", "probe", "--no-cache", "--json"],
+        &["gate", "--all", "--no-cache", "--json"],
+    ];
+    for args in runs {
+        always.at_once("before the red run");
+        fs::write(always.red(), "").unwrap();
+        always.json(args, 1);
+        fs::remove_file(always.red()).unwrap();
+        // The red gate stops at the test rung, so the check's own pass may still hold there.
+        let before = always.runs();
+        let doc = always.gate(0);
+        assert!(doc["lease"].is_string(), "{args:?}: {doc:#}");
+        assert!(always.runs()[1] > before[1], "{args:?}: {doc:#}");
+    }
+}
+
+/// The red run is in another worktree of the project, where every file has other times.
+#[test]
+fn a_red_run_in_another_worktree_ends_the_pass_too() {
+    let always = Always::new();
+    let beside = tempfile::tempdir().unwrap();
+    let other = beside.path().join("other");
+    let root = always.sample.dir.path();
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    always.at_once("a new worktree changes nothing here");
+    fs::write(always.red(), "").unwrap();
+    let args = ["run", "scan", "probe", "--json"];
+    let red = kept(&always.sample, &args).current_dir(&other).output();
+    assert_json_exit(&red.unwrap(), 1);
+    fs::remove_file(always.red()).unwrap();
+    always.runs_again("a red run in another worktree");
+}
+
+/// The check that always runs keeps its green pass, and it hides neither a red unit nor a red
+/// verdict about the packages, however often the gate is asked.
+#[test]
+fn a_red_gate_stays_red_on_every_repeat_although_the_passes_are_there() {
+    let always = Always::new();
+    let root = always.sample.dir.path();
+    always.sample.write("notes/layout.txt", "bad\n");
+    for _ in 0..3 {
+        let doc = always.gate(1);
+        assert_eq!(doc["rungs"][3]["status"], "failed", "{doc:#}");
+        assert!(doc["always_run_reused"].is_null(), "{doc:#}");
+    }
+    always.sample.write("notes/layout.txt", "ok\n");
+
+    let (_osv, address) = served_list();
+    let mut refresh = kept(&always.sample, &["vulnerabilities", "refresh"]);
+    let refresh = refresh.envs([("FASTGATE_ADVISORIES", address.as_str())]);
+    let read = refresh.env("no_proxy", "127.0.0.1").output().unwrap();
+    assert!(read.status.success(), "{read:?}");
+    always.sample.write("beside/Cargo.lock", LOCK);
+    let config = crate::common::project_text(root.join("fastgate.toml")).unwrap();
+    let config = config + "\n[vulnerabilities]\nfail-on = \"high\"\n";
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    crate::common::commit(root, "a rule for the packages");
+    always.gate(1);
+    let before = always.runs();
+    for _ in 0..3 {
+        let doc = always.gate(1);
+        assert!(doc["lease"].is_null(), "{doc:#}");
+        assert!(!doc["always_run_reused"].is_null(), "{doc:#}");
+        let line = doc["vulnerabilities"]["line"].as_str().unwrap();
+        assert!(line.contains("GHSA-web1"), "{line}");
+    }
+    assert_eq!(always.runs(), before);
+}
+
+/// Something else has to run, so the units that always run do too.
+#[test]
+fn a_gate_with_work_left_runs_the_units_that_always_run() {
+    let always = Always::new();
+    let source = always.sample.dir.path().join("src/lib.rs");
+    let text = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{text}\n// a comment\n")).unwrap();
+    always.runs_again("an edit of the code");
+}

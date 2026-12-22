@@ -51,11 +51,15 @@ impl Run<'_> {
         sample: SampleRate,
     ) -> Result<Found, String> {
         let root = &self.loaded.root;
-        let look = |key: &VerdictKey| {
+        let look = |key: &VerdictKey| -> Result<_, String> {
             let found = self.store.lookup_verdict(root, target, key, stamps, sample);
-            found
-                .into_attempt()
-                .map_err(|_| "the cache is disabled or its generation could not be read".to_owned())
+            let (attempt, decision) = found.into_attempt().map_err(|_| {
+                "the cache is disabled or its generation could not be read".to_owned()
+            })?;
+            let old = matches!(decision, Lookup::Hit(_))
+                .then(|| self.too_old(target, key))
+                .flatten();
+            Ok((attempt, old.map_or(decision, Lookup::Miss)))
         };
         if let Some(whole) = keys.whole.filter(|_| self.shadow.is_none())
             && let (attempt, decision @ Lookup::Hit(_)) = look(&whole)?

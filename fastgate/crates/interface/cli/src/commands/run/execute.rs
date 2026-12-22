@@ -240,6 +240,7 @@ impl Selected<'_> {
             write_cap,
             checkout,
             reuse: reuse::asked(args, &loaded.config).then_some(args),
+            answers_always: false,
             audit: false,
         }
     }

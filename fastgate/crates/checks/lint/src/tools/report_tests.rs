@@ -283,6 +283,23 @@ fn ruff_progress_requires_a_timestamps_shape_and_a_complete_message_shape() {
     }
 }
 
+/// The notes that Ruff 0.17.3 writes for its import rules and for a Python version per file.
+#[test]
+fn what_ruffs_rules_note_is_no_evidence_and_no_fault() {
+    let files = "[2026-12-22][07:51:57][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-12-22][07:51:57][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
+    let sorted = "[2026-12-22][07:51:57][ruff_linter::rules::isort::categorize][DEBUG] Categorized 'logging' as Known(StandardLibrary) (KnownStandardLibrary)\n";
+    let version = "[2026-12-22][07:51:57][ruff_linter::settings::types][DEBUG] Setting Python version for \"/p/a.py\" due to absolute match on \"(?-u)^/p/.*\\\\.py$\": PythonVersion { major: 3, minor: 11 }\n";
+    let check = |notes: &str| {
+        let output = out(0, "[]", &format!("{notes}{files}"));
+        read(Tool::Ruff, &output, place())
+    };
+    let report = check(&format!("{version}{sorted}")).expect("notes of the rules");
+    assert_eq!(report.sources.len(), 1);
+    // A warning of the same module is no note, and an unknown module can say anything.
+    assert!(check(&sorted.replace("[DEBUG]", "[WARN]")).is_err());
+    assert!(check(&sorted.replace("ruff_linter::rules", "ruff_new")).is_err());
+}
+
 #[test]
 fn mypy_must_use_one_path_for_each_module_it_counts() {
     let root = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";

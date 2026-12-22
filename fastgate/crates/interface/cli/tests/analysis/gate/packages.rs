@@ -6,7 +6,7 @@ use fastgate_vulnerabilities::Language;
 use fastgate_vulnerabilities::testing::{Osv, record};
 use serde_json::Value;
 
-const LOCK: &str = r#"
+pub(crate) const LOCK: &str = r#"
 version = 4
 
 [[package]]
@@ -26,14 +26,20 @@ fn line(doc: &Value) -> &str {
     doc["vulnerabilities"]["line"].as_str().expect("a line")
 }
 
-/// The list of Rust, read once from a server with one finding about the project.
-fn read_list(sample: &Sample) {
+/// A server with the list of Rust, which has one finding about [`LOCK`], and its address.
+pub(crate) fn served_list() -> (Osv, String) {
     let osv = Osv::new();
     osv.put(
         Language::Rust,
         record("GHSA-web1", Language::Rust, "web", "1.2.3", 1),
     );
     let address = osv.serve();
+    (osv, address)
+}
+
+/// The list of Rust, read once.
+fn read_list(sample: &Sample) {
+    let (_osv, address) = served_list();
     let read = sample.run_env(
         &["vulnerabilities", "refresh"],
         &[("FASTGATE_ADVISORIES", &address), ("no_proxy", "127.0.0.1")],
