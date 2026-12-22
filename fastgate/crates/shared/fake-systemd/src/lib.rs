@@ -127,6 +127,14 @@ impl Drop for Folder {
     }
 }
 
+impl Drop for FakeSystemd {
+    fn drop(&mut self) {
+        self.shared.stop();
+        // A connection wakes the accept loop, which then sees it was stopped.
+        let _ = std::os::unix::net::UnixStream::connect(self.dir.path().join("bus"));
+    }
+}
+
 /// The real user's runtime folder, where the real manager and bus are.
 fn real_runtime() -> PathBuf {
     PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))

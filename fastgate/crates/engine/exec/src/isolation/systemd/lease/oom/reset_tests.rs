@@ -25,11 +25,13 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
         assert_eq!(unit.killed(), Ok(true));
         return;
     }
-    for (mode, expected) in [
-        ("same", "reset\n"),
-        ("digit", "reset\n"),
-        ("replaced", "successor failed\n"),
-        ("named", "original failed\n"),
+    // Each mode looks the invocation up once; a name instead of the invocation's object is
+    // never reset.
+    for (mode, expected, resets) in [
+        ("same", "reset\n", 1),
+        ("digit", "reset\n", 1),
+        ("replaced", "successor failed\n", 1),
+        ("named", "original failed\n", 0),
     ] {
         let fixture = tempfile::tempdir().unwrap();
         rerun::client(fixture.path(), "systemctl", SHOW);
@@ -49,6 +51,8 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
             expected,
             "{mode}"
         );
+        assert_eq!(bus.calls_to("GetUnitByInvocationID").len(), 1, "{mode}");
+        assert_eq!(bus.calls_to("ResetFailed").len(), resets, "{mode}");
     }
 }
 
@@ -63,17 +67,7 @@ printf '%s\n' LoadState=loaded ActiveState=failed Result=oom-kill "InvocationID=
 /// The manager's answers for `mode`: the object of the invocation, and its reset, which each
 /// write the scope's new state to `state`.
 fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
-    let (object, first) = if mode == "digit" {
-        (
-            "/org/freedesktop/systemd1/unit/_33123456789abcdef0123456789abcdef",
-            "0x31",
-        )
-    } else {
-        (
-            "/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef",
-            "0xa1",
-        )
-    };
+    let (object, first) = invocation(mode);
     let found = match mode {
         "named" => "/org/freedesktop/systemd1/unit/fixture_2escope",
         _ => object,
@@ -107,4 +101,19 @@ fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
             "the fixture does not expect this call",
         )),
     ]
+}
+
+/// The object path of the scope's invocation, and its first byte as the fake prints it.
+fn invocation(mode: &str) -> (&'static str, &'static str) {
+    if mode == "digit" {
+        (
+            "/org/freedesktop/systemd1/unit/_33123456789abcdef0123456789abcdef",
+            "0x31",
+        )
+    } else {
+        (
+            "/org/freedesktop/systemd1/unit/a123456789abcdef0123456789abcdef",
+            "0xa1",
+        )
+    }
 }

@@ -297,22 +297,23 @@ fn a_nested_lost_answer_never_brings_its_dead_parents_slice_back() {
     let (placed, nested) = (s.home.path().join("placed"), s.home.path().join("nested"));
     let script = r#"cat /proc/self/cgroup > "$FG_PLACED"
 unset FASTGATE_LEASE
-XDG_RUNTIME_DIR=$FG_BUS_RUNTIME DBUS_SESSION_BUS_ADDRESS=$FG_BUS \
-  "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
+XDG_RUNTIME_DIR=$FG_BUS_RUNTIME "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
 echo "$?" > "$FG_NESTED"
 exec sleep 60"#;
     let lost = every_call(&s, lost_answer());
-    let [(_, bus_address), (_, bus_runtime)] = lost.env();
     let mut parent = exec(&s, "parent");
     parent
         .args(["--", "/bin/sh", "-c", script])
         .env("FG_PLACED", &placed)
         .env("FG_NESTED", &nested)
-        .env("FG_BUS", bus_address)
-        .env("FG_BUS_RUNTIME", bus_runtime)
+        .env("FG_BUS_RUNTIME", lost.runtime())
         .env("FG_BIN", s.command().get_program());
     let mut starter = start(&mut parent);
     assert_eq!(eventually("no nested run", || written(&nested)), "3");
+    assert!(
+        !lost.calls_to("StartTransientUnit").is_empty(),
+        "the nested run's start got the lost answer"
+    );
     let placed = written(&placed).expect("the parent's cgroup");
     // A run that starts these tests has a slice of its own above the parent's. The parent's slice
     // is the deepest one its shell sits in: its name nests in whatever slice holds the tests, or

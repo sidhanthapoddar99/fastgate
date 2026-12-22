@@ -41,6 +41,7 @@ pub fn call_with_lists(
 }
 
 fn manager_call<'a>(cmd: &'a mut Command, deadline: Instant, method: [&str; 2]) -> &'a mut Command {
+    super::manager::manager_bus(cmd);
     cmd.args([
         "--user",
         &busctl_timeout(deadline),
@@ -82,7 +83,6 @@ pub fn holds(mut cmd: Command, deadline: Instant, name: &str) -> Result<bool, St
 
 fn run(mut cmd: Command, deadline: Instant) -> Result<(ExitStatus, Vec<u8>), RunError> {
     plain_busctl_stderr(&mut cmd);
-    super::manager::manager_bus(&mut cmd);
     run_tracked_until(&mut cmd, Capture::Stderr, deadline)
 }
 
@@ -247,6 +247,23 @@ mod tests {
             outcome(ExitStatus::from_raw(512), exact, SLICE, &PROPERTIES),
             Err(RunError::Unconfirmed(_))
         ));
+    }
+
+    #[test]
+    fn every_manager_call_takes_the_bus_of_its_runtime_folder() {
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let mut start = Command::new("busctl");
+        start.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/payload/bus");
+        call(&mut start, deadline, SLICE, &PROPERTIES);
+        let mut lookup = Command::new("busctl");
+        lookup.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/payload/bus");
+        manager_call(&mut lookup, deadline, ["GetUnit", "s"]);
+        for cmd in [start, lookup] {
+            let bus = cmd
+                .get_envs()
+                .find(|(name, _)| *name == "DBUS_SESSION_BUS_ADDRESS");
+            assert_eq!(bus, Some(("DBUS_SESSION_BUS_ADDRESS".as_ref(), None)));
+        }
     }
 
     #[test]

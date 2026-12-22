@@ -5,7 +5,7 @@ use futures_core::Stream;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use zbus::message::{Body, Builder, Message, Type};
 use zbus::{Connection, MessageStream, ObjectPath, OwnedStructure, Variant};
@@ -17,6 +17,7 @@ pub(crate) struct Shared {
     calls: Mutex<Vec<Call>>,
     real_bus: PathBuf,
     names: AtomicU32,
+    stopped: AtomicBool,
 }
 
 impl Shared {
@@ -26,7 +27,13 @@ impl Shared {
             calls: Mutex::new(Vec::new()),
             real_bus,
             names: AtomicU32::new(1),
+            stopped: AtomicBool::new(false),
         }
+    }
+
+    /// Ends the accept loop at its next client, which the caller then makes.
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn calls(&self) -> Vec<Call> {
@@ -42,6 +49,9 @@ impl Shared {
 pub(crate) fn accept(listener: &UnixListener, shared: &Arc<Shared>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { return };
+        if shared.stopped.load(Ordering::Relaxed) {
+            return;
+        }
         let client = rustix::net::sockopt::socket_peercred(&stream)
             .ok()
             .map(|cred| rustix::process::Pid::as_raw(Some(cred.pid)));
@@ -77,7 +87,7 @@ async fn serve(stream: UnixStream, client: Option<i32>, shared: &Shared) -> zbus
         let reply = match rule.map_or(&Answer::Forward, |rule| &rule.answer) {
             Answer::Drop => return Ok(()),
             Answer::Hang => {
-                while next(&mut incoming).await.is_some() {}
+                while let Some(Ok(_)) = next(&mut incoming).await {}
                 return Ok(());
             }
             Answer::Forward => forward(real_bus(&mut real, shared).await?, &msg).await?,
@@ -174,9 +184,10 @@ async fn forward(real: &Connection, msg: &Message) -> zbus::Result<Message> {
     };
     match reply {
         Ok(reply) => with_body(Message::method_return(&header), &reply.body()),
-        Err(zbus::Error::MethodError(name, message, _)) => {
-            Message::error(&header, name).build(&(message.unwrap_or_default(),))
+        Err(zbus::Error::MethodError(name, Some(message), _)) => {
+            Message::error(&header, name).build(&(message,))
         }
+        Err(zbus::Error::MethodError(name, None, _)) => Message::error(&header, name).build(&()),
         Err(error) => Err(error),
     }
 }
