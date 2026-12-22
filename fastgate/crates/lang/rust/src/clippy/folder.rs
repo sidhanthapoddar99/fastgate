@@ -183,8 +183,7 @@ impl Compilers {
             return false;
         };
         let clippy = self.clippy.entry(rustc.to_owned());
-        let clippy =
-            clippy.or_insert_with(|| toolchain::query_rustc_version(cwd, rustc.as_ref(), &[]));
+        let clippy = clippy.or_insert_with(|| toolchain::ask(cwd, rustc.as_ref(), &[]).version());
         let tests = self.tests.entry((cwd.to_owned(), set.clone()));
         let tests = tests.or_insert_with(|| toolchain::compiler(cwd, set));
         clippy.is_some() && clippy == tests

@@ -137,32 +137,32 @@ fn the_pinned_compiler_wins_over_a_rustup_override() {
     set_aside(&run(&sample, &["run", "unit"], &env), "rustup override");
 }
 
-/// A version manager's shim sets the toolchain itself, whatever variable it is given.
-#[test]
-fn the_pinned_compiler_wins_over_a_version_managers_shim() {
-    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+/// A version manager's programs in front of rustup's own, each of which does `first` before it hands
+/// over: their folder, the search path that has it first, and the Cargo home rustup's own are in.
+fn shims(first: &str) -> (tempfile::TempDir, String, String) {
     let shims = tempfile::tempdir().unwrap();
     let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
     let home = home.unwrap_or_else(|| std::env::home_dir().unwrap().join(".cargo"));
     for program in ["cargo", "rustc", "rustdoc"] {
-        let real = home.join("bin").join(program);
-        let script = format!(
-            "#!/bin/sh\nRUSTUP_TOOLCHAIN=other exec '{}' \"$@\"\n",
-            real.display()
-        );
-        fs::write(shims.path().join(program), script).unwrap();
-        fs::set_permissions(
-            shims.path().join(program),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        let (shim, real) = (shims.path().join(program), home.join("bin").join(program));
+        let script = format!("#!/bin/sh\n{first} exec '{}' \"$@\"\n", real.display());
+        fs::write(&shim, script).unwrap();
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let search = std::env::var_os("PATH").unwrap();
     let entries = std::iter::once(shims.path().to_owned()).chain(std::env::split_paths(&search));
     let search = std::env::join_paths(entries).unwrap();
+    let home = home.into_os_string().into_string().unwrap();
+    (shims, search.into_string().unwrap(), home)
+}
+
+/// A version manager's shim sets the toolchain itself, whatever variable it is given.
+#[test]
+fn the_pinned_compiler_wins_over_a_version_managers_shim() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let (shims, search, home) = shims("RUSTUP_TOOLCHAIN=other");
     let mut env = shell(rustup.path(), "").to_vec();
-    env.push(("PATH", search.to_str().unwrap()));
-    env.push(("CARGO_HOME", home.to_str().unwrap()));
+    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
     let doc = run(&sample, &["run", "unit"], &env);
     set_aside(&doc, shims.path().join("rustc").to_str().unwrap());
 }
@@ -239,6 +239,26 @@ fn a_pinned_release_that_is_not_installed_stops_the_run() {
     let missing =
         |one: &&Value| one["code"] == "FG6020" && one["cause"].to_string().contains("1.100.1");
     assert!(all.filter(missing).count() > 0, "{doc}");
+}
+
+/// An old rustup installs a missing release for any question, and fastgate stops a question that
+/// takes too long. So a shim in front of rustup is not asked for one, and rustup itself says what is
+/// missing.
+#[test]
+fn a_shim_is_not_asked_for_a_pinned_release_that_is_not_installed() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    uninstall(rustup.path());
+    let asked = rustup.path().join("asked");
+    let note = format!("echo \"${{RUSTUP_TOOLCHAIN-}}\" >> '{}';", asked.display());
+    let (_shims, search, home) = shims(&note);
+    let mut env = shell(rustup.path(), "other").to_vec();
+    env.extend([("PATH", search.as_str()), ("CARGO_HOME", home.as_str())]);
+    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    assert_eq!(rc, 3, "{doc}");
+    let asked = fs::read_to_string(&asked).unwrap();
+    let mut names: Vec<_> = asked.lines().collect();
+    names.dedup();
+    assert_eq!(names, ["other"], "{doc}");
 }
 
 /// The compiler that `RUSTC` names builds although the pinned release is missing, so no result may
