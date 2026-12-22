@@ -15,6 +15,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub struct LeftOut {
     root: PathBuf,
     rules: FastIgnore,
+    /// The folders in the checkout that fastgate has a tool of this check build in, by their real
+    /// path. Cargo's own file can be missing there: Cargo writes none when it keeps nothing of what
+    /// it learned about the compiler.
+    building: BTreeSet<PathBuf>,
 }
 
 /// Cargo's build folders that one scan passed by. A test run beside the check writes there, and no
@@ -35,7 +39,17 @@ pub(super) struct Named<'a> {
 impl LeftOut {
     pub fn new(root: &Path, rules: FastIgnore) -> io::Result<Self> {
         let root = fastgate_base::path::canonical(root)?;
-        Ok(Self { root, rules })
+        Ok(Self {
+            root,
+            rules,
+            building: BTreeSet::new(),
+        })
+    }
+
+    /// Passes by `folders` too, which a tool of this check builds in, while Git ignores them.
+    pub fn building_in(mut self, folders: impl IntoIterator<Item = PathBuf>) -> Self {
+        self.building.extend(folders);
+        self
     }
 
     /// Whether the scan passes by `path`. A build folder is added to `builds`.
@@ -50,7 +64,7 @@ impl LeftOut {
             IgnoreDecision::Skipped => true,
             IgnoreDecision::Kept => false,
             IgnoreDecision::Unmatched => {
-                let build = is_dir && is_build(path);
+                let build = is_dir && self.is_build(path);
                 if build {
                     builds.lock().insert(path.to_owned());
                 }
@@ -85,20 +99,23 @@ impl LeftOut {
         }
         Ok(named)
     }
+
+    /// Whether `folder` is a build folder: a tool of this check builds there or Cargo's own file is
+    /// in it, and Git ignores all of it. Without a clear answer from Git it is scanned.
+    fn is_build(&self, folder: &Path) -> bool {
+        let marked = || {
+            let marker = folder.join(CARGO_MARKER).symlink_metadata();
+            marker.is_ok_and(|meta| meta.is_file())
+        };
+        (self.building.contains(folder) || marked())
+            && fastgate_workspace::git::ignored_whole(folder).unwrap_or(false)
+    }
 }
 
 impl Builds {
     fn lock(&self) -> MutexGuard<'_, BTreeSet<PathBuf>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// Whether `folder` is Cargo's build folder: Cargo's own file is in it, and Git ignores all of it.
-/// Without a clear answer from Git it is scanned.
-fn is_build(folder: &Path) -> bool {
-    let marker = folder.join(CARGO_MARKER).symlink_metadata();
-    marker.is_ok_and(|meta| meta.is_file())
-        && fastgate_workspace::git::ignored_whole(folder).unwrap_or(false)
 }
 
 /// Every step on the way to `input`, through each link. It ends early at a name that is missing,
