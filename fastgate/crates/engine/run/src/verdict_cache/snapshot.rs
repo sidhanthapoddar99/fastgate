@@ -7,7 +7,7 @@ use super::{Check, Run, containers, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, Around, Derived, Elsewhere, Listing, Over, RunInputs, Sees, Which},
+    declared::{self, Around, Derived, Elsewhere, Listing, RunInputs, Sees, Which},
     files::Files,
     outputs::Outputs,
 };
@@ -463,9 +463,9 @@ impl Reader<'_> {
                 elsewhere: &elsewhere,
             },
             over: match ignored {
-                _ if computed || everything => Over::Whole(Sees::Everything),
-                Ignored::Everything => Over::Whole(Sees::Everything),
-                Ignored::OwnPackages => Over::Whole(Sees::Folders),
+                _ if computed || everything => Sees::Everything,
+                Ignored::Everything => Sees::Everything,
+                Ignored::OwnPackages => Sees::Folders,
             },
         };
         let derived = Derived {
@@ -475,7 +475,7 @@ impl Reader<'_> {
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         if inspect {
             let place = python::Place {
-                inventory: inputs.whole(),
+                inventory: Some(inputs.whole()),
                 files: listing.files(),
                 cwd,
                 asked,
@@ -810,11 +810,11 @@ fn scope(
     let inputs = listing.project_inputs(inputs, request, target, outputs, sources)?;
     if sources.is_none()
         && !fastgate_reuse::observe::AVAILABLE
-        && inputs.whole().is_some_and(|w| {
-            w.uncovered()
-                .iter()
-                .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
-        })
+        && inputs
+            .whole()
+            .uncovered()
+            .iter()
+            .any(|p| !outputs.prune_ignored(&listing.files().root().join(p)))
     {
         return Err(Unkeyable::new("a computed program may read ignored inputs this host cannot observe. Declare its reads or use a literal command".into()));
     }

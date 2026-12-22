@@ -117,7 +117,7 @@ impl Run<'_> {
                 return changed(self);
             }
             let full = top.join(path);
-            let Some(now) = now.filter(|_| !whole.is_some_and(|w| w.answers_for(&full))) else {
+            let Some(now) = now.filter(|_| !whole.answers_for(&full)) else {
                 continue;
             };
             let Ok(stamp) = stamp_unchanged(&full, &now) else {
@@ -154,23 +154,22 @@ impl Run<'_> {
     fn record_of(&self, opened: BTreeMap<String, Identity>, after: &Snapshot) -> Learned {
         let top = &self.place.repo.top;
         let whole = after.inputs().whole();
-        let named = whole.map_or(&[][..], |whole| whole.named_ignored());
         let room = BOUND.files.saturating_sub(opened.len());
-        let named = named.iter().take(room);
+        let named = whole.named_ignored().iter().take(room);
         let named = named.filter_map(|path| Some((path.clone(), revision(top, path)?)));
         let mut opened = opened;
         while opened.len() > BOUND.files {
             opened.pop_last();
         }
-        let behind = whole.map_or(&[][..], |whole| whole.linked_folders());
         Learned {
             opened,
             named: named.collect(),
-            destinations: behind
+            destinations: whole
+                .linked_folders()
                 .iter()
                 .filter_map(|folder| fastgate_base::path::slashes(folder))
                 .collect(),
-            reach: whole.is_some_and(|whole| whole.counts_whole_reach()),
+            reach: whole.counts_whole_reach(),
             contents: BTreeMap::new(),
         }
     }

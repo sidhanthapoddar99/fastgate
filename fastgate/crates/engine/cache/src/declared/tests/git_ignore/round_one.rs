@@ -46,40 +46,9 @@ fn consumer(config: &str, destination: &Path) -> Fixture {
 }
 
 fn assert_miss_after_edit(fixture: &Fixture, path: &str, text: &str) {
-    prime_run(fixture);
+    let passed = prime_run(fixture);
     write(&fixture.project.root, path, text);
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
-}
-
-#[test]
-fn round_one_narrow_owner_glob_refuses_an_external_package() {
-    let external = tempfile::tempdir().unwrap();
-    write(external.path(), "index.js", "export default 1");
-    let fixture = consumer(CONSUMER, external.path());
-    assert_eq!(fixture.run_inputs().unwrap_err().0, UNPROVEN);
-}
-
-#[test]
-fn round_one_literal_glob_prefix_inside_an_ignored_store_refuses_external_package() {
-    let config = CONSUMER.replace(
-        "paths = ['app/*.js']",
-        "paths = ['app/*.js']\nreads = ['runtime/node_modules/pkg/*.json']",
-    );
-    let fixture = project(&config, "/runtime/\n");
-    let root = &fixture.project.root;
-    let external = tempfile::tempdir().unwrap();
-    write(external.path(), "version.json", "1");
-    write(root, "bun.lock", "locked");
-    fs::create_dir_all(root.join("runtime/node_modules")).unwrap();
-    symlink(external.path(), root.join("runtime/node_modules/pkg")).unwrap();
-    let why = fixture.run_inputs().err().unwrap().0;
-    assert!(
-        why.contains("dependency store \"runtime/node_modules\""),
-        "{why}"
-    );
+    assert!(misses(fixture, &passed));
 }
 
 #[test]
@@ -100,52 +69,6 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
     } else {
         assert_miss_after_edit(&fixture, script, "exit 1");
     }
-}
-
-#[test]
-fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
-    let config = CONSUMER
-        .replace(
-            "paths = ['app/*.js']",
-            "paths = ['app/**']\ninclude = ['app/build/**']",
-        )
-        .replace(
-            "command = ['/bin/true']",
-            "command = ['/bin/sh', 'test.sh']\ncwd = 'app/build/suite'\ncovered-by = ['t']",
-        )
-        + "\n[cache]\ngit-ignore = false\n";
-    let fixture = project(&config, "/app/build/\n");
-    let root = &fixture.project.root;
-    let script = "app/build/suite/test.sh";
-    write(root, script, "exit 0");
-    let cwd = root.join("app/build/suite");
-    let request = Request {
-        cwd: &cwd,
-        ..fixture.request(root, &[])
-    };
-    let snapshot = || verdict(&request, &Derived::default()).unwrap();
-    let before = snapshot();
-    assert!(has(before.stamps(), script));
-    write(root, script, "exit 1");
-    assert_ne!(before.stamps(), snapshot().stamps());
-}
-
-#[test]
-fn round_one_legacy_covered_unit_cannot_cancel_the_suites_reads() {
-    let fixture = project(
-        &CONSUMER
-            .replace(
-                "paths = ['app/*.js']",
-                "paths = ['app/**']\nreads = ['app/build/**']",
-            )
-            .replace(
-                "command = ['/bin/true']",
-                "command = ['/bin/true']\ncovered-by = ['t']\ngit-ignore = false",
-            ),
-        "/app/build/\n",
-    );
-    write(&fixture.project.root, "app/build/expected.txt", "before");
-    assert_miss_after_edit(&fixture, "app/build/expected.txt", "after");
 }
 
 #[test]
@@ -227,9 +150,6 @@ fn round_one_check_reports_siblings_skipped_by_a_partial_override() {
     ignore(&mut fixture, ".fastignore", "!/generated/keep.json");
     write(&fixture.project.root, "generated/keep.json", "1");
     write(&fixture.project.root, "generated/other.json", "2");
-    let inputs = fixture.run_inputs().unwrap();
-    assert!(has(&inputs, "generated/keep.json"));
-    assert!(!has(&inputs, "generated/other.json"));
     let hints = super::super::super::ignored_hints(&fixture.project, |_| true).unwrap();
     assert!(
         hints.iter().any(|hint| {

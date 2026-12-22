@@ -417,7 +417,7 @@ fn keys_and_each_build(
             environment: &environment,
             configs: &run.configs,
             inputs: before.inputs().stamps(),
-            whole: before.inputs().whole(),
+            whole: Some(before.inputs().whole()),
             facts: before.facts(),
         };
         bytes(&run.store.verdict_key(scope, target, keyed))

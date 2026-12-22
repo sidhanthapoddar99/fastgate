@@ -710,9 +710,7 @@ impl<'a> Run<'a> {
             return;
         };
         let whole = snapshot.inputs().whole();
-        if self.store.bind_ignored(note, key, whole, self.run_id)
-            && let Some(whole) = whole
-        {
+        if self.store.bind_ignored(note, key, whole, self.run_id) {
             let redactor = self
                 .redactor
                 .get_or_init(|| run_redactor(&self.loaded.config, None));
@@ -1050,11 +1048,7 @@ impl<'a> Run<'a> {
         let mut candidates = inputs.changed_since(boundary, usize::MAX);
         // Only a name that may be shown is picked, so a protected one hides no other.
         let shown = |path: &Path| self.visible_ignored(path).is_some();
-        candidates.extend(
-            inputs
-                .whole()
-                .and_then(|whole| whole.ignored_since(boundary, shown)),
-        );
+        candidates.extend(inputs.whole().ignored_since(boundary, shown));
         let root = &self.loaded.root;
         shown_changes(candidates, |path| {
             self.visible_ignored(path.strip_prefix(root).unwrap_or(path))

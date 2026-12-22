@@ -78,7 +78,7 @@ fn previous_key(run: &Run<'_>, name: &str) -> VerdictKey {
         environment: &written_environment(run.loaded, name, &pending.environment),
         configs: &run.configs,
         inputs: before.inputs().stamps(),
-        whole: before.inputs().whole(),
+        whole: Some(before.inputs().whole()),
         facts: &facts,
     };
     let scope = VerdictScope {

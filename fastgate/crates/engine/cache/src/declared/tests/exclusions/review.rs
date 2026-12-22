@@ -1,13 +1,10 @@
 use super::*;
 
 fn assert_edit_misses(fixture: &Fixture, path: &str, after: &str) {
-    prime_run(fixture);
+    let passed = prime_run(fixture);
     write(fixture, path, after);
     assert!(
-        matches!(
-            fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-            Lookup::Miss(_)
-        ),
+        misses(fixture, &passed),
         "a change to {path} reused the old pass"
     );
 }

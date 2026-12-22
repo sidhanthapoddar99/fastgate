@@ -88,14 +88,14 @@ impl Results {
         root: &Path,
         target: &str,
         key: &VerdictKey,
-        whole: Option<&Whole>,
+        whole: &Whole,
         baseline: Option<&Baseline>,
     ) -> Option<Changes> {
         let old = baseline?;
         if key.parts.get(PART)? == &old.part {
             return None;
         }
-        let now = whole?.ignored_files();
+        let now = whole.ignored_files();
         let mut changes = Changes {
             origin: old.origin.clone(),
             ..Default::default()
@@ -113,11 +113,11 @@ impl Results {
         &self,
         note: &mut VerdictNote,
         key: &VerdictKey,
-        whole: Option<&Whole>,
+        whole: &Whole,
         origin: &str,
     ) -> bool {
         let previous = note.ignored_pass.take();
-        let Some((part, whole)) = key.parts.get(PART).zip(whole) else {
+        let Some(part) = key.parts.get(PART) else {
             return false;
         };
         let count = whole.ignored_files().len();

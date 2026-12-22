@@ -308,7 +308,7 @@ impl Run<'_> {
             let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
             (self.visible_ignored(own), None)
         } else {
-            let path = inputs.whole()?.ignored_since(since, |_| true)?;
+            let path = inputs.whole().ignored_since(since, |_| true)?;
             let shown = self.visible_ignored(&path);
             let hint = shown
                 .as_ref()

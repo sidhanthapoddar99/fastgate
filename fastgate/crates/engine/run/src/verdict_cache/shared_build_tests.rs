@@ -7,7 +7,7 @@ pub(super) const CONFIG: &str = "[boundary.suite]\npaths = ['in.txt']\n\
 
 pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
     use fastgate_cache::declared::{
-        Derived, Listing, Over, Place, Request, collect_shared_verdict,
+        Derived, Listing, Place, Request, Sees, collect_shared_verdict,
     };
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         search: std::ffi::OsStr::new(""),
         project: &loaded.project,
         around: Default::default(),
-        over: Over::Declared,
+        over: Sees::Everything,
     };
     let until = Instant::now() + Duration::from_secs(30);
     let indexes = tempfile::tempdir().unwrap();

@@ -65,7 +65,7 @@ pub struct KeyedRun<'a> {
     pub environment: &'a [(OsString, OsString)],
     pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
-    /// The whole checkout, for a target that declares no inputs.
+    /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
     /// Named values no file holds, in a stable order.
     pub facts: &'a [(String, String)],
@@ -78,7 +78,7 @@ pub struct SharedParts<'a> {
     pub environment: &'a [(OsString, OsString)],
     pub configs: &'a [PathBuf],
     pub inputs: &'a [InputStamp],
-    /// The whole checkout, for a target that declares no inputs.
+    /// The files of the checkout that the target counts.
     pub whole: Option<&'a Whole>,
     /// Named values no file holds, in a stable order.
     pub facts: &'a [(String, String)],

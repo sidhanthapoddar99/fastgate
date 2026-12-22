@@ -1,6 +1,6 @@
-//! The inputs of a target that declares none: every file of the checkout that Git tracks or would
-//! add, and the ignored state that its runner can see. The project's `.fastignore` rules
-//! decide which paths it leaves out.
+//! The checkout as a target's key holds it: every file that Git tracks or would add, and the
+//! ignored state that its runner can see. The project's `.fastignore` rules decide which paths it
+//! leaves out.
 
 mod created;
 mod found;
@@ -139,9 +139,11 @@ impl super::RunInputs {
     /// Capture file and directory revisions for one side of shared preparation.
     /// A handed-off look cannot provide current directory observations.
     pub fn preparation(&self) -> Result<Preparation, Unkeyable> {
-        let unavailable = || refusal("shared preparation requires a fresh checkout inventory");
-        let whole = self.whole.as_ref().ok_or_else(unavailable)?;
-        let (folders, entries) = whole.preparation.as_ref().ok_or_else(unavailable)?;
+        let whole = &self.whole;
+        let (folders, entries) = whole
+            .preparation
+            .as_ref()
+            .ok_or_else(|| refusal("shared preparation requires a fresh checkout inventory"))?;
         folders.capture(
             &whole.kept.files,
             entries,
@@ -156,7 +158,7 @@ impl super::RunInputs {
 impl Whole {
     pub(super) fn of(
         request: &Request<'_>,
-        (derived, sees): (&Derived<'_>, Sees),
+        derived: &Derived<'_>,
         listing: &Listing<'_>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
@@ -167,7 +169,7 @@ impl Whole {
         }
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let links = linked(listing);
-        let wanted = wanted(request, listing, (folders, &links, sees), until)?;
+        let wanted = wanted(request, listing, (folders, &links), until)?;
         let ignored = ignored(listing, request, wanted, until)?;
         let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
@@ -462,13 +464,13 @@ fn moment((secs, nanos): (i64, i64)) -> SystemTime {
 fn wanted(
     request: &Request<'_>,
     listing: &Listing<'_>,
-    (folders, links, sees): (Vec<PathBuf>, &Links, Sees),
+    (folders, links): (Vec<PathBuf>, &Links),
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
     // Cargo's programs and vendored packages are nothing that a check tool opens. A target keyed
     // by what it reads sees them as a target keyed by the whole checkout does.
     let tool = request.around.opens;
-    let every = matches!(sees, Sees::Everything) && tool.is_none();
+    let every = matches!(request.over, Sees::Everything) && tool.is_none();
     // A link that Git tracks leads its readers to the folder behind it, ignored or not.
     let linked: BTreeSet<_> = links.iter().map(|(_, folder)| folder.clone()).collect();
     let entries = entries(listing, until)?;
@@ -478,7 +480,7 @@ fn wanted(
         python: every || tool.is_some_and(|tool| tool.python),
         vendor: every,
         programs: every,
-        seen: match sees {
+        seen: match request.over {
             Sees::Everything => Where::All,
             Sees::Folders => Where::Within([folders, beside].concat()),
         },

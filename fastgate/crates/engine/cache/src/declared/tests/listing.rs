@@ -5,10 +5,13 @@
 use super::*;
 use crate::inventory::tests::MAPPED;
 
+fn inputs(request: &Request<'_>, listing: &Listing<'_>) -> RunInputs {
+    collect_shared_verdict(request, &Derived::default(), listing, deadline()).unwrap()
+}
+
+/// The stamps of the key over declared files alone, whose list only the older tests here map.
 fn stamps(request: &Request<'_>, listing: &Listing<'_>) -> Vec<InputStamp> {
-    collect_shared_verdict(request, &Derived::default(), listing, deadline())
-        .unwrap()
-        .into_stamps()
+    declared_alone(request, &Derived::default(), listing).unwrap()
 }
 
 #[test]
@@ -18,25 +21,21 @@ fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
     let moment = look(&request).unwrap();
-    let first = stamps(&request, &moment);
+    let first = inputs(&request, &moment);
 
     fs::write(root.join("test.sh"), "exit 1\n").unwrap();
-    fs::write(root.join("package-lock.json"), "{}").unwrap();
-    assert_eq!(
-        stamps(&request, &moment),
-        first,
-        "the moment was read again"
-    );
+    let again = inputs(&request, &moment);
+    assert!(same_key(&again, &first), "the moment was read again");
+    let edited = moment.next(deadline()).unwrap();
+    let after_the_edit = inputs(&request, &edited);
+    assert!(!same_key(&after_the_edit, &first));
 
-    let later = moment.next(deadline()).unwrap();
-    let later = collect_shared_verdict(&request, &Derived::default(), &later, deadline()).unwrap();
-    let added = Path::new("package-lock.json");
-    assert!(later.stamps().iter().any(|stamp| stamp.key().0 == added));
-    let edited = |stamps: &[InputStamp]| {
-        let script = Path::new("test.sh");
-        stamps.iter().find(|stamp| stamp.key().0 == script).cloned()
-    };
-    assert_ne!(edited(later.stamps()), edited(&first));
+    let added = root.join("package-lock.json");
+    fs::write(&added, "{}").unwrap();
+    assert!(!inputs(&request, &edited).lists(&added));
+    let later = inputs(&request, &edited.next(deadline()).unwrap());
+    assert!(later.lists(&added));
+    assert!(!same_key(&later, &after_the_edit));
 }
 
 /// The look that found what moved is the next moment's look, so the files that did not move are
@@ -172,7 +171,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
             search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
             project: &loaded.project,
             around: Around::default(),
-            over: Over::Declared,
+            over: Sees::Everything,
         }
     }
 
@@ -180,7 +179,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
         .iter()
         .map(|name| {
             let request = make_req(&loaded, &tools, name);
-            stamps(&request, &look(&request).unwrap())
+            inputs(&request, &look(&request).unwrap()).into_stamps()
         })
         .collect();
     let first = look(&make_req(&loaded, &tools, "t0")).unwrap();
@@ -192,6 +191,8 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
         .filter(|(path, kind)| *kind == InputKind::Executable || first.files().file(path).is_none())
         .collect();
 
+    assert!(!unique_inputs.is_empty());
+
     let run_parallel_look = |listing: &Listing<'_>| {
         let barrier = std::sync::Barrier::new(target_names.len());
         std::thread::scope(|scope| {
@@ -202,7 +203,7 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
                     let barrier = &barrier;
                     scope.spawn(move || {
                         barrier.wait();
-                        stamps(&req, listing)
+                        inputs(&req, listing).into_stamps()
                     })
                 })
                 .collect();

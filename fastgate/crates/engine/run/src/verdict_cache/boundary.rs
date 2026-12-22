@@ -148,7 +148,7 @@ impl Contracts {
 struct Claims<'p> {
     compiled: BTreeSet<PathBuf>,
     stamped: BTreeSet<PathBuf>,
-    whole: Option<&'p Whole>,
+    whole: &'p Whole,
     /// The checkout's top, below which `learned` names its files.
     top: &'p Path,
     learned: &'p Recorded,
@@ -158,7 +158,7 @@ impl Claims<'_> {
     fn holds(&self, path: &Path) -> bool {
         self.compiled.contains(path)
             || self.stamped.contains(path)
-            || self.whole.is_some_and(|whole| whole.answers_for(path))
+            || self.whole.answers_for(path)
             || self.learned.holds(self.top, path)
     }
 }
@@ -192,9 +192,7 @@ impl Run<'_> {
             return self.plan_audit(pending);
         }
         let before = &pending.before;
-        let Some(whole) = before.inputs().whole() else {
-            return;
-        };
+        let whole = before.inputs().whole();
         let reach = self.watch_reach(target, pending);
         let root = before.files.root();
         pending.watch = Watch::plan(root, whole.uncovered(), &before.outputs, &reach);
@@ -281,7 +279,6 @@ impl Run<'_> {
         if observed.stable.is_empty() && observed.changed.is_empty() {
             return None;
         }
-        pending.before.inputs().whole()?;
         let claims = match self.claims(target, pending) {
             Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),

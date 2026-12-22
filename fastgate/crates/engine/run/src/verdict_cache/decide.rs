@@ -16,7 +16,7 @@ use super::snapshot::{Snapshot, until};
 use super::{Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::declared::{Listing, Whole};
+use fastgate_cache::declared::Listing;
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, SharedParts, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
@@ -497,7 +497,7 @@ impl<'a> Run<'a> {
             environment: &environment,
             configs: &self.configs,
             inputs: before.inputs().stamps(),
-            whole: before.inputs().whole(),
+            whole: Some(before.inputs().whole()),
             facts: before.facts(),
         };
         // Every key below differs only in its action and settings, so the rest is hashed once.
@@ -585,7 +585,7 @@ impl<'a> Run<'a> {
         let tried = [Some(&key), grouped.as_ref(), whole.as_ref()];
         let tried: Vec<_> = tried.into_iter().flatten().collect();
         self.note_changes(&mut note, &target, &tried, missed);
-        let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
+        let unwatched = before.inputs().whole().unwatched();
         for path in unwatched.iter().take(UNWATCHED) {
             match self.visible_ignored(path) {
                 Some(name) => note.unwatched.push(name),

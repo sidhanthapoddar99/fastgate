@@ -165,7 +165,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
         glob: glob.into(),
         source: place.clone(),
     };
-    let reads = [pattern("schema"), pattern("schema/made/out.txt")];
+    let reads = [pattern("schema")];
     let made = [pattern("schema/made")];
     let collect = |made: &[Pattern]| {
         let request = Request {
@@ -176,22 +176,20 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
             },
             ..fixture.request(&fixture.project.root, &[])
         };
-        verdict(&request, &Derived::default())
-            .unwrap()
-            .into_stamps()
+        keyed(&request, &Derived::default()).unwrap()
     };
     let before = collect(&made);
     write("schema/made/out.txt", "two");
     assert!(
-        same(&before, &collect(&made)),
+        same_key(&before, &collect(&made)),
         "a step's own file is no input"
     );
     let without = collect(&[]);
     write("schema/made/out.txt", "three");
-    assert!(!same(&without, &collect(&[])));
+    assert!(!same_key(&without, &collect(&[])));
     write("schema/a.txt", "two");
     assert!(
-        !same(&before, &collect(&made)),
+        !same_key(&before, &collect(&made)),
         "a step's input is an input"
     );
 
@@ -201,7 +199,7 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
     let tracked = collect(&made);
     write("schema/made/out.txt", "four");
     assert!(
-        !same(&tracked, &collect(&made)),
+        !same_key(&tracked, &collect(&made)),
         "a tracked output is an input"
     );
 }

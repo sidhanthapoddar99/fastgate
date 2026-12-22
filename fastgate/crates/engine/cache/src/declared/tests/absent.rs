@@ -47,7 +47,7 @@ impl Absent {
             },
             ..self.fixture.request(self.root(), &tools)
         };
-        let inputs = verdict(&request, &Derived::default()).unwrap();
+        let inputs = keyed(&request, &Derived::default()).unwrap();
         let candidate = self.bin.path().join("sh");
         for absent in [Path::new("fastgate.local.toml"), &candidate] {
             assert!(

@@ -330,11 +330,7 @@ impl Run<'_> {
         let files = &pending.before.files;
         let prefix = Path::new(&self.place.repo.prefix);
         let reach = self.watch_reach(name, pending);
-        let uncovered = pending
-            .before
-            .inputs()
-            .whole()
-            .map_or(&[][..], |w| w.uncovered());
+        let uncovered = pending.before.inputs().whole().uncovered();
         let mut watched = ordinary_routes(
             reach,
             uncovered,

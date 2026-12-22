@@ -21,10 +21,7 @@ impl RunInputs {
         listing: &super::Listing<'_>,
         outputs: &Outputs,
     ) -> Result<(), Unkeyable> {
-        let whole = self
-            .whole
-            .as_mut()
-            .ok_or_else(|| refusal("a computed program needs a checkout inventory"))?;
+        let whole = &mut self.whole;
         if listing.files().is_scoped() {
             return Err(refusal("the computed program has only a partial inventory"));
         }
@@ -81,9 +78,7 @@ impl RunInputs {
         outputs: &Outputs,
         sources: &BTreeSet<PathBuf>,
     ) -> Result<(), Unkeyable> {
-        let whole = self.whole.as_mut().ok_or_else(|| {
-            refusal("a boundary requires a checkout inventory to check omitted reads")
-        })?;
+        let whole = &mut self.whole;
         if whole.opens.is_some() || request.targets.len() != 1 || !request.targets.contains(target)
         {
             return Err(refusal(

@@ -1,5 +1,4 @@
-//! The inputs of a target: the files it declares or the whole checkout, and the tools it is run
-//! with.
+//! The inputs of a target: the files of the checkout that it can see, and the tools it is run with.
 
 mod boundary;
 mod excludes;
@@ -97,20 +96,10 @@ pub struct Request<'a> {
     pub search: &'a OsStr,
     pub project: &'a fastgate_workspace::config::project::ProjectFile,
     pub around: Around<'a>,
-    pub over: Over,
+    pub over: Sees,
 }
 
-/// Which files of the checkout are the target's inputs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Over {
-    /// Those it declares, and those its language derives.
-    #[default]
-    Declared,
-    /// Every file that Git tracks or would add, and the ignored state that the target can see.
-    Whole(Sees),
-}
-
-/// Which ignored files a target can read.
+/// Which ignored files a target can read, beside every file that Git tracks or would add.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sees {
     /// Any in the checkout: installed packages, build output, and files beside listed ones.
@@ -204,7 +193,7 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
 
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
-    whole: Option<Whole>,
+    whole: Whole,
     proof: std::sync::OnceLock<Result<std::sync::Arc<Preparation>, Unkeyable>>,
 }
 
@@ -214,14 +203,14 @@ impl RunInputs {
     }
 
     /// The indexed files a target counts, with its watched ignored inputs.
-    pub fn whole(&self) -> Option<&Whole> {
-        self.whole.as_ref()
+    pub fn whole(&self) -> &Whole {
+        &self.whole
     }
 
     /// Whether the key holds the content of this absolute regular file. A compiler input
     /// outside the boundary needs a separate stamp, even if Git lists it.
     pub fn lists(&self, path: &Path) -> bool {
-        self.whole().is_some_and(|whole| whole.holds(path))
+        self.whole.holds(path)
     }
 
     #[cfg(test)]
@@ -260,17 +249,8 @@ impl RunInputs {
         visible: &dyn Fn(&Path) -> Option<String>,
         advice: &dyn Fn(&Path) -> Option<String>,
     ) -> Result<(), Unkeyable> {
-        match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => {
-                whole.verify_unchanged(after, outputs, visible, advice)?
-            }
-            (None, None) => {}
-            _ => {
-                return Err(refusal(
-                    "the target's inputs were declared during the command",
-                ));
-            }
-        }
+        self.whole
+            .verify_unchanged(&after.whole, outputs, visible, advice)?;
         if self.stamps != after.stamps {
             return Err(refusal("the declared inputs changed during the command"));
         }
@@ -296,30 +276,24 @@ impl RunInputs {
         for stamp in &self.stamps {
             stamp.feed_verdict_state(hash);
         }
-        if let Some(whole) = &self.whole {
-            whole.feed_state(hash);
-        }
+        self.whole.feed_state(hash);
     }
 
     /// The digest of the stamps of the folders of declared reads, which
     /// [`Self::feed_verdict_state`] leaves out, or `None` with no such folder.
     pub fn folder_stamps(&self) -> Option<[u8; 32]> {
-        self.whole.as_ref()?.folder_stamps()
+        self.whole.folder_stamps()
     }
 
     /// Each folder of a declared read with the digest of its stamp, which
     /// [`Self::folder_stamps`] joins. Empty with no such folder.
     pub fn folder_stamp_rows(&self) -> std::collections::BTreeMap<String, String> {
-        self.whole
-            .as_ref()
-            .map(Whole::folder_stamp_rows)
-            .unwrap_or_default()
+        self.whole.folder_stamp_rows()
     }
 
     /// Whether an input was written at or after `boundary`, with whatever content.
     pub fn written_since(&self, boundary: (i64, i64)) -> bool {
-        let whole = self.whole.as_ref();
-        whole.is_some_and(|whole| whole.written_since(boundary))
+        self.whole.written_since(boundary)
             || self
                 .stamps
                 .iter()
@@ -329,10 +303,7 @@ impl RunInputs {
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {
-        let mut out = match &self.whole {
-            Some(whole) => whole.changed_since(boundary, limit),
-            None => Vec::new(),
-        };
+        let mut out = self.whole.changed_since(boundary, limit);
         for stamp in &self.stamps {
             if out.len() >= limit {
                 break;
@@ -372,19 +343,9 @@ pub fn collect_shared_verdict(
     if root != listing.root() {
         return Err(refusal("the project moved to another checkout"));
     }
-    let (paths, whole) = match request.over {
-        Over::Declared => (declared(request, derived, listing, until)?, None),
-        Over::Whole(sees) => {
-            let whole = Whole::of(request, (derived, sees), listing, until)?;
-            (BTreeSet::new(), Some(whole))
-        }
-    };
+    let whole = Whole::of(request, derived, listing, until)?;
     let configs = || request.configs.iter().cloned();
-    let content = paths
-        .into_iter()
-        .map(|path| request.root.join(path))
-        .chain(configs())
-        .map(|path| (path, InputKind::Content));
+    let content = configs().map(|path| (path, InputKind::Content));
     let mut tools = verdict_tools::paths(request, until)?;
     let mut programs = programs::tools(request)?;
     for elsewhere in request.around.elsewhere {
@@ -427,6 +388,8 @@ fn additional_reads(
 }
 
 /// The files that the target declares, and those its language derives, relative to the project.
+/// No key counts its inputs this way: only the tests of this older way still ask for it.
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests still ask for it"))]
 fn declared(
     request: &Request<'_>,
     derived: &Derived<'_>,

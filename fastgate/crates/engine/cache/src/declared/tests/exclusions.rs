@@ -1,7 +1,5 @@
 use super::*;
 #[cfg(unix)]
-mod final_review;
-#[cfg(unix)]
 mod review;
 
 fn write(fixture: &Fixture, relative: &str, content: &str) {
@@ -12,28 +10,6 @@ fn write(fixture: &Fixture, relative: &str, content: &str) {
 
 fn has(inputs: &[InputStamp], path: &str) -> bool {
     inputs.iter().any(|stamp| stamp.key().0 == Path::new(path))
-}
-
-#[test]
-fn a_tracked_build_directory_is_keyed_beside_an_ignored_build_directory() {
-    let fixture = owned_tree("", "", "");
-    let source = "app/source/build/rules.ts";
-    let output = "app/generated/build/result.txt";
-    write(&fixture, source, "before");
-    git(&fixture.project.root, &["add", "-f", "--", source]);
-    write(&fixture, output, "before");
-    prime_run(&fixture);
-
-    write(&fixture, output, "only the output changed");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Hit(_)
-    ));
-    write(&fixture, source, "the tracked source changed");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
 }
 
 /// A lockfile beside a store does not prove what is installed, so no kind of store gives a key,

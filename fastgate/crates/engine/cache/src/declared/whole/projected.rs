@@ -1,7 +1,7 @@
 //! Share the projection onto an input set within one listing only. A
 //! confirmation gets a new listing, even when its Files index is unchanged.
 
-use super::{Ignored, Kept, Listing, Request, refusal};
+use super::{Ignored, Kept, Listing, Request};
 use crate::{Unkeyable, declared::RunInputs, input::InputStamp, outputs::Outputs};
 use std::{
     collections::BTreeSet,
@@ -52,9 +52,7 @@ impl Listing<'_> {
         outputs: &Outputs,
         sources: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Arc<RunInputs>, Unkeyable> {
-        let whole = inputs
-            .whole()
-            .ok_or_else(|| refusal("missing checkout inventory"))?;
+        let whole = inputs.whole();
         let boundary = sources
             .map(|_| super::boundary(request, target))
             .transpose()?;

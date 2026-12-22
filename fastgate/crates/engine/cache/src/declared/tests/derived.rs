@@ -1,8 +1,11 @@
-//! The key of a Rust target: each input its tests can see changes it, an input of another package
-//! does not, and an unchanged tree keys alike in two runs and two checkouts of one commit.
+//! The key of a Rust target: each input in the reach of its boundary changes it, an input of
+//! another boundary does not, and an unchanged tree keys alike in two runs and two checkouts of
+//! one commit.
 
-use super::{git, request_for_project, verdict};
-use crate::declared::{Derived, Hints};
+use super::{declared_alone, git, keyed, look, request_for_project, verdict};
+use crate::Unkeyable;
+use crate::declared::{Derived, Hints, Sees};
+use crate::input::InputStamp;
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
@@ -10,8 +13,20 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-const CONFIG: &str = "[boundary.suite]\npaths = ['a/src/**']\n[target.t]\nboundary='suite'\nrunner = \"rust\"\npackages = [\"a\"]\n\
-reads = [\"fixtures/**\"]\n";
+const CONFIG: &str = r#"
+[boundary.suite]
+paths = ["a/**"]
+uses = ["shared"]
+[boundary.shared]
+paths = ["shared/**"]
+[boundary.other]
+paths = ["b/**"]
+[target.t]
+boundary = "suite"
+runner = "rust"
+packages = ["a"]
+reads = ["fixtures/**"]
+"#;
 
 const FILES: [(&str, &str); 9] = [
     ("fastgate.toml", CONFIG),
@@ -57,8 +72,9 @@ impl Checkout {
             folders: &folders,
             files: &files,
         };
-        let request = request_for_project(&self.project, &self.root, &[]);
-        let inputs = verdict(&request, &derived).unwrap();
+        let mut request = request_for_project(&self.project, &self.root, &[]);
+        request.over = Sees::Folders;
+        let inputs = keyed(&request, &derived).unwrap();
         let git = self.common_git_dir();
         let scope = VerdictScope {
             root: &self.root,
@@ -74,7 +90,7 @@ impl Checkout {
             environment: &environment,
             configs: std::slice::from_ref(&self.project.file),
             inputs: inputs.stamps(),
-            whole: inputs.whole(),
+            whole: Some(inputs.whole()),
             facts: &facts,
         };
         store.verdict_key(scope, "t", run).selector
@@ -236,12 +252,12 @@ fn a_folder_outside_the_checkout_is_refused() {
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    let refused = verdict(&request, &derived);
+    let refused = keyed(&request, &derived);
     assert!(refused.is_err());
 }
 
 #[test]
-fn a_file_of_a_package_the_target_does_not_build_leaves_the_key() {
+fn a_file_of_a_package_in_another_boundary_leaves_the_key() {
     assert!(!Fixture::new().moves(|c| c.write("b/src/lib.rs", "pub fn b2() {}\n")));
 }
 
@@ -284,14 +300,20 @@ fn submodule(fixture: &Fixture, at: &str) -> tempfile::TempDir {
     module
 }
 
-fn refusal(fixture: &Fixture, folder: &str) -> String {
+/// The key over declared files alone, of a target whose language derived `folder`. No run asks for
+/// it any more.
+fn older(fixture: &Fixture, folder: &str) -> Result<Vec<InputStamp>, Unkeyable> {
     let folders = [fixture.main.root.join(folder)];
     let derived = Derived {
         folders: &folders,
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    match verdict(&request, &derived) {
+    declared_alone(&request, &derived, &look(&request).unwrap())
+}
+
+fn refusal(fixture: &Fixture, folder: &str) -> String {
+    match older(fixture, folder) {
         Ok(_) => panic!("a folder whose files Git does not list was keyed"),
         Err(why) => why.0,
     }
@@ -313,6 +335,15 @@ fn a_package_folder_that_holds_a_submodule_is_refused() {
     assert!(why.contains("nested Git repository"), "{why}");
 }
 
+/// Git lists a submodule's own files like the rest.
+#[test]
+fn the_files_of_a_submodule_in_the_tested_package_change_the_key() {
+    let fixture = Fixture::new();
+    let _module = submodule(&fixture, "a/vendored");
+    assert!(fixture.moves(|c| c.write("a/vendored/src/lib.rs", "pub fn sub2() {}\n")));
+    assert!(fixture.moves(|c| c.write("a/vendored/src/new.rs", "\n")));
+}
+
 /// `a/pages` leads to `docs`, and `docs/more` on to `extra`.
 #[cfg(unix)]
 fn linked_folders(fixture: &Fixture) {
@@ -329,12 +360,37 @@ fn linked_folders(fixture: &Fixture) {
 
 #[cfg(unix)]
 #[test]
-fn a_file_behind_one_link_or_two_changes_the_key() {
+fn a_file_behind_a_link_changes_the_key() {
     let fixture = Fixture::new();
     linked_folders(&fixture);
     assert!(fixture.moves(|c| c.write("docs/page.md", "two\n")));
-    assert!(fixture.moves(|c| c.write("extra/deep.md", "two\n")));
-    assert!(fixture.moves(|c| c.write("extra/new.md", "new\n")));
+    assert!(fixture.moves(|c| c.write("docs/new.md", "new\n")));
+}
+
+/// Only the key over declared files alone follows a second link inside the folder that the first
+/// one leads to.
+#[cfg(unix)]
+#[test]
+fn a_file_behind_one_link_or_two_changes_the_key() {
+    let mut fixture = Fixture::new();
+    linked_folders(&fixture);
+    // Its walk of the globs refuses a link, so none may lie in the paths of the boundary.
+    let root = fixture.main.root.clone();
+    let config = CONFIG.replace("a/**", "a/src/**");
+    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
+        .unwrap();
+    fixture.main = Checkout::open(root);
+    let mut before = older(&fixture, "a").unwrap();
+    for (path, text) in [
+        ("docs/page.md", "two\n"),
+        ("extra/deep.md", "two\n"),
+        ("extra/new.md", "new\n"),
+    ] {
+        fixture.main.write(path, text);
+        let now = older(&fixture, "a").unwrap();
+        assert_ne!(now, before, "{path}");
+        before = now;
+    }
 }
 
 /// Only the files Git tracks or would add count behind a link, as in the package itself.
@@ -357,8 +413,10 @@ fn a_second_link_that_leaves_the_checkout_is_refused() {
     linked_folders(&fixture);
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), fixture.main.root.join("extra/out")).unwrap();
-    let why = refusal(&fixture, "a");
-    assert_eq!(why, "symlink `extra/out` leads outside the checkout");
+    let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
+    let why = keyed(&request, &Derived::default()).err().unwrap().0;
+    assert!(why.contains("`extra/out` is a link to"), "{why}");
+    assert!(why.contains("outside the checkout"), "{why}");
 }
 
 /// The stamps of the files beside the index, such as a compiler, save reading them again. They are

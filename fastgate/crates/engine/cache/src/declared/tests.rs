@@ -1,7 +1,7 @@
 use super::*;
 use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
-use std::{cell::RefCell, fs, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 // Its search path and the tool link it makes use Unix paths.
 #[cfg(unix)]
@@ -10,24 +10,37 @@ mod around;
 mod boundaries;
 mod derived;
 mod exclusions;
+mod ignored;
 mod listing;
 pub(crate) mod whole;
 
+/// How the guards of the key ask for its files and read them. They were written while a key could
+/// also count declared files alone, and they stand unedited while that way goes.
+struct Over;
+
+#[expect(non_snake_case)]
+impl Over {
+    fn Whole(sees: Sees) -> Sees {
+        sees
+    }
+}
+
+trait Held: Sized {
+    fn unwrap(self) -> Self {
+        self
+    }
+}
+
+impl Held for &Whole {}
+
 /// Why a walk that meets an ignored dependency store gives no key.
 const UNPROVEN: &str = "an ignored dependency store has no installed-content proof";
-
-/// Whether a later inventory matches the one a pass recorded.
-enum Lookup {
-    Hit(String),
-    Miss(()),
-}
 
 struct Fixture {
     _repo: tempfile::TempDir,
     project: fastgate_workspace::config::Loaded,
     /// The one text the project's config files were written from.
     config: String,
-    passed: RefCell<Option<(String, Vec<InputStamp>)>>,
 }
 
 impl Fixture {
@@ -76,55 +89,36 @@ command = ["/bin/sh", "test.sh"]
             _repo: repo,
             project,
             config,
-            passed: RefCell::new(None),
         }
-    }
-
-    fn remember(&self, origin: &str, inputs: Vec<InputStamp>) {
-        assert!(!inputs.is_empty(), "a pass needs declared inputs");
-        *self.passed.borrow_mut() = Some((origin.into(), inputs));
-    }
-
-    fn collect(&self) -> Vec<InputStamp> {
-        self.collect_at(&self.project.root)
-    }
-
-    fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        verdict(&self.request(root, &[shell()]), &Derived::default())
-            .unwrap()
-            .into_stamps()
     }
 
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
         request_for_project(&self.project, root, tools)
     }
 
+    /// What the key over declared files alone would hold, which no run asks for any more.
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
-        verdict(&self.request(&self.project.root, &[]), &Derived::default())
-            .map(RunInputs::into_stamps)
+        let request = self.request(&self.project.root, &[]);
+        declared_alone(&request, &Derived::default(), &look(&request)?)
     }
 
-    fn edited_input_misses(&self, path: &str, new: &str) {
-        self.remember("previous", self.collect());
-        assert!(matches!(self.lookup(), Lookup::Hit(_)));
-        fs::write(self.project.root.join(path), new).unwrap();
-        assert!(
-            matches!(self.lookup(), Lookup::Miss(_)),
-            "the edit to {path} was reused"
-        );
+    /// What a run of `t` is keyed by now.
+    fn keyed(&self) -> Result<RunInputs, Unkeyable> {
+        keyed(&self.request(&self.project.root, &[]), &Derived::default())
     }
 
-    fn lookup(&self) -> Lookup {
-        self.lookup_inputs(&self.collect())
+    /// Whether a new text in the file at `path` changes the key of a run.
+    fn moves(&self, path: &str, text: &str) -> bool {
+        let before = self.keyed().unwrap();
+        assert!(same_key(&before, &self.keyed().unwrap()), "nothing changed");
+        self.write(path, text);
+        !same_key(&before, &self.keyed().unwrap())
     }
 
-    fn lookup_inputs(&self, inputs: &[InputStamp]) -> Lookup {
-        match &*self.passed.borrow() {
-            Some((origin, saved)) if compare_inputs(saved, inputs).is_ok() => {
-                Lookup::Hit(origin.clone())
-            }
-            _ => Lookup::Miss(()),
-        }
+    fn write(&self, path: &str, text: &str) {
+        let path = self.project.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
 }
 
@@ -144,13 +138,44 @@ fn request_for_project<'a>(
         search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,
         around: Around::default(),
-        over: Over::Declared,
+        over: Sees::Everything,
     }
 }
 
 /// What a pass keys for `request`, with what a language derived, in a listing of its own.
 fn verdict(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unkeyable> {
     collect_shared_verdict(request, derived, &look(request)?, deadline())
+}
+
+/// What a run of the target `t` is keyed by: the checkout as far as its boundary reaches.
+fn keyed(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unkeyable> {
+    let place = Arc::new(place(request));
+    let listing = Listing::look_scoped(place, deadline(), request.project, ["t"], false)?;
+    let mut inputs = collect_shared_verdict(request, derived, &listing, deadline())?;
+    inputs.scope_to_boundary(request, "t", &listing.outputs(request)?)?;
+    Ok(inputs)
+}
+
+fn same_key(left: &RunInputs, right: &RunInputs) -> bool {
+    compare_inputs(left.stamps(), right.stamps()).is_ok()
+        && left.whole().parts() == right.whole().parts()
+}
+
+/// The stamps of the key over declared files alone, which no run asks for any more.
+fn declared_alone(
+    request: &Request<'_>,
+    derived: &Derived<'_>,
+    listing: &Listing<'_>,
+) -> Result<Vec<InputStamp>, Unkeyable> {
+    let paths = declared(request, derived, listing, deadline())?;
+    let content = paths
+        .into_iter()
+        .map(|path| (request.root.join(path), InputKind::Content));
+    let tools = verdict_tools::paths(request, deadline())?;
+    let tools = tools
+        .into_iter()
+        .map(|path| (path, InputKind::NativeContent));
+    stamps::snapshot(content.chain(tools), request.root, listing, deadline())
 }
 
 thread_local! {
@@ -219,23 +244,26 @@ fn git(root: &Path, args: &[&str]) {
 
 #[test]
 fn review_regression_a_declared_subproject_rechecks_its_script() {
-    Fixture::new("sub", "default", Some("test.sh")).edited_input_misses("test.sh", "exit 1\n");
+    let fixture = Fixture::new("sub", "default", Some("test.sh"));
+    assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
 #[test]
 fn review_regression_a_declared_subproject_rechecks_its_lockfile() {
-    Fixture::new("sub", "default", Some("test.sh"))
-        .edited_input_misses("Cargo.lock", "# changed\n");
+    let fixture = Fixture::new("sub", "default", Some("test.sh"));
+    assert!(fixture.moves("Cargo.lock", "# changed\n"));
 }
 
 #[test]
 fn review_regression_a_declared_opt_in_target_rechecks_its_owned_script() {
-    Fixture::new("", "opt-in", Some("test.sh")).edited_input_misses("test.sh", "exit 1\n");
+    let fixture = Fixture::new("", "opt-in", Some("test.sh"));
+    assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
 #[test]
 fn review_regression_a_declared_affected_target_rechecks_its_owned_script() {
-    Fixture::new("", "affected", Some("test.sh")).edited_input_misses("test.sh", "exit 1\n");
+    let fixture = Fixture::new("", "affected", Some("test.sh"));
+    assert!(fixture.moves("test.sh", "exit 1\n"));
 }
 
 #[cfg(unix)]
@@ -251,7 +279,11 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
     let alias = aliases.path().join("checkout");
     symlink(&fixture.project.root, &alias).unwrap();
 
-    let before = fixture.collect_at(&alias);
+    let tools = [shell()];
+    let request = fixture.request(&alias, &tools);
+    let key = || keyed(&request, &Derived::default()).unwrap();
+    let before = key();
+    assert!(same_key(&before, &key()));
     let script = alias.join("test.sh");
     let modified = fs::metadata(&script).unwrap().modified().unwrap();
     fs::write(&script, "exit 1\n").unwrap();
@@ -260,18 +292,17 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
         .set_times(FileTimes::new().set_modified(modified))
         .unwrap();
 
-    assert_ne!(fixture.collect_at(&alias), before);
+    assert!(!same_key(&key(), &before));
 }
 
 #[test]
 fn a_declared_pass_compares_the_consuming_checkout_inventory() {
     let first = Fixture::new("sub", "default", Some("test.sh"));
     let other = Fixture::new("sub", "default", Some("test.sh"));
-    first.remember("first", first.collect());
-    let lookup = || first.lookup_inputs(&other.collect());
-    assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
-    fs::write(other.project.root.join("Cargo.lock"), "# changed\n").unwrap();
-    assert!(matches!(lookup(), Lookup::Miss(_)));
+    let pass = first.keyed().unwrap();
+    assert!(same_key(&pass, &other.keyed().unwrap()));
+    other.write("Cargo.lock", "# changed\n");
+    assert!(!same_key(&pass, &other.keyed().unwrap()));
 }
 
 const EXCLUDED_TREE: &str = r#""app/node_modules", "app/node_modules/**""#;
@@ -307,12 +338,18 @@ fn linked_dependencies(except: &str) -> Fixture {
     fixture
 }
 
-fn prime_run(fixture: &Fixture) {
-    fixture.remember("previous", fixture.run_inputs().unwrap());
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Hit(id) if id == "previous"
-    ));
+/// The declared inputs of a pass that a second look finds unchanged.
+#[cfg(unix)]
+fn prime_run(fixture: &Fixture) -> Vec<InputStamp> {
+    let passed = fixture.run_inputs().unwrap();
+    assert!(!passed.is_empty(), "a pass needs declared inputs");
+    assert!(!misses(fixture, &passed), "nothing changed");
+    passed
+}
+
+#[cfg(unix)]
+fn misses(fixture: &Fixture, passed: &[InputStamp]) -> bool {
+    compare_inputs(passed, &fixture.run_inputs().unwrap()).is_err()
 }
 
 #[cfg(unix)]
@@ -325,7 +362,7 @@ fn a_fully_excluded_linked_directory_allows_a_declared_run_hit() {
 #[test]
 fn a_file_outside_the_exclusion_still_invalidates_the_run() {
     let fixture = linked_dependencies(EXCLUDED_TREE);
-    prime_run(&fixture);
+    let passed = prime_run(&fixture);
     fs::write(
         fixture
             .project
@@ -334,10 +371,7 @@ fn a_file_outside_the_exclusion_still_invalidates_the_run() {
         "after",
     )
     .unwrap();
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
+    assert!(misses(&fixture, &passed));
 }
 
 #[cfg(unix)]
