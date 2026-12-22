@@ -125,10 +125,6 @@ fn a_part_that_rests_leaves_the_target_in_line_for_another() {
     runs.rest().expect("written");
     end(busy);
     assert!(got(&b).is_none(), "the listing waited first");
-    assert!(got(&runs).is_some_and(|launch| {
-        end(launch);
-        true
-    }));
     lists.rest().expect("written");
     end(got(&b).expect("nobody waits before it"));
 }

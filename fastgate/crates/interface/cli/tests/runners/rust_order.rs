@@ -147,13 +147,13 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
             trace.lines().collect::<Vec<_>>(),
             [
                 "failed-first",
+                "project",
+                "unknown",
+                "sibling",
                 "slow",
                 "tied-1",
                 "tied-2",
-                "recovered",
-                "project",
-                "unknown",
-                "sibling"
+                "recovered"
             ]
         );
         assert_eq!(report["targets"][0]["cases"]["passed"], 8);

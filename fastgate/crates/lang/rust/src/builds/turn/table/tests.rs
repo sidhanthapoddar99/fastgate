@@ -359,6 +359,31 @@ fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
     ]);
 }
 
+/// Cases of every rank beside a build and a suite: whoever goes first, none is left waiting.
+#[test]
+fn no_order_of_cases_with_other_ranks_breaks_a_rule() {
+    let ranked = |place, next| Ask::Case {
+        next,
+        place,
+        each: CASE,
+        job: None,
+    };
+    let case = |failed, takes| Next::Case { failed, takes };
+    let (short, long) = (Takes::Millis(1), Takes::Millis(90_000));
+    holds(&[
+        ("a", ranked(0, case(false, short))),
+        ("b", ranked(1, case(false, long))),
+        ("c", ranked(2, case(true, short))),
+        ("s", small(3)),
+    ]);
+    holds(&[
+        ("a", ranked(0, case(false, long))),
+        ("b", ranked(1, Next::Listing)),
+        ("c", ranked(2, case(false, Takes::Unknown))),
+        ("d", build(3, 2)),
+    ]);
+}
+
 #[test]
 fn no_order_of_doctests_beside_cases_breaks_a_rule() {
     let beside = Ask::Case {

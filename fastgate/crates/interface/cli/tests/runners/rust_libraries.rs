@@ -94,11 +94,11 @@ fn a_test_that_starts_before_a_proc_macros_own_test_is_built_runs_once() {
             (
                 "quick",
                 r#"#[test] fn quick() {
+    marks::mark_and_wait(&format!("quick-{}", std::process::id()), 1);
     let name = if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
     let path = std::env::var_os(name).unwrap();
     let rusts = std::env::split_paths(&path).any(|dir| dir.parent().unwrap().parent().unwrap().ends_with("rustlib"));
     assert!(rusts, "{path:?}");
-    marks::mark_and_wait(&format!("quick-{}", std::process::id()), 1);
 }
 "#,
             ),
