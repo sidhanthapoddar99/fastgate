@@ -32,8 +32,11 @@ const LOCK: &str = "lock";
 const REFUSED: &str = "refused";
 /// A table takes less than a hundred bytes for each worker.
 const MOST_BYTES: usize = 1 << 20;
-/// A change takes well under a millisecond. A lock that stays held this long never comes back.
-const LOCKED_FOR: Duration = Duration::from_secs(10);
+/// A change takes well under a millisecond, and the kernel frees the lock of a process that dies.
+/// So a lock that stays held has a holder that waits itself, mostly for a disk that is behind: a
+/// removed container makes the kernel write out everything first, which can take many seconds. Only
+/// a holder that never goes on ends this wait, and with it the run.
+const LOCKED_FOR: Duration = Duration::from_secs(5 * 60);
 /// How long a build leaves a free turn to a target that the run started before it and that has not
 /// asked yet. Targets that start together ask within hundredths of a second of each other, and the
 /// one that comes second waits for a whole build. A target may also stay silent, because it prepares
