@@ -122,6 +122,16 @@ impl M {
         self
     }
 
+    /// The target `name`, which runs the opt-in targets `parts` in its place.
+    pub(super) fn whole(mut self, name: &str, parts: &[&str]) -> Self {
+        for part in parts {
+            self = self.target_with(part, SelectionKind::OptIn, &[], &[], &[]);
+        }
+        let parts = parts.iter().map(|part| (*part).to_owned()).collect();
+        self.0.parts.insert(name.into(), parts);
+        self.target(name)
+    }
+
     pub(super) fn reaching(self, name: &str, reaches: &[&str]) -> Self {
         self.target_with(name, SelectionKind::Default, reaches, &[], &[])
     }

@@ -167,7 +167,7 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
     let p = with_unseen(
         &c,
         nothing,
-        Rung::Test,
+        (Rung::Test, None),
         unseen(&["api", "web-oxlint", "gone"]),
     );
     assert_eq!(names(&p), ["api"]);
@@ -177,7 +177,7 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
     let p = with_unseen(
         &c,
         web,
-        Rung::Lint,
+        (Rung::Lint, None),
         unseen(&["deep-lint", "api-ruff", "web-oxlint"]),
     );
     assert_eq!(names(&p), ["api-ruff", "web-oxlint"]);
@@ -188,6 +188,47 @@ fn a_target_whose_pass_counts_an_unseen_file_joins_the_plan_of_its_rung() {
         p.run[1]
     );
     let kept = for_rung(&c, plan(&c, &["apps/web/a.ts"]), Rung::Test).expect("rung plan");
-    let same = with_unseen(&c, kept.clone(), Rung::Test, Vec::new());
+    let same = with_unseen(&c, kept.clone(), (Rung::Test, None), Vec::new());
     assert_eq!(same, kept);
+}
+
+/// A part runs by name alone, so what its pass counts selects each target that runs it, once for
+/// the same file, and each unit that follows one of them. Named targets narrow all of that.
+#[test]
+fn an_unseen_file_of_a_part_joins_the_targets_that_run_the_part() {
+    let c = model()
+        .whole("suite", &["unit", "slow"])
+        .whole("quick", &["unit"])
+        .unit(
+            "suite-tsc",
+            Rung::Typecheck,
+            SelectionKind::Default,
+            &["suite"],
+        )
+        .compile();
+    let moved = |path: &str| Reason {
+        path: Some(path.into()),
+        why: Why::Unseen {
+            by: Unseen::Moved,
+            kept_by: None,
+        },
+    };
+    let unseen = || {
+        let counts = [("unit", "a.json"), ("slow", "a.json"), ("slow", "b.json")];
+        let counts = counts.map(|(part, path)| (part.to_owned(), moved(path)));
+        counts.to_vec()
+    };
+    let joined = |rung: Rung, asked: Option<&[String]>| {
+        let nothing = for_rung(&c, plan(&c, &[]), rung).expect("rung plan");
+        with_unseen(&c, nothing, (rung, asked), unseen())
+    };
+    let p = joined(Rung::Test, None);
+    assert_eq!(names(&p), ["quick", "suite"], "no part beside its whole");
+    assert_eq!(p.run[0].reasons, [moved("a.json")]);
+    assert_eq!(p.run[1].reasons, [moved("a.json"), moved("b.json")]);
+    assert_eq!(names(&joined(Rung::Typecheck, None)), ["suite-tsc"]);
+    for name in ["suite", "unit"] {
+        let asked = [name.to_owned()];
+        assert_eq!(names(&joined(Rung::Test, Some(&asked))), [name]);
+    }
 }

@@ -114,11 +114,7 @@ impl Config {
 
     /// The names a run of `target` can be asked by: its own, and each target it is a part of.
     pub fn run_as<'a>(&'a self, target: &'a str) -> impl Iterator<Item = &'a str> {
-        let wholes = self.runs.iter().filter(move |(_, run)| match &run.kind {
-            RunKind::Parts(parts) => parts.iter().any(|part| part == target),
-            _ => false,
-        });
-        std::iter::once(target).chain(wholes.map(|(name, _)| name.as_str()))
+        self.model.run_as(target)
     }
 
     /// Refuse any step input or output whose path started leading to a different location.
@@ -287,6 +283,7 @@ pub fn resolve(
             run.rust_manifests = rust_manifests.clone();
         }
     }
+    model.parts = parts_of(&runs);
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
     }
@@ -336,6 +333,15 @@ pub fn resolve(
         },
         setting_sources,
     ))
+}
+
+/// Each target that runs others in its place, with those.
+fn parts_of(runs: &BTreeMap<String, Run>) -> BTreeMap<String, Vec<String>> {
+    let parts = runs.iter().filter_map(|(name, run)| match &run.kind {
+        RunKind::Parts(parts) => Some((name.clone(), parts.clone())),
+        _ => None,
+    });
+    parts.collect()
 }
 
 fn apply_joined_run(
