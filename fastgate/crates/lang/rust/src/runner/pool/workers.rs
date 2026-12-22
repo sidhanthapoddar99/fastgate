@@ -3,8 +3,10 @@
 //! itself, and ends when there is none for it now.
 
 use super::queue::Queue;
+use super::quiet::Active;
 use super::slots::{Asker, Ended, Launch, TICK};
 use super::{Counts, Msg, Pool};
+use crate::builds::turn::{Next, Takes};
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
 use crate::runner::{clock, incomplete};
@@ -18,23 +20,25 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::Scope;
 
 /// What a worker runs on the slot it got.
-enum Work {
-    Case(Launch),
+enum Work<'e> {
+    /// The case whose turn won the slot, behind the open gate.
+    Case(Launch, Arc<Case>, Active<'e>),
     /// The target's doctest call, which runs once.
     Doctests(Launch),
 }
 
-impl Work {
+impl Work<'_> {
     fn launch(&mut self) -> &mut Launch {
-        let (Self::Case(launch) | Self::Doctests(launch)) = self;
+        let (Self::Case(launch, ..) | Self::Doctests(launch)) = self;
         launch
     }
-
-    fn unused(self) -> Result<(), String> {
-        let (Self::Case(launch) | Self::Doctests(launch)) = self;
-        launch.end(Ended::NotStarted)
-    }
 }
+
+/// The turn of a doctest call that has no case beside it to start.
+const UNTIMED: Next = Next::Case {
+    failed: false,
+    takes: Takes::Unknown,
+};
 
 /// The parts of one target's pool that its workers share.
 #[derive(Clone, Copy)]
@@ -45,8 +49,9 @@ pub(super) struct Desk<'e> {
     pub asker: &'e Asker<'e>,
 }
 
-/// Asks for slots while the target has work waiting, until none can come or the target's time is up. A target that could not use a slot, at its cap or behind its closed gate, stands in no
-/// line, so it holds back no other.
+/// Asks for slots while the target has work waiting, until none can come or the target's time is
+/// up. A target that could not use a slot, at its cap or behind its closed gate, stands in no line, so
+/// it holds back no other.
 pub(super) fn dispatch<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     desk: Desk<'e>,
@@ -90,7 +95,7 @@ impl<'e> Desk<'e> {
     }
 
     /// The next piece of work with the slot it runs on, if there is both now.
-    fn next(&self) -> Option<Work> {
+    fn next(&self) -> Option<Work<'e>> {
         if !self.wants() {
             self.rest();
             return None;
@@ -102,23 +107,31 @@ impl<'e> Desk<'e> {
     }
 
     /// The doctest call goes first, once it may run beside the cases. It takes more memory than a
-    /// case, so a case still starts where the call does not fit.
-    fn ask(&self) -> Result<Option<Work>, String> {
+    /// case, so a case still starts where the call does not fit. The slot, the gate and the case are
+    /// one choice, and the slot comes first, so whoever waits behind the gate waits only for cases
+    /// that run.
+    fn ask(&self) -> Result<Option<Work<'e>>, String> {
+        let choice = self.queue.choose();
         let job = self.doctests_wait().then_some(JOB_BYTES);
-        let each = match job {
-            Some(job) if !self.queue.has_waiting() => job,
-            _ => CASE_BYTES,
+        let (next, each) = match (choice.next(), job) {
+            (Some(next), _) => (next, CASE_BYTES),
+            // No run times the call, so it counts as long.
+            (None, Some(job)) => (UNTIMED, job),
+            (None, None) => return Ok(None),
         };
-        Ok(self
-            .asker
-            .launch(self.queue.next(), each, job)?
-            .map(|launch| {
-                if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {
-                    Work::Doctests(launch)
-                } else {
-                    Work::Case(launch)
-                }
-            }))
+        let Some(launch) = self.asker.launch(next, each, job)? else {
+            return Ok(None);
+        };
+        if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {
+            return Ok(Some(Work::Doctests(launch)));
+        }
+        if let Some(active) = self.pool.quiet.enter()
+            && let Some(case) = choice.claim()
+        {
+            return Ok(Some(Work::Case(launch, case, active)));
+        }
+        launch.end(Ended::NotStarted)?;
+        Ok(None)
     }
 
     fn rest(&self) {
@@ -135,7 +148,7 @@ impl<'e> Desk<'e> {
     }
 
     /// Starts a worker with `work`. When its thread cannot start, the slot goes back.
-    fn start<'s>(self, scope: &'s Scope<'s, 'e>, mut work: Work, send: mpsc::SyncSender<Msg>)
+    fn start<'s>(self, scope: &'s Scope<'s, 'e>, mut work: Work<'e>, send: mpsc::SyncSender<Msg>)
     where
         'e: 's,
     {
@@ -150,8 +163,13 @@ impl<'e> Desk<'e> {
                 self.work(work, &send);
             });
         if let Err(error) = started {
-            if let Some(Err(why)) = lock(&given).take().map(Work::unused) {
-                self.fault(*incomplete(self.pool.ctx, why));
+            match lock(&given).take() {
+                Some(Work::Case(launch, case, _active)) => {
+                    self.unused(launch);
+                    self.queue.ended(&case.id);
+                }
+                Some(Work::Doctests(launch)) => self.unused(launch),
+                None => {}
             }
             let why = format!("could not start a Rust case worker: {error}");
             self.fault(Diagnostic::error(&code::CANNOT_START, why));
@@ -159,12 +177,12 @@ impl<'e> Desk<'e> {
     }
 
     /// Runs `next`, and then what the target gets a slot for, until there is none for it now.
-    fn work(&self, mut next: Option<Work>, send: &mpsc::SyncSender<Msg>) {
+    fn work(&self, mut next: Option<Work<'e>>, send: &mpsc::SyncSender<Msg>) {
         let _working = self.counts.enter();
         while let Some(work) = next {
             let goes_on = match work {
                 Work::Doctests(launch) => self.doctests(launch),
-                Work::Case(launch) => self.case(launch, send),
+                Work::Case(launch, case, _active) => self.case(&case, launch, send),
             };
             next = if goes_on { self.next() } else { None };
         }
@@ -189,21 +207,12 @@ impl<'e> Desk<'e> {
         whole
     }
 
-    /// Claims a case and runs it. The slot comes before the gate and the case, so whoever waits
-    /// behind the gate waits only for cases that run.
-    fn case(&self, launch: Launch, send: &mpsc::SyncSender<Msg>) -> bool {
-        let Some(_active) = self.pool.quiet.enter() else {
-            self.unused(launch);
-            return false;
-        };
-        let Some(case) = self.queue.claim() else {
-            self.unused(launch);
-            return false;
-        };
+    /// Runs a claimed case. `false` when the worker must stop.
+    fn case(&self, case: &Case, launch: Launch, send: &mpsc::SyncSender<Msg>) -> bool {
         if lock(&self.counts.started).is_none() {
             self.counts.early.fetch_add(1, Ordering::Relaxed);
         }
-        let goes_on = self.one(&case, launch, send);
+        let goes_on = self.one(case, launch, send);
         self.queue.ended(&case.id);
         goes_on
     }

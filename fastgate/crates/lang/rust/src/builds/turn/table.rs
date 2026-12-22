@@ -9,7 +9,8 @@
 //!   it. While something longer holds what it needs, the cases go on in the slots that are left.
 //! - Among the cases a free slot goes to the target whose next case comes first in the one order of
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
-//!   with the fewest running, so no target waits until another has started all of its own.
+//!   with the fewest running, so no target waits until another has started all of its own. A target
+//!   whose launch does not fit now, such as a doctest call beside its last case, holds back nobody.
 //!
 //! Room belongs to a row and never to a process. A worker gives back what it holds once it has
 //! shown its processes gone. When a worker dies its rows stay, and only the run's coordinator
@@ -305,12 +306,11 @@ impl Table {
         // Whoever gets a slot holds back nobody.
         self.waits_no_more(member, place);
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
-        let later = self.free(false);
+        let now = self.free(true);
         let turn = self.turn_of(member, place, next);
         let first = !self.waiting.iter().any(|(place, (member, next, bytes))| {
-            self.turn_of(member, *place, *next) > turn && fits(later, *bytes)
+            self.turn_of(member, *place, *next) > turn && fits(now, *bytes)
         });
-        let now = self.free(true);
         if self.keeper().is_some() || !first || !fits(now, bytes) {
             self.waiting.insert(place, (member.to_owned(), next, bytes));
             return Ok(Answer::Wait);

@@ -155,6 +155,23 @@ fn a_suite_that_may_not_start_keeps_no_room() {
     assert!(starts(&mut table, "wide", suite(1, 3, 6 * GIB)));
 }
 
+/// A doctest call beside its target's last case waits for memory that only this case gives back. So a
+/// case of another target takes the free slot meanwhile.
+#[test]
+fn a_launch_that_does_not_fit_now_holds_back_nobody() {
+    let mut table = table(2 * CASE, 2);
+    assert!(starts(&mut table, "a", case(0)));
+    let doctests = Ask::Case {
+        next: ANY,
+        place: 0,
+        each: JOB,
+        job: Some(JOB),
+    };
+    assert!(!starts(&mut table, "a", doctests));
+    let timed = next_case(1, false, Takes::Millis(1));
+    assert!(starts(&mut table, "b", timed));
+}
+
 /// Doctests that run alone take the turn, and a slot and a compiler's memory for each one, at once.
 #[test]
 fn a_doctest_call_takes_its_slots_with_the_turn() {
