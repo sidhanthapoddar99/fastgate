@@ -381,6 +381,8 @@ pub(super) struct Work<'a> {
     /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
     /// config with; `None` when the run reuses nothing.
     pub reuse: Option<&'a clap::ArgMatches>,
+    /// Whether a pass no older than a day answers for a target that always runs.
+    pub answers_always: bool,
     /// Whether the run is a read audit, which keeps no times and no learned memory, because
     /// what it ran under a wide watch is not an ordinary run.
     pub audit: bool,

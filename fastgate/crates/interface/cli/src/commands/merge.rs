@@ -284,7 +284,9 @@ impl Driver for Terminal {
         if let Some(rungs) = gated.document.as_ref().map(gate::rungs) {
             self.say(&format!("gate: {rungs}"));
         }
-        if let Some(line) = gated.document.as_ref().and_then(gate::packages) {
+        let lines = [gate::packages, gate::day_old];
+        let lines = lines.map(|line| gated.document.as_ref().and_then(line));
+        for line in lines.into_iter().flatten() {
             self.say(&format!("gate: {line}"));
         }
         if gated.verdict != GateVerdict::Passed {

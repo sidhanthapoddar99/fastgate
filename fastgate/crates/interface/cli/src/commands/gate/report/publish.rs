@@ -118,6 +118,9 @@ impl Report {
         if let Some(packages) = self.packages_document() {
             document["vulnerabilities"] = packages.clone();
         }
+        if let Some(day_old) = &self.day_old {
+            document["always_run_reused"] = day_old.document();
+        }
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {
             document["rungs_without_unit"] = json!(without_unit);
@@ -146,6 +149,9 @@ impl Report {
         }
         if let Some(line) = self.packages_line() {
             let _ = writeln!(text, "{line}");
+        }
+        if let Some(day_old) = &self.day_old {
+            let _ = writeln!(text, "{}", day_old.text());
         }
         let verdict = match exit {
             0 => "passed",

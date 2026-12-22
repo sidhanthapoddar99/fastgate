@@ -788,7 +788,7 @@ fn run_targets(
         &report,
         &run.machine.lease().env(),
         place,
-        |_| asked,
+        |name| asked && !fastgate_run::verdict_cache::always_runs(work.loaded, name),
         || decisions(true),
     );
 

@@ -57,6 +57,8 @@ fn record(line: &str) -> Result<Record<'_>, &'static str> {
                 .map(Record::Summary)
                 .ok_or("invalid Ruff check summary")
         }
+        // What a rule or its settings note says nothing about which files were checked.
+        _ if target.starts_with("ruff_linter::") => Ok(Record::Note),
         _ if progress(target, message) => Ok(Record::Note),
         _ => Err("unrecognized Ruff progress record"),
     }

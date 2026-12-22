@@ -20,6 +20,28 @@
         "exact": { "type": "string", "pattern": "^[0-9a-f]{40,64}$", "description": "The commit `--exact` named. Present only when the checkout was exactly that commit, with nothing changed, untracked or hidden, both before the first rung and after the last." },
         "run_id": { "type": "string", "description": "The gate's ID. Only in the report that `fastgate last` reads." },
         "text": { "type": "string", "description": "The result as text, with every failure. Only in the report that `fastgate last` reads." },
+        "always_run_reused": {
+          "description": "The targets with `cache-inputs = \"never\"` that a gate with nothing else to run answered from a pass no older than 24 hours. Nothing outside the checkout was checked again. Absent when there are none.",
+          "type": "object",
+          "properties": {
+            "targets": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "started_ms": { "type": "integer", "description": "When the run that made the pass began, in milliseconds since 1970." }
+                },
+                "required": ["name", "started_ms"],
+                "additionalProperties": false
+              }
+            },
+            "line": { "type": "string", "description": "The same in words, as the gate and a merge print it." }
+          },
+          "required": ["targets", "line"],
+          "additionalProperties": false
+        },
         "rungs_without_unit": {
           "description": "The rungs that checked nothing because the config has no unit for them. Absent when every rung has one.",
           "type": "array",

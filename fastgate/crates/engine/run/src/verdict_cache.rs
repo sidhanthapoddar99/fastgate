@@ -1,5 +1,6 @@
 //! The run's reused verdicts: an unchanged target of any runner answers from its last pass. No cache fault can replace the runner's judgment.
 
+mod always;
 mod answered;
 mod apart;
 mod around;
@@ -33,6 +34,7 @@ mod snapshot;
 mod suites;
 mod tools;
 
+pub use always::{Always, DAY, always_runs};
 pub use answered::{Answer, Answered, Asked, Moved};
 pub(crate) use around::started;
 pub use boundary::{Audit, Unclaimed, compiled_warning, platform_warning};
@@ -170,6 +172,7 @@ pub struct Run<'a> {
     settled: BTreeMap<String, String>,
     /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
     audit: bool,
+    always: Always,
     /// A read audit watches every leaf, including those refused before a snapshot.
     /// These watches have no key, no pass and no place in normal settlement.
     unkeyed: BTreeMap<String, boundary::Watch>,
@@ -366,6 +369,7 @@ impl<'a> Run<'a> {
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
             audit: false,
+            always: Always::Runs,
             unkeyed: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
@@ -512,6 +516,9 @@ impl<'a> Run<'a> {
     /// another run stored meanwhile. An older one rests on files outside the checkout that moved,
     /// and is right again when they move back.
     fn can_have_a_pass(&self, target: &str, pending: &Pending) -> bool {
+        if self.always_runs(target) {
+            return true;
+        }
         let run = self.loaded.config.runs.get(target);
         run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
             || self.store.stored_since(&pending.key, pending.looked)
@@ -815,6 +822,14 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
         };
+        // Another checkout may have been red since this target began. A pass from before that must
+        // not stay behind, because the store can drop the older mark of the failure first.
+        if pass.is_some()
+            && self.always_runs(&target.name)
+            && !self.store.same_failure(key, &pending.failed)
+        {
+            return Ok("the target was red elsewhere while it ran, so its pass is not stored");
+        }
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);
@@ -1052,7 +1067,7 @@ fn shown_changes(
 
 /// Why a target the run never looked up reuses nothing.
 fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> VerdictNote {
-    match permit::refusal(loaded, target) {
+    match permit::refusal(loaded, target, Always::Runs) {
         Some(reason) => VerdictNote {
             code: reason.code.map(|code| code.id.to_owned()),
             ..fresh(reason.why)
@@ -1064,7 +1079,7 @@ fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> VerdictNote {
 impl Run<'_> {
     /// Whether the config permits reusing a pass of `target` in this run.
     pub(crate) fn permits(&self, target: &str) -> bool {
-        permit::refusal(self.loaded, target).is_none()
+        permit::refusal(self.loaded, target, self.always).is_none()
     }
 
     /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. A

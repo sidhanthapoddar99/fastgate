@@ -58,3 +58,32 @@ fn an_include_with_a_character_class_still_counts_an_installed_file() {
     fs::write(package.join("index.js"), "second").unwrap();
     assert_ne!(scoped(root).unwrap().whole().unwrap().parts(), parts);
 }
+
+/// A `.fastignore` exception that reopens a file in a Cargo folder Git ignores counts that file for
+/// a target whose runner wants no programs: the walk honours the exception before it passes the
+/// folder by as a build's private state.
+#[test]
+fn an_exception_into_a_cargo_folder_counts_its_file_without_programs() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/front/objects/\n").unwrap();
+    fs::write(root.join(".fastignore"), "!/front/objects/fixture.json\n").unwrap();
+    let objects = root.join("front/objects");
+    fs::create_dir_all(&objects).unwrap();
+    fs::write(objects.join(fastgate_base::ignored::CARGO_MARKER), "{}").unwrap();
+    fs::write(objects.join("fixture.json"), "first").unwrap();
+    let parts = || {
+        let project = project(root);
+        let mut request = request_for_project(&project, &project.root, &[]);
+        request.over = Over::Whole(Sees::Folders);
+        let at = boundary_look(&request).unwrap();
+        let mut inputs =
+            collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
+        let outputs = at.outputs(&request).unwrap();
+        inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
+        inputs.whole().unwrap().parts()
+    };
+    let first = parts();
+    fs::write(objects.join("fixture.json"), "second").unwrap();
+    assert_ne!(parts(), first);
+}
