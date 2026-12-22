@@ -152,6 +152,33 @@ fn resource_budget_is_global_and_must_be_a_positive_size() {
 }
 
 #[test]
+fn a_resource_memory_is_a_positive_size_and_its_placeholder_needs_it() {
+    let p = example();
+    let file = p.dir.path().join(".fastgate/resources/mail.yaml");
+    let check = |memory: &str, arg: &str| {
+        let text = format!("{memory}inputs: []\nstart: [{{run: [mail, '{arg}']}}]\nstop: []");
+        std::fs::write(&file, text).unwrap();
+        p.run(&["check"], &[])
+    };
+    for size in ["0MiB", "50%", "lots", "1g"] {
+        let out = check(&format!("memory: {size}\n"), "serve");
+        let said = stderr(&out);
+        assert!(
+            !out.status.success() && said.contains("768MiB") && said.contains("mail.yaml"),
+            "{size}: {said}"
+        );
+    }
+    let out = check("", "{memory}");
+    let said = stderr(&out);
+    assert!(
+        !out.status.success() && said.contains("needs the resource's `memory` key"),
+        "{said}"
+    );
+    let out = check("memory: 1.5GiB\n", "{memory}");
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
 fn resource_status_and_repeat_gc_need_no_project_or_engine_for_an_empty_home() {
     let p = Project::new(&[]);
     for verb in ["status", "gc", "gc"] {

@@ -12,10 +12,13 @@ inputs: ["migrations/*.sql", .fastgate/resources/scripts/postgres.sh]
 identity:
   run: [docker, image, inspect, --format, "{{{{.Id}}}}", "postgres:19.0-alpine"]
 
+# What each server may use and what the run reserves for it, its data folder in memory included.
+# From fastgate 0.5.2.
+memory: 512MiB
 copies: 3                       # the runner and its two workers
 start:
   - run: [sh, .fastgate/resources/scripts/postgres.sh, server, "{identity}"]
-    env: { MEMORY: 512m, DATA: 512m }
+    env: { DATA: 512m }
   - run: [sh, .fastgate/resources/scripts/postgres.sh, each, sqlx, migrate, run, --source, migrations]
   - run: [sh, .fastgate/resources/scripts/postgres.sh, seal]
   - run: [sh, .fastgate/resources/scripts/postgres.sh, copy]

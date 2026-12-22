@@ -33,7 +33,7 @@ impl Driver<'_, '_> {
         RunServices::new(
             self.work.loaded,
             jobs,
-            self.service_grant().slots(),
+            self.service_grant().memory(),
             false,
             self.work.filter,
         )

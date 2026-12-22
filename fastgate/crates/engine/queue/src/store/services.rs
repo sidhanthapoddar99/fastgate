@@ -31,6 +31,41 @@ impl Lease {
         old: Option<&str>,
         new: Option<&str>,
     ) -> Result<()> {
+        let full = |held: &BTreeSet<String>, _: &str| {
+            limit != usize::MAX && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
+        };
+        self.replace_service(prefix, full, old, new)
+    }
+
+    /// As [`Self::change_service`], where the handles of `prefix` may hold `limit` bytes together.
+    /// `size` reads the bytes a handle records. A handle it cannot read leaves no room.
+    pub fn change_service_bytes(
+        &self,
+        prefix: &str,
+        limit: u64,
+        size: &dyn Fn(&str) -> Option<u64>,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
+        let full = |held: &BTreeSet<String>, key: &str| {
+            held.iter()
+                .map(String::as_str)
+                .filter(|h| h.starts_with(prefix))
+                .chain([key])
+                .try_fold(0u64, |sum, handle| sum.checked_add(size(handle)?))
+                .is_none_or(|bytes| bytes > limit)
+        };
+        self.replace_service(prefix, full, old, new)
+    }
+
+    /// `full` says whether the handles held leave no room for a new one.
+    fn replace_service(
+        &self,
+        prefix: &str,
+        full: impl Fn(&BTreeSet<String>, &str) -> bool,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
         let store = self.store();
         store.update_services(&self.registration(), true, |launch| {
             if self.external_memory() == 0
@@ -54,10 +89,11 @@ impl Lease {
                 return Err(unknown(self.run(), "the service identity changed"));
             }
             if let Some(key) = new {
-                if limit != usize::MAX
-                    && held.iter().filter(|h| h.starts_with(prefix)).count() >= limit
-                {
-                    return Err(unknown(self.run(), "the reserved service slots are full"));
+                if full(held, key) {
+                    return Err(unknown(
+                        self.run(),
+                        "the memory reserved for services is full",
+                    ));
                 }
                 if !held.insert(key.into()) {
                     return Err(unknown(self.run(), "duplicate service receipt"));

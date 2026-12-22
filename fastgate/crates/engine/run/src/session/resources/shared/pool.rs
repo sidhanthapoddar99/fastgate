@@ -94,7 +94,7 @@ impl RunServices {
     pub fn new(
         loaded: &Loaded,
         jobs: impl Iterator<Item = JobId>,
-        slots: usize,
+        memory: u64,
         fixed: bool,
         filter: Option<&crate::contract::Filter>,
     ) -> Result<Self, String> {
@@ -122,12 +122,12 @@ impl RunServices {
         }
         let mut readiness = BTreeMap::new();
         for (id, claim) in &selected {
-            for name in &claim.shared {
+            for name in claim.shared.keys() {
                 let max = readiness.entry(name.clone()).or_insert(Duration::ZERO);
                 *max = (*max).max(loaded.config.runs[id.run_name()].timeout);
             }
         }
-        let claims = Claims::new(selected, slots, fixed)?;
+        let claims = Claims::new(selected, memory, fixed)?;
         Ok(Self {
             claims: Some(claims),
             lifetime,

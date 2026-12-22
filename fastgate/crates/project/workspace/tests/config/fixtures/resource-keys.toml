@@ -14,6 +14,7 @@ inputs = ["fixtures/*.json"]
 share = "per-worker"
 copies = 1
 max-copies = 4
+memory = '768MiB'
 prepare = [{ run = ["mail", "prepare", "{generation}"] }]
 release = [{ run = ["mail", "release", "{generation}"], env = { MODE = "test" } }]
 cache = "never"

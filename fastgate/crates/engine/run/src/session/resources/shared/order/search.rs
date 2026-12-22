@@ -1,11 +1,11 @@
 //! The ordinary order fits most grants. On a conflict, search only
 //! distinct sets of services. Jobs with identical sets can run together
 //! in sequence wherever their largest private allocation fits.
-use super::{JobId, Requests};
+use super::{JobId, Requests, Sizes, sum};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn fitting(jobs: &Requests, limit: usize) -> Result<Option<Vec<JobId>>, String> {
-    if jobs.is_empty() || jobs.iter().any(|(_, c)| c.shared.len() + c.private > limit) {
+pub(super) fn fitting(jobs: &Requests, limit: u64) -> Result<Option<Vec<JobId>>, String> {
+    if jobs.is_empty() || jobs.iter().any(|(_, c)| c.bytes() > limit) {
         return Ok(None);
     }
     let mut groups = BTreeMap::new();
@@ -30,7 +30,7 @@ pub(super) fn fitting(jobs: &Requests, limit: usize) -> Result<Option<Vec<JobId>
 fn connected(groups: Vec<Group<'_>>) -> Vec<Vec<Group<'_>>> {
     let mut users = BTreeMap::new();
     for (id, (names, _)) in groups.iter().enumerate() {
-        for name in *names {
+        for name in names.keys() {
             users.entry(name).or_insert_with(Vec::new).push(id);
         }
     }
@@ -44,7 +44,7 @@ fn connected(groups: Vec<Group<'_>>) -> Vec<Vec<Group<'_>>> {
         let mut component = Vec::new();
         while let Some(id) = stack.pop() {
             if let Some(group) = remaining[id].take() {
-                for name in group.0 {
+                for name in group.0.keys() {
                     if let Some(ids) = users.remove(name) {
                         stack.extend(ids);
                     }
@@ -57,7 +57,7 @@ fn connected(groups: Vec<Group<'_>>) -> Vec<Vec<Group<'_>>> {
     components
 }
 
-fn solve(groups: &[Group<'_>], limit: usize) -> Result<Option<Vec<JobId>>, String> {
+fn solve(groups: &[Group<'_>], limit: u64) -> Result<Option<Vec<JobId>>, String> {
     let mut path: Vec<usize> = Vec::new();
     let mut choices = vec![0];
     let mut used = vec![false; groups.len()];
@@ -72,9 +72,14 @@ fn solve(groups: &[Group<'_>], limit: usize) -> Result<Option<Vec<JobId>>, Strin
             return Ok(Some(jobs));
         }
         let live = live_services(groups, &used);
+        let held = sum(&live);
         let next = (*first..groups.len()).find(|&i| {
             let (shared, (private, _)) = &groups[i];
-            !used[i] && live.union(shared).count() + private <= limit
+            let new = shared.iter().filter(|(name, _)| !live.contains_key(*name));
+            let needed = new.fold(held.saturating_add(*private), |sum, (_, bytes)| {
+                sum.saturating_add(*bytes)
+            });
+            !used[i] && needed <= limit
         });
         if let Some(index) = next {
             *first = index + 1;
@@ -90,7 +95,8 @@ fn solve(groups: &[Group<'_>], limit: usize) -> Result<Option<Vec<JobId>>, Strin
             // Bound the proof work on pathological graphs before launch.
             if failed.len().saturating_mul(groups.len()) >= 1 << 20 {
                 return Err(format!(
-                    "could not prove a complete order within {limit} resource slots"
+                    "could not prove a complete order within {} of container memory",
+                    fastgate_base::format::bytes(limit)
                 ));
             }
             failed.insert(used.clone());
@@ -103,15 +109,18 @@ fn solve(groups: &[Group<'_>], limit: usize) -> Result<Option<Vec<JobId>>, Strin
     Ok(None)
 }
 
-type Group<'a> = (&'a BTreeSet<String>, (usize, Vec<&'a JobId>));
+type Group<'a> = (&'a Sizes, (u64, Vec<&'a JobId>));
 
-fn live_services(groups: &[Group<'_>], used: &[bool]) -> BTreeSet<String> {
-    let mut opened = BTreeSet::new();
+fn live_services(groups: &[Group<'_>], used: &[bool]) -> Sizes {
+    let mut opened = Sizes::new();
     let mut needed = BTreeSet::new();
     for ((names, _), done) in groups.iter().zip(used) {
-        let set = if *done { &mut opened } else { &mut needed };
-        set.extend(names.iter().cloned());
+        if *done {
+            opened.extend((*names).clone());
+        } else {
+            needed.extend(names.keys());
+        }
     }
-    opened.retain(|name| needed.contains(name));
+    opened.retain(|name, _| needed.contains(name));
     opened
 }

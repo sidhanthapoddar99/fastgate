@@ -4,6 +4,7 @@
 use super::databases;
 use super::layout::{self, Old, OnDisk, Role};
 use super::{Planned, read_err, read_regular_file, shown_path, unreadable};
+use crate::config::build::database::db_section_faults;
 use crate::config::de::{Sink, read};
 use crate::config::keys::database::DbSection;
 use crate::config::keys::global::GLOBAL_FILE;
@@ -336,6 +337,11 @@ fn machine_db(home: Option<&Path>) -> Result<Option<DbSection>, Vec<Diagnostic>>
     let Some(node) = tree.at(&["db"]) else {
         return Ok(None);
     };
+    // Only what a run of this machine would accept may become a project's setting.
+    let faults = db_section_faults(node);
+    if !faults.is_empty() {
+        return Err(faults);
+    }
     let sink = Sink::default();
     match read(node, "db", &sink) {
         Some(db) if sink.is_empty() => Ok(Some(db)),

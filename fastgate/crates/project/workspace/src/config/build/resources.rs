@@ -140,6 +140,14 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
             "multiple copies require per-worker sharing and a ready command",
         ));
     }
+    if let Some(size) = &def.memory
+        && def.memory().is_none()
+    {
+        faults.push(size.diagnostic(
+            &code::BAD_VALUE,
+            "use a size above zero, such as 768MiB, for memory",
+        ));
+    }
     for input in &def.inputs {
         if let Err(why) = crate::select::matcher::project_glob(&input.value) {
             faults.push(input.diagnostic(&code::BAD_VALUE, why));
@@ -152,7 +160,7 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
         );
     }
     if let Some(cmd) = &def.identity {
-        command(cmd, &Bindings::default(), false, faults);
+        command(cmd, &def.bindings(), false, faults);
     }
     let prepared = (!def.prepare.is_empty()).then_some("");
     let identity = def.identity.as_ref().map(|_| "");
@@ -164,6 +172,7 @@ fn recipe(def: &ResourceDef, faults: &mut Vec<Diagnostic>) {
         port: Some(""),
         output: Some(""),
         identity,
+        memory: def.memory(),
     };
     generation(def, &bound, faults);
     for (index, cmd) in def.start.value.iter().enumerate() {
@@ -204,7 +213,7 @@ fn generation(def: &ResourceDef, bound: &Bindings<'_>, faults: &mut Vec<Diagnost
     let files = Bindings {
         prepared: bound.prepared,
         identity: bound.identity,
-        ..Default::default()
+        ..def.bindings()
     };
     let prepare = if def.release.is_some() { bound } else { &files };
     for cmd in &def.prepare {
@@ -252,6 +261,19 @@ fn command(
         );
     }
     let valid = |text: &str| !text.contains('\0') && bound.expand(text).is_ok();
+    // The message names the key when that is all the text lacks.
+    let keyed = Bindings {
+        memory: Some(0),
+        ..*bound
+    };
+    let unset = |text: &str| bound.memory.is_none() && keyed.expand(text).is_ok();
+    let refused = |text: &str, place: &str| {
+        if unset(text) {
+            format!("`{{memory}}` in {place} needs the resource's `memory` key")
+        } else {
+            format!("invalid resource placeholder in {place}")
+        }
+    };
     for (key, value) in &cmd.env {
         let name = key.to_ascii_uppercase();
         if key.is_empty() || key.contains(['=', '\0']) || name.starts_with("FASTGATE_") {
@@ -260,15 +282,15 @@ fn command(
         if !valid(&value.value) {
             faults.push(value.diagnostic(
                 &code::BAD_VALUE,
-                "invalid resource placeholder in command environment",
+                refused(&value.value, "command environment"),
             ));
         }
     }
-    if argv.iter().skip(1).any(|arg| !valid(arg)) {
-        faults.push(cmd.run.diagnostic(
-            &code::BAD_VALUE,
-            "invalid resource placeholder in command arguments",
-        ));
+    if let Some(arg) = argv.iter().skip(1).find(|arg| !valid(arg)) {
+        faults.push(
+            cmd.run
+                .diagnostic(&code::BAD_VALUE, refused(arg, "command arguments")),
+        );
     }
 }
 

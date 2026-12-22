@@ -26,7 +26,7 @@ pub enum ResourceCache {
 /// An argument list and variables for this command. A worker receives FASTGATE_ID,
 /// FASTGATE_COPY, FASTGATE_COPIES, FASTGATE_OWNER_PID, FASTGATE_OWNER_BIRTH,
 /// FASTGATE_DIR and FASTGATE_PORT. FASTGATE_IDENTITY holds a verified
-/// probe result. Write NAME=value lines to FASTGATE_ENV from a foreground start
+/// probe result. FASTGATE_MEMORY holds the resource's `memory` in bytes, when it is set. Write NAME=value lines to FASTGATE_ENV from a foreground start
 /// or ready step to supply later steps of this instance and the test.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -53,6 +53,7 @@ impl ResourceCommand {
             prepared: known,
             port: known,
             output: known,
+            memory: Some(0),
             identity: None,
         };
         let env = self.env.values().map(|value| &value.value);
@@ -91,6 +92,13 @@ pub struct ResourceDef {
     /// Maximum live copies of one kept generation across all runs.
     #[serde(rename = "max-copies", skip_serializing_if = "Option::is_none")]
     pub max_copies: Option<Sourced<std::num::NonZeroU32>>,
+    /// The most memory each copy, or the kept service, may use, such as `768MiB`. fastgate reserves
+    /// this much for it, in place of `container-memory` in the global config, and gives it to every
+    /// command as `{memory}` and `FASTGATE_MEMORY`, in bytes. The commands must hold the service
+    /// to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = MEMORY_PATTERN)))]
+    pub memory: Option<Sourced<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ResourceCache>,
     /// Read-only command identifying an immutable external dependency.
@@ -144,6 +152,19 @@ impl ResourceDef {
         patterns
     }
 
+    /// The bytes its `memory` key sets, when it has one.
+    pub fn memory(&self) -> Option<u64> {
+        self.memory.as_ref().and_then(|text| memory(&text.value))
+    }
+
+    /// The placeholders every command of this resource has, whatever its phase.
+    pub fn bindings(&self) -> Bindings<'static> {
+        Bindings {
+            memory: self.memory(),
+            ..Default::default()
+        }
+    }
+
     pub fn supervised(&self) -> bool {
         self.stop.is_empty()
     }
@@ -164,8 +185,8 @@ impl ResourceDef {
 }
 
 /// The only placeholders available to a lifecycle phase. No values are
-/// available to an identity probe, and stop has no output channel.
-#[derive(Default)]
+/// available to an identity probe but the memory size, and stop has no output channel.
+#[derive(Clone, Copy, Default)]
 pub struct Bindings<'a> {
     pub id: Option<&'a str>,
     pub generation: Option<&'a str>,
@@ -174,6 +195,8 @@ pub struct Bindings<'a> {
     pub port: Option<&'a str>,
     pub output: Option<&'a str>,
     pub identity: Option<&'a str>,
+    /// In bytes. Only a resource with a `memory` key has it.
+    pub memory: Option<u64>,
 }
 
 impl Bindings<'_> {
@@ -191,6 +214,14 @@ impl Bindings<'_> {
                 .strip_prefix('{')
                 .and_then(|s| s.split_once('}'))
                 .ok_or("unpaired brace")?;
+            if key == "memory" {
+                let bytes = self
+                    .memory
+                    .ok_or("`{memory}` needs the resource's `memory` key")?;
+                result.push_str(&bytes.to_string());
+                text = tail;
+                continue;
+            }
             let value = match key {
                 "id" => self.id,
                 "generation" => self.generation,
@@ -209,6 +240,10 @@ impl Bindings<'_> {
     }
 }
 
+/// The form of a memory size above zero.
+#[cfg(feature = "schema")]
+const MEMORY_PATTERN: &str = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$";
+
 /// Machine-wide cap, separate from the image and the consumer's environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -218,9 +253,7 @@ pub struct Limits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
-        schemars(regex(
-            pattern = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)(KiB|MiB|GiB|TiB)$"
-        ))
+        schemars(regex(pattern = MEMORY_PATTERN))
     )]
     pub container_memory: Option<String>,
 }
@@ -270,12 +303,7 @@ impl crate::config::Loaded {
 
     /// Bounds include the controller. Only one private pool may be bound.
     pub fn copy_range(&self, run: &crate::config::Run) -> Option<(u32, u32)> {
-        run.resources
-            .iter()
-            .find_map(|name| match self.project.resource[name].value.copies() {
-                Copies::Range { min, max } => Some((min, max)),
-                Copies::Exact(_) => None,
-            })
+        self.ranged(run).map(|(_, range)| range)
     }
 
     /// One command uses all its private resources at the same worker width.
@@ -288,6 +316,29 @@ impl crate::config::Loaded {
             .filter_map(|name| self.project.resource[name].value.fixed_copies())
             .max()
             .unwrap_or(1)
+    }
+
+    /// What each copy of the resource `name`, or its kept service, is charged: its own `memory`,
+    /// or the machine's `container-memory` when it sets none.
+    pub fn resource_memory(&self, name: &str) -> u64 {
+        self.project.resource[name]
+            .value
+            .memory()
+            .unwrap_or_else(|| self.container_memory())
+    }
+
+    /// The memory of each worker's copy in the ranged pool of `run`, when it binds one.
+    pub fn pool_memory(&self, run: &crate::config::Run) -> Option<u64> {
+        self.ranged(run).map(|(name, _)| self.resource_memory(name))
+    }
+
+    fn ranged<'a>(&self, run: &'a crate::config::Run) -> Option<(&'a str, (u32, u32))> {
+        run.resources
+            .iter()
+            .find_map(|name| match self.project.resource[name].value.copies() {
+                Copies::Range { min, max } => Some((name.as_str(), (min, max))),
+                Copies::Exact(_) => None,
+            })
     }
 
     /// The global layer has already rejected invalid amounts.

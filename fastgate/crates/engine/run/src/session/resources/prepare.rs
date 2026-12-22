@@ -88,7 +88,7 @@ impl Worker<'_> {
         let vars = Bindings {
             prepared: seed.path().to_str(),
             identity,
-            ..Default::default()
+            ..spec.bindings()
         };
         for cmd in &spec.prepare {
             let tool = program(self.root, cmd, env, &vars)?;
@@ -126,7 +126,7 @@ impl Worker<'_> {
         };
         let vars = Bindings {
             identity,
-            ..Default::default()
+            ..spec.bindings()
         };
         let (mut names, moving) = crate::verdict_cache::preparation_inputs(self.root, spec, &vars);
         if moving && identity.is_none() {

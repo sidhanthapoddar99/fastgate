@@ -237,6 +237,7 @@ fn warm_release_runs_its_original_helper_after_a_checkout_edit() {
 
 mod faults;
 mod idle;
+mod memory;
 mod overlap;
 mod pressure;
 mod recovery;

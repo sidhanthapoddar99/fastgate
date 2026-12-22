@@ -78,6 +78,9 @@ fn without_databases(all: &mut Json) {
 
 fn values(recipe: &Recipe) -> Json {
     let mut out = json!({ "inputs": recipe.inputs.1, "identity": step(&recipe.identity) });
+    if let Some(memory) = &recipe.memory {
+        out["memory"] = json!(memory);
+    }
     let phases = [
         ("prepare", &recipe.prepare),
         ("release", &recipe.release),

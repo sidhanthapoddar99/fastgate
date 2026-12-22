@@ -34,11 +34,26 @@ pub(super) fn pool(name: &str, id: &str) -> String {
     format!("resource:{name}:{id}")
 }
 
+/// The largest size that the charge of every resource is a multiple of. A grant is rounded down to
+/// it, because what is left over holds no further copy.
+fn step(loaded: &Loaded) -> u64 {
+    fn common(a: u64, b: u64) -> u64 {
+        if b == 0 { a } else { common(b, a % b) }
+    }
+    let sizes = loaded.project.resource.keys();
+    sizes
+        .map(|name| loaded.resource_memory(name))
+        .fold(0, common)
+        .max(1)
+}
+
 #[derive(Default)]
 pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
+    /// The order, and the size that every charge in it is a multiple of.
     order: Option<(Order, u64)>,
-    pools: BTreeMap<String, Option<Slot>>,
+    /// Each kept service: its charge and the places for its copies, when they are limited.
+    pools: BTreeMap<String, (u64, Option<Slot>)>,
     root: PathBuf,
 }
 
@@ -68,13 +83,13 @@ impl Budget {
             .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
         {
             let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
-            let each = loaded.container_memory();
-            let mut budget = Self::for_counts([order.parallel], each)?;
-            budget.order = Some((order, each));
-            budget
+            Self {
+                bytes: order.parallel,
+                order: Some((order, step(loaded))),
+                ..Default::default()
+            }
         } else {
-            let counts = claims.into_iter().map(|(_, claim)| claim.private);
-            Self::for_counts(counts, loaded.container_memory())?
+            Self::for_copies(claims.into_iter().map(|(_, claim)| claim.private))?
         };
         if !pools.is_empty() {
             budget.root = loaded.root.clone();
@@ -89,22 +104,23 @@ impl Budget {
             fastgate_workspace::config::JobId,
             fastgate_run::session::resource_order::Claim,
         )],
-    ) -> BTreeMap<String, Option<Slot>> {
+    ) -> BTreeMap<String, (u64, Option<Slot>)> {
         let mut pools = BTreeMap::new();
         let mut units = BTreeMap::new();
         for (_, claim) in claims {
-            for name in &claim.warm {
+            for (name, bytes) in &claim.warm {
                 let spec = &loaded.project.resource[name].value;
-                let entry = pools.entry(name.clone()).or_insert_with(|| {
-                    spec.max_copies.as_ref().map(|limit| Slot {
+                let (_, entry) = pools.entry(name.clone()).or_insert_with(|| {
+                    let slot = spec.max_copies.as_ref().map(|limit| Slot {
                         capacity: limit.value.get(),
                         count: 0,
                         per_thread: false,
-                    })
+                    });
+                    (*bytes, slot)
                 });
                 if let Some(slot) = entry {
                     let count = claim.limited.get(name).map_or(1, |(n, _)| *n);
-                    if slot.count == 0 || !claim.shared.contains(name) {
+                    if slot.count == 0 || !claim.shared.contains_key(name) {
                         // Equal batches can only use a multiple of their size.
                         // Different case widths can also fill the remainder.
                         let unit = units.entry(name).or_insert(count);
@@ -117,19 +133,18 @@ impl Budget {
             }
         }
         for (name, unit) in units {
-            if let Some(Some(slot)) = pools.get_mut(name) {
+            if let Some((_, Some(slot))) = pools.get_mut(name) {
                 slot.count -= slot.count % unit;
             }
         }
         pools
     }
 
-    pub(super) fn for_counts(counts: impl IntoIterator<Item = usize>, each: u64) -> Result<Self> {
-        let count = counts
+    /// The budget of jobs that share no service: the bytes of each one's private copies.
+    pub(super) fn for_copies(copies: impl IntoIterator<Item = u64>) -> Result<Self> {
+        let bytes = copies
             .into_iter()
-            .try_fold(0u64, |sum, n| sum.checked_add(n as u64));
-        let bytes = count
-            .and_then(|n| n.checked_mul(each))
+            .try_fold(0u64, |sum, n| sum.checked_add(n))
             .ok_or_else(|| fault("container memory exceeds the supported range").boxed())?;
         Ok(Self {
             bytes,
@@ -140,7 +155,7 @@ impl Budget {
     pub(in crate::commands) fn minimum(&self) -> u64 {
         self.order
             .as_ref()
-            .map_or(self.bytes, |(order, each)| order.minimum() as u64 * each)
+            .map_or(self.bytes, |(order, step)| order.minimum(*step))
     }
 
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
@@ -148,12 +163,12 @@ impl Budget {
     }
 
     pub(in crate::commands) fn fit_after(&self, grant: u64, minimum: u64) -> Result<u64> {
-        if let Some((order, each)) = &self.order {
+        if let Some((order, step)) = &self.order {
             // Keep at least the smallest cold runner accepted by the queue.
-            let available = (grant.saturating_sub(minimum.max(fastgate_queue::MIN_COLD_MEMORY))
-                / each) as usize;
+            let room = grant.saturating_sub(minimum.max(fastgate_queue::MIN_COLD_MEMORY));
+            let available = room - room % step;
             order.check(available).map_err(|why| fault(why).boxed())?;
-            Ok(self.bytes.min((available as u64) * each))
+            Ok(self.bytes.min(available))
         } else {
             Ok(self.bytes)
         }
@@ -172,18 +187,22 @@ impl Budget {
         queue: &Queue,
         minimum: u64,
     ) -> std::result::Result<(), Failure> {
-        if !self.pools.is_empty()
-            && let Some((_, each)) = &self.order
-        {
+        if !self.pools.is_empty() {
             let (dir, prefix) =
                 repository(&self.root).unwrap_or_else(|| (self.root.clone(), String::new()));
-            for (name, slot) in &self.pools {
-                let id = service_id(&queue.store, &request.project, (&dir, &prefix), name, *each)
-                    .map_err(fault)?;
+            for (name, (bytes, slot)) in &self.pools {
+                let id = service_id(
+                    &queue.store,
+                    &request.project,
+                    (&dir, &prefix),
+                    name,
+                    *bytes,
+                )
+                .map_err(fault)?;
                 if request
                     .ask
                     .shared_memory
-                    .insert(id.clone(), *each)
+                    .insert(id.clone(), *bytes)
                     .is_some()
                 {
                     return Err(fault("duplicate prepared service").into());

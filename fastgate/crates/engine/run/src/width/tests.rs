@@ -278,3 +278,15 @@ fn copy_batches_wait_for_the_full_width_even_with_a_small_measured_share() {
     assert_eq!(assign(0), BTreeMap::from([("a", 3)]));
     assert!(assign(2).is_empty());
 }
+
+/// A target's kept servers run before its first case and take no thread, so a Rust leaf capped
+/// above what is free starts on the one free thread, whatever holds the rest.
+#[test]
+fn a_capped_rust_leaf_without_a_share_starts_on_the_one_free_thread() {
+    let ready = [("gateway", rust(Some(8)), None, 1)];
+    let ready = ready
+        .iter()
+        .map(|(name, kind, share, copies)| (*name, kind, *share, *copies));
+    let widths = split(7, &[4, 2], true, ready, |_, _| false);
+    assert_eq!(widths, BTreeMap::from([("gateway", 1)]));
+}

@@ -36,7 +36,7 @@ impl Worker<'_> {
         use sha2::{Digest, Sha256};
         let vars = fastgate_workspace::config::keys::resource::Bindings {
             identity,
-            ..Default::default()
+            ..spec.bindings()
         };
         let mut names = crate::verdict_cache::resource_names(self.root, spec, &vars);
         let env = crate::resource_command::environment();
@@ -80,6 +80,7 @@ impl Batch<'_> {
             serde_json::from_slice(&bytes).map_err(|_| "invalid shared resource handoff")?;
         let spec = &self.loaded.project.resource[name].value;
         let worker = Worker {
+            name,
             published: &workers.published,
             root: &self.loaded.root,
             file: self.loaded.resource_path(name),
@@ -90,8 +91,8 @@ impl Batch<'_> {
             uncertain: &workers.uncertain,
             servers: &mut workers.servers,
             cancelled: None,
-            until: self.until,
-            server_until: self.until,
+            until: workers.until,
+            server_until: workers.until,
         };
         let env = crate::resource_command::environment();
         let identity = worker.answer(spec, None, &env, &self.grant.probe_check()?)?;
@@ -211,6 +212,7 @@ impl Workers {
             None => handoff.claim_child("data")?,
         };
         let mut worker = Worker {
+            name,
             published: &self.published,
             root: &loaded.root,
             file: loaded.resource_path(name),

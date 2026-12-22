@@ -17,8 +17,16 @@ Rust builds
 - A Rust build now uses all of its run's threads. Before, it kept the threads it started with, so a long build could run on two of eight cores while the others stood idle. The Rust targets of one run build one at a time, the one that started first going first.
 - Builds run at a low priority, so the tests beside them keep their speed.
 - A build and the Rust and pytest cases beside it share the run's memory, in `fastgate run` as in a gate, and what does not fit waits. A build leaves room for one case. Before, a run could start more compiler jobs and cases than its memory holds.
-- The time a target waits for another target's build no longer counts toward its `timeout`.
+- The time a target waits for another target's build no longer counts toward its `timeout`, nor toward the time its cases have to start their resources.
 - A Rust target whose build is done starts its tests on the first of its threads that is free. Before, one long test of another target on one of them held up the whole target.
+
+Resources
+
+- **A resource says how much memory it may use**: `memory: 768MiB` in its file. fastgate reserves that for each copy or warm service, in place of the machine's `container-memory`, so small servers leave more room for tests and more pytest workers fit. Every command of the resource gets the size, as `{memory}` and `FASTGATE_MEMORY`. Such a project needs `min-version = "0.5.2"`. A file without the key works as before.
+- `postgres.sh` holds its server to that size. Without the key, a server could use 3 GiB while the queue held 1 GiB for it. Copy the new `postgres.sh` into your project to use the key.
+- A service killed for memory now fails the target it served, with a message that names the resource and its `memory` key, and no pass is stored. Before, the tests failed with a lost connection, or passed. A script that starts a container says so with the words "killed for memory"; `postgres.sh` does.
+- A target with resources gets its measured share of the run's threads, as one with `[database]` does.
+- `fastgate config migrate --databases` writes `memory` for a database whose limit this machine sets under `[db]`.
 
 Queue
 
