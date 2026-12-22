@@ -46,10 +46,9 @@ pub(super) fn environment(
 
 /// Whether a variable or a Cargo config names the rustdoc Cargo starts. One that cannot be read may.
 fn names_rustdoc(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
-    let set = |name: &&str| get(name).is_some();
     [RUSTDOC, "CARGO_BUILD_RUSTDOC"]
         .iter()
-        .any(|name| set(name))
+        .any(|name| get(name).is_some())
         || crate::inputs::cargo::names_build(cwd, &get, "rustdoc")
 }
 
