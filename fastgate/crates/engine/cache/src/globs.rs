@@ -1,7 +1,7 @@
 //! Globs of files that a folder walk or a list of ignored entries meets.
 
 use crate::Unkeyable;
-use fastgate_workspace::select::{Pattern, matcher::PatternSet};
+use fastgate_workspace::select::{Pattern, braces::alternatives, matcher::PatternSet};
 use std::path::{Path, PathBuf};
 
 /// A matcher plus prefixes a directory walk has to reach to discover its matches.
@@ -85,37 +85,42 @@ pub(crate) fn start(glob: &str) -> &str {
 }
 
 /// The beginnings of a glob that end in a name it spells out, such as `**/logs` and
-/// `**/logs/a.json` for `**/logs/a.json`, and none for `**/*.json`. A name may have alternatives in
-/// braces. Where a slash inside braces leaves no beginning that stands alone, every path is one.
+/// `**/logs/a.json` for `**/logs/a.json`, and none for `**/*.json`. Each alternative in braces is a
+/// glob of its own. Where a glob cannot be taken apart, every path counts as spelled out.
 pub(crate) fn named(pattern: &Pattern) -> Vec<String> {
-    let glob = &pattern.glob;
-    let ends = glob.match_indices('/').map(|(end, _)| end);
+    let every = || vec!["**".to_owned()];
+    let Some(globs) = alternatives(&pattern.glob) else {
+        return every();
+    };
     let mut names = Vec::new();
-    for end in ends.chain([glob.len()]) {
-        let beginning = Pattern {
-            glob: glob[..end].into(),
-            source: pattern.source.clone(),
-        };
-        if compile(std::slice::from_ref(&beginning)).is_err() {
-            return vec!["**".into()];
-        }
-        let name = beginning.glob.rsplit('/').next().unwrap_or_default();
-        if !name.is_empty() && !wild(name) {
-            names.push(beginning.glob);
+    for glob in &globs {
+        let ends = glob.match_indices('/').map(|(end, _)| end);
+        for end in ends.chain([glob.len()]) {
+            let beginning = Pattern {
+                glob: glob[..end].into(),
+                source: pattern.source.clone(),
+            };
+            if compile(std::slice::from_ref(&beginning)).is_err() {
+                return every();
+            }
+            let name = beginning.glob.rsplit('/').next().unwrap_or_default();
+            if !name.is_empty() && !wild(name) {
+                names.push(beginning.glob);
+            }
         }
     }
+    names.sort_unstable();
+    names.dedup();
     names
 }
 
-/// Whether a part of a glob holds a wildcard outside braces, so it spells out no name.
+/// Whether a part of a glob holds a wildcard, so it spells out no name.
 fn wild(part: &str) -> bool {
-    let (mut depth, mut chars) = (0_usize, part.chars());
+    let mut chars = part.chars();
     while let Some(char) = chars.next() {
         match char {
             '\\' => _ = chars.next(),
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            '*' | '?' | '[' if depth == 0 => return true,
+            '*' | '?' | '[' => return true,
             _ => {}
         }
     }
@@ -140,9 +145,10 @@ pub(crate) mod tests {
             ("logs/a.txt", &["logs", "logs/a.txt"]),
             ("**/logs/*.txt", &["**/logs"]),
             ("a/log?/b", &["a", "a/log?/b"]),
-            ("{logs,tmp*}/*", &["{logs,tmp*}"]),
+            ("{logs,tmp*}/*", &["logs"]),
+            ("**/{*.json,*.md}", &[]),
             (r"app/\[id\]/*", &["app", r"app/\[id\]"]),
-            ("{logs/a,b}/x", &["**"]),
+            ("{logs/a,b}/x", &["b", "b/x", "logs", "logs/a", "logs/a/x"]),
         ] {
             assert_eq!(named(&globs(&[glob])[0]), names, "{glob}");
         }

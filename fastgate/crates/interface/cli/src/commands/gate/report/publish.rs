@@ -1,6 +1,6 @@
 //! What a gate prints, and the log and report it leaves for `fastgate last`.
 
-use super::{RUNGS, Report, Row, Status, TESTS, timing};
+use super::{Again, RUNGS, Report, Row, Status, TESTS, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
@@ -121,7 +121,7 @@ impl Report {
         if let Some(day_old) = &self.day_old {
             document["always_run_reused"] = day_old.document();
         }
-        if let Some(again) = &self.again {
+        if let Some(again) = self.ran_again() {
             document["always_run_again"] = again.document();
         }
         let without_unit = self.without_unit();
@@ -136,6 +136,10 @@ impl Report {
             document["insights"] = json!(suggestions);
         }
         document
+    }
+
+    fn ran_again(&self) -> Option<Again> {
+        self.again.as_ref()?.borne_out(&self.rungs)
     }
 
     /// With `whole`, the test step shows every failure, as the log of a run does.
@@ -156,7 +160,7 @@ impl Report {
         if let Some(day_old) = &self.day_old {
             let _ = writeln!(text, "{}", day_old.text());
         }
-        if let Some(again) = &self.again {
+        if let Some(again) = self.ran_again() {
             let _ = writeln!(text, "{}", again.text());
         }
         let verdict = match exit {

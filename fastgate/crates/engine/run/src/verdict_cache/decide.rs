@@ -574,7 +574,7 @@ impl<'a> Run<'a> {
         let of = of.unwrap_or_default();
         let kept = self.only_keeps(&target) && matches!(decision, Lookup::Hit(_));
         let mut note = fresh(&match decision.refused() {
-            _ if kept => ONLY_KEPT.to_owned(),
+            _ if kept => before.draft.clone().unwrap_or_else(|| ONLY_KEPT.to_owned()),
             Some(why) => format!("the matching pass{of} was not used: {why}"),
             None => format!("there is no matching verified pass{of}"),
         });

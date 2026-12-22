@@ -108,6 +108,9 @@ fn an_explicit_read_glob_reaches_only_matching_paths_in_a_project_exclusion() {
         (&["**/reports/x.json"], true),
         (&["**/{reports,logs}/*.json"], true),
         (&["*/reports/**"], true),
+        (&["out/{reports/x,other}.json"], true),
+        (&["**/{*.json,*.md}"], false),
+        (&["out/{rep*,other}/*.json"], false),
         // None of these says that it means the folder that the line leaves out.
         (&["**"], false),
         (&["**/*.json"], false),
