@@ -203,3 +203,22 @@ fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     let wanted = format!("pinned Rust 1.100.1, not {OTHER}");
     assert!(verdict.unwrap().contains(&wanted), "{text}");
 }
+
+/// A machine without the pinned release says which one is missing, and no other release answers.
+#[test]
+fn a_pinned_release_that_is_not_installed_stops_the_run() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    for entry in fs::read_dir(rustup.path().join("toolchains")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_symlink() {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    let env = shell(rustup.path(), "other");
+    let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    assert_eq!(rc, 3, "{doc}");
+    let all = doc["diagnostics"].as_array().unwrap().iter();
+    let missing =
+        |one: &&Value| one["code"] == "FG6020" && one["cause"].to_string().contains("1.100.1");
+    assert!(all.filter(missing).count() > 0, "{doc}");
+}

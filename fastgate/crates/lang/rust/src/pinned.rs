@@ -5,7 +5,7 @@
 use crate::toolchain::{self, compiler};
 use fastgate_workspace::config::{Config, Run, RunKind};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +49,6 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
         return None;
     }
     let (folder, channel) = one_pin(root, config)?;
-    let get = |name: &str| std::env::var_os(name);
     let toolchain = toolchain::installed(&channel);
     let (shell, pinned) = std::thread::scope(|threads| {
         let shell = threads.spawn(|| compiler(&folder, &BTreeMap::new()));
@@ -73,39 +72,44 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
         });
     }
     let past_shims = || past_shims(&folder, &variable);
-    let (variables, shimmed) = match &pinned {
-        Some(pinned) => {
-            let gives =
-                |set: &BTreeMap<String, String>| compiler(&folder, set).as_ref() == Some(pinned);
-            if gives(&variable) {
-                (variable, false)
-            } else {
-                (past_shims().filter(gives)?, true)
-            }
-        }
+    let gives = |set: &BTreeMap<String, String>| compiler(&folder, set) == pinned;
+    let (variables, shim) = match pinned {
+        Some(_) if gives(&variable) => (variable, None),
+        Some(_) => (past_shims().filter(gives)?, first_rustc(&folder)),
         // The pinned toolchain is not installed. Rustup says so and how to install it, which is
         // right, because the shell's compiler would answer for another one.
         None => {
             toolchain::off_pin(&folder, &shell)?;
-            (past_shims()?, false)
+            (
+                past_shims()?,
+                first_rustc(&folder).filter(|at| !beside_rustup(at)),
+            )
         }
     };
-    let named = get(VARIABLE).and_then(|name| name.into_string().ok());
-    let named = named.filter(|name| !name.is_empty() && !shimmed);
-    let chose = match (&named, shimmed) {
-        (Some(name), _) => format!("`{VARIABLE}={name}` in this shell"),
-        (None, true) => format!("the shim `{}`", first_rustc(&folder)?.display()),
-        (None, false) => "a `rustup override` of the folder".to_owned(),
-    };
+    let pinned = pinned.as_deref().map_or(channel, release);
     Some(Pinned {
         variables,
-        aside: Some(Aside {
-            pinned: pinned.as_deref().map_or(channel, release),
-            used: release(&shell),
+        aside: Some(Aside::new(pinned, release(&shell), shim)),
+    })
+}
+
+impl Aside {
+    /// `shim` is the program that chose `used`, when it was no setting of rustup's.
+    fn new(pinned: String, used: String, shim: Option<PathBuf>) -> Self {
+        let named = std::env::var(VARIABLE).ok();
+        let named = named.filter(|name| !name.is_empty() && shim.is_none());
+        let chose = match (&named, shim) {
+            (Some(name), _) => format!("`{VARIABLE}={name}` in this shell"),
+            (None, Some(shim)) => format!("the shim `{}`", shim.display()),
+            (None, None) => "a `rustup override` of the folder".to_owned(),
+        };
+        Self {
+            pinned,
+            used,
             chose,
             named,
-        }),
-    })
+        }
+    }
 }
 
 /// The one release that the folders work starts in pin, with the first such folder. A folder that
@@ -148,19 +152,27 @@ fn past_shims(
     variables: &BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
     let search = std::env::var_os("PATH")?;
-    let beside = |bin: PathBuf| {
-        let program = |name| fastgate_base::executable::candidates(&bin, bin.as_os_str(), name);
-        let has = |name| program(name).any(|at| fastgate_base::executable::is_executable(&at));
-        (has("rustup") && has("cargo") && has("rustc")).then_some(bin)
-    };
     let home = toolchain::home(folder, |name| std::env::var_os(name)).map(|home| home.join("bin"));
     let bin = home.into_iter().chain(std::env::split_paths(&search));
-    let bin = bin.filter(|bin| bin.is_absolute()).find_map(beside)?;
+    let mut bin = bin.filter(|bin| bin.is_absolute());
+    let bin = bin.find(|bin| beside_rustup(&bin.join("rustc")))?;
     let entries = std::iter::once(bin).chain(std::env::split_paths(&search));
     let search: OsString = std::env::join_paths(entries).ok()?;
     let mut variables = variables.clone();
     variables.insert("PATH".to_owned(), search.into_string().ok()?);
     Some(variables)
+}
+
+/// Whether `rustc` is one of rustup's own programs, which read its settings.
+fn beside_rustup(rustc: &Path) -> bool {
+    let Some(bin) = rustc.parent() else {
+        return false;
+    };
+    let has = |name| {
+        fastgate_base::executable::candidates(bin, bin.as_os_str(), name)
+            .any(|at| fastgate_base::executable::is_executable(&at))
+    };
+    has("rustup") && has("cargo") && has("rustc")
 }
 
 fn first_rustc(folder: &Path) -> Option<PathBuf> {
