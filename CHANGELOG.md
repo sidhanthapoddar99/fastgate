@@ -8,6 +8,11 @@ Updates
 - `fastgate uninstall` still refuses while such a service is up, because it would delete the only record of it. It now says so and names `fastgate resources gc`. `--dry-run` and `--json` count these services in `kept_services`, apart from `active_runs`.
 - `fastgate resources gc --help` says that it covers every project of the account, and that each release needs one free thread and does not wait for it.
 
+Runs
+
+- **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
+- What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
+
 ## 0.6.0
 
 Gate
