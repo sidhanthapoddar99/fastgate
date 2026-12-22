@@ -276,12 +276,19 @@ pub struct Executed {
     pub tool: ToolObservation,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fastgate_diag::Diagnostic>,
+    pub built: Built,
+}
+
+/// What a runner says of the build that its tests came from. The default is a runner that says
+/// nothing of one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Built {
     /// How the runner built the tests it ran, when it can build them more than one way, such as
     /// Rust's `group` or `alone` features. `None` when it built nothing or has one way.
-    pub build_mode: Option<&'static str>,
+    pub mode: Option<&'static str>,
     /// Present when the target used a build another target of the run made (read back from its
     /// shared record or followed live), with the compiler answer that builder recorded.
-    pub shared_build: Option<SharedBuild>,
+    pub shared: Option<SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended. Empty when
     /// the runner builds none or does not name them.
     pub binaries: Vec<BuiltBinary>,
@@ -337,11 +344,7 @@ impl Executed {
             faults,
             tool: ToolObservation::NotApplicable,
             warnings: Vec::new(),
-            build_mode: None,
-            shared_build: None,
-            binaries: Vec::new(),
-            stale_guard: None,
-            compiled_inputs: None,
+            built: Built::default(),
         }
     }
 }

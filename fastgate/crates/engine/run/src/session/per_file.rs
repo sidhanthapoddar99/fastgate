@@ -302,34 +302,27 @@ fn report(
     let redactor = super::run_redactor(req.config, req.filter);
     let verdict = mask::shown(verdict, &|text| redactor.apply(text), &key);
     TargetReport {
-        reused: None,
-        name: target.name.to_owned(),
-        status: verdict.status,
         cases: verdict.cases,
         skipped: verdict.skipped,
         skip_list: list.map(&|text| redactor.apply(text)),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         unmatched: verdict.unmatched,
-        tool: None,
         filterable: true,
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        in_run_queue_ms: None,
         broker_wait_ms: samples.broker_wait_ms,
-        compiled_inputs: None,
         wall: samples.wall,
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),
-        build_placement: crate::placement::Placement::Disk("no managed build directory".into()),
         writes: batch.writes.unwrap_or(Err("no file started")),
         average: samples.used.memory,
         busy: samples.used.busy,
-        phases: Default::default(),
-        log,
-        parts: Vec::new(),
+        // Each file is a command of its own, so no runner said anything of a tool or a build.
+        ..TargetReport::unmeasured(
+            target.name,
+            verdict.status,
+            log,
+            "no managed build directory",
+        )
     }
 }
 

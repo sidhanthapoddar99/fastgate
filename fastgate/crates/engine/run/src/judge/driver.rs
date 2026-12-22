@@ -4,7 +4,7 @@
 //! counts. Generic over the runner, so every language takes the same path.
 
 use crate::case::{CaseId, CaseResult};
-use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
+use crate::contract::{Built, Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::said::Folders;
 use crate::process::Launcher;
@@ -47,16 +47,7 @@ pub struct Driven {
     pub tool: Option<String>,
     /// The runner can run a chosen case.
     pub filterable: bool,
-    /// How the runner built the tests it ran, as `Executed` names it.
-    pub build_mode: Option<&'static str>,
-    /// Present when the target used a build another target of the run made.
-    pub shared_build: Option<crate::contract::SharedBuild>,
-    /// The test executables the runner built, as `Executed` names them.
-    pub binaries: Vec<crate::contract::BuiltBinary>,
-    /// What the stale-build guard emptied and rebuilt, when any fresh unit was untrusted.
-    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
-    /// First-party compiled and build-script inputs observed during this target's build.
-    pub compiled_inputs: Option<fastgate_reuse::compiled::CompiledInputs>,
+    pub built: Built,
     /// What the project's skip list did.
     pub skip_list: SkipList,
 }
@@ -126,8 +117,6 @@ pub fn drive<R: Runner + ?Sized>(
         executed.end.as_ref(),
     );
     let tool = executed.tool.shown();
-    let build_mode = executed.build_mode;
-    let shared_build = executed.shared_build;
     Driven {
         evidence: Evidence {
             target: ctx.target.to_owned(),
@@ -145,11 +134,7 @@ pub fn drive<R: Runner + ?Sized>(
         },
         tool,
         filterable: caps.filter,
-        build_mode,
-        shared_build,
-        binaries: executed.binaries,
-        stale_guard: executed.stale_guard,
-        compiled_inputs: executed.compiled_inputs,
+        built: executed.built,
         skip_list,
     }
 }

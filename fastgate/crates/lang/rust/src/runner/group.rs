@@ -13,13 +13,13 @@
 
 mod call;
 
-use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget, Proof};
+use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget};
 use super::held::Held;
 use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::RunCtx;
+use fastgate_run::contract::{Built, RunCtx};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustGroup, RustTargets};
 use std::collections::BTreeSet;
@@ -117,15 +117,16 @@ pub(super) fn build(
     }
     Ok(Some(BuiltTarget {
         build,
-        proof: Proof {
-            features: if group.members.len() == 1 {
+        built: Built {
+            mode: Some(if group.members.len() == 1 {
                 cargo::WHOLE
             } else {
                 cargo::GROUP
-            },
-            shared_build: shared_out.shared_build,
+            }),
+            shared: shared_out.shared_build,
             stale_guard: shared_out.made.stale_guard,
             compiled_inputs,
+            ..Built::default()
         },
     }))
 }
