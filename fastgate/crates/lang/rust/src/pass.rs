@@ -5,7 +5,6 @@
 //! Required build facts must be complete. A partial doctest scan adds the known inputs and warns.
 
 mod doctests;
-mod listed;
 mod local;
 
 use crate::metadata::{
@@ -87,9 +86,9 @@ pub fn inputs(
         None => None,
     };
     let runtime = settings(&cwd, env, &mut found)?;
-    let table = root.join(fastgate_reuse::table::FILE).is_file();
-    let asked = (table, test.runs_doctests());
-    let listed = graphed(ask, (root, &cwd, &manifest), (&metadata, asked), &mut found);
+    if test.runs_doctests() {
+        doctested(ask, (root, &cwd, &manifest), &metadata, &mut found);
+    }
     let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
     if !runtime.is_empty() {
         // The config files already key the values. Record which defaults actually
@@ -124,8 +123,6 @@ pub fn inputs(
         build_outputs: target.into_iter().chain(build).collect(),
         warning: found.warning,
         whole_reach: found.whole_reach,
-        promised: listed.promised.into_keys().collect(),
-        unlisted: listed.unlisted,
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
         facts,
@@ -134,56 +131,53 @@ pub fn inputs(
     })
 }
 
-/// A reads table or a dependency outside the workspace may need the full
-/// dependency graph. Failure still leaves the local packages available.
-fn graphed(
+/// Adds the files that the doctests of the packages in `found.folders` can read. `metadata` lists no
+/// package outside the workspace, so Cargo is asked for its full graph when a folder is one's.
+/// Without that answer the listed packages still count, and a warning names the one that is not.
+fn doctested(
     ask: &Ask<'_>,
     (root, cwd, manifest): (&Path, &Path, &Path),
-    (metadata, (table, runs_doctests)): (&Metadata, (bool, bool)),
+    metadata: &Metadata,
     found: &mut Found,
-) -> listed::Listed {
-    let listed_here = local_packages(metadata, &found.folders);
-    let unlisted = |folder: &PathBuf| !listed_here.iter().any(|(_, at)| at == folder);
-    let missing = runs_doctests && found.folders.iter().any(unlisted);
+) {
+    let folders = &found.folders;
+    let unlisted = |local: &[(&Package, PathBuf)]| {
+        let listed = |folder: &PathBuf| local.iter().any(|(_, at)| at == folder);
+        folders.iter().find(|folder| !listed(folder))
+    };
+    let mut local = local_packages(metadata, folders);
     // The cache cannot key a package folder outside the checkout. Asking
     // Cargo for its full graph there buys neither a pass nor a better key.
     // A sibling of a nested project can still belong to the same checkout.
-    let graph = (table || missing).then(|| {
-        if keyable_folders(root, &found.folders) {
-            listed::graph(ask, cwd, manifest)
-        } else {
-            Err("a package folder lies outside the checkout".to_owned())
-        }
-    });
-    let listed = match &graph {
-        Some(graph) if table => listed::listed(graph, &found.folders, runs_doctests),
-        _ => listed::Listed::default(),
-    };
-    if runs_doctests {
-        let graph = graph.as_ref().filter(|_| missing);
-        let local = graph
-            .and_then(|g| g.as_ref().ok())
-            .map(|p| local_packages(p, &found.folders))
-            .unwrap_or(listed_here);
-        // The scan reads no source outside the checkout, whose top is a few looks up at most.
-        let checkout = fastgate_workspace::git::checkout_root(root)
-            .or_else(|| fastgate_base::path::canonical(root).ok())
-            .unwrap_or_else(|| root.to_owned());
-        let scan = doctests::scan(&local, &checkout);
-        found.files.extend(scan.files);
-        found.whole_reach = scan.unnamed;
-        found.warning = scan.warning.or_else(|| {
-            let missing = found
-                .folders
-                .iter()
-                .find(|path| !local.iter().any(|(_, at)| at == *path))?;
-            Some(format!(
-                "Rust doctest package at `{}:1` was not listed. A saved pass may miss an input.",
-                missing.join("Cargo.toml").display()
-            ))
-        });
+    let full = (unlisted(&local).is_some() && keyable_folders(root, folders))
+        .then(|| graph(ask, cwd, manifest))
+        .flatten();
+    if let Some(full) = &full {
+        local = local_packages(full, folders);
     }
-    listed
+    // The scan reads no source outside the checkout, whose top is a few looks up at most.
+    let checkout = fastgate_workspace::git::checkout_root(root)
+        .or_else(|| fastgate_base::path::canonical(root).ok())
+        .unwrap_or_else(|| root.to_owned());
+    let scan = doctests::scan(&local, &checkout);
+    found.warning = scan.warning.or_else(|| {
+        Some(format!(
+            "Rust doctest package at `{}:1` was not listed. A saved pass may miss an input.",
+            unlisted(&local)?.join("Cargo.toml").display()
+        ))
+    });
+    found.files.extend(scan.files);
+    found.whole_reach = scan.unnamed;
+}
+
+/// Cargo's graph of the workspace at `manifest` with every dependency, path packages among them.
+fn graph(ask: &Ask<'_>, cwd: &Path, manifest: &Path) -> Option<Metadata> {
+    let query = Query {
+        offline: true,
+        resolve: true,
+    };
+    let query = ToolQuery::new("cargo", query.args(&manifest.to_string_lossy()), cwd);
+    serde_json::from_str(&ask(&query).ok()?).ok()
 }
 
 fn keyable_folders(root: &Path, folders: &BTreeSet<PathBuf>) -> bool {

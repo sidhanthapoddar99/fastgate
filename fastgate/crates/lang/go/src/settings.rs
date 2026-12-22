@@ -20,12 +20,12 @@ const WITHOUT: [&str; 5] = [
 const ELSEWHERE: [&str; 2] = ["modfile", "overlay"];
 
 /// Flags in `GOFLAGS` that name a program Go starts around its tools or the tests. It can read any
-/// file, so no reads table can say what the tests read.
+/// file.
 const AROUND: [&str; 2] = ["toolexec", "exec"];
 
 /// Flags in `GOFLAGS` that change only how the programs build and run, as the key holds `GOFLAGS`
-/// itself, and name no file. Any other one may, such as `-gcflags=-I..` or `-coverpkg`, so a reads
-/// table narrows nothing while it is set. `-pgo` names a profile, which counts by content.
+/// itself, and name no file. Any other one may, such as `-gcflags=-I..` or `-coverpkg`. `-pgo` names
+/// a profile, which counts by content.
 const PLAIN: [&str; 31] = [
     "a",
     "asan",
@@ -162,23 +162,14 @@ impl Settings {
     }
 
     /// The profile that `-pgo` names, relative to the folder Go runs in, unless it asks for
-    /// `default.pgo` in a package's own folder or for none. An error for one that is no file.
-    pub(crate) fn profile(&self, cwd: &Path) -> Result<Option<PathBuf>, String> {
-        let flags = self.get("GOFLAGS").as_bytes();
-        let Some(Some(value)) = goflags::last(flags, "pgo") else {
-            return Ok(None);
-        };
+    /// `default.pgo` in a package's own folder or for none. One that is no file builds no test.
+    pub(crate) fn profile(&self, cwd: &Path) -> Option<PathBuf> {
+        let value = goflags::last(self.get("GOFLAGS").as_bytes(), "pgo")??;
         if matches!(value, b"auto" | b"off") {
-            return Ok(None);
+            return None;
         }
         let profile = cwd.join(String::from_utf8_lossy(value).as_ref());
-        match profile.is_file() {
-            true => Ok(Some(profile)),
-            false => Err(format!(
-                "`-pgo` names {}, which is no file",
-                profile.display()
-            )),
-        }
+        profile.is_file().then_some(profile)
     }
 
     /// The folders Go writes as it builds the tests, as Go itself reports them: its build cache

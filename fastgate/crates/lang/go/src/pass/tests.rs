@@ -68,7 +68,6 @@ fn only_the_modules_a_person_can_edit_are_folders_and_name_their_files() {
 "#;
     let found = found(printed).expect("read");
     assert_eq!(found.folders, paths(&["/far", "/w"]));
-    assert_eq!(found.packages, paths(&["/far/p", "/w/a"]));
     let files = [
         "/far/p/far.go",
         "/far/p/far.h",
@@ -91,11 +90,9 @@ fn a_command_named_like_a_test_program_is_the_person_s_own() {
 {"ImportPath":"x/c.test","Name":"main","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},
  "GoFiles":["/cache/b002/_testmain.go"]}
 "#;
-    let found = found(printed).expect("read");
-    assert_eq!(
-        found.packages,
-        paths(&["/w/a", "/w/b", "/w/c", "/w/cmd/demo.test"])
-    );
+    let listed = listed::read(printed).expect("read");
+    let own: Vec<_> = listed.own.into_iter().map(|own| own.dir).collect();
+    assert_eq!(own, paths(&["/w/a", "/w/cmd/demo.test", "/w/b", "/w/c"]));
 }
 
 /// A `go.work`, or another module that it names, decides these without a change in any own file.
@@ -509,7 +506,6 @@ fn each_module_s_go_mod_and_the_vendored_code_count() {
     let listed = listed::read(printed).expect("listed");
     own(&listed, (vendor, beside), &mut BTreeMap::new(), &mut found).expect("read");
     assert_eq!(found.folders, paths(&["/w"]));
-    assert_eq!(found.packages, paths(&["/w/a", "/w/vendor"]));
     let files = [
         "/w/a/a.go",
         "/w/go.mod",
@@ -522,7 +518,7 @@ fn each_module_s_go_mod_and_the_vendored_code_count() {
 }
 
 #[test]
-fn a_program_around_go_s_tools_or_tests_leaves_nothing_to_narrow_by() {
+fn a_program_around_go_s_tools_or_tests_can_read_files_that_no_tool_names() {
     let unlisted = |flags: &str| {
         let read = settings(&[("GOFLAGS", flags)]).expect("read");
         read.unlisted()
@@ -552,7 +548,7 @@ fn the_workspace_file_and_its_sums_count_where_go_reads_them() {
 }
 
 #[test]
-fn a_flag_that_may_name_a_file_or_is_no_flag_leaves_nothing_to_narrow_by() {
+fn a_flag_that_may_name_a_file_or_is_no_flag_gives_a_reason() {
     let unlisted = |flags: &str| settings(&[("GOFLAGS", flags)]).expect("read").unlisted();
     for plain in [
         "-race -count=1 -tags=a,b -mod=vendor",
@@ -579,13 +575,13 @@ fn a_profile_that_pgo_names_counts_and_one_that_is_no_file_cannot() {
         let read = settings(&[("GOFLAGS", flags)]).expect("read");
         read.profile(folder.path())
     };
-    assert_eq!(profile("-pgo=off"), Ok(None));
-    assert_eq!(profile("-pgo=auto"), Ok(None));
+    assert_eq!(profile("-pgo=off"), None);
+    assert_eq!(profile("-pgo=auto"), None);
     assert_eq!(
         profile("-pgo=cpu.pprof"),
-        Ok(Some(folder.path().join("cpu.pprof")))
+        Some(folder.path().join("cpu.pprof"))
     );
-    assert!(profile("-pgo=gone.pprof").is_err());
+    assert_eq!(profile("-pgo=gone.pprof"), None);
 }
 
 #[test]
