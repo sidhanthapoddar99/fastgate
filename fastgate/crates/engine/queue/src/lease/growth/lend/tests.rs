@@ -260,6 +260,32 @@ fn a_run_that_could_not_settle_keeps_its_charge() {
     assert_eq!(lone.charged(), 16);
 }
 
+/// The work gets more threads only once the ledger is charged for them. Here the record cannot be
+/// written, so another run may take the threads that this one was about to borrow.
+#[test]
+fn a_loan_that_could_not_be_charged_gives_the_work_no_thread() {
+    let lone = Lone::new();
+    let record = lone.store.launch_path(lone.lease.run());
+    let aside = lone.store.dir("").join("aside");
+    let slots = std::cell::Cell::new(12);
+    let now = Use {
+        width: 12,
+        wanted: 64,
+    };
+    let next = lone.events.adjust(&lone.lease, now, |next| {
+        slots.set(next);
+        std::fs::rename(&record, &aside).expect("moved away");
+        std::fs::create_dir(&record).expect("no file can take its place");
+        Ok::<_, Box<Diagnostic>>(12)
+    });
+    assert!(next.is_err(), "it was not written");
+    assert_eq!(slots.get(), 12);
+    std::fs::remove_dir(&record).expect("empty");
+    std::fs::rename(&aside, &record).expect("moved back");
+    assert_eq!(lone.charged(), 12);
+    assert_eq!(lone.adjust(12, 12), 16, "the next look borrows");
+}
+
 /// The run keeps its width and its charge, so nothing it still owes counts as given back.
 #[test]
 fn a_look_the_queue_could_not_take_settles_nothing_and_the_next_one_does() {

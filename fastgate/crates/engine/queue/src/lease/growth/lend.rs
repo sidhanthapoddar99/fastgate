@@ -52,10 +52,11 @@ impl CapacityEvents {
     /// It first takes its part of the usual budget, with the memory for it, as every run does. A
     /// loan brings no memory and changes nothing about a limit the run still waits for.
     ///
-    /// `settle` gets that width before the ledger changes. It keeps what has not started yet
-    /// within it and says how many threads the work holds then, which can be more. The ledger is
-    /// charged for the width, or for what is held while that is more, and only a wider width ever
-    /// raises it: threads that went back may be another run's by now.
+    /// `settle` gets a narrower width before the ledger changes, and else the one the run has. It
+    /// keeps what has not started yet within it and says how many threads the work holds then, which
+    /// can be more. The ledger is charged for the width, or for what is held while that is more, and
+    /// only a wider width ever raises it: threads that went back may be another run's by now. The
+    /// caller gives the work a wider width only once this returned it, because by then it is charged.
     pub fn adjust<E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
@@ -88,7 +89,7 @@ impl CapacityEvents {
                 let next = fit.as_ref().map_or(now.width, |fit| fit.width);
                 let gave_way =
                     record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
-                let held = settle(next)?.min(charged);
+                let held = settle(next.min(now.width))?.min(charged);
                 if let Some(fit) = fit {
                     self.borrowed.store(fit.borrows(held), Ordering::Release);
                 }

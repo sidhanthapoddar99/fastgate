@@ -13,7 +13,7 @@ use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use fastgate_run::machine::Allowance;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often a run looks whether a case has ended that still runs on a thread it took back.
 const GIVES_BACK: Duration = Duration::from_millis(50);
@@ -122,7 +122,7 @@ impl Grows<'_> {
         let lends = self.events.lends();
         let runs = || !ended.load(Ordering::Acquire);
         let mut more = true;
-        while more && next(told, ended, || self.over()) {
+        while more && next(told, ended, LOOKS_AGAIN, || self.over()) {
             let before = self.lease.runner_memory();
             self.width = match lends {
                 true => self.borrow_or_return(&runs),
@@ -166,12 +166,18 @@ impl Grows<'_> {
 
 /// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
 /// that was told before their end and not looked at yet gets no look. The run looks without a word
-/// too, and as soon as work ended that used a thread `over` its width.
-fn next(told: &mpsc::Receiver<Told>, ended: &AtomicBool, over: impl Fn() -> u32) -> bool {
+/// too, `again` after the last look, and as soon as work ended that used a thread `over` its width.
+fn next(
+    told: &mpsc::Receiver<Told>,
+    ended: &AtomicBool,
+    again: Duration,
+    over: impl Fn() -> u32,
+) -> bool {
     let before = over();
+    let from = Instant::now();
     loop {
         let word = told.recv_timeout(match before {
-            0 => LOOKS_AGAIN,
+            0 => again,
             _ => GIVES_BACK,
         });
         if ended.load(Ordering::Acquire) {
@@ -180,7 +186,8 @@ fn next(told: &mpsc::Receiver<Told>, ended: &AtomicBool, over: impl Fn() -> u32)
         match word {
             Ok(Told::Capacity) => return true,
             // The same work still uses the threads that were taken back.
-            Err(RecvTimeoutError::Timeout) if before > 0 && over() == before => {}
+            Err(RecvTimeoutError::Timeout)
+                if before > 0 && from.elapsed() < again && over() == before => {}
             Err(RecvTimeoutError::Timeout) => return true,
             Ok(Told::Ended) | Err(RecvTimeoutError::Disconnected) => return false,
         }
@@ -200,10 +207,10 @@ mod tests {
             ended,
         };
         told.send(Told::Capacity).unwrap();
-        assert!(next(&receive, ended, || 0));
+        assert!(next(&receive, ended, LOOKS_AGAIN, || 0));
         told.send(Told::Capacity).unwrap();
         drop(ends);
-        assert!(!next(&receive, ended, || 0));
+        assert!(!next(&receive, ended, LOOKS_AGAIN, || 0));
     }
 
     /// Nobody tells a run that a case of its own ended, so it looks at its own table.
@@ -216,9 +223,28 @@ mod tests {
             looks.set(looks.get() + 1);
             if looks.get() > 3 { 3 } else { 4 }
         };
-        let from = std::time::Instant::now();
-        assert!(next(&receive, &AtomicBool::new(false), over));
+        let from = Instant::now();
+        let ended = &AtomicBool::new(false);
+        assert!(next(&receive, ended, LOOKS_AGAIN, over));
         assert_eq!(looks.get(), 4);
         assert!(from.elapsed() < LOOKS_AGAIN);
+    }
+
+    /// A build keeps the threads it started with for minutes, and a notice can be lost meanwhile.
+    #[test]
+    fn a_long_build_over_the_width_does_not_hold_back_the_next_look() {
+        let (_told, receive) = mpsc::channel();
+        let ended = &AtomicBool::new(false);
+        let looks = std::cell::Cell::new(0);
+        // The build ends the run in this test, so a wait that goes on for as long ends too.
+        let over = || {
+            looks.set(looks.get() + 1);
+            ended.store(looks.get() > 60, Ordering::Release);
+            10
+        };
+        assert!(
+            next(&receive, ended, 4 * GIVES_BACK, over),
+            "it never looked"
+        );
     }
 }
