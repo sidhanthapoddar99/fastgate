@@ -56,15 +56,18 @@ pub(super) fn run(
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
             let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
+            let own = RunId::generate();
+            let nested = ctx.run_worker.is_none();
             let scope = Scoped {
                 run: lease.run(),
+                command: if nested { &own } else { lease.run() },
                 lease: Some(&lease),
                 home: &home,
                 project: &project,
                 drawn: &drawn.unwrap_or_default(),
             };
-            if ctx.run_worker.is_none() {
-                scope.open_ends().end_at_stop(pick.kind.name());
+            if nested {
+                scope.open_ends().end_at_stop();
             }
             let looked = check(
                 ctx.json,
@@ -92,6 +95,7 @@ pub(super) fn run(
             let run = RunId::generate();
             let scope = Scoped {
                 run: &run,
+                command: &run,
                 lease: None,
                 home: &home,
                 project: &project,

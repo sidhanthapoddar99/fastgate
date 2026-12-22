@@ -48,3 +48,41 @@ fn a_command_that_is_stopped_leaves_the_notes_of_the_one_beside_it() {
     assert_eq!(stopped.left(false).leaves, BTreeSet::new());
     assert_eq!(beside.left(false).leaves, BTreeSet::from(["t".into()]));
 }
+
+#[cfg(all(test, unix))]
+mod signal {
+    use super::*;
+    use std::process::Command;
+
+    const FOLDER: &str = "FG_TEST_SIGNAL_FOLDER";
+    const NAME: &str = "commands::open_ends::tests::signal::\
+                        a_signal_reaches_the_hook_of_a_command_that_started_nothing";
+
+    /// The test starts itself once more, and that process ends on a signal.
+    #[test]
+    fn a_signal_reaches_the_hook_of_a_command_that_started_nothing() {
+        let project = ProjectId::explicit("p").expect("a project");
+        if let Some(folder) = std::env::var_os(FOLDER) {
+            let home = Home::fixture(folder);
+            let ends = ends(&home, &project, "run");
+            ends.note("t", &BTreeMap::from([("t", true)]));
+            ends.end_at_stop();
+            let me = std::process::id().to_string();
+            let sent = Command::new("kill").args(["-TERM", &me]).status();
+            assert!(sent.expect("kill runs").success());
+            std::thread::sleep(std::time::Duration::from_mins(1));
+            return;
+        }
+        let folder = tempfile::tempdir().expect("a folder");
+        let home = folder.path().join("home");
+        let out = Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(FOLDER, &home)
+            .output();
+        let out = out.expect("the test starts");
+        assert_eq!(out.status.code(), Some(owned::STOPPED_EXIT), "{out:?}");
+        let home = Home::fixture(home);
+        let left = ends(&home, &project, "run").left(false).leaves;
+        assert_eq!(left, BTreeSet::new());
+    }
+}

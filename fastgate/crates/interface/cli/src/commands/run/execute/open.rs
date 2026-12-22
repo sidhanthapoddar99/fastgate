@@ -81,7 +81,7 @@ impl<'a> Plan<'a> {
         if self.role.is_worker() {
             machine::stop_on_cancel(lease)?;
         } else {
-            self.work.open_ends(self.home, lease).end_at_stop("");
+            self.work.open_ends(self.home, lease).end_at_stop();
         }
         if self.work.write_cap.is_some() && !self.role.is_worker() {
             return Err(Diagnostic::error(

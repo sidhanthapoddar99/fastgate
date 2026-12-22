@@ -184,3 +184,33 @@ fn a_run_stopped_by_the_script_around_it_answers_for_itself() {
         assert_eq!(reused.is_null(), red, "{report}");
     }
 }
+
+/// The user stops the command that holds the lease. A run that was killed before that says as much
+/// against its target as one that nobody stopped.
+#[test]
+fn a_run_that_was_killed_before_its_lease_was_stopped_ends_its_pass() {
+    let project = two_cases();
+    let git = project.git.display();
+    let killed = format!(
+        "'{PROGRAM}' {FRESH} & run=$!\n\
+         while [ ! -e '{git}/red/ready' ]; do sleep 0.05; done\nkill -9 $run; wait $run\n\
+         touch '{git}/red/gone'\nsleep 60\n"
+    );
+    let alive = format!("'{PROGRAM}' {FRESH}");
+    for (script, until, ends) in [(&killed, "red/gone", true), (&alive, "red/ready", false)] {
+        project.write("data/input.txt", until);
+        project.fresh_once("before the stop");
+        // No case is red when the folder that the first one makes is there.
+        fs::create_dir_all(project.git.join("red/first")).expect("a folder");
+        let mut command = project.sample.kept_command();
+        command.envs(project.capacity).args(LEASED.split(' '));
+        command.args(["sh", "-c", script]);
+        let out = interrupt_when(&mut command, || project.git.join(until).is_file());
+        assert_eq!(out.status.code(), Some(130), "{out:?}");
+        fs::remove_dir_all(project.git.join("red")).expect("removed");
+        match ends {
+            true => _ = project.fresh_once("the run was killed first"),
+            false => _ = project.reused("only the user stopped the run"),
+        }
+    }
+}
