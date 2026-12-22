@@ -1038,5 +1038,6 @@ pass-env = ["RUSTUP_TOOLCHAIN"]
 - Without that `pass-env` line, every job of such a matrix tests the pinned release and is green for that one alone.
 - Cargo that a script or a step calls, such as `command = ["sh", "-c", "cargo test"]`, uses the pinned release too. When no other selected target calls Cargo directly, nothing says that the shell chose another.
 - A pin is a release, such as `1.100` or `1.100.0`, or a channel of one day, such as `nightly-2026-12-01`. With `channel = "stable"` or no file, the shell chooses as before.
+- A `wrap` such as `["mise", "exec", "--"]` can choose another Rust after fastgate has set the pinned one, so name the pinned release in the project's `.mise.toml` too. FG6045 tells of a `wrap` only when its own words name another release, as `env RUSTUP_TOOLCHAIN=1.99.1` does, or when the shell chose another. In any other shell nothing is said, whatever mise's global config names.
 - A repository whose Rust targets do not all pin the same release keeps the shell's choice. FG6045 then names each target that another release built.
 - Clippy and rustfmt always use the pinned release.

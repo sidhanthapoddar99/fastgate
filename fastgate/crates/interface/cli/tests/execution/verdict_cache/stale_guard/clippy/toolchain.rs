@@ -245,6 +245,73 @@ fn a_run_says_that_its_compiler_is_not_known() {
     }
 }
 
+/// Only the words of a `wrap` can say which Rust it starts, and the variables that fastgate sets do
+/// not reach past it. So no result may say that the pinned one ran.
+#[test]
+fn a_wrap_that_names_another_compiler_is_told() {
+    let rust = format!("{RUST}wrap = [\"env\", \"RUSTUP_TOOLCHAIN=other\"]\n");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    for chosen in ["", "other"] {
+        let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), chosen));
+        let told = told(&doc);
+        assert_eq!(told.len(), 1, "{doc}");
+        for part in ["the `wrap` of `unit` names Rust other", "pins 1.100.1"] {
+            assert!(told[0].contains(part), "{part}: {told:?}");
+        }
+    }
+}
+
+/// `mise exec --` mostly gives the pinned release, so it says something only in a shell that chose
+/// another one.
+#[test]
+fn a_wrap_that_names_no_compiler_is_told_only_when_the_shell_chose_another() {
+    let wrap = "wrap = [\"env\", \"OF_A_TEST=1\"]\n";
+    let plain = RUST.replace("target.unit", "target.plain");
+    let rust = format!("{RUST}{wrap}{plain}");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let unit = ["run", "unit"];
+    let doc = run(&sample, &unit, &shell(rustup.path(), ""));
+    assert!(told(&doc).is_empty(), "{doc}");
+    let env = shell(rustup.path(), "other");
+    let doc = run(&sample, &unit, &env);
+    let not_known = "not known which Rust builds `unit`, because its `wrap`";
+    assert_eq!(told(&doc).len(), 1, "{doc}");
+    assert!(told(&doc)[0].contains(not_known), "{doc}");
+    // The variables do reach the target beside it.
+    let doc = run(&sample, &["run", "unit", "plain"], &env);
+    let told = told(&doc);
+    assert_eq!(told.len(), 2, "{doc}");
+    assert!(told[0].contains("ran in place of"), "{doc}");
+    assert!(told[1].contains(not_known), "{doc}");
+}
+
+/// The pinned release takes the place of one that is not installed too, and no download starts.
+#[test]
+fn the_pinned_compiler_wins_over_a_missing_one_that_the_shell_names() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let doc = run(&sample, &["run", "unit"], &shell(rustup.path(), "1.2.3"));
+    let told = told(&doc);
+    assert_eq!(told.len(), 1, "{doc}");
+    for part in [
+        "Rust 1.100.1",
+        "ran in place of 1.2.3",
+        "`RUSTUP_TOOLCHAIN=1.2.3`",
+    ] {
+        assert!(told[0].contains(part), "{part}: {told:?}");
+    }
+}
+
+/// Rustup installs what the toolchain file asks for, such as its components, only when no variable
+/// names the release. A shell that names none keeps that.
+#[test]
+fn a_missing_pinned_release_is_left_to_the_toolchain_file() {
+    let command = "[target.named]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", 'test -z \"$RUSTUP_TOOLCHAIN\"']\n";
+    let rust = format!("{RUST}{command}");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    uninstall(rustup.path());
+    run(&sample, &["run", "named"], &shell(rustup.path(), ""));
+}
+
 /// A project that tests several releases lets the shell choose, in its own config.
 #[test]
 fn the_shells_compiler_counts_when_the_project_passes_its_variable() {

@@ -2,7 +2,9 @@
 //! one replaced, one that still built the tests, or one that did not say what it is.
 
 use fastgate_diag::{Diagnostic, codes::run::OTHER_COMPILER};
-use fastgate_lang_rust::pinned::{Aside, VARIABLE, can_differ, project_chooses};
+use fastgate_lang_rust::pinned::{
+    Aside, VARIABLE, can_differ, is_named, named_in, project_chooses,
+};
 use fastgate_lang_rust::toolchain::{self, Answer};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_workspace::config::{Loaded, Run, RunKind};
@@ -29,30 +31,52 @@ pub(in crate::commands) fn find(
         let run = &config.runs[name];
         (starts_cargo(run) && !project_chooses(config, run)).then_some((name, run))
     });
-    let runs: Vec<_> = runs.collect();
-    if runs.is_empty() {
+    let (wrapped, runs): (Vec<_>, Vec<_>) = runs.partition(|(_, run)| !run.wrap.is_empty());
+    if wrapped.is_empty() && runs.is_empty() {
         return Vec::new();
     }
     let pinned = crate::commands::gate::pinned_rust(|| None);
-    if let Some(aside) = pinned.and_then(|pinned| pinned.aside.as_ref()) {
-        return vec![replaced(aside)];
-    }
+    let aside = pinned.and_then(|pinned| pinned.aside.as_ref());
     let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
-    let mut unknown = BTreeMap::<String, Vec<&str>>::new();
+    let mut named = BTreeMap::<(String, String), Vec<&str>>::new();
+    let mut unknown = BTreeMap::<(String, &str), Vec<&str>>::new();
+    for (name, run) in wrapped {
+        let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+        let pin = toolchain::pin(cwd).filter(|channel| toolchain::names_a_release(channel));
+        let Some(pin) = pin else { continue };
+        // The key's compiler was asked without the wrapper, so it is the shell's.
+        let shells = answered.compilers.get(name);
+        let other = |said: &String| toolchain::off_pin(cwd, said).is_some();
+        match named_in(&run.wrap) {
+            Some(chosen) if is_named(&pin, chosen) => {}
+            Some(chosen) => {
+                let targets = named.entry((pin, chosen.to_owned())).or_default();
+                targets.push(name);
+            }
+            None if aside.is_some() || shells.is_some_and(other) => {
+                unknown.entry((pin, WRAPPED)).or_default().push(name);
+            }
+            // A wrapper such as `mise exec --` mostly gives the pinned release, and asking it would
+            // start one more program in every run.
+            None => {}
+        }
+    }
+    let aside = aside.filter(|_| !runs.is_empty());
+    let runs = if aside.is_some() { Vec::new() } else { runs };
     for (name, run) in runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let said = match answered.compilers.get(name) {
             Some(said) => said,
             None if can_differ(pinned, cwd, run) => match ask(&mut asked, cwd, run) {
-                Some(Answer::Version(said)) => said,
-                Some(Answer::Unknown) => {
+                Answer::Version(said) => said,
+                Answer::Unknown => {
                     let pinned = toolchain::pin(cwd).unwrap_or_default();
-                    unknown.entry(pinned).or_default().push(name);
+                    unknown.entry((pinned, SILENT)).or_default().push(name);
                     continue;
                 }
                 // The run stops on a toolchain that is not installed.
-                Some(Answer::Nothing) | None => continue,
+                Answer::Nothing => continue,
             },
             None => continue,
         };
@@ -61,8 +85,10 @@ pub(in crate::commands) fn find(
             found.entry(pair.clone()).or_default().push(name);
         }
     }
-    let found = found.iter().map(kept);
-    found.chain(unknown.iter().map(not_known)).collect()
+    let shells = aside.map(replaced).into_iter();
+    let others = found.iter().map(kept).chain(named.iter().map(wrapped_in));
+    let unknown = unknown.iter().map(not_known);
+    shells.chain(others).chain(unknown).collect()
 }
 
 fn starts_cargo(run: &Run) -> bool {
@@ -75,14 +101,11 @@ fn starts_cargo(run: &Run) -> bool {
 
 type Asked<'a> = BTreeMap<(PathBuf, &'a BTreeMap<String, String>), Answer>;
 
-/// What the compiler of `run` says, asked once for each folder and set of variables. A `wrap` can
-/// choose any compiler, and only the target's own start runs it.
-fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> Option<&'m Answer> {
-    if !run.wrap.is_empty() {
-        return None;
-    }
+/// What the compiler of `run`, which no `wrap` starts, says, asked once for each folder and set of
+/// variables.
+fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> &'m Answer {
     let said = asked.entry((cwd.to_owned(), &run.env));
-    Some(said.or_insert_with(|| toolchain::ask_compiler(cwd, &run.env)))
+    said.or_insert_with(|| toolchain::ask_compiler(cwd, &run.env))
 }
 
 /// The pinned Rust ran in place of the shell's.
@@ -114,14 +137,35 @@ fn names(targets: &[&str]) -> String {
     named.join(", ")
 }
 
-/// Nobody can say which Rust builds `targets`, and the pinned one could not take its place.
-fn not_known((pinned, targets): (&String, &Vec<&str>)) -> Said {
+/// The `wrap` of `targets` names another Rust in its own words.
+fn wrapped_in(((pinned, chosen), targets): (&(String, String), &Vec<&str>)) -> Said {
     let warning = Diagnostic::warning(
         &OTHER_COMPILER,
         format!(
-            "it is not known which Rust builds {}, because `rustc -vV` failed or gave no answer in \
-             time, as a version manager's shim can. The project's rust-toolchain.toml pins {pinned}, \
-             and this result can stand for another release",
+            "the `wrap` of {} names Rust {chosen}, and the project's rust-toolchain.toml pins \
+             {pinned}. This result says nothing about {pinned}. To test with {chosen} on purpose, \
+             write `env = {{ {VARIABLE} = \"{chosen}\" }}` in the target",
+            names(targets)
+        ),
+    );
+    Said {
+        warning,
+        words: format!("Rust {chosen}, not the pinned {pinned}"),
+    }
+}
+
+/// Why it is not known which Rust builds a target.
+const SILENT: &str =
+    "`rustc -vV` failed or gave no answer in time, as a version manager's shim can";
+const WRAPPED: &str = "its `wrap` can choose one, and this shell chose another than the pinned one";
+
+/// Nobody can say which Rust builds `targets`.
+fn not_known(((pinned, why), targets): (&(String, &str), &Vec<&str>)) -> Said {
+    let warning = Diagnostic::warning(
+        &OTHER_COMPILER,
+        format!(
+            "it is not known which Rust builds {}, because {why}. The project's \
+             rust-toolchain.toml pins {pinned}, and this result can stand for another release",
             names(targets)
         ),
     );

@@ -44,6 +44,42 @@ pub fn project_chooses(config: &Config, run: &Run) -> bool {
     passes(config) || names.iter().any(|name| run.env.contains_key(*name))
 }
 
+/// The toolchain that the words of a target's `wrap` name for the Cargo under it: with the variable,
+/// as in `env RUSTUP_TOOLCHAIN=1.99.0`, or as `rustup run 1.99.0` and `mise exec rust@1.99.0 --` do.
+/// `None` when no word names one. A version manager can still choose one then, from its own config.
+pub fn named_in(wrap: &[String]) -> Option<&str> {
+    fn set(word: &str) -> Option<&str> {
+        let variable = word.strip_prefix(VARIABLE);
+        let named = variable.and_then(|rest| rest.strip_prefix('='));
+        named.or_else(|| word.strip_prefix("rust@"))
+    }
+    let is_rustup = |word: &str| {
+        Path::new(word)
+            .file_stem()
+            .is_some_and(|name| name == "rustup")
+    };
+    let run = || {
+        let mut pairs = wrap.windows(2);
+        let at = pairs.position(|pair| is_rustup(&pair[0]) && pair[1] == "run")?;
+        let mut words = wrap[at + 2..].iter().map(String::as_str);
+        words.find(|word| !word.starts_with('-'))
+    };
+    let set = wrap.iter().rev().find_map(|word| set(word));
+    set.or_else(run).filter(|name| !name.is_empty())
+}
+
+/// Whether the toolchain `name` is of the release `channel`, as far as the names tell. It starts no
+/// compiler, so a name such as `stable` is of none.
+pub fn is_named(channel: &str, name: &str) -> bool {
+    // A channel can leave out the patch, and each can name the host after the release.
+    let holds = |whole: &str, part: &str, then: &[char]| {
+        let rest = whole.strip_prefix(part);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(then))
+    };
+    holds(name, channel, &['.', '-'])
+        || (toolchain::names_a_release(name) && holds(channel, name, &['-']))
+}
+
 /// Whether the compiler of `run`, which starts in `cwd`, can be another than the release its folder
 /// pins, although Cargo in the folder of `pinned` uses that one. A folder that pins no release has
 /// none to differ from.
@@ -63,21 +99,22 @@ fn passes(config: &Config) -> bool {
 /// the project passes the shell's choice on, and when no variable makes the pinned one the compiler,
 /// as with a `RUSTC` in the shell. The shell's compiler then stays. A shell that chooses nothing and
 /// has the pinned one costs one question and changes nothing. Where the shell's compiler does not say
-/// what it is, the pinned one still takes its place when it can, and nothing is said of the other.
+/// what it is, or is not installed, the pinned one still takes its place when it can.
 pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if passes(config) {
         return None;
     }
     let (folder, channel) = one_pin(root, config)?;
-    let shell = match toolchain::ask_compiler(&folder, &Variables::new()) {
-        Answer::Version(said) => Some(said),
-        Answer::Unknown => None,
-        // Rustup says the same to Cargo.
-        Answer::Nothing => return None,
-    };
+    let shell = toolchain::ask_compiler(&folder, &Variables::new());
+    let name = std::env::var_os(VARIABLE).filter(|name| !name.is_empty());
+    let named = name.is_some();
+    let missing = || toolchain::lacks(&channel, &|name| std::env::var_os(name));
+    // Rustup says the same to Cargo, and it then reads the whole file, with the components in it.
+    if shell == Answer::Nothing && !named && missing() {
+        return None;
+    }
     let is_pinned = |said: &str| toolchain::is_channel(&channel, said);
-    let named = std::env::var_os(VARIABLE).is_some_and(|name| !name.is_empty());
-    let right = shell.as_deref().is_some_and(is_pinned);
+    let right = matches!(&shell, Answer::Version(said) if is_pinned(said));
     let unnamed = BTreeMap::from([(VARIABLE.to_owned(), String::new())]);
     if right && !named {
         return Some(Pinned {
@@ -86,7 +123,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
             aside: None,
         });
     }
-    let missing = toolchain::lacks(&channel, &|name| std::env::var_os(name));
+    let missing = missing();
     let ask = |set: &Variables| {
         // A shim would hand the question to rustup, and an old one installs the missing release.
         if missing && !toolchain::starts_rustup(&folder, set) {
@@ -102,22 +139,22 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     let (at, variables, said) = first_right(tries, ask, is_pinned)?;
     let shim = (at == 2).then(|| first_rustc(&folder)).flatten();
     let shim = shim.filter(|at| !toolchain::beside_rustup(at));
-    let Some(shell) = shell.filter(|_| !right) else {
-        return Some(Pinned {
-            variables,
-            folder,
-            aside: None,
-        });
+    let used = match shell {
+        _ if right => None,
+        Answer::Version(said) => {
+            Some(toolchain::release(&said).unwrap_or_else(|| "unknown".to_owned()))
+        }
+        // The shell names a release that is not installed. With no answer now, the pinned one is not
+        // installed either, and nothing runs.
+        Answer::Nothing if said.is_some() => name.and_then(|name| name.into_string().ok()),
+        Answer::Nothing | Answer::Unknown => None,
     };
-    let pinned = said
-        .as_deref()
-        .and_then(toolchain::release)
-        .unwrap_or_else(|| channel.clone());
-    let used = toolchain::release(&shell).unwrap_or_else(|| "unknown".to_owned());
+    let pinned = said.as_deref().and_then(toolchain::release);
+    let pinned = pinned.unwrap_or_else(|| channel.clone());
     Some(Pinned {
         variables,
         folder,
-        aside: Some(Aside::new(pinned, used, shim)),
+        aside: used.map(|used| Aside::new(pinned, used, shim)),
     })
 }
 
@@ -234,6 +271,56 @@ mod tests {
         })?;
         assert_eq!(right.1, set(right.0));
         Some((right.0, right.2))
+    }
+
+    #[test]
+    fn a_wrap_names_a_toolchain_in_its_words() {
+        let named = |wrap: &str| {
+            let words: Vec<_> = wrap.split(' ').map(str::to_owned).collect();
+            named_in(&words).map(str::to_owned)
+        };
+        for wrap in [
+            "env RUSTUP_TOOLCHAIN=1.99.0",
+            "/usr/bin/env A=1 RUSTUP_TOOLCHAIN=1.98.0 RUSTUP_TOOLCHAIN=1.99.0 nice",
+            "rustup run 1.99.0",
+            "nice /a/bin/rustup run --install 1.99.0",
+            "mise exec node@24 rust@1.99.0 --",
+        ] {
+            assert_eq!(named(wrap).as_deref(), Some("1.99.0"), "{wrap}");
+        }
+        for wrap in [
+            "mise exec --",
+            "env RUSTUP_TOOLCHAIN= nice",
+            "rustup show",
+            "env MY_RUSTUP_TOOLCHAIN=1.99.0",
+        ] {
+            assert_eq!(named(wrap), None, "{wrap}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_of_the_pinned_release_with_its_patch_or_host() {
+        let host = "1.100.1-x86_64-unknown-linux-gnu";
+        for (channel, name) in [
+            ("1.100.1", "1.100.1"),
+            ("1.100.1", host),
+            (host, "1.100.1"),
+            ("1.100", "1.100.1"),
+            (
+                "nightly-2026-12-01",
+                "nightly-2026-12-01-x86_64-unknown-linux-gnu",
+            ),
+        ] {
+            assert!(is_named(channel, name), "{channel} {name}");
+        }
+        for (channel, name) in [
+            ("1.100.1", "1.100.10"),
+            ("1.100.1", "1.100"),
+            ("1.100.1", "stable"),
+            ("nightly-2026-12-01", "nightly"),
+        ] {
+            assert!(!is_named(channel, name), "{channel} {name}");
+        }
     }
 
     /// A shim that stalls when it is given the pinned release's name still comes first on the search
