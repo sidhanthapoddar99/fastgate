@@ -13,6 +13,7 @@ use std::path::Path;
 const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>&1 & fi\n\
                     if [ -e 'GIT/slow' ]; then sleep 60; fi\n\
                     if [ -e 'GIT/writes' ]; then echo x > data/input.txt; exit 1; fi\n\
+                    if [ -e 'GIT/deletes' ]; then rm data/input.txt; exit 1; fi\n\
                     [ ! -e 'GIT/fail' ]\n";
 
 /// A run that checks the stored pass, and one that looks for none.
@@ -109,6 +110,21 @@ fn a_failure_that_writes_back_an_older_text_ends_the_pass_of_the_newer_one() {
     run(&project, &["--no-cache", "t"], &["writes"], 1);
     project.write("data/input.txt", "y");
     project.fresh_once("the test failed over this text and wrote the older one");
+}
+
+/// The checkout is new, so no index knows the file that the test deleted. Git still lists it.
+#[test]
+fn a_failure_that_deletes_a_tracked_file_ends_the_pass_that_knew_it() {
+    let project = project(COMMAND);
+    project.fresh_once("the first run");
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    crate::common::git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    // The checkout itself made the file and its folder just now, which a file's time can lag.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    run_at(&project, &tree, &["--no-cache", "t"], (&["deletes"], 1));
+    project.fresh_once("the test failed over this file and deleted it");
 }
 
 /// The step wrote the input before the target began, so the failure is known to be over the files as

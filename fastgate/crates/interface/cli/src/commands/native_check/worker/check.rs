@@ -241,21 +241,8 @@ pub(in crate::commands::native_check) fn check(
         Some(answers) => answers.failed(&red),
         None => red.clone(),
     };
-    // A unit that keeps state has a pass checked with it and one checked without, such as a
-    // gate's. A fresh failure contradicts both on these inputs, whichever way it ran: a run may
-    // check without state because another run holds it.
-    let keeps = |job: &&Job<'_>| job.unit.tool.keeps_state();
-    let kept = selected
-        .iter()
-        .filter(keeps)
-        .map(|job| job.unit.name.as_str());
-    let kept = kept
-        .filter(|name| red.contains(name) && !unknown.contains(name))
-        .collect();
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
-    for failed in [(&kept, None), (&unknown, Some(began))] {
-        Ground::failed(loaded, &selected, observed, scope, repo, failed);
-    }
+    Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);

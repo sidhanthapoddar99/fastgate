@@ -138,10 +138,12 @@ impl<'a> Ground<'a> {
     ) -> Option<Self> {
         match loaded.config.reuse {
             Reuse::Nothing => None,
-            _ => Self::over(loaded, jobs, observed, scope, repo),
+            _ => Self::over(loaded, jobs, observed, scope, repo)
+                .filter(|ground| !ground.checks.is_empty()),
         }
     }
 
+    /// The ground of those of `jobs` that something can key, which may be none.
     fn over(
         loaded: &Loaded,
         jobs: &[Job<'_>],
@@ -150,11 +152,13 @@ impl<'a> Ground<'a> {
         repo: &Repo,
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let environment = environment(scope.lease.is_some());
+        let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
             builds: BTreeSet::new(),
-            environment: environment(scope.lease.is_some())?,
+            environment: environment.unwrap_or_default(),
             languages: Languages::new(),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
                 .ok()?,
@@ -166,47 +170,48 @@ impl<'a> Ground<'a> {
             exclude: repo.common_dir().ok()?.join("info/exclude"),
             repo: repo.clone(),
         };
-        for job in jobs.iter().filter(|job| matches!(job.scope, Scope::Full)) {
+        let whole = |job: &&Job<'_>| keyable && matches!(job.scope, Scope::Full);
+        for job in jobs.iter().filter(whole) {
             ground.add(job, observed);
         }
-        (!ground.checks.is_empty()).then_some(ground)
+        Some(ground)
     }
 
     /// Ends the pass of each check in `failed`, which did not end clean, over the files as they are
-    /// now. The next command would be answered from it. With `since`, when the checks began, a
-    /// file written later ends every pass of a check that reads it. A clean run opens nothing.
+    /// now. The next command would be answered from it. A check that reads a file written after
+    /// `since`, when the checks began, loses every pass, and so does one that nothing can key any
+    /// more. A clean run opens nothing.
     pub(super) fn failed(
         loaded: &Loaded,
         jobs: &[Job<'_>],
         observed: &Observation,
         scope: Scoped<'a>,
         repo: &Repo,
-        (failed, since): (&BTreeSet<&str>, Option<SystemTime>),
+        (failed, since): (&BTreeSet<&str>, SystemTime),
     ) {
-        let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
-        units.retain(|unit| failed.contains(unit.name.as_str()));
-        // A unit that keeps state has a pass checked with it and one checked without, and the
-        // failure may come from either.
-        for incremental in [false, true] {
-            units.retain(|unit| !incremental || unit.tool.keeps_state());
-            if units.is_empty() {
-                return;
-            }
-            for unit in &mut units {
-                unit.incremental = incremental;
-            }
-            let jobs = units.iter().map(|unit| Job {
-                unit,
-                scope: Scope::Full,
-                limit: DEFAULT_TIMEOUT,
-            });
-            let ground = Self::over(loaded, &jobs.collect::<Vec<_>>(), observed, scope, repo);
-            let Some(ground) = ground else { continue };
-            if let Some(mut verdicts) = ground.verdicts() {
-                let names = ground.checks.keys().cloned();
-                let asked = names.map(|name| (name, ground.environment.clone(), Vec::new()));
-                verdicts.failed(asked.collect(), &BTreeSet::new(), since);
-            }
+        let units = jobs.iter().map(|job| job.unit);
+        let units = units.filter(|unit| failed.contains(unit.name.as_str()));
+        let units = units.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
+        let whole = units.map(|unit| Job {
+            unit,
+            scope: Scope::Full,
+            limit: DEFAULT_TIMEOUT,
+        });
+        let whole: Vec<_> = whole.collect();
+        if whole.is_empty() {
+            return;
+        }
+        let Some(ground) = Self::over(loaded, &whole, observed, scope, repo) else {
+            return;
+        };
+        if let Some(mut verdicts) = ground.verdicts() {
+            let names = whole.iter().map(|job| job.unit.name.clone());
+            let (keyed, unkeyed): (Vec<_>, _) =
+                names.partition(|name| ground.checks.contains_key(name));
+            let asked = keyed
+                .into_iter()
+                .map(|name| (name, ground.environment.clone(), Vec::new()));
+            verdicts.failed(asked.collect(), &BTreeSet::from_iter(unkeyed), Some(since));
         }
     }
 
@@ -381,6 +386,7 @@ fn environment(granted: bool) -> Option<BTreeMap<String, String>> {
 fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Run, Check) {
     let Basis {
         words,
+        stateless,
         files,
         reads,
         python,
@@ -407,7 +413,12 @@ fn keyed(basis: Basis, cwd: PathBuf, own_files: Option<HashSet<PathBuf>>) -> (Ru
         resources: Vec::new(),
         connections_per_case: None,
     };
+    let mut failed = run.clone();
+    if let RunKind::Command { argv, .. } = &mut failed.kind {
+        *argv = stateless;
+    }
     let check = Check {
+        failed,
         inputs: PassInputs {
             files,
             python,

@@ -9,11 +9,21 @@
 //! are at that moment, and every pass of the target when one of its files was written since the
 //! target began.
 //!
-//! Two limits are accepted, both of a run that did not look. One that is stopped before its target
-//! ended leaves the older pass, which stands on a green run of its own; the stop can come from the
-//! user, from another target's failure or from a shared service that died. And a target that
-//! deletes a file Git does not track, which no index of the checkout had seen, leaves the pass that
-//! knew the file. Only the times of folders would tell, and many tools move those in every run.
+//! Four limits are accepted. Three are of a run that did not look:
+//! - One that is stopped before its target ended leaves the older pass, which stands on a green run
+//!   of its own. The stop can come from the user, from another target's failure or from a shared
+//!   service that died.
+//! - A target that deletes a file Git does not track, which no index of the checkout had seen,
+//!   leaves the pass that knew the file. Only the times of folders would tell, and many tools move
+//!   those in every run.
+//! - On Windows, which tells no change time, a target that writes a file in place and leaves it an
+//!   old write time leaves the pass that knew the earlier text. A test that resets a file with a
+//!   copy that keeps times, such as Python's `shutil.copy2`, does that.
+//!
+//! The fourth is of any run. The store deletes its oldest entries when it is over its size limit,
+//! the marks among them. A mark that is written and deleted while another run of the target is
+//! under way does not reach that run. It takes a full store of newer passes, or a checkout whose
+//! limit keeps none.
 
 use super::Run;
 use std::time::SystemTime;

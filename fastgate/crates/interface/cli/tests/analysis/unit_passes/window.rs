@@ -191,3 +191,30 @@ fn a_drawn_check_that_gives_no_verdict_ends_the_pass_it_was_to_test() {
     project.write("notes.md", "one\n");
     project.settled("ts", "the drawn check gave no verdict");
 }
+
+/// The program is gone when the check ends, so nothing can key the check any more. It failed all
+/// the same.
+#[test]
+fn a_check_that_loses_its_program_and_fails_ends_its_pass() {
+    let project = Project::new();
+    let fails = |others: &[&str]| {
+        // A failure of the other check first would stop this one before it lost anything.
+        let loses = "test -e tsc && mv tsc ../.git/tsc && : > ../.git/fail\n";
+        project.write(".git/during", loses);
+        let words = [&["typecheck", "ts"], others, &["--no-cache", "--json"]].concat();
+        let (doc, exit) = document(&project.run(&words));
+        assert_ne!(exit, 0, "{doc}");
+        fs::rename(
+            project.root().join(".git/tsc"),
+            project.root().join("web/tsc"),
+        )
+        .expect("back");
+        fs::remove_file(project.root().join(".git/fail")).expect("removed");
+        project.write(".git/during", "true\n");
+    };
+    project.settled("ts", "the first check");
+    for others in [&[][..], &["py"]] {
+        fails(others);
+        project.settled("ts", "it lost its program and failed");
+    }
+}

@@ -176,7 +176,7 @@ impl Files {
 
     /// The files that were written at or after `when`, with whatever content. The index can be
     /// older than an edit from before `when`, so it cannot say that a file is as it was then. A
-    /// file that is gone is named only when the index knew it.
+    /// file that is gone is named only when Git tracks it or the index knew it.
     pub fn written_since(&self, when: SystemTime) -> Vec<PathBuf> {
         self.since(when, |_, _| true)
     }
@@ -196,10 +196,14 @@ impl Files {
             let folder = folder.and_then(Result::ok).flatten();
             folder.is_none_or(|(_, stamp)| stamp.newest() >= after)
         };
-        let gone = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
+        // Git still lists a tracked file that is gone, also when no index knew it.
+        let listed = self.table.rows().map(|(path, _)| path);
+        let known = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
+        let gone = listed.chain(known.map(String::as_str));
         let gone = gone.filter(|path| !there(path) && lost(path));
         changed.extend(gone.map(PathBuf::from));
         changed.sort_unstable();
+        changed.dedup();
         changed
     }
 

@@ -514,7 +514,10 @@ impl<'a> Run<'a> {
             whole: part.and_then(|_| keyed(run, Built::Alone)),
             failed: match self.always_runs(target) {
                 true => self.always_failed(target),
-                false => keyed(run, Built::Any)?,
+                false => {
+                    let check = self.checked.get(target);
+                    keyed(check.map_or(run, |check| &check.failed), Built::Any)?
+                }
             },
         };
         let own = std::iter::once(&mut keys.own);
