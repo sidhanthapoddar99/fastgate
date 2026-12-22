@@ -98,7 +98,6 @@ fn command(
     deadline: Instant,
 ) -> Command {
     let mut command = manager_command("busctl");
-    cgroup::manager::manager_bus(&mut command);
     command
         .args([
             "--user",

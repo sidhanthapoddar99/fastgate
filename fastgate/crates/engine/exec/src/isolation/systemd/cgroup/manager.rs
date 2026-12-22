@@ -144,18 +144,16 @@ pub fn state() -> Result<bool, String> {
     Ok(present && on_path("systemd-run"))
 }
 
-/// `program`, able to reach the user manager. systemd's tools find the manager only through
-/// `XDG_RUNTIME_DIR`, so it names the folder [`manager_runtime`] gives.
+/// `program`, a client such as `systemctl` or `busctl` that asks the user manager and starts no
+/// payload. It looks only in the folder [`manager_runtime`] gives, because it loses the variables
+/// that lead it elsewhere: an inherited bus address, and the switch that makes `systemctl` use that
+/// address instead of the manager's own socket. All clients of one proof then ask one manager.
 pub fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(fastgate_base::executable::program(program));
-    cmd.env(RUNTIME, manager_runtime());
+    cmd.env(RUNTIME, manager_runtime())
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("SYSTEMCTL_FORCE_BUS");
     cmd
-}
-
-/// Makes a busctl `cmd` use the bus in its `XDG_RUNTIME_DIR`, the one the manager listens on. With
-/// no bus address set, busctl takes that one; an inherited address belongs to the payload.
-pub fn manager_bus(cmd: &mut Command) {
-    cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
 }
 
 const RUNTIME: &str = "XDG_RUNTIME_DIR";
@@ -207,6 +205,17 @@ mod tests {
             let expected = fastgate_base::executable::program(name);
             assert_eq!(user_command(name).get_program(), expected.as_os_str());
         }
+    }
+
+    #[test]
+    fn a_manager_client_drops_every_variable_that_leads_to_another_manager() {
+        let cmd = user_command("systemctl");
+        let env: Vec<_> = cmd.get_envs().collect();
+        for name in ["DBUS_SESSION_BUS_ADDRESS", "SYSTEMCTL_FORCE_BUS"] {
+            assert!(env.contains(&(name.as_ref(), None)), "{name}: {env:?}");
+        }
+        let runtime = manager_runtime();
+        assert!(env.contains(&(RUNTIME.as_ref(), Some(runtime.as_os_str()))));
     }
 
     /// A cgroup tree with user 1000's manager delegating `controllers`.

@@ -75,12 +75,49 @@ fn written(path: &std::path::Path) -> Option<String> {
     text.ends_with('\n').then(|| text.trim().to_owned())
 }
 
-fn active(unit: &str) -> bool {
-    let state = Command::new("systemctl")
-        .args(["--user", "is-active", "--", unit])
+/// The state the user manager gives `unit`. No answer is a failure, never a state.
+#[track_caller]
+fn state(unit: &str) -> String {
+    let shown = Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "--property=ActiveState",
+            "--value",
+            "--",
+            unit,
+        ])
         .output()
         .expect("ask systemd");
-    stdout(&state).trim() == "active"
+    assert!(shown.status.success(), "{unit}: {}", stderr(&shown));
+    stdout(&shown).trim().to_owned()
+}
+
+fn active(unit: &str) -> bool {
+    state(unit) == "active"
+}
+
+/// The cgroup of the slice `unit`, which nests in one folder for each prefix of its name.
+fn cgroup(unit: &str) -> std::path::PathBuf {
+    let mut dir = std::path::PathBuf::from(format!(
+        "/sys/fs/cgroup{}",
+        fastgate_exec::isolation::systemd::cgroup::manager::manager_cgroup_path()
+    ));
+    let name = unit.strip_suffix(".slice").expect("a slice");
+    for (end, _) in name.match_indices('-') {
+        dir.push(format!("{}.slice", &name[..end]));
+    }
+    dir.join(unit)
+}
+
+/// The slice `unit` has no cgroup left, and the manager says that it ended.
+#[track_caller]
+fn assert_retired(unit: &str) {
+    let dir = cgroup(unit);
+    assert!(!dir.exists(), "{} was left behind", dir.display());
+    eventually("the slice never became inactive", || {
+        (state(unit) == "inactive").then_some(())
+    });
 }
 
 /// Runs `next` on every thread. It either may not wait, or would wait until its admission ends.
@@ -210,7 +247,7 @@ fn a_request_sent_after_its_starter_died_still_counts_and_leaves_no_slice() {
         next.try_wait().expect("next run")
     });
     assert!(ended.success(), "{ended}");
-    assert!(!active(&unit), "{unit} was left behind");
+    assert_retired(&unit);
 }
 
 #[test]
@@ -315,19 +352,22 @@ fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_o
     eventually("the accepted unit never ran", || {
         active(&unit).then_some(())
     });
+    assert!(cgroup(&unit).is_dir(), "{unit} has no cgroup to retire");
 
     let other = FakeSystemd::start(vec![Rule::any().answer(Answer::error(
         "org.freedesktop.systemd1.NoSuchUnit",
         format!("Unit {unit} not loaded."),
     ))])
     .expect("another manager's bus");
+    // The switch sends `systemctl` to the inherited bus address instead of the manager's socket.
     let mut next = exec(&s, "after-accepted");
     next.args(["--", "true"])
         .envs(other.env())
+        .env("SYSTEMCTL_FORCE_BUS", "1")
         .env_remove(fastgate_fake_systemd::MANAGER_ENV);
     threads_are_free(&mut next);
     assert!(other.calls().is_empty(), "{:?}", other.calls());
-    assert!(!active(&unit), "{unit} still runs without a charge");
+    assert_retired(&unit);
 }
 
 /// A nested run's slice lies in its parent's, so nothing that settles the nested launch may start
@@ -378,5 +418,5 @@ exec sleep 60"#;
         next.args(["--", "true"]);
         threads_are_free(&mut next);
     }
-    assert!(!active(unit), "{unit} was left behind");
+    assert_retired(unit);
 }
