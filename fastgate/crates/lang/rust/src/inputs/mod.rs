@@ -46,7 +46,24 @@ fn package_files(
     packages: &BTreeSet<PathBuf>,
     project_files: &[String],
 ) -> Vec<String> {
-    let folders = packages
+    let folders = folder_prefixes(root, packages);
+    if project_files.is_sorted() {
+        return in_ranges(&folders, project_files);
+    }
+    project_files
+        .iter()
+        .filter(|file| {
+            let mut prefixes = file.match_indices('/').map(|(end, _)| &file[..=end]);
+            folders.contains("") || prefixes.any(|prefix| folders.contains(prefix))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Each package folder inside the checkout as the start its project files' names share, such as
+/// `a/b/`, and `` for the checkout's own folder.
+fn folder_prefixes(root: &Path, packages: &BTreeSet<PathBuf>) -> BTreeSet<String> {
+    packages
         .iter()
         .filter_map(|folder| folder.strip_prefix(root).ok())
         .filter_map(|folder| {
@@ -54,30 +71,18 @@ fn package_files(
                 .components()
                 .map(|part| part.as_os_str().to_str())
                 .collect::<Option<Vec<_>>>()?;
-            Some(
-                parts
-                    .iter()
-                    .map(|part| format!("{part}/"))
-                    .collect::<String>(),
-            )
+            Some(parts.iter().map(|part| format!("{part}/")).collect())
         })
-        .collect::<BTreeSet<_>>();
-    if !project_files.is_sorted() {
-        return project_files
-            .iter()
-            .filter(|file| {
-                let mut prefixes = file.match_indices('/').map(|(end, _)| &file[..=end]);
-                folders.contains("") || prefixes.any(|prefix| folders.contains(prefix))
-            })
-            .cloned()
-            .collect();
-    }
-    let mut ranges = folders
+        .collect()
+}
+
+/// The files of a sorted list whose names start with one of `prefixes`, each once, in order.
+fn in_ranges(prefixes: &BTreeSet<String>, sorted: &[String]) -> Vec<String> {
+    let mut ranges = prefixes
         .iter()
         .map(|prefix| {
-            let start = project_files.partition_point(|file| file.as_str() < prefix.as_str());
-            let len =
-                project_files[start..].partition_point(|file| file.starts_with(prefix.as_str()));
+            let start = sorted.partition_point(|file| file.as_str() < prefix.as_str());
+            let len = sorted[start..].partition_point(|file| file.starts_with(prefix.as_str()));
             (start, start + len)
         })
         .collect::<Vec<_>>();
@@ -87,7 +92,7 @@ fn package_files(
     for (start, stop) in ranges {
         let start = start.max(end);
         if start < stop {
-            files.extend_from_slice(&project_files[start..stop]);
+            files.extend_from_slice(&sorted[start..stop]);
             end = stop;
         }
     }
