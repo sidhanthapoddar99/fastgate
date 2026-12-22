@@ -22,7 +22,8 @@ pub struct Aside {
     pub named: Option<String>,
 }
 
-/// The variables that make every Cargo the pinned one, and what they replace, if anything.
+/// The variables that make every Cargo the pinned one, where an empty one is to be removed, and the
+/// compiler they replace, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pinned {
     pub variables: BTreeMap<String, String>,
@@ -42,55 +43,68 @@ fn passes(config: &Config) -> bool {
 
 /// What makes the project's pinned release the one of every Cargo that starts from this process.
 /// `None` when no release is pinned, when the folders of the Rust targets do not share one pin, when
-/// the project passes the shell's choice on, and when no toolchain can be the pinned one, as with a
-/// `RUSTC` in the shell. The shell's compiler then stays.
+/// the project passes the shell's choice on, and when no variable makes the pinned one the compiler,
+/// as with a `RUSTC` in the shell. The shell's compiler then stays. A shell that chooses nothing and
+/// has the pinned one costs one question and changes nothing.
 pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if passes(config) {
         return None;
     }
     let (folder, channel) = one_pin(root, config)?;
-    let toolchain = toolchain::installed(&channel);
-    let (shell, pinned) = std::thread::scope(|threads| {
-        let shell = threads.spawn(|| compiler(&folder, &BTreeMap::new()));
-        let rustc = toolchain.as_ref().map(|at| at.join("bin/rustc"));
-        let pinned =
-            rustc.and_then(|rustc| toolchain::query_rustc_version(&folder, rustc.as_os_str(), &[]));
-        (shell.join().ok().flatten(), pinned)
-    });
-    // Cargo keeps what it learns about the compiler only when the variable names the folder.
-    let name = toolchain.as_deref().and_then(Path::file_name);
-    let name = name.map_or_else(
-        || channel.clone(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let variable = BTreeMap::from([(VARIABLE.to_owned(), name)]);
-    let shell = shell?;
-    if pinned.as_ref() == Some(&shell) {
+    let shell = compiler(&folder, &BTreeMap::new())?;
+    let is_pinned = |said: &str| toolchain::is_channel(&channel, said);
+    let named = std::env::var_os(VARIABLE).is_some_and(|name| !name.is_empty());
+    let right = is_pinned(&shell);
+    let unnamed = BTreeMap::from([(VARIABLE.to_owned(), String::new())]);
+    if right && !named {
         return Some(Pinned {
-            variables: variable,
+            variables: unnamed,
             aside: None,
         });
     }
-    let past_shims = || past_shims(&folder, &variable);
-    let gives = |set: &BTreeMap<String, String>| compiler(&folder, set) == pinned;
-    let (variables, shim) = match pinned {
-        Some(_) if gives(&variable) => (variable, None),
-        Some(_) => (past_shims().filter(gives)?, first_rustc(&folder)),
-        // The pinned toolchain is not installed. Rustup says so and how to install it, which is
-        // right, because the shell's compiler would answer for another one.
-        None => {
-            toolchain::off_pin(&folder, &shell)?;
-            (
-                past_shims()?,
-                first_rustc(&folder).filter(|at| !beside_rustup(at)),
-            )
-        }
+    // No answer is right too: the pinned release is not installed, and rustup says so and how to
+    // install it. Any other compiler would answer for a release the project does not use.
+    let gives = |set: BTreeMap<String, String>| {
+        let said = compiler(&folder, &set);
+        let right = said.as_deref().is_none_or(is_pinned);
+        right.then_some((set, said))
     };
-    let pinned = pinned.as_deref().map_or(channel, release);
+    // The toolchain file alone comes first, because a pass counts the variable, and the shells that
+    // name the pinned release then share their passes with those that name none.
+    let alone = named.then(|| gives(unnamed)).flatten();
+    let ((variables, said), shim) = match alone.or_else(|| gives(by_name(&channel))) {
+        Some(given) => (given, None),
+        None => (
+            gives(past_shims(&folder, &by_name(&channel))?)?,
+            first_rustc(&folder).filter(|at| !beside_rustup(at)),
+        ),
+    };
+    if right {
+        return Some(Pinned {
+            variables,
+            aside: None,
+        });
+    }
+    let pinned = said
+        .as_deref()
+        .and_then(toolchain::release)
+        .unwrap_or_else(|| channel.clone());
+    let used = toolchain::release(&shell).unwrap_or_else(|| "unknown".to_owned());
     Some(Pinned {
         variables,
-        aside: Some(Aside::new(pinned, release(&shell), shim)),
+        aside: Some(Aside::new(pinned, used, shim)),
     })
+}
+
+/// The variable that names the toolchain of `channel`, by its folder when it is installed.
+fn by_name(channel: &str) -> BTreeMap<String, String> {
+    let folder = toolchain::installed(channel);
+    let name = folder.as_deref().and_then(Path::file_name);
+    let name = name.map(|name| name.to_string_lossy().into_owned());
+    BTreeMap::from([(
+        VARIABLE.to_owned(),
+        name.unwrap_or_else(|| channel.to_owned()),
+    )])
 }
 
 impl Aside {
@@ -124,7 +138,7 @@ fn one_pin(root: &Path, config: &Config) -> Option<(PathBuf, String)> {
     }
     let mut found: Option<(PathBuf, String)> = None;
     for (folder, rust) in folders {
-        match toolchain::pin(folder).filter(|channel| names_a_release(channel)) {
+        match toolchain::pin(folder).filter(|channel| toolchain::names_a_release(channel)) {
             Some(channel) if found.as_ref().is_some_and(|(_, other)| *other != channel) => {
                 return None;
             }
@@ -136,13 +150,6 @@ fn one_pin(root: &Path, config: &Config) -> Option<(PathBuf, String)> {
         }
     }
     found
-}
-
-/// Whether `channel` always names the same compiler: a release, or a channel of one day.
-fn names_a_release(channel: &str) -> bool {
-    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
-    let year = |part: &str| part.len() == 4 && digits(part);
-    channel.starts_with(|c: char| c.is_ascii_digit()) || channel.split('-').nth(1).is_some_and(year)
 }
 
 /// `variables` with the folder of rustup's own programs first on the search path, where they come
@@ -179,47 +186,4 @@ fn first_rustc(folder: &Path) -> Option<PathBuf> {
     let search = std::env::var_os("PATH")?;
     fastgate_base::executable::candidates(folder, &search, "rustc")
         .find(|at| fastgate_base::executable::is_executable(at))
-}
-
-/// The release that a compiler says it is, with its day when it is no plain release.
-fn release(said: &str) -> String {
-    let line = |name: &str| said.lines().find_map(|line| line.strip_prefix(name));
-    let release = line("release: ").unwrap_or("unknown").trim();
-    match line("commit-date: ") {
-        Some(day) if release.contains('-') => format!("{release} of {}", day.trim()),
-        _ => release.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{names_a_release, release};
-
-    #[test]
-    fn a_pin_names_the_same_compiler_every_day() {
-        for channel in ["1.100.0", "1.100", "1.100.0-x86_64-unknown-linux-gnu"] {
-            assert!(names_a_release(channel), "{channel}");
-        }
-        for channel in ["nightly-2026-12-01", "beta-2026-12-01-aarch64-apple-darwin"] {
-            assert!(names_a_release(channel), "{channel}");
-        }
-        for channel in [
-            "stable",
-            "nightly",
-            "stable-x86_64-unknown-linux-gnu",
-            "mine",
-        ] {
-            assert!(!names_a_release(channel), "{channel}");
-        }
-    }
-
-    #[test]
-    fn a_nightly_is_named_with_its_day() {
-        let said = |release: &str| format!("rustc\ncommit-date: 2026-11-30\nrelease: {release}\n");
-        assert_eq!(release(&said("1.100.0")), "1.100.0");
-        assert_eq!(
-            release(&said("1.102.0-nightly")),
-            "1.102.0-nightly of 2026-11-30"
-        );
-    }
 }

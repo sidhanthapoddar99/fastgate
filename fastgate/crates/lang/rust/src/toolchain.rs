@@ -14,12 +14,23 @@ pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBu
     get("CARGO_HOME")
         .filter(|path| !path.is_empty())
         .map(|path| cwd.join(path))
-        .or_else(|| {
-            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-            get(home)
-                .filter(|path| !path.is_empty())
-                .map(|path| cwd.join(path).join(".cargo"))
-        })
+        .or_else(|| user_home(get).map(|home| cwd.join(home).join(".cargo")))
+}
+
+fn user_home(get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    get(home).filter(|path| !path.is_empty()).map(PathBuf::from)
+}
+
+/// The system that rustup puts after a channel's name for a toolchain of this machine.
+fn system() -> String {
+    let system = match std::env::consts::OS {
+        "macos" => "apple-darwin",
+        "windows" => "pc-windows-msvc",
+        _ if cfg!(target_env = "musl") => "unknown-linux-musl",
+        _ => "unknown-linux-gnu",
+    };
+    format!("{}-{system}", std::env::consts::ARCH)
 }
 
 /// A pinned toolchain's `bin` folder, which a lint tool runs from.
@@ -103,16 +114,8 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
         ));
     }
     let rustup = rustup_home().ok_or_else(bad_pin)?;
-    let environment = if cfg!(target_env = "musl") {
-        "musl"
-    } else {
-        "gnu"
-    };
     let name = if channel == release {
-        format!(
-            "{channel}-{}-unknown-linux-{environment}",
-            std::env::consts::ARCH
-        )
+        format!("{channel}-{}", system())
     } else {
         channel
     };
@@ -177,46 +180,72 @@ pub fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
     resolve_cargo_compiler(cwd, get, &given, None).version
 }
 
-/// The release that the toolchain file for `cwd` pins and the one that `compiler` says it is, when
+/// The channel that the toolchain file for `cwd` pins and the release that `compiler` says it is, when
 /// they differ. A file that names no release, such as one that says `stable`, pins none.
 pub fn off_pin(cwd: &Path, compiler: &str) -> Option<(String, String)> {
-    let pinned = pin(cwd).filter(|channel| channel.starts_with(|c: char| c.is_ascii_digit()))?;
-    let mut lines = compiler.lines();
-    let release = lines
-        .find_map(|line| line.strip_prefix("release: "))?
-        .trim();
+    let pinned = pin(cwd).filter(|channel| names_a_release(channel))?;
+    let release = release(compiler)?;
+    (!is_channel(&pinned, compiler)).then_some((pinned, release))
+}
+
+/// Whether `channel` always names the same compiler: a release, or a channel of one day.
+pub(crate) fn names_a_release(channel: &str) -> bool {
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    let year = |part: &str| part.len() == 4 && digits(part);
+    channel.starts_with(|c: char| c.is_ascii_digit()) || channel.split('-').nth(1).is_some_and(year)
+}
+
+/// Whether the compiler that says `said` is the one that `channel`, which names a release, means. A
+/// compiler does not say which day's channel it came in, so for one of those the toolchain that
+/// rustup installed under that name is asked; while there is none, no compiler is it.
+pub(crate) fn is_channel(channel: &str, said: &str) -> bool {
+    if !channel.starts_with(|c: char| c.is_ascii_digit()) {
+        let own = installed(channel).and_then(|at| {
+            let rustc = at.join("bin/rustc");
+            query_rustc_version(&at, rustc.as_os_str(), &[])
+        });
+        return own.as_deref() == Some(said);
+    }
     // A channel can leave out the patch, and can name the host after the release.
     let holds = |whole: &str, part: &str, then: char| {
         let rest = whole.strip_prefix(part);
         rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(then))
     };
-    (!holds(release, &pinned, '.') && !holds(&pinned, release, '-'))
-        .then(|| (pinned, release.to_owned()))
+    said_line(said, "release: ")
+        .is_some_and(|release| holds(release, channel, '.') || holds(channel, release, '-'))
+}
+
+/// The release that a compiler says it is, with its day when it is no plain release.
+pub(crate) fn release(said: &str) -> Option<String> {
+    let release = said_line(said, "release: ")?;
+    Some(match said_line(said, "commit-date: ") {
+        Some(day) if release.contains('-') => format!("{release} of {day}"),
+        _ => release.to_owned(),
+    })
+}
+
+fn said_line<'a>(said: &'a str, name: &str) -> Option<&'a str> {
+    let mut lines = said.lines();
+    lines
+        .find_map(|line| line.strip_prefix(name))
+        .map(str::trim)
 }
 
 fn rustup_home() -> Option<PathBuf> {
-    let set = std::env::var_os("RUSTUP_HOME").map(PathBuf::from);
-    set.or_else(|| user_home().map(|home| home.join(".rustup")))
+    let get = |name: &str| std::env::var_os(name).filter(|path| !path.is_empty());
+    let set = get("RUSTUP_HOME").map(PathBuf::from);
+    set.or_else(|| user_home(get).map(|home| home.join(".rustup")))
 }
 
 /// The folder of the installed toolchain that rustup means by `channel` on this machine: of that
 /// very name, or with this machine's system after it.
 pub(crate) fn installed(channel: &str) -> Option<PathBuf> {
     let toolchains = rustup_home()?.join("toolchains");
-    let system = match std::env::consts::OS {
-        "macos" => "apple-darwin",
-        "windows" => "pc-windows-msvc",
-        _ => "unknown-linux-gnu",
-    };
-    let named = format!("{channel}-{}-{system}", std::env::consts::ARCH);
+    let named = format!("{channel}-{}", system());
     let mut folders = [channel, named.as_str()]
         .map(|name| toolchains.join(name))
         .into_iter();
     folders.find(|folder| folder.join("bin").is_dir())
-}
-
-fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 /// Resolved compiler version and active wrapper identities for a Cargo build.
@@ -547,7 +576,7 @@ mod tests {
             ("1.100.0-x86_64-unknown-linux-gnu", "1.100.0"),
             ("1.101.0-beta.2", "1.101.0-beta.2"),
             ("stable", "1.100.1"),
-            ("nightly-2026-12-01", "1.102.0-nightly"),
+            ("nightly", "1.102.0-nightly"),
         ] {
             assert_eq!(off(channel, release), None, "{channel} {release}");
         }
@@ -557,11 +586,42 @@ mod tests {
             ("1.10", "1.100.1"),
             ("1.100.0-x86_64-unknown-linux-gnu", "1.100.1"),
             ("1.100.0", "1.102.0-nightly"),
+            // No machine has the channel of this day.
+            ("nightly-1999-12-01", "1.102.0-nightly"),
+            ("nightly-1999-12-01", "1.100.1"),
         ] {
             let wanted = Some((channel.to_owned(), release.to_owned()));
             assert_eq!(off(channel, release), wanted);
         }
         assert_eq!(off_pin(dir.path(), "no release"), None);
+    }
+
+    #[test]
+    fn a_pin_names_the_same_compiler_every_day() {
+        for channel in ["1.100.0", "1.100", "1.100.0-x86_64-unknown-linux-gnu"] {
+            assert!(names_a_release(channel), "{channel}");
+        }
+        for channel in ["nightly-2026-12-01", "beta-2026-12-01-aarch64-apple-darwin"] {
+            assert!(names_a_release(channel), "{channel}");
+        }
+        for channel in [
+            "stable",
+            "nightly",
+            "stable-x86_64-unknown-linux-gnu",
+            "mine",
+        ] {
+            assert!(!names_a_release(channel), "{channel}");
+        }
+    }
+
+    #[test]
+    fn a_nightly_is_named_with_its_day() {
+        let said = |of: &str| format!("rustc\ncommit-date: 2026-11-30\nrelease: {of}\n");
+        assert_eq!(release(&said("1.100.0")).as_deref(), Some("1.100.0"));
+        assert_eq!(
+            release(&said("1.102.0-nightly")).as_deref(),
+            Some("1.102.0-nightly of 2026-11-30")
+        );
     }
 
     /// A version is what a `-vV` call that succeeded printed, and nothing else answers.

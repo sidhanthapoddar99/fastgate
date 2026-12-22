@@ -62,7 +62,8 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
         rust = pinned.variables;
         pinned.aside
     });
-    rust.retain(|name, value| std::env::var_os(name).as_deref() != Some(OsStr::new(value)));
+    let wanted = |value: &str| (!value.is_empty()).then(|| OsStr::new(value).to_owned());
+    rust.retain(|name, value| std::env::var_os(name) != wanted(value));
     if names.is_empty() && set_locale.is_none() && rust.is_empty() {
         return Ok(());
     }
@@ -92,7 +93,12 @@ pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Fai
         for name in names {
             command.env_remove(name);
         }
-        command.envs(rust);
+        for (name, value) in &rust {
+            match wanted(value) {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
         if let Some(want) = set_locale {
             command.env("LC_ALL", want);
         }

@@ -34,7 +34,7 @@ pub(in crate::commands) fn find(
     if let Some(aside) = crate::commands::gate::rust_aside(|| None) {
         return vec![replaced(aside)];
     }
-    let mut asked = BTreeMap::new();
+    let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
     for (name, run) in runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
@@ -42,8 +42,10 @@ pub(in crate::commands) fn find(
             Some(said) => Some(said.as_str()),
             None => ask(&mut asked, cwd, run),
         };
-        if let Some(pair) = compiler.and_then(|said| toolchain::off_pin(cwd, said)) {
-            found.entry(pair).or_default().push(name);
+        let Some(said) = compiler else { continue };
+        let judged = judged.entry((cwd, said.to_owned()));
+        if let Some(pair) = judged.or_insert_with(|| toolchain::off_pin(cwd, said)) {
+            found.entry(pair.clone()).or_default().push(name);
         }
     }
     found.iter().map(kept).collect()

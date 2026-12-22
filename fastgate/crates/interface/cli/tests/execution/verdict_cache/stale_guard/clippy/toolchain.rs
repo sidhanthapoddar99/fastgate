@@ -98,12 +98,13 @@ fn the_pinned_compiler_wins_over_the_shells() {
         shell(rustup.path(), "other"),
         shell(rustup.path(), "1.100.1"),
     );
+    let unnamed = shell(rustup.path(), "");
     let unit = ["run", "unit"];
     let doc = run(&sample, &unit, &other);
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
     let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
     assert!(told(&doc)[0].contains(line), "{doc}");
-    for (env, warns) in [(&other, true), (&pinned, false)] {
+    for (env, warns) in [(&other, true), (&pinned, false), (&unnamed, false)] {
         let doc = run(&sample, &unit, env);
         assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
         assert_eq!(!told(&doc).is_empty(), warns, "{doc}");
@@ -207,16 +208,20 @@ fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     assert!(verdict.unwrap().contains(&wanted), "{text}");
 }
 
+/// Removes the pinned toolchain from `rustup`, whose other one stays.
+fn uninstall(rustup: &Path) {
+    let pinned = fs::read_dir(rustup.join("toolchains")).unwrap();
+    let pinned = pinned.map(|entry| entry.unwrap().path());
+    for path in pinned.filter(|path| path.is_symlink()) {
+        fs::remove_file(path).unwrap();
+    }
+}
+
 /// A machine without the pinned release says which one is missing, and no other release answers.
 #[test]
 fn a_pinned_release_that_is_not_installed_stops_the_run() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    for entry in fs::read_dir(rustup.path().join("toolchains")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_symlink() {
-            fs::remove_file(path).unwrap();
-        }
-    }
+    uninstall(rustup.path());
     let env = shell(rustup.path(), "other");
     let (rc, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
     assert_eq!(rc, 3, "{doc}");
@@ -224,4 +229,52 @@ fn a_pinned_release_that_is_not_installed_stops_the_run() {
     let missing =
         |one: &&Value| one["code"] == "FG6020" && one["cause"].to_string().contains("1.100.1");
     assert!(all.filter(missing).count() > 0, "{doc}");
+}
+
+/// The compiler that `RUSTC` names builds although the pinned release is missing, so no result may
+/// say that the pinned one ran.
+#[test]
+fn a_missing_release_is_never_said_to_have_run() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    uninstall(rustup.path());
+    let other = rustup.path().join("toolchains/other/bin");
+    let search = std::env::var_os("PATH").unwrap();
+    let entries = std::iter::once(other.clone()).chain(std::env::split_paths(&search));
+    let search = std::env::join_paths(entries).unwrap();
+    let mut env = shell(rustup.path(), "other").to_vec();
+    let rustc = other.join("rustc");
+    env.push(("RUSTC", rustc.to_str().unwrap()));
+    env.push(("PATH", search.to_str().unwrap()));
+    let (_, doc) = run_native_json_in(&sample, sample.dir.path(), &["run", "unit"], &env);
+    for cause in told(&doc) {
+        assert!(!cause.contains("ran in place of"), "{doc}");
+        assert!(cause.contains("`RUSTC="), "{doc}");
+    }
+    assert!(!told(&doc).is_empty(), "{doc}");
+}
+
+/// Another compiler than the one of the pinned day must not answer for it, and a compiler does not
+/// say which day's channel it came in.
+#[test]
+fn a_pinned_day_counts_like_a_pinned_release() {
+    let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
+    let file = sample.dir.path().join("rust-toolchain.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("1.100.1", "nightly-2026-12-01")).unwrap();
+    let toolchains = rustup.path().join("toolchains");
+    for entry in fs::read_dir(&toolchains).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_symlink() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let name = name.replace("1.100.1", "nightly-2026-12-01");
+            fs::rename(&path, toolchains.join(name)).unwrap();
+        }
+    }
+    let unit = ["run", "unit"];
+    set_aside(
+        &run(&sample, &unit, &shell(rustup.path(), "other")),
+        "=other`",
+    );
+    let doc = run(&sample, &unit, &shell(rustup.path(), ""));
+    assert!(told(&doc).is_empty(), "{doc}");
 }
