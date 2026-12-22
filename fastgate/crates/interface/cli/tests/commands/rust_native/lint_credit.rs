@@ -185,7 +185,8 @@ fn a_file_that_a_lint_command_unit_adds_stops_the_typecheck_rung() {
     assert!(rung.to_string().contains("FG9013"), "{rung}");
 }
 
-/// The gate whose typecheck command unit moved `src/child.rs` stops that rung with FG9013.
+/// The gate whose typecheck command unit moved `src/child.rs` stops that rung with FG9013, which
+/// names the file.
 fn withdrawn(sample: &Sample) {
     sample.write("src/child.rs", "pub fn child() { /* changed */ }\n");
     let (doc, _) = counted(sample, &["gate", "--changed"], 3);
@@ -194,7 +195,8 @@ fn withdrawn(sample: &Sample) {
     let diagnostics = rung["details"]["diagnostics"].to_string();
     assert!(diagnostics.contains("FG9013"), "{rung}");
     assert!(
-        diagnostics.contains("while its command units ran"),
+        diagnostics.contains("while its command units ran: ")
+            && diagnostics.contains("src/child.rs"),
         "{rung}"
     );
 }

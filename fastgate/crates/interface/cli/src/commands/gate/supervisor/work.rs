@@ -237,16 +237,19 @@ impl Work<'_, '_> {
         lint: &Pick,
         start: Instant,
     ) -> Row {
-        let holds = Inputs::load(self.args, self.mode).is_ok_and(|current| {
-            current.chosen(lint).is_ok_and(|(checked, _)| {
-                let reference = self.mode.reference().unwrap_or("all");
-                clippy.confirm(reference, &checked, &current.repo)
-            })
-        });
-        if holds {
+        let stands = || {
+            let unread = |_| "they could not be read again".to_owned();
+            let current = Inputs::load(self.args, self.mode).map_err(unread)?;
+            let (checked, _) = current.chosen(lint).map_err(unread)?;
+            let reference = self.mode.reference().unwrap_or("all");
+            clippy.confirm(reference, &checked, &current.repo)
+        };
+        let Err(what) = stands() else {
             return row;
-        }
-        let why = "the lint Clippy inputs that typecheck used changed while its command units ran";
+        };
+        let why = format!(
+            "the lint Clippy inputs that typecheck used changed while its command units ran: {what}"
+        );
         Row::outcome(name, Err(native_check::drift(why)), start.elapsed())
     }
 
