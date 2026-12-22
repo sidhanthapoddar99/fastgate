@@ -126,16 +126,16 @@ pub const READS_TABLE_BAD: Code = Code {
     id: "FG4016",
     exit: ExitClass::Usage,
     title: "the reads table `.fastgate/reads.toml` does not fit the project",
-    explain: "The reads table says what each test program reads beyond its own package's folder, \
-so an edit that no program reads keeps every pass. A table fastgate cannot read, or an entry that \
-names no program or matches no file, may leave out a file that a program reads, so the check \
-stops on it. Until it is fixed, a run counts every file of the checkout, as without a table. Correct \
-the entry that the message names, or remove it when nothing reads those files any more. A program \
-whose reads nobody can list gets `reads = [\"**\"]`. A package whose build can read files that no \
-tool names, through a build script, a proc macro, or Go's cgo, SWIG or assembly, needs an entry \
-of its own, even an empty one, which promises what it reads. Until it has one, the table narrows no target that builds it, and the \
-check warns. Doctests that read files through a form fastgate cannot follow, such as `include!` or a \
-path built by a macro, keep every file counting for a target that runs them, and the check warns.",
+    explain: "The reads table names files that tests read and the target's boundary leaves out, such as \
+a document or a file that Git ignores. It only adds files to a pass, so an edit to one that it misses \
+keeps the pass. An entry that names no package or program, or a glob that matches no file, adds \
+nothing, so the check stops on it. It also stops on a table that cannot be read, and a run then counts \
+its inputs as without a table. Correct the entry that the message names, or remove it when nothing \
+reads those files any more. As a warning: a Rust package with a build script or a proc macro can read \
+files that no tool names. Name those that the boundary leaves out in an entry of its own, or write an \
+empty one when there are none. A Go target built from a package with cgo, SWIG or assembly keeps no \
+pass, and no entry changes that. When nobody can list what a program reads, set `cache-inputs = \
+\"never\"` on its target.",
     next: Some("fastgate check"),
 };
 
