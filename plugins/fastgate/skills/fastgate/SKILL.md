@@ -55,7 +55,7 @@ When this skill and the installed program disagree, follow the program, because 
 - `fastgate <command> --help` gives the flags, defaults and exit codes. `fastgate help --json` gives every command, flag, default and variable of the installed version, and `fastgate --skill` its short agent guide. Look a flag up there before you use one this skill does not name.
 - `fastgate config schema` gives every key a project file takes, `--boundary` a boundary's file, `--resource` a service file, `--fragment` an included file or `fastgate.extra.json`, and `--global` the home's file. `fastgate config explain <key>` gives one key.
 - `fastgate explain <code>` gives what an FG code means and its fix.
-- `fastgate why <target>` says why a target ran or was reused.
+- `fastgate why <target>` says why a target, or a lint or typecheck unit, ran or was reused.
 
 ## Prove a change
 

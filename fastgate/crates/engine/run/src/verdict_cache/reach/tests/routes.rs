@@ -41,7 +41,6 @@ fn diagnostic_proof_depends_on_the_caller_even_with_a_warm_parse() {
             scripts
                 .iter()
                 .map(|file| (dir.path().into(), vec!["sh".into(), file.to_string()], &env)),
-            |_| {},
             None,
         )
     };
@@ -147,7 +146,6 @@ fn startup_files_and_inherited_functions_do_not_prove_a_builtin() {
             &files,
             Default::default(),
             [(dir.path().into(), args, &env)],
-            |_| {},
             None,
         )
         .unwrap_err();

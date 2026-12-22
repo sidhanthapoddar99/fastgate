@@ -445,8 +445,8 @@ fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Optio
 
     let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
     for candidate in fastgate_base::executable::candidates(&query.cwd, path, &query.program) {
-        // Decline sharing without stating if any earlier candidate on PATH is forbidden or passes
-        // through a forbidden symlink target; an unsearchable folder is a proven miss.
+        // Decline sharing when an earlier candidate on PATH is a program behind a name fastgate
+        // never opens; a folder without the program, or one nobody may search, is a proven miss.
         match inspect_guarded(&candidate) {
             GuardedPath::Safe(resolved) => {
                 if fastgate_base::executable::is_executable(&resolved) {
@@ -454,6 +454,7 @@ fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Optio
                 }
             }
             GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked if fastgate_base::executable::passed_by(&candidate) => continue,
             GuardedPath::Blocked => return None,
         }
     }
