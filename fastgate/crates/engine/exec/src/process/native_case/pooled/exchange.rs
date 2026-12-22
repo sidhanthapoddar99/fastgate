@@ -112,8 +112,11 @@ impl Exchange {
     /// answers, why it gave the case up. Then it reaps the supervisor and tells the failure in the
     /// words a supervisor started for this case alone gives: its exit status, then its standard
     /// error, which is the case's own followed by the supervisor's reason.
-    /// Stops the case, waits for the supervisor's answer and retires it. Apart from the error,
-    /// whether its processes are shown gone: only its answer that it retired them shows it.
+    ///
+    /// It stops the case, then waits for the supervisor's answer and its exit within one cleanup
+    /// time. Apart from the error, whether the case's processes are shown gone: only the
+    /// supervisor's answer shows it, an outcome with no survivors as on the normal path, or its word
+    /// that it retired them.
     pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> (io::Error, bool) {
         supervisor.stop();
         let end = Instant::now() + CLEANUP;
@@ -123,7 +126,7 @@ impl Exchange {
                 break;
             }
         }
-        let status = match supervisor.retire() {
+        let status = match supervisor.retire_by(end) {
             Ok(Some(status)) => status,
             Ok(None) => {
                 let why = "the case supervisor was already retired";
@@ -137,12 +140,15 @@ impl Exchange {
         if self.lost[1] {
             self.captured[1].clear();
         }
-        let mut retired = false;
-        if let Some(Reply::Refused(refusal)) = &self.reply {
-            retired = refusal.retired;
-            let line = format!("{SUPERVISION_FAILED}{}\n", refusal.why);
-            self.captured[1].extend_from_slice(line.as_bytes());
-        }
+        let retired = match &self.reply {
+            Some(Reply::Done(outcome)) => !outcome.survivors,
+            Some(Reply::Refused(refusal)) => {
+                let line = format!("{SUPERVISION_FAILED}{}\n", refusal.why);
+                self.captured[1].extend_from_slice(line.as_bytes());
+                refusal.retired
+            }
+            Some(Reply::Gone) | None => false,
+        };
         (supervisor_failed(status, &self.captured[1]), retired)
     }
 

@@ -73,11 +73,16 @@ impl Supervisor {
     /// Waits the cleanup time for it to exit, then reaps it, killing it first if it is still
     /// there, and gives the status it ended with. Only reaping proves it gone.
     fn retire(&mut self) -> Result<Option<ExitStatus>, String> {
+        self.retire_by(Instant::now() + CLEANUP)
+    }
+
+    /// [`Supervisor::retire`], waiting for its exit only until `end`.
+    fn retire_by(&mut self, end: Instant) -> Result<Option<ExitStatus>, String> {
         let Some(child) = self.child.take() else {
             return Ok(None);
         };
         self.close();
-        wait_exit(&child, CLEANUP);
+        wait_exit(&child, end.saturating_duration_since(Instant::now()));
         owned::reap_status(child).map(Some)
     }
 }

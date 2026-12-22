@@ -310,6 +310,8 @@ impl Driver<'_, '_> {
                                 send: &send,
                                 abort,
                                 unretired: &unretired,
+                                // The steps start before any leaf, so nothing can have refused yet.
+                                table: None,
                             };
                             // A panic still ends the steps with a fault, which stops the run and its
                             // workers: whether the steps' processes retired is not known.
@@ -349,7 +351,7 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
-                        self.start_ready(batch, logs, &mut evidence, |id, job, demand| {
+                        self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
@@ -368,6 +370,7 @@ impl Driver<'_, '_> {
                                         send: &send,
                                         abort,
                                         unretired: &unretired,
+                                        table,
                                     };
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
@@ -455,7 +458,12 @@ impl Driver<'_, '_> {
         batch: &mut Batch,
         logs: LogDirectory,
         evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
-        mut launch: impl FnMut(JobId, TargetJob, Option<services::Demand>) -> Result<(), Failure>,
+        mut launch: impl FnMut(
+            JobId,
+            TargetJob,
+            Option<services::Demand>,
+            Option<fastgate_lang_rust::builds::turn::Turns>,
+        ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let config = &self.work.loaded.config;
         let allowance = batch.allowance;
@@ -588,7 +596,7 @@ impl Driver<'_, '_> {
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
                 batch.shares.insert(id.clone(), funded.clone());
-                let launched = launch(id.clone(), job, demand);
+                let launched = launch(id.clone(), job, demand, batch.suites.table());
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
                     Err(_) => {

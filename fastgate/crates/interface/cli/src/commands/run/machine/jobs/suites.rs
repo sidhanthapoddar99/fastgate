@@ -52,6 +52,11 @@ impl Suites {
         Ok(self.lost.is_some())
     }
 
+    /// The run's table, for a worker's start to look at it once more just before it begins.
+    pub(super) fn table(&self) -> Option<Turns> {
+        self.turns.clone()
+    }
+
     /// Why nothing of the run may start any more, once that is so.
     pub(super) fn refusal(&self) -> Option<&str> {
         self.lost.as_deref()
