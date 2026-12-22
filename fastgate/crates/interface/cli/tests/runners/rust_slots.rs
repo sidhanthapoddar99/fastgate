@@ -154,21 +154,24 @@ fn starts_after_its_build(root: &Path, name: &str, more: &str) {
     write(root, &format!("{name}/src/program.rs"), "fn main() {}\n");
 }
 
-/// `first` runs a case on each of three threads until `late` is asked for its cases, and has left
-/// the run before `late` answers. So nobody asked for its slots while it was there, and `late`,
-/// with one thread of its own, still runs its four cases at once. `late` has a program that this
-/// build leaves out, so its tests are listed only once Cargo ended, on its own thread and not on
-/// one of `first`'s. The targets of these tests have a build folder each, because one that waits
-/// for another's build lends its slots meanwhile.
+/// `late` has been asked for its cases before `first` starts, and `first` has left the run before
+/// `late` answers. So nobody asked for `first`'s slots while it was there, and `late` still runs its
+/// four cases at once, on the whole share. `late` has a program that this build leaves out, so its
+/// tests are listed only once Cargo ended. It builds and lists while no other target is in the pool,
+/// so it lists on its own slot: on one of `first`'s, it would keep `first` from leaving. The targets
+/// of these tests have a build folder each, because one that waits for another's build lends its
+/// slots meanwhile.
 #[test]
 fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
-    let first = waiting();
-    let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
+    let config = format!(
+        "[share]\ncpu = '4'\n{}\
+         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nneeds = ['listing']\n\
          [target.late]\nrunner = 'rust'\npackages = ['late']\ntarget-dir = 'target-late'\n",
-        &[("first", first.as_str()), ("late", "")],
+        step_until("listing", &["case-marks/listing"]),
     );
+    let first = moments("b", SHARE - 1);
+    let first = format!("{SEATS}{first}");
+    let sample = workspace(&config, &[("first", first.as_str()), ("late", "")]);
     let root = sample.dir.path();
     starts_after_its_build(root, "late", "[[test]]\nname = 'cases'\nharness = false\n");
     write(root, "late/tests/cases.rs", LISTS_LATE);
