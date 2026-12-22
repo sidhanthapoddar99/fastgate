@@ -103,7 +103,7 @@ impl Table {
                 work,
                 passes,
             } => next.long(member, (place, work), passes)?,
-            Ask::Case { place, each } => next.case(member, place, each)?,
+            Ask::Case { place, each, job } => next.case(member, place, (each, job))?,
         };
         Ok((next, answer))
     }
@@ -269,7 +269,12 @@ impl Table {
         }
     }
 
-    fn case(&mut self, member: &str, place: u32, each: u64) -> Result<Answer, String> {
+    fn case(
+        &mut self,
+        member: &str,
+        place: u32,
+        (each, job): (u64, Option<u64>),
+    ) -> Result<Answer, String> {
         let bytes = self.allowance.charge(each);
         if bytes > self.allowance.memory {
             let each = each >> 20;
@@ -283,17 +288,21 @@ impl Table {
         let later = self.free(false);
         let mut before = self.waiting.range(..place);
         let first = !before.any(|(_, (_, bytes))| fits(later, *bytes));
-        if self.keeper().is_some() || !first || !fits(self.free(true), bytes) {
+        let now = self.free(true);
+        if self.keeper().is_some() || !first || !fits(now, bytes) {
             self.waiting.insert(place, (member.to_owned(), bytes));
             return Ok(Answer::Wait);
         }
+        let job = job.map(|each| self.allowance.charge(each));
+        let job = job.filter(|bytes| fits(now, *bytes));
+        let bytes = job.unwrap_or(bytes);
         let held = self.cases.entry(member.to_owned()).or_default();
         held.slots += 1;
         held.bytes += bytes;
         Ok(Answer::Granted(Room {
             slots: 1,
             bytes,
-            jobs: 0,
+            jobs: job.is_some().into(),
         }))
     }
 

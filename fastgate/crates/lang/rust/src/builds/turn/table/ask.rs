@@ -52,7 +52,14 @@ pub(crate) enum Ask<'a> {
     /// The long work of the member's worker and every process of it are gone, or it waits no more.
     LongEnded,
     /// The slot and the memory of one launch that takes at most `each` bytes.
-    Case { place: u32, each: u64 },
+    ///
+    /// `job` is the memory of a compiler job that would go first and gets the slot when it fits, as a
+    /// doctest call does. The target stands in line for the case alone.
+    Case {
+        place: u32,
+        each: u64,
+        job: Option<u64>,
+    },
     /// A launch that was given `bytes` is gone with every process of it.
     CaseEnded { bytes: u64 },
     /// The member has no launch to start now, so it holds back no other.

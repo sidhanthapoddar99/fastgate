@@ -243,7 +243,6 @@ impl RustRunner<'_> {
             .authorize_native_cases(super::clock::real(deadline))?;
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
-            let _runs = super::clock::running();
             harness::discover(
                 ctx,
                 &binaries,

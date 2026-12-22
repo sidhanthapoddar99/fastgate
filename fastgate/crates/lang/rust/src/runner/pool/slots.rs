@@ -7,7 +7,7 @@
 use crate::builds::turn::{Grant, Turns};
 use crate::runner::clock;
 use fastgate_base::sync::lock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,25 @@ pub(in crate::runner) struct Member {
     /// The most launches of the target at once.
     cap: u32,
     launches: Arc<AtomicU32>,
-    /// Whether the table has this target in line. The lock also keeps two asks of it apart.
-    in_line: Mutex<bool>,
+    /// The lock also keeps two asks of the target apart.
+    line: Mutex<Line>,
     deadline: Instant,
+}
+
+/// The target's one place in line, which all its askers share.
+#[derive(Debug, Default)]
+struct Line {
+    /// Whether the table has the target in line.
+    stands: bool,
+    /// The askers that wait for a slot.
+    waiting: usize,
+}
+
+/// One part of the target that asks for slots: what lists its programs, or its case workers. It
+/// takes back only its own wish, so the target stays in line while another part of it waits.
+pub(in crate::runner) struct Asker<'m> {
+    member: &'m Member,
+    waits: AtomicBool,
 }
 
 /// The slot and the memory of one launch. They go back only through [`Launch::end`], with what
@@ -32,6 +48,7 @@ pub(in crate::runner) struct Member {
 #[derive(Debug)]
 pub(in crate::runner) struct Launch {
     grant: Option<Grant>,
+    job: bool,
     counted: Counted,
 }
 
@@ -83,6 +100,11 @@ impl Ended {
 }
 
 impl Launch {
+    /// Whether it may be the compiler job it was asked for, not a case.
+    pub(in crate::runner) fn is_job(&self) -> bool {
+        self.job
+    }
+
     /// Hands it to the thread that will run it, which takes it with [`Launch::taken`].
     pub(in crate::runner) fn pass(&mut self) {
         self.grant.iter_mut().for_each(Grant::pass);
@@ -123,7 +145,7 @@ impl Member {
             run,
             cap: cap.max(1),
             launches: Arc::default(),
-            in_line: Mutex::new(false),
+            line: Mutex::default(),
             deadline,
         }
     }
@@ -133,43 +155,81 @@ impl Member {
         self.cap
     }
 
-    /// A slot with `each` bytes, if both are free for this target now. If not, the target stands
-    /// in line for them until its next ask, or until [`Member::rest`]. At its cap it stands in no
-    /// line, because it could not use a slot.
-    pub(in crate::runner) fn launch(&self, each: u64) -> Result<Option<Launch>, String> {
-        let mut in_line = lock(&self.in_line);
-        if self.launches.load(Ordering::Acquire) >= self.cap {
-            self.leave(&mut in_line)?;
-            return Ok(None);
+    pub(in crate::runner) fn asker(&self) -> Asker<'_> {
+        Asker {
+            member: self,
+            waits: AtomicBool::new(false),
         }
-        let mut grant = None;
-        if let Some((turns, (member, place))) = &self.run {
-            turns.waits("a test slot")?;
-            grant = turns.launch((member, *place), each)?;
-            *in_line = grant.is_none();
-            if *in_line {
-                return Ok(None);
-            }
-        }
-        self.launches.fetch_add(1, Ordering::AcqRel);
-        Ok(Some(Launch {
-            grant,
-            counted: Counted(Arc::clone(&self.launches)),
-        }))
     }
 
-    /// The target has nothing to launch now, so it holds back no other target.
-    pub(in crate::runner) fn rest(&self) -> Result<(), String> {
-        self.leave(&mut lock(&self.in_line))
-    }
-
-    fn leave(&self, in_line: &mut bool) -> Result<(), String> {
+    /// Takes the target out of the line, if it stands there.
+    fn leave(&self, line: &mut Line) -> Result<(), String> {
         if let Some((turns, (member, place))) = &self.run
-            && std::mem::take(in_line)
+            && std::mem::take(&mut line.stands)
         {
             turns.no_launch((member, *place))?;
         }
         Ok(())
+    }
+}
+
+impl Drop for Asker<'_> {
+    fn drop(&mut self) {
+        // A table that cannot be written stops the run at its next ask.
+        let _ = self.rest();
+    }
+}
+
+impl Asker<'_> {
+    /// A slot with `each` bytes, if both are free for this target now, or with `job` bytes for a
+    /// compiler job when those are free too. If not, the target stands in line for them until its
+    /// next ask, or until [`Asker::rest`]. At its cap it stands in no line, because it could not
+    /// use a slot.
+    pub(in crate::runner) fn launch(
+        &self,
+        each: u64,
+        job: Option<u64>,
+    ) -> Result<Option<Launch>, String> {
+        let target = self.member;
+        let mut line = lock(&target.line);
+        if target.launches.load(Ordering::Acquire) >= target.cap {
+            self.waits(&mut line, false);
+            target.leave(&mut line)?;
+            return Ok(None);
+        }
+        let mut grant = None;
+        if let Some((turns, (member, place))) = &target.run {
+            turns.waits("a test slot")?;
+            grant = turns.launch((member, *place), (each, job))?;
+            line.stands = grant.is_none();
+            self.waits(&mut line, grant.is_none());
+            if grant.is_none() {
+                return Ok(None);
+            }
+        }
+        target.launches.fetch_add(1, Ordering::AcqRel);
+        Ok(Some(Launch {
+            job: grant.as_ref().map_or(job.is_some(), Grant::is_job),
+            grant,
+            counted: Counted(Arc::clone(&target.launches)),
+        }))
+    }
+
+    /// It has nothing to launch now. Once no part of the target waits, it holds back no other target.
+    pub(in crate::runner) fn rest(&self) -> Result<(), String> {
+        let mut line = lock(&self.member.line);
+        self.waits(&mut line, false);
+        if line.waiting > 0 {
+            return Ok(());
+        }
+        self.member.leave(&mut line)
+    }
+
+    fn waits(&self, line: &mut Line, waits: bool) {
+        if self.waits.swap(waits, Ordering::AcqRel) {
+            line.waiting -= 1;
+        }
+        line.waiting += usize::from(waits);
     }
 
     /// Waits for a slot with `each` bytes. `None` when the target's deadline came first or `stop`
@@ -180,12 +240,12 @@ impl Member {
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Launch>, String> {
         loop {
-            if let Some(launch) = self.launch(each)? {
-                return Ok(Some(launch));
-            }
-            if stop() || clock::now() >= self.deadline {
+            if stop() || clock::now() >= self.member.deadline {
                 self.rest()?;
                 return Ok(None);
+            }
+            if let Some(launch) = self.launch(each, None)? {
+                return Ok(Some(launch));
             }
             fastgate_base::trace::record_poll_wakeup();
             clock::wait(TICK);

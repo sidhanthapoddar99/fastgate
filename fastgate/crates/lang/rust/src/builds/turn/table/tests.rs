@@ -54,7 +54,11 @@ fn long(place: u32, work: Long) -> Ask<'static> {
 }
 
 fn case(place: u32) -> Ask<'static> {
-    Ask::Case { place, each: CASE }
+    Ask::Case {
+        place,
+        each: CASE,
+        job: None,
+    }
 }
 
 const CASE_ENDED: Ask<'static> = Ask::CaseEnded { bytes: CASE };
@@ -338,7 +342,8 @@ fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
 fn no_order_of_doctests_beside_cases_breaks_a_rule() {
     let beside = Ask::Case {
         place: 0,
-        each: JOB,
+        each: CASE,
+        job: Some(JOB),
     };
     holds(&[
         ("a", beside),

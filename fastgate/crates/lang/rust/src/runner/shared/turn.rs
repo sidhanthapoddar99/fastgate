@@ -148,13 +148,15 @@ mod tests {
             most: None,
         };
         let turns = Turns::open(&run, allowance, 8).expect("the table");
-        drop(Funded::one_job(turns.launch(("a", 0), GIB).unwrap()));
+        drop(Funded::one_job(
+            turns.launch(("a", 0), (GIB, None)).unwrap(),
+        ));
         let all = turns
-            .launch(("b", 1), 4 * GIB)
+            .launch(("b", 1), (4 * GIB, None))
             .unwrap()
             .expect("all of it came back");
         all.end().unwrap();
-        let mut call = Funded::one_job(turns.launch(("a", 0), GIB).unwrap());
+        let mut call = Funded::one_job(turns.launch(("a", 0), (GIB, None)).unwrap());
         call.launching();
         let hook = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _call = call;
@@ -162,7 +164,7 @@ mod tests {
         }));
         assert!(hook.is_err());
         let why = turns
-            .launch(("b", 1), GIB)
+            .launch(("b", 1), (GIB, None))
             .expect_err("nothing of the run starts");
         assert!(why.contains("dropped without proof"), "{why}");
     }

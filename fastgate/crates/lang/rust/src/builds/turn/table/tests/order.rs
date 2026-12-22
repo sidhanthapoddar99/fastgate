@@ -189,6 +189,7 @@ fn a_launch_that_only_a_suite_keeps_waiting_holds_back_no_smaller_one() {
     let doctest = Ask::Case {
         place: 0,
         each: JOB,
+        job: None,
     };
     let mut table = table(8 * GIB, 8);
     assert!(starts(&mut table, "s", suite(3, 2, 8 * GIB - CASE)));
@@ -253,4 +254,25 @@ fn a_place_belongs_to_one_piece_of_work_and_a_build_has_a_job() {
     assert!(twice.contains("wait at place 1"), "{twice}");
     let again = table.next("a", build(0, 4)).expect_err("refused");
     assert!(again.contains("an earlier build"), "{again}");
+}
+
+/// A doctest call gets the slot when its memory fits, else a case of the same target does. While
+/// neither fits, the target stands in line for the case.
+#[test]
+fn a_compiler_job_goes_first_where_it_fits() {
+    let either = Ask::Case {
+        place: 0,
+        each: CASE,
+        job: Some(JOB),
+    };
+    let mut table = table(JOB + CASE, 8);
+    let room = granted(&mut table, "a", either).expect("both fit");
+    assert_eq!((room.bytes, room.jobs), (JOB, 1));
+    let room = granted(&mut table, "a", either).expect("a case fits");
+    assert_eq!((room.bytes, room.jobs), (CASE, 0));
+    assert!(!starts(&mut table, "a", either));
+    let again = table.next("a", either).expect("an answer").0;
+    assert_eq!(again, table, "a second look changes nothing");
+    granted(&mut table, "a", CASE_ENDED);
+    assert!(!starts(&mut table, "b", case(1)), "a waited first");
 }

@@ -28,8 +28,6 @@ use std::time::{Duration, Instant};
 
 /// How long the reader waits for Cargo's next piece before it checks whether the build ended.
 const TICK: Duration = Duration::from_millis(20);
-/// How often the reader asks for a slot to list a binary on.
-const SLOT_TICK: Duration = Duration::from_millis(10);
 
 /// The watch that copies each piece of Cargo's stdout to the reader, and the reader's end.
 pub(super) fn channel() -> (Watch, mpsc::Receiver<Vec<u8>>) {
@@ -206,17 +204,9 @@ impl Early<'_, '_> {
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
-        let launch = loop {
-            if done.load(Ordering::Acquire) || super::clock::now() >= self.deadline {
-                self.member.rest().ok()?;
-                return None;
-            }
-            if let Some(launch) = self.member.launch(crate::jobs::CASE_BYTES).ok()? {
-                break launch;
-            }
-            fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(SLOT_TICK);
-        };
+        let ended = || done.load(Ordering::Acquire);
+        let launch = self.member.asker().wait(crate::jobs::CASE_BYTES, &ended);
+        let launch = launch.ok()??;
         let Some(_active) = self.quiet.enter() else {
             // A failed return stops the run inside `end`, and an early start only steps aside.
             let _ = launch.end(Ended::NotStarted);

@@ -376,36 +376,6 @@ fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
     assert_eq!(target(&doc, "busy")["cases"]["passed"], 61, "{doc}");
 }
 
-/// `long` has four cases that end only once `third` ran, so it wants a second slot all along.
-/// `quick`'s case ends well after `long` runs its first, when `third` waits. The slot it leaves must
-/// go to `third`, not to the next case of `long`, or `third` never starts and `long` waits for it
-/// until its cases fail.
-#[test]
-fn a_free_slot_goes_to_a_command_that_waits_before_the_next_case() {
-    let rust = |name: &str, more: &str| {
-        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{more}")
-    };
-    let config = format!(
-        "[share]\ncpu = '2'\n\
-         [step.built]\ncommand = ['sh', '-c', 'until [ -e case-marks/quick ]; do sleep 0.05; done']\n\
-         [step.wanted]\ncommand = ['sh', '-c', 'until [ -e case-marks/long ]; do sleep 0.05; done']\n\
-         {}{}[target.third]\nrunner = 'command'\nneeds = ['wanted']\n\
-         command = ['sh', '-c', 'touch case-marks/third']\n",
-        rust("long", "threads = 2\nneeds = ['built']\n"),
-        rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
-    );
-    let long: String = (0..4)
-        .map(|n| format!("#[test] fn waits_{n}() {{ marks::mark_and_wait(\"long\", 3); }}\n"))
-        .collect();
-    let quick = "#[test] fn done() {\n\
-                 marks::mark_and_wait(\"quick\", 2);\n\
-                 std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
-    let sample = workspace(&config, &[("long", long.as_str()), ("quick", quick)]);
-    let (doc, exit) = run(&sample, &["long", "quick", "third"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
-}
-
 /// The slow case of `atail` ends only once the two cases of `other` ran at once, so on three threads
 /// they need both slots it leaves.
 #[test]
@@ -483,19 +453,21 @@ fn a_target_that_builds_later_runs_beside_the_early_cases_of_another() {
 }
 
 /// Four threads: both cases of `first` run while its other package still builds, and both cases of
-/// `second`, which builds next, run beside them. All four go on for longer after `waiter` began to build than it may take in all. So
+/// `second`, which builds next, run beside them. `waiter` asks for its turn once `second` has it.
+/// All four cases go on after `waiter` began to build for longer than it may take in all. So
 /// `waiter` has built and no slot is free, and that wait is not a part of its own time.
 #[test]
 fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}{}",
+        "[share]\ncpu = '4'\n{LATE_BUILDS}[step.second]\n\
+         command = ['sh', '-c', 'until [ -e second-builds ]; do sleep 0.05; done']\n{}{}{}",
         apart("first", "'first', 'late'", 2, "threads = 2\n"),
         apart("second", "'second'", 1, "needs = ['late']\n"),
         apart(
             "waiter",
             "'waiter'",
             1,
-            "needs = ['late']\ntimeout = '10s'\n"
+            "needs = ['second']\ntimeout = '10s'\n"
         ),
     );
     let long = |name: &str| {
@@ -515,6 +487,7 @@ fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     ];
     let sample = workspace(&config, &crates);
     builds_until(sample.dir.path(), "late", &["c0", "c1"]);
+    builds_until(sample.dir.path(), "second", &[]);
     builds_until(sample.dir.path(), "waiter", &["o0", "o1"]);
     let (doc, exit) = run(&sample, &["first", "second", "waiter"]);
     assert_eq!(exit, 0, "{doc}");

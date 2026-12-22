@@ -195,6 +195,7 @@ pub(super) fn execute_fed<R: Send>(
     let mut run = Run::default();
     let queue = Queue::open(pool.ctx.case_order, pool.member.cap() as usize).edited(pool.edited);
     let counts = Counts::default();
+    let asker = pool.member.asker();
     let mut reader = Reader::default();
     let mut result = None;
     let mut test_run = None;
@@ -204,6 +205,7 @@ pub(super) fn execute_fed<R: Send>(
             pool,
             queue: &queue,
             counts: &counts,
+            asker: &asker,
         };
         if let Err(error) = start_dispatcher(scope, desk, send.clone()) {
             run.faults.push(Diagnostic::error(

@@ -108,6 +108,11 @@ impl Grant {
         Err(self.turns.fault(&self.member, &why))
     }
 
+    /// Whether it is a launch that got the memory of a compiler job.
+    pub(crate) fn is_job(&self) -> bool {
+        matches!(self.held, Held::Launch(room) if room.jobs > 0)
+    }
+
     /// Hands it to the thread that will use it, which takes it with [`Self::taken`].
     pub(crate) fn pass(&mut self) {
         self.holds.pass();
@@ -247,15 +252,16 @@ impl Turns {
         }
     }
 
-    /// The slot and the memory of one launch of `member`, the target at `place` in the run's order, that takes at
-    /// most `each` bytes, or `None` while it is not free. One that no longer waits says so with
-    /// [`Turns::no_launch`].
+    /// The slot and the memory of one launch of `member`, the target at `place` in the run's order,
+    /// that takes at most `each` bytes, or `None` while it is not free. A launch of a compiler job,
+    /// of `job` bytes, gets the slot instead when it fits. A target that no longer waits says so
+    /// with [`Turns::no_launch`].
     pub(crate) fn launch(
         &self,
         (member, place): (&str, u32),
-        each: u64,
+        (each, job): (u64, Option<u64>),
     ) -> Result<Option<Grant>, String> {
-        Ok(match self.ask(member, Ask::Case { place, each })? {
+        Ok(match self.ask(member, Ask::Case { place, each, job })? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
             Answer::Wait => None,
         })

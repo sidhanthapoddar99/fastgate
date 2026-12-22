@@ -194,8 +194,10 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = match member.wait(crate::jobs::CASE_BYTES, stop) {
+        let result = match member.asker().wait(crate::jobs::CASE_BYTES, stop) {
             Ok(Some(launch)) => {
+                // Only a listing that runs is on the target's own time, not one that waits.
+                let _runs = super::clock::running();
                 let mut ended = Ended::NotStarted;
                 let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);
                 match launch.end(ended) {

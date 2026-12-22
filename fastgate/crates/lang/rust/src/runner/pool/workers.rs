@@ -3,7 +3,7 @@
 //! itself, and ends when there is none for it now.
 
 use super::queue::Queue;
-use super::slots::{Ended, Launch, TICK};
+use super::slots::{Asker, Ended, Launch, TICK};
 use super::{Counts, Msg, Pool};
 use crate::jobs::{CASE_BYTES, JOB_BYTES};
 use crate::runner::harness::{Case, Completed};
@@ -42,6 +42,7 @@ pub(super) struct Desk<'e> {
     pub pool: &'e Pool<'e, 'e>,
     pub queue: &'e Queue<'e, Arc<Case>>,
     pub counts: &'e Counts,
+    pub asker: &'e Asker<'e>,
 }
 
 /// Asks for slots while the target has a case waiting, until the queue is done or the target's time
@@ -93,19 +94,19 @@ impl<'e> Desk<'e> {
     /// The doctest call goes first, once it may run beside the cases. It takes more memory than a
     /// case, so a case still starts where the call does not fit.
     fn ask(&self) -> Result<Option<Work>, String> {
-        let member = self.pool.member;
-        if self.counts.doctests.load(Ordering::Acquire)
-            && let Some(launch) = member.launch(JOB_BYTES)?
-        {
-            let first = self.counts.doctests.swap(false, Ordering::AcqRel);
-            let work = if first { Work::Doctests } else { Work::Case };
-            return Ok(Some(work(launch)));
-        }
-        Ok(member.launch(CASE_BYTES)?.map(Work::Case))
+        let doctests = &self.counts.doctests;
+        let job = doctests.load(Ordering::Acquire).then_some(JOB_BYTES);
+        Ok(self.asker.launch(CASE_BYTES, job)?.map(|launch| {
+            if launch.is_job() && doctests.swap(false, Ordering::AcqRel) {
+                Work::Doctests(launch)
+            } else {
+                Work::Case(launch)
+            }
+        }))
     }
 
     fn rest(&self) {
-        if let Err(why) = self.pool.member.rest() {
+        if let Err(why) = self.asker.rest() {
             self.fault(*incomplete(self.pool.ctx, why));
         }
     }
