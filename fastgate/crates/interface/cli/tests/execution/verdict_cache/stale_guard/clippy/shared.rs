@@ -229,6 +229,48 @@ fn a_clippy_call_that_a_person_typed_hides_no_finding() {
     assert_eq!(outside_checked(&sample), (1, 0));
 }
 
+/// A test profile without debug assertions gives the tests other code than Clippy looks at. Cargo keeps
+/// the two builds apart in the one folder, so neither may answer for the other.
+#[test]
+fn a_test_profile_of_its_own_hides_no_finding_and_keeps_its_settings() {
+    for tests_first in [false, true] {
+        let sample = workspace(true, RUST, &[""]);
+        let root = sample.dir.path();
+        let add = |file: &str, more: &str| {
+            let text = fs::read_to_string(root.join(file)).unwrap();
+            fs::write(root.join(file), text + more).unwrap();
+        };
+        add("Cargo.toml", "\n[profile.test]\ndebug-assertions = false\n");
+        add(
+            "mathlib/src/lib.rs",
+            "#[cfg(debug_assertions)]\npub fn checked(x: i32) -> i32 {\n    return x;\n}\npub fn asserts() -> bool {\n    cfg!(debug_assertions)\n}\n",
+        );
+        // It passes only on a library that was built with the test profile.
+        add(
+            "leaf/src/lib.rs",
+            "#[cfg(test)]\nmod profile {\n    #[test]\n    fn has_no_debug_assertions() {\n        assert!(!mathlib::asserts());\n    }\n}\n",
+        );
+        commit_workspace(root);
+        let tests = || {
+            let (rc, doc) = run(&sample, &TESTS);
+            assert_eq!(rc, 0, "tests first {tests_first}: {doc}");
+        };
+        if tests_first {
+            tests();
+        }
+        // The second look finds everything built.
+        for _ in 0..2 {
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 1, "tests first {tests_first}: {doc}");
+            let hidden = [("mathlib/src/lib.rs", "clippy::needless_return")];
+            assert_eq!(found(&doc["units"][0]), hidden.into(), "{doc}");
+            tests();
+        }
+        // Both built in the checkout's folder, so they did share one.
+        assert_eq!(outside_checked(&sample).1, 0);
+    }
+}
+
 #[test]
 fn units_of_different_packages_share_a_folder_and_each_shows_its_own_findings() {
     let [leaf, macros, mathlib] =
