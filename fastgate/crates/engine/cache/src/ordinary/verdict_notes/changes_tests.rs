@@ -1,0 +1,94 @@
+//! Which earlier decision a target's key is compared with, and with which of its keys.
+
+use super::*;
+use crate::ordinary::{SharedParts, VerdictScope, tests::Fixture};
+use std::ffi::OsString;
+use std::time::{Duration, SystemTime};
+
+/// The keys of `t` in an environment with one `VAR`, one for each of `builds`.
+fn keys<const N: usize>(store: &Results, value: &str, builds: [&str; N]) -> [VerdictKey; N] {
+    let environment = [(OsString::from("VAR"), OsString::from(value))];
+    let root = Path::new("/repo");
+    let scope = VerdictScope {
+        root,
+        common_git_dir: root,
+        project_prefix: "",
+    };
+    let shared = SharedParts {
+        environment: &environment,
+        configs: &[],
+        inputs: &[],
+        whole: None,
+        facts: &[],
+    };
+    let hashed = store.keyed_inputs(scope, shared);
+    builds.map(|build| hashed.key("t", &[build.into()], &[]))
+}
+
+/// Keeps a note of `t` in the checkout at `root`, as written `age` seconds ago.
+fn keep(store: &Results, root: &Path, key: Option<&VerdictKey>, age: u64) {
+    let note = serde_json::json!({ "state": "fresh", "why": "a run" });
+    let note = serde_json::from_value(note).unwrap();
+    store
+        .keep_verdict_note(root, "t", key.cloned(), note)
+        .unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(store.note_path(root, "t"))
+        .unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(age))
+        .unwrap();
+}
+
+#[test]
+fn the_most_recent_other_checkout_with_a_key_is_compared() {
+    let store = &Fixture::new().store;
+    let [old] = keys(store, "old", ["run"]);
+    let [recent] = keys(store, "recent", ["run"]);
+    let roots = ["/a", "/b", "/c", "/none"].map(Path::new);
+    keep(store, roots[0], Some(&old), 60);
+    keep(store, roots[1], Some(&recent), 30);
+    // The newest one says why nothing was looked for, so it has nothing to compare.
+    keep(store, roots[2], None, 0);
+    let elsewhere = |key| store.verdict_changes_elsewhere(roots.into_iter(), "t", &[key]);
+    let (place, diff) = elsewhere(&recent).expect("a note elsewhere");
+    assert_eq!((place, diff.parts), (1, Vec::new()));
+    let (place, diff) = elsewhere(&old).expect("a note elsewhere");
+    assert_eq!((place, diff.parts), (1, vec!["environment".to_owned()]));
+    assert_eq!(
+        diff.environment,
+        ChangedEnvironment::Names(vec!["VAR".into()])
+    );
+    let nowhere = [Path::new("/none")].into_iter();
+    assert!(
+        store
+            .verdict_changes_elsewhere(nowhere, "t", &[&old])
+            .is_none()
+    );
+    assert!(store.verdict_changes(roots[3], "t", &[&old]).is_none());
+}
+
+/// A pass of a target that its group built is kept under another key than one it built alone, and
+/// a run looks for both.
+#[test]
+fn another_build_of_the_same_target_is_no_change() {
+    let store = &Fixture::new().store;
+    let root = Path::new("/a");
+    let [_, grouped] = keys(store, "same", ["alone", "group"]);
+    keep(store, root, Some(&grouped), 0);
+    let changes = |value| {
+        let [alone, grouped] = keys(store, value, ["alone", "group"]);
+        let only_alone = store.verdict_changes(root, "t", &[&alone]).unwrap();
+        let both = store
+            .verdict_changes(root, "t", &[&alone, &grouped])
+            .unwrap();
+        (only_alone.parts, both.parts)
+    };
+    let action = "action".to_owned();
+    let environment = "environment".to_owned();
+    assert_eq!(changes("same"), (vec![action.clone()], Vec::new()));
+    assert_eq!(
+        changes("other"),
+        (vec![action, environment.clone()], vec![environment])
+    );
+}

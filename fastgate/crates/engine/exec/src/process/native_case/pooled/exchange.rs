@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 /// How often a case with a stop check asks it.
-const STOP_POLL: Duration = Duration::from_millis(20);
+pub(super) const STOP_POLL: Duration = Duration::from_millis(20);
 
 /// Why a case ended without an outcome.
 pub(super) enum Trouble {
