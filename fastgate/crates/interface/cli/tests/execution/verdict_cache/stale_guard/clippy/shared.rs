@@ -333,7 +333,7 @@ fn a_finding_in_a_file_that_a_build_script_wrote_is_a_finding() {
 #[cfg(unix)]
 #[test]
 fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
-    for folder in [false, true] {
+    for (folder, fallback) in [(false, false), (true, false), (true, true)] {
         let sample = workspace(true, RUST, &[""]);
         let root = sample.dir.path();
         let aside = tempfile::tempdir().unwrap();
@@ -342,6 +342,14 @@ fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
         let config = rules.join("clippy.toml");
         fs::write(&config, "too-many-arguments-threshold = 0\n").unwrap();
         let moved = if folder { &rules } else { &config };
+        // The variable that is there already wins over the one in Cargo's config.
+        if fallback {
+            fs::create_dir_all(root.join(".cargo")).unwrap();
+            fs::create_dir(aside.path().join("fallback")).unwrap();
+            let folder = aside.path().join("fallback");
+            let named = format!("[env]\nCLIPPY_CONF_DIR = {folder:?}\n");
+            fs::write(root.join(".cargo/config.toml"), named).unwrap();
+        }
         // One crate is Clippy's to check, and the build script of the crate below it runs after
         // fastgate chose the driver's path and before Clippy.
         let away = format!(
@@ -362,7 +370,7 @@ fn a_config_that_was_away_during_a_check_counts_again_when_it_is_back() {
         fs::rename(&held, moved).unwrap();
         for _ in 0..2 {
             let (rc, doc) = run_native_json_with(&sample, &LINT, &env);
-            assert_eq!(rc, 1, "{folder} {doc}");
+            assert_eq!(rc, 1, "{folder} {fallback} {doc}");
             let rule = ("mathlib/src/lib.rs", "clippy::too_many_arguments");
             assert!(found(&doc["units"][0]).contains(&rule), "{doc}");
         }

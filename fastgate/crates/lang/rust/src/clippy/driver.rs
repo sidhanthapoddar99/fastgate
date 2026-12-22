@@ -167,7 +167,7 @@ mod tests {
         let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
         let (all, one): (BTreeSet<String>, _) = (words(&["--workspace"]), words(&["--package=a"]));
         let name = |driver: &str, workspace: &str, asked| {
-            let configs = &Configs::of([dir.path()].into_iter(), &BTreeSet::new());
+            let configs = &Configs::of([dir.path()].into_iter(), None);
             let workspace = Path::new(workspace);
             let kind = Kind {
                 workspace,

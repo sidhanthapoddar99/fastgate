@@ -272,12 +272,12 @@ fn configs(
     workspace: &Path,
     packages: &[&Package],
 ) -> invoke::Result<configs::Configs> {
-    let named = crate::inputs::clippy_dirs(unit, ctx.root, workspace)
+    let named = crate::inputs::clippy_dir(unit, ctx.root, workspace)
         .map_err(|why| invoke::unreadable(unit, &why))?;
     let folders = packages
         .iter()
         .filter_map(|package| package.manifest_path.parent());
-    Ok(configs::Configs::of(folders, &named))
+    Ok(configs::Configs::of(folders, named.as_deref()))
 }
 
 /// Clippy's front end with a driver path for what `unit` asks for, so that no other call's build

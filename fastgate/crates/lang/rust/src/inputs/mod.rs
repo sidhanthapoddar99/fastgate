@@ -38,14 +38,18 @@ pub fn clippy_inputs(
     ))
 }
 
-/// The folders that `CLIPPY_CONF_DIR` may mean when Clippy checks `unit`.
-pub(crate) fn clippy_dirs(
+/// The folder that `CLIPPY_CONF_DIR` names for the crates of `workspace` when Cargo checks `unit`:
+/// Cargo starts the compiler in the workspace's folder, with what its configs add.
+pub(crate) fn clippy_dir(
     unit: &Unit,
     root: &Path,
     workspace: &Path,
-) -> Result<BTreeSet<PathBuf>, String> {
-    let configs = shared_configs(unit, root)?;
-    Ok(cargo::additions(&unit.cwd(root), workspace, &configs)?.clippy_dirs)
+) -> Result<Option<PathBuf>, String> {
+    const NAME: &str = "CLIPPY_CONF_DIR";
+    let given = |name: &str| std::env::var_os(name);
+    let mut added = runtime::additions(&unit.cwd(root), given, |_, _| Ok(()))?;
+    let named = added.remove(NAME).map(Into::into).or_else(|| given(NAME));
+    Ok(named.map(|folder: std::ffi::OsString| workspace.join(folder)))
 }
 
 /// The project files under the package folders, in their order. A package outside the checkout

@@ -12,55 +12,35 @@ const NAMES: [&str; 2] = [".clippy.toml", "clippy.toml"];
 
 /// For the folder of each package that Clippy checks, the config it takes, `None` for none.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Configs(BTreeMap<PathBuf, BTreeSet<Option<PathBuf>>>);
+pub(crate) struct Configs(BTreeMap<PathBuf, Option<PathBuf>>);
 
 impl Configs {
-    /// The configs for the packages in `folders`. The search starts in one of `named`, the folders
-    /// that `CLIPPY_CONF_DIR` may mean, and else in the package's own.
-    pub(super) fn of<'a>(
-        folders: impl Iterator<Item = &'a Path>,
-        named: &BTreeSet<PathBuf>,
-    ) -> Self {
+    /// The configs for the packages in `folders`. The search starts in `named`, the folder that
+    /// `CLIPPY_CONF_DIR` names, and without one in the package's own.
+    pub(super) fn of<'a>(folders: impl Iterator<Item = &'a Path>, named: Option<&Path>) -> Self {
         let there = |folder: &Path| canonical(folder).ok();
-        let named: BTreeSet<_> = named.iter().filter_map(|dir| there(dir)).collect();
-        let shared: BTreeSet<_> = named.iter().map(|dir| nearest(dir)).collect();
+        let shared = named.map(|folder| there(folder).and_then(|folder| nearest(&folder)));
         let of = |folder: &'a Path| {
             let folder = there(folder)?;
-            let own = || BTreeSet::from([nearest(&folder)]);
-            let choices = if named.is_empty() {
-                own()
-            } else {
-                shared.clone()
-            };
-            Some((folder, choices))
+            let config = shared.clone().unwrap_or_else(|| nearest(&folder));
+            Some((folder, config))
         };
         Self(folders.filter_map(of).collect())
     }
 
     /// Each config that is there.
     pub(super) fn files(&self) -> BTreeSet<&Path> {
-        self.0
-            .values()
-            .flatten()
-            .flatten()
-            .map(PathBuf::as_path)
-            .collect()
+        self.0.values().flatten().map(PathBuf::as_path).collect()
     }
 
-    /// Whether a crate of the package in `folder`, whose build read `paths`, had its config. Cargo
-    /// itself builds a crate again whose config is gone.
+    /// Whether a crate of the package in `folder`, whose build read `paths`, had its config. Where
+    /// there was none, Cargo itself builds a crate again whose config is gone.
     pub(crate) fn fit(&self, folder: &Path, paths: &BTreeSet<PathBuf>) -> bool {
-        let read = |config: &PathBuf| {
-            let mut named = paths
-                .iter()
-                .filter(|path| path.file_name() == config.file_name());
-            named.any(|path| canonical(path).is_ok_and(|path| path == *config))
+        let Some(Some(config)) = self.0.get(folder) else {
+            return true;
         };
-        self.0.get(folder).is_none_or(|choices| {
-            choices
-                .iter()
-                .any(|choice| choice.as_ref().is_none_or(read))
-        })
+        let mut named = (paths.iter()).filter(|path| path.file_name() == config.file_name());
+        named.any(|path| canonical(path).is_ok_and(|path| path == *config))
     }
 }
 
@@ -99,7 +79,7 @@ mod tests {
         let folders = || [one.as_path(), two.as_path()].into_iter();
         let read = |paths: &[&PathBuf]| paths.iter().map(|&path| path.clone()).collect();
 
-        let configs = Configs::of(folders(), &BTreeSet::new());
+        let configs = Configs::of(folders(), None);
         assert_eq!(configs.files(), BTreeSet::from([above.as_path(), &own]));
         assert!(configs.fit(&one, &read(&[&one.join("lib.rs"), &above])));
         assert!(configs.fit(&two, &read(&[&own])));
@@ -111,7 +91,7 @@ mod tests {
             "Clippy checks no such package"
         );
 
-        let shared = Configs::of(folders(), &BTreeSet::from([rules.clone()]));
+        let shared = Configs::of(folders(), Some(&rules));
         assert!(shared.fit(&two, &read(&[&rules.join("clippy.toml")])));
         assert!(!shared.fit(&two, &read(&[&own])));
     }
