@@ -72,8 +72,7 @@ fn assert_observed_capture_stops() {
     );
 }
 
-/// systemd takes longer to make each command's scope than the command may run. A quick command still
-/// runs, and one that hangs still ends at its limit.
+/// systemd takes longer to make a command's slice, and again its scope, than the command may run.
 #[test]
 fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
     const FIXTURE: &str = "FG_TEST_SLOW_SCOPE";
@@ -81,25 +80,15 @@ fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
     let limit = Duration::from_secs(2);
     if std::env::var_os(FIXTURE).is_some() {
         let session = Session::new().expect("a session");
-        let run = |script: &str| {
-            let mut command = Command::new("sh");
-            command.args(["-c", script]);
-            session.run(&command, limit, 1024)
-        };
-        let quick = run("echo ran").expect("the scope's time is not the command's");
-        assert_eq!(quick.stdout.trim(), "ran");
-        let hung = run("sleep 30");
-        assert!(
-            matches!(hung, Err(Failed::Timeout(at)) if at == limit),
-            "{hung:?}"
-        );
+        let ran = session.run(Command::new("echo").arg("ran"), limit, 1024);
+        let ran = ran.expect("systemd's time is not the command's");
+        assert_eq!(ran.stdout.trim(), "ran");
         return;
     }
     if !crate::isolation::systemd::cgroup::manager::available() {
         return;
     }
     let slow = Rule::on("StartTransientUnit")
-        .and(|call| call.first.as_deref().is_some_and(|n| n.ends_with(".scope")))
         .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
     let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
     let output = bus

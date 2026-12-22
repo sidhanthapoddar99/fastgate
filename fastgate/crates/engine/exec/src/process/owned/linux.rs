@@ -73,7 +73,7 @@ pub(in crate::process) fn launch_in(
     let began = std::time::Instant::now();
     let prepared = prepare(pid);
     let placing = began.elapsed();
-    let deadline = deadline.and_then(|at| at.checked_add(placing));
+    let deadline = deadline.map(|at| crate::process::drain::later(at, placing));
     let result = prepared.and_then(|()| {
         let _held = lock(&LAUNCH);
         can_authorize(deadline).map_err(|e| fault(&e))?;

@@ -111,7 +111,8 @@ fn a_tree_whose_leaders_were_not_all_reaped_is_not_shown_retired() {
     }
 }
 
-/// systemd takes longer to make the producer's scope than the producer may run. It still runs, and
+/// systemd takes longer to make the producer's slice, and again its scope, than the producer may
+/// run. It still runs, and
 /// what is measured of it leaves the wait out.
 #[test]
 fn a_producer_waits_for_its_scope_on_no_time_of_its_own() {
@@ -170,7 +171,6 @@ fn a_producer_waits_for_its_scope_on_no_time_of_its_own() {
         return;
     }
     let slow = Rule::on("StartTransientUnit")
-        .and(|call| call.first.as_deref().is_some_and(|n| n.ends_with(".scope")))
         .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
     let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
     let folder = tempfile::tempdir().expect("a folder");

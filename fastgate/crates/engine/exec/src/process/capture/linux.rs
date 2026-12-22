@@ -418,7 +418,7 @@ impl Session {
         let spawned = std::cell::Cell::new(Instant::now());
         let kills = std::cell::Cell::new(None);
         let unplaced = std::cell::Cell::new(false);
-        // When the command's own limit ends, once the wait for its scope is left out.
+        // When the command's own limit ends, once the wait for its slice and scope is left out.
         let end = std::cell::Cell::new(deadline);
         // The scope ends as a whole on an OOM kill, and its count is taken, before the gate opens.
         let place = |pid| {
@@ -427,20 +427,16 @@ impl Session {
             };
             let began = Instant::now();
             let held = slice
-                .start_scope(pid)
+                .prepare(None)
+                .and_then(|()| slice.start_scope(pid))
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
-            end.set(deadline + began.elapsed());
+            end.set(drain::later(deadline, began.elapsed()));
             unplaced.set(held.is_err());
             kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
             Ok(())
         };
         authorize(owned::WorkPhase::Preflight, Some(deadline), &mut || Ok(()))
             .and_then(|()| {
-                if let Some(slice) = slice {
-                    slice
-                        .prepare(Some(deadline))
-                        .map_err(|why| fault(&io::Error::other(why)))?;
-                }
                 owned::launch_in(
                     || {
                         if Instant::now() >= deadline {
