@@ -60,6 +60,8 @@ pub(super) struct Early<'r, 'c> {
     /// The width every binary's `RUST_TEST_THREADS` names.
     pub threads: String,
     pub runtime: Vec<(String, String)>,
+    /// The folder of Rust's own shared libraries.
+    pub libdir: &'r Path,
     pub choice: Choice<'r>,
     pub allowed: &'r (dyn Fn(&CaseId) -> bool + Sync),
     pub member: &'r super::pool::slots::Member,
@@ -169,13 +171,9 @@ impl Early<'_, '_> {
         messages
             .artifacts
             .retain(|artifact| !artifact.is_test() || self.takes(artifact));
-        // A dynamic runtime needs a rustc call to place; such a target starts after its build.
-        if messages.needs_runtime(self.ctx) {
-            return None;
-        }
         let text = executable.to_str()?;
         let binary = messages
-            .binaries_now(self.ctx, self.metadata)
+            .binaries(self.ctx, self.metadata, self.libdir)
             .ok()?
             .into_iter()
             .find(|binary| binary.executable == text)?;

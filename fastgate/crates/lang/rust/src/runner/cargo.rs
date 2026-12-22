@@ -296,19 +296,20 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
+    libdir: &Path,
     stream: Option<&Stream<'_>>,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<BuiltTarget> {
     if let (Some(group), Some(own)) = (&settings.group, &planned.own) {
         let target = (settings, &**group, own);
-        let built = super::group::build(ctx, target, planned, stream, funding)?;
+        let built = super::group::build(ctx, target, planned, libdir, stream, funding)?;
         if let Some(built) = built {
             return Ok(built);
         }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
-    alone(ctx, settings, planned, (stream, funding))
+    alone(ctx, settings, planned, libdir, (stream, funding))
 }
 
 /// A build of the target's own packages, in its turn among the run's builds and as wide as the run's
@@ -317,6 +318,7 @@ fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     planned: &super::Planned<'_>,
+    libdir: &Path,
     (stream, funding): (Option<&Stream<'_>>, Option<&Funding>),
 ) -> fastgate_diag::Result<BuiltTarget> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
@@ -344,7 +346,7 @@ fn alone(
         held.inspect(super::held::Held::keep);
     }
     let build = if finished {
-        parsed.ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)?
+        parsed.ready(ctx, metadata, libdir)?
     } else {
         let error = parsed.first_error(|_| true).or_else(|| {
             compile_error::printed(&guarded.captured.stderr, &|text| ctx.launcher.redact(text))
@@ -560,77 +562,40 @@ impl BuildMessages {
             .map(|(_, error)| error.clone())
     }
 
-    /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place. The
-    /// test binary of a proc macro's own crate always does; a crate that only uses one does not.
-    pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
-        let of_macro = |artifact: &Artifact| {
-            let kinds = &artifact.target.crate_types;
-            artifact.is_test() && kinds.iter().any(|kind| kind == "proc-macro")
-        };
-        self.libraries.need_runtime() || self.artifacts.iter().any(of_macro) || prefers_dynamic(ctx)
-    }
-
-    /// The test binaries of every kept artifact, for binaries that need no dynamic runtime.
-    pub(super) fn binaries_now(
-        self,
-        ctx: &RunCtx<'_>,
-        metadata: &Metadata,
-    ) -> fastgate_diag::Result<Vec<Binary>> {
-        self.binaries(ctx, metadata, None)
-    }
-
-    /// The test binaries of every kept artifact, with the runtime libraries they may load. The
-    /// rustc call that finds those libraries proves the target's whole process tree retired, so
-    /// it runs behind the closed `quiet` gate of cases that start before the build ends.
+    /// The test binaries of every kept artifact, each with Rust's own library folder `libdir` on its
+    /// loader path.
     pub(super) fn ready(
         self,
         ctx: &RunCtx<'_>,
         metadata: &Metadata,
-        quiet: Option<&super::pool::quiet::Quiet>,
-        deadline: Instant,
+        libdir: &Path,
     ) -> fastgate_diag::Result<Build> {
-        let runtime = if self.needs_runtime(ctx) {
-            let _closed = quiet.map(|quiet| quiet.close(deadline));
-            Some(runtime_libdir(ctx, deadline)?)
-        } else {
-            None
-        };
-        self.binaries(ctx, metadata, runtime).map(Build::Ready)
+        self.binaries(ctx, metadata, libdir).map(Build::Ready)
     }
 }
 
-fn prefers_dynamic(ctx: &RunCtx<'_>) -> bool {
-    [
-        "CARGO_ENCODED_RUSTFLAGS",
-        "RUSTFLAGS",
-        "CARGO_BUILD_RUSTFLAGS",
-    ]
-    .into_iter()
-    .any(|name| {
-        let value = ctx.launcher.variable(name);
-        value.is_some_and(|value| value.contains("prefer-dynamic"))
-    })
-}
-
-fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<PathBuf> {
+/// The folder of Rust's own shared libraries, which Cargo names to every test it starts. It is asked
+/// before the build, so a binary that starts before its build ends has the variables of the built one.
+pub(super) fn runtime_libdir(
+    ctx: &RunCtx<'_>,
+    deadline: Instant,
+) -> fastgate_diag::Result<PathBuf> {
     let rustc = ctx
         .launcher
         .variable("RUSTC")
         .unwrap_or_else(|| "rustc".into());
-    let output = capture(
-        ctx,
-        &[rustc, "--print".into(), "target-libdir".into()],
-        &[],
-        deadline,
-        256 * 1024,
-    )?;
-    log_lines(ctx, &output.stderr);
-    let path = std::str::from_utf8(&output.stdout).ok().map(str::trim_end);
-    path.map(Path::new)
-        .filter(|path| {
-            output.end.exit == Some(0) && !output.end.killed && path.is_absolute() && path.is_dir()
-        })
-        .map(Path::to_owned)
+    let argv = [rustc, "--print".into(), "target-libdir".into()];
+    let said = match ctx.launcher.ask_plainly(&argv, ctx.run.timeout) {
+        Some(said) => Some(said),
+        None => {
+            let output = capture(ctx, &argv, &[], deadline, 256 * 1024)?;
+            log_lines(ctx, &output.stderr);
+            let ended = output.end.exit == Some(0) && !output.end.killed;
+            String::from_utf8(output.stdout).ok().filter(|_| ended)
+        }
+    };
+    said.map(|said| PathBuf::from(said.trim_end()))
+        .filter(|path| path.is_absolute() && path.is_dir())
         .ok_or_else(|| incomplete(ctx, "could not locate Rust's dynamic runtime libraries"))
 }
 
@@ -772,11 +737,11 @@ impl BuildMessages {
 }
 
 impl BuildMessages {
-    fn binaries(
+    pub(super) fn binaries(
         self,
         ctx: &RunCtx<'_>,
         metadata: &Metadata,
-        runtime_libdir: Option<PathBuf>,
+        libdir: &Path,
     ) -> fastgate_diag::Result<Vec<Binary>> {
         let mut tools = BTreeMap::new();
         let mut tests = BTreeMap::new();
@@ -850,7 +815,7 @@ impl BuildMessages {
                 ));
             }
         }
-        let loader = self.libraries.env(ctx, &profiles, runtime_libdir)?;
+        let loader = self.libraries.env(ctx, &profiles, libdir)?;
         tests
             .into_iter()
             .map(|(id, (executable, package, kind))| {

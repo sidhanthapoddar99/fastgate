@@ -31,6 +31,7 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     (settings, group, own): (&RustBuild, &RustGroup, &BTreeSet<String>),
     planned: &Planned<'_>,
+    libdir: &std::path::Path,
     stream: Option<&super::cargo::Stream<'_>>,
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
@@ -50,7 +51,6 @@ pub(super) fn build(
         return Ok(None);
     }
     let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
-    let quiet = stream.map(|stream| stream.quiet);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
     // Alone in this run, the target has nobody to leave Cargo's answer to.
     let shared_out = if group.only_held {
@@ -95,7 +95,7 @@ pub(super) fn build(
         finished,
         &mut parsed,
     ) {
-        Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline)?,
+        Outcome::Take => parsed.ready(ctx, metadata, libdir)?,
         Outcome::Alone(why) => {
             if !finished {
                 held().inspect(Held::forget);

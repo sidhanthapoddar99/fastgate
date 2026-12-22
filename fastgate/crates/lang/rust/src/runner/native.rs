@@ -46,8 +46,10 @@ impl RustRunner<'_> {
         }
         let planned = &planned;
         let quiet = pool::quiet::Quiet::default();
+        let libdir = cargo::runtime_libdir(ctx, deadline)?;
         let early = early::Early {
             ctx,
+            libdir: &libdir,
             quiet: &quiet,
             metadata,
             own: planned
@@ -277,6 +279,7 @@ impl RustRunner<'_> {
                 early.ctx,
                 &self.settings.build,
                 planned,
+                early.libdir,
                 stream,
                 self.funding.as_ref(),
             )
@@ -313,10 +316,6 @@ impl RustRunner<'_> {
         let allowed = |id: &CaseId| self.allowed(early.choice.filter, id);
         let checked = early::check(started, binaries, inventory, &allowed);
         let fail_fast = matches!(self.schedule, Schedule::FailFast);
-        if !checked.stale.is_empty() && (fail_fast || feed.stopped()) {
-            feed.discard();
-            return;
-        }
         if !checked.stale.is_empty() {
             early.ctx.launcher.note(&format!(
                 "native pool: {} test binaries started before the build ended did not match the \
@@ -324,6 +323,10 @@ impl RustRunner<'_> {
                 checked.stale.len(),
                 checked.why.join(", ")
             ));
+            if fail_fast || feed.stopped() {
+                feed.discard();
+                return;
+            }
         }
         feed.forget(&checked.stale);
         feed.rest(checked.rest);

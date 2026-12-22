@@ -1,6 +1,6 @@
 //! A test that loads a shared library finds it as it does under `cargo test`.
 
-use super::rust_pool::workspace;
+use super::rust_pool::{log, workspace};
 use crate::common::cargo::generate_lockfile;
 use crate::common::{fixture, target};
 use std::fs;
@@ -80,4 +80,58 @@ fn a_proc_macros_own_tests_find_rusts_runtime() {
     let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &no_path);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
+}
+
+/// Cargo names the folder of Rust's own libraries to every test, not only to those that load one.
+/// `quick`'s test starts while the macro crate's build script waits for it, so before Cargo built the
+/// macro's own test. Its variables are those of the built binary, so its one start counts.
+#[test]
+fn a_test_that_starts_before_a_proc_macros_own_test_is_built_runs_once() {
+    let sample = workspace(
+        "[share]\ncpu = '2'\n[target.app]\nrunner = 'rust'\npackages = ['quick', 'made']\n",
+        &[
+            (
+                "quick",
+                r#"#[test] fn quick() {
+    let name = if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
+    let path = std::env::var_os(name).unwrap();
+    let rusts = std::env::split_paths(&path).any(|dir| dir.parent().unwrap().parent().unwrap().ends_with("rustlib"));
+    assert!(rusts, "{path:?}");
+    marks::mark_and_wait(&format!("quick-{}", std::process::id()), 1);
+}
+"#,
+            ),
+            ("made", "#[test] fn it() {}\n"),
+        ],
+    );
+    let root = sample.dir.path();
+    let path = root.join("made/Cargo.toml");
+    let manifest = fs::read_to_string(&path).expect("manifest");
+    fs::write(&path, format!("{manifest}[lib]\nproc-macro = true\n")).expect("manifest");
+    fs::write(
+        root.join("made/build.rs"),
+        r#"fn main() {
+    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while !marks.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+"#,
+    )
+    .expect("build script");
+    generate_lockfile(root);
+    let home = sample.home.path().join("fastgate");
+    let queue = [crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY];
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &queue);
+    let log = log(target(&doc, "app"));
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert!(
+        log.contains("native pool: 1 of the cases started before the target's build ended"),
+        "{log}"
+    );
+    let starts = fs::read_dir(root.join("case-marks"))
+        .expect("marks")
+        .count();
+    assert_eq!(starts, 1, "{log}");
 }
