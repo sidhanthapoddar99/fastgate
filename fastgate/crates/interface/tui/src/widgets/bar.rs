@@ -147,13 +147,7 @@ pub(crate) fn allot(parts: &[u64], cells: u16) -> Vec<u16> {
 
 /// The five parts of a command as one bar.
 pub(crate) fn phases(t: &Theme, parts: &CommandParts, cells: u16) -> Vec<Span<'static>> {
-    let sizes = [
-        parts.waited_ms,
-        parts.ready_ms,
-        parts.built_ms,
-        parts.tested_ms,
-        parts.finished_ms,
-    ];
+    let sizes = Phase::ALL.map(|phase| phase.of(parts));
     if sizes.iter().all(|s| *s == 0) {
         return shown(vec![run(t.rail(), RAIL, usize::from(cells))]);
     }

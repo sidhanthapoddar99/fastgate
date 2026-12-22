@@ -2,7 +2,9 @@
 
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
-use crate::model::runs::{Silent, reuses_none, run_usual, run_written, runs_like, silent};
+use crate::model::runs::{
+    Silent, cases_of, reuses_none, run_usual, run_written, runs_like, silent,
+};
 use crate::model::speed::middle;
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::pages::{Tile, Told};
@@ -59,8 +61,7 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let counted: Vec<_> = ran.iter().filter_map(|t| t.cases.as_ref()).collect();
     let sum =
         |of: fn(&CaseCounts) -> u32| -> u64 { counted.iter().map(|c| u64::from(of(c))).sum() };
-    let of = |c: &&CaseCounts| c.passed + c.failed + c.skipped + c.not_run;
-    let some = counted.iter().map(of).any(|n| n > 0);
+    let some = counted.iter().any(|c| cases_of(c) > 0);
     match () {
         () if ran.is_empty() && !run.reused.is_empty() => {
             return told("—", "every target was reused");

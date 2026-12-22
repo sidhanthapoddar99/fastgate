@@ -2,6 +2,8 @@
 //! is neither a wait, a build nor a test is `Others` in a table and has one colour, so the four
 //! colours of a bar are the four columns of a table.
 
+use fastgate_status::CommandParts;
+
 /// A part of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -20,6 +22,17 @@ impl Phase {
         Phase::Tested,
         Phase::Finished,
     ];
+
+    /// How long it took of a run.
+    pub(crate) fn of(self, parts: &CommandParts) -> u64 {
+        match self {
+            Self::Waited => parts.waited_ms,
+            Self::Ready => parts.ready_ms,
+            Self::Built => parts.built_ms,
+            Self::Tested => parts.tested_ms,
+            Self::Finished => parts.finished_ms,
+        }
+    }
 
     /// Its fill, which tells it apart without colour.
     pub(crate) fn glyph(self) -> &'static str {

@@ -90,8 +90,6 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
     }
 }
 
-/// `old`: some rows are over a week old, and their date alone would make two of one day look the
-/// same.
 /// Which columns the list has room for, from the most to the fewest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Set {
@@ -114,7 +112,8 @@ pub(super) const BARS: [&str; 2] = ["· ░ ▓ █ ▒", "Where the time went"]
 const BAR: u16 = 9;
 
 /// The most columns the list holds with `BAR` cells left for the bar. Wide sets wait for a wide
-/// terminal, so a list beside its detail never takes them.
+/// terminal, so a list beside its detail never takes them. `old`: some rows are over a week old,
+/// and their date alone would make two of one day look the same.
 pub(super) fn set(cx: &Cx<'_>, old: bool) -> Set {
     if cx.narrow() {
         return Set::Few;

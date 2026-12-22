@@ -10,7 +10,7 @@ use crate::pages::analytics::sums::Sums;
 use crate::pages::analytics::timeline;
 use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::Role;
-use crate::widgets::label;
+use crate::widgets::{dash, label};
 use ratatui::text::{Line, Span};
 
 /// The column of the names at the left of each line.
@@ -112,30 +112,26 @@ pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-fn dash(cx: &Cx<'_>) -> Line<'static> {
-    Line::from(cx.theme.span(Role::Dim, "—"))
-}
-
 pub(in crate::pages::analytics) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
     let t = cx.theme;
     let h = s.habits.as_ref();
     let mut cells = vec![who(t, &s.name), Line::raw(fmt::number(s.sums.runs))];
     if !crate::pages::analytics::few(cx) {
         let sessions = h.and_then(|h| h.sessions).filter(|n| *n > 0);
-        cells.push(sessions.map_or_else(|| dash(cx), |n| Line::raw(fmt::number(n))));
+        cells.push(sessions.map_or_else(|| dash(t).into(), |n| Line::raw(fmt::number(n))));
         let each = h
             .zip(sessions)
             .map(|(h, n)| h.runs_in_sessions as f64 / n as f64);
-        cells.push(each.map_or_else(|| dash(cx), |e| Line::raw(format!("{e:.1}"))));
-        cells.push(
-            h.and_then(|h| h.gap_ms)
-                .map_or_else(|| dash(cx), |g| Line::raw(format!("~{}", fmt::took(g)))),
-        );
+        cells.push(each.map_or_else(|| dash(t).into(), |e| Line::raw(format!("{e:.1}"))));
+        cells.push(h.and_then(|h| h.gap_ms).map_or_else(
+            || dash(t).into(),
+            |g| Line::raw(format!("~{}", fmt::took(g))),
+        ));
     }
     cells.push(Line::raw(say::share(s.sums.red(), s.sums.runs)));
     cells.push(
         h.and_then(|h| h.to_green)
-            .map_or_else(|| dash(cx), |g| Line::raw(format!("{g:.1}"))),
+            .map_or_else(|| dash(t).into(), |g| Line::raw(format!("{g:.1}"))),
     );
     cells
 }

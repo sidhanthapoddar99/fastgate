@@ -106,7 +106,7 @@ fn doing(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
         waited_for(cx, q, r),
         inside(cx, r),
         last_runs(cx, r),
-        kind(cx, r),
+        kind(r),
     ];
     for (name, text) in said.into_iter().flatten() {
         lines.extend(told(cx.theme, name, &text, room.width, NAME));
@@ -135,7 +135,7 @@ fn does(r: &Running) -> Fact {
 type Fact = Option<(&'static str, String)>;
 
 /// What sets it apart from a full run, which needs no word.
-fn kind(_: &Cx<'_>, r: &Running) -> Fact {
+fn kind(r: &Running) -> Fact {
     let mut said = Vec::new();
     if r.class == "edit" {
         said.push("a quick run of a few tests, which goes ahead of full runs".to_owned());

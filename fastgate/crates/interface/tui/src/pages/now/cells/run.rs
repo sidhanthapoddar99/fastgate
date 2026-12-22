@@ -5,16 +5,13 @@ use crate::cx::{Cx, Width};
 use crate::fmt;
 use crate::pages::now::live::{self, Left};
 use crate::pages::now::say;
+use crate::run::SPINNER;
 use crate::say::fitting;
 use crate::theme::{Role, Theme};
 use crate::widgets::bar::against;
 use crate::widgets::dash;
 use fastgate_status::{QueueView, Running};
 use ratatui::text::{Line, Span};
-
-/// The frames of the running sign. It turns once per reading of the queue, so a sign that stands
-/// still says that the reading is old.
-const TURNS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub(in crate::pages::now) fn cells(
     cx: &Cx<'_>,
@@ -44,10 +41,9 @@ pub(in crate::pages::now) fn cells(
         widths.get(row.len()).copied().unwrap_or(0),
     ));
     row.push(Line::from(left(t, r, gone, cells(row.len()))));
-    let wide = cx.page == Width::Wide;
-    if wide {
-        row.push(threads(t, r, wide));
-        row.push(memory(t, r, wide));
+    if cx.page == Width::Wide {
+        row.push(threads(t, r));
+        row.push(memory(t, r));
         row.push(clock(cx, q.clock.read_at_ms.saturating_sub(r.running_ms)));
     }
     row
@@ -57,8 +53,10 @@ fn state(t: &Theme, q: &QueueView, r: &Running) -> Line<'static> {
     if !r.holder_alive {
         return Line::from(t.span(Role::Warn, "! stuck"));
     }
-    let turn = q.clock.read_at_ms / q.clock.every_ms.max(1) % TURNS.len() as u64;
-    let sign = TURNS[usize::try_from(turn).unwrap_or(0)];
+    // It turns once per reading of the queue, so a sign that stands still says that the reading is
+    // old.
+    let turn = q.clock.read_at_ms / q.clock.every_ms.max(1) % SPINNER.len() as u64;
+    let sign = SPINNER[usize::try_from(turn).unwrap_or(0)];
     // The box says that these run, so the sign alone is enough.
     Line::from(t.span(Role::Info, sign))
 }
@@ -123,19 +121,17 @@ fn left(t: &Theme, r: &Running, gone: u64, room: usize) -> Span<'static> {
     }
 }
 
-fn threads(t: &Theme, r: &Running, wide: bool) -> Line<'static> {
+fn threads(t: &Theme, r: &Running) -> Line<'static> {
     Line::from(match r.cpu_threads {
         None => t.span(Role::Dim, fmt::UNKNOWN),
-        Some(n) if !wide => t.span(Role::Text, fmt::threads(n)),
         Some(n) if r.threads >= 100 => t.span(Role::Text, format!("{n:.0} of {}", r.threads)),
         Some(n) => t.span(Role::Text, format!("{} of {}", fmt::threads(n), r.threads)),
     })
 }
 
-fn memory(t: &Theme, r: &Running, wide: bool) -> Line<'static> {
+fn memory(t: &Theme, r: &Running) -> Line<'static> {
     Line::from(match r.memory_now {
         None => t.span(Role::Dim, fmt::UNKNOWN),
-        Some(n) if wide => t.span(Role::Text, fmt::gib_of(n, r.memory)),
-        Some(n) => t.span(Role::Text, fmt::gib(n)),
+        Some(n) => t.span(Role::Text, fmt::gib_of(n, r.memory)),
     })
 }

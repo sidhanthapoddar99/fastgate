@@ -8,7 +8,7 @@ use crate::model::time::DAY_MS;
 use crate::model::totals::Window;
 use crate::theme::Role;
 use fastgate_status::outcome;
-use fastgate_status::{CommandDay, CommandRun, Part, TargetCost};
+use fastgate_status::{CaseCounts, CommandDay, CommandRun, Part, TargetCost};
 
 /// What stands in an argument whose value was hidden.
 const HIDDEN: &str = "[redacted]";
@@ -185,6 +185,12 @@ pub(crate) fn runs_like<'a>(r: &CommandRun, cx: &Cx<'a>) -> Vec<&'a CommandRun> 
     let like = &like[..like.partition_point(|at| work(&runs[*at]) == same)];
     let like = like.iter().map(|at| &runs[*at]);
     like.filter(|o| o.id != r.id).collect()
+}
+
+/// Every case a target counted, whatever became of it.
+pub(crate) fn cases_of(c: &CaseCounts) -> u64 {
+    let all = [c.passed, c.failed, c.skipped, c.not_run];
+    all.map(u64::from).iter().sum()
 }
 
 /// How long it stood in line. `None`: not known.
