@@ -128,8 +128,7 @@ fn a_first_run_with_the_inputs_of_a_red_one_elsewhere_says_that_it_left_no_pass(
     assert_ne!(code(&invoke(&f, &red, &search, &["run", "t"])), 0);
     let note = ran(&f, &here, &search);
     let why = note["why"].as_str().unwrap();
-    let same =
-        "and the last run in `.worktrees/slot-3` had the same inputs, but no pass of it counts here)";
+    let same = "and the last run in `.worktrees/slot-3` had the same inputs, but no pass of it counts here)";
     assert!(why.starts_with(&format!("{ALONE}, {same}")), "{note}");
     assert_eq!(note["compared_with"], red.display().to_string());
     assert!(note.get("changed").is_none(), "{note}");
