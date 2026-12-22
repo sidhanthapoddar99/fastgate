@@ -12,7 +12,6 @@ Busy machines
 
 - On Linux, fastgate now asks systemd itself, over a connection it keeps. Before, it started a `systemctl` or `busctl` process for nearly every question. A small lint run with two rustfmt units started 18 of them and now starts 1. This helps most while many runs keep systemd busy.
 - A run that starts right after another one gets all the threads the machine has free. Before, the CPU time of the run that had just ended could count as other programs' work, and the next run kept fewer threads for its whole life.
-- On a large machine a run gets memory for all of its threads. Before, no run got more than 32 GiB, so a machine with 96 threads ran at most 21 Rust tests at once. Past 32 GiB a run takes at most half of the memory that is free, and it never waits for that part. Where fastgate may use 64 GiB or less, nothing changes, and neither does it for runs with a pool of databases or copies.
 
 Runs
 
