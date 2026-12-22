@@ -211,6 +211,13 @@ impl Snapshot {
     }
 }
 
+/// The project's ignore rules, which decide which files a key counts.
+fn ignore_rules(loaded: &Loaded) -> Option<(String, String)> {
+    let rules = &loaded.project.fastignore;
+    let digest = || fastgate_base::hex::encode(rules.digest());
+    (!rules.is_empty()).then(|| (".fastignore".to_owned(), digest()))
+}
+
 /// What two looks compare at the handoff after shared steps, where the steps' own proof already
 /// kept every folder's stamp: the first two parts of a [`Snapshot::key`], without the folders'
 /// stamps, which move with any new name beside a read, such as a build folder a tool makes.
@@ -378,11 +385,7 @@ impl Reader<'_> {
         } else {
             Reach::default()
         };
-        let ignores = &loaded.project.fastignore;
-        if !ignores.is_empty() {
-            let digest = fastgate_base::hex::encode(ignores.digest());
-            facts.push((".fastignore".to_owned(), digest));
-        }
+        facts.extend(ignore_rules(loaded));
         let data_note = reach.data_note();
         // What the commands that start in the target's own context reached: its own, its hooks'
         // and those of the steps that start as it does.
@@ -414,13 +417,11 @@ impl Reader<'_> {
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
-        if check.is_none() {
-            if run.kind.suite().is_some()
-                && let Some(extra) =
-                    super::suites::inputs(run, listing, environment, python.as_deref())
-            {
-                files.extend(extra);
-            }
+        if check.is_none()
+            && run.kind.suite().is_some()
+            && let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+        {
+            files.extend(extra);
         }
         let test_files = super::suites::selected(run, listing, &mut files, &mut facts)?;
         let which = around::which(self.answers, asked, (environment, launched));
