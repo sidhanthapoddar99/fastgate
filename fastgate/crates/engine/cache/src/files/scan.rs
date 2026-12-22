@@ -105,6 +105,7 @@ pub(super) fn look(
         hashed: super::tests::HASHED.with(Arc::clone),
         until,
         observed: None,
+        first: false,
     }
 }
 

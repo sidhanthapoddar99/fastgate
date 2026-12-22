@@ -4,7 +4,7 @@ use super::Stop;
 use super::stamp::{Stamp, refused, unreadable};
 use crate::key::feed;
 use fastgate_base::forbidden;
-use fastgate_workspace::git::{Inherited, Repo};
+use fastgate_workspace::git::{ForLook, Inherited, LsFiles, Repo};
 use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -32,6 +32,35 @@ pub(super) struct Tree {
     pub(super) untracked: Arc<BTreeSet<String>>,
 }
 
+/// What Git lists in a tree: the index's rows, the folders it names whole and every file it
+/// would add.
+#[derive(Default)]
+struct Rows {
+    tracked: Vec<String>,
+    folders: Vec<String>,
+    loose: Vec<String>,
+}
+
+impl Rows {
+    fn of(listed: &LsFiles) -> Result<Self, Stop> {
+        Ok(Self {
+            tracked: texts(&listed.tracked)?,
+            folders: texts(&listed.folders)?,
+            loose: texts(&listed.untracked)?,
+        })
+    }
+}
+
+/// Git's output cut at each NUL.
+fn texts(bytes: &[u8]) -> Result<Vec<String>, Stop> {
+    let texts = bytes
+        .split(|&byte| byte == 0)
+        .filter(|text| !text.is_empty());
+    let texts = texts.map(|text| String::from_utf8(text.to_vec()));
+    (texts.collect::<Result<_, _>>())
+        .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
+}
+
 /// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
 /// but not these two files of Git's own.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,33 +79,35 @@ pub(super) enum Tracked {
 struct Answer(mpsc::Receiver<Option<Vec<u8>>>);
 
 impl Answer {
-    /// What Git printed, cut at each NUL.
-    fn wait(self, until: Instant) -> Result<Vec<String>, Stop> {
+    /// What Git printed.
+    fn bytes(self, until: Instant) -> Result<Vec<u8>, Stop> {
         let left = until.saturating_duration_since(Instant::now());
-        let bytes = match self.0.recv_timeout(left) {
-            Ok(Some(bytes)) => bytes,
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop::Late),
+        match self.0.recv_timeout(left) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(Stop::Late),
             _ => {
                 let why = "`git ls-files` could not answer for the checkout";
-                return Err(Stop::Refused(why.into()));
+                Err(Stop::Refused(why.into()))
             }
-        };
-        let texts = bytes
-            .split(|&byte| byte == 0)
-            .filter(|text| !text.is_empty());
-        let texts = texts.map(|text| String::from_utf8(text.to_vec()));
-        texts
-            .collect::<Result<_, _>>()
-            .map_err(|_| Stop::Refused("Git lists a path that is not UTF-8".into()))
+        }
+    }
+
+    /// What Git printed, cut at each NUL.
+    fn wait(self, until: Instant) -> Result<Vec<String>, Stop> {
+        texts(&self.bytes(until)?)
     }
 }
 
 impl Tree {
     fn ask(&self, args: &[&str]) -> Answer {
-        let repo = self.repo.clone();
         // A path is never read as a pattern.
-        let words = ["--literal-pathspecs", "ls-files", "-z"].iter().chain(args);
-        let words: Vec<String> = words.map(|&word| word.into()).collect();
+        self.run(&[&["--literal-pathspecs", "ls-files", "-z"], args].concat())
+    }
+
+    /// Git with `words`, in a thread, so a look stops waiting at its time.
+    fn run(&self, words: &[&str]) -> Answer {
+        let repo = self.repo.clone();
+        let words: Vec<String> = words.iter().map(|&word| word.into()).collect();
         let (send, receive) = mpsc::channel();
         // Without a thread there is no sender, which reads as no answer.
         let _ = thread::Builder::new().spawn(move || {
@@ -98,42 +129,47 @@ impl Tree {
         &mut self,
         index: &mut Sha256,
         until: Instant,
+        first: bool,
     ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
-        let rows = self
-            .ask(&[
-                "-v",
-                "--stage",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--directory",
-            ])
-            .wait(until)?;
-        let mut tracked = Vec::with_capacity(rows.len());
-        let mut loose = Vec::new();
-        for row in rows {
-            if let Some(path) = row.strip_prefix("? ") {
-                if path.ends_with('/') {
-                    self.folders.push(path.to_owned());
-                } else {
-                    loose.push(path.to_owned());
-                }
-                continue;
-            }
+        let rows = self.rows(until, first)?;
+        let mut tracked = Vec::with_capacity(rows.tracked.len());
+        for row in rows.tracked {
             feed(index, self.prefix.as_bytes(), row.as_bytes());
             let unknown = || Stop::Refused("Git's index has an entry of an unknown form".into());
             tracked.push(parse(&row).ok_or_else(unknown)?);
         }
-        if !self.folders.is_empty() {
-            // Expand only when Git collapsed at least one folder. Git decides
-            // nested repository boundaries and per-directory ignore rules.
-            loose = self.ask(&["--others", "--exclude-standard"]).wait(until)?;
-        }
+        self.folders.extend(rows.folders);
         if self.prefix.is_empty() {
-            Arc::make_mut(&mut self.untracked)
-                .extend(loose.iter().map(|p| p.trim_end_matches('/').to_owned()));
+            Arc::make_mut(&mut self.untracked).extend(
+                rows.loose
+                    .iter()
+                    .map(|p| p.trim_end_matches('/').to_owned()),
+            );
         }
-        Ok((tracked, loose))
+        Ok((tracked, rows.loose))
+    }
+
+    /// The checkout's rows. A `first` look takes the listing that a reader before it made, when no
+    /// look took it yet. Any other look asks Git, and the readers after it take that answer. A
+    /// submodule asks Git itself.
+    fn rows(&self, until: Instant, first: bool) -> Result<Rows, Stop> {
+        if !self.prefix.is_empty() {
+            return Rows::of(&self.listed(until)?);
+        }
+        if !first {
+            let reading = self.repo.reading();
+            let listed = self.listed(until)?;
+            return Rows::of(&self.repo.keep_look(reading, listed));
+        }
+        match self.repo.listing_for_look(until) {
+            ForLook::Taken(listed) => Rows::of(&listed),
+            ForLook::Late => Err(Stop::Late),
+            ForLook::Own(turn) => Rows::of(&turn.keep(self.listed(until)?)),
+        }
+    }
+
+    fn listed(&self, until: Instant) -> Result<LsFiles, Stop> {
+        LsFiles::read(|words| self.run(words).bytes(until))
     }
 
     /// Ignored files and directory roots. This query is independent of the

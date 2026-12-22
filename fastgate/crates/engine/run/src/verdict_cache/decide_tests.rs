@@ -387,7 +387,7 @@ fn keys_and_each_build(
     run: &mut Run<'_>,
     asked: &[(String, BTreeMap<String, String>)],
 ) -> ([Option<Bytes>; 4], EachBuild) {
-    let listing = run.moment(asked).expect("a look at the checkout");
+    let listing = run.moment(asked, false).expect("a look at the checkout");
     let jobs = run.prepare_jobs(asked);
     let before = run.take(&jobs, &listing).remove(0).expect("a snapshot");
     let (job, loaded) = (&jobs[0], run.loaded);
@@ -547,6 +547,22 @@ fn file_edited_between_looks_refuses_only_its_readers() {
     assert!(notes["b"].1.state == VerdictState::Fresh);
     assert!(notes["c"].1.state == VerdictState::Reused);
     assert!(notes["d"].1.state == VerdictState::Reused);
+}
+
+/// Only a decision whose passes a later look confirms starts from a listing a reader made.
+#[test]
+fn a_look_that_nothing_confirms_lists_the_files_as_they_are() {
+    let names = vec!["a".to_owned()];
+    let checkout = Checkout::new(names, |_| "ab.txt");
+    let repo = fastgate_workspace::git::Repo::open(&checkout.loaded.root).unwrap();
+    repo.listing().unwrap();
+    checkout.write("came-later.rs", "// x\n");
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let run_dir = checkout.claim("failed");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
+    let listing = run.moment(&checkout.asked(&checkout.names), false).unwrap();
+    assert!(listing.files().file(Path::new("came-later.rs")).is_some());
 }
 
 /// Whatever runner a match is of, the run checks one of them all, and a later decision none.

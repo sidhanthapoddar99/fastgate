@@ -194,7 +194,8 @@ impl<'a> Run<'a> {
         if multiple.is_empty() && self.try_apply_handoff(asked, &mut decided) {
             return decided;
         }
-        let lookups = match self.moment(asked) {
+        // Each pass found is confirmed by a later look before it is reused.
+        let lookups = match self.moment(asked, true) {
             Ok(lookups) => lookups,
             Err(why) => {
                 for (target, _) in asked {
@@ -241,7 +242,7 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return digests;
         }
-        let Ok(listing) = self.moment(asked) else {
+        let Ok(listing) = self.moment(asked, false) else {
             return digests;
         };
         let jobs = self.prepare_jobs(asked);
@@ -273,27 +274,24 @@ impl<'a> Run<'a> {
     }
 
     /// The checkout now. A later decision of one run asks what moved since the one before, and
-    /// shares its look when nothing did.
+    /// shares its look when nothing did. `confirmed` says that a later look confirms every answer
+    /// taken from this one, as for a pass that is reused.
     pub(super) fn moment(
         &mut self,
         asked: &[(String, BTreeMap<String, String>)],
+        confirmed: bool,
     ) -> Result<Listing<'a>, Unkeyable> {
         let place = Arc::clone(&self.place);
+        let names = || asked.iter().map(|(name, _)| name.as_str());
+        let project = &self.loaded.project;
         let listing = match self.files.take() {
-            None if self.checked.is_empty() => Listing::look_scoped(
-                place,
-                until(),
-                &self.loaded.project,
-                asked.iter().map(|(name, _)| name.as_str()),
-            ),
-            None => Listing::look(place, until()),
-            Some(files) if self.checked.is_empty() => Listing::after_scoped(
-                place,
-                &files,
-                until(),
-                &self.loaded.project,
-                asked.iter().map(|(name, _)| name.as_str()),
-            ),
+            None if self.checked.is_empty() => {
+                Listing::look_scoped(place, until(), project, names(), confirmed)
+            }
+            None => Listing::look(place, until(), confirmed),
+            Some(files) if self.checked.is_empty() => {
+                Listing::after_scoped(place, &files, until(), project, names(), confirmed)
+            }
             Some(files) => Listing::after(place, &files, until()),
         }?;
         self.files = Some(Arc::clone(listing.files()));

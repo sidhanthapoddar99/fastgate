@@ -236,9 +236,8 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     // and ignored directory listings for this multi-worker cold run.
     // Config discovery adds one tracked .fastignore listing and one
     // batched check-ignore per invocation, shared with the workers.
-    // The package check lists the checkout once beside the run, because a
-    // run without a base keeps no listing in the coordinator.
-    assert_eq!(counts["git_processes"].as_u64(), Some(32), "{counts:?}");
+    // The package check and the first look of the checkout share one listing.
+    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -279,8 +278,8 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    // One of them is the package check's listing beside the run.
-    assert_eq!(counts["git_processes"].as_u64(), Some(13), "{counts:?}");
+    // The package check and the first look share one listing.
+    assert_eq!(counts["git_processes"].as_u64(), Some(12), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
@@ -309,12 +308,13 @@ fn assert_changed_lane(fixture: &Fixture) {
     assert!(has_stage(&changed, "selection"));
     assert_no_nested_stage(&changed, "selection");
     // The changed lane alone reaches a worker. Each process that picks opens the checkout
-    // once and takes the tracked names from the same comparison.
+    // once and takes the tracked names from the same comparison, whose listing its first look
+    // of the checkout takes too.
     assert_eq!(changed["targets"].as_array().unwrap().len(), 1, "{changed}");
     assert_eq!(changed["targets"][0]["name"], "alpha", "{changed}");
     let counts = &changed["counts"];
     assert_eq!(counts["input_snapshots"].as_u64(), Some(3), "{counts}");
-    assert_eq!(counts["git_processes"].as_u64(), Some(31), "{counts}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(27), "{counts}");
 }
 
 #[test]
