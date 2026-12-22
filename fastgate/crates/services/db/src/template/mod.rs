@@ -344,20 +344,20 @@ fn exists(mgmt: &mut Conn, name: &str, password: &str) -> fastgate_diag::Result<
 fn build_name(name: &str, tail: &str) -> fastgate_diag::Result<String> {
     let suffix =
         crate::wire::random_hex(4).map_err(|e| failed(format!("no random suffix: {e}")))?;
-    Ok(format!(
-        "{}{}_{suffix}{tail}",
-        ident::BUILD_PREFIX,
-        &name[ident::TEMPLATE_PREFIX.len()..]
-    ))
+    Ok(format!("{}{suffix}{tail}", build_prefix(name)?))
+}
+
+/// What the names of the template `name`'s builds start with.
+fn build_prefix(name: &str) -> fastgate_diag::Result<String> {
+    let key = name
+        .strip_prefix(ident::TEMPLATE_PREFIX)
+        .ok_or_else(|| failed(format!("{name} is not a template's name")))?;
+    Ok(format!("{}{key}_", ident::BUILD_PREFIX))
 }
 
 /// Builds of this key that a killed builder left. The caller holds the key's lock, so none is live.
 fn drop_stale_builds(mgmt: &mut Conn, name: &str, password: &str) -> fastgate_diag::Result<()> {
-    let prefix = format!(
-        "{}{}_",
-        ident::BUILD_PREFIX,
-        &name[ident::TEMPLATE_PREFIX.len()..]
-    );
+    let prefix = build_prefix(name)?;
     let rows = mgmt
         .query(&format!(
             "SELECT datname FROM pg_database WHERE starts_with(datname, {})",
@@ -394,7 +394,12 @@ pub(crate) fn drop_ended_builds(
             ))
         });
     match taken {
-        Ok(_) => drop_stale_builds(mgmt, name, password),
+        Ok(_) => {
+            // The limit was for the lock alone: a drop may wait longer.
+            mgmt.execute("RESET lock_timeout")
+                .map_err(|e| sql_error("end the lock's time limit", &e))?;
+            drop_stale_builds(mgmt, name, password)
+        }
         Err(crate::wire::PgError::Server { code, .. }) if code == LOCK_NOT_AVAILABLE => Ok(()),
         Err(e) => Err(sql_error("take the template's build lock", &e)),
     }
@@ -459,4 +464,17 @@ pub fn retire(mgmt: &mut Conn, name: &str, password: &str) -> fastgate_diag::Res
 
 fn failed(cause: String) -> Box<Diagnostic> {
     Diagnostic::error(&code::TEMPLATE_FAILED, cause).boxed()
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::build_prefix;
+
+    #[test]
+    fn only_a_templates_name_has_builds() {
+        assert_eq!(build_prefix("fgt_key").expect("a template"), "fgb_key_");
+        for other in ["", "fg", "app", "fgb_key_1"] {
+            assert!(build_prefix(other).is_err(), "{other}");
+        }
+    }
 }
