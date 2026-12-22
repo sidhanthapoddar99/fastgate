@@ -30,19 +30,6 @@ const CREATED_PROPERTIES: &[&str] = &[
 ];
 
 impl SliceOwnership {
-    fn inactive_owned_record(&self, output: &str) -> bool {
-        let Self::Owned {
-            invocation, inode, ..
-        } = self
-        else {
-            return false;
-        };
-        property(output, "ActiveState") == Some("inactive")
-            && property(output, "Job") == Some("")
-            && property(output, "InvocationID") == Some(invocation)
-            && property(output, "ControlGroupId").and_then(|id| id.parse().ok()) == Some(*inode)
-    }
-
     fn inactive_created_record(&self, output: &str) -> bool {
         let Self::Created { claim } = self else {
             return false;
@@ -346,13 +333,15 @@ impl Slice {
             };
         }
         // A failed descendant can make systemd keep the stopped slice and its last IDs.
-        if (owned.inactive_owned_record(output) || owned.inactive_created_record(output))
-            && self.cgroup_missing()?
-        {
+        if owned.inactive_created_record(output) && self.cgroup_missing()? {
             return Ok(());
         }
-        let (SliceOwnership::Owned { invocation, .. }, group) = self.pin_for_stop(owned, output)?
-        else {
+        // Another collector, or the manager, can remove the slice after the manager answered. The
+        // kernel unlinks only an empty cgroup, so the recorded one being gone is the retirement.
+        let Some((pinned, group)) = self.pin_for_stop(owned, output)? else {
+            return Ok(());
+        };
+        let SliceOwnership::Owned { invocation, .. } = pinned else {
             return Err(RetirementError::new(
                 RetirementStage::Pin,
                 "the manager did not bind the slice to an invocation",
@@ -367,11 +356,13 @@ impl Slice {
             .map_err(|why| RetirementError::new(RetirementStage::UnlinkRead, why.to_string()))
     }
 
+    /// `None` when the cgroup that a verified record names is gone. A claim without that record
+    /// cannot tell a cgroup that is gone from one still to come, so there it is an error.
     fn pin_for_stop(
         &self,
         owned: &SliceOwnership,
         output: &str,
-    ) -> Result<(SliceOwnership, OwnedFd), RetirementError> {
+    ) -> Result<Option<(SliceOwnership, OwnedFd)>, RetirementError> {
         match owned {
             SliceOwnership::Claimed { .. } | SliceOwnership::Unverified => {
                 Err(RetirementError::new(
@@ -387,7 +378,8 @@ impl Slice {
                         RetirementStage::Pin,
                         "the manager did not identify the cgroup created for this claim",
                     )
-                }),
+                })
+                .map(Some),
             SliceOwnership::Owned { invocation, .. } => {
                 if property(output, "InvocationID") != Some(invocation) {
                     return Err(RetirementError::new(
@@ -396,9 +388,9 @@ impl Slice {
                     ));
                 }
                 let pin = owned
-                    .pin(&self.dir)
-                    .map_err(|why| RetirementError::new(RetirementStage::Pin, why))?;
-                Ok((owned.clone(), pin))
+                    .pin_if_present(&self.dir)
+                    .map_err(|why| RetirementError::new(RetirementStage::Pin, why.to_string()))?;
+                Ok(pin.map(|pin| (owned.clone(), pin)))
             }
         }
     }
