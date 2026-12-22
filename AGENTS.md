@@ -57,7 +57,7 @@ These rules decide every trade-off in a change to fastgate. They come before how
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target or typecheck, Clippy or rustfmt unit answers from its last pass. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target, lint, format or typecheck unit answers from its last pass. |
 | App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/`, gate target `fastgate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-analytics` |
@@ -156,7 +156,7 @@ Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stac
 | check the uncommitted change | `fastgate gate`; `--delta main` for the branch's commits, `--all` when the lead asks for the whole ladder |
 | land a branch | `fastgate merge <branch>`, only when the maintainer authorizes the merge |
 
-Commit an edit to `fastgate.toml` or `.fastgate/` before you time a run, because no pass is stored while they differ from `HEAD`.
+Commit an edit to `fastgate.toml` or `.fastgate/` before you time a run, because no pass is reused while they differ from `HEAD`.
 
 `fastgate gate`'s lint rung runs rustfmt and Clippy. Typecheck runs Clippy for the host and each cross target. The test rung runs the tests the change reaches. The check rung runs `fastgate check` and `ctl check`: the repository layout, environment contract and source checks. Exit 3 means a check could not run, and it is never green.
 

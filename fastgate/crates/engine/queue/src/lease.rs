@@ -2,7 +2,7 @@
 
 mod external;
 mod growth;
-pub use growth::CapacityEvents;
+pub use growth::{CapacityEvents, Use};
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
@@ -35,6 +35,11 @@ pub struct Lease {
     waited: Duration,
     /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
     pub(crate) watch: Option<crate::launch::Watch>,
+    /// Whether its command gives way to the other programs of the machine.
+    pub(crate) low: bool,
+    /// The threads the verified enclosing registration still had when this was read, where they
+    /// are fewer than its grant.
+    remaining: Option<u32>,
 }
 
 impl Lease {
@@ -52,16 +57,23 @@ impl Lease {
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
         if record.registered == Some(registration.seq)
-            && remaining
-                < record
-                    .remaining_threads
-                    .or(record.expanded_threads)
-                    .unwrap_or(self.threads())
+            && remaining < record.charged_width(self.threads())
         {
             record.remaining_threads = Some(remaining);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())
+    }
+
+    /// The most threads the run may ever use on the memory it has.
+    pub fn width_limit(&self) -> u32 {
+        self.record.width_limit(self.runner_memory)
+    }
+
+    /// The threads that are left of the grant: fewer than it once the run gave some to another.
+    pub fn threads_left(&self) -> u32 {
+        self.remaining
+            .map_or(self.threads(), |left| left.min(self.threads()))
     }
 
     pub(crate) fn held(
@@ -86,6 +98,8 @@ impl Lease {
             covered_claims: Vec::new(),
             waited,
             watch: Some(watch),
+            low: queue.low,
+            remaining: None,
         }
     }
 
@@ -157,12 +171,17 @@ impl Lease {
         self.record.ticket.explicit_share()
     }
 
+    /// The CPU class the run's own unit is weighted for.
+    pub(crate) fn cpu_class(&self) -> fastgate_exec::isolation::types::CpuClass {
+        crate::launch::cpu_class(self.record.ticket.who.class, self.low)
+    }
+
     /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
         crate::machine::units::systemd::lease::applied(
             root,
             self.runner_memory(),
-            crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
+            crate::scope::weight(self.cpu_class()),
         )
     }
 
@@ -430,6 +449,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     };
     launch.apply_width(&mut record)?;
     let runner_memory = launch.runner_memory(&record)?;
+    let remaining = launch.remaining_threads;
     if launch.external_memory.is_some() {
         verify_capture_scope(launch, runner_memory)?;
     }
@@ -444,6 +464,8 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         covered_claims: Vec::new(),
         waited: Duration::ZERO,
         watch: None,
+        low: queue.low,
+        remaining,
     }))
 }
 

@@ -84,6 +84,10 @@ pub(in crate::commands) struct Tests<'a> {
     /// Whether the gate checks everything, so that its targets that always run matter to a later
     /// gate: they keep a pass here, and may be answered from one before the gate asks the queue.
     pub whole: bool,
+    /// The commit checked out, `None` when it could not be read.
+    pub commit: Option<&'a str>,
+    /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
+    pub borrows: bool,
 }
 
 impl Tests<'_> {
@@ -161,6 +165,7 @@ impl Tests<'_> {
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
+            let work = (work, self.borrows);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }
@@ -179,12 +184,11 @@ impl Tests<'_> {
         let command = test_command(self.args, self.picked, self.whole);
         let run = RunId::generate();
         let opened = Checkout::new(&self.loaded.root);
-        let commit = super::head_of(&opened);
         let selection = &self.picked.targets;
         then(&machine::Work {
             selection,
             answered,
-            commit: commit.as_deref(),
+            commit: self.commit,
             worker_command: Some(&command),
             reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)

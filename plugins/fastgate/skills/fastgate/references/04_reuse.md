@@ -9,7 +9,8 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 - What counts as a change
 - The reads table (`.fastgate/reads.toml`)
 - Targets that always run
-- Typecheck units
+- Lint, format and typecheck units
+- A gate with nothing else to run
 - What fastgate does not see
 - How fastgate checks itself
 - Runs over a change: Rust and Go packages
@@ -25,7 +26,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
 
    | The `cache:` line says | Do this |
    |---|---|
-   | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
+   | commit `x` before relying on its boundaries, or on its ignore rules | Review the file named in the message, then commit it. From 0.6.0 the pass that this run stored answers after that commit. Its bytes must match the committed version at `HEAD` or the result of Git’s checkout conversion |
    | the ignored `x` was read and changed during the command (FG6038) | If this target alone writes `x` during its run, commit the `rewrites` line the warning prints. If `x` is a cache, add the suggested path to `.fastignore`. See § What counts as a change |
    | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `.fastignore` |
@@ -35,7 +36,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does. Until then the target runs every time, and other targets that need the same steps go on |
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
-   | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result. A whole gate can still answer for it, § Targets that always run |
+   | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result. A whole gate can still answer for it, § A gate with nothing else to run |
    | the project driver selects its own test inputs | Leave it. A `launcher` that ends in `{args}` picks its own files, so the target runs each time |
 
 3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
@@ -61,15 +62,15 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
-| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Typecheck, Clippy and rustfmt units) |
-| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Typecheck, Clippy and rustfmt units) |
+| a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Lint, format and typecheck units) |
+| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Lint, format and typecheck units) |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
 | To turn reuse off for | Use |
 |---|---|
 | one run | `--no-cache`, which also saves no pass for the next run |
-| one target or unit | `cache-inputs = "never"` |
+| one target or unit | `cache-inputs = "never"`. From 0.6.0 a gate can still answer for a target (§ A gate with nothing else to run) |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
 | the packages of a Rust target, but not whole targets | `[cache] reuse = "whole"` |
 
@@ -95,7 +96,7 @@ This is a promise about every occurrence of that bare name in that script. Check
 
 A parsed launch still counts and another script gets no exemption. A parent can run a diagnostic that a child writes. A catch handler can execute the message of a thrown error. Verify the caller before declaring a name in either one. Use exact project-relative script paths and bare names. The scanner applies declarations to parsed shell and JavaScript or TypeScript scripts. After a run, `fastgate why TARGET` names the declaration it used. `fastgate check` warns with FG4025 when a file or word disappears.
 
-Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
+Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. Git checkout conversions such as CRLF are accepted. This includes files that define boundaries, root filters, output exclusions, the target's assignment or its reads. While one of these files differs from `HEAD`, every target whose boundaries it helps to declare runs fresh. From 0.6.0 such a run stores its pass, and the commit of exactly those files makes it count: gate, commit, and the next gate reuses. A target with `needs` is the exception: it stores no pass until the files are committed, because its steps could write a file that only the draft counts. Before 0.6.0 it stored none, so the gate after the commit ran everything again. An edit that you take back finds the passes from before it. Commit the reviewed files through the project's usual workflow.
 
 A pass rests on two looks at the files the target counts, one before its run and one after. On Linux, while a boundary's test runs fresh, fastgate also watches the files that nobody named: files that Git ignores, that were there when the target started, that its key leaves out, and that no role claims. An input of the key, an `include`, a `rewrites` file, a file a build tool named, a tool's cache, a build's output folder and fastgate's own state are not watched. The kernel names no reader, so what the watch sees does only this:
 
@@ -371,13 +372,13 @@ Set it only when each of these holds:
 
 Also name the images when the tests start containers from their own code, as Testcontainers does. fastgate does not see those containers, so without the list it keeps the pass although the image changed.
 
-When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule.
+When a target with `container-images` has to run, it takes nothing from a tool's own cache of results made on another image: `go test` gets `-count=1`, added to the project's own `GOFLAGS`, and CTest programs run again. A step that such a target needs runs under the same rule. When `go env GOFLAGS` fails, a target or step whose command is `go` stops (FG6024). Any other command runs with `GOFLAGS` unchanged and a warning, and a target with `container-images` then keeps no pass.
 
 fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the target's own command names that one, always in the target's own environment, because its tests can start containers themselves. A step's command only adds to that: an engine it names is asked as well, in the step's environment, and never replaces the target's. So a target whose only Podman use is in a step still needs Docker to answer for its images. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
 Known limit: when a step starts its containers through a helper that names no engine, such as a `start-db` script, and the step's environment reaches another Docker daemon than the target's, fastgate asks for the images only on the target's daemon. A change to the image on the step's daemon alone then keeps the pass. Give the step and the target the same `DOCKER_HOST`, or name the engine in the step's own command.
 
-## Typecheck, Clippy and rustfmt units
+## Lint, format and typecheck units
 
 From 0.4.2, check `fastgate why <unit>` before investigating a `tsc` pass. If fastgate chose Bun, its version counts in the pass. The gate checks without saved compiler state. A failed check clears both kinds of passes and the saved state.
 
@@ -411,17 +412,20 @@ Trap: a warning is a finding, also when it does not fail the unit. A unit that a
 
 For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ignore = true` leaves nothing out.
 
-## Targets that always run
+## A gate with nothing else to run
 
-A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the run that made it. So a gate on an unchanged tree ends at once.
+A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the gate that ran it. A green `fastgate run` of the target keeps no such result. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
 
-The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. Run `fastgate gate --all --no-cache` when that matters, such as before a release.
+The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
+
+The commands may call `git`, `docker`, `kubectl`, `ssh` or a database session: Git's state counts, and the rest may be up to 24 hours old. Trap: a command or a script it calls that holds an option such as `pytest --lf` or `--failed` runs every time, because a green run of only the tests that failed last says nothing about the others.
 
 Any of these makes the target run again:
 
 - a change of any file in the checkout, also one that no target names, and of any ignored file, by its size, time or mode. Only what `.fastignore` leaves out does not count;
 - a change in Git's own state: a commit, a branch or a tag, also one made in another worktree, a setting, an attributes file, a new Git version;
-- a red run of the target, in any worktree and by any command;
+- a red run of the target or of a step it needs, in any worktree and by any command;
+- any other start of the target in this checkout, also one that was stopped or killed, or a green `fastgate run`. The old result goes before the target's first process starts, and only a green gate keeps a new one. A run stopped while it still waits in the queue started nothing, so the result stays;
 - another fastgate program, or 24 hours. A reuse does not start the 24 hours again.
 
 ```toml
@@ -435,7 +439,7 @@ cache-inputs = "never"   # its answer depends on the whole Git history
 
 Traps:
 
-- A target that writes into the checkout during its run, an ignored cache included, keeps no such result, and nor do the targets that ran beside it. `fastgate why <target>` names what moved. Name a cache that no check reads in `.fastignore`.
+- A target that writes into the checkout during its run, an ignored cache included, keeps no such result, and nor do the targets that ran beside it. `fastgate why <target>` names what moved. Name a cache that no check reads in `.fastignore`. That holds for a tool you run by hand too: a `.ruff_cache/` that your editor's Ruff writes makes the next gate run these targets again.
 - A gate that built something moved ignored files. Its next gate runs these targets once more, and the one after ends at once.
 - `[cache] reuse = false`, `gate --test-all` and `gate --test-target` neither use nor keep such a result. Nor does a unit of a lint or type tool with the key, such as Clippy: it runs each time.
 
@@ -462,7 +466,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 |---|---|---|
 | FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `.fastignore` |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
-| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a test read it and it changed during the run | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
+| FG6038, warning | an ignored file that was there when the target started changed while it ran, or a program read it and it changed during the run. What Cargo keeps for itself in a build folder, such as `.rustc_info.json`, never counts here | Commit the `rewrites` line the warning prints if the target alone writes the file. Add the suggested path to `.fastignore` if no test reads it |
 | FG2048, warning | a test opened an ignored file that no input names. Its content is now part of the pass | Restore it with a `!` rule in `.fastignore` if tests need it. Exclude it only if no check depends on it |
 | FG2051, warning | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 
@@ -544,7 +548,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 
 | Shared | How |
 |---|---|
-| Passes | A pass answers in every worktree whose files, tools, packages and variables are the same. Set `path-independent = false` on a target whose result depends on the checkout's own path |
+| Passes | A pass answers in every worktree whose files, tools, packages and variables are the same, for a test target, a command unit and a lint or type unit alike. Set `path-independent = false` on a target whose result depends on the checkout's own path |
 | The project's limits | `[share]` caps what all worktrees hold at once (`06_queue-and-status.md`) |
 | Rust builds | Linked worktrees take turns on build folders in fastgate's home, so a new one compiles no outside crate again (`02_config.md` § Rust targets) |
 | Go builds | The build cache lies at `cache/<project>/go` in the home. `trimpath = false` or your own `GOCACHE` changes this |
@@ -552,7 +556,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 | Not shared | Why |
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
-| Native lint and format results | These units always run, in every worktree. A command unit's pass is shared as a test target's is |
+| The result a gate keeps for a target with `cache-inputs = "never"` | It counts everything in its own checkout, so the first gate in a new worktree runs the target |
 | CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |

@@ -283,8 +283,8 @@ impl Driver<'_, '_> {
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         let (send, receive) = mpsc::channel();
+        let mut charge = charge::Charge::new(self, batch, send.clone());
         let result = thread::scope(|scope| {
-            let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
@@ -384,6 +384,7 @@ impl Driver<'_, '_> {
                         })?;
                     } else {
                         batch.suites.leave(|_| false).map_err(fault)?;
+                        charge.drain(self, batch);
                     }
                     if Instant::now() >= next_sample {
                         let probes = batch.active.keys().filter_map(|id| {
@@ -433,9 +434,12 @@ impl Driver<'_, '_> {
                     failure.0.extend(why.0);
                 }
             }
+            if let Err(why) = charge.finish(self, batch) {
+                failure.0.extend(why.0);
+            }
             return Err(failure);
         }
-        Ok(())
+        charge.finish(self, batch)
     }
 
     fn start_ready(

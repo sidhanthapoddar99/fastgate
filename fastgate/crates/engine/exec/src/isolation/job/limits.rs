@@ -15,12 +15,16 @@ pub const FAIR_SHARE_REFUSAL: u32 = 50;
 pub const EDIT_WEIGHT: u16 = 5;
 /// The CPU rate weight of a suite's Job: the lowest, so on a busy CPU the edit loop runs first.
 pub const SUITE_WEIGHT: u16 = 1;
+/// The CPU rate weight of a low edit run's Job, still ahead of a suite. A low suite has no lower
+/// weight to take, so only its processes' priority tells it from a usual one.
+const LOW_EDIT_WEIGHT: u16 = 2;
 
 /// The CPU rate weight of a run of `class`, on Windows' scale of 1 to 9.
 pub const fn weight(class: CpuClass) -> u16 {
     match class {
         CpuClass::Edit => EDIT_WEIGHT,
-        CpuClass::Suite => SUITE_WEIGHT,
+        CpuClass::Suite | CpuClass::LowSuite => SUITE_WEIGHT,
+        CpuClass::LowEdit => LOW_EDIT_WEIGHT,
     }
 }
 
@@ -143,6 +147,8 @@ mod tests {
     fn a_suite_yields_to_the_edit_loop() {
         assert_eq!(weight(CpuClass::Edit), 5);
         assert_eq!(weight(CpuClass::Suite), 1);
+        assert_eq!(weight(CpuClass::LowEdit), 2);
+        assert_eq!(weight(CpuClass::LowSuite), 1);
     }
 
     #[test]

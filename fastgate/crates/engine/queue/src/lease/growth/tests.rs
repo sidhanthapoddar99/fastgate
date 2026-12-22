@@ -143,6 +143,7 @@ fn capacity_notices_ignore_reads_and_heartbeats_but_wake_on_peer_releases() {
     assert!(wakes(close(AccessMode::Write), "leases/peer.json"));
     assert!(wakes(modify, "leases/peer.json"));
     assert!(wakes(remove, "tickets/peer.json"));
+    assert!(wakes(create, "tickets/peer.json"), "a new waiter");
     assert!(wakes(remove, "leases/peer.json"));
     for kind in [create, rename, modify] {
         assert!(wakes(kind, "leases/peer.run"), "{kind:?}");

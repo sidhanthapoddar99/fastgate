@@ -30,6 +30,12 @@ impl App {
                     let rows = crate::shell::over::file::rows(self.size);
                     super::file::scroll_by(file, by, rows);
                 }
+                if let Some(preview) = &mut page.advice {
+                    let rows = crate::shell::over::advice::rows(self.size);
+                    // The first line in view goes no further than fills the box.
+                    let tops = preview.offers.len().saturating_sub(rows) + 1;
+                    preview.top = moved(preview.top, tops, rows, by);
+                }
                 if let Some(choice) = &mut page.choice {
                     super::setting::pick_by(choice, by);
                 }

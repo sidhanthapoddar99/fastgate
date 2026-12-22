@@ -148,6 +148,9 @@ impl World {
                 };
                 assert!(!self.lost, "something started after a loss: {self:?}");
                 next.at[n] = At::Runs(room);
+                let slots = next.used().slots;
+                let within = room.slots == 0 || slots <= next.table.slots;
+                assert!(within, "{slots} after a start: {next:?}");
             }
             Err(why) => {
                 assert!(self.lost, "{why}: {self:?}");
@@ -209,7 +212,7 @@ impl World {
             }
         }
         if self.wide {
-            let mut next = self.told("coordinator", Ask::Width { slots: 1 });
+            let mut next = self.told("coordinator", Ask::Width { slots: Some(1) });
             next.wide = false;
             worlds.push(next);
         }
@@ -240,14 +243,23 @@ impl World {
         !asks.is_empty()
     }
 
+    /// What all that runs uses.
+    fn used(&self) -> Room {
+        let mut used = Room::default();
+        for at in &self.at {
+            if let At::Runs(room) = at {
+                used.slots += room.slots;
+                used.bytes += room.bytes;
+            }
+        }
+        used
+    }
+
     fn check(&self, actors: &[Actor]) {
-        let used = self.at.iter().filter_map(|at| match at {
-            At::Runs(room) => Some(*room),
-            _ => None,
-        });
-        let (bytes, slots) = used.fold((0, 0), |(b, s), room| (b + room.bytes, s + room.slots));
+        let Room { bytes, slots, .. } = self.used();
         assert!(bytes <= self.table.allowance.memory, "{bytes}: {self:?}");
-        assert!(slots <= self.table.slots, "{slots}: {self:?}");
+        // What ran when the run shrank goes on, so the table can hold more than its slots.
+        assert!(slots <= self.threads, "{slots}: {self:?}");
         assert!(self.table.slots <= self.threads, "it grew: {self:?}");
         let builds = actors.iter().zip(&self.at);
         let builds = builds.filter(|((_, ask), at)| is_build(ask) && matches!(at, At::Runs(_)));
@@ -355,4 +367,41 @@ fn no_order_of_doctests_beside_cases_breaks_a_rule() {
         ("s", small(2)),
         ("c", doctests(3, 2, 2)),
     ]);
+}
+
+/// A run that became narrower holds the builds of workers it started before to its new width. A
+/// build that runs keeps its jobs, and a wider run lets the next one be wider again.
+#[test]
+fn a_build_starts_within_the_width_the_run_has_by_then() {
+    let mut table = table(64 * JOB, 16);
+    let width = |table: &mut Table, slots| {
+        let room = granted(table, "run", Ask::Width { slots });
+        room.expect("an answer").slots
+    };
+    assert_eq!(jobs(&mut table, "a", build(0, 16)), Some(16));
+    assert_eq!(width(&mut table, Some(6)), 16, "it keeps its jobs");
+    granted(&mut table, "a", Ask::LongEnded);
+    assert_eq!(width(&mut table, None), 0);
+    assert_eq!(jobs(&mut table, "b", build(1, 16)), Some(6));
+    granted(&mut table, "b", Ask::LongEnded);
+    width(&mut table, Some(12));
+    assert_eq!(jobs(&mut table, "c", build(2, 16)), Some(12));
+}
+
+/// A build's jobs run beside the cases, and a call that runs doctests holds a slot for each job.
+#[test]
+fn the_threads_in_use_are_every_slot_and_the_jobs_of_a_build() {
+    let mut table = table(64 * JOB, 8);
+    let used = |table: &mut Table| {
+        let room = granted(table, "run", Ask::Width { slots: None });
+        room.expect("an answer").slots
+    };
+    assert!(starts(&mut table, "a", case(0)));
+    assert!(starts(&mut table, "s", suite(1, 2, JOB)));
+    assert_eq!(used(&mut table), 3);
+    assert_eq!(jobs(&mut table, "b", doctests(2, 6, 4)), Some(4));
+    assert_eq!(used(&mut table), 3 + 4);
+    granted(&mut table, "b", Ask::LongEnded);
+    assert_eq!(jobs(&mut table, "b", build(2, 6)), Some(6));
+    assert_eq!(used(&mut table), 3 + 6);
 }

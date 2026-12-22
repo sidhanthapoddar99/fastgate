@@ -21,7 +21,7 @@ Copy the files of the nearest recipe from this skill's `recipes/` folder into th
 | a server program without Docker | the example below | | § A resource file |
 | a prepared file, such as a SQLite database | the example below | | § Prepare once |
 
-Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is stored before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
+Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is reused before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
 
 ## A resource file
 
@@ -327,7 +327,7 @@ start:
 container-memory = "512MiB"
 ```
 
-"container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`.
+"container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`. Services of `share: run` that do not all fit take turns: fastgate runs their targets one after another, so that a build job and a test case still fit. From 0.6.0 a run whose services leave a Rust target no room does this by itself. On an older one, "the run's memory cannot fund one Rust case" has the same remedy.
 
 **A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`. `postgres.sh` does. Three rules for a script of your own:
 

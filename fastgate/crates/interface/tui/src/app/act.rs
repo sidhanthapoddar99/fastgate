@@ -1,6 +1,7 @@
 //! What a key means, and doing it. An act changes the view alone. What the program must do for
 //! it, such as reading a log, goes back as an effect.
 
+mod advice;
 mod catalogue;
 mod deeper;
 mod export;
@@ -46,6 +47,10 @@ pub(crate) enum Act {
     Narrowed,
     /// Move the selected suggestion's status on.
     Mark,
+    /// Take the recommended option of the selected row.
+    Advice,
+    /// List every recommended option that is not taken, to take them all.
+    AllAdvice,
     /// Read the lists of known vulnerabilities again.
     ReadLists,
     Copy,
@@ -130,6 +135,8 @@ impl App {
             Act::Range => self.range(),
             Act::Narrowed => self.narrowed(),
             Act::Mark => return self.mark(),
+            Act::Advice => return self.take_advice(),
+            Act::AllAdvice => self.preview_advice(),
             Act::ReadLists => return self.read_lists(),
             Act::Copy => return self.copy(),
             Act::OpenRun => {

@@ -798,6 +798,7 @@ fn preparation_cannot_accept_a_missing_worker_and_coordinator_snapshot() {
 }
 
 mod preparation;
+mod refused;
 
 #[cfg(all(test, unix))]
 mod resources;

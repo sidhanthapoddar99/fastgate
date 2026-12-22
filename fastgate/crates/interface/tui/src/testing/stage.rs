@@ -109,6 +109,24 @@ impl Stage {
         changed.then_some(file).into_iter().collect()
     }
 
+    /// Every one of these settings and choices on its default, as the program does it.
+    fn take_advice(&mut self, keys: &[String]) -> Option<String> {
+        for choice in self.setup.iter_mut().filter(|c| keys.contains(&c.key)) {
+            choice.picked = choice.recommended;
+        }
+        for key in keys {
+            let remove = crate::catalogue::Change::Remove;
+            let global = crate::catalogue::Layer::Global;
+            drop(super::catalogue::save(
+                &mut self.settings,
+                global,
+                key,
+                remove,
+            ));
+        }
+        Some(super::choices::FILE.to_owned())
+    }
+
     pub(crate) fn theme(self, theme: Theme) -> Self {
         self.app.borrow_mut().theme = theme;
         self
@@ -171,6 +189,13 @@ impl Stage {
                         key: key.clone(),
                         picked: *picked,
                         saved: Ok(saved),
+                    });
+                }
+                Effect::TakeAdvice(keys) => {
+                    let saved = Ok(self.take_advice(keys));
+                    self.send(Msg::AdviceTaken {
+                        keys: keys.clone(),
+                        saved,
                     });
                 }
                 Effect::ReadIntegrations => {

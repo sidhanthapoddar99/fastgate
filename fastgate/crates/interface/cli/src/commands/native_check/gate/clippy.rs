@@ -8,8 +8,10 @@ use super::super::{
     probe::Observation,
     worker::{self, Borrowed, Scoped, SharedCheck},
 };
+use crate::frame::spec::Failure;
 use fastgate_diag::findings::{Status, UnitResult};
-use fastgate_lint::{Scope, inputs::receipt::FileReceipt};
+use fastgate_lint::Scope;
+use fastgate_lint::inputs::{receipt::FileReceipt, snapshot::Snapshot};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::keys::target::CacheInputs;
@@ -32,9 +34,30 @@ pub(in crate::commands) struct SharedClippy<'a> {
     moved: Cell<bool>,
 }
 
+/// The lint selection and every input it saw: one digest of all of it, and the files' identities,
+/// which name the file that changed when the digest no longer matches.
+pub(super) struct Bound {
+    digest: String,
+    files: Snapshot,
+}
+
+impl Bound {
+    pub(super) fn of(
+        observed: &Observation,
+        loaded: &Loaded,
+        pick: &Pick,
+        reference: &str,
+    ) -> Result<Self, Failure> {
+        Ok(Self {
+            digest: observed.binding(loaded, pick, reference)?,
+            files: observed.baseline().identities.clone(),
+        })
+    }
+}
+
 /// What the lint rung proved, bound to the inputs it saw.
 struct Evidence {
-    binding: String,
+    bound: Bound,
     /// The receipt of the files the fresh units read. `None` when only stored passes answered.
     live: Option<FileReceipt>,
     units: Vec<UnitResult>,
@@ -71,7 +94,7 @@ impl<'a> SharedClippy<'a> {
     /// receipt, and stored ones, which each [`Self::confirm`] asks the store for again.
     pub(super) fn remember(
         &mut self,
-        binding: String,
+        bound: Bound,
         live: FileReceipt,
         (fresh, answered, mut stored): (Vec<UnitResult>, Vec<UnitResult>, BTreeSet<String>),
     ) {
@@ -94,7 +117,7 @@ impl<'a> SharedClippy<'a> {
         if !units.is_empty() {
             stored.retain(|name| units.iter().any(|unit| unit.name() == name));
             self.evidence = Some(Evidence {
-                binding,
+                bound,
                 live: windowed.then_some(live),
                 units,
                 stored,
@@ -112,34 +135,42 @@ impl<'a> SharedClippy<'a> {
         self.lent
     }
 
-    /// Whether the evidence still stands: the fresh units' receipt still verifies and, once a
-    /// process ran since the evidence was last observed, the lint selection and every input it
-    /// bound are as they were and the store still answers each pass it holds. Such a call
-    /// observes the files again.
+    /// Fails with what moved unless the evidence still stands: the fresh units' receipt still
+    /// verifies and, once a process ran since the evidence was last observed, the lint selection
+    /// and every input it bound are as they were and the store still answers each pass it holds.
+    /// Such a call observes the files again.
     pub(in crate::commands) fn confirm(
         &self,
         reference: &str,
         loaded: &Loaded,
         repo: &Repo,
-    ) -> bool {
-        let Some(evidence) = &self.evidence else {
-            return false;
-        };
-        let live = evidence.live.as_ref().is_none_or(|live| {
-            live.verify().is_ok() && live.window_has_fifo().is_ok_and(|fifo| !fifo)
-        });
-        if !live || !self.moved.get() {
-            return live;
+    ) -> Result<(), String> {
+        let stands = self.stands(reference, loaded, repo);
+        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+        stands.map_err(|why| redactor.apply(&why))
+    }
+
+    fn stands(&self, reference: &str, loaded: &Loaded, repo: &Repo) -> Result<(), String> {
+        let evidence = self.evidence.as_ref().ok_or("the lint rung kept none")?;
+        if let Some(live) = &evidence.live {
+            live.verify().map_err(|why| why.to_string())?;
+            if live.window_has_fifo().map_err(|why| why.to_string())? {
+                return Err("a named pipe is among the files".to_owned());
+            }
         }
-        let Ok(observed) = Observation::take(loaded, repo, self.lint, true) else {
-            return false;
-        };
-        let binding = observed.binding(loaded, self.lint, reference);
-        let jobs = self.lint.jobs(loaded);
+        if !self.moved.get() {
+            return Ok(());
+        }
+        let unread = |_| "they could not be read again".to_owned();
+        let observed = Observation::take(loaded, repo, self.lint, true).map_err(unread)?;
+        let bound = Bound::of(&observed, loaded, self.lint, reference).map_err(unread)?;
+        if bound.digest != evidence.bound.digest {
+            return Err(moved(&bound.files, &evidence.bound.files));
+        }
         // Only the lint rung's own look clears the flag, because a caller may hold a plan older than
         // the process that ran.
-        binding.is_ok_and(|binding| binding == evidence.binding)
-            && worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
+        let jobs = self.lint.jobs(loaded);
+        worker::stand(loaded, &jobs, &observed, self.scope, repo, &evidence.stored)
     }
 
     /// What the typecheck rung takes from the lint rung: each exact twin's result, once its
@@ -169,7 +200,7 @@ impl<'a> SharedClippy<'a> {
             })
             .collect();
         let aliases = self.aliased(loaded, pick, evidence);
-        let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo) {
+        let aliases = if !aliases.is_empty() && self.confirm(reference, loaded, repo).is_ok() {
             aliases
         } else {
             Vec::new()
@@ -212,6 +243,16 @@ impl<'a> SharedClippy<'a> {
             });
         }
         shared
+    }
+}
+
+/// The first file that `now` and `before` tell apart, or that the selection itself changed.
+fn moved(now: &Snapshot, before: &Snapshot) -> String {
+    let changed = now.changed_since(before);
+    let gone = before.changed_since(now);
+    match changed.first().or(gone.first()) {
+        Some(path) => format!("`{path}`"),
+        None => "the units, the config or the files they choose from".to_owned(),
     }
 }
 

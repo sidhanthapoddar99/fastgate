@@ -38,6 +38,17 @@ const SESSION: [&str; 3] = ["copy", "drop", "session"];
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
 const BRANCH: [&str; 4] = ["--abbrev-ref", "--show-current", "branch", "symbolic-ref"];
 
+/// What a command may ask for although no file it reads shows the answer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Allowed {
+    /// The target names the images of its containers, so a command may start them.
+    pub(super) containers: bool,
+    /// The key holds the whole checkout with Git's own state, and its pass says only that the
+    /// target was green a short while ago. So a command may ask Git and any program with a state
+    /// of its own, but not choose its tests by an earlier run.
+    pub(super) everything: bool,
+}
+
 /// What the words say about a target.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Reach {
@@ -159,13 +170,11 @@ struct Reader<'a> {
     /// The launch context of each command: the place of the first command that starts in the same
     /// folder with the same environment.
     contexts: Vec<usize>,
-    /// The target names the images of its containers, so a command may start them.
-    containers: bool,
+    allowed: Allowed,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
-    uses_go: BTreeSet<usize>,
     reasons: judge::Refusals,
     callers: BTreeMap<String, BTreeSet<String>>,
 }
@@ -173,18 +182,15 @@ struct Reader<'a> {
 /// What `commands`, each with the folder it runs in and the environment it starts with, reach in
 /// the checkout of `files`. `Err` for a
 /// command whose pass says nothing about the files: one that chooses its own tests, or one that
-/// asks a program with a state of its own. One that starts containers is such a program, unless
-/// `containers` says that the target names their images.
+/// asks a program with a state of its own, unless `allowed` says otherwise.
 pub(super) fn reach<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a Files,
-    containers: bool,
+    allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
-    uses_go: impl Fn(usize),
     preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
-    let reader = walk(sources, files, containers, commands);
-    reader.uses_go.iter().copied().for_each(uses_go);
+    let reader = walk(sources, files, allowed, commands);
     if !reader.reasons.is_empty() {
         let why = reader.explain();
         // Shared steps still need the file proof of an always-fresh
@@ -200,7 +206,7 @@ pub(super) fn reach<'a, 'e: 'a>(
 fn walk<'a, 'e: 'a>(
     sources: &'a Sources,
     files: &'a Files,
-    containers: bool,
+    allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
 ) -> Reader<'a> {
     let mut reader = Reader {
@@ -208,11 +214,10 @@ fn walk<'a, 'e: 'a>(
         files,
         envs: Vec::new(),
         contexts: Vec::new(),
-        containers,
+        allowed,
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
-        uses_go: BTreeSet::new(),
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
@@ -243,15 +248,6 @@ fn walk<'a, 'e: 'a>(
         });
     }
     while let Some(line) = reader.queue.pop() {
-        if line.origin == Origin::Call
-            && line.proof.is_none()
-            && line
-                .words
-                .first()
-                .is_some_and(|name| crate::session::go_flags::is_go(name))
-        {
-            reader.uses_go.insert(line.entry);
-        }
         reader.judge(&line);
         reader.follow(&line);
         reader.found.saw(line.entry, line.words);

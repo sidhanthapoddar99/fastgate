@@ -118,6 +118,20 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// How many runs hold or wait for a share of the machine. An entry whose state cannot be read
+    /// counts, because it may be a run. A kept service does not: no process of a run belongs to
+    /// it, and `fastgate queue` lists none.
+    pub fn runs(&self) -> usize {
+        let leases = self.leases.iter().filter(|l| !l.lease.kept_service());
+        leases.count() + self.tickets.len() + self.stalled.len() + self.damaged.len()
+    }
+
+    /// How many services are kept for later runs. The queue holds the only record of each.
+    pub fn kept_services(&self) -> usize {
+        let leases = self.leases.iter();
+        leases.filter(|l| l.lease.kept_service()).count()
+    }
+
     pub(crate) fn registered(&self, id: &fastgate_schedule::model::Registration) -> Option<&Live> {
         self.leases
             .iter()

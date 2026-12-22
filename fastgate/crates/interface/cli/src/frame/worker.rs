@@ -131,6 +131,9 @@ pub(crate) enum WorkerPlan {
         /// only reports them, and which it drew for a verification sample.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
+        /// Whether it is a rung of a gate that may borrow the threads the reserve keeps free.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        borrows: bool,
     },
     Target(Box<TargetJob>),
 }
@@ -393,9 +396,11 @@ impl Recipe {
 
     /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
     /// worker what the tools told this command so far. `name` tells the reports apart where the link
-    /// names them.
+    /// names them. The worker may run a command that changes a tool, so no later worker takes what
+    /// mise said before this one.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
         let known = crate::languages::answers();
+        fastgate_run::verdict_cache::toolset::forget();
         Report::create(Link::host(), name, &self.0, &known)
     }
 
@@ -499,6 +504,7 @@ mod tests {
             targets: current.clone(),
             coordinator: None,
             lane: None,
+            borrows: false,
             answered: Answered::default(),
         };
         let written = serde_json::to_string(&plan).unwrap();

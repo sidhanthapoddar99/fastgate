@@ -399,7 +399,7 @@ impl<'a> Run<'a> {
                 .map_err(Unkeyable::new)?;
             let target = &found.looked.target;
             if (always_runs(loaded, target) || !runs[target].resources.is_empty())
-                && !store.same_failure(&pending.key, &pending.failed)
+                && !store.same_failure(&pending.key, &pending.failed, root)
             {
                 return Err(Unkeyable::new(
                     "a failure ended the pass during lookup".into(),
@@ -524,7 +524,8 @@ impl<'a> Run<'a> {
         };
         let own = std::iter::once(&mut keys.own);
         let variants = own.chain(&mut keys.grouped).chain(&mut keys.whole);
-        self.store.since_failure(variants, &keys.failed);
+        self.store
+            .since_failure(variants, &keys.failed, &self.loaded.root);
         Some(keys)
     }
 
@@ -547,7 +548,7 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
-        self.warn_computed(&before.computed);
+        self.warn_computed(&target, &before.computed);
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -567,10 +568,12 @@ impl<'a> Run<'a> {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
         };
-        let mut note = fresh("there is no matching verified pass");
-        if let Some(part) = self.part(&target) {
-            note.why = format!("{} of {part}", note.why);
-        }
+        let of = self.part(&target).map(|part| format!(" of {part}"));
+        let of = of.unwrap_or_default();
+        let mut note = fresh(&match decision.refused() {
+            Some(why) => format!("the matching pass{of} was not used: {why}"),
+            None => format!("there is no matching verified pass{of}"),
+        });
         let diff = if self.selecting {
             fastgate_cache::ordinary::VerdictDiff::default()
         } else {
@@ -617,12 +620,19 @@ impl<'a> Run<'a> {
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
-    fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+    fn sort(&mut self, mut looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         // A read audit runs every target fresh, whatever the store holds.
         if self.audit
             || self.preparation.contains_key(&looked.target)
             || self.only_keeps(&looked.target)
         {
+            self.wait(looked, None);
+            return None;
+        }
+        if !self.confirms
+            && let Some(why) = looked.pending.before.draft.take()
+        {
+            looked.note.why = why;
             self.wait(looked, None);
             return None;
         }
@@ -648,8 +658,12 @@ impl<'a> Run<'a> {
         self.wait(looked, Some(pass));
     }
 
-    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run.
-    pub(super) fn warn_computed(&mut self, computed: &BTreeSet<String>) {
+    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run, unless `target` always
+    /// runs, because then it already has what the warning offers.
+    pub(super) fn warn_computed(&mut self, target: &str, computed: &BTreeSet<String>) {
+        if self.always_runs(target) {
+            return;
+        }
         for site in computed {
             let cause = format!(
                 "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."

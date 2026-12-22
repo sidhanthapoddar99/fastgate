@@ -1,25 +1,61 @@
 # Changelog
 
+## 0.6.2
+
+Settings
+
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
+- **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
+- The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
+- `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
+- Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
+
 ## 0.6.1
+
+Gate
+
+- **A repo without Go no longer ends as "could not run" (FG6024, "`go env GOFLAGS` did not succeed")** when a script only names `go` and a version manager left a `go` that answers nothing. It happened to a gate that got one thread. Now only a command that is `go` itself stops there. A script runs with its `GOFLAGS` as they were, and a warning says so.
+- **Lint and typecheck units keep their pass when `PATH` starts with a folder fastgate never opens**, such as the one an agent session adds under `.cswap`. Before, tools that start with `env node` ran in every gate, and with them every target with `cache-inputs = "never"`: one unchanged gate took 8.4 s instead of 1.7 s. fastgate asks such a folder only whether the program is there. When it is, the unit keeps no pass, as before.
+- **A green gate now says in its text why something ran**, with one line for all targets and units that share the reason, such as `api-clippy, api-rustfmt and 5 more ran: there is no matching verified pass (environment variables changed: PATH)`. Before, only `--json` had it.
+- **`fastgate why` explains lint, format and typecheck units.** Before, it said that no such target exists (FG6029), and for TypeScript it named only the checker. In `--json`, `cache` holds the last decision.
+- The FG4024 warning, which offers `cache-inputs = "never"`, no longer appears for targets that already set it.
+
+Updates
+
+- **`fastgate update` no longer waits for a prepared service that no test uses.** A resource with `prepare` keeps its service up for later runs. The update counted it as a run (FG1030), although `fastgate queue` showed none, so it could wait for ever.
+- `fastgate uninstall` still refuses while such a service is up, because it would delete the only record of it. It now says so and names `fastgate resources gc`. `--dry-run` and `--json` count these services in `kept_services`, apart from `active_runs`.
+- `fastgate resources gc --help` says that it covers every project of the account, and that each release needs one free thread and does not wait for it.
 
 Runs
 
 - Every test case of a run now takes its thread and its memory from one pool of the whole run, whatever target it belongs to. Before, each Rust target held some of the run's threads and lent those it did not use. A Rust target now starts at once, also while other targets use every thread, and a suite or a command that waits for threads gets them once the running cases end.
 - A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
+- **Doctests that run after a target's cases start on the threads that are free then.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
 - A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
+- **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
+- What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
+
+Reuse
+
+- **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.
+- **A slow disk or a long list of files no longer costs a pass.** Before a pass is used, fastgate looks again at the files the build read. All of them shared 2 seconds, and after that everything was built again. Now each file has 10 seconds of its own, so only a file system that does not answer ends the look, and the report names the file.
+- **A cold run keeps the pass of a target beside which another Cargo builds.** Before, a target could store no pass (FG6038) because Cargo wrote its own `.rustc_info.json` again in the build folder of another workspace, so the next run started it once more. On one project that made the first unchanged gate after a cold one take 177 s instead of about 2 s. A program in such a folder still counts.
 
 ## 0.6.0
 
 Gate
 
-- `fastgate gate`, `lint` and `typecheck` look at their stored passes before they ask the queue. When nothing changed they end at once, also while other runs hold the whole machine. Before, each waited its turn and started a worker only to find the same passes. In `--json`, `lease` is then null, and so are `threads` and `memory_bytes` of `lint` and `typecheck`.
-- **A gate with nothing else to run now also answers for the targets with `cache-inputs = "never"`**, from their last green run, for at most 24 hours. Before, one such target made every unchanged gate wait for the queue and run. Any changed file, ignored ones included, any change in Git's own state and any red run makes them run again. The gate, and `fastgate merge`, name each one with the age of its result, and `--json` has them as `always_run_reused`. What lies outside the checkout, such as a service or a list on the network, is not checked again: `--no-cache` does that. `fastgate run` starts them every time, as before.
-- **Ruff, oxlint and oxfmt units keep their pass** when they checked their full scope and found nothing. They run again when any file of the checkout changes, but for ignored files that no target counts. Before, they ran in every gate, so a gate that selects one could never end at once.
+- **A gate on an unchanged project ends at once.** `fastgate gate`, `lint` and `typecheck` now look at their stored passes before they ask the queue, so they no longer wait while other runs hold the machine. On an 8-core server, an unchanged gate of vite with oxlint and oxfmt went from 3.1 s to 0.4 s. In `--json`, `lease` is then null, and so are `threads` and `memory_bytes` of `lint` and `typecheck`.
+- **A gate with nothing else to run now also answers for the targets with `cache-inputs = "never"`**, from their last green run in a gate, for at most 24 hours. The gate, and `fastgate merge`, name each one with the age of its result, and `--json` has them as `always_run_reused`. Any changed file, ignored ones included but not what `.fastignore` leaves out, any change in Git's own state and any red run makes them run again. So does any other start of the target in the same checkout: the old result goes before the target's first process starts, and only a green gate keeps a new one, so a run that was stopped or killed leaves none. Such a target may call `git`, `docker`, `kubectl`, `ssh` or a database session. One that may choose its tests by the last run, such as `pytest --lf`, still runs every time. A service or a list on the network is not checked again, so before a release use `fastgate gate --all --no-cache`, or `fastgate run <target>`, which starts such a target every time, as before. In a project with seven such targets and about 30,000 files, ignored ones included, an unchanged gate takes 1.7 s instead of 5.4 s. The price: a gate after an edit takes about 0.8 s longer there, 10.0 s instead of 9.2 s, because it looks at every file to keep these results. More files cost more, and a project without such a target pays nothing for this.
+- **Ruff, oxlint and oxfmt units keep their pass** when they checked their full scope and found nothing. They run again when a file of the checkout changes, a docs page too. Before, they ran in every gate. The price is a second look at the files after the tools ran: a gate of vite after an edit takes 3.3 s instead of 3.1 s.
 - **Ruff runs again in a project that sorts imports with it** (`"I"` in Ruff's `select`) or sets `per-file-target-version`. Before, the unit ended as "could not run" with "unrecognized Ruff progress record".
 - `PWD`, `OLDPWD`, `SHLVL` and `INVOCATION_ID` never reach a lint or typecheck tool, on any system. On macOS and Windows a check from another folder or a deeper shell could miss its stored pass.
 
 Runs
 
+- **A gate, a commit of exactly that tree, and a second gate: the second reuses the passes of the first**, also when the commit holds `fastgate.toml`, a boundary file or `.fastignore`. Before, a run with such a file uncommitted stored no pass, so every test target ran again after the commit. While the file is uncommitted, no pass is reused, as before. A target that needs a shared step still runs again after the commit.
+- **A project keeps its stored passes when a folder or a boundary has a name like a secret**, such as `docs/api-key/.fastignore`, `.fastgate/boundaries/private.toml` or a project in `apps/token-api/`. Before, one such name made every target and every lint or type check of the project run again each time, and `fastgate why` said "expected a non-secret file relative to the project".
+- Services of `share: run` that do not all fit in a run's memory now start one after another, so that the run keeps enough for a build job and a test case. Before, they could leave it as little as 256 MiB, and every Rust target stopped with "the run's memory cannot fund one Rust case". A resource that no selected target uses no longer changes that split.
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
 

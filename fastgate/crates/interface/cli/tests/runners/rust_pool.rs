@@ -431,3 +431,25 @@ fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
     assert_eq!(actual.len(), targets.len(), "{second}");
     assert_eq!(actual.last(), by_time.last(), "{first}\n{second}");
 }
+
+/// The case of `slow` holds a slot until the doctest of `docs` ran. So the doctests must start on the
+/// slots that are free, or both wait until their bound.
+#[test]
+fn doctests_run_while_a_slow_case_of_another_target_holds_a_slot() {
+    let sample = workspace(
+        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
+         [target.docs]\nrunner = 'rust'\npackages = ['docs']\n\
+         [target.slow]\nrunner = 'rust'\npackages = ['slow']\n",
+        &[
+            (
+                "docs",
+                "/// ```\n/// marks::mark_and_wait(\"doc\", 1);\n/// ```\npub fn documented() {}\n\
+                 #[test] fn quick() {}\n",
+            ),
+            ("slow", "#[test] fn slow() { marks::wait_for(1); }\n"),
+        ],
+    );
+    let (doc, exit) = run(&sample, &["docs", "slow"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 3, "{doc}");
+}

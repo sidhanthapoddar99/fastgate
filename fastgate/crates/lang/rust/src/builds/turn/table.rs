@@ -30,7 +30,9 @@ pub(super) const VERSION: u32 = 2;
 pub(super) struct Table {
     version: u32,
     allowance: Allowance,
-    /// The run's threads: how many test processes may run at once.
+    /// The run's threads: how many test processes may run at once, and the most compiler jobs a
+    /// build may start with. When it falls below what is held, nothing that needs a slot starts
+    /// until enough of it ended.
     slots: u32,
     /// What each member's cases and other launches hold, one slot for each launch.
     cases: BTreeMap<String, Room>,
@@ -96,7 +98,7 @@ impl Table {
                 next.refused.get_or_insert_with(|| why.to_owned());
                 nothing
             }
-            Ask::Width { slots } => next.widen(slots),
+            Ask::Width { slots } => next.width(slots),
             _ if self.refused.is_some() => return Err(self.refused.clone().unwrap_or_default()),
             Ask::Long {
                 place,
@@ -149,14 +151,15 @@ impl Table {
             Long::Build { .. } if self.turn.as_ref().is_some_and(|(who, _)| who == member) => {
                 Err("the processes of an earlier build could not be shown to have ended".into())
             }
-            // A build of no width still compiles, with one job.
+            // A build of no width still compiles, with one job, and none starts wider than the run
+            // is by then.
             Long::Build {
                 width,
                 slots,
                 each,
                 beside,
             } => Ok(Long::Build {
-                width: width.max(1),
+                width: width.min(self.slots).max(1),
                 slots: slots.min(self.slots),
                 each,
                 beside: self.allowance.charge(beside),
@@ -212,13 +215,31 @@ impl Table {
             Long::Build { .. } if self.turn.is_some() => return None,
             Long::Build {
                 width,
+                slots: 0,
+                each,
+                beside,
+            } => {
+                let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
+                let left = self.allowance.memory.saturating_sub(suites);
+                let jobs = build_jobs(width, left, (each, beside));
+                Room {
+                    slots: 0,
+                    bytes: u64::from(jobs) * each,
+                    jobs,
+                }
+            }
+            // A call that runs doctests goes on as long as they do, so it starts on what is free
+            // now. If it waited for its whole width, no case of the run could start meanwhile.
+            Long::Build {
+                width,
                 slots,
                 each,
                 beside,
             } => {
-                let jobs = self.build_jobs(width, each, beside);
+                let width = width.min(slots).min(free.slots);
+                let jobs = build_jobs(width, free.bytes, (each, beside));
                 Room {
-                    slots,
+                    slots: jobs,
                     bytes: u64::from(jobs) * each,
                     jobs,
                 }
@@ -226,20 +247,6 @@ impl Table {
         };
         let some = !matches!(work, Long::Build { .. }) || room.jobs > 0;
         (some && room.slots <= free.slots && room.bytes <= free.bytes).then_some(room)
-    }
-
-    /// The jobs, of `each` bytes, of a build of at most `width`: what the memory holds beside the
-    /// suites and the `beside` bytes of one case, so a case can still start beside it, as one that
-    /// Cargo has linked early. At least one job, once the suites leave room for that. It never
-    /// starts narrower because of the cases that run, because it could not grow after.
-    fn build_jobs(&self, width: u32, each: u64, beside: u64) -> u32 {
-        let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
-        let left = self.allowance.memory.saturating_sub(suites);
-        if left < each {
-            return 0;
-        }
-        let beside = left.saturating_sub(beside) / each.max(1);
-        width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
     }
 
     /// The memory of `processes` that take at most `each` bytes, or all the run has.
@@ -320,16 +327,17 @@ impl Table {
         Ok(())
     }
 
-    /// The run's threads: `slots`, or as few as what is held and the widest work in line allow,
-    /// because it would wait forever for more slots than the run has.
-    fn widen(&mut self, slots: u32) -> Answer {
-        let asked = |(_, work): &(String, Long)| match work {
-            Long::Suite { slots, .. } | Long::Build { slots, .. } => *slots,
-        };
-        let widest = self.line.values().map(asked).max().unwrap_or(0);
-        self.slots = slots.max(self.held(true).slots).max(widest).max(1);
+    /// Sets the run's threads to `slots`, when given, and answers how many are in use: a slot for
+    /// each test process, and the compiler jobs of the build beyond the slots it holds itself.
+    fn width(&mut self, slots: Option<u32>) -> Answer {
+        self.slots = slots.map_or(self.slots, |slots| slots.max(1));
+        let build = self
+            .turn
+            .as_ref()
+            .map_or(Room::default(), |(_, room)| *room);
+        let beyond = build.jobs.saturating_sub(build.slots);
         Answer::Granted(Room {
-            slots: self.slots,
+            slots: self.held(true).slots.saturating_add(beyond),
             ..Room::default()
         })
     }
@@ -355,6 +363,18 @@ impl Table {
         self.cases.remove(member);
         self.waiting.retain(|_, (who, _)| who != member);
     }
+}
+
+/// The jobs, of `each` bytes, of a build of at most `width` on `left` bytes: what these hold beside
+/// the `beside` bytes of one case, so a case can still start beside it, as one that Cargo has linked
+/// early. At least one job when there is room for it. A compile gets what the suites leave, so it
+/// never starts narrower because of the cases that run: it could not grow after.
+fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
+    if left < each {
+        return 0;
+    }
+    let beside = left.saturating_sub(beside) / each.max(1);
+    width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
 }
 
 #[cfg(test)]

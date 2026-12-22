@@ -6,7 +6,7 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
 
-A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. From 0.6.0 `lint`, `typecheck` and the whole `gate` do it too. It needs every unit to keep a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § Targets that always run).
+A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. From 0.6.0 `lint`, `typecheck` and the whole `gate` do it too. It needs every unit to keep a pass: a gate asks the queue as before when a lint or type tool printed a warning last time, because only a run without findings keeps a pass, or it selects such a tool's unit with `cache-inputs = "never"`. A command unit or a test target with that key does not hold it up (`04_reuse.md` § A gate with nothing else to run).
 
 The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
 
@@ -61,6 +61,19 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.
+
+From 0.6.2, two more keys of `[reserve]` say what fastgate leaves to a machine at work. They are for the user to choose, on the live view's Global page or in `fastgate setup`:
+
+```toml
+[reserve]
+idle-cores = "lend"  # a run that is alone may also use the threads the reserve keeps free
+priority = "low"     # builds, tests and checks give way to every other program
+```
+
+- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. The memory grant does not grow, so it can bound the borrowed threads.
+- When a second run comes, the first starts nothing above its even part of the usual budget and gives threads back as its running targets end. The second run starts then, not at the end of the first, but it can wait for one long target. The first run gets slower.
+- `priority` is `normal` by default. With `low`, everything a run starts has a lower priority: `nice` 10 on Linux and macOS, "below normal" on Windows. Rust builds are a step lower still. A container keeps the priority Docker gives it. A test with a tight time limit can run over it while other programs work.
+- Do not set `lend` without `low` on a machine someone works at: a run then takes every core at the same priority as the desktop.
 
 From 0.3.4, one command can change the reserve for itself with `--set reserve.cpu=<value>`, `--set reserve.memory=<value>` or `--set reserve.memory-floor=<value>`, with the values `[reserve]` takes. `run`, `gate`, `lint`, `typecheck`, `check`, `queue exec` and `db session` take them. On a machine kept for one job, such as a CI runner, `fastgate run --set reserve.cpu=0` lets the run take the machine's full width. Other runs' grants, `[share]` and the process's own limits still apply, and no pass key changes. Elsewhere, ask the user first, because the reserve is the room the user and other agents work in. `fastgate config show --set reserve.cpu=0` names the flag as the source, and `run --json` has the settings in force as `reserve` (`08_json-and-exit-codes.md`).
 

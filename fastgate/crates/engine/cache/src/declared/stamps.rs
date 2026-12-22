@@ -30,6 +30,9 @@ pub struct Stamps {
     /// Counts snapshots that share cells already registered by another snapshot, so concurrent
     /// helpers enter the shared list from different offsets instead of queuing on one cell.
     shared_turns: AtomicUsize,
+    /// The inputs whose look had no answer in its time. A second look would only take one more
+    /// worker, because it waits for the first one.
+    silent: Mutex<BTreeSet<StampKey>>,
     #[cfg(test)]
     calls: AtomicUsize,
 }
@@ -69,6 +72,24 @@ impl Stamps {
     pub(crate) fn cell(&self, root: &Path, path: PathBuf, kind: InputKind) -> StampCell {
         let mut cells = self.cells.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(cells.entry((root.to_owned(), path, kind)).or_default())
+    }
+
+    /// Remembers that the look at `path` had no answer in its time.
+    pub(crate) fn mark_silent(&self, root: &Path, path: PathBuf, kind: InputKind) {
+        let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        silent.insert((root.to_owned(), path, kind));
+    }
+
+    /// Whether the look at `path` had no answer in its time, and `cell`, its cell, still has none.
+    pub(crate) fn is_silent(
+        &self,
+        root: &Path,
+        path: PathBuf,
+        kind: InputKind,
+        cell: &StampCell,
+    ) -> bool {
+        let silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+        cell.get().is_none() && silent.contains(&(root.to_owned(), path, kind))
     }
 
     /// Initializes `cell` once for this moment and returns a copy of its result.

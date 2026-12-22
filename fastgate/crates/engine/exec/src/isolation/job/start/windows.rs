@@ -23,7 +23,8 @@ pub struct Plan<'a> {
     /// Whether the tool writes to this process's own standard output and error, as a process this
     /// one would replace itself with does, rather than to two pipes this process reads.
     pub shares_output: bool,
-    /// Whether the tool and every process it starts run below the normal priority.
+    /// Whether the tool and every process it starts run a step below this process: below the normal
+    /// priority, or idle where this process already is below it.
     pub low: bool,
 }
 
@@ -239,8 +240,15 @@ pub(crate) fn spawn_env(
     if plan.low {
         // It is suspended, so everything it starts inherits the class. A refusal costs only speed.
         use winsafe::{HPROCESS, co};
+        let own = HPROCESS::GetCurrentProcess().GetPriorityClass();
+        let class = match own {
+            Ok(co::PRIORITY_CLASS::BELOW_NORMAL | co::PRIORITY_CLASS::IDLE) => {
+                co::PRIORITY_CLASS::IDLE
+            }
+            _ => co::PRIORITY_CLASS::BELOW_NORMAL,
+        };
         let process = HPROCESS::OpenProcess(co::PROCESS::SET_INFORMATION, false, pid);
-        let _ = process.and_then(|p| p.SetPriorityClass(co::PRIORITY_CLASS::BELOW_NORMAL));
+        let _ = process.and_then(|p| p.SetPriorityClass(class));
     }
     let identity = match Identity::of(pid) {
         Ok(Some(identity)) => identity,

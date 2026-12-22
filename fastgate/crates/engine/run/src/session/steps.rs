@@ -9,8 +9,10 @@ use crate::contract::Listing;
 use crate::judge::evidence::Evidence;
 use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
+use crate::verdict_cache::Mark;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
-use fastgate_workspace::config::Run;
+use fastgate_exec::process::owned;
+use fastgate_workspace::config::{Run, RunKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -75,6 +77,7 @@ pub(super) fn shared(
         if !run_one(&preparation, name, done, slice, share) {
             let why = done.reports.last().and_then(|r| r.why.clone());
             result.failed = Some((name.clone(), why));
+            mark_needing(req, name);
             break;
         }
         result.passed.push(name.clone());
@@ -202,10 +205,34 @@ pub(super) fn run_needed(
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
+            mark_needing(req, name);
             return Some((name.clone(), why));
         }
     }
-    verify_needed(req, run).map(|(name, why)| (name, Some(why)))
+    let (name, why) = verify_needed(req, run)?;
+    mark_needing(req, &name);
+    Some((name, Some(why)))
+}
+
+/// Marks every target that needs the failed step `step` as red, whether this run selects it or not:
+/// a step is part of what its targets rest on. A part rests on its parent's steps too.
+fn mark_needing(req: &Request<'_>, step: &str) {
+    if owned::stopping() {
+        return;
+    }
+    let runs = &req.config.runs;
+    let needing = runs
+        .iter()
+        .filter(|(_, run)| run.needs.iter().any(|need| need == step));
+    for (name, run) in needing {
+        let leaves = match &run.kind {
+            RunKind::Parts(names) => names.as_slice(),
+            _ => std::slice::from_ref(name),
+        };
+        for leaf in leaves {
+            (req.mark)(leaf, Mark::Red);
+        }
+    }
 }
 
 fn run_one(
@@ -275,7 +302,6 @@ fn one(
     let id = format!("step.{name}");
     if req.fresh
         && let Err(d) = req.languages.go_flags.guard(
-            &id,
             super::go_flags::Command::step(req.root, step),
             &mut env,
             req.config.strict_env,

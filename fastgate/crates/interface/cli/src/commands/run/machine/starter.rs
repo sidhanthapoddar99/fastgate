@@ -237,6 +237,7 @@ impl Starter<'_> {
                 &mut grant.lease,
             )?,
             coordinator: None,
+            borrows: false,
             lane: grant.lane.as_ref().map(|lane| {
                 lane.as_ref()
                     .map(|held| held.lane.clone())

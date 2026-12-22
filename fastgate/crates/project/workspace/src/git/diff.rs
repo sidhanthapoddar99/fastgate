@@ -6,21 +6,11 @@ use std::collections::BTreeSet;
 
 impl crate::git::Repo {
     /// Index entries with their modes, object IDs, stages and visibility flags.
-    /// Git's stat cache may be refreshed without changing any of these fields.
+    /// Git's stat cache may be refreshed without changing any of these fields. A listing holds
+    /// them, and one that this process kept is still right while the index is the file it was
+    /// read from.
     pub fn index_entries(&self) -> Result<Vec<u8>> {
-        Ok(self
-            .git(
-                &[
-                    "-c",
-                    "core.sparseCheckout=false",
-                    "ls-files",
-                    "--stage",
-                    "-v",
-                    "-z",
-                ],
-                &[],
-            )?
-            .stdout)
+        Ok(self.listing()?.tracked.clone())
     }
 }
 

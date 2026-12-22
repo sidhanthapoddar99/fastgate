@@ -4,9 +4,9 @@ use super::fault;
 use crate::frame::spec::Failure;
 use fastgate_diag::Result;
 use fastgate_queue::Queue;
-use fastgate_run::session::resource_order::{Order, requests};
+use fastgate_run::session::resource_order::{Claim, Order, requests, selected};
 use fastgate_schedule::{Request, model::Slot};
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{JobId, Loaded};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,17 +34,27 @@ pub(super) fn pool(name: &str, id: &str) -> String {
     format!("resource:{name}:{id}")
 }
 
-/// The largest size that the charge of every resource is a multiple of. A grant is rounded down to
-/// it, because what is left over holds no further copy.
-fn step(loaded: &Loaded) -> u64 {
+/// The largest size that every charge of the run's own `claims` is a multiple of. A grant is
+/// rounded down to it, because what is left over holds no further copy.
+fn step(claims: &[(JobId, Claim)]) -> u64 {
     fn common(a: u64, b: u64) -> u64 {
         if b == 0 { a } else { common(b, a % b) }
     }
-    let sizes = loaded.project.resource.keys();
-    sizes
-        .map(|name| loaded.resource_memory(name))
-        .fold(0, common)
-        .max(1)
+    let sizes = claims.iter().flat_map(|(_, claim)| {
+        let services = claim.shared.values().chain(claim.warm.values());
+        services.copied().chain([claim.private])
+    });
+    sizes.fold(0, common).max(1)
+}
+
+/// What the runner of `jobs` needs to be of use: one compiler job, which holds a test process
+/// too, or one process where that is larger. None where no process has a known size.
+fn useful(loaded: &Loaded, jobs: &[JobId]) -> u64 {
+    let runs = jobs.iter().map(|id| &loaded.config.runs[id.run_name()]);
+    match runs.map(crate::languages::case_bytes).max() {
+        None | Some(0) => 0,
+        Some(case) => case.max(fastgate_lang_rust::jobs::JOB_BYTES),
+    }
 }
 
 #[derive(Default)]
@@ -52,6 +62,8 @@ pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     /// The order, and the size that every charge in it is a multiple of.
     order: Option<(Order, u64)>,
+    /// What the services leave to the runner when they can run one after another for it.
+    useful: u64,
     /// Each kept service: its charge and the places for its copies, when they are limited.
     pools: BTreeMap<String, (u64, Option<Slot>)>,
     root: PathBuf,
@@ -66,7 +78,7 @@ impl Budget {
         if loaded.project.resource.is_empty() {
             return Ok(Self::default());
         }
-        let selected = names.iter().flat_map(|name| {
+        let jobs = names.iter().flat_map(|name| {
             loaded
                 .config
                 .graph
@@ -75,17 +87,21 @@ impl Budget {
                 .flatten()
                 .map(|leaf| leaf.id.clone())
         });
-        let claims = requests(loaded, selected, filter);
+        let jobs: Vec<_> = jobs.filter(|id| selected(loaded, id, filter)).collect();
+        let useful = useful(loaded, &jobs);
+        let claims = requests(loaded, jobs.into_iter(), filter);
         super::portable::check(loaded, claims.iter().map(|(id, _)| id))?;
         let pools = Self::copy_slots(loaded, &claims);
         let mut budget = if claims
             .iter()
             .any(|(_, claim)| !claim.shared.is_empty() || !claim.warm.is_empty())
         {
+            let step = step(&claims);
             let order = Order::plan(claims, false).map_err(|why| fault(why).boxed())?;
             Self {
                 bytes: order.parallel,
-                order: Some((order, step(loaded))),
+                order: Some((order, step)),
+                useful,
                 ..Default::default()
             }
         } else {
@@ -100,10 +116,7 @@ impl Budget {
 
     fn copy_slots(
         loaded: &Loaded,
-        claims: &[(
-            fastgate_workspace::config::JobId,
-            fastgate_run::session::resource_order::Claim,
-        )],
+        claims: &[(JobId, Claim)],
     ) -> BTreeMap<String, (u64, Option<Slot>)> {
         let mut pools = BTreeMap::new();
         let mut units = BTreeMap::new();
@@ -162,12 +175,25 @@ impl Budget {
         self.fit_after(grant, 0)
     }
 
+    /// The part of `grant` for the services, beside a runner that takes at least `minimum`. They
+    /// run side by side only while that leaves the runner enough to be of use. A runner that gets
+    /// less starts nothing, while services that run one after another only take longer.
     pub(in crate::commands) fn fit_after(&self, grant: u64, minimum: u64) -> Result<u64> {
         if let Some((order, step)) = &self.order {
             // Keep at least the smallest cold runner accepted by the queue.
-            let room = grant.saturating_sub(minimum.max(fastgate_queue::MIN_COLD_MEMORY));
-            let available = room - room % step;
-            order.check(available).map_err(|why| fault(why).boxed())?;
+            let least = minimum.max(fastgate_queue::MIN_COLD_MEMORY);
+            let beside = |runner: u64| {
+                let room = grant.saturating_sub(runner);
+                room - room % step
+            };
+            let mut available = beside(least.max(self.useful));
+            if order.check(available).is_err() {
+                available = beside(least);
+                order.check(available).map_err(|why| fault(why).boxed())?;
+                if self.useful > least {
+                    available = order.minimum(*step);
+                }
+            }
             Ok(self.bytes.min(available))
         } else {
             Ok(self.bytes)

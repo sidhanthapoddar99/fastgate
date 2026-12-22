@@ -241,4 +241,64 @@ child_tests! {
         assert_eq!(Repo::open_kept(&dir.join("sub")).unwrap(), kept);
         assert_eq!(Repo::open_kept(dir).unwrap(), Repo::open(dir).unwrap());
     }
+
+    fn a_listing_made_now_sees_every_file_and_serves_the_readers_after_it() {
+        let tmp = repo(&["a.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        r.listing().unwrap();
+        write(dir, "later.txt", "x\n");
+        assert_eq!(r.first_candidates().unwrap(), ["a.txt"]);
+        r.list_now().unwrap();
+        assert_eq!(r.first_candidates().unwrap(), ["a.txt", "later.txt"]);
+    }
+
+    fn a_look_starts_from_the_look_before_it_only_when_that_is_offered() {
+        let tmp = repo(&["a.txt"]);
+        let r = Repo::open(tmp.path()).unwrap();
+        r.offer_listing();
+        let until = Instant::now() + Duration::from_secs(60);
+        let ForLook::Own(turn) = r.listing_for_look(until) else {
+            panic!("nothing was listed yet");
+        };
+        let looked = turn.keep(LsFiles::default());
+        r.offer_listing();
+        let ForLook::Taken(taken) = r.listing_for_look(until) else {
+            panic!("the look before it was offered");
+        };
+        assert!(std::sync::Arc::ptr_eq(&looked, &taken));
+        assert!(matches!(r.listing_for_look(until), ForLook::Own(_)));
+    }
+
+    fn the_index_entries_are_those_git_prints() {
+        let tmp = repo(&["a.txt", "b/c.txt"]);
+        let dir = tmp.path();
+        let r = Repo::open(dir).unwrap();
+        let printed = || git(dir, &["ls-files", "--stage", "-v", "-z"]).into_bytes();
+        assert_eq!(r.index_entries().unwrap(), printed());
+        write(dir, "a.txt", "changed\n");
+        git(dir, &["add", "a.txt"]);
+        assert_eq!(r.index_entries().unwrap(), printed(), "the index is another file");
+        git(dir, &["update-index", "--skip-worktree", "a.txt"]);
+        assert_eq!(r.index_entries().unwrap(), printed(), "with its flag");
+    }
+
+    fn a_comparison_from_the_listing_finds_every_change_git_does() {
+        let tmp = repo(&["a.txt", "b.txt", "c.txt"]);
+        let dir = tmp.path();
+        write(dir, "new.txt", "x\n");
+        let r = Repo::open(dir).unwrap();
+        let head = r.head().unwrap().unwrap();
+        r.list_now().unwrap();
+        // The tracked files are compared again, so an edit after the listing is seen.
+        write(dir, "a.txt", "edited\n");
+        let changed = r.changed_since_listed(&head, none).unwrap();
+        assert_eq!(changed.paths, ["a.txt", "new.txt"]);
+        assert_eq!(changed.paths, r.changed_since(&head, none).unwrap().paths);
+        // Another index is listed again, with the untracked files of that moment.
+        git(dir, &["rm", "-q", "--cached", "b.txt"]);
+        write(dir, "late.txt", "x\n");
+        let changed = r.changed_since_listed(&head, none).unwrap();
+        assert_eq!(changed.paths, ["a.txt", "b.txt", "late.txt", "new.txt"]);
+    }
 }

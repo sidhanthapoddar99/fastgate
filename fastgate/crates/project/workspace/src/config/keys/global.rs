@@ -268,6 +268,38 @@ pub struct Reserve {
     #[serde(default = "default_starve_after")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub starve_after: Sourced<String>,
+    /// What happens to the CPU threads `cpu` keeps free while one run is alone on the machine.
+    #[serde(default)]
+    pub idle_cores: Sourced<IdleCores>,
+    /// How the programs a run starts share busy cores with the other programs of the machine.
+    #[serde(default)]
+    pub priority: Sourced<RunPriority>,
+}
+
+/// What a run that is alone may do with the threads the reserve keeps free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum IdleCores {
+    /// The reserve stays free, also when nothing else runs.
+    #[default]
+    Keep,
+    /// A run that is alone also uses the reserve, less what other programs use. When another run
+    /// comes, it goes down to an even part as its targets end, so it then takes longer.
+    Lend,
+}
+
+/// The priority of the programs a run starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum RunPriority {
+    /// The priority of the shell that started fastgate. Rust builds are a step lower.
+    #[default]
+    Normal,
+    /// Builds, tests and checks give way to every other program when the cores are full.
+    /// Containers keep the priority Docker gives them.
+    Low,
 }
 
 impl Default for Reserve {
@@ -278,6 +310,8 @@ impl Default for Reserve {
             memory_floor: default_memory_floor(),
             disk_floor: default_disk_floor(),
             starve_after: default_starve_after(),
+            idle_cores: Sourced::default(),
+            priority: Sourced::default(),
         }
     }
 }

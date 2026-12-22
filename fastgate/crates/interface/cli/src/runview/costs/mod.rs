@@ -94,7 +94,7 @@ impl Costs {
             self.command.project = match known {
                 Some(project) => project,
                 None => {
-                    let repo = fastgate_workspace::git::Repo::open(&self.origin.root)?;
+                    let repo = fastgate_workspace::git::Repo::open_kept(&self.origin.root)?;
                     let id = ProjectId::from_git_common_dir(&repo.common_dir()?);
                     id.as_str().to_owned()
                 }

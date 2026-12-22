@@ -143,4 +143,15 @@ impl<'a> Keyed<'a> {
         });
         Some(verdict_cache::Run::new(scope, reload)?.with_always(always(args)))
     }
+
+    /// Remembers a mark of `target`. Only one that always runs has marks, so a run that reuses
+    /// nothing opens the passes for no other, and a read audit leaves the store as it is.
+    pub(super) fn mark(&self, args: &ArgMatches, target: &str, mark: verdict_cache::Mark) {
+        if audit(args).is_none()
+            && verdict_cache::always_runs(&self.planned, target)
+            && let Some(mut verdicts) = self.verdicts(args)
+        {
+            verdicts.mark(target, mark);
+        }
+    }
 }

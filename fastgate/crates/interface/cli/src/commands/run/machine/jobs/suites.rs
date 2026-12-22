@@ -73,11 +73,11 @@ impl Suites {
         Ok(())
     }
 
-    /// The run has `slots` threads from now on. The threads it must keep, when more are in use.
-    pub(super) fn width(&self, slots: u32) -> Result<u32, String> {
-        self.turns
-            .as_ref()
-            .map_or(Ok(slots), |turns| turns.width(slots))
+    /// The threads that the run's work uses now, none before its memory is known. With `slots`,
+    /// the run has that many from now on, and more can be in use until enough work ended.
+    pub(super) fn width(&self, slots: Option<u32>) -> Result<u32, String> {
+        let turns = self.turns.as_ref();
+        turns.map_or(Ok(0), |turns| turns.width(slots))
     }
 
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the

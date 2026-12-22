@@ -68,6 +68,9 @@ impl Actions for Does {
     fn save_setup(&self, _: &str, _: usize) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
+    fn take_advice(&self, _: &[String]) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
         Ok(crate::catalogue::Catalogue::default())
     }

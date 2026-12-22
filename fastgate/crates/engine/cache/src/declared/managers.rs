@@ -4,7 +4,7 @@
 
 use super::{blocked, refusal};
 use crate::Unkeyable;
-use fastgate_base::executable::{candidates, is_executable};
+use fastgate_base::executable::{candidates, is_executable, passed_by};
 use std::{
     ffi::OsStr,
     fs,
@@ -111,6 +111,7 @@ fn manager(
         match inspect_guarded(&candidate) {
             GuardedPath::Safe(resolved) if is_executable(&resolved) => return Ok(Some(candidate)),
             GuardedPath::Safe(_) | GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked if passed_by(&candidate) => continue,
             GuardedPath::Blocked => {
                 return Err(blocked("a version manager lookup", &candidate));
             }

@@ -429,7 +429,7 @@ fn common_script_has_two_independent_command_contexts() {
             )
         });
         assert!(
-            super::reach(&sources, &files, false, commands, |_| {}, None,)
+            super::reach(&sources, &files, Default::default(), commands, None)
                 .unwrap()
                 .git
         );

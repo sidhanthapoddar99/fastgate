@@ -18,8 +18,9 @@ pub(crate) struct Room {
 #[serde(deny_unknown_fields)]
 pub(crate) enum Long {
     /// A Cargo call of at most `width` compiler jobs, which needs the run's one build turn. It
-    /// runs at a low priority beside the cases, so it takes no slot, but for the doctests it runs
-    /// itself, at most `slots` at once.
+    /// runs at a low priority beside the cases, so it takes no slot. A call that also runs what it
+    /// builds, as one of doctests, takes a slot for each job: at most `slots`, and as few as are
+    /// free when it starts.
     Build {
         width: u32,
         slots: u32,
@@ -64,9 +65,9 @@ pub(crate) enum Ask<'a> {
     CaseEnded { bytes: u64 },
     /// The member has no launch to start now, so it holds back no other.
     NoCase { place: u32 },
-    /// The run has this many threads from now on. The answer's slots are what the table could
-    /// come down to: no fewer than are held, or than the widest work in line needs.
-    Width { slots: u32 },
+    /// How many threads are in use, as the answer's slots. With `slots`, the run has that many from
+    /// now on. More can be in use until enough of the work that holds them ended.
+    Width { slots: Option<u32> },
     /// The coordinator has shown that every process of the member is gone.
     Gone,
     /// The coordinator could not show that, so the member's room never comes back.

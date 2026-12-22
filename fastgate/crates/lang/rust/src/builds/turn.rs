@@ -294,12 +294,13 @@ impl Turns {
         self.ask(member, Ask::LongEnded).map(drop)
     }
 
-    /// The run has `slots` threads from now on, or as many as the answer says, when more are held
-    /// or asked for.
-    pub fn width(&self, slots: u32) -> Result<u32, String> {
+    /// The threads that the run's work uses now. With `slots`, the run has that many from now on:
+    /// no test process starts above it and no build starts wider, and what runs goes on, so more
+    /// can be in use for a while.
+    pub fn width(&self, slots: Option<u32>) -> Result<u32, String> {
         match self.ask("", Ask::Width { slots })? {
             Answer::Granted(room) => Ok(room.slots),
-            Answer::Wait => Ok(slots),
+            Answer::Wait => Err("the run's table did not say how many threads are in use".into()),
         }
     }
 

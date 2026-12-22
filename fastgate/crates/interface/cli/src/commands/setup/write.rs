@@ -46,6 +46,15 @@ impl Now {
         Ok(Self { theme, global })
     }
 
+    /// `reserve.cpu` as the file writes it, which the cores of the choices beside it follow.
+    pub(super) fn reserve_cpu(&self) -> Result<Option<String>, String> {
+        let key = Key {
+            table: "reserve",
+            name: "cpu",
+        };
+        Ok(edit::value(&self.global, key)?.as_ref().map(label))
+    }
+
     /// The value the files give `spot`, or `None` when they set none. An older key that the
     /// file still holds in its place speaks for it, as fastgate reads it.
     pub(super) fn value(&self, spot: Spot) -> Result<Option<Setting>, String> {
@@ -130,9 +139,12 @@ pub(super) fn changes(defs: &[Def], picked: &[usize], held: &[Held]) -> Vec<Chan
             || offer.value == held.value
             || (held.value.is_none() && offer.value == *recommended);
         if !same {
+            // The recommended option is the default, so the key goes: a later fastgate's better
+            // default then still reaches the file.
+            let default = offer.value == *recommended && def.spot != Spot::View;
             out.push(Change {
                 spot: def.spot,
-                to: offer.value.clone(),
+                to: offer.value.clone().filter(|_| !default),
             });
         }
         if let Some((spot, to)) = def.also.zip(second(def, offer, &held.also)) {
@@ -165,6 +177,25 @@ pub(super) fn plan(changes: &[Change]) -> Vec<String> {
         return vec!["nothing: every choice stays as it is".to_owned()];
     }
     changes.iter().map(Change::line).collect()
+}
+
+/// The keys `changes` take out of the global file, dotted, each with the older key that said it
+/// another way.
+#[cfg(any(feature = "schema", test))]
+pub(super) fn removed(changes: &[Change]) -> Vec<String> {
+    let keys = changes.iter().filter_map(|change| match change {
+        Change {
+            spot: Spot::Global(key),
+            to: None,
+        } => Some(*key),
+        _ => None,
+    });
+    keys.flat_map(|key| {
+        let older = OLDER.iter().filter(move |o| o.new == key).map(|o| o.old);
+        std::iter::once(key).chain(older)
+    })
+    .map(|key| key.to_string())
+    .collect()
 }
 
 /// Writes `changes` into the home, creating it on first use, and returns the files written. The

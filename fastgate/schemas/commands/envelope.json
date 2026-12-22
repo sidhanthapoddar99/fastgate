@@ -463,7 +463,7 @@
         },
         "cache": {
           "$ref": "#/$defs/verdict_cache",
-          "description": "Whether a pass was looked up and kept, and why. Only a unit of tsc, mypy or ty has one."
+          "description": "Whether a pass was looked up and kept, and why. Absent when no pass of the unit was looked for."
         },
         "millis": { "$ref": "#/$defs/check-count" },
         "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" },

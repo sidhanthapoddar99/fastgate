@@ -19,6 +19,21 @@ pub(crate) type Pinned = fastgate_base::process::ExitWaiter;
 #[cfg(target_os = "linux")]
 pub(crate) use rustix::process::Signal;
 
+/// The steps by which a low run gives way, as `nice` counts them.
+#[cfg(unix)]
+const LOW_NICE: i32 = 10;
+
+/// Has process `pid`, or the calling thread for `None`, give way to the machine's other programs.
+/// It has started nothing yet, and all it starts inherits that. One that is lower already stays
+/// there. A system that refuses costs only that, so the run goes on.
+#[cfg(unix)]
+pub(crate) fn give_way(pid: Option<u32>) {
+    use rustix::process::{Pid, getpriority_process, setpriority_process};
+    let pid = pid.and_then(|pid| Pid::from_raw(i32::try_from(pid).ok()?));
+    let own = getpriority_process(pid).unwrap_or(0);
+    let _ = setpriority_process(pid, own.max(LOW_NICE));
+}
+
 /// The signals the queue sends. No platform but Linux can send one through a pin.
 #[cfg(not(target_os = "linux"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

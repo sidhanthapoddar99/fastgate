@@ -97,13 +97,9 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
 }
 
 /// `✓ recommended` in the good colour beside the pick fastgate recommends, else the one it
-/// recommends, dim.
+/// recommends.
 pub(super) fn recommends(cx: &Cx<'_>, choice: &Choice) -> Span<'static> {
-    let t = cx.theme;
-    match choice.picked == choice.recommended {
-        true => t.span(Role::Ok, "✓ recommended"),
-        false => t.span(Role::Dim, choice.options[choice.recommended].label.clone()),
-    }
+    super::advice::span(cx, &super::advice::of_choice(choice), false)
 }
 
 /// What a choice's row says beside the list, where a page shows it.
@@ -112,6 +108,7 @@ pub(super) fn choice_detail(cx: &Cx<'_>, choice: &Choice, room: Room) -> Detail 
     let lines = [
         ("Picked", choice.picked_label()),
         ("Enter", "shows every option, with what each does here"),
+        ("d", "takes the recommended option"),
     ];
     let lines = lines
         .iter()

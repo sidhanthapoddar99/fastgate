@@ -53,11 +53,20 @@ impl Reader<'_> {
         {
             choices.push(choice);
         }
+        let everything = self.allowed.everything;
         for choice in choices {
+            if everything && !self_selecting::follows_last_run(&choice, operands) {
+                continue;
+            }
             add(format!(
                 "`{choice}`{place} chooses its tests by Git's history or the last run"
             ));
         }
+        let mut unseen = |reason| {
+            if !everything {
+                add(reason);
+            }
+        };
         let programs = if line.origin != Origin::Call {
             &words[..]
         } else {
@@ -67,17 +76,17 @@ impl Reader<'_> {
             let program = base(word);
             self.found.git |= matches!(program, "eval" | "git");
             if ELSEWHERE.contains(&program) {
-                add(format!("`{program}`{place} has a state that no file shows"));
+                unseen(format!("`{program}`{place} has a state that no file shows"));
             }
             if let Some(engine) = containers::engine(word) {
                 let mut all = words.clone();
                 all.extend(line.settings.iter().map(String::as_str));
-                if !self.containers {
-                    add(format!(
+                if !self.allowed.containers {
+                    unseen(format!(
                         "`{program}`{place} has a state that no file shows. `container-images` can name what its containers start from"
                     ));
                 } else if let Some(option) = containers::elsewhere(&all) {
-                    add(format!(
+                    unseen(format!(
                         "`{option}`{place} sends `{program}` to another engine, whose images are not asked for"
                     ));
                 } else {
@@ -86,7 +95,7 @@ impl Reader<'_> {
             }
         }
         if let Some(word) = session(operands) {
-            add(format!(
+            unseen(format!(
                 "`{word}`{place} reaches a database session that no file shows"
             ));
         }

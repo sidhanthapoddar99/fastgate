@@ -529,7 +529,7 @@ pub(super) fn gate_launch(
     home: &Home,
     queue: &Queue,
     lease: &Lease,
-    work: &Work<'_>,
+    (work, borrows): (&Work<'_>, bool),
     databases: Option<crate::frame::worker::DatabaseWork>,
 ) -> Result<Outcome, Failure> {
     use fastgate_exec::process::capture::{ObservedExit, Session, Sink};
@@ -547,6 +547,7 @@ pub(super) fn gate_launch(
             work.run_id,
         )?)?),
         lane: None,
+        borrows,
         answered: work.answered.cloned().unwrap_or_default(),
     };
     let report =

@@ -1,6 +1,7 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
+mod beside;
 mod child;
 mod estimate;
 mod pending;
@@ -102,6 +103,8 @@ pub struct Queue {
     /// Whether a run's command runs in a systemd scope when the user has a systemd manager. A test
     /// turns it off to run the path a machine without one takes.
     pub scopes: bool,
+    /// Whether everything a run starts gives way to the other programs of the machine.
+    pub low: bool,
     /// The cgroups above the asking process on a fixed machine, folders of a test's own; a live
     /// machine reads them from `/proc/self/cgroup`.
     pub cgroups: Vec<PathBuf>,
@@ -139,6 +142,7 @@ impl Queue {
             launcher: None,
             meminfo: machine::MEMINFO.into(),
             scopes: true,
+            low: false,
             cgroups,
             disk_paths: Vec::new(),
             parent: None,

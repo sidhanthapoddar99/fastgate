@@ -36,7 +36,7 @@ use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
-use crate::verdict::{Judged, TargetStatus};
+use crate::verdict::{CaseStatus, Judged, TargetStatus};
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Code, Diagnostic, codes::run as code};
@@ -87,6 +87,8 @@ pub struct Request<'a> {
     pub fail_fast: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
+    /// Remembers a mark of a target when the run opened no passes that could.
+    pub mark: &'a dyn Fn(&str, verdict_cache::Mark),
     /// Build children must respect the grant of this individual queue job.
     pub queue_job: bool,
     /// Whether another worker of this run may store a pass from a build this one makes, so a
@@ -754,8 +756,37 @@ fn reused_by(
     report
 }
 
-/// Starts `t` fresh in the environment its key holds.
+/// Runs `t` between the marks that end its older passes: one before its first process, whatever
+/// becomes of the run then, and one as soon as it ended red.
 fn launch(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    stage: &mut Stage<'_>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
+) -> target::Leaf {
+    let mark = |cache: Option<&mut verdict_cache::Run<'_>>, mark| match cache {
+        Some(cache) => cache.mark(t.name, mark),
+        None => (req.mark)(t.name, mark),
+    };
+    mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
+    let leaf = start(req, t, stage, cache.as_deref_mut());
+    if ended_red(&leaf.report) {
+        mark(cache, verdict_cache::Mark::Red);
+    }
+    leaf
+}
+
+/// Whether a target that was launched ended red: it did not end green, whatever the fault. Two ends
+/// say nothing of its tests: a filter that matched none of them, and a stop of the whole run. A
+/// failed case counts in both.
+fn ended_red(report: &TargetReport) -> bool {
+    let failed = |case: &Judged| case.status == CaseStatus::Failed;
+    let green = report.status == TargetStatus::Passed;
+    report.cases.iter().any(failed) || !(green || report.filter_missed || owned::stopping())
+}
+
+/// Starts `t` fresh in the environment its key holds.
+fn start(
     req: &Request<'_>,
     t: &target::In<'_>,
     stage: &mut Stage<'_>,

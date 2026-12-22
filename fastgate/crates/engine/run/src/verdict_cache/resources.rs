@@ -442,7 +442,9 @@ impl Run<'_> {
         let snapshots = self.part_snapshots(jobs.iter().map(|(ask, _)| ask.clone()).collect());
         for ((target, ..), proof) in jobs {
             if snapshots.get(&target) == Some(&proof.snapshot)
-                && self.store.same_failure(&proof.key, &proof.failed)
+                && self
+                    .store
+                    .same_failure(&proof.key, &proof.failed, &self.loaded.root)
                 && let Some(attempt) = super::Attempt::from_handoff(proof.attempt, &self.store)
                 && self.store.confirm_verdict(&attempt)
             {

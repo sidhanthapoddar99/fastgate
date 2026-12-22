@@ -30,6 +30,7 @@ pub use run::{Ran, command, git as run_git, ignored_whole, workload_vars, would_
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 pub use worktree::{Target, Worktree};
 
 #[cfg(unix)]
@@ -261,6 +262,18 @@ impl Repo {
         paths
     }
 
+    /// As [`Repo::changed_since`] the commit `head`, which [`Repo::head`] gave, with the files that
+    /// [`Repo::list_now`] listed a moment ago. Git compares the tracked files again.
+    pub fn changed_since_listed(
+        &self,
+        head: &str,
+        skip_untracked: impl Fn(&str) -> bool,
+    ) -> fastgate_diag::Result<Changed> {
+        Ok(self
+            .compare_with(head.to_owned(), skip_untracked, true)?
+            .changed)
+    }
+
     fn compare(
         &self,
         reference: &str,
@@ -274,13 +287,22 @@ impl Repo {
         base: String,
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fastgate_diag::Result<Compared> {
+        self.compare_with(base, skip_untracked, false)
+    }
+
+    fn compare_with(
+        &self,
+        base: String,
+        skip_untracked: impl Fn(&str) -> bool,
+        listed: bool,
+    ) -> fastgate_diag::Result<Compared> {
         let Listed {
             tracked,
             untracked,
             own_output,
             tracked_records,
             hidden,
-        } = self.changed_paths(&base)?;
+        } = self.changed_paths(&base, listed)?;
         let tracked_link = tracked
             .iter()
             .filter(|change| change.symlink)
@@ -331,15 +353,22 @@ impl Repo {
     /// The tracked paths that differ from `base` in the index or the working tree, and the
     /// untracked paths, relative to the top level, read from a copy of the index, with the first
     /// entry whose flag can hide an edit from them. The file that this command writes its own
-    /// output to is no change of the project.
-    fn changed_paths(&self, base: &str) -> fastgate_diag::Result<Listed> {
+    /// output to is no change of the project. `listed` takes the entries and the untracked paths
+    /// from the listing this process kept, when it was read from the index that was copied.
+    fn changed_paths(&self, base: &str, listed: bool) -> fastgate_diag::Result<Listed> {
         let began = Some(std::time::Instant::now());
         let (scratch, read_from) = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
             |args: &[&str]| git_with(&self.top, args, &[], Some(&index)).map(|ran| ran.stdout);
         // The entries come before either diff, as the first look of the run takes them.
-        let listed = LsFiles::read(read)?;
+        let kept = (listed && read_from.is_some() && read_from == self.index_identity())
+            .then(|| self.kept_listing())
+            .flatten();
+        let listed = match &kept {
+            Some(kept) => Arc::clone(kept),
+            None => Arc::new(LsFiles::read(read)?),
+        };
         let hidden = diff::require_complete_index(&listed.tracked)?;
         let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
@@ -364,11 +393,13 @@ impl Repo {
             .partition(|path| own_output::is_at(&self.top, path));
         // With no entry flagged, the adjustment above changes nothing, so the look lists the same.
         let tracked_records = listed.tracked.clone();
-        let reading = listing::Reading {
-            identity: read_from,
-            began,
-        };
-        self.keep_read(reading, listed);
+        if kept.is_none() {
+            let reading = listing::Reading {
+                identity: read_from,
+                began,
+            };
+            self.keep_read(reading, Arc::unwrap_or_clone(listed));
+        }
         Ok(Listed {
             tracked,
             untracked,

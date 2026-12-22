@@ -10,7 +10,7 @@ Use `fastgate config schema --resource` to print the JSON schema for one YAML re
 
 Use `fastgate resources status --json` to list this home’s registrations. This reads the queue. It never runs a probe. A registration says who holds the reservation. Use the recipe’s readiness check to establish that a service works.
 
-`fastgate resources gc` tries recorded stop commands for abandoned registrations. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. Fastgate permits one automatic retry after the original worker has retired, at shutdown or after a later run gains admission. If it fails, the reservation remains visible. Use explicit recovery if an old reservation leaves too little room to admit the next run. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
+`fastgate resources gc` tries recorded stop commands for abandoned registrations and releases prepared services that no run uses. It covers every project and checkout of the account, so another project's next run prepares its service again. Each release takes one free thread and does not wait for it: with none free it exits 3, so run it again later. Live workers keep their resources. Fastgate verifies the original directory, commands, tools and inputs first. If a step fails or verification fails, the resource stays charged. Restore the exact files and endpoint, check ownership and retry. Fastgate permits one automatic retry after the original worker has retired, at shutdown or after a later run gains admission. If it fails, the reservation remains visible. Use explicit recovery if an old reservation leaves too little room to admit the next run. Run `fastgate resources gc --json` for each result. Broker databases still use `fastgate db gc`.
 
 ## Run in another folder or worktree
 
@@ -90,7 +90,7 @@ Runs four rungs in order, under one share of the machine:
 | test | the selected test targets, as `fastgate run` would |
 | check | the full `fastgate check`, then the selected command units with `rung = "check"`, on the tree as the tests left it, compared with the commit the gate began from |
 
-A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy` or `ty` unit reuses its pass, and from 0.5.2 a Clippy unit does too, on either rung, and a rustfmt unit that checks its full scope (`04_reuse.md` § Typecheck, Clippy and rustfmt units). Other native lint and format units run every time.
+A command unit is a `runner = "command"` target with a `rung` (`02_config.md` § Lint, format and typecheck units, and `12_worked-examples.md` § Command units on the gate's rungs). It reuses its pass when nothing it reads changed, as a test target does, and its rung's row in `--json` lists it under `details.commands`. A `tsc`, `mypy` or `ty` unit reuses its pass, and from 0.5.2 a Clippy unit does too, on either rung, and a rustfmt unit that checks its full scope. From 0.6.0 a `ruff`, `oxlint` or `oxfmt` unit that checks its full scope does too (`04_reuse.md` § Lint, format and typecheck units).
 
 | A rung ends as | Meaning | The gate |
 |---|---|---|
@@ -159,7 +159,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each target's last result in this worktree |
-| `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run |
+| `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run. For a lint, format or typecheck unit it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all targets and units that share it: `web-oxlint ran: …` |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | from 0.4.5, each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, and what to change |
 | `fastgate improve set <id> <status>` | from 0.4.5, saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash and an older fastgate |

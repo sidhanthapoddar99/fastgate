@@ -60,7 +60,7 @@ impl App {
         }
     }
 
-    fn selected_entry(&self) -> Option<Entry> {
+    pub(super) fn selected_entry(&self) -> Option<Entry> {
         let Catalogued::Read(catalogue) = &self.catalogue else {
             return None;
         };
