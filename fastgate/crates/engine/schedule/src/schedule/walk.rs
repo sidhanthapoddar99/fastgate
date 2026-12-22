@@ -140,14 +140,25 @@ impl Walk<'_> {
     /// that passes an earlier one which waits for memory takes no more than it asked for, because the rest is what the earlier one waits for.
     fn grant_memory(&self, w: &Waiter, threads: u32, kept: u64) -> u64 {
         if self.passing {
-            return self.room.settled(&w.ticket);
+            return self.settled(w);
         }
-        let bounds = w.bounds.iter().map(|b| {
+        self.room.grown(&w.ticket, threads, self.bound(w), kept)
+    }
+
+    /// The least room a cgroup above `w` leaves, after what is spent under it. One that cannot be
+    /// read leaves none.
+    pub(super) fn bound(&self, w: &Waiter) -> Option<u64> {
+        let rooms = w.bounds.iter().map(|b| {
             let spent = self.spent.get(&b.dir).map_or(0, |s| s.other(&w.ticket));
             let room = b.read.as_ref().map_or(0, CgroupMemory::room);
             room.saturating_sub(spent)
         });
-        self.room.grown(&w.ticket, threads, bounds.min(), kept)
+        rooms.min()
+    }
+
+    /// The memory `w` starts with at least, by what the machine and every cgroup above it leave.
+    pub(super) fn settled(&self, w: &Waiter) -> u64 {
+        self.room.settled(&w.ticket, self.bound(w))
     }
 
     /// Keep the oldest blocked run's place when letting newer work start would starve it.
@@ -175,11 +186,11 @@ impl Walk<'_> {
             return self.check_child(w, parent);
         }
         if t.supplemental_parent().is_some() {
-            return self.room.fits(t);
+            return self.room.fits(t, None);
         }
-        bounds(w, &self.spent)?;
+        bounds(w, &self.spent, self.settled(w))?;
         self.lock_order(t)?;
-        let threads = self.room.fits(t)?;
+        let threads = self.room.fits(t, self.bound(w))?;
         if let Some(run) = &self.ahead {
             return Err(Reason::BehindStarved { run: run.clone() });
         }
@@ -187,7 +198,7 @@ impl Walk<'_> {
     }
 
     fn check_child(&self, w: &Waiter, parent: &crate::model::Registration) -> Result<u32, Reason> {
-        bounds(w, &BTreeMap::new())?;
+        bounds(w, &BTreeMap::new(), w.ticket.ask.memory)?;
         let hard_max = w
             .bounds
             .iter()
@@ -222,9 +233,8 @@ impl Walk<'_> {
     }
 }
 
-/// Whether every cgroup above the waiter has room for its ask, after what is spent under it.
-fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>) -> Result<(), Reason> {
-    let need = w.ticket.ask.memory;
+/// Whether every cgroup above the waiter has room for `need`, after what is spent under it.
+fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>, need: u64) -> Result<(), Reason> {
     for b in w.bounds.iter().filter(|_| need > 0) {
         let m = b
             .read
