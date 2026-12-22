@@ -7,7 +7,7 @@ use crate::inputs::receipt::{FileReceipt, failed_at};
 use crate::inputs::{Roots, config_pins::ConfigPins};
 use crate::language::{self, Toolchain};
 use crate::tools::{self, js::packages};
-use fastgate_base::search_path;
+use fastgate_base::{executable::which, search_path};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
 use fastgate_workspace::check::Unit;
@@ -316,7 +316,7 @@ impl Entries {
     }
 }
 
-/// The refusal of a program that only a private folder puts first on `PATH`, in words for a person.
+/// The refusal of a program because of a private folder on `PATH`, in words for a person.
 #[derive(Debug)]
 struct Hidden(String);
 
@@ -361,10 +361,8 @@ pub(crate) fn program(
             &folder, name,
         ))));
     }
-    let path = search_path::own(root).ok_or_else(invalid)?;
-    std::env::split_paths(&path)
-        .find_map(|dir| candidate(cwd.join(dir).join(name), true))
-        .ok_or_else(invalid)
+    let search = search_path::own(root).map_err(|why| io::Error::other(Hidden(why.into())))?;
+    which(cwd, &search.ok_or_else(invalid)?, name).ok_or_else(invalid)
 }
 
 #[cfg(unix)]

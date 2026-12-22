@@ -52,7 +52,8 @@ pub(crate) fn command(
     for name in crate::tools::removed_env() {
         command.env_remove(name);
     }
-    if let Some(search) = fastgate_base::search_path::own(root) {
+    let search = fastgate_base::search_path::own(root);
+    if let Some(search) = search.map_err(|why| Failed::Start(why.into()))? {
         command.env("PATH", search);
     }
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");

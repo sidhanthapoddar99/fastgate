@@ -4,9 +4,11 @@
 //! still found at its first place.
 
 use crate::executable::which;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Two folder names in a row that a coding agent makes anew for each session and puts first.
 const SESSION_FOLDERS: [(&str, &str); 1] = [(".codex", "tmp")];
@@ -15,6 +17,19 @@ const SESSION_FOLDERS: [(&str, &str); 1] = [(".codex", "tmp")];
 /// the private folders fastgate never opens, because no key could name a program found there. A
 /// missing folder inside the project at `root` stays, because the run itself may make it.
 pub fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
+    let kept = kept(root, search);
+    if kept.is_empty() {
+        return Err(NONE_LEFT);
+    }
+    std::env::join_paths(kept)
+        .map_err(|_| "the workload PATH cannot be represented")?
+        .into_string()
+        .map_err(|_| "the workload PATH is not valid UTF-8")
+}
+
+const NONE_LEFT: &str = "PATH has no usable entries after removing private paths";
+
+fn kept(root: &Path, search: &OsStr) -> Vec<PathBuf> {
     let mut kept: Vec<PathBuf> = Vec::new();
     for entry in std::env::split_paths(search) {
         if !entry.as_os_str().is_empty()
@@ -26,13 +41,7 @@ pub fn tidied(root: &Path, search: &OsStr) -> Result<String, &'static str> {
             kept.push(entry);
         }
     }
-    if kept.is_empty() {
-        return Err("PATH has no usable entries after removing private paths");
-    }
-    std::env::join_paths(kept)
-        .map_err(|_| "the workload PATH cannot be represented")?
-        .into_string()
-        .map_err(|_| "the workload PATH is not valid UTF-8")
+    kept
 }
 
 /// The entries of `search` that [`tidied`] leaves out because a part of their path is a name
@@ -88,7 +97,7 @@ pub fn never_opened(folder: &Path) -> String {
 /// `name` it starts from `cwd`.
 pub fn refused(
     (root, cwd): (&Path, &Path),
-    own: &std::collections::BTreeMap<String, String>,
+    own: &BTreeMap<String, String>,
     name: &str,
 ) -> Option<String> {
     let fold = |name: &String| crate::env::fold_name(name.clone()) == "PATH";
@@ -119,11 +128,33 @@ pub fn of(configured: Option<&String>) -> Option<OsString> {
         .or_else(|| std::env::var_os("PATH"))
 }
 
-/// fastgate's own `PATH` as a tool for the project at `root` gets it: [`tidied`], or as it is when
-/// it cannot be tidied, because a tool without a `PATH` would search other places.
-pub fn own(root: &Path) -> Option<OsString> {
-    let search = std::env::var_os("PATH")?;
-    Some(tidied(root, &search).map_or(search, OsString::from))
+/// fastgate's own `PATH` as every check tool of the project at `root` gets it: with the entries
+/// [`tidied`] keeps, or none when fastgate has no `PATH`. An error when only private folders are
+/// on it.
+///
+/// It is made once per process and project, because a pass is kept under it: a folder that appears
+/// or goes while a check runs must not give the tool another path than the one its key holds.
+pub fn own(root: &Path) -> Result<Option<OsString>, &'static str> {
+    static MADE: Mutex<BTreeMap<PathBuf, Result<Option<OsString>, &'static str>>> =
+        Mutex::new(BTreeMap::new());
+    let mut made = crate::sync::lock(&MADE);
+    if let Some(known) = made.get(root) {
+        return known.clone();
+    }
+    let search = std::env::var_os("PATH");
+    let answer = search.map(|search| for_tools(root, search)).transpose();
+    made.insert(root.to_owned(), answer.clone());
+    answer
+}
+
+fn for_tools(root: &Path, search: OsString) -> Result<OsString, &'static str> {
+    let kept = kept(root, &search);
+    match kept.is_empty() {
+        false => std::env::join_paths(kept).map_err(|_| "PATH cannot be represented"),
+        // Nothing private is on it, so the tool may as well get it as it is.
+        true if hidden(root, &search).is_empty() => Ok(search),
+        true => Err(NONE_LEFT),
+    }
 }
 
 fn of_one_session(entry: &Path) -> bool {
@@ -144,7 +175,7 @@ fn missing(root: &Path, entry: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::tidied;
+    use super::{for_tools, tidied};
     use std::path::{Path, PathBuf};
 
     fn tidy(root: &Path, entries: &[PathBuf]) -> Vec<PathBuf> {
@@ -187,11 +218,50 @@ mod tests {
         assert_eq!(tidy(dir.path(), &entries), [dir.path()]);
         let why = tidied(dir.path(), private.as_os_str()).unwrap_err();
         assert!(why.contains("no usable entries"), "{why}");
+        let own = |search: &Path| for_tools(dir.path(), search.into());
+        assert!(
+            own(&private).is_err(),
+            "a tool must not get a private folder"
+        );
+        assert_eq!(
+            own(Path::new("")),
+            Ok("".into()),
+            "nothing private is on it"
+        );
     }
 
     #[cfg(all(test, unix))]
     mod unix {
         use std::path::PathBuf;
+
+        /// The system starts no file that this user may not execute, so such a file neither hides a
+        /// program in a private folder nor counts as one there.
+        #[test]
+        fn a_file_that_only_another_user_may_execute_is_passed_over() {
+            use std::os::unix::fs::PermissionsExt;
+            if rustix::process::geteuid().is_root() {
+                return;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let (hidden, kept) = (dir.path().join(".env/bin"), dir.path().join("bin"));
+            let put = |folder: &PathBuf, mode: u32| {
+                std::fs::create_dir_all(folder).unwrap();
+                std::fs::write(folder.join("tool"), "").unwrap();
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(folder.join("tool"), mode).unwrap();
+            };
+            let found = |order: [&PathBuf; 2]| {
+                let search = std::env::join_paths(order).unwrap();
+                crate::search_path::hidden_program(dir.path(), dir.path(), &search, "tool")
+            };
+            // The owner may not execute it, others may.
+            put(&kept, 0o601);
+            put(&hidden, 0o755);
+            assert_eq!(found([&kept, &hidden]), Some(hidden.clone()));
+            put(&kept, 0o755);
+            put(&hidden, 0o601);
+            assert_eq!(found([&hidden, &kept]), None);
+        }
 
         /// Only a left-out folder ahead of every kept copy changes the program, so only it refuses.
         #[test]

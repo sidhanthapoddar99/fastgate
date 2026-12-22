@@ -5,16 +5,17 @@ use super::{ALL, MYPY, Project, TSC, TY};
 use crate::common::{commit, write_script};
 use std::path::{Path, PathBuf};
 
+const NOT_PRIVATE: &str = "case $PATH in *cswap*) echo 'a private folder' >&2; exit 9 ;; esac";
+
 /// The project with tools that are scripts, which `env` starts with the first `sh` on `PATH`, as an
-/// installed npm program starts with `node`. Each fails when its `PATH` holds a private folder.
-fn project() -> Project {
+/// installed npm program starts with `node`. Each runs `first` before it does its work.
+fn project(first: &str) -> Project {
     let project = Project::new();
     let file = project.root().join("fastgate.toml");
     let config = crate::common::project_text(&file).unwrap();
     project.write("fastgate.toml", &config.replace("launcher = ['sh']\n", ""));
-    let check = "case $PATH in *cswap*) echo 'a private folder' >&2; exit 9 ;; esac";
     for (tool, text) in [("web/tsc", TSC), ("app/mypy", MYPY), ("app/ty", TY)] {
-        let text = format!("#!/usr/bin/env sh\n{check}\n{text}");
+        let text = format!("#!/usr/bin/env sh\n{first}\n{text}");
         write_script(&project.root().join(tool), &text);
     }
     commit(project.root(), "tools that start by themselves");
@@ -38,7 +39,7 @@ fn session(outside: &Path, account: &str) -> (PathBuf, PathBuf) {
 /// Two agents that take turns in one checkout, each with a folder of its own first on `PATH`.
 #[test]
 fn a_private_folder_on_the_search_path_neither_reaches_a_tool_nor_costs_a_pass() {
-    let mut project = project();
+    let mut project = project(NOT_PRIVATE);
     let outside = tempfile::tempdir().unwrap();
     project.env = vec![("PATH", session(outside.path(), "one").1)];
     for unit in ALL {
@@ -54,7 +55,7 @@ fn a_private_folder_on_the_search_path_neither_reaches_a_tool_nor_costs_a_pass()
 /// program the person's shell does not start.
 #[test]
 fn a_program_that_only_a_private_folder_puts_first_stops_the_unit_and_says_so() {
-    let mut project = project();
+    let mut project = project(NOT_PRIVATE);
     let outside = tempfile::tempdir().unwrap();
     let (private, path) = session(outside.path(), "one");
     write_script(&private.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
@@ -65,5 +66,26 @@ fn a_program_that_only_a_private_folder_puts_first_stops_the_unit_and_says_so() 
         let said = doc.to_string();
         assert!(said.contains("holds `sh`"), "{doc:#}");
         assert!(said.contains(&private.display().to_string()), "{doc:#}");
+    }
+}
+
+/// The first call of each tool makes a folder that `PATH` names. The pass is kept under a `PATH`
+/// without it, so no later call of the tool may see it either.
+#[test]
+fn a_folder_that_appears_during_the_check_does_not_reach_the_tool() {
+    let outside = tempfile::tempdir().unwrap();
+    let late = outside.path().join("late");
+    let mut project = project(&format!(
+        "case $PATH in *{late}*) echo 'the late folder' >&2; exit 9 ;; esac\nmkdir -p {late}",
+        late = late.display()
+    ));
+    let host = std::env::var_os("PATH").unwrap();
+    let dirs = std::iter::once(late.clone()).chain(std::env::split_paths(&host));
+    project.env = vec![("PATH", std::env::join_paths(dirs).unwrap().into())];
+    for unit in ALL {
+        let _ = std::fs::remove_dir(&late);
+        let (doc, exit) = project.check(unit);
+        assert_eq!(exit, 0, "{unit}: {doc:#}");
+        assert!(late.is_dir(), "{unit} made the folder");
     }
 }

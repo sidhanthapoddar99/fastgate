@@ -358,7 +358,7 @@ fn environment(root: &Path, granted: bool) -> Option<BTreeMap<String, String>> {
     };
     let mut all: BTreeMap<_, _> = std::env::vars_os().map(text).collect::<Option<_>>()?;
     all.retain(|name, _| !unseen(name));
-    if let Some(search) = fastgate_base::search_path::own(root) {
+    if let Some(search) = fastgate_base::search_path::own(root).ok()? {
         all.insert("PATH".into(), search.into_string().ok()?);
     }
     Some(all)
