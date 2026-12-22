@@ -43,6 +43,8 @@ pub struct Funding {
     /// The target's place in the order the run started its targets. Of the builds that wait, the
     /// first goes next.
     pub place: u32,
+    /// Whether no other target runs beside this one, so its build has nobody to leave room for.
+    pub alone: bool,
     /// The memory that the run's builds and cases share, when a lease says it.
     pub allowance: Option<Allowance>,
 }

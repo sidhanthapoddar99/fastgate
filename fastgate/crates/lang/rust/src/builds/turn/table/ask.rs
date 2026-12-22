@@ -26,7 +26,7 @@ pub(crate) enum Long {
         slots: u32,
         /// The memory of one compiler job.
         each: u64,
-        /// The memory it leaves free, so one case can start beside it.
+        /// The memory it leaves free, so one case of another target can start beside it.
         beside: u64,
         /// While this is so, a silent target with an earlier place keeps the turn free, because that
         /// one builds first if it asks too.

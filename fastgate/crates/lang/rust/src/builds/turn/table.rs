@@ -422,9 +422,9 @@ impl Table {
 }
 
 /// The jobs, of `each` bytes, of a build of at most `width` on `left` bytes: what these hold beside
-/// the `beside` bytes of one case, so a case can still start beside it, as one that Cargo has linked
-/// early. At least one job when there is room for it. A compile gets what the suites leave, so it
-/// never starts narrower because of the cases that run: it could not grow after.
+/// the `beside` bytes of one case, so a case of another target can still start beside it. At least
+/// one job when there is room for it. A compile gets what the suites leave, so it never starts
+/// narrower because of the cases that run: it could not grow after.
 fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
     if left < each {
         return 0;

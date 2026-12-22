@@ -159,11 +159,22 @@ pub(crate) struct Line<'t> {
     turns: &'t Turns,
     member: &'t str,
     place: u32,
+    /// The memory it leaves free for a case of another target.
+    beside: u64,
     since: Instant,
     granted: bool,
 }
 
 impl Line<'_> {
+    /// When the target is `alone` in its run, the build takes the room of the case beside it as
+    /// well: the target's own cases start only once it ended.
+    pub(crate) fn alone(mut self, alone: bool) -> Self {
+        if alone {
+            self.beside = 0;
+        }
+        self
+    }
+
     /// The turn and the memory of a build of at most `width` jobs, with `slots` test slots for the
     /// doctests it runs itself, or `None` while it waits.
     pub(crate) fn ready(&mut self, width: u32, slots: u32) -> Result<Option<Grant>, String> {
@@ -171,7 +182,7 @@ impl Line<'_> {
             width,
             slots,
             each: JOB_BYTES,
-            beside: CASE_BYTES,
+            beside: self.beside,
             yields: self.since.elapsed() < GIVES_WAY,
         };
         let ask = Ask::Long {
@@ -268,6 +279,7 @@ impl Turns {
             turns: self,
             member,
             place,
+            beside: CASE_BYTES,
             since: Instant::now(),
             granted: false,
         }

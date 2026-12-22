@@ -598,6 +598,7 @@ fn targets(
         member: work.run_id.to_owned(),
         width: most,
         place: 0,
+        alone: true,
         allowance,
     };
     let funding = run

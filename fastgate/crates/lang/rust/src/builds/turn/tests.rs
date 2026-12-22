@@ -54,6 +54,19 @@ fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
     assert_eq!(refused, why, "the table says whose memory and why");
 }
 
+/// The build of a run's only target gets every job that the memory pays for, because no case can
+/// start beside it.
+#[test]
+fn a_build_that_is_alone_leaves_no_room_for_a_case() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    for (alone, jobs) in [(false, 1), (true, 2)] {
+        let mut line = turns.line("a", 0).alone(alone);
+        let build = line.ready(8, 0).unwrap().expect("all is free");
+        assert_eq!(build.jobs(), Some(jobs), "alone: {alone}");
+        build.end().unwrap();
+    }
+}
+
 /// A grant that a path drops gave no proof that its processes are gone.
 #[test]
 fn a_dropped_grant_stops_the_run() {

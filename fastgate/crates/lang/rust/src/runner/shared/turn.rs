@@ -117,7 +117,8 @@ pub(in crate::runner) fn fund(
     let width = width(funding);
     let began = Instant::now();
     let turns = Turns::open(ctx.invocation_folder, allowance, funding.width).map_err(refused)?;
-    let mut line = turns.line(&funding.member, funding.place);
+    let line = turns.line(&funding.member, funding.place);
+    let mut line = line.alone(funding.alone);
     let grant = loop {
         turns.waits("a build's turn").map_err(refused)?;
         if let Some(grant) = line.ready(width, slots).map_err(refused)? {

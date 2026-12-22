@@ -281,6 +281,8 @@ impl TargetJob {
             member: self.run.as_str().to_owned(),
             width: build.threads,
             place: build.place,
+            // A target that is alone in its run needs no coordinator, and so no worker.
+            alone: false,
             allowance: Some(self.allowance),
         })
     }

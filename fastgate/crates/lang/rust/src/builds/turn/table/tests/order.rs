@@ -60,8 +60,7 @@ fn a_build_that_gives_way_holds_back_later_builds_and_no_case() {
     assert!(starts(&mut table, "short", build(1, 8)));
 }
 
-/// A build leaves room for one case, such as one whose program Cargo has already linked, and
-/// always has one job.
+/// A build leaves room for one case of another target, and always has one job.
 #[test]
 fn a_build_leaves_room_for_one_case() {
     for (memory, width, expected) in [
@@ -75,7 +74,7 @@ fn a_build_leaves_room_for_one_case() {
     }
     let mut table = table(16 * GIB, 8);
     assert!(starts(&mut table, "a", build(0, 8)));
-    assert!(starts(&mut table, "a", case(0)), "beside the build");
+    assert!(starts(&mut table, "b", case(1)), "beside the build");
 }
 
 #[test]

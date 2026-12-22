@@ -2,7 +2,7 @@
 //! waiting, whatever the order in which targets start and end, and the run never uses more slots than
 //! its share has threads.
 
-use super::rust_pool::{builds_until, log, step_until, workspace};
+use super::rust_pool::{builds_until, log, own_harness, step_until, workspace};
 use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
@@ -142,24 +142,9 @@ fn main() {
 }
 "##;
 
-/// Gives the crate `name` a program that its target's build leaves out, so its cases start only once
-/// Cargo ended. `more` ends its manifest.
-fn starts_after_its_build(root: &Path, name: &str, more: &str) {
-    let manifest = root.join(name).join("Cargo.toml");
-    let mut text = fs::read_to_string(&manifest).expect("the manifest");
-    text.push_str(
-        "[features]\nprogram = []\n\
-         [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n",
-    );
-    text.push_str(more);
-    fs::write(&manifest, text).expect("the manifest");
-    write(root, &format!("{name}/src/program.rs"), "fn main() {}\n");
-}
-
 /// `late` has been asked for its cases before `first` starts, and `first` is over before `late`
 /// answers. So nobody asked for `first`'s slots while it was there, and `late` still runs its four
-/// cases at once, on the whole share. `late` has a program that this build leaves out, so its tests
-/// are listed only once Cargo ended. `first` builds with one compiler job, whose memory fits beside
+/// cases at once, on the whole share. `first` builds with one compiler job, whose memory fits beside
 /// the two processes that list `late`'s tests, or its build would wait for them.
 #[test]
 fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
@@ -174,7 +159,7 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
     let first = format!("{SEATS}{first}");
     let sample = workspace(&config, &[("first", first.as_str()), ("late", "")]);
     let root = sample.dir.path();
-    starts_after_its_build(root, "late", "[[test]]\nname = 'cases'\nharness = false\n");
+    own_harness(root, "late");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
     let (child, runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
@@ -228,7 +213,6 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
             &format!("[share]\ncpu = '4'\n{config}"),
             &[("first", first.as_str()), ("later", later.as_str())],
         );
-        starts_after_its_build(sample.dir.path(), "first", "");
         let (doc, exit) = run(&sample, targets);
         assert_eq!(exit, 0, "{targets:?}: {doc}");
     }
@@ -391,8 +375,8 @@ fn a_command_that_waits_for_slots_gets_them_while_a_rust_target_has_cases() {
 fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
     let config = format!(
         "[share]\ncpu = '3'\n{}{}",
-        apart("atail", "'atail'", 1, ""),
-        apart("other", "'other'", 1, ""),
+        apart("atail", ""),
+        apart("other", ""),
     );
     let tail = "#[test] fn quick() {}\n#[test] fn slow() { marks::wait_for(2); }\n";
     let sample = workspace(&config, &[("atail", tail), ("other", BOTH_AT_ONCE)]);
@@ -405,90 +389,43 @@ fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
 const BOTH_AT_ONCE: &str = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                             #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
 
-/// A Rust target with a build folder of its own, whose build runs `jobs` compiler jobs, so the run's
-/// memory has room for the cases beside it.
-fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
+/// A Rust target of the package `name` with a build folder of its own, whose build runs one compiler
+/// job, so the run's memory has room for the cases beside it.
+fn apart(name: &str, more: &str) -> String {
     format!(
-        "[target.{name}]\nrunner = 'rust'\npackages = [{packages}]\nlib = true\n\
-         target-dir = 'target-{name}'\nenv = {{ CARGO_BUILD_JOBS = '{jobs}' }}\n{more}"
+        "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
+         target-dir = 'target-{name}'\nenv = {{ CARGO_BUILD_JOBS = '1' }}\n{more}"
     )
 }
 
-/// The step ends once `late` builds, so a target that needs it asks for its turn to build only
-/// while another has it.
-fn late_builds() -> String {
-    step_until("late", &["late-builds"])
-}
-
-/// The two slow cases of `atail` start while its other package still builds, and end only once both
-/// cases of `other` ran at once. `other` waits for its turn to build, and must then list and run its
-/// cases on the two slots that are left, or they all wait until their bound.
-#[test]
-fn a_target_that_builds_later_runs_beside_the_early_cases_of_another() {
-    let config = format!(
-        "[share]\ncpu = '4'\n{}{}{}",
-        late_builds(),
-        apart("atail", "'atail', 'late'", 2, "threads = 2\n"),
-        apart("other", "'other'", 1, "needs = ['late']\n"),
-    );
-    let slow = |name: &str| {
-        format!(
-            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
-             marks::wait_for(2);\n}}\n"
-        )
-    };
-    let slow = slow("slow0") + &slow("slow1");
-    let crates = [
-        ("atail", slow.as_str()),
-        ("other", BOTH_AT_ONCE),
-        ("late", "#[test] fn done() {}\n"),
-    ];
-    let sample = workspace(&config, &crates);
-    builds_until(sample.dir.path(), "late", &["slow0", "slow1"]);
-    let (doc, exit) = run(&sample, &["atail", "other"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
-}
-
-/// Four threads: both cases of `first` run while its other package still builds, and both cases of
-/// `second`, which builds next, run beside them. `waiter` asks for its turn once `second` has it.
-/// All four cases go on after `waiter` began to build for longer than it may take in all. So
-/// `waiter` has built and no slot is free, and that wait is not a part of its own time.
+/// The four cases of `first` hold every slot until 12 s after `waiter` began to build, which is longer
+/// than `waiter` may take in all. So `waiter` has built and no slot is free, and that wait is not a
+/// part of its own time. The step holds a slot, so it waits for three of the cases, and the build
+/// for the fourth.
 #[test]
 fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '4'\n{}{}{}{}{}",
-        late_builds(),
-        step_until("second", &["second-builds"]),
-        apart("first", "'first', 'late'", 2, "threads = 2\n"),
-        apart("second", "'second'", 1, "needs = ['late']\n"),
-        apart(
-            "waiter",
-            "'waiter'",
-            1,
-            "needs = ['second']\ntimeout = '10s'\n"
-        ),
+        "[share]\ncpu = '4'\n{}{}{}",
+        step_until("busy", &["c0", "c1", "c2"]),
+        apart("first", ""),
+        apart("waiter", "needs = ['busy']\ntimeout = '10s'\n"),
     );
-    let long = |name: &str| {
+    let long = (0..SHARE).map(|n| {
         format!(
-            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
+            "#[test] fn c{n}() {{\n    std::fs::write(\"../c{n}\", \"\").unwrap();\n    \
              while !std::path::Path::new(\"../waiter-builds\").exists() {{\n        \
              std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
              std::thread::sleep(std::time::Duration::from_secs(12));\n}}\n"
         )
-    };
-    let (first, second) = (long("c0") + &long("c1"), long("o0") + &long("o1"));
+    });
+    let long: String = long.collect();
     let crates = [
-        ("first", first.as_str()),
-        ("late", ""),
-        ("second", second.as_str()),
+        ("first", long.as_str()),
         ("waiter", "#[test] fn quick() {}\n"),
     ];
     let sample = workspace(&config, &crates);
-    builds_until(sample.dir.path(), "late", &["c0", "c1"]);
-    builds_until(sample.dir.path(), "second", &[]);
-    builds_until(sample.dir.path(), "waiter", &["o0", "o1"]);
-    let (doc, exit) = run(&sample, &["first", "second", "waiter"]);
+    builds_until(sample.dir.path(), "waiter", &["c0", "c1", "c2", "c3"]);
+    let (doc, exit) = run(&sample, &["first", "waiter"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
     let wall = target(&doc, "waiter")["wall_ms"].as_f64();

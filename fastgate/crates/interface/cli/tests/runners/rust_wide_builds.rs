@@ -3,6 +3,7 @@
 //! the test cases. The fixtures count the jobs that really ran, from build scripts that log their
 //! spans, not the job count a build was started with.
 
+use super::rust_pool::own_harness;
 use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{
     FIXED_QUEUE, LIGHT_JOBS, RUN_MEMORY, Sample, fixture, guard_off, target, write,
@@ -120,10 +121,15 @@ fn rust(name: &str) -> String {
 }
 
 fn run(sample: &Sample, targets: &[&str]) -> Value {
+    run_with(sample, targets, &[])
+}
+
+/// [`run`], with `extra` set in the run's environment as well.
+fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> Value {
     let args = [&["run"], targets, &["--json", "--no-fail-fast"]].concat();
     let home = sample.home.path().join("fastgate");
-    let (doc, exit) =
-        fixture::run_json(sample.dir.path(), &home, &args, &[FIXED_QUEUE, RUN_MEMORY]);
+    let vars = [&[FIXED_QUEUE, RUN_MEMORY], extra].concat();
+    let (doc, exit) = fixture::run_json(sample.dir.path(), &home, &args, &vars);
     let logs = || {
         let rows = doc["targets"].as_array().into_iter().flatten();
         let read = |row: &Value| fs::read_to_string(row["log"].as_str()?).ok();
@@ -220,8 +226,9 @@ fn a_build_and_the_cases_beside_it_share_one_amount_of_memory() {
     assert!(most <= 9.0, "{most} GiB of 9: {jobs:?}, {cases:?}");
 }
 
-/// A plain run's builds start no more jobs than its memory funds. Its cases keep the run's threads,
-/// because each one is charged no more than its thread's part of that memory.
+/// A plain run's builds start no more jobs than its memory funds. This one is alone in its run, so
+/// 4 GiB pay for two jobs, with no room kept for a case beside them. Its cases keep the run's
+/// threads, because each one is charged no more than its thread's part of that memory.
 #[test]
 fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     if guard_off() {
@@ -230,9 +237,11 @@ fn a_plain_runs_memory_narrows_its_builds_and_not_its_cases() {
     let config = format!("[share]\ncpu = '4'\nmemory = '4GiB'\n{}", rust("big"));
     let sample = workspace(&config, &[("big", 8, 8)]);
     let root = sample.dir.path();
-    run(&sample, &["big"]);
+    let doc = run_with(&sample, &["big"], &[("FG_TEST_COLD_MEMORY_MIB", "4096")]);
+    let memory = doc["admission"]["memory_bytes"].as_u64();
+    assert_eq!(memory, Some(4 << 30), "{doc}");
     let (jobs, cases) = (spans(root, "build-times"), spans(root, "case-times"));
-    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 1), "{jobs:?}");
+    assert_eq!((jobs.len(), most(&jobs, 0.0)), (8, 2), "{jobs:?}");
     assert_eq!((cases.len(), most(&cases, 0.0)), (8, SHARE), "{cases:?}");
 }
 
@@ -506,16 +515,7 @@ fn a_program_that_lists_its_cases_shares_the_memory_with_the_build_beside_it() {
         &[("lists", 0, 0), ("late", 24, 1)],
     );
     let root = sample.dir.path();
-    let manifest = root.join("lists/Cargo.toml");
-    let mut text = fs::read_to_string(&manifest).expect("the manifest");
-    // Its build leaves this program out, so its cases are listed only once Cargo ended.
-    text.push_str(
-        "[features]\nprogram = []\n\
-        [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n\
-        [[test]]\nname = 'cases'\nharness = false\n",
-    );
-    fs::write(&manifest, text).expect("the manifest");
-    write(root, "lists/src/program.rs", "fn main() {}\n");
+    own_harness(root, "lists");
     write(
         root,
         "lists/tests/cases.rs",

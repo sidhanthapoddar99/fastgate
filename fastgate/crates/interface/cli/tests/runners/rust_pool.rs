@@ -61,6 +61,14 @@ pub(super) fn builds_until(root: &Path, package: &str, files: &[&str]) {
     write(root, &format!("{package}/build.rs"), &script);
 }
 
+/// Says that the crate `name` has a test program `cases` with a harness of its own.
+pub(super) fn own_harness(root: &Path, name: &str) {
+    let manifest = root.join(name).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).expect("the manifest");
+    text.push_str("[[test]]\nname = 'cases'\nharness = false\n");
+    fs::write(&manifest, text).expect("the manifest");
+}
+
 /// The step `name`, which ends once the workspace has every file of `files`, which cases of the run
 /// write. It fails without them, so a run whose order is not the one its test needs is red.
 pub(super) fn step_until(name: &str, files: &[&str]) -> String {
