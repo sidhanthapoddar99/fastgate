@@ -518,7 +518,7 @@ You need not name these, because fastgate finds them itself:
 - for Rust: the packages the target tests, every local package they reach by path, the workspace's `Cargo.toml` and `Cargo.lock`, Cargo's configs and the `rust-toolchain` file;
 - every file that the compiler or a build script read, also an ignored one;
 - for CMake: every file that its compilers, CMake itself and the project's `file()` calls read;
-- the files behind a link to a folder inside a package and the text of a link to a folder that Git ignores, whatever its name.
+- the files behind a link to a folder inside a package, those behind each further link in that folder, and the text of a link to a folder that Git ignores, whatever its name.
 
 No pass is stored, and the reason names the cause, when:
 

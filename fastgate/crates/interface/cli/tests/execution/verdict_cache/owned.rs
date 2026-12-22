@@ -1,8 +1,10 @@
 //! A file that a `[[rule]]` gives to a target counts for it, as the selection decides: through a
-//! group, but for the rule's `except`, and only where no boundary holds the file.
+//! group, but for the rule's `except`, and only where no boundary holds the file. A folder that a
+//! link leads to counts to the end, so a link inside it counts too, and a circle of links ends.
 
 use crate::common::{Sample, assert_reused, commit, document, go_seed, stdout, target, write};
 use serde_json::Value;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 /// `suites` reaches the target of the language in `code`, and the opt-in target `extra`.
@@ -157,4 +159,58 @@ fn a_file_that_a_rule_gives_to_a_group_reruns_an_opt_in_target() {
     let sample = rust(&[], |_| {});
     passes(&sample, "extra");
     breaks(&sample, "extra", "settings/x.txt");
+}
+
+/// `src/pages` leads to `kit`, `kit/more` on to `far`, and `far/back` to `kit` again.
+fn chain(dir: &Path) {
+    for path in ["kit/near.txt", "far/deep.txt", "other/deep.txt"] {
+        write(dir, path, "good\n");
+    }
+    symlink("../kit", dir.join("src/pages")).unwrap();
+    symlink("../far", dir.join("kit/more")).unwrap();
+    symlink("../kit", dir.join("far/back")).unwrap();
+    symlink("../other/deep.txt", dir.join("far/file.txt")).unwrap();
+}
+
+const CHAIN: [&str; 3] = [
+    "src/pages/near.txt",
+    "src/pages/more/deep.txt",
+    "src/pages/more/file.txt",
+];
+
+#[track_caller]
+fn followed(sample: &Sample) {
+    passes(sample, "code");
+    for path in ["kit/near.txt", "far/deep.txt", "other/deep.txt"] {
+        breaks(sample, "code", path);
+    }
+    // The second link leads elsewhere, to files of the same names and bytes.
+    let dir = sample.dir.path();
+    write(dir, "copy/deep.txt", "good\n");
+    symlink("../other/deep.txt", dir.join("copy/file.txt")).unwrap();
+    std::fs::remove_file(dir.join("kit/more")).unwrap();
+    symlink("../copy", dir.join("kit/more")).unwrap();
+    passes(sample, "code");
+    breaks(sample, "code", "copy/deep.txt");
+}
+
+#[test]
+fn a_rust_target_counts_what_a_chain_and_a_circle_of_links_leads_to() {
+    followed(&rust(&CHAIN, chain));
+}
+
+/// A link to the checkout's top leads to every file of it.
+#[test]
+fn a_target_counts_what_a_link_to_the_top_leads_to() {
+    let sample = rust(&["src/top/free.txt"], |dir| {
+        write(dir, "free.txt", "good\n");
+        symlink("..", dir.join("src/top")).unwrap();
+    });
+    passes(&sample, "code");
+    breaks(&sample, "code", "free.txt");
+}
+
+#[test]
+fn a_go_target_counts_what_a_chain_and_a_circle_of_links_leads_to() {
+    followed(&go(&CHAIN, chain));
 }

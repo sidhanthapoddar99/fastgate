@@ -367,30 +367,13 @@ fn a_file_behind_a_link_changes_the_key() {
     assert!(fixture.moves(|c| c.write("docs/new.md", "new\n")));
 }
 
-/// Only the key over declared files alone follows a second link inside the folder that the first
-/// one leads to.
 #[cfg(unix)]
 #[test]
-fn a_file_behind_one_link_or_two_changes_the_key() {
-    let mut fixture = Fixture::new();
+fn a_file_behind_two_links_changes_the_key() {
+    let fixture = Fixture::new();
     linked_folders(&fixture);
-    // Its walk of the globs refuses a link, so none may lie in the paths of the boundary.
-    let root = fixture.main.root.clone();
-    let config = CONFIG.replace("a/**", "a/src/**");
-    fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
-        .unwrap();
-    fixture.main = Checkout::open(root);
-    let mut before = older(&fixture, "a").unwrap();
-    for (path, text) in [
-        ("docs/page.md", "two\n"),
-        ("extra/deep.md", "two\n"),
-        ("extra/new.md", "new\n"),
-    ] {
-        fixture.main.write(path, text);
-        let now = older(&fixture, "a").unwrap();
-        assert_ne!(now, before, "{path}");
-        before = now;
-    }
+    assert!(fixture.moves(|c| c.write("extra/deep.md", "two\n")));
+    assert!(fixture.moves(|c| c.write("extra/new.md", "new\n")));
 }
 
 /// Only the files Git tracks or would add count behind a link, as in the package itself.

@@ -329,6 +329,11 @@ impl Files {
         !self.listed_under(path).is_empty()
     }
 
+    /// Every listed path, relative to the checkout's top, sorted.
+    pub(crate) fn listed(&self) -> &[String] {
+        &self.table.paths
+    }
+
     /// The listed paths below the folder at `path`, relative to the checkout's top, read from the
     /// sorted list without a walk.
     pub(crate) fn listed_under(&self, path: &Path) -> &[String] {
