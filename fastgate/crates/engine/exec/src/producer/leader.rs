@@ -42,6 +42,9 @@ pub struct Producer {
     pub(crate) leader: Leader,
     pub(crate) out: Option<Stream>,
     pub(crate) err: Option<Stream>,
+    /// How long its start waited for its place, such as a systemd scope. No limit of its own and no
+    /// measure of its run counts this.
+    pub(crate) placing: std::time::Duration,
 }
 
 impl Producer {
@@ -56,6 +59,16 @@ impl Producer {
             },
             out,
             err,
+            placing: std::time::Duration::ZERO,
+        }
+    }
+
+    /// A producer that went through its gate.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn opened(started: crate::process::owned::Opened) -> Self {
+        Self {
+            placing: started.placing,
+            ..Self::from_child(started.child)
         }
     }
 

@@ -6,6 +6,7 @@ use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 /// Waits until `count` cases hold a mark in the workspace's `case-marks` folder, so a case can prove
 /// how many ran at once. A case never removes its mark, so the last of `count` cases sees them
@@ -46,6 +47,35 @@ pub(super) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     write_workspace(root, &all);
     generate_lockfile(root);
     sample
+}
+
+/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
+/// the workspace has every file of `files`, which cases of the run write. It fails without them.
+pub(super) fn builds_until(root: &Path, package: &str, files: &[&str]) {
+    builds_until_then(root, package, files, "");
+}
+
+/// [`builds_until`], whose script then goes on with the statements `then`.
+fn builds_until_then(root: &Path, package: &str, files: &[&str], then: &str) {
+    let script = format!(
+        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
+         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
+         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ {then} return; }}\n        \
+         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+         panic!(\"the cases it waits for never started\");\n}}\n"
+    );
+    write(root, &format!("{package}/build.rs"), &script);
+}
+
+/// The step `name`, which ends once the workspace has every file of `files`, which cases of the run
+/// write. It fails without them, so a run whose order is not the one its test needs is red.
+pub(super) fn step_until(name: &str, files: &[&str]) -> String {
+    let there: Vec<String> = files.iter().map(|file| format!("[ -e {file} ]")).collect();
+    format!(
+        "[step.{name}]\ncommand = ['sh', '-c', 'n=0; until {}; do n=$((n+1)); \
+         [ $n -lt 1200 ] || exit 1; sleep 0.05; done']\n",
+        there.join(" && ")
+    )
 }
 
 fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
@@ -183,10 +213,9 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     );
 }
 
-/// `linked`'s build script waits up to 45 seconds for a mark that only `quick`'s case writes, and
-/// tells `linked`'s test whether it saw one. So `linked` passes only when `quick`'s case ran while
-/// Cargo was still building the group: as soon as Cargo linked `quick`'s tests, on a slot the run
-/// lent, before the build ended. Cargo gets as many jobs as the target that builds has threads,
+/// `linked`'s build script waits for a mark that only `quick`'s case writes, and fails without it.
+/// So `linked` builds only when `quick`'s case ran while Cargo was still building the group: as
+/// soon as Cargo linked `quick`'s tests, on a slot the run lent, before the build ended. Cargo gets as many jobs as the target that builds has threads,
 /// so each target has two: Cargo then builds `quick` while the build script waits, not after it.
 #[test]
 fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
@@ -199,26 +228,10 @@ fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
                 "quick",
                 "#[test] fn quick() { marks::mark_and_wait(\"quick\", 1); }\n",
             ),
-            (
-                "linked",
-                "#[test] fn saw_quick() { assert_eq!(env!(\"SAW_QUICK\"), \"yes\"); }\n",
-            ),
+            ("linked", "#[test] fn linked() {}\n"),
         ],
     );
-    fs::write(
-        sample.dir.path().join("linked/build.rs"),
-        r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks/quick");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while !marks.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let saw = if marks.exists() { "yes" } else { "no" };
-    println!("cargo::rustc-env=SAW_QUICK={saw}");
-}
-"#,
-    )
-    .expect("build script");
+    builds_until(sample.dir.path(), "linked", &["case-marks/quick"]);
     let (doc, exit) = run(&sample, &["quick", "linked"]);
     let (quick, linked) = (target(&doc, "quick"), target(&doc, "linked"));
     assert_eq!(exit, 0, "{doc}\n{}\n{}", log(quick), log(linked));
@@ -254,29 +267,16 @@ fn a_target_that_ran_its_own_cases_during_its_build_still_proves_the_build_retir
                 "other",
                 "#[test] fn other() { marks::mark_and_wait(\"other\", 1); }\n",
             ),
-            (
-                "linked",
-                "#[test] fn saw_both() { assert_eq!(env!(\"SAW_BOTH\"), \"yes\"); }\n",
-            ),
+            ("linked", "#[test] fn linked() {}\n"),
         ],
     );
-    fs::write(
-        sample.dir.path().join("linked/build.rs"),
-        r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    let both = || marks.join("quick").exists() && marks.join("other").exists();
-    while !both() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     // The cases that left the marks have ended by the time Cargo finishes this crate.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let saw = if both() { "yes" } else { "no" };
-    println!("cargo::rustc-env=SAW_BOTH={saw}");
-}
-"#,
-    )
-    .expect("build script");
+    builds_until_then(
+        sample.dir.path(),
+        "linked",
+        &["case-marks/quick", "case-marks/other"],
+        "std::thread::sleep(std::time::Duration::from_millis(500));",
+    );
     let (doc, exit) = run(&sample, &["first", "second"]);
     let (first, second) = (target(&doc, "first"), target(&doc, "second"));
     assert_eq!(exit, 0, "{doc}");
@@ -354,10 +354,12 @@ fn a_target_takes_its_lent_slots_back_for_its_doctests_while_another_still_has_c
 fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
     let capped = sleepers(4, 2);
     let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [step.wait]\ncommand = ['sh', '-c', 'until [ -e case-marks/sleep-0 ]; do sleep 0.05; done']\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
-         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
+        &format!(
+            "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n{}\
+             [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
+             [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
+            step_until("wait", &["case-marks/sleep-0"]),
+        ),
         &[("quick", AFTER_ONE), ("capped", capped.as_str())],
     );
     let (doc, exit) = run(&sample, &["quick", "capped"]);
@@ -370,41 +372,33 @@ fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
 
 /// `busy` may run two cases at once and starts with one slot, so it reaches its cap on the slot
 /// `quick` lends. It wants no third slot then, but `quick` must stay: were it to leave, `busy` would
-/// run the rest of its queue one case at a time. `quick`'s build script waits for `busy`'s first
-/// case, so `busy` has its cases listed and waiting before `quick`'s own case can end.
+/// run the rest of its queue one case at a time. `busy` starts once `quick`'s case runs, on the one
+/// thread that `quick` leaves, and that case ends once `busy` runs one, so `busy` has its cases
+/// listed and waiting before `quick` is done.
 #[test]
 fn a_target_at_its_thread_cap_keeps_the_lent_slot_it_runs_on() {
-    let busy = sleepers(16, 1);
+    let busy = sleepers(12, 1);
     let sample = workspace(
-        "[share]\ncpu = '2'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 2\n\
-         [target.busy]\nrunner = 'rust'\npackages = ['busy']\nthreads = 2\n",
+        &format!(
+            "[rust]\nbuild-once = false\n[share]\ncpu = '2'\n{}\
+             [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 1\n\
+             [target.busy]\nrunner = 'rust'\npackages = ['busy']\nthreads = 2\nneeds = ['wait']\n",
+            step_until("wait", &["case-marks/quick"]),
+        ),
         &[
             (
                 "quick",
-                "#[test] fn quick() { std::thread::sleep(std::time::Duration::from_secs(2)); }\n",
+                "#[test] fn quick() { marks::mark_and_wait(\"quick\", 2); }\n",
             ),
             ("busy", busy.as_str()),
         ],
     );
-    fs::write(
-        sample.dir.path().join("quick/build.rs"),
-        r#"fn main() {
-    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
-    while !marks.join("sleep-0").exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#,
-    )
-    .expect("build script");
     let (doc, exit) = run(&sample, &["quick", "busy"]);
     let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(busy["cases"]["passed"], 16, "{doc}");
+    assert_eq!(busy["cases"]["passed"], 12, "{doc}");
     let (quick_log, busy_log) = (log(quick), log(busy));
-    // `busy` has over ten seconds of cases left for its two slots when `quick`'s case ends.
+    // `busy` has over five seconds of cases left for its two slots when `quick`'s case ends.
     let lent = lingered(&quick_log).unwrap_or(0.0);
     assert!(
         lent >= 3.0,

@@ -273,6 +273,9 @@ struct Pending {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
+    /// The keys whose pass rests on a file beside the key that was another one at the look, so a
+    /// failure of this run leaves that pass.
+    moved: Vec<VerdictKey>,
     /// The watch on the ignored files the key leaves out, while the target runs.
     watch: boundary::Watch,
     /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.

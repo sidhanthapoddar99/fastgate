@@ -44,7 +44,7 @@ fn a_producer_that_ended_before_its_scope_is_refused_at_once() {
     }
     let began = Instant::now();
     let why = slice
-        .start_scope(refused.id(), Some(began + Duration::from_secs(60)))
+        .start_scope(refused.id())
         .expect_err("it never had a scope");
     assert!(began.elapsed() < Duration::from_secs(20), "{why}");
     assert!(why.contains("ended before it entered a scope"), "{why}");
@@ -317,9 +317,7 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     let mut child =
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
     let began = Instant::now();
-    // The command's own limit is an hour, and the placement's is `limit`.
-    let hour = began + Duration::from_secs(3600);
-    let placed = slice.start_scope_within(child.id(), Some(hour), limit);
+    let placed = slice.start_scope_within(child.id(), limit);
     assert!(began.elapsed() < limit + Duration::from_secs(5));
     if placed.is_ok() {
         let mut gate = child.stdin.take().expect("the gate");
@@ -830,7 +828,7 @@ fn a_target_in_a_lease_stays_listed_until_its_cgroup_is_gone_and_takes_no_work_a
     assert_eq!(made.listed(), 1, "a stop that was sent proves nothing yet");
 
     let mut late = Command::new("sleep").arg("60").spawn().expect("a producer");
-    let refused = target.start_scope(late.id(), Some(end));
+    let refused = target.start_scope(late.id());
     late.kill().expect("end the late producer");
     late.wait().expect("reap the late producer");
     let why = refused.expect_err("no scope in a stopped slice");

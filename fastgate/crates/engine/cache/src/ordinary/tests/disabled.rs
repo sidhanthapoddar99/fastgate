@@ -481,3 +481,70 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     store.remember_shared_start([&mut later], &failed, "start");
     assert!(store.same_failure(&later, &failed, &v.root));
 }
+
+/// The pass that was there at the look rests on a file beside the key that moved. One that came
+/// after the look is over the files that the failure was over, and one that another failure or
+/// start ended meanwhile does not come back.
+#[test]
+fn a_failure_keeps_the_pass_of_a_moved_file_and_brings_no_ended_one_back() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let look = || {
+        let mut key = failed.clone();
+        store.since_failure([&mut key], &failed, &v.root);
+        key
+    };
+    let pass = || {
+        let key = look();
+        v.remember(&attempt(store, &v.root, "t", &key), &key, "a")
+            .unwrap();
+        (store.saved(&key).expect("a pass"), key)
+    };
+    let fail = |key: &VerdictKey, looked| {
+        let at = (v.root.as_path(), looked);
+        store.remember_failure_beside(std::slice::from_ref(key), &failed, at, "red");
+        assert!(!store.same_failure(key, &failed, &v.root));
+    };
+    let tick = Duration::from_nanos(1);
+    let (saved, _) = pass();
+    for round in ["once", "twice"] {
+        fail(&look(), saved + tick);
+        assert!(matches!(v.lookup(&look(), 0), Lookup::Hit(_)), "{round}");
+    }
+    let (saved, key) = pass();
+    fail(&key, saved);
+    assert!(
+        matches!(v.lookup(&look(), 0), Lookup::Miss(_)),
+        "stored later"
+    );
+    let again = || store.remember_failure(&failed, "another");
+    let start = || store.remember_start([], (&failed, &v.root), "another");
+    let all = || store.end_verdicts("t", "another").unwrap();
+    for meanwhile in [&again as &dyn Fn(), &start, &all] {
+        let (saved, key) = pass();
+        meanwhile();
+        fail(&key, saved + tick);
+        assert!(matches!(v.lookup(&look(), 0), Lookup::Miss(_)), "ended");
+    }
+}
+
+/// Only a pass that is there, with a file beside its key that is another one, rests on other files.
+#[test]
+fn a_lookup_says_when_a_file_beside_the_key_moved() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let key = v.key(&v.inputs(&["input"], "same"));
+    let moved = || {
+        let found = store.lookup_verdict(&v.root, "t", &key, &Stamps::default(), SampleRate(0));
+        let moved = found.moved();
+        (moved, matches!(found.decision(), Lookup::Miss(_)))
+    };
+    assert_eq!(moved(), (false, true), "no pass");
+    v.remember(&attempt(store, &v.root, "t", &key), &key, "a")
+        .unwrap();
+    assert_eq!(moved(), (false, false), "a match");
+    let file = v.root.join(v.report.key().0);
+    fs::write(&file, "another text").unwrap();
+    assert_eq!(moved(), (true, true), "another text");
+}

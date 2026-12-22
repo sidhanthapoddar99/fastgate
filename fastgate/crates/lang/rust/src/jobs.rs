@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 pub const CASE_BYTES: u64 = 1536 << 20;
 // A compiler job shares the memory cap with its linker, artifacts and page cache.
 pub const JOB_BYTES: u64 = 2 << 30;
+// A compiler job of a check makes no machine code but for build scripts and macros. Twelve at once
+// took 3.8 GiB in a workspace of 400 packages.
+const CHECK_JOB_BYTES: u64 = 1 << 30;
 const JOBS: &str = "CARGO_BUILD_JOBS";
 
 /// Caps `CARGO_BUILD_JOBS` at what the share's memory funds, when the run is one queue job or the
@@ -31,6 +34,15 @@ pub fn funded(width: u32, memory: Option<u64>) -> u32 {
         u32::try_from((memory / JOB_BYTES).min(u64::from(width))).unwrap_or(width)
     });
     width.max(1)
+}
+
+/// The compiler jobs of a second check beside one of `threads` jobs, which the run's `memory` funds.
+/// The largest single crate seen took 1.9 GiB, so the memory of a whole building job stays free for
+/// such a one.
+pub fn beside(threads: usize, memory: u64) -> usize {
+    let funded = memory.saturating_sub(JOB_BYTES) / CHECK_JOB_BYTES;
+    let funded = usize::try_from(funded).unwrap_or(usize::MAX);
+    funded.saturating_sub(threads).min(threads)
 }
 
 /// How the run funds a target's Cargo builds, which take turns with the run's other builds.
@@ -69,7 +81,7 @@ fn asked(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{JOB_BYTES, funded, variable, within};
+    use super::{JOB_BYTES, beside, funded, variable, within};
     use std::collections::BTreeMap;
 
     #[test]
@@ -79,6 +91,20 @@ mod tests {
         assert_eq!(funded(2, Some(16 * JOB_BYTES)), 2);
         assert_eq!(funded(8, Some(JOB_BYTES / 2)), 1);
         assert_eq!(funded(0, None), 1);
+    }
+
+    #[test]
+    fn a_second_check_gets_the_jobs_left_by_the_first_and_by_one_huge_crate() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(beside(6, 12 * GIB), 4, "what a gate gets for six threads");
+        assert_eq!(beside(6, 24 * GIB), 6, "never wider than the first");
+        assert_eq!(beside(1, 4 * GIB), 1);
+        assert_eq!(
+            beside(6, 8 * GIB),
+            0,
+            "the first and the huge crate take it all"
+        );
+        assert_eq!(beside(1, GIB), 0);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! [`explain`] does it for one path, and [`check_tree`] measures the rules against the tracked
 //! files. Nothing here does I/O, so every rule is testable with plain data.
 
+pub mod braces;
 pub mod compiled;
 pub mod matcher;
 pub mod model;

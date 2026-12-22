@@ -3,7 +3,9 @@
 //! One question decides for each target: did this run look its pass up? If it did, and starts the
 //! target although a pass matches, the run has the last word on those files. The start ends the
 //! pass, whatever becomes of the run then, any end but a green one ends it once more, and a green
-//! end stores a new one, unless another run was red or started it meanwhile. If it did not look, as
+//! end stores a new one, unless another run was red or started it meanwhile. A pass that the run
+//! found but could not use, because a file beside the key had moved, is over other files and stays,
+//! so it answers again when that file is put back. If it did not look, as
 //! under a filter, the start says nothing: such a run keeps no pass, so a green end would cost the
 //! next run the whole target. Any end but a green one then ends the passes over the files as they
 //! are at that moment, and every pass of the target when one of its files was written since the
@@ -56,11 +58,18 @@ impl Run<'_> {
         if self.audit {
             return true;
         }
-        let always = self.always_runs(target).then(|| self.always_failed(target));
-        let looked = self.pending.get(target).map(|pending| &pending.failed);
-        let failed = always.as_ref().or(looked);
-        failed.inspect(|failed| self.store.remember_failure(failed, self.run_id));
-        failed.is_some()
+        if self.always_runs(target) {
+            self.store
+                .remember_failure(&self.always_failed(target), self.run_id);
+            return true;
+        }
+        let Some(pending) = self.pending.get(target) else {
+            return false;
+        };
+        let at = (self.loaded.root.as_path(), pending.looked);
+        self.store
+            .remember_failure_beside(&pending.moved, &pending.failed, at, self.run_id);
+        true
     }
 
     /// The start of a target ends the pass that this run found and does not reuse. One that found

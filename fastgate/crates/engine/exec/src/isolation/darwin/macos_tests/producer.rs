@@ -33,6 +33,7 @@ fn started(groups: &Groups, script: &str, cwd: &std::path::Path) -> Producer {
         leader: started.leader.into(),
         out: started.stdout.map(|s| Box::new(s) as Stream),
         err: started.stderr.map(|s| Box::new(s) as Stream),
+        placing: Duration::ZERO,
     }
 }
 

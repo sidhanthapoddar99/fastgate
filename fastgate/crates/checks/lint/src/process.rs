@@ -1,19 +1,17 @@
-//! Launch native checkers with the current capture budget and granted CPU lanes.
+//! Launch native checkers with the current capture budget.
 
 use crate::run::Control;
 use fastgate_base::executable::which;
-use fastgate_exec::affinity;
 use fastgate_exec::process::capture::{ByteBudget, Failed, MAX_OUTPUT, Output, Session};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-/// Runs `command` on at most `cores` cores for at most `limit`, under the control's session and
-/// its check before each child.
+/// Runs `command` for at most `limit`, under the control's session and its check before each child.
+/// The system places it on any core. Its own words and variables say how many threads it may use.
 pub(crate) fn run(
     command: &Command,
-    cores: usize,
     limit: Duration,
     control: Control<'_>,
 ) -> Result<Output, Failed> {
@@ -29,12 +27,7 @@ pub(crate) fn run(
         || ByteBudget::new(MAX_OUTPUT),
         |budget| budget.capture_budget(),
     );
-    let run = || session.run_checked(command, limit, bytes, control.before_child);
-    if control.inherit_affinity {
-        run()
-    } else {
-        affinity::within(cores.max(1), run)
-    }
+    session.run_checked(command, limit, bytes, control.before_child)
 }
 
 /// The child's command: `argv` started in `cwd` with `search` as its search path, the settings every
@@ -83,7 +76,7 @@ mod tests {
         configure: impl FnOnce(&mut Command),
     ) -> Result<Output, Failed> {
         let command = command(argv, (Some(&search()), Path::new(".")), configure)?;
-        run(&command, 1, limit, Control::default())
+        run(&command, limit, Control::default())
     }
 
     /// A stored pass holds none of these, so no tool may see one, on any system.
@@ -96,7 +89,7 @@ mod tests {
                 |(key, value): (&std::ffi::OsStr, Option<_>)| key == name && value.is_none();
             assert!(command.get_envs().any(removed), "{name}");
         }
-        let shown = run(&command, 1, Duration::from_secs(20), Control::default());
+        let shown = run(&command, Duration::from_secs(20), Control::default());
         let shown = shown.expect("the variables").stdout;
         assert!(shown.contains("NO_COLOR=1"), "{shown}");
         let names = shown.lines().filter_map(|line| line.split_once('='));

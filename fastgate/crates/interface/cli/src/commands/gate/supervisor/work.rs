@@ -51,9 +51,14 @@ pub(super) struct Work<'a, 'b> {
 /// made one.
 pub(super) type NativeOutcome = (Result<Outcome, Failure>, Option<pick::ChangedConfigs>);
 
-/// Something of a rung is left to run, and there is no grant to run it under. Holds the units that
-/// were drawn for a verification sample.
-pub(super) struct Left(pub(super) BTreeSet<String>);
+/// Something of a rung is left to run, and there is no grant to run it under.
+#[derive(Default)]
+pub(super) struct Left {
+    /// The units that were drawn for a verification sample.
+    pub(super) drawn: BTreeSet<String>,
+    /// The command units that have to run, and what answers for the others of their rung.
+    pub(super) commands: Option<Box<(Vec<String>, Answered)>>,
+}
 
 impl Work<'_, '_> {
     fn scope(&self) -> native_check::Scoped<'_> {
@@ -183,7 +188,7 @@ impl Work<'_, '_> {
         let prepared = picks.map(|picks| &picks[index]);
         let (outcome, configs) = self
             .native(kind, prepared, clippy.as_deref_mut())
-            .map_err(|Left(_)| fault("a gate rung under a grant left units to run"))?;
+            .map_err(|_| fault("a gate rung under a grant left units to run"))?;
         let commands = self
             .inputs
             .commands(self.mode, kind.rungs(), configs.as_ref());
@@ -321,7 +326,12 @@ impl Work<'_, '_> {
             }),
         );
         let outcome = match outcome {
-            Ok(RungEnd::Left(drawn)) => return Err(Left(drawn)),
+            Ok(RungEnd::Left(drawn)) => {
+                return Err(Left {
+                    drawn,
+                    ..Left::default()
+                });
+            }
             Ok(RungEnd::Done(outcome, ran)) => Ok((*outcome, ran)),
             Err(failure) => Err(failure),
         };

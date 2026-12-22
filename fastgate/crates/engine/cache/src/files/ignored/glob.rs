@@ -2,9 +2,12 @@
 
 use super::Wanted;
 use crate::Unkeyable;
-use crate::globs::{GlobScope, literal};
+use crate::globs::{GlobScope, literal, named};
 use fastgate_workspace::boundary::{Scope, Tracking};
+use fastgate_workspace::config::FastIgnore;
+use fastgate_workspace::select::Pattern;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) struct Globs {
@@ -15,13 +18,34 @@ pub(super) struct Globs {
     whole: Vec<PathBuf>,
     /// The part of each glob before its first wildcard, and each whole folder.
     starts: Vec<PathBuf>,
+    /// The reads and the rewrites that spell out a name, by [`named`].
+    naming: Vec<(GlobScope, GlobScope)>,
 }
 
 impl Globs {
     pub(super) fn of(wanted: &Wanted, scope: Option<Scope>) -> Result<Self, Unkeyable> {
         let globs = wanted.also.iter().chain(&wanted.reads);
-        let starts = globs.map(|pattern| wanted.project.join(literal(&pattern.glob)));
+        let starts = globs
+            .clone()
+            .map(|pattern| wanted.project.join(literal(&pattern.glob)));
         let starts = starts.filter(|start| *start != wanted.project);
+        let mut naming = BTreeMap::<Vec<String>, Vec<Pattern>>::new();
+        for pattern in globs {
+            naming
+                .entry(named(pattern))
+                .or_default()
+                .push(pattern.clone());
+        }
+        naming.remove(&Vec::new());
+        let naming = naming.into_iter().map(|(names, globs)| {
+            let source = &globs[0].source;
+            let names = names.into_iter().map(|glob| Pattern {
+                glob,
+                source: source.clone(),
+            });
+            let names: Vec<_> = names.collect();
+            Ok((GlobScope::new(&names)?, GlobScope::new(&globs)?))
+        });
         Ok(Self {
             project: wanted.project.clone(),
             scope,
@@ -29,6 +53,7 @@ impl Globs {
             reads: GlobScope::new(&wanted.reads)?,
             whole: wanted.whole.clone(),
             starts: starts.chain(wanted.whole.iter().cloned()).collect(),
+            naming: naming.collect::<Result<_, Unkeyable>>()?,
         })
     }
 
@@ -135,11 +160,32 @@ impl Globs {
         })
     }
 
-    /// Explicit inputs override project exclusions. A matching prefix justifies
-    /// entering a folder, never retaining an unrelated file inside it.
-    pub(super) fn lifts(&self, path: &str, dir: bool) -> bool {
+    /// Whether the config names `path` although a line of `rules` leaves it out. The line says that
+    /// no check reads what it names, so only a glob that spells that out takes it back: `logs/**`
+    /// and `**/logs/*.txt` do for a folder `logs`, and `**` never does. Where the line leaves out
+    /// all that a folder holds, the folder's own name is enough. A glob that spells it out
+    /// justifies entering a folder, never retaining an unrelated file inside it.
+    pub(super) fn lifts(&self, path: &str, dir: bool, rules: &FastIgnore) -> bool {
         let at = Path::new(path);
-        self.declared(path, dir)
+        let parts = at.ancestors().filter(|part| !part.as_os_str().is_empty());
+        let left_out = parts
+            .filter(|part| rules.skips(part, dir || *part != at))
+            .last();
+        let around = left_out.and_then(Path::parent);
+        let around = around.filter(|folder| rules.skips_all_in(folder));
+        let spelled = |names: &GlobScope| {
+            let mut places = left_out.into_iter().chain(around);
+            places.any(|place| {
+                let own = place.strip_prefix(&self.project);
+                own.is_ok_and(|own| names.matches(own))
+            })
+        };
+        let covers = |globs: &GlobScope| {
+            self.inside(path)
+                .is_some_and(|own| globs.includes(own) || dir && globs.can_contain(own))
+        };
+        let mut naming = self.naming.iter();
+        naming.any(|(names, globs)| covers(globs) && spelled(names))
             || self
                 .whole
                 .iter()

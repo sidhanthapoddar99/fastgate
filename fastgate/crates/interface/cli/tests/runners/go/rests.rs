@@ -1,7 +1,7 @@
 //! A run over a change that holds only Go source lets a package that starts programs rest, when Go
 //! has its result. It proves less than a run of every package, so it stores no pass of the target.
 
-use super::{CONFIG, project, seed};
+use super::{CONFIG, project};
 use crate::common::{Sample, commit, document, target, write};
 use serde_json::Value;
 use std::fs;
@@ -60,7 +60,7 @@ impl Server {
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
             command.env_remove(name);
         }
-        let cache = seed::cache(self.sample.home.path());
+        let cache = crate::common::go_seed::cache(self.sample.home.path());
         let args = ["run", "--json"].iter().chain(args);
         command.env("GOCACHE", cache).args(args);
         command

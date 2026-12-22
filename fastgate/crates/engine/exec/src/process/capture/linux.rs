@@ -332,9 +332,9 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (child, spawned, kills) =
+        let (opened, spawned, kills) =
             self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
-        let pid = child.id() as i32;
+        let pid = opened.child.id() as i32;
         let mut poll = observer.map(|observe| {
             let marker = &marker;
             let mut ready = None;
@@ -372,7 +372,7 @@ impl Session {
             .as_mut()
             .map(|poll| poll as &mut dyn FnMut() -> drain::Observation);
         let captured = drain::capture_stoppable(
-            crate::producer::Producer::from_child(child),
+            crate::producer::Producer::opened(opened),
             &limits,
             started,
             bytes,
@@ -400,7 +400,7 @@ impl Session {
         check: Option<WorkCheck<'_>>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Instant, Option<ScopeKills>), Failed> {
+    ) -> Result<(owned::Opened, Instant, Option<ScopeKills>), Failed> {
         let fault = |error: &io::Error| {
             Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -408,9 +408,9 @@ impl Session {
             )
             .boxed()
         };
-        let authorize = |phase, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+        let authorize = |phase, end, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             if let Some(check) = check {
-                check(phase, Some(deadline), allow)
+                check(phase, end, allow)
             } else {
                 allow()
             }
@@ -418,25 +418,25 @@ impl Session {
         let spawned = std::cell::Cell::new(Instant::now());
         let kills = std::cell::Cell::new(None);
         let unplaced = std::cell::Cell::new(false);
+        // When the command's own limit ends, once the wait for its slice and scope is left out.
+        let end = std::cell::Cell::new(deadline);
         // The scope ends as a whole on an OOM kill, and its count is taken, before the gate opens.
         let place = |pid| {
             let Some(slice) = slice else {
                 return Ok(());
             };
+            let began = Instant::now();
             let held = slice
-                .start_scope(pid, Some(deadline))
+                .prepare(None)
+                .and_then(|()| slice.start_scope(pid))
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
+            end.set(drain::later(deadline, began.elapsed()));
             unplaced.set(held.is_err());
             kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
             Ok(())
         };
-        authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
+        authorize(owned::WorkPhase::Preflight, Some(deadline), &mut || Ok(()))
             .and_then(|()| {
-                if let Some(slice) = slice {
-                    slice
-                        .prepare(Some(deadline))
-                        .map_err(|why| fault(&io::Error::other(why)))?;
-                }
                 owned::launch_in(
                     || {
                         if Instant::now() >= deadline {
@@ -448,10 +448,10 @@ impl Session {
                     Some(self.scratch.path()),
                     Some(deadline),
                     place,
-                    |open| authorize(owned::WorkPhase::Handoff, open),
+                    |end, open| authorize(owned::WorkPhase::Handoff, end, open),
                     fault,
                 )
-                .map(|child| (child, spawned.get(), kills.take()))
+                .map(|opened| (opened, spawned.get(), kills.take()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {
@@ -460,7 +460,7 @@ impl Session {
                 } else if unplaced.get() {
                     // The tool never ran, so it was not too slow, however late this is.
                     Failed::Start(error.cause)
-                } else if Instant::now() >= deadline {
+                } else if Instant::now() >= end.get() {
                     Failed::Timeout(limit)
                 } else if error.code.id == codes::run::CANNOT_START.id {
                     Failed::Start(error.cause)

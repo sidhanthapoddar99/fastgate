@@ -66,31 +66,55 @@ fn a_run_stopped_after_a_unit_started_leaves_it_no_pass() {
     }
 }
 
-/// The target ends as not run, whether its unit was green or red, and in another worktree too.
-#[test]
-fn a_unit_that_leaves_a_process_behind_has_no_pass_in_any_worktree() {
+/// The target ends as not run, whether its unit was green or red. A run of `args` in another
+/// worktree ends the pass of this checkout too when it is `elsewhere`.
+fn a_process_left_behind_leaves_no_pass(args: &[&str], elsewhere: bool) {
     let held = Held::new();
     let root = held.0.sample.dir.path();
     let (_beside, other) = worktree(root);
-    for (at, args) in [root, &other]
-        .into_iter()
-        .flat_map(|at| RUNS.map(|run| (at, run)))
-    {
-        for red in [false, true] {
-            held.0.at_once("before the run with a leftover");
-            fs::write(held.mark("left"), "").unwrap();
-            if red {
-                fs::write(held.0.red(), "").unwrap();
-            }
-            let mut run = kept(&held.0.sample, args);
-            let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
-            assert_json_exit(&run.output().unwrap(), 3);
-            fs::remove_file(held.mark("left")).unwrap();
-            let _ = fs::remove_file(held.0.red());
-            held.0
-                .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
+    let at = if elsewhere { &other } else { root };
+    for red in [false, true] {
+        held.0.at_once("before the run with a leftover");
+        fs::write(held.mark("left"), "").unwrap();
+        if red {
+            fs::write(held.0.red(), "").unwrap();
         }
+        let mut run = kept(&held.0.sample, args);
+        let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
+        assert_json_exit(&run.output().unwrap(), 3);
+        fs::remove_file(held.mark("left")).unwrap();
+        let _ = fs::remove_file(held.0.red());
+        held.0
+            .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
     }
+}
+
+/// One test for each run of [`RUNS`], here and in another worktree, because a case of all of them
+/// is as long as 38 runs.
+macro_rules! a_process_left_behind {
+    ($($name:ident: $run:literal, $elsewhere:literal;)*) => {
+        mod a_unit_that_leaves_a_process_behind_has_no_pass {
+            $(#[test]
+            fn $name() {
+                super::a_process_left_behind_leaves_no_pass(super::RUNS[$run], $elsewhere);
+            })*
+
+            #[test]
+            fn every_run_has_a_test_here_and_in_another_worktree() {
+                let all = (0..super::RUNS.len()).flat_map(|run| [(run, false), (run, true)]);
+                assert_eq!([$(($run, $elsewhere)),*].to_vec(), all.collect::<Vec<_>>());
+            }
+        }
+    };
+}
+
+a_process_left_behind! {
+    after_a_run: 0, false;
+    after_a_run_in_another_worktree: 0, true;
+    after_a_run_without_the_cache: 1, false;
+    after_a_run_without_the_cache_in_another_worktree: 1, true;
+    after_a_gate: 2, false;
+    after_a_gate_in_another_worktree: 2, true;
 }
 
 #[test]
@@ -150,26 +174,42 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
 }
 
 /// A step belongs to every target that needs it, also to one that the run did not select.
-#[test]
-fn a_step_that_failed_ends_the_pass_of_every_unit_that_needs_it() {
+fn a_failed_step_ends_the_pass_of_every_unit_that_needs_it(args: &[&str]) {
     let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
     let always = Always::needing("needs = ['made']\n", step, ("", ""));
     let broken = always.outside.path().join("broken");
-    let one: &[&str] = &["run", "probe", "--json"];
-    for args in RUNS.into_iter().chain([one]) {
-        let before = always.runs();
-        always.gate(0);
-        assert_eq!(always.runs(), before, "the passes answer before {args:?}");
-        fs::write(&broken, "").unwrap();
-        always.json(args, 3);
-        fs::remove_file(&broken).unwrap();
-        assert_eq!(
-            always.runs(),
-            before,
-            "the step keeps the units from starting"
-        );
-        always.runs_again("the step had failed");
-    }
+    let before = always.runs();
+    always.gate(0);
+    assert_eq!(always.runs(), before, "the passes answer before {args:?}");
+    fs::write(&broken, "").unwrap();
+    always.json(args, 3);
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(
+        always.runs(),
+        before,
+        "the step keeps the units from starting"
+    );
+    always.runs_again("the step had failed");
+}
+
+#[test]
+fn a_step_that_failed_in_a_run_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[0]);
+}
+
+#[test]
+fn a_step_that_failed_in_a_run_without_the_cache_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[1]);
+}
+
+#[test]
+fn a_step_that_failed_in_a_gate_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(RUNS[2]);
+}
+
+#[test]
+fn a_step_that_failed_in_a_run_of_one_unit_ends_every_pass_that_needs_it() {
+    a_failed_step_ends_the_pass_of_every_unit_that_needs_it(&["run", "probe", "--json"]);
 }
 
 /// The unit that the run selected gets a new pass, so the gate starts both only when the other one,

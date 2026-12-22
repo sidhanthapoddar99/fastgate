@@ -36,6 +36,8 @@ pub(super) struct Found {
     pub(super) decision: Lookup<VerdictPass>,
     /// Whether `key` is for more than the run makes: the whole target, or a group's build.
     pub(super) more: bool,
+    /// The keys whose pass rests on a file beside the key that is another one now.
+    pub(super) moved: Vec<VerdictKey>,
 }
 
 impl Run<'_> {
@@ -51,8 +53,12 @@ impl Run<'_> {
         sample: SampleRate,
     ) -> Result<Found, String> {
         let root = &self.loaded.root;
-        let look = |key: &VerdictKey| -> Result<_, String> {
+        let mut moved = Vec::new();
+        let mut look = |key: &VerdictKey| -> Result<_, String> {
             let found = self.store.lookup_verdict(root, target, key, stamps, sample);
+            if found.moved() {
+                moved.push(key.clone());
+            }
             let (attempt, decision) = found.into_attempt().map_err(|_| {
                 "the cache is disabled or its generation could not be read".to_owned()
             })?;
@@ -70,6 +76,7 @@ impl Run<'_> {
                     attempt,
                     decision,
                     more: true,
+                    moved,
                 });
             }
             refused = decision.refused().map(str::to_owned);
@@ -89,6 +96,7 @@ impl Run<'_> {
                     attempt,
                     decision,
                     more: true,
+                    moved,
                 });
             }
             refused = refused.or_else(|| decision.refused().map(str::to_owned));
@@ -106,6 +114,7 @@ impl Run<'_> {
             attempt,
             decision,
             more: false,
+            moved,
         })
     }
 

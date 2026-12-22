@@ -63,6 +63,7 @@ impl DarwinHome {
             err: started
                 .stderr
                 .map(|s| Box::new(s) as crate::producer::Stream),
+            placing: std::time::Duration::ZERO,
         })
     }
 
