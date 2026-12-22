@@ -62,7 +62,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a `tsc`, `mypy` or `ty` unit | yes |
 | `bun-check` (0.4.2), including a `tsc` unit checked with Bun | yes. The gate reuses only another gate pass (`02_config.md` § TypeScript: bun check or tsc) |
 | a native Clippy or rustfmt unit | yes, from 0.5.2 (§ Typecheck, Clippy and rustfmt units) |
-| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any listed file changes (§ Typecheck, Clippy and rustfmt units) |
+| a native `ruff`, `oxlint` or `oxfmt` unit | yes, from 0.6.0, until any file that counts changes (§ Typecheck, Clippy and rustfmt units) |
 | a command unit, a `runner = "command"` target with a `rung` | yes, as a test target does (`02_config.md` § Lint, format and typecheck units) |
 | a run with `--filter` or `--case` | no |
 
@@ -403,7 +403,7 @@ Trap: Cargo knows what a build script reads only from its `cargo::rerun-if-chang
 
 From 0.5.2 a rustfmt unit keeps its pass when it checked its full scope, as in `fastgate gate --all`, and found nothing. Its `.rs` files count, with each rustfmt config that applies to them, your own in the home included, the Cargo manifests that give the edition, the toolchain, the unit's settings, every variable, and the name of every other file in the checkout. A check of the changed files alone keeps no pass and uses none, but a finding there ends the pass of the full scope.
 
-From 0.6.0 a `ruff`, `oxlint` or `oxfmt` unit keeps its pass too, when it checked its full scope and found nothing. These tools read more than the files they check: nested configs, ignore files, a file that an import leads to. So the content of every file that Git lists counts, a docs page too, with each config of the tool outside the checkout, your own in the home included, the tool, its settings and the variables. For `oxlint` and `oxfmt` the installed packages count as well. An edit anywhere runs the unit again, which is quick with these tools; what you gain is that a gate with nothing changed ends at once.
+From 0.6.0 a `ruff`, `oxlint` or `oxfmt` unit keeps its pass too, when it checked its full scope and found nothing. These tools read more than the files they check: nested configs, ignore files, a file that an import leads to. So every file counts that Git lists, a docs page too, and every ignored file that counts for a test target (§ What counts as a change), with each config of the tool outside the checkout, your own in the home included, the tool, its settings and the variables. For `oxlint` and `oxfmt` the installed packages count as well. An edit anywhere runs the unit again, which is quick with these tools; what you gain is that a gate with nothing changed ends at once.
 
 Trap: a warning is a finding, also when it does not fail the unit. A unit that always prints one keeps no pass, so the gate runs it each time. Fix the warning, or turn its rule off in the tool's config.
 
