@@ -1,11 +1,9 @@
 //! Git cannot see a local tag move. Verify each bound leaf once and project
 //! missing evidence onto the automatic targets that execute that leaf.
 
+use crate::commands::run::{Stands, keyed_leaf};
 use fastgate_base::fs::claimed::Claimed;
-use fastgate_run::{
-    session,
-    verdict_cache::{Run, Scope},
-};
+use fastgate_run::verdict_cache::{Run, Scope};
 use fastgate_store::Home;
 use fastgate_workspace::{
     config::{Loaded, Reuse},
@@ -126,23 +124,13 @@ fn request(
     name: &str,
     parent: &str,
 ) -> Option<fastgate_run::verdict_cache::Asked> {
-    let run = &loaded.config.runs[name];
-    let mut env = session::keyed_environment(
-        &loaded.config,
-        languages,
-        &loaded.root,
-        (name, run),
-        run.env.clone(),
-    )?;
-    if fastgate_queue::launch::OWN_TMPDIR {
-        env.remove("TMPDIR");
-    }
     let above = if name == parent {
         Vec::new()
     } else {
         loaded.config.runs[parent].needs.clone()
     };
-    Some((name.to_owned(), env, above))
+    let place = (loaded.root.as_path(), &loaded.config, languages);
+    keyed_leaf((name.to_owned(), above), (&[], Stands::Outside), place)
 }
 
 /// A boundary edit can remove the last use. Narrow only when removing the resource

@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io;
 
+mod start;
+pub(crate) use start::{Look, Start, Starts};
+
 /// What a command hands each worker it starts.
 #[derive(Serialize, Deserialize)]
 struct Handed<P> {
@@ -176,19 +179,14 @@ pub(crate) struct TargetJob {
     /// folder for wave-0 workers, sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
-    /// Digest of the coordinator's starting snapshot of this target, when it took one, so a worker
-    /// that uses another target's build stores a pass only if its inputs did not move.
+    /// What the coordinator knew of this leaf before the work that its worker may use, when it
+    /// looked at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_snapshot: Option<String>,
-    /// The stamp of each folder of a declared read at the coordinator's starting snapshot, sent
-    /// with that snapshot, so a worker whose folders alone moved names them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coordinator_folders: Option<std::collections::BTreeMap<String, String>>,
-    /// When the coordinator took its starting snapshots, as Unix `(secs, nanos)`, and `None` when
-    /// it took none. A shared build that is older than its inputs then names the files that
-    /// changed later.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<(i64, i64)>,
+    pub start: Option<Start>,
+    /// Whether a leaf of the run may store a pass. Every worker learns it, so a builder that
+    /// stores none itself still names its compiler.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_passes: bool,
     /// The shared steps this worker runs once for every leaf of the run that needs them, in place
     /// of its leaf, which only names the selection it verifies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -460,9 +458,8 @@ mod tests {
             sample: false,
             shared_metadata: None,
             before_handoff: None,
-            coordinator_snapshot: None,
-            coordinator_folders: None,
-            started_at: None,
+            start: None,
+            shares_passes: false,
             steps: None,
         };
         let current = job.selection.clone();
@@ -473,12 +470,12 @@ mod tests {
             }));
             assert_eq!(plan.matches_run_selection(&current), expected, "{target}");
         }
-        // A job its coordinator did not draw for a sample carries no `sample` key at all.
+        // A job carries no key at all of what its coordinator did not draw or look at.
         let plain = serde_json::to_value(WorkerPlan::Target(Box::new(job.clone()))).unwrap();
-        assert!(
-            plain["plan"].is_object() && plain["plan"].get("sample").is_none(),
-            "{plain}"
-        );
+        for key in ["sample", "start"] {
+            let left_out = plain["plan"].is_object() && plain["plan"].get(key).is_none();
+            assert!(left_out, "{key}: {plain}");
+        }
         let sampled = WorkerPlan::Target(Box::new(TargetJob {
             sample: true,
             ..job.clone()
@@ -486,24 +483,16 @@ mod tests {
         let decoded: WorkerPlan =
             serde_json::from_str(&serde_json::to_string(&sampled).unwrap()).unwrap();
         assert!(decoded.target().is_some_and(|job| job.sample));
-        let with_digest = WorkerPlan::Target(Box::new(TargetJob {
-            coordinator_snapshot: Some("a".repeat(64)),
-            coordinator_folders: None,
-            ..job.clone()
+        let look = serde_json::json!({"snapshot": "a", "folders": {"app": "1"}, "began": [2, 3]});
+        let start: Start = serde_json::from_value(look).unwrap();
+        let looked_at = WorkerPlan::Target(Box::new(TargetJob {
+            start: Some(start.clone()),
+            ..job
         }));
-        let plain_len = serde_json::to_string(&WorkerPlan::Target(Box::new(job)))
-            .unwrap()
-            .len();
-        let digest_len = serde_json::to_string(&with_digest).unwrap().len();
-        assert_eq!(digest_len - plain_len, 90);
         let decoded: WorkerPlan =
-            serde_json::from_str(&serde_json::to_string(&with_digest).unwrap()).unwrap();
-        assert_eq!(
-            decoded
-                .target()
-                .and_then(|job| job.coordinator_snapshot.as_deref()),
-            Some("a".repeat(64).as_str())
-        );
+            serde_json::from_str(&serde_json::to_string(&looked_at).unwrap()).unwrap();
+        let decoded = decoded.target().and_then(|job| job.start.as_ref());
+        assert_eq!(decoded, Some(&start));
         let plan = WorkerPlan::Run {
             databases: None,
             targets: current.clone(),

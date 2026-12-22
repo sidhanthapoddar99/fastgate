@@ -8,6 +8,7 @@ use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
+use crate::frame::worker::Start;
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -25,12 +26,14 @@ mod gate;
 mod machine;
 pub(super) mod other_rust;
 mod reuse;
+pub(crate) use machine::again::keyed_leaf;
 pub(super) use machine::again::refusal;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_history, gate_request};
 pub(super) use machine::forecast::used_all;
+pub(crate) use reuse::Stands;
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
@@ -697,7 +700,7 @@ fn run_targets(
         scratch: run.scratch,
         prepared: run.job.and_then(|job| job.prepared.as_ref()),
         build_cache: &run.machine.build_cache(),
-        shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
+        shares_passes: run.job.is_some_and(|job| job.shares_passes),
         queue_job: run.job.is_some(),
         guard,
         fail_fast: work.fail_fast,
@@ -724,14 +727,7 @@ fn run_targets(
             verdicts.sample_every_match();
         }
         let name = job.part.as_ref().unwrap_or(&job.target);
-        verdicts.set_coordinator_snapshot(
-            name.clone(),
-            job.coordinator_snapshot.clone(),
-            job.started_at,
-        );
-        if let Some(folders) = &job.coordinator_folders {
-            verdicts.set_coordinator_folders(name, folders.clone());
-        }
+        Start::tell(job.start.as_ref(), name, verdicts);
         if let Some(metadata) = job
             .shared_metadata
             .as_ref()

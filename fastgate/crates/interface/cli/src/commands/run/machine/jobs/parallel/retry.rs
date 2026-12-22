@@ -2,6 +2,8 @@
 //! Retry once in clean staging. A failed command is never retried.
 
 use super::{Batch, Driver, Failure, State, TargetJob, fault, launch::Watch, prepare};
+use crate::commands::run::Stands;
+use crate::frame::worker::{Look, Starts};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
@@ -12,7 +14,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-pub(super) type Done = Result<(prepare::Completed, Revisions), Failure>;
+pub(super) type Done = Result<(prepare::Completed, After), Failure>;
+
+/// What the look after the shared steps found of the leaves that need them. It is empty when there
+/// was no such look, or it proves nothing.
+#[derive(Default)]
+pub(super) struct After {
+    pub(super) revisions: Revisions,
+    pub(super) starts: Starts,
+}
 
 pub(super) struct Check {
     before: Revisions,
@@ -41,9 +51,9 @@ impl Driver<'_, '_> {
         Check { before, parents }
     }
 
-    fn after_steps(&self, check: &Check, dir: &Claimed) -> Revisions {
+    fn after_steps(&self, check: &Check, dir: &Claimed) -> After {
         let Some(args) = self.work.reuse else {
-            return Revisions::new();
+            return After::default();
         };
         self.work.deciding(
             self.home,
@@ -52,15 +62,23 @@ impl Driver<'_, '_> {
             Some(self.lease),
             |verdicts, config, languages| {
                 let Some(mut verdicts) = verdicts else {
-                    return Revisions::new();
+                    return After::default();
                 };
                 let leaves = check.parents.clone().into_iter();
-                let asked =
-                    self.work
-                        .asked(leaves, &self.lease.env(), (config, languages), &verdicts);
+                let lease = (&self.lease.env()[..], Stands::Inside);
+                let place = (config, languages);
+                let asked = self.work.asked(leaves, lease, place, &verdicts);
                 verdicts.capture_preparation();
+                let look = Look::begins();
                 verdicts.part_snapshots(asked);
-                verdicts.take_preparation()
+                let revisions = verdicts.take_preparation();
+                // A leaf that the look refused a pass has a revision too, which its worker checks.
+                let known = revisions.iter().filter_map(|(name, row)| {
+                    let row = row.as_ref().ok()?;
+                    Some((name.clone(), row.snapshot.clone()))
+                });
+                let starts = look.starts(known.collect(), &mut verdicts);
+                After { revisions, starts }
             },
         )
     }
@@ -78,10 +96,10 @@ impl Driver<'_, '_> {
             || self.work.reuse.is_none()
             || self.work.filter.is_some()
         {
-            return Ok((first, Revisions::new()));
+            return Ok((first, After::default()));
         }
         let after = self.after_steps(&check, dir);
-        let Some(note) = self.difference(&check.before, &after, &job, false) else {
+        let Some(note) = self.difference(&check.before, &after.revisions, &job, false) else {
             return Ok((first, after));
         };
         if let Some(why) = watch.unretired.take() {
@@ -92,23 +110,23 @@ impl Driver<'_, '_> {
             || self.stop_for(&job.run)
         {
             first.0.seal.change = Some(note);
-            return Ok((first, Revisions::new()));
+            return Ok((first, After::default()));
         }
-        check.before = after;
+        check.before = after.revisions;
         renew(&mut job, &mut first.1, dir.path())?;
         let (mut prepared, reports, said) = self.run_steps(&job, watch)?;
         first.1.extend(reports);
         first.2.rows.extend(said.rows);
         first.2.text.push_str(&said.text);
-        let mut final_rows = Revisions::new();
+        let mut last = After::default();
         if prepared.failed.is_none() {
-            final_rows = self.after_steps(&check, dir);
+            last = self.after_steps(&check, dir);
             prepared.seal.change = Some(
-                self.difference(&check.before, &final_rows, &job, true)
+                self.difference(&check.before, &last.revisions, &job, true)
                     .unwrap_or(note),
             );
         }
-        Ok(((prepared, first.1, first.2), final_rows))
+        Ok(((prepared, first.1, first.2), last))
     }
 
     fn difference(

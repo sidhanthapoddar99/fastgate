@@ -2,7 +2,7 @@
 
 use super::Work;
 use crate::commands::open_ends::OpenEnds;
-use crate::commands::run::{Folder, Home};
+use crate::commands::run::{Folder, Home, Stands};
 use fastgate_queue::Lease;
 use fastgate_store::Area;
 use std::collections::BTreeSet;
@@ -24,7 +24,12 @@ impl Work<'_> {
 
     /// Ends the passes of the leaves whose end no worker of the run settled, the run not having
     /// ended green. One that the user `stopped` says nothing against a leaf with no failed case.
-    pub(super) fn settle_open_ends(&self, home: &Home, lease: &Lease, stopped: bool) {
+    pub(super) fn settle_open_ends(
+        &self,
+        home: &Home,
+        (lease, stands): (&Lease, Stands),
+        stopped: bool,
+    ) {
         let left = self.open_ends(home, lease).left(stopped);
         if left.leaves.is_empty() {
             return left.settled();
@@ -32,7 +37,7 @@ impl Work<'_> {
         let folder = home.project_dir(Area::Logs, self.project).ok();
         let folder = folder.map(|(runs, _)| runs.join(self.run_id));
         if let Some(dir) = folder.and_then(|folder| Folder::open_private(&folder).ok())
-            && self.end_passes(home, &dir, &left.leaves, lease)
+            && self.end_passes(home, &dir, &left.leaves, (lease, stands))
         {
             left.settled();
         }
@@ -45,7 +50,7 @@ impl Work<'_> {
         home: &Home,
         dir: &Folder,
         leaves: &BTreeSet<String>,
-        lease: &Lease,
+        (lease, stands): (&Lease, Stands),
     ) -> bool {
         let Some(args) = self.args.filter(|_| !leaves.is_empty() && !self.audit) else {
             return true;
@@ -61,7 +66,8 @@ impl Work<'_> {
                 };
                 let leaves: Vec<&str> = leaves.iter().map(String::as_str).collect();
                 let place = (self.loaded.root.as_path(), config, languages);
-                super::again::failed_below(&leaves, &lease.env(), place, (verdicts, self.started));
+                let lease = (&lease.env()[..], stands);
+                super::again::failed(&leaves, lease, place, (verdicts, self.started));
                 true
             },
         )

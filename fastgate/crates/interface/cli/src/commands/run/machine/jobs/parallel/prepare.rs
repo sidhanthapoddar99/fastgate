@@ -80,7 +80,7 @@ impl Driver<'_, '_> {
             config,
             &self.work.picked.targets,
             recipe,
-            |name| batch.snapshots.contains_key(name),
+            |name| batch.starts.contains_key(name),
         );
         Ok(Some(Steps {
             recipe,
@@ -156,9 +156,8 @@ impl Driver<'_, '_> {
             sample: false,
             shared_metadata: None,
             before_handoff: None,
-            coordinator_snapshot: None,
-            coordinator_folders: None,
-            started_at: None,
+            start: None,
+            shares_passes: false,
             steps: Some(SharedSteps {
                 recipe: steps.recipe.to_vec(),
                 staging: steps.staging.clone(),
@@ -205,7 +204,7 @@ impl Driver<'_, '_> {
         let project = (self.work.loaded, self.home, self.work.project);
         let config = &self.work.loaded.config;
         crate::languages::of_project(project, None, |languages| {
-            for id in ready().filter(|id| !batch.snapshots.contains_key(id.run_name())) {
+            for id in ready().filter(|id| !batch.starts.contains_key(id.run_name())) {
                 languages.prepare_command_flags(&self.work.loaded.root, config, id);
             }
         });

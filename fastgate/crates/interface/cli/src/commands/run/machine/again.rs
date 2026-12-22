@@ -5,9 +5,9 @@
 //! the next run starts the target.
 
 use super::Work;
+use crate::commands::run::Stands;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
@@ -18,7 +18,10 @@ use std::path::Path;
 use std::time::SystemTime;
 
 /// A leaf and the steps that its parent needs.
-pub(in crate::commands::run) type Leaf = (String, Vec<String>);
+pub(crate) type Leaf = (String, Vec<String>);
+
+/// The variables of the run's lease, and where the process that uses them stands.
+type Lease<'a> = (&'a [(String, String)], Stands);
 
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
@@ -33,7 +36,7 @@ pub(in crate::commands::run) fn moved(
     for leaf in leaves {
         let name = leaf.0.clone();
         if verdicts.is_some()
-            && let Some(job) = keyed(leaf, lease, (root, config, languages))
+            && let Some(job) = keyed_leaf(leaf, (lease, Stands::Inside), (root, config, languages))
         {
             asked.push(job);
         } else {
@@ -50,15 +53,16 @@ pub(in crate::commands::run) fn moved(
 
 /// `leaf` with the environment that its pass is keyed by, the lease's variables and its own over
 /// fastgate's, or `None` when nothing can key it. No key holds how wide the lease lets it run.
-pub(super) fn keyed(
+pub(crate) fn keyed_leaf(
     (name, above): Leaf,
-    lease: &[(String, String)],
+    (lease, stands): Lease<'_>,
     (root, config, languages): (&Path, &Config, &Languages<'_>),
 ) -> Option<verdict_cache::Asked> {
     let run = config.runs.get(&name)?;
     let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
     environment.extend(run.env.clone());
-    let env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
+    let mut env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
+    env.retain(|name, _| !stands.hides(name));
     Some((name, env, above))
 }
 
@@ -67,7 +71,7 @@ pub(super) fn keyed(
 /// below the steps of every target it is a part of.
 pub(in crate::commands::run) fn failed(
     leaves: &[&str],
-    lease: &[(String, String)],
+    lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
     (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
 ) {
@@ -75,25 +79,10 @@ pub(in crate::commands::run) fn failed(
     verdicts.failed(asked, &unkeyed, Some(since));
 }
 
-/// The same in the process that started the run, which may stand outside its lease. The lease gives
-/// the run a temporary folder of its own, which no key holds.
-pub(in crate::commands::run) fn failed_below(
-    leaves: &[&str],
-    lease: &[(String, String)],
-    place: (&Path, &Config, &Languages<'_>),
-    (mut verdicts, since): (verdict_cache::Run<'_>, SystemTime),
-) {
-    let (mut asked, unkeyed) = red_jobs(leaves, lease, place);
-    for (_, env, _) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
-        env.remove("TMPDIR");
-    }
-    verdicts.failed(asked, &unkeyed, Some(since));
-}
-
 /// Every pass that one of `leaves` can have, and the leaves that nothing can key.
 fn red_jobs(
     leaves: &[&str],
-    lease: &[(String, String)],
+    lease: Lease<'_>,
     place: (&Path, &Config, &Languages<'_>),
 ) -> (Vec<verdict_cache::Asked>, BTreeSet<String>) {
     let above = |leaf: &str| -> BTreeSet<Vec<String>> {
@@ -106,7 +95,7 @@ fn red_jobs(
     let (mut asked, mut unkeyed) = (Vec::new(), BTreeSet::new());
     for leaf in leaves {
         for above in above(leaf) {
-            match keyed(((*leaf).to_owned(), above), lease, place) {
+            match keyed_leaf(((*leaf).to_owned(), above), lease, place) {
                 Some(job) => asked.push(job),
                 None => _ = unkeyed.insert((*leaf).to_owned()),
             }
@@ -230,7 +219,7 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{keyed, session};
+    use super::{Stands, keyed_leaf, session};
     use fastgate_base::env::LEASE_ENV_NAMES;
     use fastgate_base::fs::claimed::Claimed as Folder;
     use fastgate_run::verdict_cache;
@@ -310,7 +299,9 @@ packages = ['a']
             let place = (loaded.root.as_path(), &loaded.config, languages);
             let on = |width: u32| {
                 let lease = LEASE_ENV_NAMES.map(|name| (name.to_owned(), width.to_string()));
-                let leaf = |name: &String| keyed((name.clone(), Vec::new()), &lease, place);
+                let leaf = |name: &String| {
+                    keyed_leaf((name.clone(), Vec::new()), (&lease, Stands::Inside), place)
+                };
                 names.iter().map(|name| leaf(name).expect(name)).collect()
             };
             let mut first = decisions();

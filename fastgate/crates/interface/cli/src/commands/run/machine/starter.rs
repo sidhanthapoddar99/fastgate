@@ -6,7 +6,7 @@ use super::{
     interrupted_outcome, jobs, keep_timings, launch_graph, launch_role, look, output_fault,
     queue_fault, request, serial_width, supervised, with_handoff_waits,
 };
-use crate::commands::run::disks;
+use crate::commands::run::{Stands, disks};
 use fastgate_lang_rust::builds::lane::Held;
 use fastgate_queue::{Finished, history::WorkloadHistory, launch::Interrupt};
 use fastgate_schedule::Wait;
@@ -279,7 +279,8 @@ impl Starter<'_> {
             &mut peaks,
         );
         if !ended.as_ref().is_ok_and(Supervised::green) {
-            work.settle_open_ends(self.home, &grant.lease, grant.interrupt.requested());
+            let lease = (&grant.lease, Stands::Outside);
+            work.settle_open_ends(self.home, lease, grant.interrupt.requested());
         }
         let finished = match ended? {
             Supervised::Ended(finished, interrupted, cleanup) => (finished, interrupted, cleanup),

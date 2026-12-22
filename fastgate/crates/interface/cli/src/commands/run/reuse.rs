@@ -8,6 +8,7 @@ use super::{Checkout, Folder, Home, ProjectId, Started};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
+use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
     language::Languages,
     verdict_cache::{self, Always, Mark},
@@ -86,6 +87,21 @@ pub(super) fn shadow(m: &ArgMatches) -> bool {
 /// target's key counts.
 pub(super) fn asked(m: &ArgMatches, config: &Config) -> bool {
     looks_only(m) || !reuses_nothing(m, config)
+}
+
+/// Where a process that keys a pass stands. A lease gives its run a temporary folder of its own,
+/// which no key holds, so a process outside the lease leaves its caller's folder out too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    Inside,
+    Outside,
+}
+
+impl Stands {
+    /// Whether a key that is made here leaves out the variable `name`, which the process has.
+    pub(crate) fn hides(self, name: &str) -> bool {
+        OWN_TMPDIR && self == Self::Outside && name == "TMPDIR"
+    }
 }
 
 /// Where the run looks for passes and records its results.
@@ -195,7 +211,7 @@ impl<'a> Keyed<'a> {
             let root = self.planned.root.as_path();
             super::machine::again::failed(
                 &unknown,
-                &run.machine.lease().env(),
+                (&run.machine.lease().env(), Stands::Inside),
                 (root, &self.planned.config, self.languages),
                 (verdicts, since.unwrap_or(run.work.started)),
             );

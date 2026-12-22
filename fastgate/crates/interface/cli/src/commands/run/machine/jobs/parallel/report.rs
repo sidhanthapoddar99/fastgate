@@ -740,15 +740,12 @@ mod tests {
             interrupted: false,
             stopping: Default::default(),
             sampled: Default::default(),
-            shared_metadata: None,
-            before_handoff: None,
+            handoff: None,
             baseline: Default::default(),
-            snapshots: Default::default(),
-            start_folders: Default::default(),
+            starts: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
             allowance: None,
             warnings: Vec::new(),
-            started_at: None,
             times: BTreeMap::new(),
         };
         (batch, config)

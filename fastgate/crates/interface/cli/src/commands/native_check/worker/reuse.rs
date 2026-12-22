@@ -4,7 +4,7 @@
 
 use crate::commands::native_check::probe::Observation;
 use crate::commands::open_ends::OpenEnds;
-use crate::commands::run::{cap_clear, refusal};
+use crate::commands::run::{Stands, cap_clear, refusal};
 use fastgate_base::RunId;
 use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -17,7 +17,6 @@ use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_lint::run::{Basis, Unseen, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
-use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::language::{Languages, PassInputs};
 use fastgate_run::verdict::TargetStatus;
@@ -169,7 +168,8 @@ impl<'a> Ground<'a> {
         repo: &Repo,
     ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-        let environment = environment(&loaded.root, scope.lease.is_some());
+        let stands = scope.lease.map_or(Stands::Outside, |_| Stands::Inside);
+        let environment = environment(&loaded.root, stands);
         let keyable = environment.is_some();
         let mut ground = Self {
             loaded: loaded.clone(),
@@ -432,13 +432,10 @@ impl<'a> Ground<'a> {
 }
 
 /// Every variable a tool can see. `None` when one is not text, so nothing can be keyed. No tool
-/// sees what the caller's shell or systemd set for one process. A grant gives the tool a temporary
-/// folder of its own, so a look that is not `granted` leaves out the caller's. The search path is
-/// the one the tools of the project at `root` get.
-fn environment(root: &Path, granted: bool) -> Option<BTreeMap<String, String>> {
-    let unseen = |name: &str| {
-        LAUNCHER_STRIPPED_NAMES.contains(&name) || (!granted && OWN_TMPDIR && name == "TMPDIR")
-    };
+/// sees what the caller's shell or systemd set for one process. The search path is the one the
+/// tools of the project at `root` get.
+fn environment(root: &Path, stands: Stands) -> Option<BTreeMap<String, String>> {
+    let unseen = |name: &str| LAUNCHER_STRIPPED_NAMES.contains(&name) || stands.hides(name);
     let text = |(name, value): (std::ffi::OsString, std::ffi::OsString)| {
         Some((
             fold_name(name.into_string().ok()?),

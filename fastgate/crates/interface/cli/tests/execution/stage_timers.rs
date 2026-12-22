@@ -314,6 +314,27 @@ fn assert_changed_lane(fixture: &Fixture) {
     assert_eq!(counts["git_processes"].as_u64(), Some(27), "{counts}");
 }
 
+/// The coordinator writes what it hands its workers before it has all that they need.
+#[cfg(unix)]
+#[test]
+fn a_run_that_ends_before_its_first_worker_leaves_no_handoff_file() {
+    let fixture = Fixture::new();
+    let tools = tempfile::tempdir().unwrap();
+    let logs = fixture.sample.home.path().join("fastgate/logs");
+    // A file where the run keeps the table of its builds, put there while it looks at its targets.
+    let body = format!(
+        "for run in '{}'/*/*/; do [ -d \"$run\" ] && touch \"$run.rust-build-turn\"; done",
+        logs.display()
+    );
+    let path = crate::common::fixture::cargo_shim(tools.path(), &body);
+    let mut run = fixture.sample.kept_command();
+    run.args(["run", "--json"]).args(NAMES).env("PATH", path);
+    let (doc, exit) = document(&run.output().unwrap());
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["targets"], Value::Null, "{doc}");
+    assert_no_shared_metadata_left(fixture.sample.home.path());
+}
+
 #[test]
 fn multi_target_run_reports_stages_and_pinned_counts() {
     let fixture = Fixture::new();

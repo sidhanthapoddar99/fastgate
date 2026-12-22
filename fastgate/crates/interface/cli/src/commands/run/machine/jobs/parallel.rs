@@ -15,8 +15,9 @@ use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
+use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
-use crate::frame::worker::BuildFolder;
+use crate::frame::worker::{BuildFolder, Starts};
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
@@ -131,24 +132,19 @@ struct Batch {
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
     sampled: BTreeSet<String>,
-    /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
-    /// workers.
-    shared_metadata: Option<fastgate_run::verdict_cache::SealedFile>,
-    /// Pre-run `before`-snapshots and checkout look captured by the coordinator for wave-0 workers.
-    before_handoff: Option<fastgate_run::verdict_cache::SealedFile>,
-    /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
+    /// What the coordinator's look left for the workers of the targets that run.
+    handoff: Option<reused::Handoff>,
+    /// What each leaf that needs steps depended on at the last look before its worker.
     baseline: fastgate_run::verdict_cache::preparation::Revisions,
-    snapshots: BTreeMap<String, String>,
-    /// The folder stamps of each starting snapshot in `snapshots`, by target.
-    start_folders: BTreeMap<String, BTreeMap<String, String>>,
+    /// From where each leaf that may store a pass starts: the look before the first worker or, for
+    /// one that needs the shared steps, the look after them.
+    starts: Starts,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
     /// The memory that the run's builds and test processes share, once it is known.
     allowance: Option<Allowance>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
-    /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
-    started_at: Option<(i64, i64)>,
     /// Median full-run duration by selected target.
     times: BTreeMap<String, fastgate_analytics::timings::Dispatch>,
 }
@@ -206,10 +202,6 @@ fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
 impl Driver<'_, '_> {
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
-        let started_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| Some((d.as_secs().try_into().ok()?, i64::from(d.subsec_nanos()))));
         let mut batch = Batch {
             services: Default::default(),
             width: self.width,
@@ -234,15 +226,12 @@ impl Driver<'_, '_> {
             interrupted: false,
             stopping: BTreeSet::new(),
             sampled: BTreeSet::new(),
-            shared_metadata: None,
-            before_handoff: None,
+            handoff: None,
             baseline: Default::default(),
-            snapshots: BTreeMap::new(),
-            start_folders: BTreeMap::new(),
+            starts: Starts::new(),
             builds: BuildFolder::Disk("no workload started".into()),
             allowance: None,
             warnings: Vec::new(),
-            started_at,
             times: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
@@ -279,14 +268,8 @@ impl Driver<'_, '_> {
         if driven.is_err() || retired.is_err() || fastgate_diag::exit_code(&batch.warnings) != 0 {
             self.end_borrowed(&batch, &dir);
         }
-        // Remove the coordinator's shared metadata file as soon as all workers have finished so
-        // no keyed environment hashes remain in the run's log folder.
-        if let Some(meta_ref) = batch.shared_metadata.take() {
-            let _ = std::fs::remove_file(dir.path().join(&meta_ref.file));
-        }
-        if let Some(handoff_ref) = batch.before_handoff.take() {
-            let _ = std::fs::remove_file(dir.path().join(&handoff_ref.file));
-        }
+        // No worker is left to read it.
+        batch.handoff = None;
         if let Err(mut failed) = driven {
             if let Err(more) = retired {
                 failed.0.extend(more.0);
@@ -329,7 +312,8 @@ impl Driver<'_, '_> {
             .map(JobId::run_name)
             .filter(|leaf| loaded.borrows_shared(&loaded.config.runs[*leaf]));
         let leaves = borrowed.map(str::to_owned).collect();
-        self.work.end_passes(self.home, dir, &leaves, self.lease);
+        let lease = (self.lease, Stands::Inside);
+        self.work.end_passes(self.home, dir, &leaves, lease);
     }
 
     /// Place the builds left after reuse.
@@ -577,18 +561,8 @@ impl Driver<'_, '_> {
                 {
                     logs = LogDirectory::GraphJob(identity);
                 }
-                let coordinator_snapshot = batch.snapshots.get(id.run_name()).cloned();
-                let coordinator_folders = coordinator_snapshot.as_ref().map(|_| {
-                    batch
-                        .start_folders
-                        .get(id.run_name())
-                        .cloned()
-                        .unwrap_or_default()
-                });
-                // Every worker learns that some target may store a pass, so a builder that stores
-                // none itself still names its compiler.
-                let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
-                let handoff = reused::accepts_handoff(config, id);
+                let handoff = batch.handoff.as_ref();
+                let handoff = handoff.filter(|_| reused::accepts_handoff(config, id));
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
                 let job = TargetJob {
                     shared,
@@ -632,13 +606,12 @@ impl Driver<'_, '_> {
                     allowance,
                     logs,
                     sample: batch.sampled.contains(id.run_name()),
-                    shared_metadata: handoff.then(|| batch.shared_metadata.clone()).flatten(),
-                    before_handoff: (initial_wave && handoff)
-                        .then(|| batch.before_handoff.clone())
-                        .flatten(),
-                    coordinator_snapshot,
-                    coordinator_folders,
-                    started_at,
+                    shared_metadata: handoff.and_then(|files| files.metadata.clone()),
+                    before_handoff: handoff
+                        .filter(|_| initial_wave)
+                        .and_then(|files| files.looks.clone()),
+                    start: batch.starts.get(id.run_name()).cloned(),
+                    shares_passes: !batch.starts.is_empty(),
                     steps: None,
                 };
                 let run = job.run.clone();
@@ -862,7 +835,7 @@ impl Driver<'_, '_> {
     fn steps_ended(&self, batch: &mut Batch, done: retry::Done) -> Result<(), Failure> {
         let steps = batch.preparing.take();
         // An error leaves their slots held, because their processes may live on.
-        let ((mut prepared, reports, said), revisions) = done?;
+        let ((mut prepared, reports, said), after) = done?;
         if let Some((_, run)) = steps {
             batch.suites.end(run.as_str(), None).map_err(fault)?;
         }
@@ -878,12 +851,8 @@ impl Driver<'_, '_> {
                 "during preparation",
             );
         }
-        for (name, row) in &revisions {
-            if let Ok(row) = row {
-                batch.snapshots.insert(name.clone(), row.snapshot.clone());
-            }
-        }
-        batch.baseline = revisions;
+        batch.starts.extend(after.starts);
+        batch.baseline = after.revisions;
         batch.steps.extend(reports);
         batch.steps_said = said;
         batch.prepared = Some(prepared);

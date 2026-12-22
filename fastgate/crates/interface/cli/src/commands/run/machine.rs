@@ -592,6 +592,7 @@ pub(super) fn gate_launch(
         )
         .exit;
     if !matches!(result, Ok(ObservedExit::Exited(Some(0)))) {
+        let lease = (lease, super::Stands::Inside);
         work.settle_open_ends(home, lease, interrupt.requested());
     }
     let exit = match result.map_err(jobs::capture_fault)? {
