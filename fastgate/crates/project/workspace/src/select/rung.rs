@@ -9,7 +9,7 @@
 //! - `covered-by` applies between the units of the rung, as between tests.
 
 use crate::select::compiled::Compiled;
-use crate::select::model::{RuleAction, Rung, SelectionKind};
+use crate::select::model::{RuleAction, Rung, SelectionKind, Target};
 use crate::select::plan::{Fate, Outcome, Plan, Reason, UnverifiedInput, Why};
 use crate::select::select::split_covered;
 use fastgate_diag::{Diagnostic, codes};
@@ -86,23 +86,33 @@ pub fn for_rung_with_inputs_and_configs(
 /// `plan` with each of `unseen`, a target and the reason that its pass counts a file Git cannot
 /// show changed, and each unit of `rung` that follows such a target, directly or through others,
 /// with the same reason, as a unit follows an unverified input: the file is not among the changed
-/// paths, so a follower must check its whole scope. A target of another rung, an opt-in one or one
-/// the model does not know runs only through its followers, as Git's own changes would leave it.
+/// paths, so a follower must check its whole scope. What reaches a part reaches each target that
+/// runs it. A target of another rung, an opt-in one or one the model does not know runs only
+/// through these, as Git's own changes would leave it. With `asked`, the targets a command names,
+/// exactly those can join, an opt-in one too.
 pub fn with_unseen(
     compiled: &Compiled,
     mut plan: Plan,
-    rung: Rung,
+    (rung, asked): (Rung, Option<&[String]>),
     unseen: Vec<(String, Reason)>,
 ) -> Plan {
     let model = compiled.model();
-    let takes = |name: &str| {
+    let takes = |name: &String| {
+        let joins = |t: &Target| match asked {
+            Some(asked) => asked.contains(name),
+            None => t.selection != SelectionKind::OptIn,
+        };
         let target = model.targets.get(name);
-        target.is_some_and(|t| t.rung == rung && t.selection != SelectionKind::OptIn)
+        target.is_some_and(|t| t.rung == rung && joins(t))
     };
     let mut triggers = BTreeMap::<String, BTreeSet<usize>>::new();
-    for (index, (name, _)) in unseen.iter().enumerate() {
-        if model.targets.contains_key(name) {
-            triggers.entry(name.clone()).or_default().insert(index);
+    for (name, reason) in &unseen {
+        // Two parts can count the same file, which is one reason to run the target they are of.
+        let index = unseen.iter().position(|(_, known)| known == reason);
+        for name in model.run_as(name) {
+            if model.targets.contains_key(name) {
+                triggers.entry(name.to_owned()).or_default().extend(index);
+            }
         }
     }
     propagate(model, &mut triggers);

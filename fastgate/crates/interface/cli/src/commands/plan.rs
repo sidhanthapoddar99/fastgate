@@ -395,12 +395,16 @@ fn with_unseen(
             rust_scopes,
         ));
     }
-    unseen.retain(|(name, _)| limit.is_none_or(|names| names.contains(name)));
+    unseen.retain(|(name, _)| {
+        let mut run_as = loaded.config.run_as(name);
+        limit.is_none_or(|names| run_as.any(|name| names.iter().any(|asked| asked == name)))
+    });
     for (name, _) in &unseen {
         rust_scopes.remove(name);
     }
     let none = unseen.is_empty();
-    let plan = fastgate_workspace::select::with_unseen(&loaded.compiled, plan, rung, unseen);
+    let compiled = &loaded.compiled;
+    let plan = fastgate_workspace::select::with_unseen(compiled, plan, (rung, limit), unseen);
     (plan, none)
 }
 

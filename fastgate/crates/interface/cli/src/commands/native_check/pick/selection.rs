@@ -115,7 +115,7 @@ fn select_rungs(
         };
         // The files Git never lists reach their readers and the units that follow them, as the
         // test plan's do, so a native unit that follows such a reader checks its whole scope.
-        let lane = with_unseen(compiled, lane, rung, unlisted.unseen.to_vec());
+        let lane = with_unseen(compiled, lane, (rung, None), unlisted.unseen.to_vec());
         let (units, commands) = runnable(kind, loaded, lane, &configs.global);
         selected.units.extend(units);
         selected.commands.extend(commands);

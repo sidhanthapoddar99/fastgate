@@ -5,6 +5,7 @@
 
 mod compiled;
 mod exceptions;
+mod parts;
 mod spelled;
 
 use super::whole::Project;
