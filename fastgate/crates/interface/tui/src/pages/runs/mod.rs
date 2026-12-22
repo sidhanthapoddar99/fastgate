@@ -177,7 +177,7 @@ impl PageModel for Runs {
 
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match self.run(cx, at) {
-            Some(run) => detail::detail(cx, &self.rows[at], run, room),
+            Some(run) => detail::detail(cx, &self.rows[at], run, (self.old, room)),
             None => Detail::default(),
         }
     }

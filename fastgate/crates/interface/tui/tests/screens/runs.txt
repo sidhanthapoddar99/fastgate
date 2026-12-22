@@ -210,3 +210,44 @@
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  t range                                                      ? explain  q quit
+=== a stopped run of last week at 136 by 40 ===
+  ◆ fastgate  0.1.230                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+ ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                  counting since 29 Nov
+ │ Now           ●3 1 │
+ │▌Runs             2 │  t  Today   7 days  [30 days]    p  all projects ▾   n  narrowed none hidden
+ │ Errors        ✗2 3 │ ╭ Last run ───────╮ ╭ Runs ────────────╮ ╭ Usual time ─────╮ ╭ Written ───────────╮ ╭ Tests not repeated ─────╮
+ │                    │ │ – 9m 26s, long  │ │ 645, 89% passed  │ │ 1m 34s          │ │ at least 2,612 GB  │ │ 10h 40m                 │
+ │ Speed            4 │ │ 8 days ago      │ │ ✗ 68  ! 4  – 5   │ │ no days before  │ │ 3 not measured     │ │ from 808 passes         │
+ │ Disk             5 │ ╰─────────────────╯ ╰──────────────────╯ ╰─────────────────╯ ╰────────────────────╯ ╰─────────────────────────╯
+ │ Analytics        6 │ ╭ Runs ───────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Improve          7 │ │ STARTED       RESULT      PROJECT    WHAT RAN    WORKTREE     TIME   · ░ ▓ █ ▒                              │
+ │ Vulnerable    !2 · │ │▌3 Dec 14:27   – stopped   harbor     long        slot-2     9m 26s   ·╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
+ │ Remote CI        · │ │                                                                                                             │
+ │ Slop guard       · │ │                                                                                                             │
+ │                    │ │                                                                                                             │
+ │ Settings           │ │                                                                                                             │
+ │ In force         8 │ │                                                                                                             │
+ │ Global        !1 9 │ │                                                                                                             │
+ │ Project          · │ │                                                                                                             │
+ │ Project local    · │ │                                                                                                             │
+ │ Export           · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Details ─────────────────────────────────────────────────────────────────────────── – stopped after 9m 26s ─╮
+ │ Help             ? │ │ Project      harbor                                                                                         │
+ │ Integrations     · │ │ Folder       ~/projects/harbor/.worktrees/slot-2                                                            │
+ │                    │ │ Started      3 Dec 14:27, by Claude Code                                                                    │
+ │ Machine            │ │ Ran on       this machine, dev-desktop                                                                      │
+ │ Processor      72% │ │ System       Ubuntu 24.04.1 LTS · x86_64                                                                    │
+ │ ━━━━━━━━━━╸━━╸──── │ │ Time         9m 26s                                                                                         │
+ │ 18.8/23.1/32       │ │ Why          It ran 9m 13s, then was stopped, so its targets and their times were not recorded.             │
+ │                    │ │ ID           harbor-3c1d2e4f5a6b                                                                            │
+ │ Memory         65% │ │ Wrote        unknown                                                                                        │
+ │ ━━━━━━━━━━━╸────── │ │ Reused       —                                                                                              │
+ │ 18.6/41.3/64.0 GiB │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │ fastgate run long                                                                                           │
+ │ Writes    212 MB/s │ │                                                                                                             │
+ │                    │ │                                                                                                             │
+ │ fastgate slot-3    │ │                                                                                                             │
+ │ ○ this project     │ │                                                                                                             │
+ ╰────────────────────╯ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ Enter open  c copy  p project  t range                                                                               ? explain  q quit
