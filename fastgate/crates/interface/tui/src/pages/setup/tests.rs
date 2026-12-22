@@ -3,7 +3,7 @@
 use crate::app::Msg;
 use crate::catalogue::{Catalogue, From, Held};
 use crate::testing::catalogue::story as settings_story;
-use crate::testing::{Stage, blank, committed, fits, story};
+use crate::testing::{Stage, blank, committed, fits_in, story};
 use crate::theme::{Scheme, Theme};
 use fastgate_status::{Capability, Part, Status, Switch};
 
@@ -158,7 +158,12 @@ fn long_values_and_problems_fit_at_every_size() {
             assert!(!shown.lines().any(wide), "{shown}");
         }
     }
-    fits(&story(), "9 down down down down down down");
+    // The page names the theme, so its words change with it.
+    for scheme in Scheme::ALL {
+        for keys in ["9", "9 down down down down down down"] {
+            fits_in(Theme::exact(scheme), &story(), keys);
+        }
+    }
 }
 
 #[test]
