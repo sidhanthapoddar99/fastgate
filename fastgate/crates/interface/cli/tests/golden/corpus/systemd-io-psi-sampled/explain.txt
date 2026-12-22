@@ -257,6 +257,7 @@ Every error code, its exit code and its title:
   FG6042  2  a run left ignored files that its next run counts
   FG6043  2  the project driver selects its own test inputs
   FG6044  2  extra Bun arguments can change the selected test files
+  FG6045  2  The shell chooses another Rust than the project pins
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time

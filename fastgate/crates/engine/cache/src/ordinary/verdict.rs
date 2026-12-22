@@ -253,7 +253,7 @@ impl Results {
         }
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(root, stamps, artifacts)
+        lookup::verify_artifacts(root, stamps, artifacts).map_err(|refusal| refusal.why)
     }
 
     /// The key of a run whose language also named facts no file holds, such as the compiler's

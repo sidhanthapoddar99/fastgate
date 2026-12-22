@@ -26,7 +26,7 @@ impl Unit {
                     .map_err(io::Error::other)?;
                 let child = held::launch(prefix, command, &[], held::Place::Beside)?;
                 let placed = slice.prepare(None);
-                if let Err(why) = placed.and_then(|()| slice.start_scope(child.id(), None)) {
+                if let Err(why) = placed.and_then(|()| slice.start_scope(child.id())) {
                     return Err(held::refuse(child, why));
                 }
                 held::hold(child, None)

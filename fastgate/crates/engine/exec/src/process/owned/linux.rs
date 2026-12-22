@@ -30,9 +30,12 @@ pub fn launch(
     command: &mut Command,
     deadline: Option<std::time::Instant>,
     prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
+    before_work: impl FnOnce(
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
-) -> fastgate_diag::Result<Child> {
+) -> fastgate_diag::Result<Opened> {
     let scratch = lock(&SCRATCH).clone();
     launch_in(
         || command.spawn(),
@@ -44,22 +47,37 @@ pub fn launch(
     )
 }
 
-/// Stage a producer, then open its payload gate through the caller's final authorization.
+/// A child whose gate opened, and how long `prepare` took to put it in its place.
+#[derive(Debug)]
+pub struct Opened {
+    pub child: Child,
+    pub placing: std::time::Duration,
+}
+
+/// Stage a producer, then open its payload gate through the caller's final authorization. The time
+/// that `prepare` takes to place it is not the producer's: `before_work` gets `deadline` moved by it.
 /// The gate's pipe closes once it opened, so the producer's input is then at its end.
 pub(in crate::process) fn launch_in(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
     deadline: Option<std::time::Instant>,
     prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
+    before_work: impl FnOnce(
+        Option<std::time::Instant>,
+        &mut dyn FnMut() -> fastgate_diag::Result<()>,
+    ) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
-) -> fastgate_diag::Result<Child> {
+) -> fastgate_diag::Result<Opened> {
     let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
-    let result = prepare(pid).and_then(|()| {
+    let began = std::time::Instant::now();
+    let prepared = prepare(pid);
+    let placing = began.elapsed();
+    let deadline = deadline.map(|at| crate::process::drain::later(at, placing));
+    let result = prepared.and_then(|()| {
         let _held = lock(&LAUNCH);
         can_authorize(deadline).map_err(|e| fault(&e))?;
-        before_work(&mut || {
+        before_work(deadline, &mut || {
             can_authorize(deadline).map_err(|e| fault(&e))?;
             child
                 .stdin
@@ -83,7 +101,7 @@ pub(in crate::process) fn launch_in(
         }
         return Err(why);
     }
-    Ok(child)
+    Ok(Opened { child, placing })
 }
 
 /// What a child that ended by itself before its gate opened wrote to stderr, such as why systemd

@@ -566,6 +566,7 @@ impl<'a> Run<'a> {
             attempt,
             decision,
             more,
+            moved,
         } = match self.find(&target, keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
@@ -604,6 +605,7 @@ impl<'a> Run<'a> {
                 watch: boundary::Watch::Idle,
                 missed: matches!(decision, Lookup::Miss(_)),
                 matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
+                moved,
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,

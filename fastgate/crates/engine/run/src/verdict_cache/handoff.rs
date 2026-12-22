@@ -115,6 +115,8 @@ struct TargetHandoff {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     missed: bool,
     matched: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    moved: Vec<VerdictKey>,
     failed: VerdictKey,
     looked: SystemTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +271,7 @@ impl Run<'_> {
                 more: pending.more,
                 missed: pending.missed,
                 matched: pending.matched,
+                moved: pending.moved.clone(),
                 failed: pending.failed.clone(),
                 looked: pending.looked,
                 sampled: pending.sampled.clone(),
@@ -479,6 +482,7 @@ impl Run<'_> {
                 pending: Pending {
                     missed: entry.missed,
                     matched: entry.matched,
+                    moved: entry.moved.clone(),
                     watch: boundary::Watch::Idle,
                     observed: Vec::new(),
                     learned: boundary::Recorded::default(),
