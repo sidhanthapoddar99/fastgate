@@ -165,8 +165,12 @@ impl Sample {
         Self::at(tempfile::tempdir().expect("temp"), Self::tmp_home())
     }
 
+    /// A sample on the disk that holds the build, never among the sources: a check that reads the
+    /// tree beside the tests would meet its files.
     pub(crate) fn on_disk() -> Self {
-        Self::on_disk_at(&std::env::current_dir().unwrap())
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(base).expect("fixture parent");
+        Self::on_disk_at(base)
     }
 
     pub(crate) fn on_disk_at(parent: &std::path::Path) -> Self {
