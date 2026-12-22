@@ -1,6 +1,8 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
-use crate::isolation::systemd::cgroup::unlink::{await_unlinked, proved_unlinked, retry_before};
+use crate::isolation::systemd::cgroup::unlink::{
+    MIN_PROBE_WINDOW, Removal, await_unlinked, proved_unlinked,
+};
 use crate::isolation::systemd::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
@@ -9,7 +11,6 @@ use rustix::fd::OwnedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const POLL: Duration = Duration::from_millis(20);
 /// How long a refused or unsent Stop may still race with collection that systemd had already
 /// begun. A refusal starts no collection, so waiting out the whole cutoff would only delay the
 /// caller.
@@ -63,6 +64,10 @@ fn pinned_with(
         if remaining.is_zero() {
             return Err(first.err().unwrap_or_else(linked));
         }
+        let removal = {
+            let group = Arc::clone(&group);
+            bounded_io::with_deadline(move || Ok(Removal::of(&group))).unwrap_or_default()
+        };
         // Leave one bounded reader window after a manager timeout. Short calls share the
         // remaining time proportionally so that Kill and Stop still have time to run.
         let reserved = (remaining / 4).clamp(Duration::from_nanos(1), bounded_io::READ_TIMEOUT);
@@ -76,11 +81,16 @@ fn pinned_with(
                 first.err(),
                 || probe(&group),
                 || {
-                    wait && !(failed && stopped())
-                        && retry_before(
-                            || wait_until.saturating_duration_since(Instant::now()),
-                            POLL,
-                        )
+                    let remaining = || wait_until.saturating_duration_since(Instant::now());
+                    if !wait || (failed && stopped()) || remaining() <= MIN_PROBE_WINDOW {
+                        return false;
+                    }
+                    match failed {
+                        // Nothing tells this wait that its caller was interrupted.
+                        true => removal.wait_and_look(remaining()),
+                        false => removal.wait(remaining()),
+                    }
+                    !remaining().is_zero()
                 },
             )
         })
@@ -140,6 +150,8 @@ mod wiring_tests;
 mod tests {
     use super::*;
     use crate::isolation::systemd::cgroup::unlink::retry_delay;
+
+    const POLL: Duration = Duration::from_millis(20);
     use std::fs::{self, File};
     use std::path::PathBuf;
 
@@ -240,6 +252,41 @@ mod tests {
     #[test]
     fn an_accepted_stop_is_followed_past_the_grace_even_when_interrupted() {
         followed_to_late_unlink(true, |_, _| Ok(StopSubmitted { kill_error: None }));
+    }
+
+    /// A look at a fixed pace costs every run most of one step, so the fastest of ten tries tells an
+    /// event from a look, whatever else the machine does.
+    #[test]
+    fn the_end_of_a_stopped_group_wakes_the_wait() {
+        let fastest = (0..10)
+            .map(|_| {
+                let (_root, path, pin) = fixture();
+                let mut began = Instant::now();
+                let collector = std::cell::RefCell::new(None);
+                pinned_with(
+                    pin,
+                    INVOCATION,
+                    began + Duration::from_secs(10),
+                    true,
+                    &|| false,
+                    |_, _| {
+                        began = Instant::now();
+                        *collector.borrow_mut() = Some(std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(2));
+                            fs::remove_dir(path).expect("systemd collects the group");
+                        }));
+                        Ok(StopSubmitted { kill_error: None })
+                    },
+                    unlinked,
+                )
+                .expect("the unlink proves retirement");
+                let took = began.elapsed();
+                let collector = collector.into_inner().expect("a collector");
+                collector.join().expect("the collector ends");
+                took
+            })
+            .min();
+        assert!(fastest < Some(POLL / 2), "{fastest:?}");
     }
 
     fn unconfirmed() -> RetirementError {
