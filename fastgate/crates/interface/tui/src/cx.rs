@@ -156,26 +156,19 @@ pub(crate) struct Facts {
     pub(crate) time: Time,
     /// The project of the folder in view.
     pub(crate) here: Option<String>,
-    /// What a config key does, for the keys already asked.
-    pub(crate) abouts: BTreeMap<String, Result<String, String>>,
     /// The rows of narrowed runs the toggle took out of the document.
     pub(crate) aside: crate::model::aside::Aside,
 }
 
 impl Facts {
     /// `home`: the person's home folder, which paths show as `~`.
-    pub(crate) fn of(
-        doc: &Status,
-        abouts: BTreeMap<String, Result<String, String>>,
-        home: Option<&str>,
-    ) -> Self {
+    pub(crate) fn of(doc: &Status, home: Option<&str>) -> Self {
         let names = Names::of(doc, home);
         Self {
             failing: RefCell::default(),
             here: names.here(&doc.folder),
             time: Time::of(doc),
             names,
-            abouts,
             aside: crate::model::aside::Aside::default(),
         }
     }

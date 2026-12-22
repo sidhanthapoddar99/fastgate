@@ -176,10 +176,6 @@ impl Stage {
                     self.kept.push((*ticket, path.clone()));
                 }
                 Effect::ReadLog { ticket, path } => self.read(*ticket, &path.clone()),
-                Effect::About(key) => self.send(Msg::About {
-                    key: key.clone(),
-                    read: Ok(format!("What {key} does.")),
-                }),
                 Effect::ReadSetup => {
                     let read = self.read_setup();
                     self.send(Msg::Offered(Ok(read)));

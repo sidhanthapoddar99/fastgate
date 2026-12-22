@@ -325,7 +325,7 @@ impl RowKey {
         Self(format!("target:{project}\u{1f}{kind}\u{1f}{target}"))
     }
 
-    /// A setting's row. While it is selected, what the setting does is asked for.
+    /// A setting's row.
     pub(crate) fn setting(key: &str) -> Self {
         Self(format!("{SETTING}{key}"))
     }

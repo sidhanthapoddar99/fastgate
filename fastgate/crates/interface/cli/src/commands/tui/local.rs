@@ -1,5 +1,5 @@
-//! What the live view may ask of this program: the end of a log, what a setting does, a saved
-//! theme, a newer fastgate, and whether someone asked it to stop.
+//! What the live view may ask of this program: the end of a log, a saved theme, a newer fastgate,
+//! and whether someone asked it to stop.
 
 use fastgate_queue::launch::Interrupt;
 use fastgate_tui::updates::Updates;
@@ -68,17 +68,6 @@ impl fastgate_tui::Actions for Local {
                 LOG_WAIT.as_secs()
             )),
         }
-    }
-
-    #[cfg(feature = "schema")]
-    fn about(&self, key: &str) -> Result<String, String> {
-        let about = fastgate_workspace::config::explain::explain(key).map_err(|d| d.cause)?;
-        Ok(about.description)
-    }
-
-    #[cfg(not(feature = "schema"))]
-    fn about(&self, _: &str) -> Result<String, String> {
-        Err("this build of fastgate cannot describe a setting".into())
     }
 
     fn setup_choices(&self) -> Result<Vec<fastgate_tui::setup::Choice>, String> {
@@ -349,19 +338,5 @@ mod tests {
         assert_eq!(kept.status.word(), "dropped");
         let word = local.set_suggestion("demo", key, "not-addressed");
         assert!(word.is_err(), "only a person's statuses are set");
-    }
-
-    #[cfg(feature = "schema")]
-    #[test]
-    fn a_setting_is_described_and_a_made_up_one_is_not() {
-        use fastgate_tui::Actions;
-        let local = Local {
-            located: Err("no home".into()),
-            stop: Arc::new(Interrupt::manual()),
-            watch: crate::commands::update::Watch::new(),
-        };
-        assert!(!local.about("test.budget").expect("a key").is_empty());
-        assert!(!local.about("target.api.runner").expect("a key").is_empty());
-        assert!(local.about("no.such-key").is_err());
     }
 }

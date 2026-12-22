@@ -30,7 +30,6 @@ use mode::Mode;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
 pub(crate) use shown::Shown;
-use std::collections::BTreeSet;
 use trail::{PageState, Place};
 
 /// Why the rows must be worked out again.
@@ -79,8 +78,6 @@ pub(crate) struct App {
     home: Option<String>,
     /// The last log asked for.
     tickets: u64,
-    /// The settings whose words were asked for.
-    asked: BTreeSet<String>,
     /// The project whose runs the document was last asked to list.
     pub(crate) runs_of: Option<String>,
     /// The window of the list of runs last asked for, while the Runs page shows.
@@ -129,7 +126,6 @@ impl App {
             takes: start.takes,
             home: start.home,
             tickets: 0,
-            asked: BTreeSet::new(),
             runs_of: None,
             runs_asked: None,
             runs_end: false,
@@ -181,7 +177,6 @@ impl App {
             Msg::Idle => effects = self.restart_in_a_pause(),
             Msg::Document { doc, first } => self.document(doc, first),
             Msg::Log { ticket, read } => self.log(ticket, read),
-            Msg::About { key, read } => self.about(key, read),
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Marked { status, saved } => effects = self.marked(&status, saved),
             Msg::ListsNotAsked(why) => {
@@ -261,8 +256,7 @@ impl App {
             return;
         }
         clean::document(&mut doc);
-        let abouts = self.held.take().map(|held| held.facts.abouts);
-        let mut facts = Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref());
+        let mut facts = Facts::of(&doc, self.home.as_deref());
         facts.aside = crate::model::aside::Aside::take(&mut doc, self.scope.narrowed);
         self.held = Some(Held {
             facts,
@@ -279,13 +273,6 @@ impl App {
             if waited && opened.log.read().is_some() {
                 opened.land();
             }
-        }
-    }
-
-    fn about(&mut self, key: String, read: Result<String, String>) {
-        if let Some(held) = &mut self.held {
-            held.facts.abouts.insert(key, read);
-            self.need = Need::Document;
         }
     }
 

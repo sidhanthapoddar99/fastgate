@@ -31,11 +31,6 @@ pub(crate) enum Msg {
         ticket: u64,
         read: Result<Log, String>,
     },
-    /// What a setting does.
-    About {
-        key: String,
-        read: Result<String, String>,
-    },
     ThemeSaved(Result<String, String>),
     /// What came of setting a suggestion's status: its short id, or why it was not set.
     Marked {
@@ -89,7 +84,6 @@ pub(crate) enum Effect {
         ticket: u64,
         path: PathBuf,
     },
-    About(String),
     /// To the terminal's clipboard.
     Copy(String),
     SaveTheme(Scheme),

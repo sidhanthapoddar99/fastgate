@@ -113,15 +113,6 @@ impl App {
         if self.runs_asked != asked {
             effects.push(Effect::ReadRunsWindow(self.runs_asked.clone()));
         }
-        let row = self.position();
-        let row = row.and_then(|row| self.shown.as_ref()?.item(row));
-        if let Some(key) = row
-            .and_then(|item| item.key.as_setting())
-            .map(str::to_owned)
-            && self.asked.insert(key.clone())
-        {
-            effects.push(Effect::About(key));
-        }
     }
 
     /// The window of runs the Runs page needs: about the top for the page's own first row, the

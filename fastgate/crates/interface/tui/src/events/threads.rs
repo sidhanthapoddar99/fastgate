@@ -161,10 +161,6 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 saved: actions.set_suggestion(&project, &key, &status),
                 status,
             },
-            Work::About(key) => Msg::About {
-                read: actions.about(&key),
-                key,
-            },
             Work::ReadSetup => Msg::Offered(actions.setup_choices()),
             Work::SaveSetup { key, picked } => Msg::SetupSaved {
                 saved: actions.save_setup(&key, picked),
