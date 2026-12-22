@@ -75,9 +75,9 @@ pub(super) struct Settled {
     pub stored: BTreeSet<String>,
 }
 
-/// Whether the store still answers each of the checks `names` from the files as they are now. It
-/// holds what a build read beyond the project's own files, which no look at the project shows. A
-/// pass that no longer stands is deleted.
+/// Fails unless the store still answers each of the checks `names` from the files as they are now,
+/// and says what moved. The store holds what a build read beyond the project's own files, which no
+/// look at the project shows. A pass that no longer stands is deleted.
 pub(in crate::commands::native_check) fn stand(
     loaded: &Loaded,
     jobs: &[Job<'_>],
@@ -85,21 +85,30 @@ pub(in crate::commands::native_check) fn stand(
     scope: Scoped<'_>,
     repo: &Repo,
     names: &BTreeSet<String>,
-) -> bool {
+) -> Result<(), String> {
     if names.is_empty() {
-        return true;
+        return Ok(());
     }
     let mut jobs = jobs.to_vec();
     jobs.retain(|job| names.contains(&job.unit.name));
     let Some(ground) = Ground::of(loaded, &jobs, observed, scope, repo) else {
-        return false;
+        return Err("no stored pass could be looked up again".to_owned());
     };
+    if let Some(name) = names.iter().find(|name| !ground.checks.contains_key(*name)) {
+        return Err(format!("the pass of `{name}` can no longer be looked up"));
+    }
     let asked = ground.checks.keys();
     let asked = asked.map(|name| (name.clone(), ground.environment.clone(), Vec::new()));
-    ground.checks.len() == names.len()
-        && ground
-            .verdicts()
-            .is_some_and(|verdicts| verdicts.moved(asked.collect(), ground.began).is_empty())
+    let Some(verdicts) = ground.verdicts() else {
+        return Err("the stored passes could not be opened again".to_owned());
+    };
+    let moved = verdicts.moved(asked.collect(), ground.began);
+    moved.first_key_value().map_or(Ok(()), |(name, moved)| {
+        Err(match &moved.path {
+            Some(path) => format!("`{path}`, which `{name}` read"),
+            None => format!("the pass of `{name}` no longer matches, and no changed file is known"),
+        })
+    })
 }
 
 impl<'a> Ground<'a> {
