@@ -29,8 +29,9 @@ fn below(
 }
 
 /// One walk up from `pid`. `None` when an ancestor ended meanwhile: its ID names no process, or one
-/// that started after its child. The kernel names no parent for a process that it is taking off the
-/// table, so the top of the tree counts only when it is still there.
+/// that started after its child, or the walk came to one ID twice. The kernel names parent 0 for a
+/// process that it is taking off the table. The top of the tree, a child of process 1, counts only
+/// when a second read finds the same process.
 fn walk(
     pid: u32,
     root: u32,
@@ -49,12 +50,12 @@ fn walk(
             return Ok(Some(true));
         }
         if parent < 2 {
-            let ended = at != pid && read(at)?.is_none();
-            return Ok((!ended).then_some(false));
+            let top = at == pid || parent == 1 && read(at)? == Some((parent, started));
+            return Ok(top.then_some(false));
         }
         (at, birth) = (parent, started);
     }
-    Ok(Some(false))
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -90,10 +91,28 @@ mod tests {
         let leaving = [
             (30, Some((20, 5))),
             (20, Some((0, 2))),
-            (20, None),
             (30, Some((ROOT, 5))),
         ];
-        assert_eq!(asked(&leaving), (Ok(true), 4));
+        assert_eq!(asked(&leaving), (Ok(true), 3));
+    }
+
+    #[test]
+    fn an_id_that_another_process_took_during_the_walk_is_no_answer() {
+        // The next owner of the ID is read as the top of the tree.
+        let taken = [
+            (30, Some((20, 5))),
+            (20, Some((1, 2))),
+            (20, Some((1, 9))),
+            (30, Some((ROOT, 5))),
+        ];
+        assert_eq!(asked(&taken), (Ok(true), 4));
+        // It is a child of the process that asks, born in the same tick.
+        let circle = [
+            (30, Some((20, 5))),
+            (20, Some((30, 5))),
+            (30, Some((ROOT, 5))),
+        ];
+        assert_eq!(asked(&circle), (Ok(true), 3));
     }
 
     #[test]
