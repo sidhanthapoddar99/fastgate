@@ -1,11 +1,14 @@
 //! Resolve only the local images Docker already has. No pull or service operation here.
 
 use serde::Serialize;
-use std::path::PathBuf;
-const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// How long Docker may take to answer. It answers in milliseconds, but not while it removes a
+/// container from a disk that is behind.
+const LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Default, Serialize, PartialEq, Clone)]
 pub struct Image {
@@ -31,7 +34,7 @@ pub(crate) fn ask(client: &Path, args: &[&str]) -> Result<(bool, String), String
 pub(crate) fn ask_for(
     client: &Path,
     args: &[&str],
-    limit_time: std::time::Duration,
+    limit_time: Duration,
 ) -> Result<(bool, String), String> {
     let mut command = Command::new(client);
     command
