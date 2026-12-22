@@ -66,31 +66,55 @@ fn a_run_stopped_after_a_unit_started_leaves_it_no_pass() {
     }
 }
 
-/// The target ends as not run, whether its unit was green or red, and in another worktree too.
-#[test]
-fn a_unit_that_leaves_a_process_behind_has_no_pass_in_any_worktree() {
+/// The target ends as not run, whether its unit was green or red. A run of `args` in another
+/// worktree ends the pass of this checkout too when it is `elsewhere`.
+fn a_process_left_behind_leaves_no_pass(args: &[&str], elsewhere: bool) {
     let held = Held::new();
     let root = held.0.sample.dir.path();
     let (_beside, other) = worktree(root);
-    for (at, args) in [root, &other]
-        .into_iter()
-        .flat_map(|at| RUNS.map(|run| (at, run)))
-    {
-        for red in [false, true] {
-            held.0.at_once("before the run with a leftover");
-            fs::write(held.mark("left"), "").unwrap();
-            if red {
-                fs::write(held.0.red(), "").unwrap();
-            }
-            let mut run = kept(&held.0.sample, args);
-            let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
-            assert_json_exit(&run.output().unwrap(), 3);
-            fs::remove_file(held.mark("left")).unwrap();
-            let _ = fs::remove_file(held.0.red());
-            held.0
-                .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
+    let at = if elsewhere { &other } else { root };
+    for red in [false, true] {
+        held.0.at_once("before the run with a leftover");
+        fs::write(held.mark("left"), "").unwrap();
+        if red {
+            fs::write(held.0.red(), "").unwrap();
         }
+        let mut run = kept(&held.0.sample, args);
+        let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
+        assert_json_exit(&run.output().unwrap(), 3);
+        fs::remove_file(held.mark("left")).unwrap();
+        let _ = fs::remove_file(held.0.red());
+        held.0
+            .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
     }
+}
+
+/// One test for each run of [`RUNS`], here and in another worktree, because a case of all of them
+/// is as long as 38 runs.
+macro_rules! a_process_left_behind {
+    ($($name:ident: $run:literal, $elsewhere:literal;)*) => {
+        mod a_unit_that_leaves_a_process_behind_has_no_pass {
+            $(#[test]
+            fn $name() {
+                super::a_process_left_behind_leaves_no_pass(super::RUNS[$run], $elsewhere);
+            })*
+
+            #[test]
+            fn every_run_has_a_test_here_and_in_another_worktree() {
+                let all = (0..super::RUNS.len()).flat_map(|run| [(run, false), (run, true)]);
+                assert_eq!([$(($run, $elsewhere)),*].to_vec(), all.collect::<Vec<_>>());
+            }
+        }
+    };
+}
+
+a_process_left_behind! {
+    after_a_run: 0, false;
+    after_a_run_in_another_worktree: 0, true;
+    after_a_run_without_the_cache: 1, false;
+    after_a_run_without_the_cache_in_another_worktree: 1, true;
+    after_a_gate: 2, false;
+    after_a_gate_in_another_worktree: 2, true;
 }
 
 #[test]
