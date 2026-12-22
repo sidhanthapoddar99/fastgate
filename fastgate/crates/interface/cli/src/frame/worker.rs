@@ -138,21 +138,36 @@ pub(crate) enum WorkerPlan {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         borrows: bool,
     },
-    Target(Box<TargetJob>),
+    Target {
+        job: Box<TargetJob>,
+        task: Task,
+    },
+}
+
+/// What the worker of a job runs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Task {
+    /// The job's leaf.
+    Leaf(Box<LeafWork>),
+    /// The shared steps, once for every leaf of the run that needs them. The job's leaf then only
+    /// names the selection that the worker verifies.
+    Steps(SharedSteps),
+}
+
+impl Task {
+    pub(crate) fn leaf(&self) -> Option<&LeafWork> {
+        match self {
+            Self::Leaf(leaf) => Some(leaf),
+            Self::Steps(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TargetJob {
-    /// Only this worker can ask its owner to start the bound services.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shared: Option<fastgate_link::events::Endpoint>,
-    /// The coordinator's result for the common recipe, carried inside the sealed job.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepared: Option<fastgate_run::session::Prepared>,
     pub selection: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub databases: Option<DatabaseWork>,
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -160,13 +175,27 @@ pub(crate) struct TargetJob {
     pub coordinator: Coordinator,
     pub run: fastgate_base::RunId,
     pub threads: u32,
-    /// How a Rust target builds beside the run's other targets.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub build: Option<BuildShare>,
     pub builds: BuildFolder,
     /// The memory that all of the run's builds and test processes share.
     pub allowance: fastgate_run::machine::Allowance,
     pub logs: LogDirectory,
+}
+
+/// What the coordinator hands the worker of a leaf beside its job.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LeafWork {
+    /// Only this worker can ask its owner to start the bound services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<fastgate_link::events::Endpoint>,
+    /// The coordinator's result for the common recipe, carried inside the sealed job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<fastgate_run::session::Prepared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub databases: Option<DatabaseWork>,
+    /// How a Rust target builds beside the run's other targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildShare>,
     /// Whether the target runs fresh to verify a matching verified pass, because its coordinator
     /// drew it for a verification sample when it decided reuse for the whole run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -187,10 +216,6 @@ pub(crate) struct TargetJob {
     /// stores none itself still names its compiler.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shares_passes: bool,
-    /// The shared steps this worker runs once for every leaf of the run that needs them, in place
-    /// of its leaf, which only names the selection it verifies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub steps: Option<SharedSteps>,
 }
 
 /// The shared steps of a run, which one worker runs in a tree of its own, as a leaf runs.
@@ -275,16 +300,23 @@ pub(crate) struct BuildShare {
 }
 
 impl TargetJob {
-    /// How this leaf's Rust builds take their turn.
-    pub(crate) fn funding(&self) -> Option<fastgate_lang_rust::jobs::Funding> {
+    /// The leaf's name: the target's part, or the whole target.
+    pub(crate) fn leaf(&self) -> &str {
+        self.part.as_ref().unwrap_or(&self.target)
+    }
+}
+
+impl LeafWork {
+    /// How the Rust builds of the leaf of `job` take their turn.
+    pub(crate) fn funding(&self, job: &TargetJob) -> Option<fastgate_lang_rust::jobs::Funding> {
         self.build.map(|build| fastgate_lang_rust::jobs::Funding {
-            member: self.run.as_str().to_owned(),
+            member: job.run.as_str().to_owned(),
             width: build.threads,
             part: build.part,
             place: build.place,
             // A target that is alone in its run needs no coordinator, and so no worker.
             alone: false,
-            allowance: Some(self.allowance),
+            allowance: Some(job.allowance),
         })
     }
 }
@@ -293,7 +325,7 @@ impl WorkerPlan {
     pub(crate) fn databases(&self) -> Option<&DatabaseWork> {
         match self {
             Self::Gate { databases, .. } | Self::Run { databases, .. } => databases.as_ref(),
-            Self::Target(job) => job.databases.as_ref(),
+            Self::Target { task, .. } => task.leaf()?.databases.as_ref(),
             Self::Native { .. } => None,
         }
     }
@@ -302,7 +334,7 @@ impl WorkerPlan {
         match self {
             Self::Gate { .. } | Self::Native { .. } => false,
             Self::Run { targets, .. } => targets == selected,
-            Self::Target(job) => {
+            Self::Target { job, .. } => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
             }
         }
@@ -320,21 +352,30 @@ impl WorkerPlan {
     pub(crate) fn answered(&self) -> Answered {
         match self {
             Self::Gate { answered, .. } | Self::Run { answered, .. } => answered.clone(),
-            Self::Native { .. } | Self::Target(_) => Answered::default(),
+            Self::Native { .. } | Self::Target { .. } => Answered::default(),
         }
     }
 
     pub(crate) fn target(&self) -> Option<&TargetJob> {
         match self {
             Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
-            Self::Target(job) => Some(job),
+            Self::Target { job, .. } => Some(job),
         }
     }
 }
 
+/// What a worker tells its coordinator beside its report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum JobEvidence {
+    Leaf(LeafEvidence),
+    /// What the shared steps left for the leaves that need them.
+    Steps(fastgate_run::session::Prepared),
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct JobEvidence {
+pub(crate) struct LeafEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
     pub reason: Option<fastgate_run::session::StopReason>,
@@ -345,9 +386,6 @@ pub(crate) struct JobEvidence {
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
-    /// What a worker that ran the shared steps left for the leaves that need them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepared: Option<fastgate_run::session::Prepared>,
 }
 
 /// In a worker, before it checks a seal or writes: takes over what the tools told the command so
@@ -431,9 +469,6 @@ mod tests {
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
         let job = TargetJob {
-            shared: Default::default(),
-            prepared: None,
-            databases: None,
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
             part: None,
@@ -453,46 +488,42 @@ mod tests {
             },
             run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
-            build: None,
             logs: LogDirectory::Invocation((5, 8)),
-            sample: false,
-            shared_metadata: None,
-            before_handoff: None,
-            start: None,
-            shares_passes: false,
-            steps: None,
+        };
+        let plan = |target: &str, leaf| WorkerPlan::Target {
+            job: Box::new(TargetJob {
+                target: target.into(),
+                ..job.clone()
+            }),
+            task: Task::Leaf(Box::new(leaf)),
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {
-            let plan = WorkerPlan::Target(Box::new(TargetJob {
-                target: target.into(),
-                ..job.clone()
-            }));
+            let plan = plan(target, LeafWork::default());
             assert_eq!(plan.matches_run_selection(&current), expected, "{target}");
         }
         // A job carries no key at all of what its coordinator did not draw or look at.
-        let plain = serde_json::to_value(WorkerPlan::Target(Box::new(job.clone()))).unwrap();
+        let plain = serde_json::to_value(plan("second", LeafWork::default())).unwrap();
+        let leaf = &plain["plan"]["task"]["leaf"];
         for key in ["sample", "start"] {
-            let left_out = plain["plan"].is_object() && plain["plan"].get(key).is_none();
+            let left_out = leaf.is_object() && leaf.get(key).is_none();
             assert!(left_out, "{key}: {plain}");
         }
-        let sampled = WorkerPlan::Target(Box::new(TargetJob {
-            sample: true,
-            ..job.clone()
-        }));
-        let decoded: WorkerPlan =
-            serde_json::from_str(&serde_json::to_string(&sampled).unwrap()).unwrap();
-        assert!(decoded.target().is_some_and(|job| job.sample));
         let look = serde_json::json!({"snapshot": "a", "folders": {"app": "1"}, "began": [2, 3]});
         let start: Start = serde_json::from_value(look).unwrap();
-        let looked_at = WorkerPlan::Target(Box::new(TargetJob {
+        let looked_at = LeafWork {
+            sample: true,
             start: Some(start.clone()),
-            ..job
-        }));
-        let decoded: WorkerPlan =
-            serde_json::from_str(&serde_json::to_string(&looked_at).unwrap()).unwrap();
-        let decoded = decoded.target().and_then(|job| job.start.as_ref());
-        assert_eq!(decoded, Some(&start));
+            ..LeafWork::default()
+        };
+        let written = serde_json::to_string(&plan("second", looked_at)).unwrap();
+        let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();
+        let WorkerPlan::Target { task, .. } = &decoded else {
+            panic!("{written}");
+        };
+        let leaf = task.leaf().expect("a leaf");
+        assert!(leaf.sample);
+        assert_eq!(leaf.start.as_ref(), Some(&start));
         let plan = WorkerPlan::Run {
             databases: None,
             targets: current.clone(),

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::commands::run::Stands;
 use crate::frame::LogDirectory;
-use crate::frame::worker::{BuildFolder, Starts};
+use crate::frame::worker::{BuildFolder, Coordinator, LeafWork, SharedSteps, Starts};
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
@@ -45,6 +45,13 @@ enum Settled {
     Unjudged(Failure),
 }
 
+impl Batch {
+    fn allowance(&self) -> Result<Allowance, Failure> {
+        let known = self.allowance;
+        known.ok_or_else(|| fault("the run's memory is not known yet"))
+    }
+}
+
 impl Settled {
     fn completion(&self) -> Completion {
         match self {
@@ -61,7 +68,7 @@ impl Settled {
             {
                 Completion::Blocked
             }
-            Self::Judged(packet) => match &packet.worker.evidence {
+            Self::Judged(packet) => match packet.worker.leaf() {
                 Some(evidence) if packet.exit == 1 => {
                     Completion::Failed(evidence.reason.unwrap_or_else(|| {
                         if packet.worker.document["cases"]["failed"]
@@ -302,7 +309,7 @@ impl Driver<'_, '_> {
         let loaded = self.work.loaded;
         let looked = |id: &JobId| match batch.results.get(id) {
             Some(Settled::Judged(packet)) => {
-                let evidence = packet.worker.evidence.as_ref();
+                let evidence = packet.worker.leaf();
                 evidence.is_some_and(|evidence| evidence.deferred.is_some())
             }
             _ => false,
@@ -328,7 +335,7 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         dir: &fastgate_base::fs::claimed::Claimed,
-        steps: Option<prepare::Steps<'_>>,
+        steps: Option<(JobId, SharedSteps)>,
     ) -> Result<(), Failure> {
         let logs = LogDirectory::Invocation(dir.identity());
         let mut evidence = fastgate_run::verdict_cache::preparation::Evidence::new(dir);
@@ -340,10 +347,10 @@ impl Driver<'_, '_> {
         batch.most = charge.most(batch.width);
         let result = thread::scope(|scope| {
             let result = (|| {
-                if let Some(steps) = steps {
-                    let width = self.steps_width(batch);
-                    let job = self.steps_job(&steps, width, (logs, batch))?;
-                    let run = job.run.clone();
+                if let Some((leaf, steps)) = steps {
+                    let (run, width) = (RunId::generate(), self.steps_width(batch));
+                    let place = (&batch.builds, batch.allowance()?, logs);
+                    let job = self.job(&leaf, (run.clone(), width), place)?;
                     self.fund_steps(batch, run.as_str(), width)?;
                     let check = self.check_steps(batch);
                     let (send, abort) = (send.clone(), &abort);
@@ -362,7 +369,7 @@ impl Driver<'_, '_> {
                             // workers: whether the steps' processes retired is not known.
                             let done =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.checked_steps(job, &watch, dir, check)
+                                    self.checked_steps((job, steps), &watch, dir, check)
                                 }))
                                 .unwrap_or_else(|_| {
                                     Err(fault("the shared steps' supervisor panicked"))
@@ -396,6 +403,7 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
+                            let (job, leaf) = job;
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
@@ -418,7 +426,7 @@ impl Driver<'_, '_> {
                                     };
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
-                                            self.run_leaf(&id, &job, &watch)
+                                            self.run_leaf(&id, (&job, leaf), &watch)
                                         }),
                                     )
                                     .unwrap_or_else(|_| {
@@ -500,6 +508,28 @@ impl Driver<'_, '_> {
         charge.finish(self, batch)
     }
 
+    /// The job of a worker whose run is `run`, on `threads` threads, for the leaf `id`.
+    fn job(
+        &self,
+        id: &JobId,
+        (run, threads): (RunId, u32),
+        (builds, allowance, logs): (&BuildFolder, Allowance, LogDirectory),
+    ) -> Result<TargetJob, Failure> {
+        let (target, part) = id.names();
+        Ok(TargetJob {
+            selection: self.work.selection.to_vec(),
+            target: target.into(),
+            part: part.map(str::to_owned),
+            registration: self.lease.registration(),
+            coordinator: Coordinator::current(RunId::new(self.work.run_id)?)?,
+            run,
+            threads,
+            builds: builds.clone(),
+            allowance,
+            logs,
+        })
+    }
+
     fn start_ready(
         &self,
         batch: &mut Batch,
@@ -507,15 +537,14 @@ impl Driver<'_, '_> {
         evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
         mut launch: impl FnMut(
             JobId,
-            TargetJob,
+            (TargetJob, LeafWork),
             Option<services::Demand>,
             Option<fastgate_lang_rust::builds::turn::Turns>,
         ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let config = &self.work.loaded.config;
         let rust_part = self.rust_part(batch);
-        let allowance = batch.allowance;
-        let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
+        let allowance = batch.allowance()?;
         // Memory that may still be in use is never given out again, so no target starts, a Rust
         // one included; the run ends once its last worker did, and the rest count as not run.
         if batch.suites.closed().map_err(fault)? {
@@ -553,10 +582,8 @@ impl Driver<'_, '_> {
             |id| ready.contains_key(id),
             |id| {
                 let threads = ready[id];
-                let (target, part) = id.names();
                 let mut logs = logs;
-                if matches!(id, JobId::Target(_))
-                    && !self.work.loaded.config.runs[target].needs.is_empty()
+                if matches!(id, JobId::Target(name) if !config.runs[name].needs.is_empty())
                     && let LogDirectory::Invocation(identity) = logs
                 {
                     logs = LogDirectory::GraphJob(identity);
@@ -564,12 +591,14 @@ impl Driver<'_, '_> {
                 let handoff = batch.handoff.as_ref();
                 let handoff = handoff.filter(|_| reused::accepts_handoff(config, id));
                 let (shared, demand) = self.demand(&mut batch.services, id)?;
-                let job = TargetJob {
+                let run = runs[id].clone();
+                let job = self.job(id, (run.clone(), threads), (&batch.builds, allowance, logs))?;
+                let leaf = LeafWork {
                     shared,
                     prepared: batch
                         .prepared
                         .as_ref()
-                        .filter(|_| prepare::needs_steps(&self.work.loaded.config, id))
+                        .filter(|_| prepare::needs_steps(config, id))
                         .cloned()
                         .map(|mut prepared| {
                             if let Some(Ok(row)) = batch.baseline.get(id.run_name()) {
@@ -580,21 +609,12 @@ impl Driver<'_, '_> {
                             }
                             prepared
                         }),
-                    selection: self.work.selection.to_vec(),
                     databases: self
                         .ctx
                         .run_worker
                         .as_ref()
                         .and_then(|plan| plan.databases())
                         .cloned(),
-                    target: target.into(),
-                    part: part.map(str::to_owned),
-                    registration: self.lease.registration(),
-                    coordinator: crate::frame::worker::Coordinator::current(RunId::new(
-                        self.work.run_id,
-                    )?)?,
-                    run: runs[id].clone(),
-                    threads,
                     build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
                             threads: batch.most,
@@ -602,9 +622,6 @@ impl Driver<'_, '_> {
                             place: batch.places[id],
                         },
                     ),
-                    builds: batch.builds.clone(),
-                    allowance,
-                    logs,
                     sample: batch.sampled.contains(id.run_name()),
                     shared_metadata: handoff.and_then(|files| files.metadata.clone()),
                     before_handoff: handoff
@@ -612,16 +629,14 @@ impl Driver<'_, '_> {
                         .and_then(|files| files.looks.clone()),
                     start: batch.starts.get(id.run_name()).cloned(),
                     shares_passes: !batch.starts.is_empty(),
-                    steps: None,
                 };
-                let run = job.run.clone();
-                if let Some(build) = &job.build {
+                if let Some(build) = &leaf.build {
                     let told = batch.suites.starts(run.as_str(), build.place);
                     told.map_err(fault)?;
                 }
                 let funded = share(TargetShare::Ready, ShareMove::Fund(self.slots(id, threads)))?;
                 batch.shares.insert(id.clone(), funded.clone());
-                let launched = launch(id.clone(), job, demand, batch.suites.table());
+                let launched = launch(id.clone(), (job, leaf), demand, batch.suites.table());
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
                     Err(_) => {

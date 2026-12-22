@@ -145,8 +145,7 @@ impl Packet {
         self.exit == 2
             && self
                 .worker
-                .evidence
-                .as_ref()
+                .leaf()
                 .is_some_and(|evidence| evidence.filter_missed)
     }
 
@@ -210,7 +209,7 @@ pub(super) fn exact_leaf(worker: &JobPacket, part: Option<&str>, exit: u8) -> bo
         None => rows.is_none_or(Vec::is_empty),
     };
     expected
-        && worker.evidence.as_ref().is_some_and(|evidence| {
+        && worker.leaf().is_some_and(|evidence| {
             exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
         })
 }
@@ -424,7 +423,7 @@ impl<'a> Reports<'a> {
         let Some(filter) = self.work.filter else {
             return Vec::new();
         };
-        let judged = |packet: &&Packet| packet.has_target() && packet.worker.evidence.is_some();
+        let judged = |packet: &&Packet| packet.has_target() && packet.worker.leaf().is_some();
         let leaves: Vec<&Packet> = self.packets.iter().filter(judged).collect();
         let named = |packet: &&Packet, target: &str| {
             packet.worker.document["targets"][0]["name"].as_str() == Some(target)
@@ -435,11 +434,7 @@ impl<'a> Reports<'a> {
             return Vec::new();
         }
         let leaves = leaves.into_iter().map(|packet| {
-            let unmatched = packet
-                .worker
-                .evidence
-                .as_ref()
-                .map(|e| e.unmatched.as_slice());
+            let unmatched = packet.worker.leaf().map(|leaf| leaf.unmatched.as_slice());
             (packet.filter_missed(), unmatched.unwrap_or_default())
         });
         let show = fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));

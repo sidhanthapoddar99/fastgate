@@ -4,10 +4,10 @@
 //! `--reads-audit` makes the run a read audit for `fastgate check --reads`: it reuses nothing,
 //! keeps nothing, and leaves what it found in the folder it names.
 
-use super::{Checkout, Folder, Home, ProjectId, Started};
+use super::{Folder, Home, Started};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
-use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
+use fastgate_lang_rust::cargo::scoped_runs;
 use fastgate_queue::launch::OWN_TMPDIR;
 use fastgate_run::{
     language::Languages,
@@ -104,53 +104,51 @@ impl Stands {
     }
 }
 
-/// Where the run looks for passes and records its results.
-pub(super) struct At<'a> {
-    pub(super) home: &'a Home,
-    pub(super) project: &'a ProjectId,
-    pub(super) run_id: &'a str,
-    pub(super) dir: &'a Folder,
-    pub(super) checkout: &'a Checkout,
-}
-
 /// A stored pass is keyed by the Cargo plan of the whole selection. The starter, coordinator
 /// and each worker must agree on that plan and on the narrower runs chosen for a change.
 pub(super) struct Keyed<'a> {
     pub(super) planned: Cow<'a, Loaded>,
     pub(super) scoped: BTreeMap<String, Run>,
     languages: &'a Languages<'a>,
-    at: At<'a>,
+    work: &'a super::machine::Work<'a>,
+    home: &'a Home,
+    dir: &'a Folder,
 }
 
-impl<'a> Keyed<'a> {
-    pub(super) fn new(
-        loaded: &'a Loaded,
+impl super::machine::Work<'_> {
+    /// Where the run finds its passes, by the Cargo plan of `selection`, and records its results,
+    /// in `dir`.
+    pub(super) fn keyed<'a>(
+        &'a self,
+        (home, dir): (&'a Home, &'a Folder),
         selection: &[String],
-        scopes: &Scopes,
         languages: &'a Languages<'a>,
-        at: At<'a>,
-    ) -> Self {
-        let planned = fastgate_lang_rust::builds::group::loaded_for_run(loaded, selection);
-        let scoped = scoped_runs(&planned.config.runs, scopes);
-        Self {
+    ) -> Keyed<'a> {
+        let planned = fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, selection);
+        let scoped = scoped_runs(&planned.config.runs, &self.picked.rust_scopes);
+        Keyed {
             planned,
             scoped,
             languages,
-            at,
+            work: self,
+            home,
+            dir,
         }
     }
+}
 
+impl<'a> Keyed<'a> {
     pub(super) fn verdicts<'v>(&'v self, args: &'v ArgMatches) -> Option<verdict_cache::Run<'v>> {
         let scope = verdict_cache::Scope {
             loaded: &self.planned,
             scoped: &self.scoped,
-            home: self.at.home,
-            project: self.at.project,
-            run_id: self.at.run_id,
-            dir: self.at.dir,
+            home: self.home,
+            project: self.work.project,
+            run_id: self.work.run_id,
+            dir: self.dir,
             languages: self.languages,
             shadow: shadow(args),
-            repo: self.at.checkout.repo().ok()?.clone(),
+            repo: self.work.checkout.repo().ok()?.clone(),
         };
         let reload = Box::new(move || {
             crate::commands::load_args::load_options(args)

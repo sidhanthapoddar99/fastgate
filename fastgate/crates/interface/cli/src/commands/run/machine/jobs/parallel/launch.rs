@@ -6,6 +6,7 @@ use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Settled,
     TargetJob, WorkerEvent, WorkerPlan, capture_fault, code, fault, locks, output_fault,
 };
+use crate::frame::worker::{LeafWork, Task};
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::Sink;
 use fastgate_lang_rust::builds::turn::Turns;
@@ -45,14 +46,14 @@ impl Driver<'_, '_> {
     pub(super) fn run_leaf(
         &self,
         id: &JobId,
-        job: &TargetJob,
+        (job, leaf): (&TargetJob, LeafWork),
         watch: &Watch<'_>,
     ) -> Result<Settled, Failure> {
         let Launched {
             exit,
             report,
             verified_exec,
-        } = self.launch(job, Some(id), watch)?;
+        } = self.launch(job, Task::Leaf(Box::new(leaf)), Some(id), watch)?;
         match exit {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
@@ -73,30 +74,31 @@ impl Driver<'_, '_> {
         }
     }
 
-    /// Starts `job`'s worker and waits for it. `leaf` names the leaf it runs, which a failed case
+    /// Starts `job`'s worker for `task` and waits for it. `leaf` names the leaf it runs, which a failed case
     /// may make the run's fail-fast trigger; the shared steps run for no leaf.
     pub(super) fn launch(
         &self,
         job: &TargetJob,
+        task: Task,
         leaf: Option<&JobId>,
         watch: &Watch<'_>,
     ) -> Result<Launched, Failure> {
+        let plan = WorkerPlan::Target {
+            job: Box::new(job.clone()),
+            task,
+        };
         let recipe = *self.recipe.get_or_init(|| {
             Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
         });
         let report = recipe
-            .bind(job)
+            .bind(&plan)
             .and_then(|recipe| recipe.report(c"fastgate-job-report"))
             .map_err(output_fault)?
             .into_file();
         let mut channel = self.channel(job, leaf, watch.send)?;
         let worker = self
             .work
-            .worker_args(
-                self.lease,
-                &WorkerPlan::Target(Box::new(job.clone())),
-                Some(channel.address()),
-            )
+            .worker_args(self.lease, &plan, Some(channel.address()))
             .map_err(output_fault)?;
         let mut command = Command::new(&worker.words[0]);
         command.args(&worker.words[1..]);
@@ -161,7 +163,7 @@ impl Driver<'_, '_> {
             stop
         };
         let out = report.try_clone().map_err(output_fault)?;
-        let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
+        let limit = self.work.loaded.config.runs[job.leaf()].timeout;
         let sink = Sink::Report {
             file: out,
             seal: fastgate_link::report::SEAL,

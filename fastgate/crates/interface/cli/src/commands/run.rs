@@ -8,7 +8,7 @@ use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
-use crate::frame::worker::Start;
+use crate::frame::worker::{JobEvidence, LeafEvidence, LeafWork, Start, Task};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -37,6 +37,7 @@ pub(crate) use reuse::Stands;
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fastgate_exec::isolation::host::HOLDS_WRITE_CAP;
@@ -482,33 +483,24 @@ pub(super) fn stale_shared_warning(
 
 fn worker_evidence(
     outcome: Outcome,
-    job: Option<&crate::frame::TargetJob>,
+    assigned: Option<(&crate::frame::TargetJob, &Task)>,
     report: &Report,
-    deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
-    stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+    found: Found,
 ) -> Outcome {
-    match job {
-        Some(job) if job.steps.is_some() => {
-            outcome.job_evidence(crate::frame::worker::JobEvidence {
-                deferred: None,
-                reason: None,
-                filter_missed: false,
-                unmatched: Vec::new(),
-                cases: Vec::new(),
-                stale_shared_build: None,
-                prepared: report.prepared.clone(),
-            })
+    match assigned {
+        Some((_, Task::Steps(_))) => {
+            outcome.job_evidence(report.prepared.clone().map(JobEvidence::Steps))
         }
-        Some(job) => leaf_evidence(
-            outcome,
-            job.part.as_deref(),
-            report,
-            deferred,
-            stale_shared_build,
-        ),
+        Some((job, Task::Leaf(_))) => leaf_evidence(outcome, job.part.as_deref(), report, found),
         None => outcome,
     }
 }
+
+/// The pass that a leaf's worker leaves to its coordinator, and the shared build it found stale.
+type Found = (
+    Option<fastgate_run::verdict_cache::DeferredPass>,
+    Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+);
 
 /// `outcome` with the evidence a worker's report gives for its leaf: the whole target in
 /// `report`, or its `part`.
@@ -516,8 +508,7 @@ fn leaf_evidence(
     outcome: Outcome,
     part: Option<&str>,
     report: &Report,
-    deferred: Option<fastgate_run::verdict_cache::DeferredPass>,
-    stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+    (deferred, stale_shared_build): Found,
 ) -> Outcome {
     let [target] = report.targets.as_slice() else {
         return outcome;
@@ -526,7 +517,7 @@ fn leaf_evidence(
         [session::PartReport::Result { reason, .. }] => *reason,
         _ => None,
     };
-    outcome.job_evidence(crate::frame::worker::JobEvidence {
+    outcome.job_evidence(Some(JobEvidence::Leaf(LeafEvidence {
         reason,
         deferred,
         filter_missed: target.filter_missed,
@@ -537,8 +528,7 @@ fn leaf_evidence(
             Vec::new()
         },
         stale_shared_build,
-        prepared: None,
-    })
+    })))
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -573,6 +563,8 @@ struct Started<'a> {
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
+    /// What the worker of `job` runs.
+    task: Option<&'a Task>,
     databases: Option<&'a crate::frame::worker::DatabaseWork>,
     args: &'a ArgMatches,
     /// Whether the run reuses nothing.
@@ -580,6 +572,11 @@ struct Started<'a> {
 }
 
 impl Started<'_> {
+    /// What this process was handed for its leaf, when it is the worker of one.
+    fn leaf(&self) -> Option<&LeafWork> {
+        self.task.and_then(Task::leaf)
+    }
+
     /// The notes of the whole run that this process works for.
     fn open_ends(&self) -> super::open_ends::OpenEnds<'_> {
         let whole = self.job.map(|job| job.coordinator.run.as_str());
@@ -620,11 +617,12 @@ fn targets(
         alone: true,
         allowance,
     };
-    let funding = run
-        .job
-        .map_or_else(|| Some(alone()), crate::frame::TargetJob::funding);
+    let funding = match run.job {
+        Some(job) => run.leaf().and_then(|leaf| leaf.funding(job)),
+        None => Some(alone()),
+    };
     let running = crate::languages::Running {
-        shared: run.job.and_then(|j| j.shared.as_ref()),
+        shared: run.leaf().and_then(|leaf| leaf.shared.as_ref()),
         fresh: run.fresh,
         only_go_source: work.picked.only_go_source,
         funding,
@@ -644,7 +642,7 @@ fn run_targets(
     diags: &mut Vec<Diagnostic>,
     languages: &fastgate_run::language::Languages<'_>,
 ) -> Result<TargetResults, Failure> {
-    if let Some(steps) = run.job.and_then(|job| job.steps.as_ref()) {
+    if let Some(Task::Steps(steps)) = run.task {
         return shared_steps(run, guard, languages, steps);
     }
     let work = &run.work;
@@ -667,47 +665,27 @@ fn run_targets(
     let progress = std::cell::RefCell::new(progress);
     let close = || progress.borrow_mut().case_failed();
 
-    let part = run.job.and_then(|job| job.part.as_ref());
+    let leaf = run.leaf();
     let file_cases = per_file::for_run(work.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
     // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
-    let selection = run.job.map_or(work.selection, |job| &job.selection);
-    let keyed = keyed(run, selection, languages);
+    let keyed = run.keyed(languages);
     let config = &keyed.planned.config;
     let decisions = |look: bool| look.then(|| keyed.verdicts(run.args)).flatten();
     let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
+    let builds = run.machine.build_cache();
     let req = Request {
-        root: &work.loaded.root,
         config,
-        targets: &picked.targets,
-        part,
         file_cases: Some(&file_cases),
         scoped: &keyed.scoped,
-        languages,
-        dir: run.run_dir,
-        invocation_folder: run.invocation_folder,
-        run_id: work.run_id,
-        // A worker's own run ID names its job alone; its coordinator's names the whole run.
-        invocation: run
-            .job
-            .map_or(work.run_id, |job| job.coordinator.run.as_str()),
-        filter,
         priorities: &priorities,
-        changed: &picked.changed,
-        machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
-        scratch: run.scratch,
-        prepared: run.job.and_then(|job| job.prepared.as_ref()),
-        build_cache: &run.machine.build_cache(),
-        shares_passes: run.job.is_some_and(|job| job.shares_passes),
-        queue_job: run.job.is_some(),
-        guard,
+        prepared: leaf.and_then(|leaf| leaf.prepared.as_ref()),
+        shares_passes: leaf.is_some_and(|leaf| leaf.shares_passes),
         fail_fast: work.fail_fast,
-        close_on_failure: run
-            .job
-            .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
-        mark: &mark,
+        close_on_failure: leaf.map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        ..run.request(guard, languages, &builds, &mark)
     };
     let mut verdicts = decisions(work.reuse.is_some());
     let audit = reuse::audit(run.args);
@@ -718,24 +696,23 @@ fn run_targets(
         verdicts.sample(&answered.sampled);
     }
     if let Some(verdicts) = verdicts.as_mut()
-        && let Some(job) = run.job
+        && let (Some(job), Some(leaf)) = (run.job, leaf)
     {
         if let Some(part) = &job.part {
             verdicts.check_part_owners(part, &job.selection);
         }
-        if job.sample {
+        if leaf.sample {
             verdicts.sample_every_match();
         }
-        let name = job.part.as_ref().unwrap_or(&job.target);
-        Start::tell(job.start.as_ref(), name, verdicts);
-        if let Some(metadata) = job
+        Start::tell(leaf.start.as_ref(), job.leaf(), verdicts);
+        if let Some(metadata) = leaf
             .shared_metadata
             .as_ref()
             .and_then(|meta_ref| load_shared_metadata(run.invocation_folder, meta_ref))
         {
             verdicts.with_shared_metadata(metadata);
         }
-        if let Some(handoff) = job
+        if let Some(handoff) = leaf
             .before_handoff
             .as_ref()
             .and_then(|handoff_ref| load_before_handoff(run.invocation_folder, handoff_ref))
@@ -794,7 +771,7 @@ fn run_targets(
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
 
-    let timing = if part.is_some() || keys.is_none() {
+    let timing = if req.part.is_some() || keys.is_none() {
         None
     } else {
         Some(timing_row(
@@ -807,27 +784,57 @@ fn run_targets(
     Ok((report, timing, finished))
 }
 
-/// Where a run with `selection` finds and keeps its passes.
-fn keyed<'a>(
-    run: &'a Started<'_>,
-    selection: &[String],
-    languages: &'a fastgate_run::language::Languages<'a>,
-) -> reuse::Keyed<'a> {
-    let work = &run.work;
-    let at = reuse::At {
-        home: run.home,
-        project: work.project,
-        run_id: work.run_id,
-        dir: run.run_dir,
-        checkout: work.checkout,
-    };
-    reuse::Keyed::new(
-        work.loaded,
-        selection,
-        &work.picked.rust_scopes,
-        languages,
-        at,
-    )
+impl Started<'_> {
+    /// Where the run finds and keeps its passes, by the Cargo plan of its whole selection.
+    fn keyed<'a>(
+        &'a self,
+        languages: &'a fastgate_run::language::Languages<'a>,
+    ) -> reuse::Keyed<'a> {
+        let selection = self.job.map_or(self.work.selection, |job| &job.selection);
+        let place = (self.home, self.run_dir);
+        self.work.keyed(place, selection, languages)
+    }
+
+    /// What the engine is told of this process's work, with nothing yet of a leaf that it runs.
+    fn request<'a>(
+        &'a self,
+        guard: Guard,
+        languages: &'a fastgate_run::language::Languages<'a>,
+        build_cache: &'a fastgate_run::placement::Placement,
+        mark: &'a dyn Fn(&[&str], fastgate_run::verdict_cache::Mark),
+    ) -> Request<'a> {
+        let work = &self.work;
+        Request {
+            root: &work.loaded.root,
+            config: &work.loaded.config,
+            targets: &work.picked.targets,
+            part: self.job.and_then(|job| job.part.as_ref()),
+            file_cases: None,
+            scoped: const { &BTreeMap::new() },
+            languages,
+            dir: self.run_dir,
+            invocation_folder: self.invocation_folder,
+            run_id: work.run_id,
+            // A worker's own run ID names its job alone; its coordinator's names the whole run.
+            invocation: self
+                .job
+                .map_or(work.run_id, |job| job.coordinator.run.as_str()),
+            filter: work.filter,
+            priorities: const { &BTreeMap::new() },
+            changed: &work.picked.changed,
+            machine: self.machine,
+            case_key: &|_| None,
+            scratch: self.scratch,
+            prepared: None,
+            build_cache,
+            shares_passes: false,
+            queue_job: self.job.is_some(),
+            guard,
+            fail_fast: false,
+            close_on_failure: None,
+            mark,
+        }
+    }
 }
 
 /// Runs the shared steps `steps` in this worker, for every leaf of its run that needs them. Its
@@ -838,39 +845,10 @@ fn shared_steps(
     languages: &fastgate_run::language::Languages<'_>,
     steps: &crate::frame::worker::SharedSteps,
 ) -> Result<TargetResults, Failure> {
-    let work = &run.work;
-    let none = Default::default();
-    let selection = run.job.map_or(work.selection, |job| &job.selection);
-    let keyed = keyed(run, selection, languages);
-    let req = Request {
-        root: &work.loaded.root,
-        config: &work.loaded.config,
-        targets: &work.picked.targets,
-        part: run.job.and_then(|job| job.part.as_ref()),
-        file_cases: None,
-        scoped: &none,
-        languages,
-        dir: run.run_dir,
-        invocation_folder: run.invocation_folder,
-        run_id: work.run_id,
-        invocation: run
-            .job
-            .map_or(work.run_id, |job| job.coordinator.run.as_str()),
-        filter: work.filter,
-        priorities: &Default::default(),
-        changed: &work.picked.changed,
-        machine: run.machine,
-        case_key: &|_| None,
-        scratch: run.scratch,
-        prepared: None,
-        build_cache: &run.machine.build_cache(),
-        shares_passes: false,
-        queue_job: true,
-        guard,
-        fail_fast: false,
-        close_on_failure: None,
-        mark: &|names, mark| keyed.mark(run, names, mark),
-    };
+    let keyed = run.keyed(languages);
+    let mark = |names: &[&str], mark| keyed.mark(run, names, mark);
+    let builds = run.machine.build_cache();
+    let req = run.request(guard, languages, &builds, &mark);
     let report = session::prepare(&req, &steps.recipe, (steps.staging.clone(), steps.fresh))?;
     Ok((report, None, Default::default()))
 }
@@ -988,7 +966,7 @@ fn report_directory(
     home: &Home,
     project: &ProjectId,
     run_id: &str,
-    worker: Option<&crate::frame::TargetJob>,
+    worker: Option<(&crate::frame::TargetJob, &Task)>,
 ) -> Result<(Folder, Option<Folder>), Failure> {
     if let Some(worker) = worker {
         let (runs, _) = home.project_dir(Area::Logs, project)?;
@@ -1001,14 +979,14 @@ fn report_directory(
 fn worker_log_folder(
     runs: &std::path::Path,
     run_id: &str,
-    worker: &crate::frame::TargetJob,
+    (worker, task): (&crate::frame::TargetJob, &Task),
 ) -> Result<(Folder, Option<Folder>), String> {
     use crate::frame::LogDirectory;
     let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs;
     let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
     let child = match (worker.logs, &worker.part) {
         // The shared steps log beside the coordinator's own, where a leaf they block points.
-        _ if worker.steps.is_some() => return Ok((root, None)),
+        _ if task.leaf().is_none() => return Ok((root, None)),
         (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
         (_, Some(part)) => format!("part-{run_id}-{part}"),
         (_, None) => return Ok((root, None)),

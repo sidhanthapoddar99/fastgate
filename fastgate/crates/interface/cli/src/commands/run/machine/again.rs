@@ -12,13 +12,22 @@ use fastgate_run::language::Languages;
 use fastgate_run::session::{self, Report};
 use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
 use fastgate_store::Home;
-use fastgate_workspace::config::{Config, RunKind};
+use fastgate_workspace::config::{Config, JobId, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
 /// A leaf and the steps that its parent needs.
 pub(crate) type Leaf = (String, Vec<String>);
+
+/// The leaf of the job `id`.
+pub(super) fn leaf(config: &Config, id: &JobId) -> Leaf {
+    let above = match id {
+        JobId::Target(_) => Vec::new(),
+        JobId::Part { parent, .. } => config.runs[parent].needs.clone(),
+    };
+    (id.run_name().to_owned(), above)
+}
 
 /// The variables of the run's lease, and where the process that uses them stands.
 type Lease<'a> = (&'a [(String, String)], Stands);

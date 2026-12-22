@@ -2,6 +2,7 @@
 
 use super::super::{Driver, Failure, Outcome, Work, fault, reports};
 use super::{Batch, Settled};
+use crate::frame::worker::{JobEvidence, LeafEvidence};
 use crate::frame::{emit::JobPacket, usage_error::quote};
 use crate::runview::record;
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
@@ -86,12 +87,7 @@ pub(super) fn render_selection(
             let Settled::Judged(packet) = result else {
                 return None;
             };
-            let stale = packet
-                .worker
-                .evidence
-                .as_ref()?
-                .stale_shared_build
-                .as_ref()?;
+            let stale = packet.worker.leaf()?.stale_shared_build.as_ref()?;
             Some((id.run_name().to_owned(), stale.clone()))
         })
         .collect();
@@ -369,15 +365,12 @@ fn render(
         worker: JobPacket {
             document,
             diagnostics,
-            evidence: Some(crate::frame::worker::JobEvidence {
-                deferred: None,
+            evidence: Some(JobEvidence::Leaf(LeafEvidence {
                 reason: cause,
                 filter_missed,
                 unmatched,
-                cases: Vec::new(),
-                stale_shared_build: None,
-                prepared: None,
-            }),
+                ..LeafEvidence::default()
+            })),
             ..JobPacket::default()
         },
         exit: merged.exit,
@@ -573,11 +566,9 @@ impl Merge {
     fn judged(&mut self, mut packet: reports::Packet) -> Result<Value, Failure> {
         self.measure(&packet);
         let missed = packet.filter_missed();
-        let evidence = packet
-            .worker
-            .evidence
-            .take()
-            .ok_or_else(|| fault("the part supplied no case evidence"))?;
+        let Some(JobEvidence::Leaf(evidence)) = packet.worker.evidence.take() else {
+            return Err(fault("the part supplied no case evidence"));
+        };
         let mut row = packet.worker.document["targets"][0]["parts"][0].clone();
         if missed {
             return Ok(row);
@@ -680,15 +671,10 @@ mod tests {
                         json!([{"cause": "the part's scope did not prove retirement"}])
                     } else { json!([]) },
                 }),
-                evidence: Some(crate::frame::worker::JobEvidence {
-                    deferred: None,
-                    reason: None,
+                evidence: Some(JobEvidence::Leaf(LeafEvidence {
                     filter_missed: missed,
-                    unmatched: Vec::new(),
-                    cases: Vec::new(),
-                    stale_shared_build: None,
-                    prepared: None,
-                }),
+                    ..LeafEvidence::default()
+                })),
                 ..JobPacket::default()
             },
         }

@@ -3,7 +3,8 @@
 
 use super::{Batch, Driver, Failure, State, TargetJob, fault, launch::Watch, prepare};
 use crate::commands::run::Stands;
-use crate::frame::worker::{Look, Starts};
+use crate::commands::run::machine::again;
+use crate::frame::worker::{Look, SharedSteps, Starts};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_cache::ordinary::{PreparationChange, PreparationOutcome};
@@ -38,15 +39,11 @@ impl Driver<'_, '_> {
             if batch.graph.state(id) != Some(State::Ready) || !prepare::needs_steps(config, id) {
                 continue;
             }
-            let name = id.run_name();
-            let above = id
-                .names()
-                .1
-                .map(|_| config.runs[id.names().0].needs.clone());
-            parents.insert(name.to_owned(), above.unwrap_or_default());
-            if let Some(row) = batch.baseline.remove(name) {
-                before.insert(name.to_owned(), row);
+            let (name, above) = again::leaf(config, id);
+            if let Some(row) = batch.baseline.remove(&name) {
+                before.insert(name.clone(), row);
             }
+            parents.insert(name, above);
         }
         Check { before, parents }
     }
@@ -85,12 +82,12 @@ impl Driver<'_, '_> {
 
     pub(super) fn checked_steps(
         &self,
-        mut job: TargetJob,
+        (mut job, mut steps): (TargetJob, SharedSteps),
         watch: &Watch<'_>,
         dir: &Claimed,
         mut check: Check,
     ) -> Done {
-        let mut first = self.run_steps(&job, watch)?;
+        let mut first = self.run_steps(&job, &steps, watch)?;
         if first.0.failed.is_some()
             || check.parents.is_empty()
             || self.work.reuse.is_none()
@@ -99,7 +96,7 @@ impl Driver<'_, '_> {
             return Ok((first, After::default()));
         }
         let after = self.after_steps(&check, dir);
-        let Some(note) = self.difference(&check.before, &after.revisions, &job, false) else {
+        let Some(note) = self.difference(&check.before, &after.revisions, &steps, false) else {
             return Ok((first, after));
         };
         if let Some(why) = watch.unretired.take() {
@@ -113,8 +110,9 @@ impl Driver<'_, '_> {
             return Ok((first, After::default()));
         }
         check.before = after.revisions;
-        renew(&mut job, &mut first.1, dir.path())?;
-        let (mut prepared, reports, said) = self.run_steps(&job, watch)?;
+        job.run = RunId::generate();
+        renew(&mut steps, &mut first.1, dir.path())?;
+        let (mut prepared, reports, said) = self.run_steps(&job, &steps, watch)?;
         first.1.extend(reports);
         first.2.rows.extend(said.rows);
         first.2.text.push_str(&said.text);
@@ -122,7 +120,7 @@ impl Driver<'_, '_> {
         if prepared.failed.is_none() {
             last = self.after_steps(&check, dir);
             prepared.seal.change = Some(
-                self.difference(&check.before, &last.revisions, &job, true)
+                self.difference(&check.before, &last.revisions, &steps, true)
                     .unwrap_or(note),
             );
         }
@@ -133,11 +131,11 @@ impl Driver<'_, '_> {
         &self,
         before: &Revisions,
         after: &Revisions,
-        job: &TargetJob,
+        steps: &SharedSteps,
         retry: bool,
     ) -> Option<PreparationChange> {
         use PreparationOutcome::*;
-        let step = job.steps.as_ref()?.recipe.first()?;
+        let step = steps.recipe.first()?;
         let lacking = preparation::lacking(before, after);
         if lacking.is_empty() && before == after {
             return None;
@@ -179,19 +177,14 @@ impl Driver<'_, '_> {
 
 /// Keep both transcripts. Both staging directories retire with the capture.
 fn renew(
-    job: &mut TargetJob,
+    steps: &mut SharedSteps,
     reports: &mut [serde_json::Value],
     dir: &Path,
 ) -> Result<(), Failure> {
-    let steps = job
-        .steps
-        .as_mut()
-        .ok_or_else(|| fault("no shared recipe"))?;
     let failed = |e| fault(format!("could not prepare a clean retry: {e}"));
     let fresh = steps.staging.with_file_name("stage-retry");
     std::fs::create_dir(&fresh).map_err(failed)?;
     steps.staging = fresh;
-    job.run = RunId::generate();
     for report in reports {
         let path = Path::new(
             report["log"]

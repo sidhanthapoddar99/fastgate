@@ -8,7 +8,7 @@ use super::{Batch, Driver, Settled};
 use crate::commands::run::machine::look::reused_run;
 use crate::commands::run::{Stands, leaf_evidence, reuse};
 use crate::frame::events::seen::{Ended, Seen};
-use crate::frame::worker::Look;
+use crate::frame::worker::{JobEvidence, Look};
 use fastgate_base::RunId;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::language::Languages;
@@ -113,20 +113,7 @@ impl Work<'_> {
                 databases: None,
             });
         crate::languages::of_project((self.loaded, home, self.project), running, |languages| {
-            let at = reuse::At {
-                home,
-                project: self.project,
-                run_id: self.run_id,
-                dir,
-                checkout: self.checkout,
-            };
-            let keyed = reuse::Keyed::new(
-                self.loaded,
-                self.selection,
-                &self.picked.rust_scopes,
-                languages,
-                at,
-            );
+            let keyed = self.keyed((home, dir), self.selection, languages);
             let verdicts = keyed.verdicts(args);
             let verdicts = match self.answers_always {
                 true => verdicts.map(|run| run.with_always(verdict_cache::Always::Answers)),
@@ -247,19 +234,16 @@ impl Driver<'_, '_> {
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
         {
-            let (name, above) = match id {
-                JobId::Target(name) => (name, &[][..]),
-                JobId::Part { name, parent } => (name, config.runs[parent].needs.as_slice()),
-            };
+            let (name, above) = again::leaf(config, id);
             // The recipe still needs a baseline even when the store cannot
             // identify this part uniquely. Match check_steps' prepared parent.
-            if ready.contains_key(name) {
+            if ready.contains_key(&name) {
                 multiple.insert(name.clone());
                 if !super::prepare::needs_steps(config, id) {
                     continue;
                 }
             }
-            ready.insert(name.clone(), above.to_vec());
+            ready.insert(name, above);
         }
         let lease = (&self.lease.env()[..], Stands::Inside);
         let place = (config, languages);
@@ -314,7 +298,7 @@ impl Driver<'_, '_> {
 
     pub(super) fn publish_retired(&self, batch: &mut Batch, dir: &Folder) {
         let Some(args) = self.work.reuse else { return };
-        let runs = &self.work.loaded.config.runs;
+        let config = &self.work.loaded.config;
         let pending: Vec<_> = batch
             .results
             .iter_mut()
@@ -322,13 +306,11 @@ impl Driver<'_, '_> {
                 let Settled::Judged(packet) = result else {
                     return None;
                 };
-                let proof = packet.worker.evidence.as_mut()?.deferred.take()?;
-                if packet.exit != 0 {
+                let Some(JobEvidence::Leaf(evidence)) = &mut packet.worker.evidence else {
                     return None;
-                }
-                let above = id.names().1.and(runs.get(id.names().0));
-                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-                Some(((id.run_name().to_owned(), above), proof))
+                };
+                let proof = evidence.deferred.take()?;
+                (packet.exit == 0).then(|| (again::leaf(config, id), proof))
             })
             .collect();
         if pending.is_empty()
@@ -368,13 +350,8 @@ impl Driver<'_, '_> {
             .filter(|(_, result)| result.reused())
             .map(|(id, _)| id.clone())
             .collect();
-        let runs = &self.work.loaded.config.runs;
-        let leaf = |id: &JobId| {
-            let above = id.names().1.and(runs.get(id.names().0));
-            let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-            (id.run_name().to_owned(), above)
-        };
-        let leaves = ids.iter().map(leaf).collect();
+        let config = &self.work.loaded.config;
+        let leaves = ids.iter().map(|id| again::leaf(config, id)).collect();
         let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {
@@ -404,7 +381,7 @@ impl Driver<'_, '_> {
         let report = reused_run(vec![target]);
         let shown = (dir, run.as_str());
         let (outcome, row) = self.work.reused_outcome(self.home, shown, &report, &note);
-        let mut outcome = leaf_evidence(outcome, part, &report, None, None);
+        let mut outcome = leaf_evidence(outcome, part, &report, (None, None));
         if let Some(row) = row {
             outcome = outcome.job_timings(row);
         }
