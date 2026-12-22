@@ -7,7 +7,7 @@ mod retained;
 mod reuse;
 pub(super) mod schedule;
 
-use super::super::{open_ends, queue};
+use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, header, history, pick::Pick};
 use crate::commands::run::{fault, queue_fault};
@@ -15,7 +15,6 @@ use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::process::owned;
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Queue};
 use fastgate_schedule::{Class, Request, Wait};
@@ -56,22 +55,20 @@ pub(super) fn run(
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
-            if ctx.run_worker.is_none() {
-                // Under the lease of another command, no process of this one outlives a stop.
-                let (home, project) = (home.clone(), project.clone());
-                let granted = lease.run().clone();
-                owned::at_stop(move || {
-                    open_ends::end_lost((&home, &project), granted.as_str(), true);
-                });
-            }
             let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
+            let own = RunId::generate();
+            let nested = ctx.run_worker.is_none();
             let scope = Scoped {
                 run: lease.run(),
+                command: if nested { &own } else { lease.run() },
                 lease: Some(&lease),
                 home: &home,
                 project: &project,
                 drawn: &drawn.unwrap_or_default(),
             };
+            if nested {
+                scope.open_ends().end_at_stop();
+            }
             let looked = check(
                 ctx.json,
                 reference,
@@ -98,6 +95,7 @@ pub(super) fn run(
             let run = RunId::generate();
             let scope = Scoped {
                 run: &run,
+                command: &run,
                 lease: None,
                 home: &home,
                 project: &project,
@@ -165,9 +163,10 @@ pub(super) fn run(
             let settled = start(ctx, reference, pick, &queue, resources, (binding, drawn));
             let exit = settled.as_ref().map(|done| done.report.exit_code(ctx.json));
             if !matches!(exit, Ok(0)) {
-                let lost = scope.open_ends().take(matches!(exit, Ok(130)));
-                let lost = lost.iter().map(String::as_str).collect();
+                let left = scope.open_ends().left(matches!(exit, Ok(130)));
+                let lost = left.leaves.iter().map(String::as_str).collect();
                 Ground::failed(loaded, &jobs, observed, scope, repo, (&lost, began));
+                left.settled();
             }
             let Settled {
                 report,

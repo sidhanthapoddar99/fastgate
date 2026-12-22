@@ -30,8 +30,8 @@ fn a_check_that_lost_its_worker_ends_its_pass() {
     }
 }
 
-/// One check found something, and the last one still runs. Inside another command's lease the check
-/// has no worker of its own.
+/// One check ended without a clean verdict, and the last one still runs. Inside another command's
+/// lease the check has no worker of its own.
 #[test]
 fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
     let project = Project::new();
@@ -40,10 +40,18 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
     let leased: Vec<&str> = leased.split(' ').collect();
     let program = env!("CARGO_BIN_EXE_fastgate");
     let nested = [&leased[..], &[program, "typecheck"]].concat();
-    for words in [&["typecheck"][..], &["gate", "--all"], &nested] {
-        let waits = "grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 60\n";
-        project.write(".git/fail", "");
-        project.write(".git/during", waits);
+    // A file that makes the tool of `ts` find something, or die before it can say.
+    let ways = [
+        (&["typecheck"][..], "fail"),
+        (&["typecheck"], "dies"),
+        (&["gate", "--all"], "fail"),
+        (&nested, "fail"),
+    ];
+    let during = "[ \"${PWD##*/}\" != web ] || [ ! -e ../.git/dies ] || kill -9 $PPID\n\
+                  grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 60\n";
+    for (words, how) in ways {
+        project.write(&format!(".git/{how}"), "");
+        project.write(".git/during", during);
         let before = project.checks("ts");
         let mut command = project.sample.kept_command();
         command.args(words).args(["--no-cache", "--json"]);
@@ -51,16 +59,47 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
             let ready = project.root().join(".git/waits").is_file();
             let ready = ready && project.checks("ts") > before;
             if ready {
-                // The tool has said what it found, and nothing tells when fastgate has read it.
+                // The tool has ended, and nothing tells when fastgate has read what it said.
                 std::thread::sleep(Duration::from_secs(2));
             }
             ready
         });
-        assert_eq!(out.status.code(), Some(130), "{words:?}: {out:?}");
-        for mark in ["fail", "waits"] {
+        assert_eq!(out.status.code(), Some(130), "{words:?}, {how}: {out:?}");
+        for mark in [how, "waits"] {
             fs::remove_file(project.root().join(".git").join(mark)).expect("removed");
         }
         project.write(".git/during", "true\n");
-        project.settled("ts", &format!("it had failed when {words:?} was stopped"));
+        project.settled("ts", &format!("{how} came before {words:?} was stopped"));
+    }
+}
+
+/// Commands under one lease have their notes in one folder. One check here starts after the other
+/// was killed, or runs beside it and is stopped first.
+#[test]
+fn a_check_that_was_killed_beside_another_one_ends_its_pass() {
+    let project = Project::new();
+    project.settled("ts", "the first check");
+    let during = ": > \"../.git/${PWD##*/}.up\"\n[ ! -e ../.git/waits ] || sleep 60\n";
+    let program = env!("CARGO_BIN_EXE_fastgate");
+    let start = |unit: &str| format!("'{program}' typecheck {unit} --no-cache & {unit}=$!");
+    let up = |folder: &str| format!("while [ ! -e .git/{folder}.up ]; do sleep 0.05; done");
+    let (ts, ty) = (start("ts"), start("ty"));
+    let (web, app) = (up("web"), up("app"));
+    let after = format!("{ts}\n{web}\nkill -9 $ts\nwait $ts\nrm .git/waits\n{ty}\nwait $ty\n");
+    let beside =
+        format!("{ts}\n{web}\n{ty}\n{app}\nkill $ty\nwait $ty\nkill -9 $ts\nwait $ts\ntrue\n");
+    for script in [&after, &beside] {
+        project.write(".git/waits", "");
+        project.write(".git/during", during);
+        let mut command = project.sample.kept_command();
+        command.args("queue exec --edit --threads 1 --memory 256MiB -- sh -c".split(' '));
+        let out = command.arg(script).output().expect("the binary runs");
+        assert!(out.status.success(), "{script}: {out:?}");
+        project.write(".git/during", "true\n");
+        let _ = fs::remove_file(project.root().join(".git/waits"));
+        for folder in ["web", "app"] {
+            fs::remove_file(project.root().join(format!(".git/{folder}.up"))).expect("it ran");
+        }
+        project.settled("ts", &format!("it was killed in {script}"));
     }
 }

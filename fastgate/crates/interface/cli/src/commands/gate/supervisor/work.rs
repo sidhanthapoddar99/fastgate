@@ -64,6 +64,7 @@ impl Work<'_, '_> {
     fn scope(&self) -> native_check::Scoped<'_> {
         native_check::Scoped {
             run: self.run,
+            command: self.run,
             lease: self.lease,
             home: self.home,
             project: self.project,

@@ -9,6 +9,7 @@
 
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::Results;
+use fastgate_exec::process::owned;
 use fastgate_store::{Area, Home, ProjectId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -65,25 +66,61 @@ impl OpenEnds<'_> {
         }
     }
 
-    /// Takes the notes that are left, and gives what ran without an end that stands. A user who
-    /// `stopped` the command says nothing against what had no failed case.
-    pub(super) fn take(&self, stopped: bool) -> BTreeSet<String> {
-        take((self.home, self.project), &self.name(""), stopped)
+    /// What the notes that are left say. A user who `stopped` the command says nothing against what
+    /// had no failed case.
+    pub(super) fn left(&self, stopped: bool) -> Left {
+        left((self.home, self.project), &self.name(""), stopped)
+    }
+
+    /// Ends the passes of what the command's notes left once a signal stops this process, for a
+    /// command under the lease of another one. No process of its own outlives the stop, and a script
+    /// that holds the lease can start the next command.
+    pub(super) fn end_at_stop(&self) {
+        let (home, project) = (self.home.clone(), self.project.clone());
+        let (notes, lease) = (self.name(""), self.lease.to_owned());
+        // Without the watcher the stop is a kill, whose notes the holder of the lease settles.
+        let _ = owned::install();
+        owned::at_stop(move || end((&home, &project), (&notes, &lease), true));
+    }
+}
+
+/// What ran without an end that stands. The notes stay until [`Left::settled`], so whoever ends the
+/// passes can fail or die too, and leave them to what outlives it.
+#[derive(Default)]
+pub(super) struct Left {
+    pub(super) leaves: BTreeSet<String>,
+    notes: Option<(Folder, Vec<String>)>,
+}
+
+impl Left {
+    /// The passes of the leaves are ended.
+    pub(super) fn settled(self) {
+        if let Some((folder, names)) = self.notes {
+            for name in names {
+                let _ = folder.remove(&name);
+            }
+        }
     }
 }
 
 /// Ends every pass of what still ran under the lease `lease`, for a command that lost its worker.
 /// It knows neither the files nor the environment that each began with.
-pub(super) fn end_lost((home, project): (&Home, &ProjectId), lease: &str, stopped: bool) {
-    let lost = take((home, project), &format!("{lease}."), stopped);
-    if lost.is_empty() {
-        return;
-    }
-    if let Ok(store) = Results::open_verdict(home, project) {
-        for leaf in lost {
-            // A store that cannot be written keeps its passes, as after any other failure.
-            let _ = store.end_verdicts(&leaf, lease);
+pub(super) fn end_lost(place: (&Home, &ProjectId), lease: &str, stopped: bool) {
+    end(place, (&format!("{lease}."), lease), stopped);
+}
+
+fn end((home, project): (&Home, &ProjectId), (notes, lease): (&str, &str), stopped: bool) {
+    let left = left((home, project), notes, stopped);
+    let mut ended = true;
+    if !left.leaves.is_empty() {
+        let store = Results::open_verdict(home, project);
+        for leaf in &left.leaves {
+            let end = |store: &Results| store.end_verdicts(leaf, lease).is_ok();
+            ended &= store.as_ref().is_ok_and(end);
         }
+    }
+    if ended {
+        left.settled();
     }
 }
 
@@ -100,18 +137,23 @@ fn read(folder: &Folder, name: &str) -> Option<BTreeMap<String, bool>> {
     serde_json::from_slice(&folder.read_bounded(name, LONGEST).ok()??).ok()
 }
 
-fn take((home, project): (&Home, &ProjectId), prefix: &str, stopped: bool) -> BTreeSet<String> {
+fn left((home, project): (&Home, &ProjectId), prefix: &str, stopped: bool) -> Left {
     let Some(folder) = open(home, project) else {
-        return BTreeSet::new();
+        return Left::default();
     };
     let entries = std::fs::read_dir(folder.path()).into_iter().flatten();
     let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    let mut left = BTreeSet::new();
-    for name in names.filter(|name| name.starts_with(prefix)) {
-        let leaves = read(&folder, &name).into_iter().flatten();
-        let lost = leaves.filter(|(_, failed)| *failed || !stopped);
-        left.extend(lost.map(|(leaf, _)| leaf));
-        let _ = folder.remove(&name);
+    let names: Vec<_> = names.filter(|name| name.starts_with(prefix)).collect();
+    let ran = names
+        .iter()
+        .filter_map(|name| read(&folder, name))
+        .flatten();
+    let lost = ran.filter(|(_, failed)| *failed || !stopped);
+    Left {
+        leaves: lost.map(|(leaf, _)| leaf).collect(),
+        notes: Some((folder, names)),
     }
-    left
 }
+
+#[cfg(test)]
+mod tests;
