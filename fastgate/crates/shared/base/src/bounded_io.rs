@@ -142,7 +142,7 @@ pub fn with_deadline<T: Send + 'static>(
 
 /// How long one read may take when its caller has `left`: half of it, so the caller can still do
 /// what it does without an answer, but [`READ_TIMEOUT`] at least and [`PATIENCE`] at most.
-fn read_limit(left: Option<Duration>) -> Duration {
+pub fn read_limit(left: Option<Duration>) -> Duration {
     left.map_or(PATIENCE, |left| (left / 2).clamp(READ_TIMEOUT, PATIENCE))
 }
 
