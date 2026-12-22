@@ -472,6 +472,18 @@ fn command_resource_schema_and_loader_agree() {
         ),
         (json!({"inputs":[],"start":[{"run":[]}],"stop":[]}), false),
         (
+            json!({"inputs":[],"memory":"768MiB","start":[{"run":["serve"]}],"stop":[]}),
+            true,
+        ),
+        (
+            json!({"inputs":[],"memory":"0MiB","start":[{"run":["serve"]}],"stop":[]}),
+            false,
+        ),
+        (
+            json!({"inputs":[],"memory":"768m","start":[{"run":["serve"]}],"stop":[]}),
+            false,
+        ),
+        (
             json!({"inputs":[],"start":[{"run":["serve"]}],"stop":[],"kind":"container"}),
             false,
         ),

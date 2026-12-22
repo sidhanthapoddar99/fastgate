@@ -67,3 +67,28 @@ threads = 2
         );
     });
 }
+
+/// The time stands still only for a wait. A case that hangs in its own test still ends at the cap.
+#[test]
+fn a_case_that_hangs_ends_at_its_targets_cap_and_gives_its_copy_back() {
+    fixture(RUST, 1, |p, log, env| {
+        let root = p.dir.path();
+        let path = root.join(".fastgate/boundaries/api.toml");
+        let capped = fs::read_to_string(&path).unwrap() + &format!("timeout='{CAP}'\n");
+        fs::write(path, capped).unwrap();
+        common::write(
+            root,
+            "src/lib.rs",
+            "#[test]\nfn hangs() { std::thread::sleep(std::time::Duration::from_secs(120)); }\n",
+        );
+        common::commit(root, "a case that hangs");
+        let began = std::time::Instant::now();
+        let (doc, out) = p.json(&["run", "a", "--json"], env);
+        assert!(!out.status.success(), "{doc:#}");
+        assert!(began.elapsed().as_secs() < 100, "it ran to its own end");
+        let text = fs::read_to_string(log).unwrap_or_else(|_| panic!("no copy: {doc:#}"));
+        assert!(text.contains("start") && text.contains("stop"), "{text}");
+        let (left, _) = p.json(&["resources", "status", "--json"], env);
+        assert_eq!(left["resources"], serde_json::json!([]), "{left}");
+    });
+}

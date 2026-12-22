@@ -192,11 +192,6 @@ impl Workers {
         Some(self.protect(ended.fault()))
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
-        self.finish(grant, borrower_gone, true)
-    }
-
     fn finish(
         self,
         grant: Option<&dyn ResourceGrant>,

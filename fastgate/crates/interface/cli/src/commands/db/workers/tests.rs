@@ -442,7 +442,6 @@ fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
 }
 
 /// How many copies the pool of `api` gets beside seven kept servers whose files hold `memory`.
-#[cfg(target_os = "linux")]
 fn copies_beside_seven_kept_servers(memory: &str) -> u32 {
     let (tmp, _) = fixture();
     let root = tmp.path();
@@ -476,7 +475,6 @@ fn copies_beside_seven_kept_servers(memory: &str) -> u32 {
 /// The pool's copies take 3 GiB each, of half the memory the kept servers leave. A controller and
 /// two workers need 9 GiB of it.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_pool_gets_its_second_worker_when_the_kept_servers_say_what_they_use() {
     assert_eq!(copies_beside_seven_kept_servers("memory: 1GiB\n"), 2);
     assert_eq!(copies_beside_seven_kept_servers("memory: 768MiB\n"), 3);

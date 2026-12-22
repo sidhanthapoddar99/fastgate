@@ -232,7 +232,7 @@ mod tests {
             secrets: Redactor::default(),
         });
         let uncertain = workers.uncertain.clone();
-        let _ = workers.retire(None, true);
+        let _ = workers.finish(None, true, true);
         assert!(uncertain.load(Ordering::Acquire));
     }
 
@@ -279,7 +279,7 @@ mod tests {
             "the background resource at web.yaml:3:5 exited early",
             vec!["the cause".into()],
         );
-        assert_eq!(workers.retire(None, true), [expected]);
+        assert_eq!(workers.finish(None, true, true), [expected]);
     }
 
     #[test]
@@ -346,6 +346,6 @@ mod tests {
             until,
             capture,
         };
-        assert!(workers.retire(None, true).is_empty());
+        assert!(workers.finish(None, true, true).is_empty());
     }
 }
