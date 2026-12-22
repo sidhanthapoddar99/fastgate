@@ -100,6 +100,10 @@ fn passes(config: &Config) -> bool {
 /// as with a `RUSTC` in the shell. The shell's compiler then stays. A shell that chooses nothing and
 /// has the pinned one costs one question and changes nothing. Where the shell's compiler does not say
 /// what it is, or is not installed, the pinned one still takes its place when it can.
+///
+/// A shell that names a toolchain gets the pinned one's name in its place, never no name. A test can
+/// start Cargo in a temporary folder, where rustup finds no toolchain file and, with no name either,
+/// takes the machine's default.
 pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     if passes(config) {
         return None;
@@ -115,10 +119,9 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
     }
     let is_pinned = |said: &str| toolchain::is_channel(&channel, said);
     let right = matches!(&shell, Answer::Version(said) if is_pinned(said));
-    let unnamed = BTreeMap::from([(VARIABLE.to_owned(), String::new())]);
     if right && !named {
         return Some(Pinned {
-            variables: unnamed,
+            variables: BTreeMap::from([(VARIABLE.to_owned(), String::new())]),
             folder,
             aside: None,
         });
@@ -131,13 +134,10 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
         }
         toolchain::ask_compiler(&folder, set)
     };
-    // The toolchain file alone comes first, because a pass counts the variable, and the shells that
-    // name the pinned release then share their passes with those that name none.
     let by_name = by_name(&channel);
     let past = past_shims(&folder, &by_name);
-    let tries = [(named && !missing).then_some(unnamed), Some(by_name), past];
-    let (at, variables, said) = first_right(tries, ask, is_pinned)?;
-    let shim = (at == 2).then(|| first_rustc(&folder)).flatten();
+    let (at, variables, said) = first_right([Some(by_name), past], ask, is_pinned)?;
+    let shim = (at == 1).then(|| first_rustc(&folder)).flatten();
     let shim = shim.filter(|at| !toolchain::beside_rustup(at));
     let used = match shell {
         _ if right => None,
@@ -163,7 +163,7 @@ pub fn settle(root: &Path, config: &Config) -> Option<Pinned> {
 /// so to Cargo and how to install it. Any other compiler would answer for a release the project does not
 /// use, and so could one that nothing is known of.
 fn first_right(
-    tries: [Option<Variables>; 3],
+    tries: [Option<Variables>; 2],
     ask: impl Fn(&Variables) -> Answer,
     is_pinned: impl Fn(&str) -> bool,
 ) -> Option<(usize, Variables, Option<String>)> {
@@ -263,12 +263,10 @@ mod tests {
     use super::*;
 
     /// What [`first_right`] takes when the compiler answers each try in turn as `answers` says.
-    fn taken(answers: [Answer; 3]) -> Option<(usize, Option<String>)> {
+    fn taken(answers: [Answer; 2]) -> Option<(usize, Option<String>)> {
         let set = |at: usize| Variables::from([(VARIABLE.to_owned(), at.to_string())]);
         let ask = |set: &Variables| answers[set[VARIABLE].parse::<usize>().unwrap()].clone();
-        let right = first_right([0, 1, 2].map(|at| Some(set(at))), ask, |said| {
-            said == "pinned"
-        })?;
+        let right = first_right([0, 1].map(|at| Some(set(at))), ask, |said| said == "pinned")?;
         assert_eq!(right.1, set(right.0));
         Some((right.0, right.2))
     }
@@ -331,15 +329,12 @@ mod tests {
         let pinned = || Some("pinned".to_owned());
         let (other, unknown) = (|| version("other"), || Answer::Unknown);
         for (answers, right) in [
-            ([other(), unknown(), version("pinned")], Some((2, pinned()))),
-            (
-                [unknown(), version("pinned"), unknown()],
-                Some((1, pinned())),
-            ),
-            ([other(), unknown(), unknown()], None),
-            ([other(), other(), other()], None),
+            ([version("pinned"), unknown()], Some((0, pinned()))),
+            ([unknown(), version("pinned")], Some((1, pinned()))),
+            ([other(), unknown()], None),
+            ([other(), other()], None),
             // Rustup says that the release is not installed.
-            ([other(), Answer::Nothing, unknown()], Some((1, None))),
+            ([Answer::Nothing, unknown()], Some((0, None))),
         ] {
             assert_eq!(taken(answers.clone()), right, "{answers:?}");
         }

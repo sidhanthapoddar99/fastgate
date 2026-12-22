@@ -90,7 +90,8 @@ fn clippy_leaves_the_folder_of_tests_that_another_compiler_builds() {
     }
 }
 
-/// The pinned compiler builds, so its pass answers in every shell, and Clippy shares its folder.
+/// The pinned compiler builds, so its pass answers in every shell that names one, and Clippy shares
+/// its folder. A shell that names none gives the tests another environment, so it has its own pass.
 #[test]
 fn the_pinned_compiler_wins_over_the_shells() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
@@ -104,13 +105,34 @@ fn the_pinned_compiler_wins_over_the_shells() {
     set_aside(&doc, "`RUSTUP_TOOLCHAIN=other`");
     let line = "env = { RUSTUP_TOOLCHAIN = \"other\" }";
     assert!(told(&doc)[0].contains(line), "{doc}");
-    for (env, warns) in [(&other, true), (&pinned, false), (&unnamed, false)] {
+    for (env, reused, warns) in [
+        (&other, true, true),
+        (&pinned, true, false),
+        (&unnamed, false, false),
+        (&unnamed, true, false),
+    ] {
         let doc = run(&sample, &unit, env);
-        assert!(doc["targets"][0]["reused"].is_object(), "{doc}");
+        assert_eq!(doc["targets"][0]["reused"].is_object(), reused, "{doc}");
         assert_eq!(!told(&doc).is_empty(), warns, "{doc}");
     }
     run(&sample, &LINT, &other);
     assert_eq!(outside_checked(&sample), (1, 0));
+}
+
+/// A test can start Cargo in a folder of its own, such as a temporary one, where no toolchain file is
+/// found and rustup takes the machine's default. A shell that names a toolchain spares it that, and it
+/// is the pinned one there too.
+#[test]
+fn the_pinned_compiler_answers_outside_the_checkout_too() {
+    let command = "[target.outside]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"cd / && rustc -vV | grep -q '^release: 1.100.1$'\"]\n";
+    let rust = format!("{RUST}{command}");
+    let (sample, rustup) = (workspace(true, &rust, &[""]), two_toolchains());
+    let default = "version = \"12\"\ndefault_toolchain = \"other\"\n[overrides]\n";
+    fs::write(rustup.path().join("settings.toml"), default).unwrap();
+    for chosen in ["1.100.1", "other"] {
+        let env = shell(rustup.path(), chosen);
+        run(&sample, &["run", "outside", "--no-cache"], &env);
+    }
 }
 
 /// A target of `parts` starts no Cargo itself, and its Rust parts do.

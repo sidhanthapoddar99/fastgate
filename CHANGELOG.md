@@ -15,6 +15,7 @@ Changed: read this before you update
     pass-env = ["RUSTUP_TOOLCHAIN"]
     ```
   - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
+  - In a shell that sets `RUSTUP_TOOLCHAIN`, the tests get it with the pinned release in it, so Cargo in a temporary folder uses that release too.
   - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
   - A target's `wrap`, such as `mise exec --`, can still choose another Rust. FG6045 says so when the words of the `wrap` name another release, or when the shell chose another one.
 - **On Linux, a Rust target's `wrap` starts once for each case that runs at the same time, not before every case.** The cases of a package inherit the variables, folder, umask and limits that the wrap set. If your wrap does something that must be new for each case, such as making a temporary folder or taking a lock, move it to `case-wrap`. A wrap that does not end in `exec`, prints something, or runs the test inside itself, as `valgrind` does, still starts for each case.
