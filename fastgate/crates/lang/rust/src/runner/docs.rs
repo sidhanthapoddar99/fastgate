@@ -427,9 +427,8 @@ fn run_doc_once(
             )
         })?;
     let run = |launcher: &Launcher| {
-        super::lock_wait::watched(ctx, |watch| match stop {
-            Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
-            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch),
+        super::lock_wait::watched(ctx, |watch| {
+            launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, watch, stop)
         })
     };
     let until = super::clock::real(step.deadline);

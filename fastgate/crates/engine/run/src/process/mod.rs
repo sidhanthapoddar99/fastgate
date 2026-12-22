@@ -158,6 +158,19 @@ enum RunOutput<'a> {
     Bounded(drain::Bounded, Option<Stop<'a>>),
 }
 
+impl<'a> RunOutput<'a> {
+    fn bounded(
+        bytes: usize,
+        out: Option<drain::Watch>,
+        err: drain::Watch,
+        stop: Option<Stop<'a>>,
+    ) -> Self {
+        let budget = ByteBudget::new(bytes);
+        let err = Some(err);
+        Self::Bounded(drain::Bounded { budget, out, err }, stop)
+    }
+}
+
 impl Launcher {
     /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
     pub fn new(
@@ -448,43 +461,9 @@ impl Launcher {
         .map(|run| run.end)
     }
 
-    /// Gives both streams to the caller with their original line endings.
-    pub fn run_capturing(
-        &self,
-        argv: &[String],
-        cap: Option<Duration>,
-        out: &mut dyn FnMut(&str),
-        err: &mut dyn FnMut(&str),
-    ) -> fastgate_diag::Result<Ended> {
-        self.capture_lines(argv, None, cap, out, err)
-    }
-
-    fn capture_lines(
-        &self,
-        argv: &[String],
-        copy: Option<&Copy>,
-        cap: Option<Duration>,
-        out: &mut dyn FnMut(&str),
-        err: &mut dyn FnMut(&str),
-    ) -> fastgate_diag::Result<Ended> {
-        self.run_producer(
-            argv,
-            Binding::Test(&[], copy),
-            cap,
-            RunOutput::Lines {
-                stdout: &mut |line| {
-                    out(line);
-                    true
-                },
-                stderr: err,
-            },
-        )
-        .map(|run| run.end)
-    }
-
     /// Captures both streams without writing the raw producer output to the shared log. `err` sees
     /// each piece of its stream the moment it is read, so a runner can time what its tool printed
-    /// while it still runs.
+    /// while it still runs. The child ends as soon as `stop` says so.
     pub fn run_bounded(
         &self,
         argv: &[String],
@@ -492,13 +471,9 @@ impl Launcher {
         cap: Duration,
         bytes: usize,
         err: drain::Watch,
+        stop: Option<Stop<'_>>,
     ) -> fastgate_diag::Result<Captured> {
-        let output = drain::Bounded {
-            budget: ByteBudget::new(bytes),
-            out: None,
-            err: Some(err),
-        };
-        let output = RunOutput::Bounded(output, None);
+        let output = RunOutput::bounded(bytes, None, err, stop);
         self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
@@ -513,32 +488,8 @@ impl Launcher {
         out: drain::Watch,
         err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
-        let output = drain::Bounded {
-            budget: ByteBudget::new(bytes),
-            out: Some(out),
-            err: Some(err),
-        };
-        let output = RunOutput::Bounded(output, None);
+        let output = RunOutput::bounded(bytes, Some(out), err, None);
         self.run_producer(argv, Binding::Build(extra_env), Some(cap), output)
-    }
-
-    /// [`Launcher::run_bounded`] for a child that ends as soon as `stop` says so.
-    pub fn run_until(
-        &self,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: Duration,
-        bytes: usize,
-        err: drain::Watch,
-        stop: Stop<'_>,
-    ) -> fastgate_diag::Result<Captured> {
-        let output = drain::Bounded {
-            budget: ByteBudget::new(bytes),
-            out: None,
-            err: Some(err),
-        };
-        let output = RunOutput::Bounded(output, Some(stop));
-        self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
     fn run_producer(

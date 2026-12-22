@@ -1,6 +1,6 @@
 //! The launches of one launcher on one copy of the target's test database.
 
-use super::{Ended, Launcher};
+use super::{Binding, Ended, Launcher, RunOutput};
 use crate::database::Copy;
 use std::time::Duration;
 
@@ -26,12 +26,12 @@ impl<'c> On<'c> {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
-        let env = super::Binding::Test(extra_env, self.copy);
+        let env = Binding::Test(extra_env, self.copy);
         self.launcher
             .run_lines(argv, env, cap, on_line, &mut |_| {})
     }
 
-    /// [`Launcher::run_capturing`] on the copy.
+    /// Gives both streams to the caller with their original line endings.
     pub fn run_capturing(
         &self,
         argv: &[String],
@@ -39,6 +39,15 @@ impl<'c> On<'c> {
         out: &mut dyn FnMut(&str),
         err: &mut dyn FnMut(&str),
     ) -> fastgate_diag::Result<Ended> {
-        self.launcher.capture_lines(argv, self.copy, cap, out, err)
+        let output = RunOutput::Lines {
+            stdout: &mut |line| {
+                out(line);
+                true
+            },
+            stderr: err,
+        };
+        self.launcher
+            .run_producer(argv, Binding::Test(&[], self.copy), cap, output)
+            .map(|run| run.end)
     }
 }

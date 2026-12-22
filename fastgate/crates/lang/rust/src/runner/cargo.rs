@@ -834,7 +834,8 @@ pub(super) fn capture(
     let env = asking_only(env);
     let result = super::lock_wait::watched(ctx, |watch| {
         let left = remaining(ctx, deadline)?;
-        ctx.launcher.run_bounded(args, &env, left, bytes, watch)
+        ctx.launcher
+            .run_bounded(args, &env, left, bytes, watch, None)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, LEFT));
