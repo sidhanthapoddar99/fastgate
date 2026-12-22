@@ -78,7 +78,7 @@ fn request(
         .filter(|n| *n > 0)
         .unwrap_or(u64::MAX)
         .min(8 << 30);
-    Ok(Request {
+    let mut request = Request {
         run: RunId::generate(),
         project: project_id.to_owned(),
         worktree: project::Checkout::new(&loaded.root).folder(loaded)?,
@@ -93,7 +93,16 @@ fn request(
         memory_estimate: None,
         pace: None,
         checkout_cap,
-    })
+    };
+    if queue.child_memory_budget().is_none() {
+        // It waits for `memory`, and starts with no less. Each thread it is granted can add to that.
+        queue.size_first(&mut request, memory)?;
+        request.ask.memory = memory;
+        if let Some(growth) = &mut request.ask.grow {
+            growth.min_memory = memory;
+        }
+    }
+    Ok(request)
 }
 
 fn session_options(m: &ArgMatches) -> SessionOptions {
@@ -249,4 +258,52 @@ fn supervised_child(session: &mut Session) -> Result<std::process::ExitStatus, F
 
 fn launch_failed(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::NO_START, why).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_base::amount::Amount;
+    use fastgate_queue::{Probe, Store};
+    use fastgate_schedule::model::{Limits, Machine};
+    use fastgate_workspace::config::{Find, LoadOptions};
+
+    const GIB: u64 = 1 << 30;
+
+    /// The session waits for 8 GiB, never starts with less, and more threads bring more.
+    #[test]
+    fn a_wide_session_gets_memory_for_its_threads() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("fastgate.toml"), "").unwrap();
+        let boundaries = dir.path().join(".fastgate/boundaries");
+        std::fs::create_dir_all(&boundaries).unwrap();
+        std::fs::write(boundaries.join("all.toml"), "paths = ['**']").unwrap();
+        let mut options = LoadOptions::files_only(Find::File(dir.path().join("fastgate.toml")));
+        options.home = Some(dir.path().join("home"));
+        let loaded = fastgate_workspace::config::load(&options).unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        for (width, free, granted) in [
+            (2, 123, Some(8)),
+            (24, 123, Some(48)),
+            // 6 GiB are left beside the floor of 4.
+            (2, 10, None),
+        ] {
+            let limits = Limits {
+                memory_floor: Amount::Count(4 * GIB),
+                ..Limits::test_defaults()
+            };
+            let mut queue = Queue::new(store.clone(), limits);
+            queue.scopes = false;
+            queue.probe = Probe::Fixed(Machine::fixed(32, 123 * GIB, free * GIB));
+            queue.cgroups.clear();
+            let capacity = Capacity {
+                test_threads: width,
+                connections_per_case: 1,
+            };
+            let request = request(&queue, &loaded, "main", "p", Some(capacity)).unwrap();
+            assert_eq!(request.ask.memory, 8 * GIB);
+            let lease = queue.admit(request, fastgate_schedule::Wait::No, &mut |_| {});
+            assert_eq!(lease.ok().map(|l| l.memory()), granted.map(|n| n * GIB));
+        }
+    }
 }

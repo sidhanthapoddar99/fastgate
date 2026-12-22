@@ -337,6 +337,7 @@ impl Queue {
         let boot_id = Some(crate::store::boot_id()?.to_owned());
         let bounds = self.bounds(slice)?;
         let mut ticket = crate::ticket::from_request(req, (pid, pid_start), boot_id, disk, &budget);
+        ticket.who.home = self.store.home().map(str::to_owned);
         ticket.policy.shared = self
             .machine_limits
             .map(|base| base.shared_reserve(&machine, budget.kept()));

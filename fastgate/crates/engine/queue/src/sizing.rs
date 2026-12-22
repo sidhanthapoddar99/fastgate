@@ -13,8 +13,6 @@ pub const MIN_COLD_MEMORY: u64 = 256 << 20;
 const FIRST_MEMORY: u64 = 4 << 30;
 /// What each thread it is granted adds, once that is more than the first ask.
 const THREAD_MEMORY: u64 = 2 << 30;
-/// The most one run grows to, or asks for because an earlier run was stopped.
-const MOST_MEMORY: u64 = 32 << 30;
 const FIRST_SETTING: &str = "FG_TEST_COLD_MEMORY_MIB";
 const THREAD_SETTING: &str = "FG_TEST_THREAD_MEMORY_MIB";
 
@@ -59,14 +57,15 @@ impl crate::Queue {
         Ok(())
     }
 
-    /// The most memory `request`'s run may be given with nothing else running.
+    /// The most memory `request`'s run may be given with nothing else running: all that the
+    /// machine's budget, the shares and the cgroups above the run allow.
     pub fn most_memory(&self, request: &Request) -> fastgate_diag::Result<u64> {
         let (_, memory) = self.stable_capacity(request)?;
-        Ok(memory.min(MOST_MEMORY))
+        Ok(memory)
     }
 
     /// Sizes `request` from the recent runs of its workload `key`: it asks for at least what they
-    /// show it needs, and forecasts its live use from their peaks. The caller records how the run
+    /// show it needs, may get what they show it wants, and forecasts its live use from their peaks. The caller records how the run
     /// ended in the history it gets back.
     pub fn size_from_history(
         &self,
@@ -80,8 +79,14 @@ impl crate::Queue {
         if let Some(need) = history.needs()
             && self.child_memory_budget().is_none()
         {
-            least = need.min(self.most_memory(request)?);
+            let most = self.most_memory(request)?;
+            least = need.min(most);
             request.ask.memory = request.ask.memory.max(least);
+            let growth = request.ask.grow.get_or_insert(Growth {
+                most,
+                ..Default::default()
+            });
+            growth.wanted = history.wants().unwrap_or(0).min(most);
         }
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, least);

@@ -119,6 +119,27 @@ pub(super) fn entries(root: &Path, phase: &str) -> Vec<String> {
         .collect()
 }
 
+/// The kept service is found again by the program that the manager chose, and the same program
+/// releases it later, from a folder where the manager would choose another one.
+#[test]
+fn a_service_behind_a_version_manager_is_kept_and_released_by_the_same_version() {
+    let manager = super::super::manager::Manager::new();
+    let recipe = SERVICE.replace("[sh, ", "[keep, ");
+    warm(&recipe, |p, root, _, env| {
+        let script = p.dir.path().join(".fastgate/resources/scripts/service.sh");
+        let marked = TOOL.replace("echo \"release $g\"", "echo \"release $g by $KEPT\"");
+        fs::write(&script, marked).unwrap();
+        common::commit(p.dir.path(), "the release names its version");
+        let env = [env, &[("PATH", manager.search.as_str())]].concat();
+        run(p, RUN, &env);
+        run(p, RUN, &env);
+        let built = entries(root, "build");
+        assert_eq!(built.len(), 1, "one service for both runs");
+        run(p, GC, &env);
+        assert_eq!(entries(root, "release"), [format!("{} by 1", built[0])]);
+    });
+}
+
 /// A warm service that no test uses is no run: `fastgate queue` lists none, so an update goes on,
 /// and the installed version releases the service later. Uninstall counts it apart from runs.
 #[test]
@@ -144,6 +165,67 @@ fn a_warm_service_without_a_borrower_does_not_stop_an_update() {
         assert_eq!(doc["update"]["result"], "installed", "{doc:#}");
         run(p, GC, env);
         assert_eq!(entries(root, "release"), entries(root, "build"));
+    });
+}
+
+/// The homes of an account share one queue, but each keeps the services of its own runs. The others
+/// name such a service with its project and its home, whose `gc` ends it.
+#[test]
+fn a_warm_service_of_another_home_is_named_with_its_home() {
+    warm(SERVICE, |p, root, _, env| {
+        run(p, RUN, env);
+        let home = fs::canonicalize(p.home.path().join(".fastgate")).unwrap();
+        let home = home.to_str().unwrap();
+        let other = p.home.path().join("other");
+        let from_other = [env, &[("FASTGATE_HOME", other.to_str().unwrap())]].concat();
+        let left = |known: bool| {
+            for command in ["status", "gc"] {
+                let (doc, out) = p.json(&["resources", command, "--json"], &from_other);
+                assert!(out.status.success(), "{doc:#}");
+                assert_eq!(doc["resources"].as_array().unwrap().len(), 0, "{doc:#}");
+                let [service] = &doc["elsewhere"].as_array().unwrap()[..] else {
+                    panic!("{doc:#}");
+                };
+                assert_eq!(service["name"], "web", "{doc:#}");
+                assert_eq!(service["memory"], 64 << 20, "{doc:#}");
+                let worktree = service["worktree"].as_str().unwrap();
+                assert!(
+                    p.dir
+                        .path()
+                        .ends_with(Path::new(worktree).file_name().unwrap())
+                );
+                assert_eq!(service["home"], home, "{doc:#}");
+                let text = p.run(&["resources", command], &from_other).stdout;
+                let text = String::from_utf8(text).unwrap();
+                assert!(
+                    text.contains(" external resources of this home\n"),
+                    "{text}"
+                );
+                let way = format!("run `fastgate resources gc` with FASTGATE_HOME={home}");
+                assert_eq!(
+                    (text.contains(&way), text.contains("is gone")),
+                    (known, !known),
+                    "{text}"
+                );
+            }
+            let (doc, _) = p.json(&["uninstall", "--dry-run", "--json"], &from_other);
+            assert_eq!(
+                doc["uninstall"]["kept_services"],
+                i32::from(known),
+                "{doc:#}"
+            );
+        };
+        left(true);
+        assert!(entries(root, "release").is_empty());
+        let away = p.home.path().join("away");
+        fs::rename(home, &away).unwrap();
+        left(false);
+        fs::rename(&away, home).unwrap();
+
+        run(p, GC, env);
+        assert_eq!(entries(root, "release"), entries(root, "build"));
+        let (doc, _) = p.json(GC, &from_other);
+        assert_eq!(doc["elsewhere"].as_array().unwrap().len(), 0, "{doc:#}");
     });
 }
 

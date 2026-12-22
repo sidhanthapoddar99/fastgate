@@ -302,7 +302,9 @@ stop:
 
 - Name and label everything with `{id}` or `{generation}`, and find it again by that label. A port, a tag or a name such as `test-db` can belong to someone else by then.
 - Make `stop` safe to run twice and after a `start` that broke off halfway. When it cannot tell whether something is still there, let it fail. A failed `stop` keeps the resource on the list, and that is right.
-- `stop` runs in a private copy of the resource's input files, so it sees no other project file. Use relative paths and a fixed program. An absolute path outside the project, `{dir}` and `{prepared}` is refused, even `/dev/null` as an argument.
+- `stop` runs in a private copy of the resource's input files, so it sees no other project file. Use relative paths. An absolute path outside the project, `{dir}` and `{prepared}` is refused, even `/dev/null` as an argument.
+- `stop` and `release` start the programs that were found when the resource started. From fastgate 0.6.2 a program can come from a version manager, such as mise or pyenv, or from a virtualenv in the project. In an older version such a program stops the target with FG6024, so name the system's program by its full path, such as `/usr/bin/python3`. Write the full path too when a step gives each copy a `HOME` or a manager's variable of its own, such as `HOME: "{dir}"`, because then nobody can tell which version the manager picks.
+- A script that `stop` starts looks for its own programs inside the private copy. When a version manager chooses them, list its version file, such as `.tool-versions`, under `inputs`, because the copy holds only those files.
 - `fastgate resources status` lists what fastgate still holds. `fastgate resources gc` tries again what failed and releases warm services that no test uses. For a resource without a warm service, restore the original files first if it reports an input change (`03_commands.md` § Inspect external resources).
 
 ## Memory

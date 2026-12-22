@@ -227,3 +227,37 @@ fn warm_accounts_share_only_a_repository_prefix_project_and_home() {
 
 #[cfg(all(test, target_os = "linux"))]
 mod pins;
+
+/// fastgate sized the ask itself, so it may start on less, but never on less than its container and
+/// the smallest runner take: such a run could only fail.
+#[test]
+fn a_run_with_a_container_waits_until_the_container_fits() {
+    const MIB: u64 = 1 << 20;
+    let (_dir, loaded, mut queue) = fixture("run", 1, 1);
+    let container = || {
+        let claims = vec![(JobId::Target("a".into()), sized(&["x"], 0, 4096 * MIB))];
+        let order = Order::plan(claims, false).unwrap();
+        Budget {
+            bytes: order.parallel,
+            order: Some((order, 4096 * MIB)),
+            ..Default::default()
+        }
+    };
+    for (free, starts) in [(3900, false), (4200, false), (4400, true)] {
+        let floor = 1536 * MIB;
+        queue.probe = Probe::Fixed(Machine::fixed(16, 64 << 30, free * MIB + floor));
+        let mut req = request(&loaded, &queue, &format!("free-{free}"), &[]);
+        req.ask.grow = Some(fastgate_schedule::model::Growth {
+            most: 32 << 30,
+            ..Default::default()
+        });
+        container().require(&mut req, &queue, 0).unwrap();
+        assert_eq!(req.ask.memory, 5 << 30);
+        let lease = queue.admit(req, Wait::No, &mut |_| {});
+        assert_eq!(lease.is_ok(), starts, "{free}");
+        if let Ok(lease) = lease {
+            container().fit(lease.memory()).unwrap();
+            lease.release().unwrap();
+        }
+    }
+}

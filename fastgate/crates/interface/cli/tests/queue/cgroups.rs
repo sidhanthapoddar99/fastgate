@@ -2,7 +2,8 @@
 //! lowered below a waiting run's ask ends the wait.
 
 use super::*;
-use crate::common::{Sample, stderr, write_script};
+use crate::common::{Sample, stderr};
+use fastgate_fake_systemd::{Call, FakeSystemd, Gate, Rule};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -202,19 +203,22 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
 }
 
 /// Both the CLI starter and the wrapper are owned until the early-launch check ends.
-struct PendingCap {
-    gate: held::Gate,
-    child: Option<Child>,
-}
+/// A started client, ended when the test fails before it takes the client back.
+struct Pending(Option<Child>);
 
-impl Drop for PendingCap {
+impl Drop for Pending {
     fn drop(&mut self) {
-        self.gate.stop();
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self.0.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
+}
+
+fn scope(call: &Call) -> bool {
+    call.first
+        .as_deref()
+        .is_some_and(|name| name.ends_with(".scope"))
 }
 
 #[test]
@@ -222,27 +226,21 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
     systemd();
     let s = sample();
     let cap = Capped::new();
-    let shim = s.dir.path().join("systemd-run");
-    // Hold the real launcher before systemd can start it. Closing the test's socket without
-    // the authorization line exits the wrapper without starting a scope.
-    write_script(
-        &shim,
-        &format!(
-            r#"#!/bin/bash
-for arg in "$@"; do
-    case "$arg" in
-        '--description=fast-gate launch late-limit+'*.ack)
-            {}
-            break ;;
-    esac
-done
-PATH="$FG_REAL_PATH" exec systemd-run "$@"
-"#,
-            held::barrier_script()
-        ),
-    );
-    let real = std::env::var("PATH").expect("PATH");
-    let path = format!("{}:{real}", s.dir.path().display());
+    // Hold the launcher's call for its scope until the caller has its limit.
+    let (asked, limited) = (Gate::new(), Gate::new());
+    let held = {
+        let (asked, limited) = (asked.clone(), limited.clone());
+        Rule::on("StartTransientUnit")
+            .and(|call| call.args.contains("fast-gate launch late-limit+") && scope(call))
+            .before(move |_| {
+                asked.open();
+                assert!(
+                    limited.wait_for(Duration::from_secs(60)),
+                    "the limit never came"
+                );
+            })
+    };
+    let bus = FakeSystemd::start(vec![held]).expect("fake bus");
     let args = [
         "queue",
         "exec",
@@ -257,32 +255,21 @@ PATH="$FG_REAL_PATH" exec systemd-run "$@"
         "-c",
         r#"d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); cat "${d%/*}/memory.max""#,
     ];
-    let (gate, input) = held::Gate::new();
-    let child = cap
-        .with_env(
-            &s,
-            "infinity",
-            &args,
-            &[("PATH", &path), ("FG_REAL_PATH", &real)],
-        )
-        .stdin(input)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("runs");
-    let mut pending = PendingCap {
-        gate,
-        child: Some(child),
-    };
-    pending.gate.ready();
+    let mut pending = Pending(Some(
+        cap.with_env(&s, "infinity", &args, &bus.env())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("runs"),
+    ));
+    assert!(
+        asked.wait_for(Duration::from_secs(60)),
+        "no scope was asked for"
+    );
     cap.set("2G");
-    pending.gate.send(b"limit-set\n");
-    let out = pending
-        .child
-        .take()
-        .expect("starter")
-        .wait_with_output()
-        .expect("finished");
+    limited.open();
+    let child = pending.0.take().expect("starter");
+    let out = child.wait_with_output().expect("finished");
     assert!(out.status.success(), "{}", stderr(&out));
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     let log = doc["exec"]["output"].as_str().expect("log");

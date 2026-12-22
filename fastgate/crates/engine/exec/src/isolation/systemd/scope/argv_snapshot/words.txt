@@ -1,36 +1,15 @@
 == target scope, no variables
-| systemd-run
---
-| --user
---
-| --scope
---
-| --quiet
---
-| --property=IOAccounting=yes
---
-| --collect
---
-| -p
---
-| OOMPolicy=continue
---
-| --expand-environment=no
---
-| --unit=wnlphaufr6m9
---
-| --description=fastgate 20261210-0000-fixture/3
---
-| --slice=app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice
---
-| --
---
 | bash
 --
 | -p
 --
 | -c
 --
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
 | check_scope() {
 |   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
 |   local -a rows=()
@@ -53,12 +32,6 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
-| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
-| acknowledge() {
-|   local reply
-|   IFS= read -r reply
-| }
-| acknowledge || exit 125
 | check_name() {
 |   local attrs
 |   if attrs=$(declare -p "$1" 2>/dev/null); then
@@ -85,38 +58,17 @@
 --
 
 == start in a slice
-| systemd-run
---
-| --user
---
-| --scope
---
-| --quiet
---
-| --property=IOAccounting=yes
---
-| --collect
---
-| -p
---
-| OOMPolicy=continue
---
-| --expand-environment=no
---
-| --unit=w997mdtibcj3
---
-| --description=fastgate 20261210-0000-fixture/4
---
-| --slice=app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
---
-| --
---
 | bash
 --
 | -p
 --
 | -c
 --
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
 | check_scope() {
 |   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
 |   local -a rows=()
@@ -139,12 +91,6 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
-| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
-| acknowledge() {
-|   local reply
-|   IFS= read -r reply
-| }
-| acknowledge || exit 125
 | export -n FASTGATE_GUARD_V_0 || exit 125
 | export -n FASTGATE_GUARD_V_1 || exit 125
 | check_name() {
@@ -175,38 +121,17 @@
 --
 
 == isolated start in a slice
-| systemd-run
---
-| --user
---
-| --scope
---
-| --quiet
---
-| --property=IOAccounting=yes
---
-| --collect
---
-| -p
---
-| OOMPolicy=continue
---
-| --expand-environment=no
---
-| --unit=wlttsdfcculq
---
-| --description=fastgate 20261210-0000-fixture/4
---
-| --slice=app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
---
-| --
---
 | bash
 --
 | -p
 --
 | -c
 --
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
 | check_scope() {
 |   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
 |   local -a rows=()
@@ -229,12 +154,6 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
-| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
-| acknowledge() {
-|   local reply
-|   IFS= read -r reply
-| }
-| acknowledge || exit 125
 | export -n FASTGATE_GUARD_V_0 || exit 125
 | export -n FASTGATE_GUARD_V_1 || exit 125
 | check_name() {

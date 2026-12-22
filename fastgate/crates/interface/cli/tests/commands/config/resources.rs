@@ -1,5 +1,15 @@
 use super::*;
 
+/// What the services of most fixtures are charged. They are small scripts, and the default of 1 GiB
+/// for each copy would ask for more than the run of these tests may have left.
+const LIGHT_SERVICE: &str = "64MiB";
+
+/// Sets what fastgate charges for a service that names no size of its own.
+fn container_memory(p: &Project, size: &str) {
+    let text = format!("[resources]\ncontainer-memory='{size}'\n");
+    common::write(p.home.path(), ".fastgate/fastgate.toml", &text);
+}
+
 fn example() -> Project {
     Project::new(&[
         ("fastgate.toml", ""),
@@ -268,6 +278,9 @@ mod cleanup;
 
 #[cfg(target_os = "linux")]
 mod live;
+
+#[cfg(target_os = "linux")]
+mod manager;
 
 #[cfg(target_os = "linux")]
 mod prepare;

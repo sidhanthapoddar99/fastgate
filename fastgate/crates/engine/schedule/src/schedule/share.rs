@@ -49,7 +49,7 @@ impl Walk<'_> {
         let floor = self.floor(&w.ticket).max(1);
         let least = w.ticket.ask.threads_min;
         let mut ahead = self.clone();
-        ahead.start(w, least, self.room.settled(&w.ticket));
+        ahead.start(w, least, self.settled(w));
         let mut widest = vec![offered];
         let mut memories = Vec::new();
         for (other, budget) in behind {
@@ -61,8 +61,8 @@ impl Walk<'_> {
             if flexible(&other.ticket).is_none() || ahead.check(other).is_err() {
                 continue;
             }
-            let memory = ahead.room.settled(&other.ticket);
-            memories.push(ahead.room.incremental(&other.ticket));
+            let memory = ahead.settled(other);
+            memories.push(ahead.room.incremental(&other.ticket, ahead.bound(other)));
             ahead.start(other, ask.threads_min, memory);
             widest.push(ask.threads_max);
         }

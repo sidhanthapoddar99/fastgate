@@ -3,7 +3,7 @@
 use fastgate_queue::machine::procs::{exited_within, pin, same_process};
 use fastgate_queue::store::LaunchRecord;
 use rustix::process::{Signal, pidfd_send_signal};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -98,12 +98,6 @@ pub(super) fn hold_script() -> String {
     format!("{ANNOUNCE}IFS= read -r -t 45 line || :")
 }
 
-/// The wrapper may continue only when the test explicitly authorizes it.
-#[allow(dead_code)] // Used by the CLI systemd barrier.
-pub(super) fn barrier_script() -> String {
-    format!("{ANNOUNCE}IFS= read -r -t 45 release && [[ \"$release\" == limit-set ]] || exit 4")
-}
-
 pub(super) struct Gate {
     stream: UnixStream,
     proof: Option<Processes>,
@@ -162,13 +156,6 @@ impl Gate {
                 launcher,
             }
         })
-    }
-
-    #[allow(dead_code)] // Used by the CLI launch barrier.
-    pub(super) fn send(&self, message: &[u8]) {
-        (&self.stream)
-            .write_all(message)
-            .expect("release the launch barrier");
     }
 
     pub(super) fn release(&self) {

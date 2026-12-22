@@ -1,7 +1,7 @@
 //! A command resource needs fresh evidence before any consumer can reuse a pass.
 mod inputs;
 use super::Run;
-use crate::resource_command::{command, environment, identity, program};
+use crate::resource_command::{Lookup, command, environment, identity, program};
 use fastgate_cache::Unkeyable;
 use fastgate_workspace::config::keys::resource::Bindings;
 use fastgate_workspace::config::keys::resource::ResourceDef;
@@ -105,34 +105,24 @@ impl Run<'_> {
     ) -> Result<(), String> {
         use fastgate_cache::declared;
         let root = &self.loaded.root;
-        let mut launched = env.clone();
-        // Per-instance data cannot choose a reusable toolchain. Only
-        // shims require a fully known environment to resolve a version.
-        let mut dynamic = false;
-        for (k, v) in &cmd.env {
-            match vars.expand(&v.value) {
-                Ok(v) => {
-                    launched.insert(k.clone(), v);
-                }
-                Err(_) => dynamic = true,
-            }
-        }
-        let effective: Vec<_> = launched.iter().map(|(k, v)| (k.into(), v.into())).collect();
-        let which = super::around::which(&self.answers, root, (&effective, &launched));
+        let lookup = Lookup::new(cmd, env, &vars)?;
+        let effective: Vec<_> = lookup
+            .env
+            .iter()
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect();
+        let ask = super::around::which(&self.answers, root, (&effective, &lookup.env));
+        let which = lookup.which(&*ask);
         let search = declared::search(&effective);
-        let tool = program(root, cmd, env, &vars)?;
         let words = crate::resource_command::evidence_words(cmd, &vars);
         let mut tools = super::inner_tools(root, &search, &words)?;
-        paths.insert(PathBuf::from(&tool));
-        tools.insert(tool);
+        // The step starts the first file its search finds. Behind a stand-in that starts nothing
+        // here, only the name leads on to the program.
+        paths.insert(PathBuf::from(program(root, cmd, env, &vars)?));
+        tools.insert(cmd.run.value[0].clone());
         for name in tools {
             let chain = declared::interpreter_chain(&name, until, |name| {
-                declared::program(root, &search, name, &|manager, tool| {
-                    if dynamic {
-                        return Err("variable tool environment".into());
-                    }
-                    which(manager, tool)
-                })
+                declared::program(root, &search, name, &which)
             })
             .map_err(|e| e.0)?;
             paths.extend(chain);

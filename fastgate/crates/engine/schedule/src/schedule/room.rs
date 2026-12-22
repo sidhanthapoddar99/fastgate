@@ -195,11 +195,12 @@ impl Room {
         self.fit_claims(t, threads)
     }
 
-    pub(super) fn incremental(&self, t: &Ticket) -> u64 {
-        self.settled(t).saturating_sub(self.paid.covered(t))
+    /// What `t` takes at least of the machine's free memory. `bound` is as in `settled`.
+    pub(super) fn incremental(&self, t: &Ticket, bound: Option<u64>) -> u64 {
+        self.settled(t, bound).saturating_sub(self.paid.covered(t))
     }
 
-    pub(super) fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
+    pub(super) fn fits(&self, t: &Ticket, bound: Option<u64>) -> Result<u32, Reason> {
         if let Some(reason) = self.alone_blocks(t) {
             return Err(reason);
         }
@@ -213,7 +214,7 @@ impl Room {
             return Err(Reason::Pressure { full10: p });
         }
         // Even a warm job can use its full grant. A forecast cannot fund another grant.
-        let need = self.incremental(t);
+        let need = self.incremental(t, bound);
         if self.live.saturating_sub(as_i64(need)) < self.floor {
             return Err(Reason::Floor {
                 available: self.live.max(0) as u64,

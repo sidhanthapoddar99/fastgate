@@ -4,6 +4,7 @@ mod admission;
 mod helper;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
+use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_queue::{Lease, Store};
@@ -14,6 +15,7 @@ use fastgate_store::Home;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 struct Retired<'a> {
     store: &'a Store,
@@ -64,6 +66,34 @@ struct Row {
     container: Option<String>,
 }
 
+/// A service that another fastgate home of this account left. Only that home can end it.
+#[derive(Serialize)]
+struct Elsewhere {
+    name: String,
+    memory: u64,
+    project: String,
+    worktree: PathBuf,
+    /// A record of an older fastgate does not say it.
+    home: Option<String>,
+}
+
+impl Elsewhere {
+    fn end(&self) -> String {
+        match &self.home {
+            Some(home) if Path::new(home).is_dir() => {
+                let home = quote(home);
+                format!("to end it, run `fastgate resources gc` with FASTGATE_HOME={home}")
+            }
+            Some(home) => format!(
+                "its fastgate home {home} is gone, so no command can end it: end it yourself"
+            ),
+            None => "to end it, run `fastgate resources gc` with FASTGATE_HOME set to the home of \
+                     the run that started it"
+                .to_owned(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Report {
     automatic: bool,
@@ -71,6 +101,7 @@ pub(super) struct Report {
     pressure: bool,
     returned: bool,
     rows: Vec<Row>,
+    elsewhere: Vec<Elsewhere>,
     errors: Vec<Diagnostic>,
     engine: std::cell::OnceCell<Result<Engine, String>>,
 }
@@ -97,6 +128,27 @@ impl Report {
             store.registered_services()?
         };
         self.process(store, root, records, gc, check)?;
+        Ok(())
+    }
+
+    /// Names what the other homes of this account left, for a caller whose own is `home`.
+    pub(super) fn look_elsewhere(
+        &mut self,
+        store: &Store,
+        home: Option<&Home>,
+    ) -> Result<(), Failure> {
+        let own = home.map(root).transpose()?.unwrap_or_default();
+        for (who, keys) in store.abandoned_elsewhere(&Entry::home_prefix(own))? {
+            let services = keys.iter().filter_map(|key| Entry::stated(key));
+            self.elsewhere
+                .extend(services.map(|(name, memory)| Elsewhere {
+                    name,
+                    memory,
+                    project: who.project.clone(),
+                    worktree: who.worktree.clone(),
+                    home: who.home.clone(),
+                }));
+        }
         Ok(())
     }
 
@@ -329,15 +381,28 @@ impl Report {
             );
         }
         if self.rows.is_empty() {
-            text.push_str(if gc {
-                "no abandoned external resources\n"
+            let kind = if gc { "abandoned" } else { "registered" };
+            let whose = if self.elsewhere.is_empty() {
+                ""
             } else {
-                "no registered external resources\n"
-            });
+                " of this home"
+            };
+            let _ = writeln!(text, "no {kind} external resources{whose}");
+        }
+        for service in &self.elsewhere {
+            let _ = writeln!(
+                text,
+                "{}  {}  left by another fastgate home, for {}: {}",
+                service.name,
+                fastgate_base::format::bytes(service.memory),
+                service.worktree.display(),
+                service.end()
+            );
         }
         Outcome::new()
             .text(text)
             .field("resources", &self.rows)
+            .field("elsewhere", &self.elsewhere)
             .diagnostics(self.errors)
     }
 }

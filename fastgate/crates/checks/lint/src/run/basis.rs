@@ -27,10 +27,35 @@ pub struct Basis {
 
 /// The basis of `unit`, which reads `configs`, as one look found them. Every other file counts by
 /// its kind, so an edit of one that the tool never opens keeps the pass.
-/// `None` for a tool whose passes nobody keeps, and for one that could not be read.
-pub fn basis(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Option<Basis> {
-    let reads = tools::pass_reads(unit.tool)?;
-    let (programs, files) = launch::starts(unit, root).ok()?;
+/// `None` for a tool whose passes nobody keeps, and for one that could not be read. An error for a
+/// unit whose passes fastgate would keep if it could look at each program it starts.
+pub fn basis(
+    unit: &Unit,
+    root: &Path,
+    configs: &BTreeSet<String>,
+) -> Result<Option<Basis>, launch::Unseen> {
+    let Some(reads) = tools::pass_reads(unit.tool) else {
+        return Ok(None);
+    };
+    match launch::starts(unit, root) {
+        Ok(launch::Starts {
+            unseen: Some(unseen),
+            ..
+        }) => Err(unseen),
+        Ok(starts) => Ok(seen(unit, root, configs, (reads, starts))),
+        Err(_) => Ok(None),
+    }
+}
+
+fn seen(
+    unit: &Unit,
+    root: &Path,
+    configs: &BTreeSet<String>,
+    (reads, starts): (PassReads, launch::Starts),
+) -> Option<Basis> {
+    let launch::Starts {
+        programs, files, ..
+    } = starts;
     let mut plain = unit.clone();
     plain.incremental = false;
     let stateless = words(&plain, root, &programs)?;

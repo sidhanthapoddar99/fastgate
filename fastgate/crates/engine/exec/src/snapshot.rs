@@ -26,7 +26,7 @@ pub fn check(path: impl AsRef<Path>, now: &str, what: &str) {
 /// Mask only the host's resolved manager helper. Keep every other program path exact.
 pub fn manager_program(program: &OsStr) -> &str {
     match Path::new(program).file_name().and_then(OsStr::to_str) {
-        Some(name @ ("systemd-run" | "busctl"))
+        Some(name @ "busctl")
             if program == fastgate_base::executable::program(name).as_os_str() =>
         {
             name

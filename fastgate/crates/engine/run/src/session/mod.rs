@@ -19,7 +19,6 @@ pub use resources::{
     GenerationGuard, ResourceFault, ResourceGrant, RunServices, SharedRequest, SharedTicket,
     recover_resource, resource_order,
 };
-pub(crate) mod search_path;
 mod steps;
 mod target;
 mod watchers;

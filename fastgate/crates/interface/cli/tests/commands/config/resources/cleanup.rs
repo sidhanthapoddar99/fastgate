@@ -56,6 +56,7 @@ echo stop >> "$STORE/events"
         ),
     ]);
     common::commit(p.dir.path(), "owned store");
+    container_memory(&p, LIGHT_SERVICE);
     let runtime = common::fixture::runtime();
     let scratch = common::scratch_runtime(runtime.path());
     let env = [
@@ -306,6 +307,7 @@ stop:
     });
 }
 
+mod programs;
 mod scripts;
 
 pub(super) mod recovery;

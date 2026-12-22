@@ -39,6 +39,76 @@ fn memory_follows_the_threads_that_were_granted() {
     assert_eq!(grants(&plan), [(6, 12)]);
 }
 
+/// The first run has every thread and uses few of them. Its idle threads are lent, so the memory it
+/// was given beyond its ask must leave room for a run that borrows them.
+#[test]
+fn a_run_alone_leaves_room_for_the_next_one_to_borrow_its_idle_threads() {
+    let mut m = Machine::fixed(32, 64 * GIB, 59 * GIB);
+    let mut budget = budget(&m);
+    let mut first = growing("first", (1, u32::MAX), 0);
+    first.ask.grow.as_mut().expect("grows").most = budget.memory;
+    let plan_of = |m: &Machine, budget: &Budget, leases: &[Live], t: Ticket| {
+        plan(budget, m, leases, &keeping(budget, vec![t]), 1_000)
+    };
+    let started = plan_of(&m, &budget, &[], first.clone());
+    let [(24, memory)] = grants(&started)[..] else {
+        panic!("it starts with every thread: {started:?}")
+    };
+    let mut held = live(first, 24);
+    held.lease.grant.memory = memory * GIB;
+    held.memory_now = Some(10 * GIB);
+    held.cpu_threads = Some(2.0);
+    m.memory_available -= 10 * GIB;
+    m.busy_threads = 2.0;
+    m.cpu_window_ms = Some(1_000);
+    budget.starve_after_ms = u64::MAX;
+    let next = ticket("next", "q", Class::Edit, (1, 1), 4, 1);
+    let beside = plan_of(&m, &budget, &[held], next);
+    assert_eq!(
+        granted(&beside),
+        [("next".into(), 1)],
+        "{memory} {beside:?}"
+    );
+}
+
+/// At the machine, the project's share, the checkout's share and a cgroup above the run, a grant
+/// takes at most half of what is free there above its ask.
+#[test]
+fn growth_takes_at_most_half_of_what_is_free_at_every_level() {
+    let whole = |edit: &dyn Fn(&mut Ticket)| {
+        let mut ticket = growing("a", (24, 24), 0);
+        ticket.ask.grow.as_mut().expect("grows").most = 100 * GIB;
+        edit(&mut ticket);
+        ticket
+    };
+    let floor = budget(&machine()).floor;
+    let small = Machine::fixed(32, 128 * GIB, floor + 40 * GIB);
+    assert_eq!(grants(&run(&small, &[], vec![whole(&|_| {})])), [(24, 24)]);
+    let shares: [&dyn Fn(&mut Ticket); 2] = [
+        &|t| (t.cap.threads, t.cap.memory) = (Some(24), Some(20 * GIB)),
+        &|t| (t.checkout_cap.threads, t.checkout_cap.memory) = (Some(24), Some(20 * GIB)),
+    ];
+    for share in shares {
+        let plan = run(&machine(), &[], vec![whole(share)]);
+        assert_eq!(grants(&plan), [(24, 14)]);
+    }
+    let dir = PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice");
+    let mut ticket = whole(&|_| {});
+    ticket.bounds = vec![dir.clone()];
+    let read = Ok(CgroupMemory {
+        max: 24 * GIB,
+        used: 4 * GIB,
+    });
+    let waiter = Waiter {
+        ticket,
+        bounds: vec![Bound { dir, read }],
+        waits: true,
+    };
+    let m = machine();
+    let plan = plan(&budget(&m), &m, &[], &[waiter], 1_000);
+    assert_eq!(grants(&plan), [(24, 14)]);
+}
+
 /// 20 GiB stay free past the floor. The first run takes half of the threads, so it leaves half
 /// of the memory, and a run beside it starts as it did before grants could grow.
 #[test]
@@ -107,7 +177,8 @@ fn growth_stays_inside_a_cgroup_above_the_run() {
     let m = machine();
     let waiters = [under("a", 0), under("b", 1)];
     let plan = plan(&budget(&m), &m, &[], &waiters, 1_000);
-    assert_eq!(grants(&plan), [(12, 10), (12, 10)]);
+    // The second takes its ask and half of the 10 GiB the first one left.
+    assert_eq!(grants(&plan), [(12, 10), (12, 9)]);
 }
 
 /// The earlier run needs more than is free now. The one that passes it may not take the memory
@@ -154,6 +225,44 @@ fn an_ask_for_the_whole_budget_starts_while_the_system_holds_a_little() {
     assert_eq!(granted(&start(26 * GIB, &whole)), None);
 }
 
+/// The same where a container's own limit, and not the machine, holds the little: 1 GiB, of which
+/// other programs in it always use some.
+#[test]
+fn an_ask_for_a_whole_container_starts_while_others_in_it_hold_a_little() {
+    const MIB: u64 = 1 << 20;
+    let start = |used: u64, edit: &dyn Fn(&mut Ticket)| {
+        let mut ticket = growing("a", (1, 1), 0);
+        ticket.ask.memory = 896 * MIB;
+        edit(&mut ticket);
+        let dir = PathBuf::from("/sys/fs/cgroup");
+        ticket.bounds = vec![dir.clone()];
+        let read = Ok(CgroupMemory {
+            max: 1024 * MIB,
+            used: used * MIB,
+        });
+        let bounds = vec![Bound { dir, read }];
+        let waiter = Waiter {
+            ticket,
+            bounds,
+            waits: true,
+        };
+        let m = machine();
+        match &plan(&budget(&m), &m, &[], &[waiter], 1_000).entries[0].1 {
+            Verdict::Granted { memory, .. } => Some(*memory / MIB),
+            Verdict::Waits { reason, .. } => {
+                assert!(matches!(reason, Reason::Cgroup { .. }), "{reason:?}");
+                None
+            }
+        }
+    };
+    assert_eq!(start(100, &|_| {}), Some(896));
+    assert_eq!(start(170, &|_| {}), Some(854));
+    // Less than three quarters of its ask is free.
+    assert_eq!(start(400, &|_| {}), None);
+    // A person's own number is never lowered.
+    assert_eq!(start(170, &|t| t.ask.grow = None), None);
+}
+
 #[test]
 fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     let m = machine();
@@ -171,6 +280,15 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     assert_eq!(limit(&own, &[]), 2);
     own.lease.grant.memory = 32 * GIB;
     assert_eq!(limit(&own, &[]), 24);
+    // Also where one run could be given more, but not with less than that.
+    if let Some(growth) = &mut own.lease.ticket.ask.grow {
+        growth.most = 100 * GIB;
+        growth.base = 4 * GIB;
+    }
+    assert_eq!(limit(&own, &[]), 24);
+    own.lease.grant.memory = 30 * GIB;
+    assert_eq!(limit(&own, &[]), 15);
+    own.lease.grant.memory = 32 * GIB;
     let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
     assert_eq!(limit(&own, &[peer]), 4);
     own.lease.ticket.cap.threads = Some(3);

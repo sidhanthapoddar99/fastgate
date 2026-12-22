@@ -290,7 +290,8 @@ pub(in crate::commands::native_check) fn check(
     stored.extend(names(&carried));
     let units = joined([fresh, shared, answered]);
     let (outcome, credited) = report(units, &skipped, settled);
-    let mut outcome = outcome.diagnostics(scheduled.warnings);
+    let unkept = ground.iter().flat_map(|ground| ground.warnings());
+    let mut outcome = outcome.diagnostics(scheduled.warnings.into_iter().chain(unkept));
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }

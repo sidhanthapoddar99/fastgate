@@ -88,6 +88,29 @@ fn the_project_can_keep_tsc() {
     );
 }
 
+/// "No Bun on PATH" would send a person who has one to install another.
+#[test]
+fn a_bun_in_a_private_folder_is_not_started_and_the_note_names_the_folder() {
+    if guard_off() {
+        return;
+    }
+    let mut project = project();
+    let private = project.root().join(".git/.cswap");
+    fs::rename(project.root().join(".git/bin"), &private).expect("a private folder");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(private).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(dirs).expect("a PATH");
+    project.env = vec![("PATH", path.into())];
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(bun_calls(&project), 0, "{doc:#}");
+    let notes = notes(&doc);
+    assert!(
+        notes.contains(".git/.cswap") && notes.contains("holds `bun`"),
+        "{doc:#}"
+    );
+}
+
 #[test]
 fn a_tsc_target_stays_on_tsc_and_says_why() {
     if guard_off() {
