@@ -28,7 +28,7 @@ pub(super) fn allowance(lease: &Lease, builds: &BuildFolder, copies: u64) -> All
 fn left(grant: u64, copies: u64, whole: bool, threads: u32) -> Allowance {
     let job = fastgate_lang_rust::jobs::JOB_BYTES;
     let rest = grant.saturating_sub(copies);
-    if rest == 0 {
+    if copies > 0 && rest == 0 {
         let (memory, most) = (0, None);
         return Allowance { memory, most };
     }
@@ -77,6 +77,8 @@ fn services_in_the_runs_own_grant_leave_room_for_one_job_and_one_case() {
     assert_eq!(all(GIB, 0, false), (2 * GIB, Some(GIB / 4)));
     assert_eq!(all(16 * GIB, 0, true), (16 * GIB, None));
     assert_eq!(all(GIB, 0, true), (GIB, None));
+    assert_eq!(all(0, 0, false), (2 * GIB, Some(GIB / 4)));
+    assert_eq!(all(0, 0, true), (0, None));
     assert_eq!(
         all(16 * GIB, 6 * GIB, false),
         (10 * GIB, Some(10 * GIB / 8))
