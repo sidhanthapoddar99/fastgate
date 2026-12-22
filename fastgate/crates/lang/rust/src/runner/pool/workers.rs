@@ -164,7 +164,6 @@ impl<'e> Desk<'e> {
             self.unused(launch);
             return true;
         };
-        let _runs = clock::running();
         let fault = doctests.run(launch, &|| self.queue.stopped());
         let whole = fault.is_none();
         if let Some(why) = fault {
@@ -203,7 +202,6 @@ impl<'e> Desk<'e> {
     fn one(&self, case: &Case, launch: Launch, send: &mpsc::SyncSender<Msg>) -> bool {
         let (pool, queue) = (self.pool, self.queue);
         let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
-        let _runs = clock::running();
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
         // A case stopped before its launch started nothing, so its slot goes back.
         let unstarted = |launch: Launch, why: Diagnostic| {

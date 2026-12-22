@@ -157,7 +157,7 @@ impl Table {
                 beside,
             } => Ok(Long::Build {
                 width: width.max(1),
-                slots,
+                slots: slots.min(self.slots),
                 each,
                 beside: self.allowance.charge(beside),
             }),
@@ -218,7 +218,7 @@ impl Table {
             } => {
                 let jobs = self.build_jobs(width, each, beside);
                 Room {
-                    slots: slots.min(self.slots),
+                    slots,
                     bytes: u64::from(jobs) * each,
                     jobs,
                 }

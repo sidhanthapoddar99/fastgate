@@ -109,6 +109,8 @@ struct World {
     at: Vec<At>,
     workers: BTreeMap<&'static str, Worker>,
     lost: bool,
+    /// The threads of the run's lease before it shrinks.
+    threads: u32,
     /// Whether the run's lease has not shrunk yet.
     wide: bool,
 }
@@ -126,6 +128,7 @@ fn is_build(ask: &Ask<'_>) -> bool {
 impl World {
     fn new(table: Table, actors: &[Actor]) -> Self {
         Self {
+            threads: table.slots,
             table,
             at: vec![At::Asks; actors.len()],
             workers: actors.iter().map(|(m, _)| (*m, Worker::Lives)).collect(),
@@ -245,6 +248,7 @@ impl World {
         let (bytes, slots) = used.fold((0, 0), |(b, s), room| (b + room.bytes, s + room.slots));
         assert!(bytes <= self.table.allowance.memory, "{bytes}: {self:?}");
         assert!(slots <= self.table.slots, "{slots}: {self:?}");
+        assert!(self.table.slots <= self.threads, "it grew: {self:?}");
         let builds = actors.iter().zip(&self.at);
         let builds = builds.filter(|((_, ask), at)| is_build(ask) && matches!(at, At::Runs(_)));
         assert!(builds.count() <= 1, "two builds run: {self:?}");

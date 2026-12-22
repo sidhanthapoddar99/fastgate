@@ -52,13 +52,17 @@ pub(in crate::runner) struct Launch {
     counted: Counted,
 }
 
-/// One launch among those of its target, until this is dropped.
+/// One launch among those of its target, until this is dropped. The target runs so long, so its
+/// clock goes on.
 #[derive(Debug)]
-pub(in crate::runner) struct Counted(Arc<AtomicU32>);
+pub(in crate::runner) struct Counted {
+    launches: Arc<AtomicU32>,
+    _runs: clock::Running,
+}
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        self.launches.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -211,7 +215,10 @@ impl Asker<'_> {
         Ok(Some(Launch {
             job: grant.as_ref().map_or(job.is_some(), Grant::is_job),
             grant,
-            counted: Counted(Arc::clone(&target.launches)),
+            counted: Counted {
+                launches: Arc::clone(&target.launches),
+                _runs: clock::running(),
+            },
         }))
     }
 

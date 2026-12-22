@@ -96,6 +96,19 @@ fn a_wait_ends_when_it_is_stopped_or_the_time_is_up() {
     assert!(late.expect("an answer").is_none());
 }
 
+/// Whatever holds the launch, a listing beside the build of others included, is on the target's own
+/// time.
+#[test]
+fn a_launch_keeps_the_targets_clock_going_while_another_part_waits() {
+    let (_dir, [target]) = members(2, [2]);
+    let _waits = clock::waiting();
+    let launch = got(&target.asker()).expect("a free slot");
+    let (began, time) = (clock::now(), Duration::from_millis(30));
+    std::thread::sleep(time);
+    assert!(clock::now().duration_since(began) >= time);
+    end(launch);
+}
+
 /// The part of a target that lists its programs waits for a slot. Its case workers have nothing to
 /// start yet, and that takes no place from the listing.
 #[test]

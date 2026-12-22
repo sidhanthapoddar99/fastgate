@@ -702,7 +702,7 @@ impl Driver<'_, '_> {
         let (active, parallel) = (batch.held(), self.parallel_for(batch));
         let is_rust = |id: &&JobId| self.is_rust(id);
         if !parallel && ready.peek().is_some_and(is_rust) {
-            let first = ready.next().filter(|_| batch.active.is_empty());
+            let first = ready.next().filter(|_| active.is_empty());
             return self.rust_widths(batch, first.into_iter());
         }
         let (rust, suites): (Vec<_>, Vec<_>) = ready.partition(is_rust);
