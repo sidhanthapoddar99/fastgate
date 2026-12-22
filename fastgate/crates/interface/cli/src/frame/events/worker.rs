@@ -94,9 +94,24 @@ impl<'a> Channel<'a> {
         started.observe_command(move |pid, birth| self.read(pid, birth));
     }
 
+    /// Runs `work`, which waits for a worker and calls its argument with the worker at each look.
+    /// The channel is read at each look and once more after `work`, because a worker that ends
+    /// between two looks leaves what it sent last, such as its target's end, unread.
+    pub(crate) fn follow<T>(&mut self, work: impl FnOnce(&mut dyn FnMut(u32, u64)) -> T) -> T {
+        let mut worker = None;
+        let done = work(&mut |pid, birth| {
+            worker = Some((pid, birth));
+            self.read(pid, birth);
+        });
+        if let Some((pid, birth)) = worker {
+            self.read(pid, birth);
+        }
+        done
+    }
+
     /// Reads what the worker sent since the last poll and delivers each whole line. True once
     /// the channel is done: the worker closed it, or sent something it may not.
-    pub(crate) fn read(&mut self, pid: u32, birth: u64) -> bool {
+    fn read(&mut self, pid: u32, birth: u64) -> bool {
         let drained = self.tail.drain((pid, birth));
         for line in &drained.lines {
             if !self.accept_line(line) {
