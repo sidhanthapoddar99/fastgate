@@ -151,11 +151,13 @@ fn gate_and_native_plans_cannot_be_run_workers() {
     for plan in [
         WorkerPlan::Native {
             binding: "b".into(),
+            drawn: Default::default(),
         },
         WorkerPlan::Gate {
             databases: None,
             binding: "b".into(),
             answered: Default::default(),
+            drawn: Default::default(),
         },
     ] {
         let mut selection = vec!["t".to_owned()];

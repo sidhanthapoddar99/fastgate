@@ -7,8 +7,9 @@ pub(super) mod pick;
 mod probe;
 mod worker;
 
-pub(super) use gate::{SharedClippy, borrowed_rung};
+pub(super) use gate::{RungEnd, SharedClippy, borrowed_rung};
 pub(super) use probe::drift;
+pub(super) use worker::Scoped;
 
 use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};

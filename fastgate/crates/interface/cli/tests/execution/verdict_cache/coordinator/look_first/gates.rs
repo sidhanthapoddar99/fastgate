@@ -3,8 +3,8 @@
 
 use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
-use super::busy::{Busy, piped};
-use super::{at_once, edit, tickets};
+use super::{at_once, edit};
+use crate::common::busy::{Busy, piped, tickets};
 use crate::common::{assert_json_exit, assert_reused, commit, conforms, target};
 use std::fs;
 

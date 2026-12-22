@@ -1,6 +1,7 @@
 //! The folder where the Rust tests of a workspace build, for the workspace's Clippy units: what both
 //! need is then compiled once.
 
+use crate::inputs::Surroundings;
 use fastgate_base::path::{canonical, lexical};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Run;
@@ -14,8 +15,9 @@ use std::time::Duration;
 const STAMPS_AGE: Duration = Duration::from_millis(20);
 
 /// For each Cargo workspace that one of `units` checks, by its folder, where all of its tests in
-/// `runs` build. A workspace whose tests build in several folders, or in one that Clippy may not
-/// use, has none. A missing folder is made here, before anything watches the checkout.
+/// `runs` build. A workspace whose tests build in several folders, in one that Clippy may not use, or
+/// from other surroundings than Clippy's, has none. A missing folder is made here, before anything
+/// watches the checkout.
 pub fn of_tests<'a>(
     root: &Path,
     units: impl Iterator<Item = &'a Unit>,
@@ -28,7 +30,12 @@ pub fn of_tests<'a>(
     if places.is_empty() {
         return BTreeMap::new();
     }
+    let around: BTreeMap<&PathBuf, Option<Surroundings>> = places
+        .iter()
+        .map(|place| (place, Surroundings::of(place, &BTreeMap::new()).ok()))
+        .collect();
     let mut found: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
+    let mut apart = BTreeSet::new();
     for run in runs {
         let paths = match crate::builds::disk_paths(root, run) {
             None => continue,
@@ -43,10 +50,17 @@ pub fn of_tests<'a>(
         let Ok(workspace) = canonical(workspace) else {
             continue;
         };
-        if places.iter().any(|place| place.starts_with(&workspace)) && marked(&workspace) {
-            found.entry(workspace).or_default().insert(lexical(target));
+        match clippy_builds_alike(&around, &workspace, (root, run)) {
+            Some(alike) if marked(&workspace) => {
+                if !alike {
+                    apart.insert(workspace.clone());
+                }
+            }
+            _ => continue,
         }
+        found.entry(workspace).or_default().insert(lexical(target));
     }
+    found.retain(|workspace, _| !apart.contains(workspace));
     let Ok(root) = canonical(root) else {
         return BTreeMap::new();
     };
@@ -63,6 +77,27 @@ pub fn of_tests<'a>(
         std::thread::sleep(STAMPS_AGE);
     }
     usable
+}
+
+/// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
+/// of `run`. `None` when no unit is there. What cannot be read is not the same, and neither is a
+/// test build under a `wrap`, which can set anything.
+fn clippy_builds_alike(
+    units: &BTreeMap<&PathBuf, Option<Surroundings>>,
+    workspace: &Path,
+    (root, run): (&Path, &Run),
+) -> Option<bool> {
+    let inside = units
+        .iter()
+        .filter(|(place, _)| place.starts_with(workspace));
+    let mut inside = inside.map(|(_, around)| around).peekable();
+    inside.peek()?;
+    if !run.wrap.is_empty() {
+        return Some(false);
+    }
+    let tests = canonical(run.cwd.as_deref().unwrap_or(root)).ok();
+    let tests = tests.and_then(|cwd| Surroundings::of(&cwd, &run.env).ok());
+    Some(inside.all(|unit| matches!((unit, &tests), (Some(unit), Some(tests)) if unit.same(tests))))
 }
 
 /// Whether a Clippy that runs in `place` leaves Cargo's marker in its build folder. A scan of the

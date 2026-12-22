@@ -53,8 +53,7 @@ impl Room {
     /// granted thread brings its own memory, but at every level no more than its equal part of
     /// what is free there, so the threads that stay free keep memory for the next run. `bound` is
     /// the least room a cgroup above the run leaves, and `kept` what the runs that start with it need
-    /// at least. Past the usual most a grant takes at most half of what is free at any level, so the
-    /// runs that start after it find memory too. A child keeps what it asked for, because its
+    /// at least. A child keeps what it asked for, because its
     /// enclosing grant is what its peers share.
     pub(in crate::schedule) fn grown(
         &self,
@@ -79,23 +78,22 @@ impl Room {
             (project.map(|p| &p.total), t.cap),
             (checkout, t.checkout_cap),
         ];
-        let levels = shares
+        shares
             .into_iter()
             .map(|(share, cap)| share.unwrap_or(&empty).free(cap, &self.budget, t))
             .map(|(free, memory)| Free {
                 memory,
                 threads: free.min(self.threads),
             })
-            .chain([machine]);
-        let by_threads = growth
-            .base
-            .saturating_add(growth.per_thread.saturating_mul(u64::from(threads)));
-        let (grown, half) = levels.fold((by_threads, growth.wide), |(grown, half), free| {
-            let room = u64::try_from(free.memory).unwrap_or(0);
-            (grown.min(free.part(threads)), half.min(room / 2))
-        });
-        grown
-            .min(growth.most.max(half))
+            .chain([machine])
+            .map(|free| free.part(threads))
+            .fold(
+                growth
+                    .base
+                    .saturating_add(growth.per_thread.saturating_mul(u64::from(threads))),
+                u64::min,
+            )
+            .min(growth.most)
             .min(u64::try_from(memory).unwrap_or(0).saturating_sub(kept))
             .max(asked)
     }
