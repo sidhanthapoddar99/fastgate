@@ -962,6 +962,7 @@ dependencies = [
  "tempfile",
  "toml",
  "winsafe",
+ "zbus",
 ]
 
 [[package]]

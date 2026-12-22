@@ -21,7 +21,6 @@ fn assert_one_stop(mode: &str) {
     let root = tempfile::tempdir().expect("fixture");
     let dir = root.path();
     fs::create_dir(dir.join("owned")).expect("linked original cgroup");
-    rerun::host_client(dir, "busctl");
     let bus = FakeSystemd::start(vec![
         Rule::on("Kill")
             .and(|call| call.path == OBJECT && call.args == r#"("all", 9)"#)

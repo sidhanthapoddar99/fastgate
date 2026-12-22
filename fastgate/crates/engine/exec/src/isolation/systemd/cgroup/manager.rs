@@ -7,7 +7,8 @@
 //! up and stopped through the same manager from every other login. Another manager would truthfully
 //! say that it holds no such unit, and a live unit would count as gone.
 
-use crate::isolation::systemd::client::{self, properties, property};
+use crate::isolation::systemd::bus::properties;
+use crate::isolation::systemd::client::{self, property};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -84,13 +85,8 @@ pub(crate) fn guarded_until(deadline: Instant) -> Result<GuardedManager, String>
     // The existing root slice exposes the same property as the transient slices.
     // Query the running manager before any claim is recorded or any unit is submitted.
     let required = "the memory guard requires systemd 251 or newer with ControlGroupId";
-    let reply = properties(
-        &mut user_command("systemctl"),
-        "-.slice",
-        &["ControlGroupId"],
-        deadline,
-    )
-    .map_err(|why| format!("{required}: {why}"))?;
+    let reply = properties("-.slice", &["ControlGroupId"], deadline)
+        .map_err(|why| format!("{required}: {why}"))?;
     property(&reply, "ControlGroupId")
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or_else(|| format!("{required}; the user manager did not supply the property"))?;

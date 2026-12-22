@@ -1,6 +1,8 @@
 use super::*;
 use crate::isolation::ownership::description;
-use crate::isolation::systemd::cgroup::manager;
+use crate::isolation::systemd::cgroup::manager::{self, user_command};
+use crate::isolation::systemd::cgroup::transient;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::time::{Duration, Instant};
 
 fn slice(run: &str) -> Slice {
@@ -9,11 +11,25 @@ fn slice(run: &str) -> Slice {
 
 #[test]
 fn a_question_without_an_answer_settles_nothing() {
-    let mut busctl = Command::new("/bin/sh");
-    busctl.args(["-c", "echo 'Call failed: Connection timed out' >&2; exit 1"]);
-    let settled = slice("settle-fixture").settle_with(busctl, &description("r1+1.ack"));
-    let why = settled.expect_err("no answer proves nothing");
-    assert!(why.contains("Connection timed out"), "{why}");
+    const CHILD: &str = "FG_TEST_UNANSWERED_SETTLE";
+    if std::env::var_os(CHILD).is_some() {
+        let settled = slice("settle-fixture").settle_submission(&description("r1+1.ack"));
+        let why = settled.expect_err("no answer proves nothing");
+        assert!(why.contains("did not say whether it holds"), "{why}");
+        return;
+    }
+    let timed_out = Answer::error("org.freedesktop.DBus.Error.NoReply", "Connection timed out");
+    for answer in [Answer::Drop, timed_out] {
+        let bus = FakeSystemd::start(vec![Rule::any().answer(answer)]).expect("fake bus");
+        let name = "a_question_without_an_answer_settles_nothing";
+        let output = bus
+            .point(&mut crate::rerun::again(module_path!(), name))
+            .env(CHILD, "1")
+            .output()
+            .expect("settle through a manager that does not say");
+        crate::rerun::passed(&output, name);
+        assert_eq!(bus.calls_to("GetUnit").len(), 1);
+    }
 }
 
 #[test]
@@ -57,7 +73,7 @@ fn real_systemd_settles_an_absent_nested_slice_and_starts_no_parent() {
 }
 
 fn held(unit: &str) -> Result<bool, String> {
-    transient::holds(user_command("busctl"), client::deadline(), unit)
+    bus::holds(unit, client::deadline())
 }
 
 /// Units this test leaves in the user manager, stopped and forgotten however it ends.

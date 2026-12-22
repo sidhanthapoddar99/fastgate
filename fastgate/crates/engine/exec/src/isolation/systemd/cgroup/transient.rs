@@ -1,6 +1,7 @@
 //! StartTransientUnit through `busctl --user`: the one call's words, and what the manager's
-//! reply proves. Each caller chooses the unit's properties and how it runs the client. The
-//! question whether the manager holds a unit goes the same way.
+//! reply proves. It takes a process of its own, unlike every other call to the manager, because a
+//! caller can hand that process a lock, which then outlives a killed caller for as long as the
+//! request can still be sent.
 
 use crate::isolation::systemd::client::{
     Capture, RunError, bus_connect_refusal, busctl_timeout, manager_refusal, manual_job_refusal,
@@ -17,30 +18,7 @@ const AUTH_REQUIRED: &str = "Access denied as the requested operation requires i
 /// Adds the words that start the transient unit `name` with `properties`, each a name, a D-Bus
 /// type and a value, in one call that fails rather than replace a unit of that name. The unit
 /// leaves no drop-in file behind and goes away when it stops.
-pub fn call(cmd: &mut Command, deadline: Instant, name: &str, properties: &[[&str; 3]]) {
-    call_with_lists(cmd, deadline, name, properties, &[]);
-}
-
-/// As [`call`], with extra string-array (`as`) properties such as `BindsTo` and `After`.
-pub fn call_with_lists(
-    cmd: &mut Command,
-    deadline: Instant,
-    name: &str,
-    properties: &[[&str; 3]],
-    lists: &[(&str, &[&str])],
-) {
-    let count = properties.len() + lists.len();
-    manager_call(cmd, deadline, ["StartTransientUnit", "ssa(sv)a(sa(sv))"])
-        .args([name, "fail", &count.to_string()])
-        .args(properties.iter().flatten());
-    for (key, items) in lists {
-        cmd.args([*key, "as", &items.len().to_string()])
-            .args(*items);
-    }
-    cmd.arg("0");
-}
-
-fn manager_call<'a>(cmd: &'a mut Command, deadline: Instant, method: [&str; 2]) -> &'a mut Command {
+fn call(cmd: &mut Command, deadline: Instant, name: &str, properties: &[[&str; 3]]) {
     cmd.args([
         "--user",
         &busctl_timeout(deadline),
@@ -48,8 +26,14 @@ fn manager_call<'a>(cmd: &'a mut Command, deadline: Instant, method: [&str; 2]) 
         "org.freedesktop.systemd1",
         "/org/freedesktop/systemd1",
         "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        name,
+        "fail",
+        &properties.len().to_string(),
     ])
-    .args(method)
+    .args(properties.iter().flatten())
+    .arg("0");
 }
 
 /// Makes the call with `cmd`, a bare `busctl`, and returns how it ended and what it wrote.
@@ -60,27 +44,6 @@ pub fn submit(
     properties: &[[&str; 3]],
 ) -> Result<(ExitStatus, Vec<u8>), RunError> {
     call(&mut cmd, deadline, name, properties);
-    run(cmd, deadline)
-}
-
-/// Whether the manager holds a unit named `name`, in any state, asked with `cmd`, a bare `busctl`.
-/// The manager answers one bus's requests in order, so the answer counts every start sent before.
-pub fn holds(mut cmd: Command, deadline: Instant, name: &str) -> Result<bool, String> {
-    manager_call(&mut cmd, deadline, ["GetUnit", "s"]).arg(name);
-    let (status, stderr) = run(cmd, deadline).map_err(|why| why.into_io().to_string())?;
-    if status.success() {
-        return Ok(true);
-    }
-    if manager_refusal(status, &stderr) == Some(&format!("Unit {name} not loaded.")) {
-        return Ok(false);
-    }
-    let failure = failure("GetUnit", status, &stderr);
-    Err(format!(
-        "systemd did not say whether it holds {name}: {failure}"
-    ))
-}
-
-fn run(mut cmd: Command, deadline: Instant) -> Result<(ExitStatus, Vec<u8>), RunError> {
     plain_busctl_stderr(&mut cmd);
     run_tracked_until(&mut cmd, Capture::Stderr, deadline)
 }

@@ -1,8 +1,9 @@
 //! A stand-in for the user's systemd bus, for tests. A program started with
 //! `XDG_RUNTIME_DIR` set to [`FakeSystemd::runtime`] reaches it through the standard addresses, and
 //! a test build of fastgate only through [`MANAGER_ENV`], because it ignores that variable:
-//! `busctl` through the folder's `bus`, where the fake serves the bus itself, and `systemctl` and
-//! `systemd-run` through `systemd/private`, which leads to the real user manager. The fake
+//! a bus client, such as fastgate itself or `busctl`, through the folder's `bus`, where the fake
+//! serves the bus itself, and `systemctl` and `systemd-run` through `systemd/private`, which leads
+//! to the real user manager. The fake
 //! forwards every call to the real user manager, except the calls a test's [`Rule`] answers,
 //! holds or loses, so the test speaks the real protocol and changes only what it names.
 #![cfg(target_os = "linux")]
@@ -10,7 +11,7 @@
 mod rule;
 mod serve;
 
-pub use rule::{Answer, Call, Gate, Rule};
+pub use rule::{Answer, Call, Gate, Properties, Rule, Value};
 use std::io;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -98,6 +99,11 @@ impl FakeSystemd {
     /// Every call that reached the fake, in order, without the bus's own methods.
     pub fn calls(&self) -> Vec<Call> {
         self.shared.calls()
+    }
+
+    /// How many connections clients have made.
+    pub fn connections(&self) -> u32 {
+        self.shared.greeted()
     }
 
     /// The calls of one method.

@@ -35,6 +35,10 @@ nix.workspace = true
 rustix.workspace = true
 signal-hook.workspace = true
 
+# The messages of the calls to the user's systemd manager.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc.workspace = true
 

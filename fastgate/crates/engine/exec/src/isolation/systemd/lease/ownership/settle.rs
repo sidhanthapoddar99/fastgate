@@ -4,21 +4,15 @@
 //! that the launch left nothing, as long as its client can send no more. The caller proves that.
 
 use super::{Slice, SliceOwnership, client};
-use crate::isolation::systemd::cgroup::manager::user_command;
-use crate::isolation::systemd::cgroup::transient;
+use crate::isolation::systemd::bus;
 use crate::isolation::systemd::client::property;
-use std::process::Command;
 
 impl Slice {
     /// Settles the unproved launch that `claim` describes, and answers as
     /// [`Self::unstarted_ownership`] does: `None` once nothing of it is left, the bound slice that
     /// must still be stopped, or why the launch may yet start. The launch's client must be gone.
     pub fn settle_submission(&self, claim: &str) -> Result<Option<SliceOwnership>, String> {
-        self.settle_with(user_command("busctl"), claim)
-    }
-
-    fn settle_with(&self, cmd: Command, claim: &str) -> Result<Option<SliceOwnership>, String> {
-        if !transient::holds(cmd, client::deadline(), &self.name)? {
+        if !bus::holds(&self.name, client::deadline())? {
             return Ok(None);
         }
         self.settle_held(claim, &self.retirement_properties()?)
