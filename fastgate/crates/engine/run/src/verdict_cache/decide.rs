@@ -13,7 +13,7 @@
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
-use super::{Pending, Run, always_runs, around, boundary, fresh};
+use super::{Pending, Run, around, boundary, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
@@ -31,6 +31,10 @@ const MAX_SNAPSHOT_THREADS: usize = 8;
 
 /// The most ignored folders and files that a note names. A person looks for one they know.
 const UNWATCHED: usize = 20;
+
+/// Why a target that always runs ran although a pass matches it.
+const ONLY_KEPT: &str = "a pass matches, but the target sets `cache-inputs = \"never\"`, and only a \
+                         gate with nothing else to run answers for such a target from one";
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -380,8 +384,6 @@ impl<'a> Run<'a> {
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
         let (store, root) = (&self.store, &self.loaded.root);
-        let loaded = self.loaded;
-        let runs = &loaded.config.runs;
         let selecting = self.selecting;
         let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
             if !config {
@@ -397,10 +399,7 @@ impl<'a> Run<'a> {
                     selecting,
                 )
                 .map_err(Unkeyable::new)?;
-            let target = &found.looked.target;
-            if (always_runs(loaded, target) || !runs[target].resources.is_empty())
-                && !store.same_failure(&pending.key, &pending.failed, root)
-            {
+            if !store.same_failure(&pending.key, &pending.failed, root) {
                 return Err(Unkeyable::new(
                     "a failure ended the pass during lookup".into(),
                 ));
@@ -519,7 +518,10 @@ impl<'a> Run<'a> {
             whole: part.and_then(|_| keyed(run, Built::Alone)),
             failed: match self.always_runs(target) {
                 true => self.always_failed(target),
-                false => keyed(run, Built::Any)?,
+                false => {
+                    let check = self.checked.get(target);
+                    keyed(check.map_or(run, |check| &check.failed), Built::Any)?
+                }
             },
         };
         let own = std::iter::once(&mut keys.own);
@@ -564,13 +566,16 @@ impl<'a> Run<'a> {
             attempt,
             decision,
             more,
+            moved,
         } = match self.find(&target, keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
         };
         let of = self.part(&target).map(|part| format!(" of {part}"));
         let of = of.unwrap_or_default();
+        let kept = self.only_keeps(&target) && matches!(decision, Lookup::Hit(_));
         let mut note = fresh(&match decision.refused() {
+            _ if kept => before.draft.clone().unwrap_or_else(|| ONLY_KEPT.to_owned()),
             Some(why) => format!("the matching pass{of} was not used: {why}"),
             None => format!("there is no matching verified pass{of}"),
         });
@@ -599,6 +604,8 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: boundary::Watch::Idle,
                 missed: matches!(decision, Lookup::Miss(_)),
+                matched: matches!(decision, Lookup::Hit(_) | Lookup::Sample(_)),
+                moved,
                 observed: Vec::new(),
                 learned: boundary::Recorded::default(),
                 attempt,

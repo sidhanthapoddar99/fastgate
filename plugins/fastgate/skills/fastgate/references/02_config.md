@@ -319,6 +319,7 @@ From 0.4.2, put a `.fastignore` beside `fastgate.toml` or in a project subfolder
 - The last matching line wins. A deeper file takes precedence for its subtree. Start a comment with `#`. Escape a literal leading `#` or `!` with a backslash.
 - A winning `!` restores a path, including a built-in skip such as `!/target/fixture.json`. Git cannot reach a child of an explicitly excluded parent. The example excludes the contents of `recorded` so its parent remains open. If a prior line skips the directory itself, put `!/services/api/recorded/` before those last two lines. A rule file inside an excluded folder cannot reopen it.
 - A `!` line widens selection only when it keeps a file that Git ignores, because Git never shows an edit to that file. Then every target whose boundaries or `reads` can hold the line's literal start, such as `services/api/recorded` above, is looked up on every change set. A line that starts with a wildcard, such as `!*.gen`, or has no `/`, starts at its rule file's folder, so it widens selection for every target there. A `!` line that keeps only tracked files, such as `!/logs/.gitignore` after `/logs/*` with `logs/*` in `.gitignore`, widens nothing. `fastgate plan` names the file and line, such as `.fastignore:4`, with the reason `ignored-declared`. To keep the lookup narrow, anchor the line at the folder that holds the file.
+- A target's `reads` or `rewrites` take back a Git-ignored path that a line leaves out only when they name it. For a line `/logs/`, `logs/**`, `logs/run.txt` and `**/logs/*.txt` count what they match, and `**`, `*.md` or `log*/**` take back nothing there. Before 0.6.2 a read of everything counted such a folder too. To count one file that a line such as `*.scratch` names, write the whole path or a `!` line. A file that Git lists still counts for every read that covers it.
 - These rules cover tracked and untracked paths in every boundary. Review them against test data and build inputs. A project exclusion also hides the path from the read audit, so that audit cannot verify the exclusion. FG2054 identifies an unreadable rule file or invalid line.
 - Commit each rule file. A change to the set of files or their contents changes the project configuration. An untracked file hidden by Git has no effect. See FG2059 above.
 
@@ -374,7 +375,7 @@ Keys every test target can take:
 | `description` | what the target checks |
 | `boundary` | only for a target of `.fastgate/local/`: the one boundary it tests. In a boundary's file the file's name says it |
 | `reaches` | targets or groups this target's own changes reach too |
-| `reads` | globs that select this target whatever their owner, even an ignored path. A read that matches a folder, such as `shared` or `shared/*` over `shared/api`, covers every file below it, so an edit or a deletion there selects the target. Git names no change when a file appears in a folder it ignores, so a target is looked up for one on every change set only where a read or a boundary `include` spells a path into the ignored folder: the part before the first wildcard lies at or below it, as `dist/**` does for an ignored `dist/`. A wildcard that only reaches an ignored folder, such as `web/**` over `web/node_modules/` or `apps/*/package.json` over `apps/target/`, looks nothing up, and the target's key still catches the new file on its next run. To make a gate watch an ignored folder, spell its path in `reads` or a boundary `include` |
+| `reads` | globs that select this target whatever their owner, even an ignored path. A read that matches a folder, such as `shared` or `shared/*` over `shared/api`, covers every file below it, so an edit or a deletion there selects the target. Git names no change when a file appears in a folder it ignores, so a target is looked up for one on every change set only where a read or a boundary `include` spells a path into the ignored folder: the part before the first wildcard lies at or below it, as `dist/**` does for an ignored `dist/`. A wildcard that only reaches an ignored folder, such as `web/**` over `web/node_modules/` or `apps/*/package.json` over `apps/target/`, looks nothing up, and the target's key still catches the new file on its next run. To make a gate watch an ignored folder, spell its path in `reads` or a boundary `include`. What `.fastignore` names follows a rule of its own (§ Paths every boundary leaves out) |
 | `rewrites` | project-relative files or globs of files that this target alone writes again or creates during its run, such as `["data/input.txt"]` or `["packages/*/types/**"]`. A file it creates keeps the pass for the next run. Set on a boundary, it holds for every target of that boundary. No `!` entry, absolute path, `.` or `..`. It must be committed (`04_reuse.md` § Files a run writes) |
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target is `default` unless it or its boundary says otherwise; only a target that a local file alone defines starts as `opt-in` |
@@ -410,7 +411,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
 - `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
 - A suite under pytest-xdist whose tests need PostgreSQL: § A PostgreSQL server for each pytest-xdist worker.
-- Keep the virtual environment out of a folder named `.env` (`python -m venv .env`). fastgate never opens a path that holds `.env`, `.env.<name>` or `.cswap`, because it can hold credentials, so it leaves such a folder out of every test's `PATH`. From 0.4.4 the run says so once (FG6024 warning) when that folder is inside the checkout. It stops the target (FG6024, exit 3) when the folder holds the program the target starts first, such as `python3`, `pytest` or a `wrap`'s first word, and when `VIRTUAL_ENV` or `CONDA_PREFIX` names it, rather than start the system's copy. Rename it to `.venv`, which fastgate finds from `cwd` up.
+- Keep the virtual environment out of a folder named `.env` (`python -m venv .env`). fastgate never opens a path that holds `.env`, `.env.<name>` or `.cswap`, because it can hold credentials, so it leaves such a folder out of the `PATH` of every test, and from 0.6.2 of every lint, format and typecheck tool. From 0.4.4 the run says so once (FG6024 warning) when that folder is inside the checkout. It stops the target (FG6024, exit 3) when the folder holds the program the target starts first, such as `python3`, `pytest` or a `wrap`'s first word, and when `VIRTUAL_ENV` or `CONDA_PREFIX` names it, rather than start the system's copy. Rename it to `.venv`, which fastgate finds from `cwd` up.
 
 ### CMake
 
@@ -1016,3 +1017,25 @@ A variable in `pass-env` counts for reuse, so another value makes the target run
 fastgate starts Cargo with `MISE_AUTO_INSTALL=0`, `MISE_NOT_FOUND_AUTO_INSTALL=0` and `RUSTUP_AUTO_INSTALL=0`, so a pinned toolchain is never installed. Cargo passes them on, so a Rust target's build scripts, rustdoc and doctests see them in either mode, whatever the shell sets. The test programs that fastgate starts itself, and every other runner's tests, do not get them.
 
 From 0.3.4, the test programs that the built-in Rust runner starts itself also get the `[env]` table of the Cargo config files that apply, as Cargo would give them, with `force` and `relative`. A variable that the target's environment already sets wins unless `force = true`, and fastgate's own `FASTGATE_*` variables are never replaced. So do not copy `[env]` into a target's `env`: the copy wins and drifts from the Cargo config. The names of the variables that apply count in the pass key.
+
+### Which Rust a run uses
+
+From 0.6.2, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both. To test another release on purpose:
+
+```toml
+# .fastgate/boundaries/<name>.toml: one target on another release
+[target.core-beta]
+runner = "rust"
+env = { RUSTUP_TOOLCHAIN = "beta" }
+```
+
+```toml
+# fastgate.toml: the shell chooses for every target, as a CI matrix with RUSTUP_TOOLCHAIN=beta does
+[cache]
+pass-env = ["RUSTUP_TOOLCHAIN"]
+```
+
+- Without that `pass-env` line, every job of such a matrix tests the pinned release and is green for that one alone.
+- A pin is a release, such as `1.100` or `1.100.0`, or a channel of one day, such as `nightly-2026-12-01`. With `channel = "stable"` or no file, the shell chooses as before.
+- A repository whose Rust targets do not all pin the same release keeps the shell's choice. FG6045 then names each target that another release built.
+- Clippy and rustfmt always use the pinned release.

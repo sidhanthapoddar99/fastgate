@@ -8,7 +8,7 @@ pub mod notes;
 pub mod old;
 pub mod outside;
 pub mod turn;
-mod workspace;
+pub(crate) mod workspace;
 
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};

@@ -184,7 +184,7 @@ impl<'a> Intent<'a> {
             dir,
             env,
             vars,
-            self.entry.kept.is_some().then_some(&self.parent),
+            (&self.parent, self.entry.kept.is_some()),
         )?;
         if let Some(pin) = &self.entry.pin {
             plan.verify_generation(

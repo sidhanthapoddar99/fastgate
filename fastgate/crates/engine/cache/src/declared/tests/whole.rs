@@ -239,6 +239,43 @@ fn an_explicit_read_overrides_fastignore_for_a_whole_checkout() {
     assert_ne!(checkout.parts(), first);
 }
 
+/// The line says that no check reads the folder. A read of everything does not name it, and one
+/// that starts inside it does.
+#[test]
+fn a_read_of_everything_leaves_out_what_fastignore_names() {
+    for (reads, counts) in [("**", false), ("logs/**", true)] {
+        let checkout = Checkout::new(&format!("reads = ['{reads}']\n"));
+        checkout.write(".git/info/exclude", "/app/logs/\n/app/data/\n");
+        commit_rules(checkout.dir.path(), "app/.fastignore", "/logs/\n");
+        checkout.write("app/logs/run.log", "one");
+        let first = checkout.parts();
+        checkout.write("app/logs/run.log", "two");
+        assert_eq!(checkout.parts() != first, counts, "{reads}: a change");
+        let first = checkout.parts();
+        checkout.write("app/logs/new.log", "one");
+        assert_eq!(checkout.parts() != first, counts, "{reads}: a new file");
+        let during = checkout.during(|now| now.write("app/logs/run.log", "three"));
+        assert_eq!(during.is_some(), counts, "{reads}: {during:?}");
+        let during = checkout.published(|now| now.write("app/logs/more.log", "one"));
+        assert_eq!(during.is_some(), counts, "{reads}: {during:?}");
+        let first = checkout.parts();
+        checkout.write("app/data/x.json", "one");
+        assert_ne!(checkout.parts(), first, "{reads}: no line names it");
+    }
+}
+
+/// Git shows each edit to such a file, so a read of everything goes on counting it.
+#[test]
+fn a_read_of_everything_counts_a_listed_file_that_fastignore_names() {
+    let checkout = Checkout::new("reads = ['**']\n");
+    checkout.write("app/docs/page.md", "one");
+    git(checkout.dir.path(), &["add", "app/docs/page.md"]);
+    commit_rules(checkout.dir.path(), "app/.fastignore", "/docs/\n");
+    let first = checkout.parts();
+    checkout.write("app/docs/page.md", "two");
+    assert_ne!(checkout.parts(), first);
+}
+
 #[test]
 fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
     let checkout = Checkout::new("");

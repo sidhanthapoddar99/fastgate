@@ -2,11 +2,12 @@
 
 mod executable;
 
-use super::{Ctx, Watch, invoke};
+use super::{Bound, Ctx, Watch, invoke};
 use crate::inputs::receipt::{FileReceipt, failed_at};
 use crate::inputs::{Roots, config_pins::ConfigPins};
 use crate::language::{self, Toolchain};
 use crate::tools::{self, js::packages};
+use fastgate_base::{executable::which, search_path};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
 use fastgate_workspace::check::Unit;
@@ -14,6 +15,7 @@ use fastgate_workspace::check::Unit;
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,6 +24,31 @@ use std::time::Instant;
 pub(super) struct Inputs {
     entries: Entries,
     receipt: FileReceipt,
+    /// The shell's own search path, for a launch with a program in a folder fastgate never opens.
+    search: Option<OsString>,
+}
+
+/// A program that a launch starts from a folder fastgate never opens. It runs as it does in the
+/// person's shell, but nothing can tell one copy of it from the next, so no pass may rest on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unseen {
+    pub folder: PathBuf,
+    /// `None` when `PATH` names such folders alone, so any program may come from one.
+    pub program: Option<String>,
+}
+
+impl Unseen {
+    /// `file`, which leads to `physical`, when either path holds a name fastgate never opens.
+    fn of(file: &Path, physical: &Path) -> Option<Self> {
+        let closed = [file, physical]
+            .into_iter()
+            .find(|path| fastgate_base::forbidden(path))?;
+        let name = file.file_name()?.to_string_lossy();
+        Some(Self {
+            folder: closed.parent().unwrap_or(closed).to_owned(),
+            program: Some(name.into_owned()),
+        })
+    }
 }
 
 impl Inputs {
@@ -30,16 +57,14 @@ impl Inputs {
         ctx: &Ctx<'_>,
         toolchain: Option<&dyn Toolchain>,
     ) -> invoke::Result<Self> {
-        let entries = Entries::resolve(unit, ctx.root, toolchain).map_err(|_| {
-            invoke::error(
-                &code::TOOL_MISSING,
-                format!(
-                    "{}: the configured tool or launcher could not be resolved",
-                    unit.name
-                ),
-            )
+        let entries = Entries::resolve(unit, ctx.root, toolchain).map_err(|why| {
+            let why = told(
+                &why,
+                "the configured tool or launcher could not be resolved",
+            );
+            invoke::error(&code::TOOL_MISSING, format!("{}: {why}", unit.name))
         })?;
-        let bind = || -> io::Result<FileReceipt> {
+        let bind = || -> io::Result<(FileReceipt, Option<OsString>)> {
             let cwd = unit.cwd(ctx.root);
             // Library callers without a foreground scanner retain their package file receipts.
             let standalone = ctx.control.receipts.is_none();
@@ -61,12 +86,26 @@ impl Inputs {
             if let Some(sink) = ctx.control.receipts {
                 sink.observe_roots(paths.roots(unit, &entries, ctx.root, &cwd)?)?;
             }
-            Ok(receipt)
+            let search = paths.unseen.and_then(|_| std::env::var_os("PATH"));
+            Ok((receipt, search))
         };
-        let receipt = bind().map_err(|_| {
-            invoke::unreadable(unit, "the native launch inputs could not be verified")
+        let (receipt, search) = bind().map_err(|why| {
+            let why = told(&why, "the native launch inputs could not be verified");
+            invoke::unreadable(unit, &why)
         })?;
-        Ok(Self { entries, receipt })
+        Ok(Self {
+            entries,
+            receipt,
+            search,
+        })
+    }
+
+    pub(super) fn bound(&self) -> Bound<'_> {
+        Bound {
+            launcher: self.entries.launcher.as_deref(),
+            tool: &self.entries.tool,
+            search: self.search.as_deref(),
+        }
     }
 
     fn verify(&self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {
@@ -192,6 +231,8 @@ pub(crate) struct InputPaths {
     pub(crate) files: BTreeSet<String>,
     pub(crate) dirs: BTreeSet<String>,
     pub(crate) missing: BTreeSet<String>,
+    /// The first program of the launch that is in none of these, because fastgate never opens it.
+    unseen: Option<Unseen>,
 }
 
 impl InputPaths {
@@ -205,8 +246,8 @@ impl InputPaths {
     ) -> io::Result<Self> {
         let mut paths = Self::default();
         let bun = if let Some(launcher) = &entries.launcher {
-            program_inputs(launcher, cwd, false, &mut paths.files)?;
-            if standalone {
+            paths.program(launcher, (root, cwd), false)?;
+            if standalone && opens(launcher)? {
                 packages::inputs(launcher, &mut paths)?;
             }
             launcher.file_name().is_some_and(|name| name == "bun")
@@ -214,8 +255,8 @@ impl InputPaths {
             false
         };
         let bun_replaces_node = bun && unit.launcher.iter().any(|flag| flag == "--bun");
-        program_inputs(&entries.tool, cwd, bun_replaces_node, &mut paths.files)?;
-        if standalone {
+        paths.program(&entries.tool, (root, cwd), bun_replaces_node)?;
+        if standalone && opens(&entries.tool)? {
             packages::inputs(&entries.tool, &mut paths)?;
         }
         if bun {
@@ -230,6 +271,14 @@ impl InputPaths {
             }
         }
         packages::lockfiles(cwd, root, &mut paths)?;
+        if paths.unseen.is_none() && search_path::own(root).is_err() {
+            let search = std::env::var_os("PATH").unwrap_or_default();
+            let folder = search_path::hidden(root, &search).into_iter().next();
+            paths.unseen = folder.map(|folder| Unseen {
+                folder,
+                program: None,
+            });
+        }
         Ok(paths)
     }
 
@@ -237,6 +286,9 @@ impl InputPaths {
         let mut roots = Roots::default();
         for entry in entries.launcher.iter().chain([&entries.tool]) {
             let physical = fastgate_base::path::canonical(entry)?;
+            if Unseen::of(entry, &physical).is_some() {
+                continue;
+            }
             packages::roots(&mut roots, root, entry, &physical)?;
             roots.anchor(entry.to_owned());
             roots.anchor(physical);
@@ -244,21 +296,34 @@ impl InputPaths {
         for file in &self.files {
             roots.anchor(PathBuf::from(file));
         }
-        tools::launch_roots(unit, &mut roots, &self.files, &entries.tool, cwd)?;
+        let tool = opens(&entries.tool)?.then_some(entries.tool.as_path());
+        tools::launch_roots(unit, &mut roots, &self.files, tool, cwd)?;
         Ok(roots)
     }
 }
 
-/// The programs that `unit` starts, the launcher first, and the files that their start reads. The
-/// packages of a checkout count by what was installed, so only those elsewhere are listed.
-pub(super) fn starts(unit: &Unit, root: &Path) -> io::Result<(Vec<PathBuf>, BTreeSet<String>)> {
+/// What a unit starts, for the key of its pass.
+pub(super) struct Starts {
+    /// The launcher first.
+    pub(super) programs: Vec<PathBuf>,
+    /// The files that their start reads. The packages of a checkout count by what was installed, so
+    /// only those elsewhere are listed.
+    pub(super) files: BTreeSet<String>,
+    pub(super) unseen: Option<Unseen>,
+}
+
+pub(super) fn starts(unit: &Unit, root: &Path) -> io::Result<Starts> {
     let toolchain = language::toolchain(unit, root).map_err(|_| invalid())?;
     let pin = toolchain.as_deref();
     let entries = Entries::resolve(unit, root, pin)?;
     let away = !fastgate_base::path::canonical(&entries.tool)?.starts_with(root);
     let paths = InputPaths::collect(&entries, unit, &unit.cwd(root), root, away, pin)?;
     let programs = entries.launcher.into_iter().chain([entries.tool]);
-    Ok((programs.collect(), paths.files))
+    Ok(Starts {
+        programs: programs.collect(),
+        files: paths.files,
+        unseen: paths.unseen,
+    })
 }
 
 /// The launcher and the program a launch of `unit` runs, found as the launch finds them.
@@ -280,7 +345,7 @@ impl Entries {
         let launcher = unit
             .launcher
             .first()
-            .map(|name| program(&cwd, name, true))
+            .map(|name| of_the_shell((root, &cwd), name, true))
             .transpose()?;
         let name = unit.executable.as_deref().unwrap_or(unit.tool.executable());
         let installed = if name.contains('/') {
@@ -305,13 +370,50 @@ impl Entries {
             .map(|toolchain| toolchain.program(unit.tool));
         let tool = match pinned.or(installed) {
             Some(path) => path,
-            None => program(&cwd, name, launcher.is_none())?,
+            None => of_the_shell((root, &cwd), name, launcher.is_none())?,
         };
         Ok(Self { launcher, tool })
     }
 }
 
-pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
+/// The refusal of a program because of a private folder on `PATH`, in words for a person.
+#[derive(Debug)]
+struct Hidden(String);
+
+impl std::fmt::Display for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Hidden {}
+
+/// The words of [`Hidden`] when `why` is one, else `otherwise`.
+pub(crate) fn told(why: &io::Error, otherwise: &str) -> String {
+    let hidden = why.get_ref().is_some_and(|inner| inner.is::<Hidden>());
+    if hidden {
+        why.to_string()
+    } else {
+        otherwise.into()
+    }
+}
+
+/// As [`program`], but one that a private folder puts first is the one the person's shell starts.
+fn of_the_shell(at: (&Path, &Path), name: &str, executable: bool) -> io::Result<PathBuf> {
+    let search = std::env::var_os("PATH").unwrap_or_default();
+    match search_path::hidden_program(at.0, at.1, &search, name) {
+        Some(folder) => which(at.1, folder.as_os_str(), name).ok_or_else(invalid),
+        None => program(at, name, executable),
+    }
+}
+
+/// The program `name` starts from `cwd` in the project at `root`, on the search path its tools get.
+/// A program that this path leaves out is refused, because a later one of its name is another.
+pub(crate) fn program(
+    (root, cwd): (&Path, &Path),
+    name: &str,
+    executable: bool,
+) -> io::Result<PathBuf> {
     if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         let path = cwd.join(name);
         if path
@@ -322,10 +424,14 @@ pub(crate) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<Pa
         }
         return candidate(path, executable).ok_or_else(invalid);
     }
-    let path = std::env::var_os("PATH").ok_or_else(invalid)?;
-    std::env::split_paths(&path)
-        .find_map(|dir| candidate(cwd.join(dir).join(name), true))
-        .ok_or_else(invalid)
+    let own = std::env::var_os("PATH").ok_or_else(invalid)?;
+    if let Some(folder) = search_path::hidden_program(root, cwd, &own, name) {
+        return Err(io::Error::other(Hidden(search_path::refusal(
+            &folder, name,
+        ))));
+    }
+    let search = search_path::own(root).map_err(|why| io::Error::other(Hidden(why.into())))?;
+    which(cwd, &search.ok_or_else(invalid)?, name).ok_or_else(invalid)
 }
 
 #[cfg(unix)]
@@ -352,43 +458,55 @@ fn candidate(path: PathBuf, executable: bool) -> Option<PathBuf> {
     None
 }
 
-fn program_inputs(
-    path: &Path,
-    cwd: &Path,
-    bun_replaces_node: bool,
-    files: &mut BTreeSet<String>,
-) -> io::Result<()> {
-    let mut pending = vec![path.to_owned()];
-    while let Some(path) = pending.pop() {
-        if !files.insert(utf8(&path)?) {
-            continue;
-        }
-        let physical = fastgate_base::path::canonical(&path)?;
-        if fastgate_base::forbidden(&physical) {
-            return Err(invalid());
-        }
-        let file = fastgate_base::fs::regular::open(&physical)
-            .map_err(|_| invalid())?
-            .ok_or_else(invalid)?;
-        let mut head = Vec::new();
-        file.take(256).read_to_end(&mut head)?;
-        if head.starts_with(b"\x7fELF") || head.starts_with(b"#!") {
-            let interpreter = executable::interpreter(&physical).map_err(|_| invalid())?;
-            if let Some(interpreter) = interpreter {
-                if interpreter == Path::new("/usr/bin/env") {
-                    let name = env_program(&head)?;
-                    if !bun_replaces_node || name != "node" {
-                        pending.push(program(cwd, name, true)?);
+/// Whether fastgate may open the program at `path`.
+fn opens(path: &Path) -> io::Result<bool> {
+    let physical = fastgate_base::path::canonical(path)?;
+    Ok(Unseen::of(path, &physical).is_none())
+}
+
+impl InputPaths {
+    /// Adds the program at `path` and what starts it, up to one that fastgate never opens.
+    fn program(
+        &mut self,
+        path: &Path,
+        (root, cwd): (&Path, &Path),
+        bun_replaces_node: bool,
+    ) -> io::Result<()> {
+        let mut pending = vec![path.to_owned()];
+        while let Some(path) = pending.pop() {
+            let name = utf8(&path)?;
+            if self.files.contains(&name) {
+                continue;
+            }
+            let physical = fastgate_base::path::canonical(&path)?;
+            if let Some(unseen) = Unseen::of(&path, &physical) {
+                self.unseen.get_or_insert(unseen);
+                continue;
+            }
+            self.files.insert(name);
+            let file = fastgate_base::fs::regular::open(&physical)
+                .map_err(|_| invalid())?
+                .ok_or_else(invalid)?;
+            let mut head = Vec::new();
+            file.take(256).read_to_end(&mut head)?;
+            if head.starts_with(b"\x7fELF") || head.starts_with(b"#!") {
+                let interpreter = executable::interpreter(&physical).map_err(|_| invalid())?;
+                if let Some(interpreter) = interpreter {
+                    if interpreter == Path::new("/usr/bin/env") {
+                        let name = env_program(&head)?;
+                        if !bun_replaces_node || name != "node" {
+                            pending.push(of_the_shell((root, cwd), name, true)?);
+                        }
                     }
+                    pending.push(interpreter);
                 }
-                pending.push(interpreter);
+            }
+            if self.files.len() > 20_000 {
+                return Err(invalid());
             }
         }
-        if files.len() > 20_000 {
-            return Err(invalid());
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn env_program(head: &[u8]) -> io::Result<&str> {

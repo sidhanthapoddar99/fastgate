@@ -36,7 +36,7 @@ fn external_memory_is_carved_once_before_worker_handoff() {
             .unwrap()
     };
     history().record_runner_stop(&lease).unwrap();
-    assert_eq!(history().needs(), Some(2 * (total - EXTERNAL)));
+    assert_eq!(history().needs(), Some(total - EXTERNAL));
     assert_eq!(store.scan().unwrap().leases[0].lease.grant.memory, total);
     let worker = [
         std::env::current_exe().unwrap().into_os_string(),

@@ -33,6 +33,8 @@ pub struct Lease {
     /// Claims of this registration already charged to the enclosing run.
     covered_claims: Vec<model::Ask>,
     waited: Duration,
+    /// Whether this process is the lease's command, by its launch receipt.
+    pub(crate) own_command: bool,
     /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
     pub(crate) watch: Option<crate::launch::Watch>,
     /// Whether its command gives way to the other programs of the machine.
@@ -97,6 +99,7 @@ impl Lease {
             claim_files: Vec::new(),
             covered_claims: Vec::new(),
             waited,
+            own_command: false,
             watch: Some(watch),
             low: queue.low,
             remaining: None,
@@ -174,6 +177,12 @@ impl Lease {
     /// The CPU class the run's own unit is weighted for.
     pub(crate) fn cpu_class(&self) -> fastgate_exec::isolation::types::CpuClass {
         crate::launch::cpu_class(self.record.ticket.who.class, self.low)
+    }
+
+    /// Whether the lease ends with this process, because the launcher started it and waits for it.
+    /// Any other holder, such as a run in a shell that holds the lease, can end long before it.
+    pub fn is_own_command(&self) -> bool {
+        self.own_command
     }
 
     /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
@@ -463,6 +472,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         claim_files: Vec::new(),
         covered_claims: Vec::new(),
         waited: Duration::ZERO,
+        own_command: false,
         watch: None,
         low: queue.low,
         remaining,

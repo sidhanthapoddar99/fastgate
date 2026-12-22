@@ -199,14 +199,9 @@ fn usable_memory(mut total: u64, mut room: u64) -> Result<(u64, u64), String> {
     Ok((total, room))
 }
 
-/// Machine classes are in GB, recommended budgets in GiB. Explicit settings still win.
+/// A quarter of the machine's memory, and nothing below 32 GB. Explicit settings still win.
 fn proposal_limit(total: u64) -> u64 {
-    match total / 1_000_000_000 {
-        0..32 => 0,
-        32..64 => 6 * GIB,
-        64..128 => 16 * GIB,
-        _ => 32 * GIB,
-    }
+    if total < 32_000_000_000 { 0 } else { total / 4 }
 }
 
 fn propose(
@@ -265,8 +260,9 @@ mod tests {
         let offer = |gib: u64| propose(50, GIB, 4 * GIB, 40 * GIB, &view, gib * GIB, 4 * GIB);
         assert_eq!(offer(8), None);
         assert_eq!(offer(16), None);
-        assert_eq!(offer(32), Some((2, 6 * GIB)));
+        assert_eq!(offer(32), Some((4, 8 * GIB)));
         assert_eq!(offer(64), Some((12, 16 * GIB)));
-        assert_eq!(offer(123), Some((28, 32 * GIB)));
+        assert_eq!(offer(123), Some((26, 30 * GIB)));
+        assert_eq!(offer(369), Some((40, 44 * GIB)));
     }
 }

@@ -35,6 +35,11 @@ const REFUSED: &str = "refused";
 const MOST_BYTES: usize = 1 << 20;
 /// A change takes well under a millisecond. A lock that stays held this long never comes back.
 const LOCKED_FOR: Duration = Duration::from_secs(10);
+/// How long a build leaves a free turn to a target that the run started before it and that has not
+/// asked yet. Targets that start together ask within hundredths of a second of each other, and the
+/// one that comes second waits for a whole build. A target may also stay silent, because it prepares
+/// something first or builds nothing, so this ends, and only one build of the run waits for it.
+const GIVES_WAY: Duration = Duration::from_millis(200);
 
 /// What a suite of another runner, or the run's shared steps, takes for as long as it runs.
 #[derive(Debug, Clone, Copy)]
@@ -154,6 +159,7 @@ pub(crate) struct Line<'t> {
     turns: &'t Turns,
     member: &'t str,
     place: u32,
+    since: Instant,
     granted: bool,
 }
 
@@ -166,6 +172,7 @@ impl Line<'_> {
             slots,
             each: JOB_BYTES,
             beside: CASE_BYTES,
+            yields: self.since.elapsed() < GIVES_WAY,
         };
         let ask = Ask::Long {
             place: self.place,
@@ -243,12 +250,25 @@ impl Turns {
         text
     }
 
+    /// The run starts `member`, a target that may build, as number `place`. It is said before the
+    /// target's worker starts, so a later target's build sees it.
+    pub fn starts(&self, member: &str, place: u32) -> Result<(), String> {
+        self.ask(member, Ask::Starts { place }).map(drop)
+    }
+
+    /// `member` waits for another target's build that it shares, so no build gives way to it. A
+    /// table that cannot be written says so at the member's next ask.
+    pub(crate) fn quiet(&self, member: &str) {
+        let _ = self.ask(member, Ask::Quiet);
+    }
+
     /// A build of `member`, whose target the run started as number `place`.
     pub(crate) fn line<'t>(&'t self, member: &'t str, place: u32) -> Line<'t> {
         Line {
             turns: self,
             member,
             place,
+            since: Instant::now(),
             granted: false,
         }
     }

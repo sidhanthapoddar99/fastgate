@@ -1,6 +1,8 @@
 use super::*;
 use crate::rerun;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule, Value};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use zbus::ObjectPath;
 
@@ -52,6 +54,11 @@ fn child() {
         return;
     };
     match mode.as_str() {
+        "once" => assert_eq!(read().as_deref(), Ok(READ)),
+        "restarted" => {
+            let want = READ.replace("ID=\n", &format!("ID={}\n", "b".repeat(32)));
+            assert_eq!(read().as_deref(), Ok(want.as_str()));
+        }
         "kept" => reads_without_threads(),
         "closed" => a_lost_call_then_a_read(),
         "gone" => a_read_after_the_bus_went_away(),
@@ -130,13 +137,60 @@ fn a_read_then_two_questions() {
 }
 
 fn answers() -> Rule {
-    Rule::on("GetAll").answer(Answer::Properties(shown()))
+    Rule::reads().answer(Answer::Properties(shown()))
+}
+
+/// What [`read`] asks for, in order: only the values it names, each from the interface that has it,
+/// and the activation before and after the others.
+const READS: [(&str, &str); 5] = [
+    ("org.freedesktop.systemd1.Unit", "InvocationID"),
+    ("org.freedesktop.systemd1.Unit", "LoadState"),
+    ("org.freedesktop.systemd1.Slice", "ControlGroupId"),
+    ("org.freedesktop.systemd1.Slice", "Unknown"),
+    ("org.freedesktop.systemd1.Unit", "InvocationID"),
+];
+
+/// The interface and property of every read that reached the manager.
+fn asked(bus: &FakeSystemd) -> Vec<(String, String)> {
+    let calls = bus.calls_to("Get").into_iter();
+    calls
+        .map(|call| (call.first.unwrap(), call.property.unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_read_asks_only_for_the_values_it_names() {
+    let bus = against(vec![answers()], "once");
+    let asked = asked(&bus);
+    let asked: Vec<_> = asked
+        .iter()
+        .map(|(i, n)| (i.as_str(), n.as_str()))
+        .collect();
+    assert_eq!(asked, READS);
+    assert_eq!(bus.calls().len(), READS.len(), "and nothing else");
+}
+
+/// The unit starts again while the manager answers, so the first answers and the last one belong to
+/// two activations.
+#[test]
+fn values_of_two_activations_are_never_mixed() {
+    let ids = Arc::new(AtomicU32::new(0));
+    let shown = Rule::reads()
+        .and(|call| call.property.as_deref() != Some(INVOCATION))
+        .answer(Answer::Properties(shown()));
+    let id = |digit: &str| vec![(INVOCATION, Value::Invocation(digit.repeat(32)))];
+    let before = Rule::reads()
+        .and(move |_| ids.fetch_add(1, Ordering::Relaxed) == 0)
+        .answer(Answer::Properties(id("a")));
+    let after = Rule::reads().answer(Answer::Properties(id("b")));
+    let bus = against(vec![shown, before, after], "restarted");
+    assert_eq!(asked(&bus).len(), 2 * READS.len(), "read again as a whole");
 }
 
 #[test]
 fn a_process_keeps_its_connection_and_needs_no_thread() {
     let bus = against(vec![answers()], "kept");
-    assert_eq!(bus.calls_to("GetAll").len(), 5);
+    assert_eq!(asked(&bus).len(), 5 * READS.len());
     assert_eq!(
         bus.connections(),
         2,
@@ -155,7 +209,7 @@ fn a_closed_connection_leaves_its_call_unanswered_and_is_replaced() {
 fn a_call_that_a_kept_connection_cannot_send_goes_out_once_on_a_new_one() {
     let bus = against(vec![answers()], "gone");
     assert_eq!(bus.connections(), 2);
-    assert_eq!(bus.calls_to("GetAll").len(), 2);
+    assert_eq!(asked(&bus).len(), 2 * READS.len());
 }
 
 #[test]
@@ -243,6 +297,18 @@ fn a_property_becomes_one_line_or_none() {
         ("Other", Variant::from(1.5_f64), None),
     ] {
         assert_eq!(plain(name, &value).as_deref(), text, "{name}");
+    }
+}
+
+#[test]
+fn a_kind_of_unit_names_its_interface() {
+    for (unit, kind) in [
+        ("-.slice", "Slice"),
+        ("a.b.scope", "Scope"),
+        ("x", "X"),
+        ("", ""),
+    ] {
+        assert_eq!(kind_interface(unit), format!("{SERVICE}.{kind}"), "{unit}");
     }
 }
 

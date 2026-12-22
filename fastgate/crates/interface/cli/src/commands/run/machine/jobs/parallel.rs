@@ -587,6 +587,10 @@ impl Driver<'_, '_> {
                     steps: None,
                 };
                 let run = job.run.clone();
+                if let Some(build) = &job.build {
+                    let told = batch.suites.starts(run.as_str(), build.place);
+                    told.map_err(fault)?;
+                }
                 let funded = share(TargetShare::Ready, ShareMove::Fund(self.slots(id, threads)))?;
                 batch.shares.insert(id.clone(), funded.clone());
                 let launched = launch(id.clone(), job, demand, batch.suites.table());

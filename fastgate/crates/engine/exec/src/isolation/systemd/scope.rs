@@ -1,12 +1,15 @@
-//! The run's cgroups: one transient systemd user slice for the whole run, with swap off, and inside
-//! it one slice per target, each child of the target in a scope of its own. The run's slice makes
-//! swap off hold for everything below it, because cgroup v2 applies an ancestor's `memory.swap.max`
-//! to every descendant. A wrapper that starts its own scope in `FASTGATE_SLICE` is covered too.
-//! Under a queue lease, these slices inherit the owning run's memory limits.
+//! The run's cgroups: one transient systemd user slice per target, each child of the target in a
+//! scope of its own, all inside one slice with swap off. That is the slice of the run's lease when
+//! the run is the lease's own command, and otherwise a slice for the whole run. It makes swap off
+//! hold for everything below it, because cgroup v2 applies an ancestor's `memory.swap.max` to every
+//! descendant. A wrapper that starts its own scope in `FASTGATE_SLICE` is covered too. Under a
+//! queue lease, these slices inherit the lease's memory limits.
 //!
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
-//! retired, and kills it. Stopping the run's slice stops every slice below it.
+//! retired, and kills it. Stopping a run's own slice stops every slice below it. In a lease's
+//! slice the run stops each target's slice, and systemd does when the launcher's scope ends.
 
+use crate::isolation::systemd::bus;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client;
@@ -18,6 +21,7 @@ use std::time::{Duration, Instant};
 
 mod claim;
 pub(crate) mod fault;
+mod home;
 mod invocation_path;
 pub mod io_accounting;
 pub use crate::isolation::unit_name as name;
@@ -27,6 +31,7 @@ mod target_io;
 pub use crate::isolation::outcome::{RetirementError, RetirementStage};
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
+pub use home::{LeaseHome, RunHome};
 pub(crate) use recover::recover;
 #[cfg(test)]
 use recover::recover_with;
@@ -195,17 +200,12 @@ impl RunSlice {
     }
 
     fn child(&self, suffix: &str) -> Slice {
-        let name = target_unit(&self.name, suffix);
-        let logical = format!("{}/{suffix}", self.claim.logical());
-        Slice {
-            dir: self.dir.join(&name),
-            name,
-            logical,
-            scopes: AtomicU32::new(0),
-            parent: self.pin.clone(),
-            activation: OnceLock::new(),
-            retirement: OnceLock::new(),
-        }
+        Slice::new(
+            target_unit(&self.name, suffix),
+            &self.dir,
+            format!("{}/{suffix}", self.claim.logical()),
+            self.pin.clone(),
+        )
     }
 
     /// Stops the verified activation and waits for its original cgroup to retire.
@@ -274,8 +274,8 @@ pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// The guarded startup in `slice`, or the startup shell alone without one, with the environment
-/// and descriptor policy of `environment`. A command that starts in a slice also takes
-/// [`manager::start_scope`], once its environment is set.
+/// and descriptor policy of `environment`. The shell of a command in a slice must be given its
+/// scope by [`Slice::start_scope`] before it is let go.
 pub(crate) fn startup_prefix(
     slice: Option<&Slice>,
     marker: &Path,
@@ -299,24 +299,42 @@ pub(crate) fn startup_prefix(
 #[derive(Debug)]
 pub struct Slice {
     pub name: String,
-    /// The slice's cgroup folder, which exists from the first child's start until the run's slice
-    /// stops.
+    /// The slice's cgroup folder, which exists from the first child's start until the slice is
+    /// retired or the run's slice stops.
     dir: PathBuf,
     logical: String,
     scopes: AtomicU32,
     parent: Option<Arc<OwnedFd>>,
+    /// The scope this slice ends with, when no slice around it does.
+    launcher: Option<String>,
+    /// Where this slice is listed while it is live, when no slice around it stops it.
+    made: Option<home::Made>,
     activation: OnceLock<Result<RunSlice, String>>,
     retirement: OnceLock<Result<(), String>>,
 }
 
 impl Slice {
+    fn new(name: String, parent: &Path, logical: String, pin: Option<Arc<OwnedFd>>) -> Self {
+        Self {
+            dir: parent.join(&name),
+            name,
+            logical,
+            scopes: AtomicU32::new(0),
+            parent: pin,
+            launcher: None,
+            made: None,
+            activation: OnceLock::new(),
+            retirement: OnceLock::new(),
+        }
+    }
+
     /// The slice's cgroup folder.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
-    /// The prefix that starts a command in a new scope of this slice, behind the check that
-    /// leaves `marker` only once the scope is seen under this slice with swap off. The prefix
+    /// The startup shell of a command in a scope of this slice. It waits until its parent lets it
+    /// go, then leaves `marker` only once it is seen under this slice with swap off. The shell
     /// runs with fastgate's own environment, so no setting of the target's can change what the
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
@@ -327,27 +345,11 @@ impl Slice {
         environment: Environment<'_>,
     ) -> Result<Vec<String>, String> {
         name::check(&self.name, &self.logical)?;
-        let n = self.scopes.fetch_add(1, Ordering::Relaxed);
-        let unit = name::component('w', &format!("{}/{n}", self.name));
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
             |_| self.dir.to_string_lossy().into_owned(),
             |p| format!("/{}", p.to_string_lossy()),
         );
-        let mut args = vec![
-            fastgate_base::executable::program("systemd-run")
-                .into_string()
-                .unwrap_or_else(|_| "systemd-run".into()),
-            "--user".into(),
-            "--scope".into(),
-            "--quiet".into(),
-            "--collect".into(),
-            "-p".into(),
-            "OOMPolicy=continue".into(),
-            "--expand-environment=no".into(),
-            format!("--unit={unit}"),
-            format!("--description=fastgate {}", self.logical),
-            format!("--slice={}", self.name),
-            "--".into(),
+        Ok(vec![
             "bash".into(),
             "-p".into(),
             "-c".into(),
@@ -356,42 +358,98 @@ impl Slice {
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),
             want,
-        ];
-        if io_available() {
-            args.insert(4, "--property=IOAccounting=yes".into());
-        }
-        Ok(args)
+        ])
     }
 
-    /// The startup shell is still gated while the parent pins its direct scope and slice. The
-    /// scope is set to end as a whole when the kernel kills one of its processes for memory, before
-    /// the gate opens, because it starts with `OOMPolicy=continue`, and this process watches it.
-    /// A start that systemd refused has ended by then, so it is an error at once.
-    pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
-        // A cgroup that cannot be read is only not placed yet, until the deadline.
-        let read = || {
-            let dir = cgroup::of_process(pid).ok()?;
-            (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
-                .then_some(dir)
-        };
-        let (mut placed, mut over) = (None, false);
-        let deadline = deadline.unwrap_or_else(client::default_deadline);
-        crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
-            placed = read();
-            over = placed.is_none() && ended(pid);
-            placed.is_some() || over
-        });
-        let scope = placed.ok_or_else(|| {
-            let how = if over {
-                "ended before it entered"
-            } else {
-                "did not enter"
-            };
-            format!("producer {pid} {how} a scope under {}", self.dir.display())
+    /// The name of a scope that no other command of this slice has.
+    fn next_scope(&self) -> String {
+        let n = self.scopes.fetch_add(1, Ordering::Relaxed);
+        name::component('w', &format!("{}/{n}", self.name)) + ".scope"
+    }
+
+    /// Puts this process's child `pid`, a startup shell that nobody let go yet, in a new scope of
+    /// this slice, and returns the scope's folder once the shell is in it. The scope is set to end
+    /// as a whole when the kernel kills one of its processes for memory, before the gate opens,
+    /// because it starts with `OOMPolicy=continue`, and this process watches it. After an error
+    /// the child must be killed, because it has no scope.
+    ///
+    /// systemd gets [`PLACEMENT`] for it, whatever the command's own limit is: a short one would end
+    /// commands that were never late, and with a long one a start job that fails after systemd took
+    /// the call would be waited for, because it is reported to nobody.
+    pub fn start_scope(&self, pid: u32) -> Result<PathBuf, String> {
+        self.start_scope_within(pid, PLACEMENT)
+    }
+
+    fn start_scope_within(&self, pid: u32, placement: Duration) -> Result<PathBuf, String> {
+        self.not_retired()?;
+        let early = || format!("producer {pid} ended before it entered a scope");
+        if ended(pid) {
+            return Err(early());
+        }
+        let deadline = Instant::now() + placement;
+        let unit = self.next_scope();
+        let description = format!("fastgate {}", self.logical);
+        let properties = self.scope_properties(&description, pid, io_available());
+        bus::start_unit(&unit, properties, deadline).map_err(|why| match ended(pid) {
+            true => format!("{}: {why}", early()),
+            false => format!("systemd did not start a scope for producer {pid}: {why}"),
         })?;
+        let scope = self.dir.join(&unit);
+        let mut over = false;
+        // A cgroup that cannot be read is only not placed yet, until the deadline.
+        let placed = crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
+            let placed = cgroup::of_process(pid).is_ok_and(|dir| dir == scope);
+            over = !placed && ended(pid);
+            placed || over
+        });
+        if over {
+            return Err(early());
+        }
+        if !placed {
+            return Err(format!(
+                "producer {pid} did not enter its scope {}",
+                scope.display()
+            ));
+        }
         super::scope_kills::end_whole(&scope, deadline)?;
         Ok(scope)
     }
+
+    fn scope_properties<'a>(
+        &'a self,
+        description: &'a str,
+        pid: u32,
+        count_io: bool,
+    ) -> bus::Properties<'a> {
+        let mut properties = scope_properties(&self.name, description, pid, count_io);
+        // The unit goes away when it ends, also after a failure, which this process reports.
+        properties.push(("CollectMode", "inactive-or-failed".into()));
+        properties
+    }
+}
+
+/// How long systemd may take to answer the call for a command's scope and to put the command in it.
+/// Under a very full machine this takes seconds; a target's own limit can be an hour.
+const PLACEMENT: Duration = Duration::from_secs(20);
+
+/// What every scope of fastgate's starts with, around the process `pid`: its slice, and a memory
+/// kill that systemd leaves to fastgate.
+pub(super) fn scope_properties<'a>(
+    slice: &'a str,
+    description: &'a str,
+    pid: u32,
+    count_io: bool,
+) -> bus::Properties<'a> {
+    let mut properties = vec![
+        ("Description", description.into()),
+        ("Slice", slice.into()),
+        ("PIDs", vec![pid].into()),
+        ("OOMPolicy", "continue".into()),
+    ];
+    if count_io {
+        properties.push(("IOAccounting", true.into()));
+    }
+    properties
 }
 
 /// Whether this process's child `pid` has ended, also while nobody has reaped it.
@@ -449,15 +507,14 @@ fn target_unit(run: &str, suffix: &str) -> String {
 
 /// Reads a target's kernel peak while its slice still belongs to this leased run.
 pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize) -> Option<u64> {
-    let parent = lease.file_name()?.to_str()?;
-    let unit = name::slice_unit(Some(parent), &name::component('r', run_id));
-    let root = lease.join(&unit);
     // Parts run one at a time in sibling slices. The highest part peak is the target's peak.
     std::iter::once(index.to_string())
         .chain((0..parts).map(|part| format!("{index}p{part}")))
-        .filter_map(|suffix| {
-            let path = root.join(target_unit(&unit, &suffix)).join("memory.peak");
-            fastgate_base::kernel_files::count(&std::fs::read_to_string(path).ok()?)
+        .filter_map(|suffix| home::target_dirs(lease, run_id, &suffix))
+        .flatten()
+        .filter_map(|dir| {
+            let peak = std::fs::read_to_string(dir.join("memory.peak")).ok()?;
+            fastgate_base::kernel_files::count(&peak)
         })
         .max()
 }

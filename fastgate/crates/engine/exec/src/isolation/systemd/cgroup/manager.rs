@@ -123,8 +123,8 @@ pub fn manager_cgroup_path() -> String {
     format!("/user.slice/user-{uid}.slice/user@{uid}.service")
 }
 
-/// Whether this user has a systemd user manager that can make scopes: `systemd-run` is on the
-/// path, and the manager's private socket exists.
+/// Whether this user has a systemd user manager that can make scopes: `busctl`, which makes a
+/// run's slice, is on the path, and the manager's private socket exists.
 pub fn available() -> bool {
     state().unwrap_or(false)
 }
@@ -137,7 +137,7 @@ pub fn state() -> Result<bool, String> {
     let present = socket
         .try_exists()
         .map_err(|e| format!("{} could not be checked: {e}", socket.display()))?;
-    Ok(present && on_path("systemd-run"))
+    Ok(present && on_path("busctl"))
 }
 
 /// `program`, a client such as `systemctl` or `busctl` that asks the user manager and starts no
@@ -153,28 +153,6 @@ pub fn user_command(program: &str) -> Command {
 }
 
 const RUNTIME: &str = "XDG_RUNTIME_DIR";
-
-/// Carries the payload's own `XDG_RUNTIME_DIR` past `systemd-run`, which needs the manager's.
-const CARRIED_RUNTIME: &str = "FASTGATE_GUARD_RUNTIME";
-
-/// The bash line that gives a payload back the `XDG_RUNTIME_DIR` that [`start_scope`] carried, or
-/// none when it had none.
-pub(crate) const RESTORE_RUNTIME: &str = "if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME";
-
-/// Points `cmd`, a `systemd-run --scope` with its environment already set, at the user manager. The
-/// payload inherits that environment, so its startup shell must run [`RESTORE_RUNTIME`].
-pub(crate) fn start_scope(cmd: &mut Command) {
-    let set = cmd.get_envs().find(|(name, _)| *name == RUNTIME);
-    let own = match set {
-        Some((_, value)) => value.map(ToOwned::to_owned),
-        None => std::env::var_os(RUNTIME),
-    };
-    match own {
-        Some(own) => cmd.env(CARRIED_RUNTIME, own),
-        None => cmd.env_remove(CARRIED_RUNTIME),
-    };
-    cmd.env(RUNTIME, manager_runtime());
-}
 
 /// The runtime folder of this user's systemd manager. In a test build `FG_TEST_MANAGER` can name
 /// another one, such as a fake bus's. No other build reads that variable.

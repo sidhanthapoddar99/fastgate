@@ -93,6 +93,15 @@ impl Drop for Funded {
     }
 }
 
+/// The target waits for another one's build, so no build of the run gives way to it meanwhile.
+pub(super) fn quiet(ctx: &RunCtx<'_>, funding: &Funding) {
+    if let Some(allowance) = funding.allowance
+        && let Ok(turns) = Turns::open(ctx.invocation_folder, allowance, funding.width)
+    {
+        turns.quiet(&funding.member);
+    }
+}
+
 /// Waits for the run's turn, the memory for a call of up to `width` jobs and `slots` test slots, for
 /// the doctests the call runs itself. Meanwhile the target's clock stands still.
 pub(in crate::runner) fn fund(

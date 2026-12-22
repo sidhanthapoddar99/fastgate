@@ -68,7 +68,7 @@ pub use explicit::explicit_inputs;
 pub use handoff::RunInputsHandoff;
 pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
-pub use managers::Which;
+pub use managers::{Which, manager_reads};
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::{interpreter, interpreter_chain};
@@ -314,6 +314,16 @@ impl RunInputs {
             .as_ref()
             .map(Whole::folder_stamp_rows)
             .unwrap_or_default()
+    }
+
+    /// Whether an input was written at or after `boundary`, with whatever content.
+    pub fn written_since(&self, boundary: (i64, i64)) -> bool {
+        let whole = self.whole.as_ref();
+        whole.is_some_and(|whole| whole.written_since(boundary))
+            || self
+                .stamps
+                .iter()
+                .any(|stamp| stamp.changed_since(boundary))
     }
 
     /// Up to `limit` stamped paths whose observed change or modification time is at or after

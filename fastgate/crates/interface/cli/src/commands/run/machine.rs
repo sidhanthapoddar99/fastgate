@@ -11,6 +11,7 @@ pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
 mod forecast;
+mod growth;
 mod jobs;
 pub(super) mod look;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod starter;
 
 use allowance::{allowance, shared_copies};
 use fastgate_base::RunId;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
@@ -57,8 +59,11 @@ pub(super) struct Reserved {
     held_cap: Option<fastgate_exec::isolation::handle::Handle>,
     builds: BuildFolder,
     claimed: Option<fastgate_queue::builds::Cache>,
+    /// The threads this process may use as it starts.
     width: u32,
     allowance: Option<Allowance>,
+    /// What the machine keeps free, for the threads the run takes while it runs.
+    limits: fastgate_schedule::Limits,
 }
 
 /// Whether `lease` is a native gate's own grant.
@@ -88,6 +93,7 @@ impl Reserved {
         guard: fastgate_exec::process::guard::Guard,
         worker: bool,
         width: Option<u32>,
+        limits: fastgate_schedule::Limits,
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
@@ -122,6 +128,7 @@ impl Reserved {
             claimed: None,
             width,
             allowance,
+            limits,
         })
     }
 
@@ -137,11 +144,6 @@ impl Reserved {
             return slice_clear(slice);
         }
         held_clear(self.held_cap.as_ref())
-    }
-
-    /// The threads this process may use.
-    pub(super) fn width(&self) -> u32 {
-        self.width
     }
 
     /// The memory its builds and test processes share, for a worker.
@@ -254,7 +256,11 @@ pub(crate) fn lease_unit(
     root: &Path,
     dir: PathBuf,
 ) -> Option<fastgate_exec::isolation::Unit> {
-    fastgate_exec::isolation::Unit::enclosing_lease_slice(dir, lease.slice_applied(root))
+    fastgate_exec::isolation::Unit::enclosing_lease_slice(
+        dir,
+        lease.slice_applied(root),
+        lease.is_own_command(),
+    )
 }
 
 /// The words for a refusal of a command inside its lease: `guard` for a required guard the lease
@@ -508,6 +514,8 @@ pub(super) fn launch(
         tracked.as_deref(),
     )?;
     drop(tracked);
+    let rust = super::other_rust::find(work.loaded, &work.picked.targets, &answered);
+    warnings.extend(rust.into_iter().map(|said| said.warning));
     let picked = look::left(work.picked, &answered);
     if picked.targets.is_empty() {
         // No worker will render the change set's own warnings.

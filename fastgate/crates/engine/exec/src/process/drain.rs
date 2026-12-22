@@ -271,7 +271,9 @@ fn monitor(
         leader,
         out: stdout,
         err: stderr,
+        placing,
     } = child;
+    let started = later(started, placing);
     let open = usize::from(stdout.is_some()) + usize::from(stderr.is_some());
     let pipes = Arc::new(Mutex::new(Pipes::open(open)));
     if let Err(why) = readers([stdout, stderr], &tx, &pipes, spawn, bytes) {
@@ -388,7 +390,7 @@ impl Pipes {
 
 /// `at + by`, which [`Limits::check`] has shown fits; the moment itself if it ever did not, so a
 /// deadline is kept early rather than never.
-fn later(at: Instant, by: Duration) -> Instant {
+pub(crate) fn later(at: Instant, by: Duration) -> Instant {
     at.checked_add(by).unwrap_or(at)
 }
 

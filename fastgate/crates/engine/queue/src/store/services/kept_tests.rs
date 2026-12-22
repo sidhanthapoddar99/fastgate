@@ -63,6 +63,8 @@ fn kept_generation_holds_only_its_own_memory_until_verified_release() {
     assert_eq!(service.charged(), COST);
     assert_eq!(free(&scan.leases), free(&[]) - COST);
     assert!(service.lease.ticket.ask.slots.is_empty());
+    let elsewhere = |prefix| store.abandoned_elsewhere(prefix).unwrap().len();
+    assert_eq!((elsewhere("rel"), elsewhere("other")), (0, 1));
     let owner = service.lease.ticket.registration();
     let (guard, handles) = store.claim_service_recovery(&owner).unwrap().unwrap();
     assert_eq!(handles, BTreeSet::from(["release".into()]));

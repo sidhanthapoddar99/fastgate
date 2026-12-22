@@ -1,17 +1,24 @@
-//! The least memory a workload's next run must ask for, from runs that were stopped at their cap
-//! and from the peaks of complete ones.
+//! The memory a workload's next run asks for, and what it is worth giving, from runs that were
+//! stopped at their cap and from the peaks of complete ones.
 
 use super::with_headroom;
 use super::{MeasuredRun, Peaks, Sample, WorkloadHistory, push_sample, round_mib, update_peaks};
 
 impl WorkloadHistory {
-    /// What the next run needs, or `None` while nothing says. A stopped run needed more than its
-    /// cap, so twice that cap. A complete run's need is drawn from its use without the file cache,
-    /// because cache fills any cap and would raise every ask to the most a run may have.
+    /// What the next run waits for, or `None` while nothing says: the cap a stopped run hit, which
+    /// the machine could give once, or what a complete run used. That is drawn from its use without
+    /// the file cache, because cache fills any cap and would raise every ask to the most a run may
+    /// have.
     pub fn needs(&self) -> Option<u64> {
-        let stopped = self.peaks.stopped_at.map(|cap| cap.saturating_mul(2));
         let peak = self.observed().map(|peak| round_mib(with_headroom(peak)));
-        stopped.max(peak)
+        self.peaks.stopped_at.max(peak)
+    }
+
+    /// What the next run is worth giving when it is free. A stopped run needed more than its cap,
+    /// but nothing measured how much, so twice that cap is a guess, and no run waits for it.
+    pub fn wants(&self) -> Option<u64> {
+        let stopped = self.peaks.stopped_at.map(|cap| cap.saturating_mul(2));
+        stopped.max(self.needs())
     }
 
     /// Highest measured process use, before forecast padding and stop estimates.

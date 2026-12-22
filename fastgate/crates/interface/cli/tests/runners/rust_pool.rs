@@ -5,6 +5,7 @@ use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 /// Waits until `count` cases hold a mark in the workspace's `case-marks` folder, so a case can prove
 /// how many ran at once. A case never removes its mark, so the last of `count` cases sees them
@@ -45,6 +46,30 @@ pub(crate) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     write_workspace(root, &all);
     generate_lockfile(root);
     sample
+}
+
+/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
+/// the workspace has every file of `files`, which cases of the run write. It fails without them.
+pub(super) fn builds_until(root: &Path, package: &str, files: &[&str]) {
+    let script = format!(
+        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
+         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
+         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ return; }}\n        \
+         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+         panic!(\"the cases it waits for never started\");\n}}\n"
+    );
+    write(root, &format!("{package}/build.rs"), &script);
+}
+
+/// The step `name`, which ends once the workspace has every file of `files`, which cases of the run
+/// write. It fails without them, so a run whose order is not the one its test needs is red.
+pub(super) fn step_until(name: &str, files: &[&str]) -> String {
+    let there: Vec<String> = files.iter().map(|file| format!("[ -e {file} ]")).collect();
+    format!(
+        "[step.{name}]\ncommand = ['sh', '-c', 'n=0; until {}; do n=$((n+1)); \
+         [ $n -lt 1200 ] || exit 1; sleep 0.05; done']\n",
+        there.join(" && ")
+    )
 }
 
 fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {

@@ -396,7 +396,11 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         .unwrap()
         .unwrap();
         let mut ask = fastgate_schedule::Ask::resources(1, forecast);
-        ask.grow = Some(Default::default());
+        ask.grow = Some(fastgate_schedule::model::Growth {
+            most: ceiling * PROCESS,
+            wanted: record.wants().unwrap(),
+            ..Default::default()
+        });
         pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
         let hard = if key == "pass" {
             19 * PROCESS / 2
@@ -406,7 +410,7 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         assert_eq!(ask.grow.unwrap().min_memory, hard);
         let granted = admitted(ask, ceiling * PROCESS, free);
         assert_eq!(granted, expected);
-        pool.runner = forecast;
+        pool.runner = record.wants().unwrap();
         pool.settle(granted, 0).unwrap();
         let split = pool.split(granted, 1).unwrap();
         assert_eq!(split.copies["api"], 2);

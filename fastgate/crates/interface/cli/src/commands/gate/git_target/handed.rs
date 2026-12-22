@@ -8,6 +8,7 @@ use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
 use fastgate_base::os_str::{Unit, ascii, ascii_units, from_units, to_units};
 use fastgate_base::starter::Starter;
+use fastgate_lang_rust::pinned::Pinned;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -15,6 +16,7 @@ use std::sync::OnceLock;
 const HANDOFF: &str = "__gate-worktree";
 const DISPLAY_HANDOFF: &str = "__display-term";
 const STARTER_HANDOFF: &str = "__started-by";
+const RUST_HANDOFF: &str = "__rust";
 
 /// What a process takes from the private pairs in front of its arguments.
 #[derive(Default)]
@@ -22,6 +24,7 @@ struct Handed {
     worktree: Option<OsString>,
     display: Option<OsString>,
     starter: Option<OsString>,
+    rust: Option<OsString>,
 }
 
 /// The encoded worktree this process hands on, once it resolved or took one.
@@ -77,6 +80,27 @@ pub(crate) fn starter_handoff_args() -> [OsString; 2] {
     [STARTER_HANDOFF.into(), starter.into()]
 }
 
+/// The answer to which Rust the project's commands use, once this process has it.
+static RUST: OnceLock<Option<Pinned>> = OnceLock::new();
+
+/// The project's pinned Rust with what it replaces, or `None` where the shell's stays, as this
+/// process or the one that started or restarted it found it, else as `find` does. Asked once for a
+/// whole run.
+pub(crate) fn pinned_rust(find: impl FnOnce() -> Option<Pinned>) -> Option<&'static Pinned> {
+    let handed = || serde_json::from_str(invocation().0.rust?.to_str()?).ok();
+    RUST.get_or_init(|| handed().unwrap_or_else(find)).as_ref()
+}
+
+/// Hidden arguments that carry the answer of [`pinned_rust`]. A restart sets the variables that make
+/// the pinned compiler the one in use, so nothing after it could tell what the shell had chosen.
+pub(crate) fn rust_handoff_args() -> Vec<OsString> {
+    let Some(pinned) = RUST.get() else {
+        return Vec::new();
+    };
+    let pinned = serde_json::to_string(pinned).expect("it serializes");
+    vec![RUST_HANDOFF.into(), pinned.into()]
+}
+
 fn invocation() -> (Handed, impl Iterator<Item = OsString>) {
     parse_invocation(std::env::args_os().skip(1))
 }
@@ -86,11 +110,12 @@ fn parse_invocation(
 ) -> (Handed, impl Iterator<Item = OsString>) {
     let mut args = args.into_iter().peekable();
     let mut handed = Handed::default();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let pairs = [
             (HANDOFF, &mut handed.worktree),
             (DISPLAY_HANDOFF, &mut handed.display),
             (STARTER_HANDOFF, &mut handed.starter),
+            (RUST_HANDOFF, &mut handed.rust),
         ];
         for (name, slot) in pairs {
             if slot.is_none() && args.next_if(|arg| arg == name).is_some() {
@@ -210,9 +235,11 @@ mod tests {
             Some("truecolor"),
         ));
         argv.extend(starter_handoff_args());
+        argv.extend(["__rust".into(), "null".into()]);
         argv.extend(["run".into(), "rust".into()]);
         let (handed, replay) = parse_invocation(argv);
         assert!(handed.starter.is_some());
+        assert_eq!(handed.rust.as_deref(), Some(OsStr::new("null")));
         assert_eq!(handed.worktree.as_deref(), Some(OsStr::new("7:/tmp/slot")));
         let decoded = handed
             .display

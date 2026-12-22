@@ -2,7 +2,7 @@
 //! waiting, whatever the order in which targets start and end, and the run never uses more slots than
 //! its share has threads.
 
-use super::rust_pool::{log, workspace};
+use super::rust_pool::{builds_until, log, step_until, workspace};
 use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
@@ -95,6 +95,20 @@ fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> (Value
     judged(child)
 }
 
+/// What `target` of the run that is under way does now, as the queue in `runtime` shows it.
+fn state_of(sample: &Sample, runtime: &Path, target: &str) -> Option<String> {
+    let home = sample.home.path().join("fastgate");
+    let mut command = fixture::command_in(sample.dir.path(), &home, runtime);
+    let out = command
+        .args(["queue", "--json"])
+        .output()
+        .expect("fastgate");
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("the queue");
+    let targets = doc["queue"]["running"][0]["targets"].as_array()?;
+    let shown = targets.iter().find(|shown| shown["name"] == target)?;
+    shown["state"].as_str().map(str::to_owned)
+}
+
 fn judged(child: std::process::Child) -> (Value, i32) {
     let out = child.wait_with_output().expect("the run's report");
     let doc = serde_json::from_slice(&out.stdout).expect("a report");
@@ -142,33 +156,38 @@ fn starts_after_its_build(root: &Path, name: &str, more: &str) {
     write(root, &format!("{name}/src/program.rs"), "fn main() {}\n");
 }
 
-/// `first` runs a case on each of three threads until `late` is asked for its cases, and is over
-/// before `late` answers. So nobody asked for its slots while it was there, and `late` still runs
-/// its four cases at once. `late` has a program that this build leaves out, so its tests are listed
-/// only once Cargo ended.
+/// `late` has been asked for its cases before `first` starts, and `first` is over before `late`
+/// answers. So nobody asked for `first`'s slots while it was there, and `late` still runs its four
+/// cases at once, on the whole share. `late` has a program that this build leaves out, so its tests
+/// are listed only once Cargo ended. `first` builds with one compiler job, whose memory fits beside
+/// the two processes that list `late`'s tests, or its build would wait for them.
 #[test]
 fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
-    let first = waiting();
-    let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
+    let config = format!(
+        "[share]\ncpu = '4'\n{}\
+         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nneeds = ['listing']\n\
+         env = {{ CARGO_BUILD_JOBS = '1' }}\n\
          [target.late]\nrunner = 'rust'\npackages = ['late']\ntarget-dir = 'target-late'\n",
-        &[("first", first.as_str()), ("late", "")],
+        step_until("listing", &["case-marks/listing"]),
     );
+    let first = moments("b", SHARE - 1);
+    let first = format!("{SEATS}{first}");
+    let sample = workspace(&config, &[("first", first.as_str()), ("late", "")]);
     let root = sample.dir.path();
     starts_after_its_build(root, "late", "[[test]]\nname = 'cases'\nharness = false\n");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
-    let (child, _runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
-    // The three cases of `first` end once `late` leaves its mark, and its worker soon after.
+    let (child, runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
     let deadline = Instant::now() + Duration::from_secs(100);
-    let asked = || fs::read_dir(root.join("case-marks")).map_or(0, Iterator::count) > 0;
-    while !asked() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+    let over = || state_of(&sample, runtime.path(), "first").as_deref() == Some("passed");
+    while !over() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
     }
-    std::thread::sleep(Duration::from_secs(2));
+    let over = over();
+    // The run ends before the test judges, because `late` waits for this file without a bound.
     write(root, "go", "");
     let (doc, exit) = judged(child);
+    assert!(over, "`first` was not over before `late` answered: {doc}");
     assert_eq!(exit, 0, "{doc}\n{}", log(target(&doc, "late")));
     assert_eq!(target(&doc, "late")["cases"]["passed"], 4, "{doc}");
 }
@@ -216,8 +235,9 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
 }
 
 /// `first`'s worker is killed while `later` runs a case. Once its processes are gone, its three
-/// threads are `later`'s, whose first four cases need the whole share at once. `later` builds until
-/// `first` runs a case on each of them, so none of `later`'s cases starts on one before.
+/// threads are `later`'s, whose first four cases need the whole share at once. `later` starts once
+/// `first` runs a case on each of them, so none of `later`'s cases starts on one before, and those
+/// cases end only with their worker.
 ///
 /// `first`'s three cases run beside `later`'s build at its full width of four compiler jobs, so the
 /// run asks for that memory from its start, 4 × 2 GiB and 3 × 1.5 GiB, and waits for it rather
@@ -250,25 +270,14 @@ fn kills_its_worker() {
 #[test] fn c() { runs("c"); std::thread::sleep(std::time::Duration::from_secs(60)); }
 "#;
     let later = filling(8);
-    let sample = workspace(
-        "[share]\ncpu = '4'\n\
-         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\n\
-         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\ntarget-dir = 'target-later'\n",
-        &[("first", first), ("later", later.as_str())],
+    let config = format!(
+        "[share]\ncpu = '4'\n{}\
+         [target.first]\nrunner = 'rust'\npackages = ['first']\nlib = true\nthreads = 3\n\
+         [target.later]\nrunner = 'rust'\npackages = ['later']\nlib = true\n\
+         target-dir = 'target-later'\nneeds = ['running']\n",
+        step_until("running", &["runs-a", "runs-b", "runs-c"]),
     );
-    write(
-        sample.dir.path(),
-        "later/build.rs",
-        r#"fn main() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let runs = || ["a", "b", "c"].iter().all(|case| root.join(format!("runs-{case}")).exists());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while !runs() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-"#,
-    );
+    let sample = workspace(&config, &[("first", first), ("later", later.as_str())]);
     let room = ("FG_TEST_COLD_MEMORY_MIB", "12800");
     let (doc, exit) = run_with(&sample, &["first", "later"], &[room]);
     let memory = doc["admission"]["memory_bytes"].as_u64();
@@ -396,19 +405,6 @@ fn the_cases_of_one_target_run_beside_the_last_slow_case_of_another() {
 const BOTH_AT_ONCE: &str = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                             #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
 
-/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
-/// the workspace has every file of `files`, which cases of the run write.
-fn builds_until(root: &Path, package: &str, files: &[&str]) {
-    let script = format!(
-        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
-         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
-         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ return; }}\n        \
-         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
-         panic!(\"the cases it waits for never started\");\n}}\n"
-    );
-    write(root, &format!("{package}/build.rs"), &script);
-}
-
 /// A Rust target with a build folder of its own, whose build runs `jobs` compiler jobs, so the run's
 /// memory has room for the cases beside it.
 fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
@@ -420,8 +416,9 @@ fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
 
 /// The step ends once `late` builds, so a target that needs it asks for its turn to build only
 /// while another has it.
-const LATE_BUILDS: &str = "[step.late]\n\
-     command = ['sh', '-c', 'until [ -e late-builds ]; do sleep 0.05; done']\n";
+fn late_builds() -> String {
+    step_until("late", &["late-builds"])
+}
 
 /// The two slow cases of `atail` start while its other package still builds, and end only once both
 /// cases of `other` ran at once. `other` waits for its turn to build, and must then list and run its
@@ -429,7 +426,8 @@ const LATE_BUILDS: &str = "[step.late]\n\
 #[test]
 fn a_target_that_builds_later_runs_beside_the_early_cases_of_another() {
     let config = format!(
-        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}",
+        "[share]\ncpu = '4'\n{}{}{}",
+        late_builds(),
         apart("atail", "'atail', 'late'", 2, "threads = 2\n"),
         apart("other", "'other'", 1, "needs = ['late']\n"),
     );
@@ -459,8 +457,9 @@ fn a_target_that_builds_later_runs_beside_the_early_cases_of_another() {
 #[test]
 fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '4'\n{LATE_BUILDS}[step.second]\n\
-         command = ['sh', '-c', 'until [ -e second-builds ]; do sleep 0.05; done']\n{}{}{}",
+        "[share]\ncpu = '4'\n{}{}{}{}{}",
+        late_builds(),
+        step_until("second", &["second-builds"]),
         apart("first", "'first', 'late'", 2, "threads = 2\n"),
         apart("second", "'second'", 1, "needs = ['late']\n"),
         apart(

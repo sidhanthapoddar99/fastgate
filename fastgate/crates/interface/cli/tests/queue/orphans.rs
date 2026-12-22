@@ -86,7 +86,7 @@ fn leave_a_producer(home: &Path) -> ! {
         &mut producer,
         None,
         |_| Ok(()),
-        |authorize| authorize(),
+        |_, authorize| authorize(),
         |error| Diagnostic::error(&queue::COMMAND_NOT_RUN, error.to_string()).boxed(),
     )
     .expect("start the producer and record its group in scratch");

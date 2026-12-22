@@ -15,6 +15,51 @@ fn the_first_target_in_line_builds_next() {
     assert_eq!(jobs(&mut table, "b", build(1, 8)), Some(7));
 }
 
+/// A free turn stays free for a target that started earlier and has not asked yet, until that one
+/// asks for anything or ends, or the build has waited long enough. A later target holds up no one.
+#[test]
+fn a_build_gives_way_to_an_earlier_target_that_is_still_silent() {
+    let started = || {
+        let mut table = table(16 * GIB, 8);
+        for (member, place) in [("long", 0), ("short", 1), ("last", 2)] {
+            granted(&mut table, member, Ask::Starts { place });
+        }
+        assert_eq!(jobs(&mut table, "short", yielding(1, 8)), None);
+        table
+    };
+    let mut table = started();
+    assert_eq!(jobs(&mut table, "long", yielding(0, 8)), Some(7));
+    assert_eq!(jobs(&mut table, "short", yielding(1, 8)), None);
+    granted(&mut table, "long", Ask::LongEnded);
+    assert_eq!(jobs(&mut table, "short", yielding(1, 8)), Some(7));
+    for speaks in [case(0), Ask::Quiet, Ask::Gone] {
+        let mut table = started();
+        granted(&mut table, "long", speaks);
+        assert!(starts(&mut table, "short", yielding(1, 8)), "{speaks:?}");
+    }
+    let mut table = started();
+    assert_eq!(jobs(&mut table, "short", build(1, 8)), Some(7));
+    granted(&mut table, "short", Ask::LongEnded);
+    let next = jobs(&mut table, "last", yielding(2, 8));
+    assert_eq!(next, Some(7), "one build waited for it, and no other does");
+}
+
+/// A build that gives way keeps no room, so the cases go on. A later build that has waited long
+/// enough does not pass it.
+#[test]
+fn a_build_that_gives_way_holds_back_later_builds_and_no_case() {
+    let mut table = table(4 * GIB, 8);
+    granted(&mut table, "long", Ask::Starts { place: 0 });
+    assert!(!starts(&mut table, "short", yielding(1, 8)));
+    assert!(!starts(&mut table, "last", build(2, 8)), "short is first");
+    assert!(starts(&mut table, "c", case(3)));
+    assert!(starts(&mut table, "c", case(3)));
+    assert!(!starts(&mut table, "short", build(1, 8)), "3 GiB are held");
+    assert!(!starts(&mut table, "c", case(3)), "now it keeps the room");
+    granted(&mut table, "c", CASE_ENDED);
+    assert!(starts(&mut table, "short", build(1, 8)));
+}
+
 /// A build leaves room for one case, such as one whose program Cargo has already linked, and
 /// always has one job.
 #[test]

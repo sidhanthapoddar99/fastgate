@@ -141,10 +141,9 @@ fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
     let (exit, report, counts) = run(&sample);
     assert_ne!(exit, 0, "the compiler read the changed document: {report}");
     assert_eq!(counts[1], 1, "{report}");
-    // The build's own record of the document answers for it, under the same key, so the failure
-    // there leaves that key without a pass until a run proves it again.
+    // The build's own record of the document answers for it, beside the key. The failure was over the
+    // changed one, so the pass is right again once that is undone.
     sample.write("docs/included.md", "ok\n");
-    ran(&sample);
     kept(&sample);
 
     sample.write("crates/b/src/extra.txt", "a new file in a package\n");

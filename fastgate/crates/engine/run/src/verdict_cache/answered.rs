@@ -12,6 +12,7 @@ use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A target or a part, its environment, and the steps that run above it.
 pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
@@ -23,6 +24,10 @@ pub struct Answered {
     /// Already rendered by the starter, never sent to a worker.
     #[serde(skip)]
     pub warnings: Vec<fastgate_diag::Diagnostic>,
+    /// What the compiler said of itself for the key of each target that has one. Only the starter
+    /// reads it.
+    #[serde(skip)]
+    pub compilers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub passes: BTreeMap<String, Answer>,
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
@@ -54,6 +59,10 @@ pub struct Answer {
     pub skipped: usize,
     pub note: VerdictNote,
 }
+
+/// How far a file's time can lie behind the clock: the system stamps a file with the time of its last
+/// tick, which comes every 16 ms where it is slowest.
+const TICK: Duration = Duration::from_millis(20);
 
 impl Answered {
     pub fn is_empty(&self) -> bool {
@@ -104,6 +113,10 @@ impl Run<'_> {
             inspected(files);
         }
         let warnings = std::mem::take(&mut self.wrong);
+        let compilers = self.pending.iter().filter_map(|(name, pending)| {
+            Some((name.clone(), pending.before.compiler()?.to_owned()))
+        });
+        let compilers = compilers.collect();
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -119,6 +132,7 @@ impl Run<'_> {
         });
         Answered {
             warnings,
+            compilers,
             passes: passes.collect(),
             sampled: decided.sampled,
             at,
@@ -155,22 +169,64 @@ impl Run<'_> {
         told.collect()
     }
 
-    /// Remembers that each of `asked` failed over the files as they are now, in a run that looked
-    /// for no pass. One without a key has no pass that a later run could find.
-    pub fn failed(mut self, asked: Vec<Asked>) {
-        let asked = self.placed(asked);
-        let Ok(listing) = self.moment(&asked, false) else {
-            return;
-        };
-        let jobs = self.prepare_jobs(&asked);
-        let taken = self.take(&jobs, &listing);
-        for (job, before) in jobs.iter().zip(taken) {
-            let keys = before.ok();
-            let keys = keys.and_then(|before| self.keys(&job.target, &job.effective, &before));
-            if let Some(keys) = keys {
-                self.store.remember_failure(&keys.failed, self.run_id);
+    /// Remembers that each of `asked` failed, in a run that looked for no pass of it. A target can
+    /// be asked for once with the steps of each of its parents.
+    ///
+    /// The run has no key from before the target began, so the files count as they are now. Where
+    /// one of them was written after `since`, when the target or its first step began, or nothing
+    /// keys the target any more, as `unkeyed` says of some, nobody knows which pass the failure
+    /// contradicts, so every pass of the target goes.
+    pub fn failed(
+        &mut self,
+        mut asked: Vec<Asked>,
+        unkeyed: &BTreeSet<String>,
+        since: Option<SystemTime>,
+    ) {
+        // A store that cannot be written keeps its passes, as after any other failure.
+        for name in unkeyed {
+            let _ = self.store.end_verdicts(name, self.run_id);
+        }
+        let since = since.and_then(|since| unix(since.checked_sub(TICK)?));
+        while !asked.is_empty() {
+            let mut names = BTreeSet::new();
+            let (now, later) = asked
+                .into_iter()
+                .partition(|(name, ..)| names.insert(name.clone()));
+            asked = later;
+            let jobs = self.placed(now);
+            let known = self.remember_failed(&jobs, since);
+            if since.is_some() {
+                for name in names.difference(&known) {
+                    let _ = self.store.end_verdicts(name, self.run_id);
+                }
             }
         }
+    }
+
+    /// Remembers a failure of each of `jobs` over the files as they are now, and gives those that
+    /// began with the same files.
+    fn remember_failed(
+        &mut self,
+        jobs: &[(String, BTreeMap<String, String>)],
+        since: Option<(i64, i64)>,
+    ) -> BTreeSet<String> {
+        let Ok(listing) = self.moment(jobs, false) else {
+            return BTreeSet::new();
+        };
+        let jobs = self.prepare_jobs(jobs);
+        let taken = self.take(&jobs, &listing);
+        let mut known = BTreeSet::new();
+        for (job, before) in jobs.into_iter().zip(taken) {
+            let Ok(before) = before else { continue };
+            let Some(keys) = self.keys(&job.target, &job.effective, &before) else {
+                continue;
+            };
+            self.store.remember_failure(&keys.failed, self.run_id);
+            if since.is_none_or(|since| !before.inputs().written_since(since)) {
+                known.insert(job.target);
+            }
+        }
+        known
     }
 
     /// Look up whole targets and uniquely owned parts together. Each part
@@ -276,6 +332,15 @@ impl Run<'_> {
     }
 }
 
+/// `at` as the times of files are compared.
+fn unix(at: SystemTime) -> Option<(i64, i64)> {
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    Some((
+        since.as_secs().try_into().ok()?,
+        since.subsec_nanos().into(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +369,7 @@ mod tests {
         };
         Answered {
             warnings: Vec::new(),
+            compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
             at: None,

@@ -178,9 +178,12 @@ impl RustRunner<'_> {
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
         // The run can gain threads while the target runs, and its table holds what runs at once to
-        // those it has.
-        let shared = self.funding.as_ref().filter(|one| one.allowance.is_some());
-        let most = shared.map_or(ctx.width, |funding| funding.width);
+        // those it has. It gains no memory, so a test program is told no more than that funds.
+        let funded = self.funding.as_ref().and_then(|funding| {
+            let allowance = funding.allowance?;
+            Some(allowance.width(funding.width, crate::jobs::CASE_BYTES))
+        });
+        let most = funded.unwrap_or(ctx.width);
         let width = fastgate_run::width::test_width(self.settings.threads, most)
             .min(ctx.resource_case_limit());
         let metadata = {

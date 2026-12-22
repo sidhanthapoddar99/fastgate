@@ -269,8 +269,8 @@ pub(crate) enum LogDirectory {
 pub(crate) struct BuildShare {
     /// The most threads the whole run may get. The table of its slots says how many it has now.
     pub threads: u32,
-    /// How many targets the run started before this one. Of the builds that wait, the first
-    /// started goes next, and the coordinator starts the longest target first.
+    /// The target's place in the run's order, which has the longest target first. Of the builds that
+    /// wait, the first goes next.
     pub place: u32,
 }
 

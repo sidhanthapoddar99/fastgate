@@ -28,6 +28,9 @@ pub(crate) enum Long {
         each: u64,
         /// The memory it leaves free, so one case can start beside it.
         beside: u64,
+        /// While this is so, a silent target with an earlier place keeps the turn free, because that
+        /// one builds first if it asks too.
+        yields: bool,
     },
     /// A suite of another runner, or the run's shared steps: all of `slots`, and the memory of
     /// `processes` that take at most `each` bytes, or all the run has when that is less.
@@ -63,6 +66,11 @@ pub(crate) enum Takes {
 /// of its target in the run's order: the lower goes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ask<'a> {
+    /// The coordinator starts the member, as number `place` of the run, and it may build. It is
+    /// silent until it asks for anything.
+    Starts { place: u32 },
+    /// The member waits for another member's build, so it asks for none itself now.
+    Quiet,
     /// The room for long work. The first ask puts it in line.
     Long {
         place: u32,

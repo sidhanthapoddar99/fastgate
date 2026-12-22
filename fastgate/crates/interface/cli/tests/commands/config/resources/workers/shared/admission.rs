@@ -13,13 +13,7 @@ fn filtered_worker_never_requests_its_service() {
             s.replace("[target.a]", "[target.a]\nresources=[]")
                 .replace("command=['sh','client.sh']", "command=['true']")
         });
-        let home = p.home.path().join(".fastgate");
-        fs::create_dir_all(&home).unwrap();
-        fs::write(
-            home.join("fastgate.toml"),
-            "[resources]\ncontainer-memory='1024GiB'",
-        )
-        .unwrap();
+        container_memory(p, "1024GiB");
         let (doc, out) = p.json(&["run", "a", "b", "--filter", "a", "--json"], env);
         assert!(
             out.status.success()

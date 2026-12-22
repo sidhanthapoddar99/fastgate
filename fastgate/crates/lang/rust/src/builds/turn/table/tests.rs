@@ -33,6 +33,19 @@ fn doctests(place: u32, width: u32, slots: u32) -> Ask<'static> {
         slots,
         each: JOB,
         beside: CASE,
+        yields: false,
+    };
+    long(place, build)
+}
+
+/// A build that still leaves the turn to an earlier target that may be about to build.
+fn yielding(place: u32, width: u32) -> Ask<'static> {
+    let build = Long::Build {
+        width,
+        slots: 0,
+        each: JOB,
+        beside: CASE,
+        yields: true,
     };
     long(place, build)
 }

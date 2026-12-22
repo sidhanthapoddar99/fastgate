@@ -13,6 +13,7 @@ use crate::verdict_cache::Mark;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::{Run, RunKind};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -77,7 +78,7 @@ pub(super) fn shared(
         if !run_one(&preparation, name, done, slice, share) {
             let why = done.reports.last().and_then(|r| r.why.clone());
             result.failed = Some((name.clone(), why));
-            mark_needing(req, name);
+            mark_needing(req, None, name);
             break;
         }
         result.passed.push(name.clone());
@@ -205,18 +206,21 @@ pub(super) fn run_needed(
         };
         if !run_one(&local, name, done, slice, share) {
             let why = done.reports.last().and_then(|report| report.why.clone());
-            mark_needing(req, name);
+            mark_needing(req, cache, name);
             return Some((name.clone(), why));
         }
     }
     let (name, why) = verify_needed(req, run)?;
-    mark_needing(req, &name);
+    mark_needing(req, cache, &name);
     Some((name, Some(why)))
 }
 
 /// Marks every target that needs the failed step `step` as red, whether this run selects it or not:
 /// a step is part of what its targets rest on. A part rests on its parent's steps too.
-fn mark_needing(req: &Request<'_>, step: &str) {
+///
+/// The step may have written what they read, so one that this run looked up is marked for the files
+/// it was looked up with, and any other one counts from the start of the run.
+fn mark_needing(req: &Request<'_>, cache: Option<&crate::verdict_cache::Run<'_>>, step: &str) {
     if owned::stopping() {
         return;
     }
@@ -224,14 +228,15 @@ fn mark_needing(req: &Request<'_>, step: &str) {
     let needing = runs
         .iter()
         .filter(|(_, run)| run.needs.iter().any(|need| need == step));
-    for (name, run) in needing {
-        let leaves = match &run.kind {
-            RunKind::Parts(names) => names.as_slice(),
-            _ => std::slice::from_ref(name),
-        };
-        for leaf in leaves {
-            (req.mark)(leaf, Mark::Red);
-        }
+    let leaves = needing.flat_map(|(name, run)| match &run.kind {
+        RunKind::Parts(names) => names.as_slice(),
+        _ => std::slice::from_ref(name),
+    });
+    let leaves: BTreeSet<&str> = leaves.map(String::as_str).collect();
+    let marked = |leaf: &&str| cache.is_some_and(|cache| cache.mark_red(leaf));
+    let left: Vec<&str> = leaves.into_iter().filter(|leaf| !marked(leaf)).collect();
+    if !left.is_empty() {
+        (req.mark)(&left, Mark::Red { since: None });
     }
 }
 

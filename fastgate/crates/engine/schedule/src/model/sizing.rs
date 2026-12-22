@@ -28,6 +28,15 @@ impl Ask {
         }
     }
 
+    /// Adds `bytes` for what runs beside the runner, to what the run waits for and to what it is
+    /// worth giving, each at most `ceiling`.
+    pub fn add_memory(&mut self, bytes: u64, ceiling: u64) {
+        self.memory = self.memory.saturating_add(bytes).min(ceiling);
+        if let Some(growth) = self.grow.as_mut().filter(|growth| growth.wanted > 0) {
+            growth.wanted = growth.wanted.saturating_add(bytes).min(ceiling);
+        }
+    }
+
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
     /// asked now, plus 256 MiB, and never more than `room`. An ask that may grow still waits only
     /// for what one leaf needs, because the whole of `room` is rarely free at once.
@@ -101,9 +110,26 @@ impl Budget {
 #[cfg(test)]
 mod tests;
 
+/// With this much memory for its own work a live run may borrow any number of threads. Its cases
+/// then wait for memory long before they wait for a thread.
+const ANY_WIDTH: u64 = 32 << 30;
+
+impl super::Ask {
+    /// The ask as the record of a granted run keeps it. The most it could grow to has done its work
+    /// by then, and in a record it only says from which memory on the run may borrow any width.
+    /// Programs of every version read that number, so the limit is written there: a rule that only
+    /// newer ones know would make the record look damaged to the others.
+    pub fn granted(mut self) -> Self {
+        if let Some(growth) = &mut self.grow {
+            growth.most = growth.most.min(ANY_WIDTH);
+        }
+        self
+    }
+}
+
 impl super::Lease {
-    /// An existing hard limit cannot be raised by lending CPU. Once the full
-    /// memory request is funded it covers every width, as at admission.
+    /// An existing hard limit cannot be raised by lending CPU. A run borrows threads only as far
+    /// as its memory reaches, until it has the most it can get or enough for any width.
     pub fn width_limit(&self, runner_memory: u64) -> u32 {
         let ticket = &self.ticket;
         let ask = &ticket.ask;

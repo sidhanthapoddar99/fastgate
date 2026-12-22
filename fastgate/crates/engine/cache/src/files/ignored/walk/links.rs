@@ -21,8 +21,8 @@ impl Walk<'_> {
     /// as a folder, as [`Self::omit`] asks, a file can differ in one way only: a `.fastignore` rule
     /// for folders that the config does not lift.
     pub(super) fn omit_listed(&mut self, path: &str, folder: bool) -> Result<(), Stop> {
-        let excluded =
-            || self.look.exclude.skips(path.as_ref(), true) && !self.globs.lifts(path, true);
+        let rules = &self.look.exclude;
+        let excluded = || rules.skips(path.as_ref(), true) && !self.globs.lifts(path, true, rules);
         if !self.globs.scoped() || !folder && excluded() {
             return Ok(());
         }

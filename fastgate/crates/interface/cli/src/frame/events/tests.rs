@@ -233,13 +233,48 @@ fn trace_changes_nothing(
 }
 
 #[test]
-fn events_sweep_trace_never_changes_exit_or_non_trace_fields_near_limit() {
+fn events_sweep_trace_never_changes_exit_or_non_trace_fields_near_a_small_limit() {
     let base = says_green();
     let center = full_fit(&base, 2048);
     trace_changes_nothing(&base, 0, 2048, center.saturating_sub(620)..=(center + 40));
-    // Also verify the production SUMMARY_LIMIT boundary directly.
+}
+
+/// The same at the production limit, for the paddings that are `offsets` away from the one that
+/// fills it.
+fn trace_changes_nothing_at_the_production_limit(offsets: std::ops::RangeInclusive<isize>) {
+    let base = says_green();
     let center = full_fit(&base, wire::SUMMARY_LIMIT);
-    trace_changes_nothing(&base, 0, wire::SUMMARY_LIMIT, (center - 30)..=(center + 5));
+    let pad = |offset: isize| center.strict_add_signed(offset);
+    let pads = pad(*offsets.start())..=pad(*offsets.end());
+    trace_changes_nothing(&base, 0, wire::SUMMARY_LIMIT, pads);
+}
+
+/// One test for each range of offsets, because a report of that size takes a second to write, and
+/// one that the ranges leave no offset out.
+macro_rules! trace_near_the_production_limit {
+    ($($test:ident: $offsets:expr,)*) => {
+        $(
+            #[test]
+            fn $test() {
+                trace_changes_nothing_at_the_production_limit($offsets);
+            }
+        )*
+
+        #[test]
+        fn events_sweep_at_the_production_limit_leaves_no_offset_out() {
+            let swept: Vec<isize> = [$($offsets),*].into_iter().flatten().collect();
+            assert_eq!(swept, (-30..=5).collect::<Vec<_>>());
+        }
+    };
+}
+
+trace_near_the_production_limit! {
+    events_sweep_from_30_below_the_production_limit: -30..=-25,
+    events_sweep_from_24_below_the_production_limit: -24..=-19,
+    events_sweep_from_18_below_the_production_limit: -18..=-13,
+    events_sweep_from_12_below_the_production_limit: -12..=-7,
+    events_sweep_from_6_below_the_production_limit: -6..=-1,
+    events_sweep_from_the_production_limit_on: 0..=5,
 }
 
 #[test]

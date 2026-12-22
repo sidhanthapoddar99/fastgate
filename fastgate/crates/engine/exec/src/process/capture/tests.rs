@@ -72,6 +72,33 @@ fn assert_observed_capture_stops() {
     );
 }
 
+/// systemd takes longer to make a command's slice, and again its scope, than the command may run.
+#[test]
+fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
+    const FIXTURE: &str = "FG_TEST_SLOW_SCOPE";
+    const NAME: &str = "a_command_waits_for_its_scope_on_no_time_of_its_own";
+    let limit = Duration::from_secs(2);
+    if std::env::var_os(FIXTURE).is_some() {
+        let session = Session::new().expect("a session");
+        let ran = session.run(Command::new("echo").arg("ran"), limit, 1024);
+        let ran = ran.expect("systemd's time is not the command's");
+        assert_eq!(ran.stdout.trim(), "ran");
+        return;
+    }
+    if !crate::isolation::systemd::cgroup::manager::available() {
+        return;
+    }
+    let slow = Rule::on("StartTransientUnit")
+        .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
+    let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
+    let output = bus
+        .point(&mut rerun::again(module_path!(), NAME))
+        .env(FIXTURE, "1")
+        .output()
+        .expect("run the child");
+    rerun::passed(&output, NAME);
+}
+
 /// A capture's own scope ends as a whole on an OOM kill even after systemd reset its group bit,
 /// and the capture is no pass. Its shell would otherwise outlive the killed subshell and exit 0.
 #[test]
@@ -196,7 +223,7 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
     let root = fixture.path();
     let bus = FakeSystemd::start(vec![
         // An older manager has no ControlGroupId property in the reply.
-        Rule::on("GetAll")
+        Rule::reads()
             .and(|call| call.path == "/org/freedesktop/systemd1/unit/_2d_2eslice")
             .answer(Answer::Properties(Vec::new())),
         Rule::any().answer(Answer::error(
@@ -213,10 +240,7 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
     rerun::passed(&out, "an older manager");
     let calls = bus.calls();
     assert_eq!(calls.len(), 6, "probe once per guarded attempt: {calls:?}");
-    assert!(
-        calls.iter().all(|call| call.member == "GetAll"),
-        "{calls:?}"
-    );
+    assert!(calls.iter().all(|call| call.reads()), "{calls:?}");
 }
 
 /// Runs a fixture child under the shared child lease, because a fallback capture in a concurrent

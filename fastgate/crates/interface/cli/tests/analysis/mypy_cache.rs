@@ -86,8 +86,13 @@ fn last_call(sample: &Sample) -> String {
 
 /// How many modules a check took from the cache.
 fn cached(sample: &Sample, args: &[&str]) -> Value {
+    cached_on(sample, args, &std::env::var("PATH").unwrap())
+}
+
+/// As [`cached`], with `search` as the shell's `PATH`.
+fn cached_on(sample: &Sample, args: &[&str], search: &str) -> Value {
     // mypy would keep its cache here, whatever its arguments say.
-    let env = &[("MYPY_CACHE_DIR", ".mypy_cache")];
+    let env = &[("MYPY_CACHE_DIR", ".mypy_cache"), ("PATH", search)];
     let (doc, output) = sample.json_env(&[&["typecheck", "mypy"], args].concat(), env);
     assert_eq!(code(&output), 0, "{doc}");
     doc["units"][0]["cached"].clone()
@@ -97,6 +102,29 @@ fn cached(sample: &Sample, args: &[&str]) -> Value {
 fn changes(root: &Path) -> String {
     let status = ["status", "--porcelain", "--ignored", "-uall"];
     stdout(&git_command(root, &status).output().expect("git runs"))
+}
+
+/// fastgate never opens a program in such a folder, so nothing says which copy left a cache.
+#[test]
+fn a_mypy_from_a_private_folder_neither_leaves_nor_takes_a_cache() {
+    let sample = fixture(ON);
+    let outside = tempfile::tempdir().unwrap();
+    let private = outside.path().join(".env/bin");
+    fs::create_dir_all(&private).unwrap();
+    crate::common::write_script(&private.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+    let search = std::env::var("PATH").unwrap();
+    let search = format!("{}:{search}", private.display());
+    for _ in 0..2 {
+        assert_eq!(cached_on(&sample, &[], &search), Value::Null);
+    }
+    assert_eq!(
+        cached(&sample, &[]),
+        Value::Null,
+        "what the private one left"
+    );
+    assert_eq!(cached(&sample, &[]), json!(2));
+    assert_eq!(cached_on(&sample, &[], &search), Value::Null);
+    assert_eq!(cached(&sample, &[]), json!(2), "its own cache stands");
 }
 
 #[test]

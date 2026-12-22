@@ -2,7 +2,6 @@
 //! per-file target runs, and the steps it needs.
 
 use super::tools::Answers;
-use crate::language::ToolQuery;
 use fastgate_cache::{Unkeyable, declared::Which};
 use fastgate_diag::Location;
 use fastgate_workspace::{
@@ -247,7 +246,8 @@ pub(super) fn which<'a>(
     (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
 ) -> Box<Which<'a>> {
     Box::new(move |manager, name| {
-        let query = ToolQuery::new(manager.to_string_lossy(), ["which", name], cwd);
-        super::tools::manager_answer(answers.ask(&query, effective, launched))
+        super::tools::manager_choice((manager, name), cwd, |query| {
+            answers.ask(query, effective, launched)
+        })
     })
 }

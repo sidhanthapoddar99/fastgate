@@ -55,7 +55,7 @@ fn a_bus_that_never_stops_talking_does_not_hold_a_call_past_its_end() {
         while client.write_all(&noise).is_ok() {}
     });
     let began = Instant::now();
-    let asked = link.call(&request(), began + Duration::from_millis(100));
+    let asked = link.call(&[request()], began + Duration::from_millis(100));
     let timed_out = |why: &io::Error| why.kind() == io::ErrorKind::TimedOut;
     assert!(
         matches!(&asked, Err(CallError::Unanswered(why)) if timed_out(why)),
@@ -72,9 +72,10 @@ fn a_reply_that_waits_past_the_end_does_not_count() {
         let _ = client.read(&mut [0]);
     });
     let request = request();
-    link.write(request.data(), soon()).expect("sent");
+    link.write(&mut request.data().to_vec().as_slice(), soon())
+        .expect("sent");
     link.wait(PollFlags::IN, soon()).expect("the reply is here");
-    let late = link.reply(&request, Instant::now());
+    let late = link.replies(&[request], Instant::now());
     assert_eq!(late.expect_err("late").kind(), io::ErrorKind::TimedOut);
 }
 
@@ -87,7 +88,7 @@ fn a_request_that_does_not_fit_before_the_end_was_never_sent() {
     });
     let large = Message::method_call("/", "Ask").build(&vec![0_u8; 8 * 1024 * 1024]);
     let end = Instant::now() + Duration::from_millis(100);
-    let asked = link.call(&large.expect("a large request"), end);
+    let asked = link.call(&[large.expect("a large request")], end);
     assert!(matches!(asked, Err(CallError::Unsent(_))), "{asked:?}");
 }
 
@@ -100,7 +101,7 @@ fn a_bus_that_closed_after_an_unread_message_gets_no_request() {
     });
     // With nothing asked for, only the closed connection ends the wait.
     link.wait(PollFlags::empty(), soon()).expect("closed");
-    let asked = link.call(&request(), soon());
+    let asked = link.call(&[request()], soon());
     assert!(matches!(asked, Err(CallError::Unsent(_))), "{asked:?}");
 }
 
@@ -122,4 +123,21 @@ fn a_full_queue_of_new_clients_is_waited_for_until_the_end() {
     });
     connected(&address, soon()).expect("a place in the queue");
     drop(accepting.join());
+}
+
+#[test]
+fn several_calls_go_out_together_and_each_gets_its_own_reply() {
+    let mut link = linked(|mut client| {
+        let asked: Vec<_> = (0..3).map(|_| message(&mut client)).collect();
+        for request in asked.iter().rev() {
+            answer(&mut client, request);
+        }
+        let _ = client.read(&mut [0]);
+    });
+    let requests = [request(), request(), request()];
+    let replies = link.call(&requests, soon()).expect("three replies");
+    let serial = |m: &Message| m.primary_header().serial_num();
+    let answered: Vec<_> = replies.iter().map(|m| m.header().reply_serial()).collect();
+    let asked: Vec<_> = requests.iter().map(|m| Some(serial(m))).collect();
+    assert_eq!(answered, asked);
 }

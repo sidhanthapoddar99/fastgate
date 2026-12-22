@@ -80,6 +80,14 @@ impl Suites {
         turns.map_or(Ok(0), |turns| turns.width(slots))
     }
 
+    /// The worker whose run is `run` starts next, for a target that may build, as number `place` of
+    /// the run.
+    pub(super) fn starts(&self, run: &str, place: u32) -> Result<(), String> {
+        self.turns
+            .as_ref()
+            .map_or(Ok(()), |turns| turns.starts(run, place))
+    }
+
     /// Whether nothing more of the run may start: a target's processes were not shown gone, as the
     /// coordinator saw or a worker wrote into the table.
     pub(super) fn closed(&mut self) -> Result<bool, String> {

@@ -55,7 +55,7 @@ pub struct Wanted {
     /// name lies on the way.
     pub also: Vec<Pattern>,
     /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
-    /// reaches into no folder of a known kind.
+    /// reaches into no folder of a known kind, and into nothing that `.fastignore` names.
     pub reads: Vec<Pattern>,
     /// Folders that count whole wherever they lie, relative to the checkout's top.
     pub whole: Vec<PathBuf>,

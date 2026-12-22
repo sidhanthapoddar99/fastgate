@@ -230,7 +230,9 @@ assert (proc/"cmdline").read_bytes().split(b"\0")[1]==b"__fastgate-native-cases"
 signal.alarm(30)
 run=pathlib.Path(os.environ["PRIVATE_FILE"]).parents[2]
 control=pathlib.Path("/proc/self/cgroup").read_text().split("0::",1)[1].strip()
-assert (run/"native-borrower").read_text().splitlines()[1]=="/sys/fs/cgroup"+control
+borrower=pathlib.Path((run/"native-borrower").read_text().splitlines()[1])
+assert borrower.suffix in (".slice",".scope"), borrower
+assert pathlib.Path("/sys/fs/cgroup"+control).is_relative_to(borrower), (borrower,control)
 with open(os.environ["LOG"],"a") as log:
     print("live",os.getpid(),os.environ["PRIVATE_FILE"],file=log)
 os.kill(parent,signal.SIGKILL)

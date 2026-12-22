@@ -10,6 +10,48 @@ Settings
 - `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
 - Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
 
+Gate
+
+- **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Such a folder is one fastgate never opens, for example one under `.cswap`. The tools of these units now get the `PATH` that tests already get: without such folders, and without missing, empty and repeated ones. Before, the first gate of a second session ran them all again: 3.3 s instead of 0.4 s on vite. Each of these units runs once more after the update.
+- **A lint, format or typecheck unit whose program lies in such a folder now runs.** It starts the same program as your shell, keeps no pass, and one warning (FG9002) names the folder. Before, it ended with exit 3 and "the native launch inputs could not be verified".
+
+Speed
+
+- **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 158 to 138 s on an 8-core server.
+- **A run of one Rust target now takes the threads that other runs free.** A focused run that started on one thread beside a full machine kept that one thread to its end, also when everything else was done. Its cases now spread over the free threads as soon as the other run ends, as they already did in a run of several targets.
+- **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
+
+Rust
+
+- **Changed: the Rust release that `rust-toolchain.toml` pins now wins over the shell's.** Before, `RUSTUP_TOOLCHAIN`, a `rustup override` or a version manager's shim could choose another one, and a gate could be green on a Rust that the project does not use. mise sets the variable in every shell when its global config names a Rust. The tests, the steps and every other Cargo call now use the pinned release, as Clippy and rustfmt already did. A run and a gate say once, with FG6045, which release they set aside, and the gate's last line names both.
+  - **A CI matrix that sets `RUSTUP_TOOLCHAIN=beta` needs one line** in `fastgate.toml`, or every job tests the pinned release:
+
+    ```toml
+    [cache]
+    pass-env = ["RUSTUP_TOOLCHAIN"]
+    ```
+  - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
+  - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
+  - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
+- Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
+
+Reuse
+
+- **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
+- A green run stores no pass when another run over the same files was red while it ran.
+- A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
+- **Changed: `reads = ["**"]` no longer counts Git-ignored files that `.fastignore` names.** A read or a `rewrites` line takes such a path back only when it names it, as `logs/**` and `**/logs/*.txt` do for a folder `logs`. Before, a folder of logs could go over the limit of 50,000 ignored files, and the target ran in every gate although the report's own advice, a line in `.fastignore`, was followed. If a target needs such files, name their folder in its `reads`. Files that Git lists count as before.
+- A `.fastignore` line such as `!/vendor/kept/` keeps that folder also when Git ignores it. Before, the folder stayed out unless the line had no `/` at its end or a target's `reads` named it.
+- **A gate says which unit kept the others from their results of the last 24 hours.** Targets with `cache-inputs = "never"` reuse a result only when nothing else has to run. When one of them always has to, the gate now names it (`always_run_again` in `--json`). Before, the others said "there is no matching verified pass", which was wrong.
+
+- **A Rust target reuses its pass when you undo an edit of a file that only the compiler named**, such as a document behind `include_str!`. Before, a red run over the edited file cost the target one more full run after the undo.
+- **A Python environment at `.env/`, or a link named `.env`, no longer stops lint and typecheck.** They ended as "could not run" (FG9013, "a native input root could not be verified") when such a folder or link lay in the checkout. fastgate now looks at the entry itself, does not go into it, and reads nothing there. A check whose program lies in such a folder runs and keeps no pass.
+
+Resources
+
+- **A resource can start its programs through a version manager.** With the shims of mise, asdf or pyenv on `PATH`, or with an activated virtualenv in the project, a resource with `stop` or `release` stopped with FG6024. Now `stop` starts the program that was chosen when the resource started. A shim also no longer costs the kept pass when a step's `env` holds `{dir}`, `{port}` or `{id}`, or when it is a `go` with no version chosen.
+- **`fastgate resources status` and `gc` name what another fastgate home left.** The homes of one account share a queue, but only the home that started a kept service can end it. Both commands now name such a service with its project, its memory and the command that ends it. A service whose home is gone no longer stops `fastgate uninstall`.
+
 Runs
 
 - Every test case of a run now takes its thread and its memory from one pool of the whole run, whatever target it belongs to. Before, each Rust target held some of the run's threads and lent those it did not use. A Rust target now starts at once, also while other targets use every thread, and a suite or a command that waits for threads gets them once the running cases end.
@@ -18,6 +60,20 @@ Runs
 - A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
 - **Doctests that run after a target's cases start on the threads that are free then.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
 - A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
+- **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.
+- fastgate needs `busctl` on `PATH` instead of `systemd-run`. Both come with systemd.
+- **A run costs systemd less**, on Linux. fastgate asks it only for the values it uses, a run started through the queue makes one unit less, and disk accounting no longer switches on and off with every test. This too counts most on a machine with many cores.
+- **A run ends sooner**, on Linux. fastgate looked every 20 ms whether systemd had removed a target's or the run's group; it now goes on as soon as the group is gone.
+- When systemd does not make a command's scope, the command now ends as "could not run" after at most 20 seconds, with the reason. Before, it could wait for the target's whole time limit. A command that waits for its scope loses none of its own time: neither its limit nor its measured time counts the wait. Before, a tool or a test file with a limit of a few seconds could end as too slow on a very busy machine although it had not started.
+
+- **A run on a large machine gets memory for all of its threads.** Each thread a run is granted brings 2 GiB, but no run got more than 32 GiB, however large the machine. Now only the machine's budget and the project's `[share] memory` limit it. A desktop with 32 threads and 123 GiB gives a run alone on it 24 threads, and now 48 GiB instead of 32. A server with 96 threads and 369 GiB gives it 144 GiB. A machine with 8 threads gives the same as before. A run beside others still gets no more than its threads' equal part of what is free.
+- **A run alone leaves memory for the next one.** Above the 4 GiB it asks for first, or what earlier runs showed it needs, a run now gets at most half of what is free. Before, one wide run could hold nearly all memory until it ended, so a small run beside it waited although threads and memory were free. On a machine with 16 threads and 32 GiB, a first run alone gets about 17 GiB instead of 24.
+- **A run that was stopped for memory no longer waits for twice as much.** The next run waits only for the limit that was hit, or for what a complete run used, and gets twice the limit when that much is free, also past 32 GiB. Before, it waited for the doubled amount, and where other programs hold much of the memory it could wait until its time limit.
+- **A run in a small container no longer waits for ever.** fastgate sized its first run at almost the container's whole memory limit, and what other programs in it use was never free, so the run waited until its time limit. It now starts on what is free there, from three quarters of that size, as it already did on a machine without a container.
+- **A run with containers no longer starts on less memory than they need.** On a machine with little free memory it could start on three quarters of its size and then stop with FG8011, "the order for … needs 4.0 GiB of container memory to finish". It now waits until its containers and a small runner fit.
+- A run's own temporary folder may hold a quarter of the run's memory, also past 2 GiB.
+- `fastgate db session` gets more than 8 GiB when it is granted more than 4 threads. It still waits for no more than 8.
+- For Rust builds in RAM, `fastgate doctor` proposes up to a quarter of the machine's memory, on machines of 32 GB or more, and `fastgate setup` suggests a quarter of the memory disk's free room. Neither has a fixed most any more.
 
 ## 0.6.1
 

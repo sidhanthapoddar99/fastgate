@@ -167,12 +167,67 @@ impl Files {
     /// The files that changed at or after `when` in this checkout, for a message that says why a
     /// target runs again. A file that was written with the content it had may be named too.
     pub fn changed_since(&self, when: SystemTime) -> Vec<PathBuf> {
-        let after = stamp::time(when);
         let known = self.kept.as_ref().filter(|kept| kept.written <= when);
-        let mut changed = self.those(|path, seen| {
+        self.since(when, |path, seen| {
             let was = known.and_then(|kept| kept.table.at(path));
-            seen.newest() >= Some(after) && was.is_none_or(|was| was.digest != seen.digest)
-        });
+            was.is_none_or(|was| was.digest != seen.digest)
+        })
+    }
+
+    /// The files that were written at or after `when`, with whatever content. The index can be
+    /// older than an edit from before `when`, so it cannot say that a file is as it was then.
+    pub fn written_since(&self, when: SystemTime) -> Vec<PathBuf> {
+        let after = stamp::time(when);
+        self.those(|_, seen| seen.newest() >= Some(after))
+    }
+
+    /// Whether a file that Git lists, or that the index knew, went away at or after `when`, or a
+    /// folder above one was put in its place. A file that came with such a folder keeps its times.
+    /// Any other file that came says so by its own times, as [`Self::written_since`] tells.
+    pub fn moved_away_since(&self, when: SystemTime) -> bool {
+        let after = stamp::time(when);
+        let known = self.kept.iter().flat_map(|kept| kept.table.paths.iter());
+        let unlisted = known.filter(|name| self.table.position(name).is_none());
+        let unlisted = unlisted.map(|name| (name.as_str(), None));
+        let names: Vec<_> = self.table.rows().chain(unlisted).collect();
+        let mut folders = BTreeSet::new();
+        for (name, _) in &names {
+            let mut above = Path::new(name).ancestors().skip(1);
+            while above.next().is_some_and(|folder| folders.insert(folder)) {}
+        }
+        // Each one stands behind the folder that holds it.
+        let mut moved = BTreeSet::new();
+        for folder in folders {
+            let now = Stamp::at(&self.root.join(folder)).ok().flatten();
+            let changed = match now {
+                // Its names are as they were, and the folder itself is not.
+                Some((_, now)) if now.written < after && now.changed >= after => return true,
+                Some((_, now)) => now.written >= after,
+                None => folder.parent().is_none_or(|above| moved.contains(above)),
+            };
+            if changed {
+                moved.insert(folder);
+            }
+        }
+        let lost = |name: &str, seen: Option<Seen>| match seen {
+            Some(seen) => seen.kind == Kind::Absent,
+            // A scoped look leaves out what no target needs, so only the disk can say of such a
+            // file. A folder in its place is not the file.
+            None => {
+                let now = self.root.join(name).symlink_metadata();
+                now.map_or(true, |now| now.is_dir())
+            }
+        };
+        names.iter().any(|(name, seen)| {
+            let folder = Path::new(name).parent();
+            folder.is_some_and(|folder| moved.contains(folder)) && lost(name, *seen)
+        })
+    }
+
+    fn since(&self, when: SystemTime, counts: impl Fn(&str, &Seen) -> bool) -> Vec<PathBuf> {
+        let after = stamp::time(when);
+        let mut changed =
+            self.those(|path, seen| seen.newest() >= Some(after) && counts(path, seen));
         let there = |path: &str| {
             let at = self.table.position(path);
             at.is_some_and(|at| self.table.seen[at].is_none_or(|seen| seen.kind != Kind::Absent))

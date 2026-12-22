@@ -1,7 +1,6 @@
 //! Start a captured workload under the scope and startup guard.
 
 use super::Failed;
-use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::scope;
 use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
@@ -35,9 +34,6 @@ pub(super) fn launcher(
     }
     for (index, (_, value)) in kept.into_iter().enumerate() {
         child.env(format!("FASTGATE_GUARD_V_{index}"), value);
-    }
-    if slice.is_some() {
-        manager::start_scope(&mut child);
     }
     child
         .stdin(Stdio::piped())

@@ -1,10 +1,11 @@
-use super::super::super::Spec;
+use super::super::super::{Gate, Spec};
 use super::{ComposeFault, LinuxHome, confirm_reaped};
 use crate::isolation::systemd::scope::{RunSlice, Slice};
-use crate::process::Retire;
+use crate::process::{Retire, drain};
+use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn slice() -> Slice {
     RunSlice::fixture(
@@ -108,4 +109,75 @@ fn a_tree_whose_leaders_were_not_all_reaped_is_not_shown_retired() {
         assert_eq!(confirm_reaped(retired, true), retired);
         assert_eq!(confirm_reaped(retired, false), Retire::Unknown);
     }
+}
+
+/// systemd takes longer to make the producer's slice, and again its scope, than the producer may
+/// run. It still runs, and
+/// what is measured of it leaves the wait out.
+#[test]
+fn a_producer_waits_for_its_scope_on_no_time_of_its_own() {
+    const FIXTURE: &str = "FG_TEST_SLOW_PRODUCER_SCOPE";
+    const NAME: &str = "a_producer_waits_for_its_scope_on_no_time_of_its_own";
+    let limit = Duration::from_secs(2);
+    if let Some(folder) = std::env::var_os(FIXTURE) {
+        let folder = Path::new(&folder);
+        let id = format!("slow-{}", std::process::id());
+        crate::process::owned::own_scratch(folder);
+        let end = crate::isolation::systemd::client::default_deadline();
+        let run = RunSlice::start_until(&id, None, end, |_| Ok(())).expect("a run's slice");
+        let home = home(Some(run.target(0)));
+        let argv = ["sh", "-c", "echo ran"].map(str::to_owned);
+        let spec = Spec {
+            env: Vec::new(),
+            unexported: &[],
+            cwd: folder,
+            marker: folder.join("marker"),
+            ..spec(&argv, false, false)
+        };
+        let composed = home.compose(&spec).expect("composed");
+        let started = Instant::now();
+        let mut gate = Gate {
+            deadline: Some(started + limit),
+            check: None,
+            placed: &mut |_| Ok(()),
+        };
+        let producer = home
+            .start_composed(&composed, folder, &mut gate, None)
+            .expect("the scope's time is not the producer's");
+        let limits = drain::Limits {
+            cap: Some(limit),
+            grace: Duration::from_secs(1),
+        };
+        let mut said = String::new();
+        let mut out = |line: &str| said.push_str(line);
+        let drained = drain::wait(
+            producer,
+            &limits,
+            started,
+            &mut out,
+            &mut |_| {},
+            &mut || home.kill().is_ok(),
+        );
+        let mut drained = drained.expect("watched");
+        let leader = drained.child.take().expect("the leader");
+        crate::producer::reap(leader).expect("reaped");
+        run.stop().expect("retire the run's slice");
+        assert_eq!(drained.termination, drain::Termination::Natural);
+        assert_eq!(said.trim(), "ran");
+        assert!(drained.wall.is_some_and(|wall| wall < limit), "{drained:?}");
+        return;
+    }
+    if !crate::isolation::systemd::cgroup::manager::available() {
+        return;
+    }
+    let slow = Rule::on("StartTransientUnit")
+        .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
+    let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
+    let folder = tempfile::tempdir().expect("a folder");
+    let output = bus
+        .point(&mut crate::rerun::again(module_path!(), NAME))
+        .env(FIXTURE, folder.path())
+        .output()
+        .expect("run the child");
+    crate::rerun::passed(&output, NAME);
 }

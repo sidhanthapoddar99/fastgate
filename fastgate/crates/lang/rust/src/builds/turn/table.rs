@@ -7,6 +7,8 @@
 //! - Long work stands in line by its place. The first of it that the end of the running cases alone
 //!   would let start keeps the room that comes free: no case and no other long work starts before
 //!   it. While something longer holds what it needs, the cases go on in the slots that are left.
+//! - A build leaves a free turn for a moment to a target that the run started before it and that has
+//!   not asked for anything yet, because that one may be about to build. It keeps no room meanwhile.
 //! - Among the cases a free slot goes to the target whose next case comes first in the one order of
 //!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
 //!   with the fewest running, so no target waits until another has started all of its own. A target
@@ -46,6 +48,9 @@ pub(super) struct Table {
     turn: Option<(String, Room)>,
     /// The long work that waits, by its place, with whether it may pass an earlier suite.
     line: BTreeMap<u32, (String, Long, bool)>,
+    /// The targets that the run started and that have not asked for anything yet, by their place.
+    /// Any of them may be about to build.
+    silent: BTreeMap<u32, String>,
     /// The targets that have a launch waiting, by their place, with what it is and its bytes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
     /// Why nothing of the run may start any more. It never changes back.
@@ -62,6 +67,7 @@ impl Table {
             suites: BTreeMap::new(),
             turn: None,
             line: BTreeMap::new(),
+            silent: BTreeMap::new(),
             waiting: BTreeMap::new(),
             refused: None,
         }
@@ -80,8 +86,15 @@ impl Table {
     /// nothing.
     pub(super) fn next(&self, member: &str, ask: Ask<'_>) -> Result<(Self, Answer), String> {
         let mut next = self.clone();
+        // Whatever it asks, it is silent no more.
+        next.silent.retain(|_, silent| silent != member);
         let nothing = Answer::Granted(Room::default());
         let answer = match ask {
+            Ask::Starts { place } => {
+                next.silent.insert(place, member.to_owned());
+                nothing
+            }
+            Ask::Quiet => nothing,
             Ask::LongEnded => {
                 next.long_ended(member);
                 nothing
@@ -142,7 +155,11 @@ impl Table {
         }
         self.line.remove(&place);
         match work {
-            Long::Build { .. } => self.turn = Some((member.to_owned(), room)),
+            Long::Build { .. } => {
+                self.turn = Some((member.to_owned(), room));
+                // It waited for them once, so no later build does again.
+                self.silent.retain(|silent, _| *silent > place);
+            }
             Long::Suite { .. } => drop(self.suites.insert(member.to_owned(), room)),
         }
         Ok(Answer::Granted(room))
@@ -167,11 +184,13 @@ impl Table {
                 slots,
                 each,
                 beside,
+                yields,
             } => Ok(Long::Build {
                 width: width.min(self.slots).max(1),
                 slots: slots.min(self.slots),
                 each,
                 beside: self.allowance.charge(beside),
+                yields,
             }),
             Long::Suite { .. } if self.suites.contains_key(member) => {
                 Err("a suite took its room twice".into())
@@ -196,11 +215,25 @@ impl Table {
         kept && !self.barred(place, work, passes)
     }
 
-    /// Whether an earlier suite in line keeps the one at `place` from starting. It takes no room that
-    /// the earlier one waits for, although something longer than a case holds the rest of it now.
+    /// Whether something earlier keeps the long work at `place` from starting, although its room is
+    /// free. A suite takes no room that an earlier suite in line waits for, although something longer
+    /// than a case holds the rest of it now. A build gives way to an earlier target that may be about
+    /// to build, and does not pass an earlier build that does so.
     fn barred(&self, place: u32, work: Long, passes: bool) -> bool {
-        let earlier = |(_, waits, _): &(String, Long, bool)| is_suite(*waits);
-        is_suite(work) && !passes && self.line.range(..place).any(|(_, waits)| earlier(waits))
+        let mut earlier = self.line.range(..place);
+        match work {
+            Long::Suite { .. } => !passes && earlier.any(|(_, (_, waits, _))| is_suite(*waits)),
+            Long::Build { .. } => {
+                self.gives_way(place, work)
+                    || earlier.any(|(place, (_, waits, _))| self.gives_way(*place, *waits))
+            }
+        }
+    }
+
+    /// Whether `work` is a build that still yields, while a target before `place` is silent.
+    fn gives_way(&self, place: u32, work: Long) -> bool {
+        let silent = || self.silent.range(..place).next().is_some();
+        matches!(work, Long::Build { yields: true, .. }) && silent()
     }
 
     /// The long work that keeps the room that comes free: the first in line that could start if
@@ -232,6 +265,7 @@ impl Table {
                 slots: 0,
                 each,
                 beside,
+                ..
             } => {
                 let suites: u64 = self.suites.values().map(|room| room.bytes).sum();
                 let left = self.allowance.memory.saturating_sub(suites);
@@ -249,6 +283,7 @@ impl Table {
                 slots,
                 each,
                 beside,
+                ..
             } => {
                 let width = width.min(slots).min(free.slots);
                 let jobs = build_jobs(width, free.bytes, (each, beside));

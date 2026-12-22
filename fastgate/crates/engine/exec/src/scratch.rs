@@ -183,13 +183,24 @@ impl Scratch {
     /// Native children inherit the worker allocation outside the run
     /// slice. Record it before any private files reach the first child.
     pub fn native_borrower(&self) -> Result<(), String> {
+        self.borrow_from(crate::isolation::systemd::cgroup::own)
+    }
+
+    /// Records that this run's work is in the unit at `dir`, which another process owns, so its
+    /// private files stay until that unit is empty.
+    pub(crate) fn borrow_unit(&self, dir: &Path) -> Result<(), String> {
+        self.borrow_from(|| Ok(dir.to_owned()))
+    }
+
+    /// Only the first unit is recorded. A run records its lease's slice before any work, and that
+    /// holds every unit a later call could name.
+    fn borrow_from(&self, dir: impl FnOnce() -> Result<PathBuf, String>) -> Result<(), String> {
         self.borrower
             .get_or_init(|| {
-                let dir = crate::isolation::systemd::cgroup::own()?;
                 record(
                     self.path(),
                     "native-borrower",
-                    dir.as_os_str().as_encoded_bytes(),
+                    dir()?.as_os_str().as_encoded_bytes(),
                 )
                 .map_err(|e| e.to_string())
             })

@@ -216,7 +216,14 @@ fn shared(ctx: &RunCtx<'_>, call: &Shared<'_>, deadline: Instant) -> fastgate_di
         &process,
     );
     let lock = folder.join(format!("{name}.lock"));
-    let Some(_held) = wait_for(ctx, &lock, (deadline, super::clock::wait))? else {
+    let mut shares = call.funding.filter(|_| is_build);
+    let sleep = |time| {
+        if let Some(funding) = shares.take() {
+            turn::quiet(ctx, funding);
+        }
+        super::clock::wait(time);
+    };
+    let Some(_held) = wait_for(ctx, &lock, (deadline, sleep))? else {
         return unshared();
     };
     let path = folder.join(format!("{name}.json"));
@@ -301,7 +308,7 @@ fn fresh(
 pub(super) fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,
-    (deadline, sleep): (Instant, fn(Duration)),
+    (deadline, mut sleep): (Instant, impl FnMut(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
     use fastgate_base::fs::flock::open_lock_file;
     crate::builds::turn::holds_none("a lock");

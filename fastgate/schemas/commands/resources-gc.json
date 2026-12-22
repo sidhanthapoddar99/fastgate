@@ -53,6 +53,43 @@
             ],
             "additionalProperties": false
           }
+        },
+        "elsewhere": {
+          "description": "Services that another fastgate home of this account left. Only that home can end them.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "memory": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "project": {
+                "type": "string"
+              },
+              "worktree": {
+                "type": "string"
+              },
+              "home": {
+                "description": "The home to name in FASTGATE_HOME, or null when an older fastgate recorded none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "memory",
+              "project",
+              "worktree",
+              "home"
+            ],
+            "additionalProperties": false
+          }
         }
       }
     }

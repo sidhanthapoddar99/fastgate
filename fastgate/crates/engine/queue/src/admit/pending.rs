@@ -50,9 +50,11 @@ struct Offer {
 
 impl Offer {
     fn record(&self, order: u64) -> model::Lease {
+        let mut ticket = self.ticket.clone();
+        ticket.ask = ticket.ask.granted();
         model::Lease {
             kept: self.ticket.parent.is_none().then_some(self.kept),
-            ticket: self.ticket.clone(),
+            ticket,
             grant: Grant {
                 reserve: Some(self.reserve),
                 threads: self.threads,

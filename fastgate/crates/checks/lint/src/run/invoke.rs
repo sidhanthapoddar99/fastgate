@@ -1,8 +1,8 @@
 //! Invoke pinned tools and report structured failures. A failure echoes at most the last line a
 //! tool wrote to stderr, never its whole output.
 
-use super::Ctx;
 use super::launch::Inputs;
+use super::{Bound, Ctx};
 use crate::language::Toolchain;
 use crate::parse::{self, Report, Warnings};
 use crate::process;
@@ -12,6 +12,7 @@ use fastgate_diag::findings::result::InvocationExit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
+use std::path::Path;
 use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -25,7 +26,10 @@ pub(super) fn version(
     toolchain: Option<&dyn Toolchain>,
 ) -> Result<String> {
     let tool = unit.tool.name();
-    let command = command(unit, ctx, toolchain, None, &version_words(unit), &[])?;
+    let mut plain = *ctx;
+    // One key for the answer, whatever stands in front of the tool.
+    plain.control.front = &[];
+    let command = command(unit, &plain, toolchain, None, &version_words(unit), &[])?;
     match found_version(unit, ctx, launch, &command)? {
         Ok(v) if v == unit.version => Ok(v),
         Ok(_) => Err(error(
@@ -114,20 +118,56 @@ fn command(
 ) -> Result<Command> {
     let mut argv = command_line(unit, toolchain, program, words);
     let cwd = unit.cwd(ctx.root);
-    if program.is_none() && runs_tasks(&unit.launcher) {
-        // Bun runs a package task of the tool's name before any file, so the tool goes by the
-        // path the launch resolved, spelled so that Bun reads it as a file.
-        let (_, tool) = super::launch::resolved(unit, ctx.root).map_err(|_| {
-            error(
-                &code::TOOL_MISSING,
-                format!("{}: the configured tool could not be resolved", unit.name),
-            )
-        })?;
-        argv[unit.launcher.len()] = explicit(&cwd, &tool)
-            .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
+    // Another program of the toolchain already goes by its own path.
+    if program.is_none() {
+        name_files(unit, ctx, &cwd, &mut argv)?;
     }
+    argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, ctx, env, toolchain);
-    process::command(&argv, &cwd, configure).map_err(|f| failed(unit, f))
+    let own;
+    let search = match ctx.control.bound.and_then(|bound| bound.search) {
+        Some(search) => Some(search),
+        None => {
+            own = fastgate_base::search_path::own(ctx.root)
+                .map_err(|why| failed(unit, Failed::Start(why.into())))?;
+            own.as_deref()
+        }
+    };
+    process::command(&argv, (search, &cwd), configure).map_err(|f| failed(unit, f))
+}
+
+/// Names in `argv` the files that the unit's launch was bound to, so no call looks its program up
+/// again and finds another one. A first word that is a whole path names its file already, and it
+/// may be another program than the bound one: a toolchain can start its tool through a front end.
+fn name_files(unit: &Unit, ctx: &Ctx<'_>, cwd: &Path, argv: &mut [String]) -> Result<()> {
+    let found;
+    let bound = match ctx.control.bound {
+        Some(bound) => bound,
+        None => {
+            found = super::launch::resolved(unit, ctx.root).map_err(|_| {
+                error(
+                    &code::TOOL_MISSING,
+                    format!("{}: the configured tool could not be resolved", unit.name),
+                )
+            })?;
+            Bound {
+                launcher: found.0.as_deref(),
+                tool: &found.1,
+                search: None,
+            }
+        }
+    };
+    let unusable = || unreadable(unit, "the resolved tool has no usable path");
+    if !Path::new(&argv[0]).is_absolute() {
+        let first = bound.launcher.unwrap_or(bound.tool);
+        argv[0] = first.to_str().ok_or_else(unusable)?.to_owned();
+    }
+    if runs_tasks(&unit.launcher) {
+        // Bun runs a package task of the tool's name before any file, so the tool goes by its
+        // path, spelled so that Bun reads it as a file.
+        argv[unit.launcher.len()] = explicit(cwd, bound.tool).ok_or_else(unusable)?;
+    }
+    Ok(())
 }
 
 /// Whether `launcher` takes the next word as the name of a package task when the package defines
@@ -384,6 +424,112 @@ mod tests {
         ] {
             assert!(!runs_tasks(&words(launcher)), "{launcher:?}");
         }
+    }
+
+    /// The check of a launch's files says nothing about another copy further on `PATH`, so a call
+    /// must not take that one when the bound file is out of reach for a moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_call_starts_the_bound_file_or_nothing() {
+        use super::super::{Bound, Control, Ctx};
+        use fastgate_workspace::check::{Tool, Unit};
+        let root = tempfile::tempdir().expect("a project");
+        let folder = root.path().join("first");
+        std::fs::create_dir(&folder).expect("a folder");
+        let bound = folder.join("sh");
+        std::os::unix::fs::symlink("/bin/sh", &bound).expect("a program");
+        // `sh` is on every `PATH`, so a new lookup would find the system's.
+        let unit = Unit {
+            name: "types".into(),
+            tool: Tool::Ty,
+            root: ".".into(),
+            executable: Some("sh".into()),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            version: "1".into(),
+            project_file: None,
+            args: Vec::new(),
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let ctx = Ctx {
+            root: root.path(),
+            project_files: &[],
+            threads: 1,
+            limit: std::time::Duration::ZERO,
+            control: Control {
+                bound: Some(Bound {
+                    launcher: None,
+                    tool: &bound,
+                    search: None,
+                }),
+                ..Control::default()
+            },
+        };
+        let called = || super::command(&unit, &ctx, None, None, &[], &[]);
+        assert_eq!(
+            called().expect("a command").get_program(),
+            bound.as_os_str()
+        );
+        std::fs::rename(&folder, root.path().join("aside")).expect("out of reach");
+        assert!(called().is_err(), "another `sh` is not the bound one");
+        std::fs::rename(root.path().join("aside"), &folder).expect("back");
+        assert_eq!(
+            called().expect("a command").get_program(),
+            bound.as_os_str()
+        );
+    }
+
+    /// Clippy starts through its front end, while its launch is bound to Cargo.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_a_toolchain_names_by_its_path_keeps_it() {
+        use super::super::{Bound, Control, Ctx};
+        use fastgate_workspace::check::{Tool, Unit};
+        use std::path::{Path, PathBuf};
+        struct Front(PathBuf);
+        impl crate::language::Toolchain for Front {
+            fn program(&self, _: Tool) -> PathBuf {
+                self.0.clone()
+            }
+            fn files(&self, _: Tool) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn apply(&self, _: &mut std::process::Command) {}
+        }
+        let root = tempfile::tempdir().expect("a project");
+        let front = Front(root.path().join("front"));
+        std::os::unix::fs::symlink("/bin/sh", &front.0).expect("a front end");
+        let unit = Unit {
+            name: "lint".into(),
+            tool: Tool::Clippy,
+            root: ".".into(),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            executable: None,
+            version: "1".into(),
+            project_file: None,
+            args: Vec::new(),
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let ctx = Ctx {
+            root: root.path(),
+            project_files: &[],
+            threads: 1,
+            limit: std::time::Duration::ZERO,
+            control: Control {
+                bound: Some(Bound {
+                    launcher: None,
+                    tool: Path::new("/bin/sh"),
+                    search: None,
+                }),
+                ..Control::default()
+            },
+        };
+        let command = super::command(&unit, &ctx, Some(&front), None, &[], &[]);
+        let command = command.expect("a command");
+        assert_eq!(command.get_program(), front.0.as_os_str());
     }
 
     #[test]

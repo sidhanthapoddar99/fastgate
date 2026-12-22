@@ -7,9 +7,11 @@ use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::{Config, session_environment};
 use std::ffi::OsStr;
+use std::path::Path;
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
-    let loaded = crate::selection::load_entering(args, |config| enter(config).map_err(|e| e.0))?;
+    let loaded =
+        crate::selection::load_entering(args, |root, config| enter(root, config).map_err(|e| e.0))?;
     if std::env::var_os(RETIRED_SEED_ENV).is_some() {
         return Err(Diagnostic::error(
             &BAD_VALUE,
@@ -21,7 +23,9 @@ pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     Ok(loaded)
 }
 
-pub(in crate::commands) fn enter(config: &Config) -> Result<(), Failure> {
+/// Restarts this process when its environment is not the one the project's commands get: without
+/// the session's variables, in one locale, and with the Rust that the project pins.
+pub(in crate::commands) fn enter(root: &Path, config: &Config) -> Result<(), Failure> {
     let locale = fixed_locale();
     let passed = |name: &str| {
         let folded = fold_name(name.to_owned());
@@ -52,7 +56,12 @@ pub(in crate::commands) fn enter(config: &Config) -> Result<(), Failure> {
     let set_locale = locale
         .filter(|_| !pass_lc_all && !pass_other_locale)
         .filter(|want| std::env::var_os("LC_ALL").as_deref() != Some(OsStr::new(*want)));
-    if names.is_empty() && set_locale.is_none() {
+    let pinned =
+        crate::commands::gate::pinned_rust(|| fastgate_lang_rust::pinned::settle(root, config));
+    let mut rust = pinned.map_or_else(Default::default, |pinned| pinned.variables.clone());
+    let wanted = |value: &str| (!value.is_empty()).then(|| OsStr::new(value).to_owned());
+    rust.retain(|name, value| std::env::var_os(name) != wanted(value));
+    if names.is_empty() && set_locale.is_none() && rust.is_empty() {
         return Ok(());
     }
     let term = std::env::var("TERM").ok();
@@ -69,6 +78,7 @@ pub(in crate::commands) fn enter(config: &Config) -> Result<(), Failure> {
             .args(crate::commands::gate::handoff_args())
             .args(display_args)
             .args(crate::commands::gate::starter_handoff_args())
+            .args(crate::commands::gate::rust_handoff_args())
             .args(
                 trace_seed
                     .iter()
@@ -79,6 +89,12 @@ pub(in crate::commands) fn enter(config: &Config) -> Result<(), Failure> {
             ));
         for name in names {
             command.env_remove(name);
+        }
+        for (name, value) in &rust {
+            match wanted(value) {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
         }
         if let Some(want) = set_locale {
             command.env("LC_ALL", want);
