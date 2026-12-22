@@ -1,5 +1,5 @@
 //! The folder where the Rust tests of a workspace build, for the workspace's Clippy units: what both
-//! need is then compiled once.
+//! need is then compiled once. A unit for another system has a folder of its own.
 
 use crate::inputs::Surroundings;
 use crate::toolchain;
@@ -82,8 +82,8 @@ pub fn of_tests<'a>(
 }
 
 /// What says where a Clippy unit builds: the same for units that wait for each other's builds. It
-/// is the folder of its workspace's tests in `folders`, else the workspace. `None` for another tool
-/// and for a workspace that cannot be found.
+/// stands for the folder of its workspace's tests in `folders`, else for the workspace, and for the
+/// unit's own folder there. `None` for another tool and for a workspace that cannot be found.
 pub fn builds_in(
     root: &Path,
     unit: &Unit,
@@ -95,7 +95,22 @@ pub fn builds_in(
     let manifest = unit.cwd(root).join("Cargo.toml");
     let workspace = crate::builds::workspace::root_of(root, manifest.to_str()?).ok()?;
     let workspace = canonical(&workspace).ok()?;
-    Some(folders.get(&workspace).cloned().unwrap_or(workspace))
+    let shared = folders.get(&workspace).cloned().unwrap_or(workspace);
+    Some(own(&unit.args, shared))
+}
+
+/// Where a unit with `args` builds when its workspace builds in `folder`: there, or in a folder of its
+/// own below it when they name the system to check for. Cargo lets one build at a time into a folder,
+/// and two systems have only build scripts and macros in common, so each is checked beside the others.
+pub(super) fn own(args: &[String], folder: PathBuf) -> PathBuf {
+    let systems = args.iter().filter_map(|arg| arg.strip_prefix("--target="));
+    let systems = systems.collect::<Vec<_>>().join("+");
+    if systems.is_empty() {
+        return folder;
+    }
+    // A system can also be named by the path of its description.
+    let special = |c: char| !c.is_ascii_alphanumeric() && !"_-+".contains(c);
+    folder.join(format!("for-{}", systems.replace(special, "-")))
 }
 
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
@@ -208,6 +223,26 @@ fn usable(root: &Path, folder: &Path, made: &mut Vec<PathBuf>) -> Option<PathBuf
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_unit_for_another_system_builds_below_the_folder_of_the_others() {
+        let folder = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            let own = own(&args, PathBuf::from("target"));
+            own.to_str().unwrap().replace('\\', "/")
+        };
+        assert_eq!(folder(&["--package=core", "--all-features"]), "target");
+        let mac = "target/for-aarch64-apple-darwin";
+        assert_eq!(folder(&["--target=aarch64-apple-darwin"]), mac);
+        let both = ["--target=wasm32-wasip2", "--target=x86_64-pc-windows-msvc"];
+        let both = folder(&both);
+        assert_eq!(both, "target/for-wasm32-wasip2+x86_64-pc-windows-msvc");
+        // The path of a description must not lead out of the folder.
+        assert_eq!(
+            folder(&["--target=../board.json"]),
+            "target/for----board-json"
+        );
+    }
 
     #[test]
     fn a_folder_that_does_not_suit_leaves_the_checkout_as_it_was() {

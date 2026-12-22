@@ -105,6 +105,7 @@ case "$1" in
     test -z "${RUSTC_WRAPPER+x}"
     test -n "$CARGO_TARGET_DIR"
     test "$CARGO_TARGET_DIR" != "$PWD/target"
+    mkdir -p "$CARGO_TARGET_DIR"
     if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
       cat -- "$CARGO_TARGET_DIR/previous.rmeta" >/dev/null
     fi
@@ -114,7 +115,7 @@ case "$1" in
       printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
     fi
     if [ -n "${FG_FIXTURE_MEET:-}" ]; then
-      : > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
+      echo "$CARGO_TARGET_DIR" > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
       wanted=$(sed -n 's|^// fixture-meets: ||p' src/lib.rs)
       tries=0
       while [ "$(ls "$FG_FIXTURE_MEET" | wc -l)" -lt "$wanted" ]; do

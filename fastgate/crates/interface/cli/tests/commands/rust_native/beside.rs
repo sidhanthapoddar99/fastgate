@@ -2,11 +2,16 @@
 
 use super::{CONFIG, LIB, fs, git, project, report_with_env};
 use crate::common::{NATIVE_MEMORY, Sample};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Two workspaces, each with its Clippy unit. Each mock Clippy waits until `meet` holds as many
-/// names as `meets` says, and leaves its own there with its priority.
+/// Two workspaces, each with its Clippy unit.
 fn two_workspaces(meets: usize) -> Sample {
+    two_units(meets, ["", "root = \"other\""])
+}
+
+/// Two Clippy units, each with its line of `own`. Each mock Clippy waits until `meet` holds as many
+/// names as `meets` says, and leaves its own there with its priority.
+fn two_units(meets: usize, own: [&str; 2]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
     let (units, _) = CONFIG.split_once("[target.rust-types]").unwrap();
@@ -14,8 +19,11 @@ fn two_workspaces(meets: usize) -> Sample {
         .replace("cpu = \"2\"", "cpu = \"1\"")
         .replace("512MiB", "8GiB")
         .replace("\"src/**\"", "\"src/**\", \"other/**\"");
-    let (_, clippy) = units.split_once("[target.clippy]").unwrap();
-    let config = format!("{units}\n[target.clippy-other]\nroot = \"other\"{clippy}");
+    let (before, clippy) = units.split_once("[target.clippy]").unwrap();
+    let [first, second] = own;
+    let config = format!(
+        "{before}[target.clippy]\n{first}{clippy}\n[target.clippy-other]\n{second}{clippy}"
+    );
     crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     fs::create_dir_all(root.join("other/src")).unwrap();
     let manifest = "[package]\nname = \"other\"\nedition = \"2024\"\n";
@@ -33,6 +41,11 @@ fn two_workspaces(meets: usize) -> Sample {
 
 /// The names and priorities the mock Clippys left, after a whole lint with `memory` MiB.
 fn met(sample: &Sample, memory: &str) -> BTreeSet<String> {
+    places(sample, memory).into_keys().collect()
+}
+
+/// [`met`], each with the folder it built in.
+fn places(sample: &Sample, memory: &str) -> BTreeMap<String, String> {
     let meet = sample.home.path().join("meet");
     fs::create_dir(&meet).unwrap();
     let env = [
@@ -43,10 +56,12 @@ fn met(sample: &Sample, memory: &str) -> BTreeSet<String> {
     let units = doc["units"].as_array().unwrap();
     let names: Vec<_> = units.iter().map(|unit| &unit["name"]).collect();
     assert_eq!(names, ["clippy", "clippy-other"], "the report's order");
-    let names = fs::read_dir(&meet).unwrap();
-    names
-        .map(|name| name.unwrap().file_name().into_string().unwrap())
-        .collect()
+    let left = fs::read_dir(&meet).unwrap().map(Result::unwrap);
+    let one = |file: fs::DirEntry| {
+        let place = fs::read_to_string(file.path()).unwrap();
+        (file.file_name().into_string().unwrap(), place)
+    };
+    left.map(one).collect()
 }
 
 #[test]
@@ -62,6 +77,38 @@ fn a_second_workspace_is_linted_beside_the_first_at_a_lower_priority() {
         .map(|name| name.split_once(' ').unwrap().1)
         .collect();
     assert_eq!((met.len(), nice.len()), (2, 2), "{met:?}");
+}
+
+/// Two systems of one workspace.
+#[test]
+fn two_systems_of_one_workspace_are_checked_at_the_same_time() {
+    if cfg!(target_os = "linux") && crate::common::guard_off() {
+        return;
+    }
+    let systems = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
+    let args = systems.map(|system| format!("args = [\"--target={system}\"]"));
+    let sample = two_units(2, [&args[0], &args[1]]);
+    for system in systems {
+        let library = format!(".rustup/toolchains/1.100.1-test-fixture/lib/rustlib/{system}/lib");
+        fs::create_dir_all(sample.home.path().join(library)).unwrap();
+    }
+    let places = places(&sample, "4096");
+    let folders: BTreeSet<_> = places
+        .values()
+        .map(|place| place.trim().rsplit_once('/').unwrap())
+        .collect();
+    let names: Vec<_> = folders.iter().map(|(_, name)| *name).collect();
+    assert_eq!(
+        names,
+        systems.map(|system| format!("for-{system}")),
+        "{places:?}"
+    );
+    let above: BTreeSet<_> = folders.iter().map(|(above, _)| *above).collect();
+    assert_eq!(
+        above.len(),
+        1,
+        "both lie in the folder of the workspace: {places:?}"
+    );
 }
 
 #[test]
