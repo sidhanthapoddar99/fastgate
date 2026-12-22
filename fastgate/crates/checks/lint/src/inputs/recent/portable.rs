@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
 //! `LeftOut` names, as on Linux.
 
-use super::{Builds, LeftOut, Roots, at, changed, invalid, safe};
+use super::{Builds, LeftOut, Roots, at, changed, invalid, private, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -116,7 +116,10 @@ impl Scan<'_> {
     }
 
     fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>, listed: bool) -> io::Result<()> {
-        safe(path)?;
+        let private = listed && path.file_name().is_some_and(private);
+        if !private {
+            safe(path)?;
+        }
         let meta = path.symlink_metadata()?;
         if listed
             && self
@@ -127,6 +130,9 @@ impl Scan<'_> {
             return Ok(());
         }
         self.window.check(&meta)?;
+        if private {
+            return Ok(());
+        }
         let (path, meta) = if meta.is_symlink() {
             let original = file::id_with_metadata(path, &meta)?;
             let target = match physical(path) {

@@ -228,7 +228,9 @@ fn one(
     }
     if read || program || forbidden(Path::new(path)) {
         let seen = look.at(path, hint)?;
-        if program && seen.unopened {
+        // A private file that nothing can run counts by its size and times, also behind a link.
+        let runnable = || !fs::metadata(&full).is_ok_and(|behind| !runs(path, &behind));
+        if program && seen.unopened && runnable() {
             return Err(Stop::Refused(
                 "a protected program or link target cannot be verified by content".into(),
             ));
