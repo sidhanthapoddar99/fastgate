@@ -3,7 +3,7 @@
 
 use crate::env::Python;
 use fastgate_base::path::canonical;
-use fastgate_run::language::PassInputs;
+use fastgate_run::language::{Fact, PassInputs};
 use fastgate_workspace::imports::python::CONFIGS;
 use std::path::{Path, PathBuf};
 
@@ -56,7 +56,7 @@ pub(crate) fn inputs(root: &Path, cwd: &Path, python: &Python) -> Result<PassInp
         // No root: the runner gives pytest its cache and temporary folders outside the checkout on
         // each run, and `.pytest_cache` and `__pycache__` are on the shared list of caches.
         build_outputs: Vec::new(),
-        facts: vec![("python".to_owned(), program.display().to_string())],
+        facts: vec![Fact::plain("python", program.display().to_string())],
         files: [vec![program], above(root, cwd)].concat(),
         python: Some(home.clone()),
         ..PassInputs::default()

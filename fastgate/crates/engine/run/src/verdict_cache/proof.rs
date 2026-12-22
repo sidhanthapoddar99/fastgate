@@ -155,15 +155,21 @@ pub(super) fn shared_build_check(
         .is_some_and(|expected_compiler| shared.compiler.as_deref() != Some(expected_compiler));
     // The borrowed build ran between the two looks, so the folders' stamps count: a file made
     // and removed in that time shows only there, and the build may have read it.
-    let mut parts = expected.split(':');
-    let (inputs, toolchain, strict) = (parts.next(), parts.next(), parts.next());
-    let files_changed = strict != Some(before.strict_inputs_digest());
-    let toolchain_changed = toolchain != Some(before.toolchain_digest()) || compiler_changed;
-    // The strict part adds only the folders' stamps to the files.
-    let folders_only = inputs == before.key().split(':').next();
-    match (files_changed, toolchain_changed) {
+    let expected: Vec<&str> = expected.split(':').collect();
+    let (same_files, same_toolchain, same_folders) = match expected[..] {
+        [inputs, toolchain, strict] => (
+            before.key().split(':').next() == Some(inputs),
+            before.toolchain_digest() == toolchain,
+            before.strict_inputs_digest() == strict,
+        ),
+        // Old or damaged text says nothing of any file.
+        _ => (false, true, false),
+    };
+    let toolchain_changed = !same_toolchain || compiler_changed;
+    match (!same_files || !same_folders, toolchain_changed) {
         (false, false) => None,
-        (true, false) if folders_only => Some((
+        // The strict part adds only the folders' stamps to the files.
+        (true, false) if same_files => Some((
             "a name was made or removed in a folder it reads while the run was going and it used another target's build, so its pass was not stored",
             Some(SharedChange::Folders),
         )),

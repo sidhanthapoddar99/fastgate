@@ -24,8 +24,22 @@ fn paths(names: &[&str]) -> Vec<PathBuf> {
 
 #[test]
 fn a_setting_is_a_fact_and_the_place_of_go_s_files_is_not() {
-    let (_, fact) = settings(&[("GOFLAGS", "-race")]).expect("read").fact();
-    assert_eq!(fact, "CC=gcc\nGOFLAGS=-race\nGOOS=linux");
+    let counted = settings(&[("GOFLAGS", "-race")]).expect("read").counted();
+    assert_eq!(counted, "CC=gcc\nGOFLAGS=-race\nGOOS=linux");
+}
+
+/// A setting can hold the credentials of a private proxy, and a path of the checkout.
+#[test]
+fn the_fact_of_the_settings_holds_no_value_and_is_alike_in_every_worktree() {
+    let fact = |proxy: &str, root: &str| {
+        let gomod = format!("{root}/go.mod");
+        let read = settings(&[("GOPROXY", proxy), ("GOMOD", &gomod)]);
+        read.expect("read").fact(Path::new(root))
+    };
+    let one = fact("https://user:s3cr3t@proxy", "/w/one");
+    assert!(!format!("{one:?}").contains("s3cr3t"), "{one:?}");
+    assert_eq!(one, fact("https://user:s3cr3t@proxy", "/w/two"));
+    assert_ne!(one, fact("https://user:other@proxy", "/w/one"));
 }
 
 #[test]
@@ -104,8 +118,8 @@ fn the_release_of_each_other_module_is_a_fact() {
             r#"{{"ImportPath":"lib","Name":"lib","Dir":"/mod/lib","Module":{{"Path":"lib","Dir":"/mod/lib","Version":"{version}"{replace}}},"GoFiles":["lib.go"]}}"#
         );
         let found = found(&format!("{own}\n{lib}")).expect("read");
-        let fact = found.facts.into_iter().find(|(name, _)| name == "modules");
-        fact.expect("the modules").1
+        let fact = found.facts.iter().find(|fact| fact.name() == "modules");
+        fact.expect("the modules").value().to_owned()
     };
     let by = r#","Replace":{"Path":"fork","Dir":"/mod/fork","Version":"v1.5.0"}"#;
     assert_eq!(modules("v1.0.0", ""), "lib@v1.0.0");
@@ -669,8 +683,8 @@ fn every_file_the_path_may_find_for_a_c_compiler_counts_with_whether_it_is_a_pro
     let listed = |name: &str| {
         facts
             .iter()
-            .find(|(it, _)| it == name)
-            .map(|(_, it)| it.clone())
+            .find(|fact| fact.name() == name)
+            .map(|fact| fact.value().to_owned())
     };
     let lines = format!(
         "{}: file\n{}: program",

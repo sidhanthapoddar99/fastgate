@@ -12,7 +12,7 @@ use crate::metadata::{
     graph::{Metadata, Package},
 };
 use fastgate_base::executable::{candidates, relative_entry};
-use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Fact, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
@@ -89,24 +89,24 @@ pub fn inputs(
     if test.runs_doctests() {
         doctested(ask, (root, &cwd, &manifest), &metadata, &mut found);
     }
-    let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
+    let mut facts = vec![Fact::plain("cargo", cargo?), Fact::plain("rustc", rustc?)];
     if !runtime.is_empty() {
         // The config files already key the values. Record which defaults actually
         // apply without binding relative paths to this checkout's absolute root.
         let names = runtime.into_keys().collect::<Vec<_>>();
-        facts.push((
-            "Cargo test environment".into(),
+        facts.push(Fact::plain(
+            "Cargo test environment",
             serde_json::to_string(&names).expect("variable names serialize"),
         ));
     }
-    facts.push((
-        "build targets".to_owned(),
+    facts.push(Fact::plain(
+        "build targets",
         local::build_targets(&members, &found.folders),
     ));
-    facts.extend(group.map(|targets| ("group targets".to_owned(), targets)));
+    facts.extend(group.map(|targets| Fact::plain("group targets", targets)));
     if !found.programs.is_empty() {
         let programs: Vec<_> = found.programs.into_iter().collect();
-        facts.push(("programs".to_owned(), programs.join("\n")));
+        facts.push(Fact::plain("programs", programs.join("\n")));
     }
     // A parallel worker may see the build folder before Cargo creates
     // its cache markers. Use the output paths Cargo already reported.

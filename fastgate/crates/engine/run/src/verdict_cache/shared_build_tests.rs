@@ -202,6 +202,32 @@ fn fg6034_tells_moved_folders_from_changed_files() {
     assert_eq!(found, Some(Some(SharedChange::Files)));
 }
 
+/// Text of another shape, or with one part damaged, proves nothing of the files, so it neither lets
+/// a pass through nor says that only a folder moved.
+#[test]
+fn an_old_or_a_damaged_coordinator_key_says_that_files_changed() {
+    let dir = checkout();
+    let snap = snapshot_fixture("rustc 1.100.1", dir.path());
+    let (toolchain, strict) = (snap.toolchain_digest(), snap.strict_inputs_digest());
+    let same = crate::contract::SharedBuild {
+        compiler: Some("rustc 1.100.1".into()),
+    };
+    let damaged = [
+        String::new(),
+        "garbage".to_owned(),
+        super::snapshot::handoff(snap.key()).to_owned(),
+        format!("{}:garbage", snap.key()),
+        format!("{}:", snap.key()),
+        format!("garbage:{toolchain}:{strict}"),
+    ];
+    let said = damaged.map(|key| {
+        let found = super::proof::shared_build_check(&same, &snap, Some(&key));
+        (key, found.map(|(_, change)| change))
+    });
+    let files = |(_, change): &(_, _)| *change == Some(Some(super::SharedChange::Files));
+    assert!(said.iter().all(files), "{said:#?}");
+}
+
 /// Folders merged with files say files; anything merged with the compiler says both.
 #[test]
 fn moved_folders_merge_into_files_and_with_the_compiler_into_both() {

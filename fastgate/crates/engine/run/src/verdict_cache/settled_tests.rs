@@ -5,7 +5,7 @@
 use super::Run;
 use super::tests::{committed_checkout, drawn_run, passing_report, scope};
 use crate::language::{
-    Ask, Ignored, Language, Languages, PassInputs, SettledAnswer, Settles, ToolQuery,
+    Ask, Fact, Ignored, Language, Languages, PassInputs, SettledAnswer, Settles, ToolQuery,
 };
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_store::{Home, ProjectId};
@@ -69,7 +69,7 @@ impl Language for StubGo {
     ) -> Option<Result<PassInputs, String>> {
         let facts = ["version", "env", "list"].map(|name| {
             let told = ask(&self.question(root, name))?;
-            Ok((name.to_owned(), told))
+            Ok(Fact::plain(name, told))
         });
         Some(
             facts
@@ -371,7 +371,7 @@ fn confirming_hit_preserves_recorded_shared_metadata_for_missed_sibling() {
             );
             Some(ask(&query).map(|out| PassInputs {
                 folders: vec![root.join("rs")],
-                facts: vec![("cargo".into(), out)],
+                facts: vec![Fact::plain("cargo", out)],
                 ..PassInputs::default()
             }))
         }

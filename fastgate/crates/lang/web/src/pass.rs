@@ -4,7 +4,7 @@
 use crate::Folder;
 use crate::install::{self, Mark};
 use crate::runner::{OLDEST_JEST, OLDEST_VITEST};
-use fastgate_run::language::{Ask, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Fact, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Suite, SuiteTool};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -33,9 +33,7 @@ pub(crate) fn inputs(
             cwd,
         );
         let said = ask(&query)?;
-        inputs
-            .facts
-            .push((program.to_owned(), said.trim().to_owned()));
+        inputs.facts.push(Fact::plain(program, said.trim()));
         Ok::<_, String>(())
     };
     let tool = suite.tool.name();
@@ -52,7 +50,7 @@ pub(crate) fn inputs(
         (None, None) => version(tool)?,
         (None, Some(oldest)) => {
             let found = install::tool(root, cwd, tool, oldest)?;
-            inputs.facts.push((tool.to_owned(), found.version));
+            inputs.facts.push(Fact::plain(tool, found.version));
         }
     }
     installed(root, cwd, &mut inputs)?;
@@ -74,7 +72,7 @@ fn installed(root: &Path, cwd: &Path, inputs: &mut PassInputs) -> Result<(), Str
             Mark::Packages(names) => {
                 let names: Vec<_> = names.into_iter().collect();
                 let digest = fastgate_base::hex::encode(Sha256::digest(names.join("\n")));
-                inputs.facts.push(("node_modules".to_owned(), digest));
+                inputs.facts.push(Fact::plain("node_modules", digest));
             }
         }
     }

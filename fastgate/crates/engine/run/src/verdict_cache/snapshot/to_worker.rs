@@ -8,12 +8,15 @@ use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
-/// A [`Snapshot`] but for its look at the checkout, which all targets of one file share.
+/// A [`Snapshot`] but for its look at the checkout, which all targets of one file share. A field
+/// that is missing is an error, an `Option` too.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::verdict_cache) struct SnapshotHandoff {
+    #[serde(deserialize_with = "Option::deserialize")]
     warning: Option<String>,
     computed: BTreeSet<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     test_files: Option<Vec<String>>,
     pub(in crate::verdict_cache) inputs: RunInputsHandoff,
     facts: Facts,
@@ -45,11 +48,6 @@ impl Snapshot {
             digest: _,
             toolchain: _,
         } = self;
-        // Go's settings can hold the credentials of a private proxy, and depend on a `go.work`
-        // above the checkout, so no file ever holds them.
-        if facts.iter().any(|(name, _)| name == "go env") {
-            return None;
-        }
         Some(SnapshotHandoff {
             warning: warning.clone(),
             computed: computed.clone(),

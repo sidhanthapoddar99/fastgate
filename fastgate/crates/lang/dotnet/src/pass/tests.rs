@@ -1,6 +1,6 @@
 use super::{float, inputs, inputs_on};
 use crate::AFTER_SDK;
-use fastgate_run::language::PassInputs;
+use fastgate_run::language::{Fact, PassInputs};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -113,7 +113,7 @@ fn nuget_settings_are_never_opened() {
         assert!(
             held.facts
                 .iter()
-                .any(|(name, _)| Path::new(name) == machine.path(file))
+                .any(|fact| Path::new(fact.name()) == machine.path(file))
         );
         fs::remove_file(machine.path(file)).unwrap();
     }
@@ -192,7 +192,7 @@ fn a_mixed_case_name_counts_in_a_map_folded_as_windows_folds_it() {
         "{held:?}"
     );
     let config = machine.path("x86/NuGet/Config");
-    let named = |(name, _): &(String, String)| Path::new(name) == config;
+    let named = |fact: &Fact| Path::new(fact.name()) == config;
     assert!(held.facts.iter().any(named), "{held:?}");
 }
 
