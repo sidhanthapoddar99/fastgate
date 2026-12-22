@@ -159,7 +159,7 @@ Both exit 0 when no change needed a check. When a change selects a command unit,
 | `fastgate last` | the latest `run` or `gate` in this worktree, its failures and its log path |
 | `fastgate last --failed` | the latest failed one |
 | `fastgate status` | each target's last result in this worktree |
-| `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run |
+| `fastgate why <target>` | why a target was selected, and why it was reused or ran. `--changed <ref>` asks about a change set, and `--run <id>` about an earlier run. For a lint, format or typecheck unit it gives the last decision about its pass, in `cache` with `--json`. The text of a green `fastgate gate` has the same reason, one line for all targets and units that share it: `web-oxlint ran: …` |
 | `fastgate times` | the slowest cases and how their time changed |
 | `fastgate improve` | from 0.4.5, each suggestion the project's gates stored, followed over time: its id, status, how many refreshes saw it, and what to change |
 | `fastgate improve set <id> <status>` | from 0.4.5, saves where one suggestion stands, `not-started`, `in-progress`, `fixed` or `dropped`, in the home's store, so it survives a crash and an older fastgate |

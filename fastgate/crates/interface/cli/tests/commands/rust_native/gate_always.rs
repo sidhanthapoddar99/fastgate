@@ -334,3 +334,41 @@ fn a_file_behind_an_ignored_link_to_a_folder_makes_a_unit_that_always_runs_run_a
     fs::write(beside.join("list.txt"), "two\n").unwrap();
     always.runs_again("a file behind the link");
 }
+
+/// A version manager leaves a program `go` that answers nothing on a machine without Go. A script
+/// that names Go only for a project with a `go.mod` starts none, so the unit runs, also when the
+/// gate has one thread and reads the script in the process that starts the unit.
+#[test]
+fn a_script_that_only_mentions_go_runs_beside_a_go_that_does_not_answer() {
+    let script = "if test -f modules/go.mod; then\n  go list ./...\nfi\n";
+    let always = Always::asking("sh ask.sh; ", script);
+    let bin = tempfile::tempdir().unwrap();
+    crate::common::write_script(&bin.path().join("go"), "#!/bin/sh\nexit 1\n");
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", bin.path().display());
+    let file = always.sample.dir.path().join("fastgate.toml");
+    let config = fs::read_to_string(&file).unwrap();
+    for cpu in ["1", "4"] {
+        let shared = config.replace("cpu = \"2\"", &format!("cpu = \"{cpu}\""));
+        fs::write(&file, shared).unwrap();
+        crate::common::commit(always.sample.dir.path(), "its share");
+        let mut gate = kept(&always.sample, &GATE);
+        gate.env("PATH", &path).env_remove("GOFLAGS");
+        let doc = assert_json_exit(&gate.output().unwrap(), 0);
+        let said = doc.to_string();
+        assert!(said.contains("without changing GOFLAGS"), "{cpu}: {doc:#}");
+    }
+}
+
+/// The warning about a computed program name offers `cache-inputs = "never"`, which these units
+/// already set.
+#[test]
+fn a_unit_that_always_runs_is_not_told_to_set_what_it_sets() {
+    let always = Always::asking("sh ask.sh; ", "tool=true\n\"$tool\" --version\n");
+    always.sample.write("changed.txt", "one");
+    let doc = always.gate(0);
+    assert!(
+        !doc.to_string().contains("computes a program name"),
+        "{doc:#}"
+    );
+}

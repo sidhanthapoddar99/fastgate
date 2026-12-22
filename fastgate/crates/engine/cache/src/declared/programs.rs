@@ -5,7 +5,7 @@ use super::managers::{self, Program};
 use super::{Request, blocked, refusal};
 use crate::Unkeyable;
 use crate::input::InputKind;
-use fastgate_base::executable::{candidates, is_executable};
+use fastgate_base::executable::{candidates, is_executable, passed_by};
 use fastgate_base::forbidden;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -133,6 +133,7 @@ fn locate(
         let resolved = match inspect_guarded(&path) {
             GuardedPath::Safe(resolved) => resolved,
             GuardedPath::Unsearchable => continue,
+            GuardedPath::Blocked if passed_by(&path) => continue,
             GuardedPath::Blocked => {
                 return Err(blocked("an executable lookup", &path));
             }
@@ -241,11 +242,25 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_lookup_names_the_folder_whose_name_fastgate_never_opens() {
+    fn a_private_folder_is_a_miss_until_it_holds_the_program() {
         let dir = tempfile::tempdir().unwrap();
         let private = dir.path().join(".cswap/session/bin");
-        std::fs::create_dir_all(&private).unwrap();
-        let search = std::env::join_paths([private]).unwrap();
+        let real_bin = dir.path().join("real-bin");
+        for (folder, name) in [(&private, "other"), (&real_bin, "mytool")] {
+            std::fs::create_dir_all(folder).unwrap();
+            let own = std::env::current_exe().unwrap();
+            std::fs::copy(own, folder.join(name)).unwrap();
+        }
+        let missing = dir.path().join("none/../.env/bin");
+        let search = std::env::join_paths([&private, &missing, &real_bin]).unwrap();
+        let mut observed = Vec::new();
+        let found = locate(dir.path(), &search, "mytool", None, |p| {
+            observed.push(p.to_path_buf());
+        });
+        assert_eq!(found.unwrap(), Some(real_bin.join("mytool")));
+        assert_eq!(observed, vec![real_bin.join("mytool")]);
+
+        std::fs::rename(private.join("other"), private.join("mytool")).unwrap();
         let why = locate(dir.path(), &search, "mytool", None, |_| {}).unwrap_err();
         let folder = dir.path().join(".cswap").display().to_string();
         assert!(

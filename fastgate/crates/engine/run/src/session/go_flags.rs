@@ -7,7 +7,7 @@ use fastgate_base::{env::lookup, executable::which, sync::lock};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Config, JobId, Run, RunKind, Step};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -79,16 +79,10 @@ pub(crate) fn is_go(program: &str) -> bool {
 #[derive(Clone, Default)]
 pub struct GoFlags {
     answers: Arc<Mutex<Answers>>,
-    required: Arc<Mutex<BTreeSet<String>>>,
     skipped: Arc<AtomicBool>,
 }
 
 impl GoFlags {
-    /// A script seen starting Go must keep its tags even when the launcher is a shell.
-    pub(crate) fn require(&self, id: String) {
-        lock(&self.required).insert(id);
-    }
-
     pub fn take_warning(&self) -> Option<Diagnostic> {
         self.skipped.swap(false, Ordering::Relaxed).then(|| Diagnostic::warning(
             &code::CANNOT_START,
@@ -141,7 +135,6 @@ impl GoFlags {
     /// Prefix the count so a requested repetition count still wins.
     pub(super) fn guard(
         &self,
-        id: &str,
         command: Command<'_>,
         env: &mut Env,
         isolated: bool,
@@ -160,9 +153,8 @@ impl GoFlags {
         let mut flags = match answer {
             Ok(Some(flags)) => flags,
             Ok(None) => return Ok(()),
-            Err(why) if is_go(command.program) || lock(&self.required).contains(id) => {
-                return Err(failed(why));
-            }
+            Err(why) if is_go(command.program) => return Err(failed(why)),
+            // That the text of a script names Go proves no launch, so the command starts.
             Err(_) => {
                 self.skipped.store(true, Ordering::Relaxed);
                 return Ok(());

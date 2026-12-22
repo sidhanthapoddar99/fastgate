@@ -13,6 +13,10 @@
           "type": "string",
           "description": "For a TypeScript type-check unit: the checker it runs. Bun's version, path and source (the pin file, or PATH) when Bun was chosen; otherwise the tool, version and program as configured, with the reason for any fallback. Such a unit has no test selection, so its explanation is null."
         },
+        "cache": {
+          "oneOf": [{ "type": "null" }, { "$ref": "envelope.json#/$defs/verdict_cache" }],
+          "description": "For a lint, format or type-check unit: the last decision about its stored pass in this checkout, or null when none is recorded. A test target has it in `explanation`."
+        },
         "explanation": {
           "type": ["object", "null"],
           "description": "Null when this checkout has no retained explanation for the requested run and target, or when the target is a check unit, which has no test selection.",

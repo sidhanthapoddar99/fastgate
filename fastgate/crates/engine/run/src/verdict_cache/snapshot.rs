@@ -399,7 +399,6 @@ impl Reader<'_> {
         let reach = if inspect && check.is_none() {
             self.commands(
                 target,
-                &steps,
                 (beside_it, allowed),
                 (launched, &apart),
                 listing,
@@ -560,7 +559,6 @@ impl Reader<'_> {
     fn commands(
         &self,
         target: &str,
-        steps: &[(&str, &Step)],
         (beside_it, allowed): (Vec<Vec<String>>, Allowed),
         (env, apart): (&BTreeMap<String, String>, &[Apart]),
         listing: &Listing<'_>,
@@ -585,14 +583,6 @@ impl Reader<'_> {
         let cwd = run.cwd.as_deref().unwrap_or(listing.root());
         let cwd = fastgate_base::path::canonical(cwd).unwrap_or_else(|_| cwd.into());
         let root = listing.root();
-        let own_index = beside_it.len();
-        let uses_go = |index: usize| {
-            if let Some((name, _)) = steps.get(index) {
-                self.languages.go_flags.require(format!("step.{name}"));
-            } else if index == own_index {
-                self.languages.go_flags.require(target.into());
-            }
-        };
         // A step reads its words in the environment it starts with.
         let env_of = |index: usize| {
             let step = apart.iter().find(|step| step.index == index);
@@ -608,20 +598,12 @@ impl Reader<'_> {
             listing.files(),
             allowed,
             commands.clone(),
-            uses_go,
             preparation.as_deref_mut(),
         )?;
         if found.needs_checkout
             && let Some(all) = listing.checkout(until())?
         {
-            let mut complete = reach(
-                self.sources,
-                all.files(),
-                allowed,
-                commands,
-                uses_go,
-                preparation,
-            )?;
+            let mut complete = reach(self.sources, all.files(), allowed, commands, preparation)?;
             // The full scan revisits every command. Only it can tell an
             // omitted row from an unresolved launch. Use this same listing
             // for the key so the resolved sources keep their revisions.

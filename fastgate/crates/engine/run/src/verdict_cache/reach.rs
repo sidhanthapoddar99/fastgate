@@ -175,7 +175,6 @@ struct Reader<'a> {
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeMap<Visit, BTreeMap<PathBuf, u8>>,
     found: Reach,
-    uses_go: BTreeSet<usize>,
     reasons: judge::Refusals,
     callers: BTreeMap<String, BTreeSet<String>>,
 }
@@ -189,11 +188,9 @@ pub(super) fn reach<'a, 'e: 'a>(
     files: &'a Files,
     allowed: Allowed,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>, &'e BTreeMap<String, String>)>,
-    uses_go: impl Fn(usize),
     preparation: Option<&mut Option<Unkeyable>>,
 ) -> Result<Reach, Unkeyable> {
     let reader = walk(sources, files, allowed, commands);
-    reader.uses_go.iter().copied().for_each(uses_go);
     if !reader.reasons.is_empty() {
         let why = reader.explain();
         // Shared steps still need the file proof of an always-fresh
@@ -221,7 +218,6 @@ fn walk<'a, 'e: 'a>(
         queue: Vec::new(),
         seen: BTreeMap::new(),
         found: Reach::default(),
-        uses_go: BTreeSet::new(),
         reasons: Default::default(),
         callers: BTreeMap::new(),
     };
@@ -252,15 +248,6 @@ fn walk<'a, 'e: 'a>(
         });
     }
     while let Some(line) = reader.queue.pop() {
-        if line.origin == Origin::Call
-            && line.proof.is_none()
-            && line
-                .words
-                .first()
-                .is_some_and(|name| crate::session::go_flags::is_go(name))
-        {
-            reader.uses_go.insert(line.entry);
-        }
         reader.judge(&line);
         reader.follow(&line);
         reader.found.saw(line.entry, line.words);
