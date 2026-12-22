@@ -1,11 +1,13 @@
 //! Each choice: its words, its options with what each means, and the sketch of what each does on
 //! this machine.
 
+mod busy;
 mod cleanup;
 mod cores;
 mod memory;
 mod passes;
 
+pub(super) use busy::{idle_cores, priority};
 pub(super) use cleanup::{old_builds_after, old_builds_keep};
 pub(super) use cores::reserve;
 pub(super) use memory::ram;

@@ -26,6 +26,13 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
         width: popup::width(over),
         rows: popup::room(over),
     };
+    if let Some(preview) = &page.advice {
+        return Some((
+            over,
+            super::advice::popup(cx.theme, preview, room),
+            app.theme,
+        ));
+    }
     Some(match (&page.file, &page.choice, &page.editor) {
         (Some(file), ..) => {
             let popup = super::file::popup(cx.theme, file, &short(cx, &file.path), room);

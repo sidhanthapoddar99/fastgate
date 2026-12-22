@@ -14,6 +14,7 @@ const STORY: Machine = Machine {
     room_gib: Some(32),
     memory_gib: Some(64),
     used_gib: Some(20),
+    reserve_cpu: None,
 };
 
 const FILE: &str = concat!(
@@ -75,7 +76,7 @@ fn written(choice: &Choice) -> String {
 #[test]
 fn the_view_s_sample_is_what_setup_offers() {
     let dir = tempfile::tempdir().expect("temp");
-    let (_, _, form, _) = read(&located(dir.path()), STORY);
+    let (_, _, form, _) = read(&located(dir.path()), &STORY);
     let choices: Vec<String> = form.choices.iter().map(written).collect();
     let now = format!("[\n{}\n]\n", choices.join(",\n"));
     if std::env::var_os("FASTGATE_WRITE_SCREENS").is_some() {

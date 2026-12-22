@@ -105,6 +105,12 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
+        Mode::Setting(page) if page.advice.is_some() => vec![
+            at(Act::Enter, "save", 0),
+            at(Act::Back, "change nothing", 0),
+            at(Act::Explain, "help", 2),
+            at(Act::Quit, "quit", 3),
+        ],
         Mode::Setting(page) if page.editor.as_ref().is_some_and(|e| e.typing) => vec![
             at(Act::Keep, "done", 0),
             at(Act::Cursor(1), "cursor", 2),
@@ -195,6 +201,10 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         }
         if app.page.has_range() {
             hints.push(at(Act::Range, "range", 5));
+        }
+        if app.page == Page::Global {
+            hints.push(at(Act::Advice, "recommended", 4));
+            hints.push(at(Act::AllAdvice, "all of them", 5));
         }
         if app.page == Page::Vulnerabilities {
             hints.push(at(Act::ReadLists, "read lists", 8));

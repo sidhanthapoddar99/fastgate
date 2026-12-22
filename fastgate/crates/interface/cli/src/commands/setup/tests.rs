@@ -16,6 +16,7 @@ const EVERYTHING: Machine = Machine {
     room_gib: Some(32),
     memory_gib: Some(64),
     used_gib: Some(20),
+    reserve_cpu: None,
 };
 
 fn located(dir: &std::path::Path) -> Located {
@@ -26,10 +27,10 @@ fn located(dir: &std::path::Path) -> Located {
 }
 
 /// The defs and the form over the home at `located`, as `run` makes them.
-fn read(located: &Located, machine: Machine) -> (Vec<Def>, Now, Form, Vec<Held>) {
+fn read(located: &Located, machine: &Machine) -> (Vec<Def>, Now, Form, Vec<Held>) {
     let now = Now::read(&located.path).expect("read");
     let mut defs = defs(machine);
-    let (form, set) = form(&mut defs, &now, &machine).expect("form");
+    let (form, set) = form(&mut defs, &now, machine).expect("form");
     (defs, now, form, set)
 }
 
@@ -43,13 +44,15 @@ fn at(form: &Form, key: &str) -> usize {
 #[test]
 fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme() {
     let defaults = fastgate_workspace::config::global::GlobalFile::default();
-    let defs = defs(EVERYTHING);
+    let defs = defs(&EVERYTHING);
     let keys: Vec<String> = defs.iter().map(|d| d.spot.name()).collect();
     assert_eq!(
         keys,
         [
             "theme",
             "reserve.cpu",
+            "reserve.idle-cores",
+            "reserve.priority",
             "general.show-insights",
             "retention.max-pass-bytes",
             "retention.old-builds-after-days",
@@ -83,19 +86,78 @@ fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme()
         recommended("retention.old-builds-keep"),
         Some(Setting::Number(defaults.retention.old_builds_keep.into()))
     );
+    for (key, default) in [
+        ("reserve.idle-cores", "keep"),
+        ("reserve.priority", "normal"),
+    ] {
+        assert_eq!(recommended(key), Some(Setting::Text(default.into())));
+    }
     assert_eq!(recommended("ram.budget"), None, "off: builds stay on disk");
     assert!(defs.iter().all(|d| !d.helps.is_empty()));
 }
 
+/// The two belong together: each says what it does in cores here, and that lending the reserve
+/// at the normal priority is the bad pair for a machine a person works on.
+#[test]
+fn the_two_rules_for_a_busy_machine_say_their_cores_and_name_the_bad_pair() {
+    let defs = defs(&EVERYTHING);
+    let def = |key: &str| defs.iter().find(|d| d.spot.name() == key).expect("def");
+    let (idle, priority) = (def("reserve.idle-cores"), def("reserve.priority"));
+    let says = |def: &Def, at: usize| def.options[at].says.clone();
+    assert!(
+        says(idle, 0).contains("12 of 16 cores"),
+        "{}",
+        says(idle, 0)
+    );
+    assert!(
+        says(idle, 1).contains("16 of 16 cores"),
+        "{}",
+        says(idle, 1)
+    );
+    assert!(says(idle, 1).contains("takes longer"), "{}", says(idle, 1));
+    assert!(idle.helps.contains("priority `low`"), "{}", idle.helps);
+    assert!(priority.helps.contains("`lend`"), "{}", priority.helps);
+    assert!(
+        says(priority, 1).contains("time limit"),
+        "{}",
+        says(priority, 1)
+    );
+    assert!(
+        says(priority, 1).contains("container"),
+        "{}",
+        says(priority, 1)
+    );
+}
+
+#[test]
+fn the_cores_a_lone_run_uses_follow_the_reserve_set_now() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    std::fs::write(
+        located.path.join("fastgate.toml"),
+        "[reserve]\ncpu = \"2\"\n",
+    )
+    .expect("seed");
+    let (ground, _) = ground_at(located, EVERYTHING.clone()).expect("ground");
+    let idle = ground
+        .defs
+        .iter()
+        .find(|d| d.spot.name() == "reserve.idle-cores");
+    let says = &idle.expect("def").options[0].says;
+    assert!(says.contains("14 of 16 cores"), "{says}");
+}
+
 #[test]
 fn a_system_without_the_feature_is_not_offered_it() {
-    let keys: Vec<String> = defs(Machine {
+    let keys: Vec<String> = defs(&Machine {
         cleans_builds: false,
         ram_gib: None,
         threads: None,
         room_gib: None,
         memory_gib: None,
         used_gib: None,
+        reserve_cpu: None,
     })
     .iter()
     .map(|d| d.spot.name())
@@ -118,7 +180,7 @@ fn a_system_without_the_feature_is_not_offered_it() {
 fn an_empty_home_picks_every_recommendation_and_taking_them_writes_nothing() {
     let dir = tempfile::tempdir().expect("temp");
     let located = located(dir.path());
-    let (defs, now, form, set) = read(&located, EVERYTHING);
+    let (defs, now, form, set) = read(&located, &EVERYTHING);
     assert!(form.choices.iter().all(|c| c.picked == c.recommended));
     assert!(set.iter().all(|h| *h == Held::default()));
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
@@ -136,9 +198,15 @@ fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tu
     std::fs::create_dir_all(&located.path).expect("home");
     let global = located.path.join("fastgate.toml");
     std::fs::write(&global, "# mine\n[reserve]\n# keep\nmemory = \"8GiB\"\n").expect("seed");
-    let (defs, now, mut form, set) = read(&located, EVERYTHING);
-    // One page each, in order: the next theme, then 50%, then tips off.
-    for key in ["theme", "reserve.cpu", "general.show-insights"] {
+    let (defs, now, mut form, set) = read(&located, &EVERYTHING);
+    // One page each, in order: the second option of each.
+    for key in [
+        "theme",
+        "reserve.cpu",
+        "reserve.idle-cores",
+        "reserve.priority",
+        "general.show-insights",
+    ] {
         assert_eq!(
             form.page(),
             fastgate_tui::setup::Page::Choice(at(&form, key))
@@ -154,6 +222,8 @@ fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tu
         [
             format!("tui.toml: theme = \"{second}\""),
             "fastgate.toml: reserve.cpu = \"50%\"".to_owned(),
+            "fastgate.toml: reserve.idle-cores = \"lend\"".to_owned(),
+            "fastgate.toml: reserve.priority = \"low\"".to_owned(),
             "fastgate.toml: general.show-insights = false".to_owned(),
         ]
     );
@@ -161,7 +231,7 @@ fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tu
     assert_eq!(files, [global.clone(), located.path.join("tui.toml")]);
     let text = std::fs::read_to_string(&global).expect("read");
     assert!(
-        text.starts_with("# mine\n[reserve]\n# keep\nmemory = \"8GiB\"\ncpu = \"50%\"\n"),
+        text.starts_with("# mine\n[reserve]\n# keep\nmemory = \"8GiB\"\ncpu = \"50%\"\nidle-cores = \"lend\"\npriority = \"low\"\n"),
         "{text}"
     );
     let loaded = load_global(&located.path).expect("loads");
@@ -175,7 +245,7 @@ fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tu
             .as_deref(),
         Some(second)
     );
-    let (defs, _, form, set) = read(&located, EVERYTHING);
+    let (defs, _, form, set) = read(&located, &EVERYTHING);
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     assert!(
         changes(&defs, &picked, &set).is_empty(),
@@ -194,7 +264,7 @@ fn a_set_value_is_kept_even_when_it_is_no_option_and_turning_ram_off_removes_its
         "[reserve]\ncpu = \"40%\"\n\n[ram]\nbudget = \"4GiB\"\n",
     )
     .expect("seed");
-    let (defs, now, mut form, set) = read(&located, EVERYTHING);
+    let (defs, now, mut form, set) = read(&located, &EVERYTHING);
     let cpu = &form.choices[at(&form, "reserve.cpu")];
     assert_eq!(
         cpu.picked_label(),
@@ -240,7 +310,7 @@ fn a_count_of_cores_is_picked_on_the_manual_row_and_its_arrows_change_it() {
         "[reserve]\ncpu = \"3\"\n",
     )
     .expect("seed");
-    let (defs, _, mut form, set) = read(&located, EVERYTHING);
+    let (defs, _, mut form, set) = read(&located, &EVERYTHING);
     let cpu = at(&form, "reserve.cpu");
     assert_eq!(
         form.choices[cpu].picked_label(),
@@ -290,7 +360,7 @@ fn the_key_names_match_the_global_schema() {
     ))
     .expect("schema");
     let text = schema.to_string();
-    for def in defs(EVERYTHING) {
+    for def in defs(&EVERYTHING) {
         if let Spot::Global(key) = def.spot {
             assert!(text.contains(&format!("\"{}\"", key.name)), "{key}");
             assert!(text.contains(&format!("\"{}\"", key.table)), "{key}");
@@ -312,7 +382,7 @@ fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_h
     let located = located(dir.path());
     std::fs::create_dir_all(&located.path).expect("home");
     let global = located.path.join("fastgate.toml");
-    let (defs, now, form, set) = read(&located, EVERYTHING);
+    let (defs, now, form, set) = read(&located, &EVERYTHING);
     let passes = at(&form, "retention.max-pass-bytes");
     let pick = |label: &str| {
         let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
@@ -336,7 +406,7 @@ fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_h
         fastgate_workspace::config::keys::reuse::Reuse::Nothing
     );
 
-    let (defs, _, form, set) = read(&located, EVERYTHING);
+    let (defs, _, form, set) = read(&located, &EVERYTHING);
     assert_eq!(
         form.choices[passes].picked_label(),
         "off",
@@ -350,10 +420,39 @@ fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_h
     );
 
     std::fs::write(&global, "[cache]\nreuse = \"whole\"\n").expect("seed");
-    let (defs, _, form, set) = read(&located, EVERYTHING);
+    let (defs, _, form, set) = read(&located, &EVERYTHING);
     assert_eq!(form.choices[passes].picked_label(), "512 MiB");
     let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
     assert!(changes(&defs, &picked, &set).is_empty(), "\"whole\" stays");
+}
+
+/// The view takes the recommended option by taking keys out of the file: a choice stands for
+/// every key it changes, with the older name of one, and any other setting for itself.
+#[test]
+fn the_recommended_options_of_several_settings_are_the_keys_to_take_out() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let text = "[reserve]\ncpu = \"50%\"\nidle-cores = \"lend\"\n\n[cache]\nreuse = false\n\n\
+                [retention]\nclean-old-builds = false\n";
+    std::fs::write(located.path.join("fastgate.toml"), text).expect("seed");
+    let take = |keys: &[&str]| {
+        let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+        let (ground, form) = ground_at(located.clone(), EVERYTHING).expect("ground");
+        recommended_in(&ground, form, &keys)
+    };
+    assert_eq!(
+        take(&["reserve.cpu", "log.keep"]),
+        ["reserve.cpu", "log.keep"]
+    );
+    assert_eq!(take(&["retention.max-pass-bytes"]), ["cache.reuse"]);
+    assert_eq!(
+        take(&["retention.old-builds-after-days"]),
+        [
+            "retention.old-builds-after-days",
+            "retention.clean-old-builds"
+        ]
+    );
 }
 
 #[test]
@@ -363,7 +462,7 @@ fn an_old_cleanup_switch_reads_as_off_and_a_new_pick_replaces_it() {
     std::fs::create_dir_all(&located.path).expect("home");
     let global = located.path.join("fastgate.toml");
     std::fs::write(&global, "[retention]\nclean-old-builds = false\n").expect("seed");
-    let (defs, now, form, set) = read(&located, EVERYTHING);
+    let (defs, now, form, set) = read(&located, &EVERYTHING);
     let after = at(&form, "retention.old-builds-after-days");
     assert_eq!(form.choices[after].picked_label(), "off");
     let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
@@ -372,12 +471,12 @@ fn an_old_cleanup_switch_reads_as_off_and_a_new_pick_replaces_it() {
     let made = changes(&defs, &picked, &set);
     assert_eq!(
         plan(&made),
-        ["fastgate.toml: retention.old-builds-after-days = 2"]
+        ["fastgate.toml: remove retention.old-builds-after-days, so the default holds"]
     );
     write(&located, &now, &made).expect("write");
     assert_eq!(
         std::fs::read_to_string(&global).expect("read"),
-        "[retention]\nold-builds-after-days = 2\n"
+        "[retention]\n"
     );
 }
 

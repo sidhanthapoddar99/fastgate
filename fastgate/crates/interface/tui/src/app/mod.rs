@@ -177,6 +177,9 @@ impl App {
             Msg::SettingSaved { layer, key, saved } => {
                 effects = self.setting_saved(layer, &key, saved);
             }
+            Msg::AdviceTaken { keys, saved } => {
+                effects = self.advice_taken(&keys, saved);
+            }
             Msg::SetupSaved { key, picked, saved } => {
                 effects = self.setup_saved(&key, picked, saved);
             }

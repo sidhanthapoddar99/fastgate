@@ -28,8 +28,9 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Recommended",
-        "`✓ recommended` where a choice of setup is on the pick fastgate recommends; else that \
-         pick, dim.",
+        "fastgate's own default. `✓ recommended` where this machine is on it; else the value to \
+         take. `d` takes it for the row, `D` for every row after a list of what would change. \
+         Where fastgate has none, such as a number of threads, the project decides.",
     ),
     (
         "+1",

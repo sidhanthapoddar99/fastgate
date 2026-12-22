@@ -11,7 +11,7 @@ mod sources;
 mod tests;
 mod walk;
 
-pub use save::save;
+pub use save::{save, unset};
 pub use sources::Source;
 
 use crate::config::keys::global::GLOBAL_FILE;

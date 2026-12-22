@@ -266,6 +266,23 @@ fn a_removal_drops_the_key_and_a_table_left_empty() {
 }
 
 #[test]
+fn several_keys_leave_the_machines_file_in_one_write_and_everything_else_stays() {
+    let place = Place::new(PROJECT);
+    let kept = "# mine\n[reserve]\n# why\nmemory = \"8GiB\"\n";
+    let more = "cpu = \"50%\"\n\n[lint]\nthreads = 3\n";
+    place.write(GLOBAL_FILE, &format!("{kept}{more}"));
+    let keys = ["reserve.cpu", "lint.threads", "test.budget"].map(str::to_owned);
+    assert!(unset(&place.options(), &keys).expect("unset").is_some());
+    assert_eq!(place.text(Layer::Global), kept);
+    assert_eq!(
+        unset(&place.options(), &keys),
+        Ok(None),
+        "nothing is left to take out"
+    );
+    assert_eq!(place.text(Layer::Global), kept);
+}
+
+#[test]
 fn a_key_the_file_may_not_hold_is_refused_and_nothing_is_written() {
     let place = Place::new(PROJECT);
     let global = place.save(Layer::Global, "boundary.core.paths", Change::Remove);

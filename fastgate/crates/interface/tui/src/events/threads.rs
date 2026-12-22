@@ -173,6 +173,10 @@ pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sende
                 key,
                 picked,
             },
+            Work::TakeAdvice(keys) => Msg::AdviceTaken {
+                saved: actions.take_advice(&keys),
+                keys,
+            },
             Work::ReadSettings => Msg::Catalogue(actions.settings()),
             Work::ReadConfigFile(path) => Msg::ConfigFile {
                 read: actions.config_file(&path),

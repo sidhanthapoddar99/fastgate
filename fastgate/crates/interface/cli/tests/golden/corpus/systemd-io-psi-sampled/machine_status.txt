@@ -569,8 +569,20 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "reserve.idle-cores",
+          "value": "keep",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "reserve.memory-floor",
           "value": "1.5GiB",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "reserve.priority",
+          "value": "normal",
           "source": "built-in default",
           "overrides": 0
         },

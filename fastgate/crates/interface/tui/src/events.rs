@@ -55,6 +55,7 @@ enum Work {
         key: String,
         picked: usize,
     },
+    TakeAdvice(Vec<String>),
     ReadSettings,
     ReadIntegrations,
     ReadLists,
@@ -134,6 +135,10 @@ impl Links {
                 self.saving += 1;
                 drop(self.work.send(Work::SaveSetup { key, picked }));
             }
+            Effect::TakeAdvice(keys) => {
+                self.saving += 1;
+                drop(self.work.send(Work::TakeAdvice(keys)));
+            }
             Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
             Effect::ReadConfigFile(path) => drop(self.work.send(Work::ReadConfigFile(path))),
             Effect::ReadLists => drop(self.work.send(Work::ReadLists)),
@@ -190,6 +195,7 @@ impl Links {
                     Msg::ThemeSaved(_)
                         | Msg::SetupSaved { .. }
                         | Msg::SettingSaved { .. }
+                        | Msg::AdviceTaken { .. }
                         | Msg::Marked { .. }
                 ) {
                     self.saving = self.saving.saturating_sub(1);

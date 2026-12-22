@@ -34,6 +34,20 @@ pub(super) fn save(
     })
 }
 
+/// Takes the recommended option of each of `keys`, setup's choices among them, in one write of
+/// the machine's file, and gives back the file when it changed.
+#[cfg(feature = "schema")]
+pub(super) fn take_advice(home: &Path, keys: &[String]) -> Result<Option<String>, String> {
+    let keys = crate::commands::setup::recommended(keys).map_err(super::local::said)?;
+    let file = work::unset(&options(home)?, &keys)?;
+    Ok(file.map(|file| file.display().to_string()))
+}
+
+#[cfg(not(feature = "schema"))]
+pub(super) fn take_advice(_: &Path, _: &[String]) -> Result<Option<String>, String> {
+    Err("this build of fastgate cannot change its settings".into())
+}
+
 /// The text of one of the project's config files; the program checks it is one.
 #[cfg(feature = "schema")]
 pub(super) fn config_file(home: &Path, path: &str) -> Result<String, String> {

@@ -426,18 +426,18 @@
  │                    │ │                   they are old.                                        │ │            one before, also v and V                      │
  │                    │ │ OSV               The lists come from osv.dev, under CC BY 4.0 and     │ │ x          Improve: set the suggestion's status: in      │
  │ Machine            │ │                   CC0, cut down for fastgate.                          │ │            progress, fixed, dropped, open again          │
- │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ u          Vulnerabilities: read the lists again from    │
- │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            the internet                                  │
- │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ m          Analytics: count runs, tests run, time or     │
- │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            processor hours                               │
- │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ b          Analytics: colour the bars by who started     │
- │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            them, by project or by result                 │
- │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ c          copy the command                              │
- │                    │ │ ·         in a small chart: no run that day                            │ │ o          Errors: the cause's newest run, on the Runs   │
- │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │            page                                          │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │ r          read everything again                         │
- │ fastgate slot-3    │                                                                            │ R          restart into the newer fastgate installed in  │
- │ ○ this project     │                                                                            │            this one's place                              │
- ╰────────────────────╯                                                                            │ ?          this help                                     │
+ │ Processor      72% │ ╰────────────────────────────────────────────────────────────────────────╯ │ d          Global: take the recommended option of the    │
+ │ ━━━━━━━━━━╸━━╸──── │ ╭ Bars and charts ───────────────────────────────────────────────────────╮ │            row                                           │
+ │ 18.8/23.1/32       │ │ ·░▓█▒     waited in line, got ready, built, tested, finished up        │ │ D          Global: list every recommended option not     │
+ │                    │ │ ━━━╸────  how much of the whole, or of the usual time                  │ │            taken, and take them all                      │
+ │ Memory         65% │ │ ━━━━━━━!  past the usual time, or more than is free                    │ │ u          Vulnerabilities: read the lists again from    │
+ │ ━━━━━━━━━━━╸────── │ │ ▃▃▄▅▆     days: ▄ is the time before them, a step is 10%               │ │            the internet                                  │
+ │ 18.6/41.3/64.0 GiB │ │ ▂▃▆       other small charts start at zero                             │ │ m          Analytics: count runs, tests run, time or     │
+ │                    │ │ ·         in a small chart: no run that day                            │ │            processor hours                               │
+ │ Writes    212 MB/s │ │ ▾         where the usual time would have ended                        │ │ b          Analytics: colour the bars by who started     │
+ │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │            them, by project or by result                 │
+ │ fastgate slot-3    │                                                                            │ c          copy the command                              │
+ │ ○ this project     │                                                                            │ o          Errors: the cause's newest run, on the Runs   │
+ ╰────────────────────╯                                                                            │            page                                          │
 
  Esc close  ↑↓ scroll                                                                                                                                    q quit

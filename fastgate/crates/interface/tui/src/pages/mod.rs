@@ -13,7 +13,7 @@ pub(crate) mod opened;
 mod ran;
 pub(crate) mod runs;
 pub(crate) mod said;
-mod setup;
+pub(crate) mod setup;
 mod soon;
 mod speed;
 mod vulnerabilities;

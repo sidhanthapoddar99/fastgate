@@ -230,6 +230,7 @@ fn machine() -> Machine {
             .and_then(|n| u64::try_from(n.get()).ok()),
         room_gib: free.map(|bytes| bytes >> 30),
         memory_gib: memory.as_ref().map(|seen| seen.memory_total >> 30),
+        reserve_cpu: None,
         used_gib: memory
             .as_ref()
             .map(|seen| seen.memory_total.saturating_sub(seen.memory_available) >> 30),
@@ -250,7 +251,7 @@ pub(crate) fn offered_keys() -> Vec<String> {
         choices::Spot::Global(key) => Some(key.to_string()),
         choices::Spot::View => None,
     };
-    defs(machine()).iter().filter_map(global).collect()
+    defs(&machine()).iter().filter_map(global).collect()
 }
 
 /// Saves one choice at option `picked`, as the setup screen would with every other choice left
@@ -259,6 +260,28 @@ pub(crate) fn offered_keys() -> Vec<String> {
 pub(crate) fn save_one(key: &str, picked: usize) -> Result<Vec<std::path::PathBuf>, Failure> {
     let (ground, form) = ground()?;
     save_in(ground, form, key, picked)
+}
+
+/// The keys to take out of the global file so that each of `keys` is on its recommended option: a
+/// choice of setup stands for every key it changes, any other key for itself.
+#[cfg(feature = "schema")]
+pub(crate) fn recommended(keys: &[String]) -> Result<Vec<String>, Failure> {
+    let (ground, form) = ground()?;
+    Ok(recommended_in(&ground, form, keys))
+}
+
+#[cfg(any(feature = "schema", test))]
+fn recommended_in(ground: &Ground, mut form: Form, keys: &[String]) -> Vec<String> {
+    for choice in form.choices.iter_mut().filter(|c| keys.contains(&c.key)) {
+        choice.picked = choice.recommended;
+    }
+    let mut out = write::removed(&picks_changes(&ground.defs, &form, &ground.set));
+    let choices = &form.choices;
+    let own = keys
+        .iter()
+        .filter(|key| choices.iter().all(|c| c.key != **key));
+    out.extend(own.cloned());
+    out
 }
 
 /// Saves one choice of `form` at option `picked`, every other one as `ground` holds it.
@@ -285,10 +308,11 @@ fn ground() -> Result<(Ground, Form), Failure> {
 
 fn ground_at(
     located: fastgate_store::Located,
-    machine: Machine,
+    mut machine: Machine,
 ) -> Result<(Ground, Form), Failure> {
     let now = Now::read(&located.path)?;
-    let mut defs = defs(machine);
+    machine.reserve_cpu = now.reserve_cpu().map_err(unreadable)?;
+    let mut defs = defs(&machine);
     let (form, set) = form(&mut defs, &now, &machine)?;
     let ground = Ground {
         located,

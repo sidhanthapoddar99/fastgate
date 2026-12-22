@@ -284,6 +284,18 @@ pub(crate) const TABLE: &[Key] = &[
     ),
     key(
         PAGE,
+        "d",
+        "Global: take the recommended option of the row",
+        &[(Char('d'), Act::Advice)],
+    ),
+    key(
+        PAGE,
+        "D",
+        "Global: list every recommended option not taken, and take them all",
+        &[(Char('D'), Act::AllAdvice)],
+    ),
+    key(
+        PAGE,
         "u",
         "Vulnerabilities: read the lists again from the internet",
         &[(Char('u'), Act::ReadLists)],
