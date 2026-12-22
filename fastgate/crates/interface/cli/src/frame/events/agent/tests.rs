@@ -183,13 +183,15 @@ fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
         {"name": "portal-access", "status": "failed"},
         {"name": "peer", "status": "not_run", "state": "fail_fast_after_exec"},
         {"name": "own", "status": "not_run"},
+        {"name": "split", "status": "not_run"},
     ]);
     doc["stopped"] = json!({
-        "untouched_targets": ["e", "d", "c", "b", "a", "peer"],
+        "untouched_targets": ["e", "d", "c", "b", "a"],
+        "stopped_targets": ["peer", "split"],
         "rerun": "fastgate run --no-fail-fast a b",
     });
     let text = result(&doc, 30, None);
-    let want = "\nnot run: a, b, c, d, e and 1 more · fastgate run --no-fail-fast a b\n";
+    let want = "\nnot run: a, b, c, d, e and 2 more · fastgate run --no-fail-fast a b\n";
     assert!(text.contains(want), "{text}");
 }
 
