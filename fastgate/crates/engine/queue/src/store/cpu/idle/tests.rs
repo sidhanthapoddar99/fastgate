@@ -16,6 +16,7 @@ fn live(run: &str, threads: u32) -> Live {
     Live {
         lease: fixture_lease(run, threads),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,

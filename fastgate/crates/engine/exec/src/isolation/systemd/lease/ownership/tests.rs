@@ -1,4 +1,4 @@
-use super::super::testing::{bind_live, fixture_command, start_payload};
+use super::super::testing::{bind_live, fixture_command, start_in_scope, start_payload};
 use super::*;
 
 #[test]
@@ -120,6 +120,7 @@ fn a_live_slice_gets_a_higher_memory_limit() {
     let slice = Slice::for_run(&fastgate_base::RunId::new("raised-limit").expect("run ID"));
     let owner = slice.create("raised", 256 << 20, 100).expect("a slice");
     let owner = bind_live(&slice, &owner);
+    let mut payload = start_payload(&slice);
     let raised = slice.raise_memory(512 << 20, client::deadline());
     let kernel = std::fs::read_to_string(slice.dir.join("memory.max"));
     let mut show = user_command("systemctl");
@@ -132,9 +133,41 @@ fn a_live_slice_gets_a_higher_memory_limit() {
     ]);
     let manager = show.output().expect("ask the manager").stdout;
     slice.stop_owned(&owner, false).expect("retire the slice");
+    let _ = payload.wait();
     raised.expect("the limit goes up");
     assert_eq!(kernel.expect("a limit").trim(), (512 << 20).to_string());
     assert_eq!(String::from_utf8_lossy(&manager).trim(), "536870912");
+}
+
+/// The launcher's scope has a limit of its own inside the slice's. A command that needs more than
+/// the first limit lives once both are up, and would be killed under either old one.
+#[test]
+fn a_command_in_the_scope_may_use_the_higher_limit() {
+    if !cgroup::manager::available() {
+        return;
+    }
+    const FIRST: u64 = 64 << 20;
+    let slice = Slice::for_run(&fastgate_base::RunId::new("raised-scope").expect("run ID"));
+    let owner = slice.create("raised", FIRST, 100).expect("a slice");
+    let owner = bind_live(&slice, &owner);
+    let holds = "read go; held=$(head -c 160000000 /dev/zero | tr '\\0' x); echo ${#held}";
+    let command = ["/bin/bash".into(), "-c".into(), holds.into()];
+    let child = start_in_scope(&slice, &command, Some(FIRST));
+    let raised = slice.raise_memory(1 << 30, client::deadline());
+    let scope = std::fs::read_to_string(slice.dir.join(&slice.scope).join("memory.max"));
+    let ended = end_with_input(child, b"go\n");
+    slice.stop_owned(&owner, false).expect("retire the slice");
+    raised.expect("both limits go up");
+    assert_eq!(scope.expect("a limit").trim(), (1_u64 << 30).to_string());
+    assert!(ended.success(), "{ended}");
+}
+
+fn end_with_input(mut child: std::process::Child, input: &[u8]) -> std::process::ExitStatus {
+    use std::io::Write;
+    let mut pipe = child.stdin.take().expect("a pipe");
+    pipe.write_all(input).expect("the command reads");
+    drop(pipe);
+    child.wait().expect("the command ends")
 }
 
 #[test]

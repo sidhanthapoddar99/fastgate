@@ -243,6 +243,33 @@ fn a_younger_run_leaves_the_older_suite_the_thread_it_waited_with() {
     assert_eq!(granted(&plan), [("second".to_owned(), 1)], "{plan:?}");
 }
 
+/// The older suite keeps two threads free and the younger one none. Were only the thread kept, the
+/// younger one would take another, and the older one would find none when it looks again.
+#[test]
+fn a_suite_that_may_start_first_brings_its_reserve_along() {
+    let (m, b) = server(0.0);
+    let holder = Live {
+        cpu_threads: Some(5.0),
+        ..live(lane("holder", 0, None), 5)
+    };
+    let mut older = lane("first", 0, None);
+    let mut younger = lane("second", 1, None);
+    younger.ask.threads_max = 1;
+    (older.policy.kept, younger.policy.kept) = (b.kept(), b.kept());
+    older.policy.kept.threads = 2;
+    let waiter = |ticket, patience| Waiter {
+        ticket,
+        bounds: Vec::new(),
+        patience,
+    };
+    let waiters = [
+        waiter(older, Patience::Its),
+        waiter(younger, Patience::Since(0)),
+    ];
+    let plan = plan(&b, &m, &[holder], &waiters, 10_000);
+    assert!(granted(&plan).is_empty(), "{plan:?}");
+}
+
 /// The wait for a run that ends soon and the wait for the floor both count from the first offer.
 #[test]
 fn a_suite_that_waits_for_a_run_that_ends_soon_was_offered_a_width() {

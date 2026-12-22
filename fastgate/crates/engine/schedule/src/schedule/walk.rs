@@ -43,6 +43,8 @@ pub(super) struct Walk<'a> {
     pub ahead: Option<RunId>,
     /// Whether an earlier run waits for memory, so a run granted after it passes it.
     pub passing: bool,
+    /// Whether the waiter just decided on may start before the ones behind it, though it waits.
+    pub starts_first: bool,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, Charges>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
@@ -120,6 +122,7 @@ impl Walk<'_> {
                     let width = self.shared(w, offered, &pass.behind);
                     let memory = self.grant_memory(w, width.threads, width.kept);
                     self.start(w, width.threads, memory);
+                    self.starts_first = true;
                 }
                 if !super::nested_claim(t) {
                     self.waits(t, starved, &reason);

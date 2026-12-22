@@ -41,6 +41,9 @@ use walk::{Pass, Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
+    /// The memory it was promised while its limit is still the old one. It counts at once, and nobody
+    /// may use it before the limit is up.
+    pub promised: Option<u64>,
     /// A registered reduction of the CPU charge, independent of the original grant.
     pub remaining_threads: Option<u32>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
@@ -68,7 +71,8 @@ impl Live {
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.
     pub fn charged(&self) -> u64 {
-        self.lease.grant.memory.max(
+        let held = self.lease.grant.memory.max(self.promised.unwrap_or(0));
+        held.max(
             self.memory_now
                 .unwrap_or(0)
                 .saturating_add(self.lease.ticket.ask.external_minimum()),
@@ -359,6 +363,7 @@ pub fn plan_with_child_rooms(
         planned: Vec::new(),
         ahead: None,
         passing: false,
+        starts_first: false,
         spent,
         claims: walk::claims(waiters).into(),
         child_rooms,
@@ -416,7 +421,8 @@ pub fn plan_with_child_rooms(
                 .collect(),
         };
         let verdict = walk.decide(w, &pass);
-        if matches!(verdict, Verdict::Granted { .. })
+        // One that may start before the runs behind it brings its reserve along, as a granted one.
+        if (matches!(verdict, Verdict::Granted { .. }) || std::mem::take(&mut walk.starts_first))
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
         {

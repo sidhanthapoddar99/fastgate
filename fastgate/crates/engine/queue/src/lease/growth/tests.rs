@@ -129,9 +129,14 @@ fn a_limit_that_does_not_go_up_leaves_the_run_what_it_has() {
     assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
     assert_eq!(events.grow(&lease, 1, 8).unwrap(), 2);
     assert_eq!(lease.runner_memory(), 4 * GIB);
+    // Everyone counts what systemd may still give it, and a command inside it may not use it.
     let record = store.registered_launch(&lease.registration()).unwrap();
-    let charged = record.expanded_memory.expect("systemd may still raise it");
-    assert!(charged > 4 * GIB, "{charged}");
+    assert_eq!(record.expanded_memory, None);
+    assert_eq!(record.runner_memory(lease.record()).unwrap(), 4 * GIB);
+    let scan = store.scan().unwrap();
+    let live = scan.registered(&lease.registration()).unwrap();
+    assert_eq!(live.lease.grant.memory, 4 * GIB);
+    assert!(live.charged() > 4 * GIB, "{live:?}");
 }
 
 /// The memory a run has now is charged like a grant, and a number it was never funded for is refused.
@@ -367,6 +372,7 @@ fn populated_parent() -> LaunchRecord {
         reservation: Some(Reservation::Returned),
         expanded_threads: Some(8),
         expanded_memory: None,
+        promised_memory: None,
         remaining_threads: Some(4),
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
@@ -392,6 +398,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         reservation: None,
         expanded_threads: None,
         expanded_memory: None,
+        promised_memory: None,
         remaining_threads: None,
         external_memory: None,
         external_services: Default::default(),

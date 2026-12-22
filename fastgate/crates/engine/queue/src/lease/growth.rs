@@ -1,5 +1,6 @@
 //! Lend newly released CPU, and the memory it needs, without moving the original lease lock.
-//! The memory is charged first, then the slice's limit goes up, and only then does the run use it.
+//! The memory is charged first, then the limit goes up, and only then may the run, or a command
+//! inside it, use it.
 //! Only a registered coordinator can publish a higher worker limit.
 
 use super::Lease;
@@ -166,31 +167,43 @@ impl CapacityEvents {
             return Ok(width);
         }
         record.expanded_threads = Some(next);
-        if memory > held {
-            record.expanded_memory = Some(memory);
-        }
+        record.promised_memory = record
+            .promised_memory
+            .max((memory > held).then_some(memory));
         store.write_launch(&admission, lease.run(), &record)?;
         admission
             .release()
             .map_err(|why| crate::store::unknown(lease.run(), &why.to_string()))?;
-        if memory > held {
-            if record.raise(memory).is_err() {
-                return self.without_memory(lease, width);
-            }
-            lease.runner_memory.store(memory, Ordering::Release);
+        if memory > held && !self.raised(lease, (&record, memory), width)? {
+            return Ok(width);
         }
         Ok(next)
     }
 
-    /// The limit did not go up, so the run keeps the `width` it had. Its memory stays charged,
-    /// because systemd may still raise the limit later, and nothing asks for more.
-    fn without_memory(&self, lease: &Lease, width: u32) -> Result<u32> {
-        self.stuck.store(true, Ordering::Release);
+    /// Raises the run's limit to the `memory` it was promised, and lets everyone use it once the
+    /// kernel has it. `false` when it did not go up: the run then keeps the `width` it had. The
+    /// memory stays charged, because systemd may still raise the limit later, and nothing asks for
+    /// more.
+    fn raised(
+        &self,
+        lease: &Lease,
+        (promised, memory): (&LaunchRecord, u64),
+        width: u32,
+    ) -> Result<bool> {
+        let up = promised.raise(memory).is_ok();
+        self.stuck.store(!up, Ordering::Release);
         let admission = lease.store.admission()?;
         let mut record = lease.store.registered_launch(&lease.registration())?;
-        record.expanded_threads = (width > lease.threads()).then_some(width);
+        if up {
+            (record.expanded_memory, record.promised_memory) = (Some(memory), None);
+        } else {
+            record.expanded_threads = (width > lease.threads()).then_some(width);
+        }
         lease.store.write_launch(&admission, lease.run(), &record)?;
-        Ok(width)
+        if up {
+            lease.runner_memory.store(memory, Ordering::Release);
+        }
+        Ok(up)
     }
 
     /// Unavailable observations or a damaged peer can withhold an offer,
@@ -241,7 +254,7 @@ impl LaunchRecord {
         self.slice_dir.is_some() && self.external_memory.is_none()
     }
 
-    /// Raises the limit of the run's slice, once it is shown to be the one this record made.
+    /// Raises the limits of the run's units, once its slice is shown to be the one this record made.
     fn raise(&self, memory: u64) -> std::result::Result<(), String> {
         let dir = self.slice_dir.as_deref().ok_or("the run has no slice")?;
         let _pinned = self.slice_ownership.pin(dir)?;
@@ -253,6 +266,9 @@ impl LaunchRecord {
     /// Both new workers and the queue use the same registered, memory-bounded ceiling.
     pub(crate) fn apply_width(&self, lease: &mut model::Lease) -> Result<()> {
         let (threads, memory) = (self.effective_width(lease)?, self.expanded_memory);
+        if self.promised_memory.is_some() {
+            self.charged_memory(lease)?;
+        }
         if memory.is_some() {
             // The whole grant of a run that grew is its runner's.
             lease.grant.memory = self.runner_memory(lease)?;
@@ -265,7 +281,7 @@ impl LaunchRecord {
         if let Some(width) = self.expanded_threads
             && self.registered == Some(lease.ticket.seq)
         {
-            let limit = lease.width_limit(self.runner_memory(lease)?);
+            let limit = lease.width_limit(self.charged_memory(lease)?);
             if !(lease.grant.threads..=limit).contains(&width) {
                 return Err(crate::store::unknown(
                     lease.run(),

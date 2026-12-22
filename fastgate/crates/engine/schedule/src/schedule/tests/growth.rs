@@ -335,14 +335,30 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     assert_eq!(gets(&m, &own, &[peer], &[]), (4, 8));
     let tight = Machine::fixed(32, 128 * GIB, budget(&m).floor + 10 * GIB);
     assert_eq!(gets(&tight, &own, &[], &[]), (4, 8));
-    let capped = Bound {
+    let under = |read| Bound {
         dir: PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice"),
-        read: Ok(CgroupMemory {
-            max: 12 * GIB,
-            used: 2 * GIB,
-        }),
+        read,
     };
-    assert_eq!(gets(&m, &own, &[], &[capped]), (4, 8));
+    let of = |max, used| {
+        let (max, used) = (max * GIB, used * GIB);
+        under(Ok(CgroupMemory { max, used }))
+    };
+    assert_eq!(gets(&m, &own, &[], &[of(12, 2)]), (4, 8));
+    // A limit that leaves nothing, or that nobody can read, leaves the run what it has.
+    assert_eq!(gets(&m, &own, &[], &[of(4, 4)]), (2, 4));
+    let unread = under(Err("permission denied".into()));
+    assert_eq!(gets(&m, &own, &[], &[unread]), (2, 4));
+    // The run uses 4 GiB, which come out of a cgroup only when its slice is in there.
+    let mut inside = own.clone();
+    inside.memory_now = Some(4 * GIB);
+    assert_eq!(gets(&m, &inside, &[], &[of(10, 6)]), (2, 4));
+    inside.slice = Some("/sys/fs/cgroup/user.slice/capped.slice/run.slice".into());
+    assert_eq!(gets(&m, &inside, &[], &[of(10, 6)]), (4, 8));
+    // It started with three quarters of its ask, and is not lifted to the ask where none is free.
+    let mut less = own.clone();
+    less.lease.ticket.ask.memory = 8 * GIB;
+    less.lease.grant.memory = 6 * GIB;
+    assert_eq!(gets(&m, &less, &[], &[of(5, 5)]), (3, 6));
     // What it uses itself is no load beside it.
     let mut busy = own.clone();
     (busy.memory_now, busy.cpu_threads) = (Some(4 * GIB), Some(1.0));

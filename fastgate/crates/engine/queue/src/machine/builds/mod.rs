@@ -187,7 +187,10 @@ impl Lease {
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
         let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
-        let granted = self.recorded_memory().map_err(|d| d.cause)?;
+        // Another process of the run may have grown it since this one read its lease.
+        let record = self.store.registered_launch(&registration);
+        let granted = record.and_then(|record| record.runner_memory(self.record()));
+        let granted = granted.map_err(|d| d.cause)?;
         if memory.is_none_or(|m| m.max == 0 || m.max > granted) || !cgroup::swap_off(&slice) {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }

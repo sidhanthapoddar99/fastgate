@@ -228,7 +228,7 @@ impl Store {
                 let total = children.entry(parent.clone()).or_insert(0u32);
                 *total = total.saturating_add(lease.grant.threads);
             }
-            let mut remaining_threads = None;
+            let (mut remaining_threads, mut promised) = (None, None);
             let slice = match self.launch_record(lease.run()) {
                 Ok(Some(record)) if record.registered.is_none_or(|seq| seq == lease.ticket.seq) => {
                     if record.reservation == Some(super::reservation::Reservation::Returned) {
@@ -240,7 +240,10 @@ impl Store {
                     }
                     if record.registered == Some(lease.ticket.seq) {
                         match record.apply_width(&mut lease) {
-                            Ok(()) => remaining_threads = record.remaining_threads,
+                            Ok(()) => {
+                                remaining_threads = record.remaining_threads;
+                                promised = record.promised_memory;
+                            }
                             Err(d) => scan.damaged.push(damaged(
                                 &self.lease_path(lease.run()),
                                 true,
@@ -269,6 +272,7 @@ impl Store {
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
                 memory_now: used.map(|u| u.memory),
+                promised,
                 cpu_threads: None,
                 remaining_threads,
                 slice: own.map(Path::to_path_buf),

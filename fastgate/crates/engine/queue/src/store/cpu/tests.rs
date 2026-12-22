@@ -292,6 +292,7 @@ fn a_peers_own_load_takes_no_wait() {
     let mut live = Live {
         lease: fixture_lease("peer", 8),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
@@ -456,6 +457,7 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 2),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
@@ -525,6 +527,7 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
     let mut held = vec![Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 500,
@@ -568,6 +571,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
     let mut held = vec![Live {
         lease: asleep_lease,
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 9_500,
@@ -700,6 +704,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
     let mut lease = Live {
         lease: Lease::fixture(ticket, 4),
         memory_now: None,
+        promised: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 600,

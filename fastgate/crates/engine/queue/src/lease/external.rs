@@ -14,17 +14,11 @@ impl Lease {
         self.runner_memory.load(Ordering::Acquire)
     }
 
-    /// The same as the run's record says now: another process of the run may have grown it since
-    /// this one started.
-    pub(crate) fn recorded_memory(&self) -> Result<u64> {
-        let record = self.store.registered_launch(&self.registration())?;
-        record.runner_memory(self.record())
-    }
-
-    /// The memory the run had at its end, for a process that did not grow it itself.
+    /// The most memory the run had: what this process knows, or what the run grew to meanwhile.
     pub fn most_memory(&self) -> u64 {
-        self.recorded_memory()
-            .unwrap_or_else(|_| self.runner_memory())
+        let record = self.store.registered_launch(&self.registration());
+        let grown = record.ok().and_then(|record| record.expanded_memory);
+        self.runner_memory().max(grown.unwrap_or(0))
     }
 
     /// Bytes of the original grant that the launcher kept outside the runner's slice.
@@ -90,16 +84,25 @@ impl LaunchRecord {
         split(lease, bytes)
     }
 
-    /// The grant, or what the run has once it grew: never less than the grant, and never more than
-    /// its lease says it may grow to.
+    /// The grant, or what the run has once it grew.
     fn held_memory(&self, lease: &model::Lease) -> Result<u64> {
-        let grant = lease.grant.memory;
-        let Some(memory) = self.expanded_memory else {
-            return Ok(grant);
-        };
+        self.expanded_memory
+            .map_or(Ok(lease.grant.memory), |memory| self.grown(lease, memory))
+    }
+
+    /// What the queue counts for the run: what it has, or what it was promised when that is more.
+    pub(super) fn charged_memory(&self, lease: &model::Lease) -> Result<u64> {
+        let held = self.runner_memory(lease)?;
+        self.promised_memory
+            .map_or(Ok(held), |memory| Ok(self.grown(lease, memory)?.max(held)))
+    }
+
+    /// `memory`, when the run may have grown to it: never less than its grant, and never more than
+    /// its lease says.
+    fn grown(&self, lease: &model::Lease, memory: u64) -> Result<u64> {
         let most = lease.ticket.ask.grow.and_then(|growth| growth.live);
         if self.registered != Some(lease.ticket.seq)
-            || memory < grant
+            || memory < lease.grant.memory
             || most.is_none_or(|most| memory > most)
         {
             return Err(crate::store::unknown(
