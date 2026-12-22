@@ -16,11 +16,14 @@ fi
 if test -e "$1/left"; then sleep 60 </dev/null >/dev/null 2>&1 & fi
 "#;
 
+/// A unit fails in a checkout that holds `private/red`, so a run beside it in another one does not.
+const ASK: &str = "test ! -e private/red || exit 1; sh ask.sh {at}; ";
+
 struct Held(Always);
 
 impl Held {
     fn new() -> Self {
-        Self(Always::asking("sh ask.sh {at}; ", LINES))
+        Self(Always::asking(ASK, LINES))
     }
 
     fn mark(&self, name: &str) -> PathBuf {
@@ -122,8 +125,11 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
         let gate = piped(&mut kept(&held.0.sample, &gates));
         until("a unit of the gate runs", || held.mark("held").exists());
         if let Some((at, exit)) = between {
+            // The first run's other unit may still be running, so only this checkout is red.
+            let red = at.join("private/red");
             if exit != 0 {
-                fs::write(held.0.red(), "").unwrap();
+                fs::create_dir_all(at.join("private")).unwrap();
+                fs::write(&red, "").unwrap();
             }
             let mut run = kept(&held.0.sample, &run);
             let out = run
@@ -131,7 +137,7 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
                 .env("FASTGATE_PRIVATE_QUEUE", queue.path())
                 .output();
             assert_json_exit(&out.unwrap(), exit);
-            let _ = fs::remove_file(held.0.red());
+            let _ = fs::remove_file(red);
         }
         fs::remove_file(held.mark("held")).unwrap();
         let out = output_within(gate, Duration::from_secs(60), "the gate did not end");
