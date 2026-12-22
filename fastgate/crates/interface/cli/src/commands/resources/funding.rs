@@ -171,6 +171,12 @@ impl Budget {
             .map_or(self.bytes, |(order, step)| order.minimum(*step))
     }
 
+    /// The least a runner that asks for `minimum` gets beside the services: no less than the
+    /// smallest cold runner the queue accepts.
+    fn least_runner(minimum: u64) -> u64 {
+        minimum.max(fastgate_queue::MIN_COLD_MEMORY)
+    }
+
     pub(in crate::commands) fn fit(&self, grant: u64) -> Result<u64> {
         self.fit_after(grant, 0)
     }
@@ -180,8 +186,7 @@ impl Budget {
     /// less starts nothing, while services that run one after another only take longer.
     pub(in crate::commands) fn fit_after(&self, grant: u64, minimum: u64) -> Result<u64> {
         if let Some((order, step)) = &self.order {
-            // Keep at least the smallest cold runner accepted by the queue.
-            let least = minimum.max(fastgate_queue::MIN_COLD_MEMORY);
+            let least = Self::least_runner(minimum);
             let beside = |runner: u64| {
                 let room = grant.saturating_sub(runner);
                 room - room % step
@@ -250,6 +255,14 @@ impl Budget {
             self.runner(ceiling)?;
         }
         request.ask.add_memory(self.bytes, ceiling);
+        // The queue may start an ask it sized itself on less, but no container shrinks with it.
+        // An ask with a kept service gets no less in any case.
+        if self.pools.is_empty()
+            && let Some(growth) = &mut request.ask.grow
+        {
+            let least = self.minimum().saturating_add(Self::least_runner(minimum));
+            growth.min_memory = growth.min_memory.max(least.min(request.ask.memory));
+        }
         Ok(())
     }
 }
