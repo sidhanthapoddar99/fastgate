@@ -1,8 +1,7 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
 use super::{LockMode, Policy, Pruned, Status};
-use fastgate_base::fs::file;
-use fastgate_base::fs::{atomic, regular};
+use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_store::{Home, ProjectId};
 use std::{collections::BTreeMap, io, path::Path};
 
@@ -50,7 +49,7 @@ pub(crate) fn with_ordinary<T>(
         LockMode::TryExclusive => lock.try_lock().map_err(io::Error::from)?,
         LockMode::TryShared => lock.try_lock_shared().map_err(io::Error::from)?,
     }
-    let guard = fastgate_base::fs::flock::FileLock::from_locked(lock);
+    let guard = flock::FileLock::from_locked(lock);
     if file::id_from_file(&directory)? != file::id_from_file(&regular::open_plain_dir(folder)?)?
         || file::id_from_file(guard.file())? != file::id_from_file(&open_lock(&lock_path)?)?
     {
@@ -60,26 +59,7 @@ pub(crate) fn with_ordinary<T>(
 }
 
 fn open_lock(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).truncate(false).read(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(
-            rustix::fs::OFlags::NOFOLLOW.bits() as i32 | rustix::fs::OFlags::NONBLOCK.bits() as i32,
-        );
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    }
-    let lock = options.open(path)?;
-    let metadata = lock.metadata()?;
-    if !metadata.is_file() || file::is_link(&metadata) {
-        return Err(io::Error::other("the results lock is not a regular file"));
-    }
-    Ok(lock)
+    flock::open_private_lock(path, "the results lock is not a regular file")
 }
 
 fn unavailable() -> io::Error {

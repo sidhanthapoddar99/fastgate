@@ -5,7 +5,7 @@ mod stamp;
 pub use stamp::{wrote, wrote_folder};
 
 use crate::PROJECT_ID_FILE;
-use fastgate_base::fs::{file, regular};
+use fastgate_base::fs::{file, flock, regular};
 use std::{
     collections::VecDeque,
     fs::{self, File, OpenOptions},
@@ -121,23 +121,8 @@ pub struct Activity {
 impl Activity {
     pub fn start(root: &Path) -> io::Result<Self> {
         private_dir(root)?;
-        let path = root.join(LOCK);
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
-        let lock = options.open(path)?;
-        let metadata = lock.metadata()?;
-        if !metadata.is_file() || file::is_link(&metadata) {
-            return Err(io::Error::other("log retention lock is not a plain file"));
-        }
+        let refusal = "log retention lock is not a plain file";
+        let lock = flock::open_private_lock(&root.join(LOCK), refusal)?;
         lock.lock_shared()?;
         Ok(Self {
             root: root.to_owned(),

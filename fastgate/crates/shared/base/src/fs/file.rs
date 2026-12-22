@@ -129,16 +129,14 @@ pub fn is_link(meta: &Metadata) -> bool {
 #[cfg(windows)]
 pub fn is_link(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    meta.file_attributes() & super::windows_rules::FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// Open a Windows file or directory for metadata or reading, with explicit reparse handling.
 #[cfg(windows)]
 pub fn open_windows(path: &Path, read: bool, follow: bool) -> io::Result<File> {
+    use super::windows_rules::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
     use std::os::windows::fs::OpenOptionsExt;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     let mut options = File::options();
     if read {
         options.read(true);

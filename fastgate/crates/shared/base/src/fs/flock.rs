@@ -1,6 +1,6 @@
 //! Release an advisory file lock when its owner is done, even while another descriptor is open.
 
-use std::fs::{File, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -52,6 +52,28 @@ pub fn open_lock_file_nonblocking(path: &Path) -> io::Result<File> {
     {
         open_lock_file(path)
     }
+}
+
+/// Opens the private lock file at `path`, made if missing and never truncated, as [`open_private`]
+/// does.
+pub fn open_private_lock(path: &Path, refusal: &str) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    open_private(&mut options, path, refusal)
+}
+
+/// Opens `path` as `options` say, for a file that belongs to this account alone: one made here has
+/// the mode 0600. A link at its last name is not followed, a pipe planted there does not stall the
+/// caller, and anything but a plain file is an error that says `refusal`.
+pub fn open_private(options: &mut OpenOptions, path: &Path, refusal: &str) -> io::Result<File> {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(options, 0o600);
+    let file = super::file::no_follow(options, true).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || super::file::is_link(&meta) {
+        return Err(io::Error::other(refusal));
+    }
+    Ok(file)
 }
 
 /// The file whose lock is the lock of the folder `dir` itself. On Unix it is the folder's own held
@@ -223,6 +245,33 @@ mod tests {
         assert_eq!(held(&path), Some(true));
         drop(owner);
         assert_eq!(held(&path), Some(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_file_is_a_plain_one_that_only_this_account_reads() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| dir.path().join(name);
+        let lock = open_private_lock(&at("lock"), "not plain").expect("a new file");
+        assert_eq!(lock.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::write(at("kept"), "12").unwrap();
+        open_private_lock(&at("kept"), "not plain").expect("a file that is there");
+        assert_eq!(std::fs::read(at("kept")).unwrap(), b"12");
+
+        std::os::unix::fs::symlink(at("kept"), at("link")).unwrap();
+        std::os::unix::fs::symlink(at("missing"), at("dangling")).unwrap();
+        std::fs::create_dir(at("folder")).unwrap();
+        nix::unistd::mkfifo(&at("pipe"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        for name in ["link", "dangling", "folder", "pipe"] {
+            open_private_lock(&at(name), "not plain").expect_err(name);
+        }
+        assert!(!at("missing").exists(), "no link was followed");
+        // Opened to be read alone, a pipe and a folder open at once, and the look refuses them.
+        for name in ["folder", "pipe"] {
+            let refused = open_private(File::options().read(true), &at(name), "not plain");
+            assert_eq!(refused.expect_err(name).to_string(), "not plain");
+        }
     }
 
     /// A child started inside `shared_with_child` has the lock's descriptor, so it holds the lock;

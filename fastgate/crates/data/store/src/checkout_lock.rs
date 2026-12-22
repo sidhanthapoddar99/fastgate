@@ -3,11 +3,7 @@
 #[cfg(target_os = "linux")]
 mod enclosing;
 
-use fastgate_base::fs::flock::FileLock;
-#[cfg(unix)]
-use rustix::fs::{self, CWD, Mode, OFlags};
-#[cfg(unix)]
-use std::fs::File;
+use fastgate_base::fs::flock::{FileLock, open_private_lock};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -81,29 +77,7 @@ pub fn share(git_dir: &Path, waiting: impl FnOnce()) -> Result<Hold, Unlockable>
 
 /// Without `wait`, return `WouldBlock` when another process holds this lock.
 fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
-    #[cfg(unix)]
-    let file = fs::openat(
-        CWD,
-        path,
-        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-        Mode::RUSR | Mode::WUSR,
-    )
-    .map(File::from)?;
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
-            .open(path)?
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || fastgate_base::fs::file::is_link(&metadata) {
-        return Err(io::Error::other("the checkout lock is not a regular file"));
-    }
+    let file = open_private_lock(path, "the checkout lock is not a regular file")?;
     match (exclusive, wait) {
         (true, false) => FileLock::try_exclusive(file).map_err(io::Error::from),
         (true, true) => FileLock::exclusive(file),
