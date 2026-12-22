@@ -261,8 +261,8 @@ impl RustRunner<'_> {
                 });
             }
         };
-        // From here the target's own work, listing and cases, runs on its own slots, which the
-        // run's other targets may have used while it waited for its turn to build.
+        // The run's other targets may still use the slots it lent while it waited for its turn to
+        // build, so it lists on the first slot it gets.
         let slots = super::shared::take_back(ctx, early.member, deadline)?;
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
@@ -275,7 +275,7 @@ impl RustRunner<'_> {
         let inventory = {
             let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
             let _runs = super::clock::running();
-            let width = width.min(u32::try_from(slots).unwrap_or(u32::MAX));
+            let width = width.min(u32::try_from(slots.width).unwrap_or(u32::MAX));
             harness::discover(
                 ctx,
                 &binaries,
@@ -284,6 +284,7 @@ impl RustRunner<'_> {
                 deadline,
             )?
         };
+        drop(slots);
         match started {
             Some(started) => self.start_rest(feed, early, width, (&started, &binaries), &inventory),
             // A follower that stopped unexpectedly may have added cases it cannot account for.

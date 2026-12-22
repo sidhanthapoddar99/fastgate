@@ -20,9 +20,11 @@
 //! A member holds all its own slots while it builds, lists or runs doctests, because those use its
 //! own width, and lends them only while it waits for another target's build, while it has no case
 //! for a slot, and once its cases are done and before it leaves. It leaves only after every slot
-//! it lent is back, so its width returns to the run only when nothing runs on it. While it waits
-//! for another target's build it may run its own early cases on its own lent slots, like any
-//! borrower, until it reclaims them.
+//! it lent is back, so its width returns to the run only when nothing runs on it. It runs its own
+//! cases on its own lent slots like any borrower, but starts none there while it takes a slot back.
+//!
+//! No target waits for one slot while another is free: once its build ended it goes on on the first
+//! slot it gets, its own or a lent one. Only the whole width, for doctests and to leave, is its own.
 
 use crate::builds::child;
 use crate::builds::turn::{Grant, Turns};
@@ -32,8 +34,8 @@ use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_base::sync::lock;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The run folder's child that holds the slots. A target name cannot start with a dot.
@@ -178,8 +180,6 @@ pub(in crate::runner) struct Member {
     signals: Mutex<Signals>,
     member: Mutex<Option<FileLock>>,
     deadline: Instant,
-    /// Set once the member stops running its own cases on its own lent slots.
-    reclaimed: Arc<AtomicBool>,
     /// The memory the run's cases and builds share, and this target's name in it.
     turns: Option<(Turns, String)>,
 }
@@ -288,7 +288,6 @@ impl Member {
             signals: Mutex::new(Signals::new(None, None)),
             member: Mutex::new(None),
             deadline,
-            reclaimed: Arc::new(AtomicBool::new(true)),
             turns: None,
         }
     }
@@ -315,7 +314,6 @@ impl Member {
             signals: Mutex::new(Signals::new(Some(wants), Some(busy))),
             member: Mutex::new(Some(member)),
             deadline,
-            reclaimed: Arc::new(AtomicBool::new(false)),
             turns: None,
         })
     }
@@ -334,21 +332,23 @@ impl Member {
     /// target's deadline. `false` when the deadline came first. The member is busy meanwhile, so
     /// the borrower starts no further case on the slot and it comes back once the case ends.
     pub(in crate::runner) fn take(&self, slot: usize) -> bool {
-        self.take_unless(slot, &|| false)
-    }
-
-    /// [`Self::take`], which also gives up once `stop` says so.
-    pub(in crate::runner) fn take_unless(&self, slot: usize, stop: &dyn Fn() -> bool) -> bool {
-        self.until(stop, || self.look(slot).map(|held| held.then_some(())))
+        self.until(|| self.look(slot).map(|held| held.then_some(())))
             .is_some()
     }
 
-    /// Waits until at least one own slot is back and gives how many are, or `None` when the
-    /// target's deadline came first. One long case on a lent slot then holds up that slot alone.
-    pub(in crate::runner) fn take_some(&self) -> Option<usize> {
-        self.until(&|| false, || {
-            let held = self.held_slots()?.len();
-            Some((held > 0).then_some(held))
+    /// Waits for the first slot the target can go on on: the own ones that are back, or else one
+    /// that another target lends. `None` when the target's deadline came first.
+    pub(in crate::runner) fn take_any(&self) -> Option<Ready> {
+        self.until(|| {
+            let width = self.held_slots()?.len();
+            if width > 0 {
+                return Some(Some(Ready { width, _lent: None }));
+            }
+            let lent = |slot| Ready {
+                width: 1,
+                _lent: Some(slot),
+            };
+            Some(self.borrow().map(lent))
         })
     }
 
@@ -364,9 +364,9 @@ impl Member {
         Some(held)
     }
 
-    /// Asks `look` until it has an answer. `None` when `look` cannot go on, `stop` says so or the
-    /// target's deadline came. The member is busy while it waits.
-    fn until<T>(&self, stop: &dyn Fn() -> bool, look: impl Fn() -> Option<Option<T>>) -> Option<T> {
+    /// Asks `look` until it has an answer. `None` when `look` cannot go on or the target's deadline
+    /// came. The member is busy while it waits, and the wait is no part of the target's own time.
+    fn until<T>(&self, look: impl Fn() -> Option<Option<T>>) -> Option<T> {
         let mut taking = None;
         loop {
             if let Some(answer) = look()? {
@@ -379,11 +379,11 @@ impl Member {
                 taking = Some(Taking::start(self));
                 continue;
             }
-            if stop() || clock::now() >= self.deadline {
+            if clock::now() >= self.deadline {
                 return None;
             }
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(TICK);
+            clock::wait(TICK);
         }
     }
 
@@ -420,6 +420,8 @@ impl Member {
 
     /// Takes every own slot back. `false` when the deadline came first.
     pub(in crate::runner) fn take_all(&self) -> bool {
+        // Busy until it has them all, so nobody starts a case on one between two takes.
+        let _taking = Taking::start(self);
         (0..self.own.len()).all(|slot| self.take(slot))
     }
 
@@ -502,13 +504,8 @@ impl Member {
         }
     }
 
-    /// Stops running this member's own cases on its own lent slots, so it can take them back.
-    pub(in crate::runner) fn reclaim(&self) {
-        self.reclaimed.store(true, Ordering::Release);
-    }
-
     /// One free slot of another member that has no case waiting, or one of this member's own lent
-    /// slots before it reclaims them, or `None` when there is none now.
+    /// slots while it takes none back, or `None` when there is none now.
     pub(in crate::runner) fn borrow(&self) -> Option<Borrowed> {
         let dir = self.dir.as_ref()?;
         for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -516,8 +513,7 @@ impl Member {
             let Some((owner, _)) = file_name.to_str().and_then(slot_name) else {
                 continue;
             };
-            let own = owner == self.name;
-            if own && self.reclaimed.load(Ordering::Acquire) || !own && !lends(dir, owner) {
+            if !self.may_use(dir, owner) {
                 continue;
             }
             let Ok(file) = open_lock_file(&entry.path()) else {
@@ -528,16 +524,31 @@ impl Member {
             };
             let borrowed = Borrowed {
                 _lock: lock,
-                dir: dir.clone(),
                 owner: owner.to_owned(),
-                reclaimed: own.then(|| Arc::clone(&self.reclaimed)),
             };
             // The owner may have started to leave, or got a case, after the first look.
-            if borrowed.usable() {
+            if self.usable(&borrowed) {
                 return Some(borrowed);
             }
         }
         None
+    }
+
+    /// Whether a case may start now on the slot this member borrowed.
+    pub(in crate::runner) fn usable(&self, slot: &Borrowed) -> bool {
+        self.dir
+            .as_ref()
+            .is_some_and(|dir| self.may_use(dir, &slot.owner))
+    }
+
+    /// Whether this member may start a case on a lent slot of `owner`: another one still in the
+    /// pool, not leaving and with no case of its own waiting, or itself while it takes none back.
+    fn may_use(&self, dir: &Path, owner: &str) -> bool {
+        if owner == self.name {
+            lock(&self.signals).taking == 0
+        } else {
+            lends(dir, owner)
+        }
     }
 
     /// Stays in the pool while another member wants a slot or runs on one of this member's, so its
@@ -616,7 +627,6 @@ impl Member {
         if lock(&self.member).is_none() {
             return true;
         }
-        self.reclaim();
         let marked = open_lock_file(&dir.join(format!("{}.left", self.name))).is_ok();
         let back = marked && self.take_all();
         for own in &self.own {
@@ -677,24 +687,18 @@ impl Drop for Taking<'_> {
     }
 }
 
-/// A slot another member lent, held until this is dropped.
+/// A lent slot, held until this is dropped.
 pub(in crate::runner) struct Borrowed {
     _lock: FileLock,
-    dir: PathBuf,
     owner: String,
-    /// For one of the borrower's own slots, whether the borrower took its slots back.
-    reclaimed: Option<Arc<AtomicBool>>,
 }
 
-impl Borrowed {
-    /// Whether a case may start on the slot now: another owner is still in the pool, not leaving
-    /// and has no case of its own waiting; the borrower's own slot, until it reclaims its slots.
-    pub(in crate::runner) fn usable(&self) -> bool {
-        match &self.reclaimed {
-            Some(reclaimed) => !reclaimed.load(Ordering::Acquire),
-            None => lends(&self.dir, &self.owner),
-        }
-    }
+/// What a target goes on on once its build ended: its own slots that are back, or one lent slot,
+/// held until this is dropped.
+pub(in crate::runner) struct Ready {
+    /// How many processes may run on it.
+    pub width: usize,
+    _lent: Option<Borrowed>,
 }
 
 /// Whether `owner` lends its slots now: in the pool, not leaving, and not busy.
