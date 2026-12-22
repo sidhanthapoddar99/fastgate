@@ -42,7 +42,7 @@ impl Drop for SigchldPipe {
 /// Sends one `SIGTERM` to the owned tree and waits up to `grace` for it to empty on kernel events.
 /// Returns `true` when the tree is already empty, or `false` when the caller must escalate to
 /// `SIGKILL`.
-pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, unguarded: bool, grace: Duration) -> bool {
+pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, grace: Duration) -> bool {
     super::linux::reap_exited_children();
     if grace.is_zero() {
         return false;
@@ -54,8 +54,8 @@ pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, unguarded: bool, grace:
     if tree_empty(&mut events) {
         return true;
     }
-    signal_once(slice, unguarded);
     let deadline = Instant::now() + grace;
+    signal_all(slice, deadline);
     loop {
         sigchld.drain();
         if tree_empty(&mut events) {
@@ -106,41 +106,70 @@ fn cgroup_empty(events: &mut Option<File>) -> bool {
 fn tree_empty(events: &mut Option<File>) -> bool {
     super::linux::reap_exited_children();
     let empty_cgroup = cgroup_empty(events);
-    empty_cgroup && super::children().is_empty() && tree::no_children() == Ok(true)
+    empty_cgroup
+        && super::children().is_empty()
+        && (tree::no_children() == Ok(true) || only_ended_children())
 }
 
-fn signal_once(slice: Option<&scope::RunSlice>, unguarded: bool) {
+/// Whether every child left has ended and waits for the thread that owns it to collect its exit.
+/// The kernel sends nothing when that happens, so a stop that waited for it would sleep on.
+fn only_ended_children() -> bool {
+    let (live, fault) = tree::leftovers();
+    live.is_empty() && fault.is_none()
+}
+
+/// Sends `SIGTERM` once to each process the stop waits for. A process signalled here can have
+/// forked just before, so the search repeats until it finds nobody new.
+fn signal_all(slice: Option<&scope::RunSlice>, deadline: Instant) {
     let direct = super::children();
-    let mut pids = BTreeSet::new();
-    for &pid in &direct {
-        if let Ok(pid) = u32::try_from(pid) {
-            pids.insert(pid);
+    let mut asked = BTreeSet::new();
+    let mut delivered = BTreeSet::new();
+    let mut failed = false;
+    loop {
+        let new: BTreeSet<u32> = running(slice).difference(&asked).copied().collect();
+        if new.is_empty() || Instant::now() >= deadline {
+            break;
         }
+        let (reached, err) = members::signal_descendants_best_effort(new.clone(), Signal::TERM);
+        delivered.extend(reached);
+        failed |= err.is_some();
+        asked.extend(new);
     }
+    if failed {
+        signal_unreached(&direct, &delivered);
+    }
+}
+
+/// Every process the stop waits for: the slice's, and each live descendant, such as a database's
+/// build script, which runs beside the slice.
+fn running(slice: Option<&scope::RunSlice>) -> BTreeSet<u32> {
+    let mut pids: BTreeSet<u32> = super::children()
+        .into_iter()
+        .filter_map(|pid| u32::try_from(pid).ok())
+        .collect();
     if let Some(slice) = slice
         && let Ok(in_slice) = slice_members::members(&slice.dir)
     {
         pids.extend(in_slice);
     }
-    if unguarded {
-        let (live, _) = tree::leftovers();
-        pids.extend(live.into_iter().map(|proc| proc.pid));
-    }
-    let (delivered, err) = members::signal_descendants_best_effort(pids, Signal::TERM);
-    if err.is_some() {
-        for action in fallback_actions(&direct, &delivered, |pid| {
-            i32::try_from(pid)
-                .ok()
-                .and_then(|raw| tree::group_start(raw).ok().flatten())
-                .map(|(group, _)| group)
-        }) {
-            match action {
-                Fallback::Group(pid) => {
-                    super::linux::terminate_child(pid);
-                }
-                Fallback::Leader(pid) => {
-                    super::linux::terminate_child_leader(pid);
-                }
+    pids.extend(tree::leftovers().0.into_iter().map(|proc| proc.pid));
+    pids
+}
+
+/// The children whose own signal failed, by group or alone.
+fn signal_unreached(direct: &BTreeSet<i32>, delivered: &BTreeSet<u32>) {
+    for action in fallback_actions(direct, delivered, |pid| {
+        i32::try_from(pid)
+            .ok()
+            .and_then(|raw| tree::group_start(raw).ok().flatten())
+            .map(|(group, _)| group)
+    }) {
+        match action {
+            Fallback::Group(pid) => {
+                super::linux::terminate_child(pid);
+            }
+            Fallback::Leader(pid) => {
+                super::linux::terminate_child_leader(pid);
             }
         }
     }
@@ -229,5 +258,64 @@ mod tests {
         let delivered = BTreeSet::from([101]);
         let actions = fallback_actions(&direct, &delivered, |_| None);
         assert_eq!(actions, vec![Fallback::Leader(100)]);
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::stop_tree;
+    use crate::rerun;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const ALONE: &str = "FASTGATE_STOP_TEST";
+    const GRACE: Duration = Duration::from_secs(8);
+
+    /// Runs `case` in a process of its own, because a stop signals every child of its process.
+    fn alone(name: &str, case: impl FnOnce()) {
+        if std::env::var_os(ALONE).is_some() {
+            return case();
+        }
+        let output = rerun::again(module_path!(), name)
+            .env(ALONE, "1")
+            .output()
+            .expect("the test binary runs");
+        rerun::passed(&output, name);
+    }
+
+    /// Stops a child that no register of this run names, and whose owner collects its exit
+    /// `late` after it ended.
+    fn stops_at_once(script: &str, late: Duration) {
+        let mut child =
+            fastgate_base::reaper::spawn(Command::new("sh").args(["-c", script])).expect("a child");
+        let pid = rustix::process::Pid::from_child(&child);
+        let owner = std::thread::spawn(move || {
+            let id = rustix::process::WaitId::Pid(pid);
+            let _ = rustix::process::waitid(
+                id,
+                rustix::process::WaitIdOptions::EXITED | rustix::process::WaitIdOptions::NOWAIT,
+            );
+            std::thread::sleep(late);
+            child.wait().expect("collected");
+        });
+        let began = Instant::now();
+        assert!(stop_tree(None, GRACE), "the grace ran out");
+        assert!(began.elapsed() < GRACE / 2, "took {:?}", began.elapsed());
+        owner.join().expect("the owner");
+    }
+
+    #[test]
+    fn a_stop_signals_a_child_that_runs_beside_the_slice() {
+        alone("a_stop_signals_a_child_that_runs_beside_the_slice", || {
+            stops_at_once("exec sleep 30", Duration::ZERO);
+        });
+    }
+
+    #[test]
+    fn a_stop_does_not_wait_for_an_ended_child_to_be_collected() {
+        alone(
+            "a_stop_does_not_wait_for_an_ended_child_to_be_collected",
+            || stops_at_once("sleep 0.3", Duration::from_secs(6)),
+        );
     }
 }

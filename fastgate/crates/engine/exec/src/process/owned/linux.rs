@@ -285,11 +285,7 @@ pub(super) fn stop_everything() -> Result<(), String> {
             return Ok(());
         }
     };
-    if !super::polite::stop_tree(
-        slice.as_ref(),
-        unguarded,
-        crate::process::retirement_grace(),
-    ) {
+    if !super::polite::stop_tree(slice.as_ref(), crate::process::retirement_grace()) {
         kill_children();
     }
     let slice = match slice {
