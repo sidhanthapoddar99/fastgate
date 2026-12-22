@@ -390,13 +390,13 @@ impl Queue {
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
-    /// `waits` for its turn or not. Gives the machine it planned on too, so a grant records the
+    /// still waits so long for a better width. Gives the machine it planned on too, so a grant records the
     /// reserve of the reading that admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
-        waits: bool,
+        patience: fastgate_schedule::schedule::Patience,
         disk: &crate::disk::ProbeSet,
     ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
@@ -446,7 +446,7 @@ impl Queue {
         let recorded = tickets.clone();
         let caller = plan::Caller {
             run: &own.run,
-            waits,
+            patience,
         };
         let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
         #[cfg(test)]

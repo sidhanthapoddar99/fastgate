@@ -422,7 +422,7 @@ fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
     use fastgate_schedule::{
         Limits, Machine,
         model::Ticket,
-        schedule::{Verdict, Waiter, plan},
+        schedule::{Patience, Verdict, Waiter, plan},
     };
     let floor = 2 * PROCESS;
     let mut limits = Limits::test_defaults();
@@ -436,7 +436,7 @@ fn admitted(ask: fastgate_schedule::Ask, ceiling: u64, free: u64) -> u64 {
     let waiter = Waiter {
         ticket,
         bounds: vec![],
-        waits: true,
+        patience: Patience::Its,
     };
     let result = plan(&budget, &machine, &[], &[waiter], 1000);
     let Verdict::Granted { memory, .. } = result.entries[0].1 else {

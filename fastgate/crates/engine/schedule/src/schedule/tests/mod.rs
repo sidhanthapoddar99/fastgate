@@ -62,12 +62,13 @@ fn live(t: Ticket, threads: u32) -> Live {
     }
 }
 
+/// Waiters that have used up their patience, so each starts on what it is offered.
 fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
     ts.into_iter()
         .map(|ticket| Waiter {
             ticket,
             bounds: Vec::new(),
-            waits: true,
+            patience: Patience::Since(60_000),
         })
         .collect()
 }

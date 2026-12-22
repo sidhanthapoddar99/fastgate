@@ -5,11 +5,11 @@
 //! threads it lacks are often held only for a moment: runs that start together do their own
 //! start-up work outside any lease, and that reads as load outside fastgate for a second or two.
 //! So a long suite offered fewer threads than its floor waits for its settle time, then starts on
-//! what it is offered. Waiting longer for a lease that ends soon is `too_few`'s rule, which runs
-//! first.
+//! what it is offered. That time starts with the first offer of a thread, not with the wait for one.
+//! Waiting longer for a lease that ends soon is `too_few`'s rule, which runs first.
 
-use super::share::LONG_MS;
-use super::{Reason, walk::Walk};
+use super::share::{self, LONG_MS};
+use super::{Live, Patience, Reason, Waiter, walk::Walk};
 use crate::model::{Class, Ticket};
 
 /// The floor is this part of the most threads the suite could hold with nothing else running...
@@ -18,15 +18,17 @@ const FLOOR_PART: u32 = 4;
 const FLOOR_LEAST: u32 = 2;
 /// The settle time is this part of the suite's best recorded wall time...
 const SETTLE_PART: u64 = 20;
-/// ...within these bounds. A suite nothing has measured settles for the least.
+/// ...within these bounds. A suite nothing has measured waits for the most, because most programs
+/// keep the width they start on, and for the least when no run that holds threads can give one
+/// back within the most.
 const SETTLE_LEAST_MS: u64 = 1_000;
-const SETTLE_MOST_MS: u64 = 10_000;
+pub const SETTLE_MOST_MS: u64 = 10_000;
 
-/// How long a suite the floor holds waits for it, or `None` when the floor leaves `t` alone: a
-/// run that is no suite of its own, has a fixed width, is known to end within [`LONG_MS`], or was
-/// measured but has no pace, because it must start before it could wait for a better width. A
-/// suite nothing has measured may be long, so the floor holds it.
-fn settle_ms(t: &Ticket) -> Option<u64> {
+/// How long a suite the floor holds waits for it beside `leases`, or `None` when the floor leaves
+/// `t` alone: a run that is no suite of its own, has a fixed width, is known to end within
+/// [`LONG_MS`], or was measured but has no pace, because it must start before it could wait for a
+/// better width. A suite nothing has measured may be long, so the floor holds it.
+fn settle_ms(t: &Ticket, leases: &[Live]) -> Option<u64> {
     let suite = t.who.class == Class::Suite
         && t.ask.threads_max > t.ask.threads_min
         && !t.ask.alone
@@ -35,6 +37,7 @@ fn settle_ms(t: &Ticket) -> Option<u64> {
         return None;
     }
     match (t.pace, t.expected_ms) {
+        (None, None) if leases.iter().any(|live| may_free(live, leases)) => Some(SETTLE_MOST_MS),
         (None, None) => Some(SETTLE_LEAST_MS),
         (None, Some(_)) => None,
         (Some(pace), expected) => {
@@ -42,6 +45,19 @@ fn settle_ms(t: &Ticket) -> Option<u64> {
             (best >= LONG_MS).then(|| (best / SETTLE_PART).clamp(SETTLE_LEAST_MS, SETTLE_MOST_MS))
         }
     }
+}
+
+/// Whether `live` may leave threads to others within the longest settle time: it is so young that
+/// its whole grant still counts, nothing says how long it takes, or it ends by then. What an
+/// older one leaves idle is offered already.
+fn may_free(live: &Live, leases: &[Live]) -> bool {
+    let ticket = &live.lease.ticket;
+    if live.charged_threads() == 0 || !super::machine_charge(ticket, leases) {
+        return false;
+    }
+    let ends =
+        |usual| share::left_of(usual, live.age_ms).is_some_and(|left| left <= SETTLE_MOST_MS);
+    !live.can_share_cpu(0) || share::usual(ticket, live.lease.grant.threads).is_none_or(ends)
 }
 
 impl Walk<'_> {
@@ -52,15 +68,24 @@ impl Walk<'_> {
         FLOOR_LEAST.max(most / FLOOR_PART).min(most)
     }
 
-    /// Why `t`, offered `offered` threads after waiting `waited_ms`, waits for its floor instead.
-    /// The floor is never more than `t` could hold with nothing else running, so a run alone on an
-    /// idle machine never waits for it.
-    pub(super) fn below_floor(&self, t: &Ticket, offered: u32, waited_ms: u64) -> Option<Reason> {
-        let settle = settle_ms(t)?;
-        let floor = self.floor(t);
-        (offered < floor && waited_ms < settle).then_some(Reason::Threads {
-            need: floor,
+    /// Why `w`, offered `offered` threads beside `leases`, waits for its floor instead. The floor
+    /// is never more than it could hold with nothing else running, so a run alone on an idle
+    /// machine never waits for it.
+    pub(super) fn below_floor(&self, w: &Waiter, offered: u32, leases: &[Live]) -> Option<Reason> {
+        let need = self.floor(&w.ticket);
+        if offered >= need {
+            return None;
+        }
+        let waited = match w.patience {
+            Patience::None => return None,
+            Patience::Since(ms) => ms,
+            Patience::Its => 0,
+        };
+        let within_ms = settle_ms(&w.ticket, leases)?.checked_sub(waited)?;
+        (within_ms > 0).then_some(Reason::Narrow {
+            need,
             free: offered,
+            within_ms,
         })
     }
 }

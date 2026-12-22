@@ -38,7 +38,40 @@ pub(super) fn lane(run: &str, at: u64, pace: Option<Pace>) -> Ticket {
 
 pub(super) fn plan_at(busy: f64, leases: &[Live], ts: Vec<Ticket>, now: u64) -> Plan {
     let (m, b) = server(busy);
-    plan(&b, &m, leases, &keeping(&b, ts), now)
+    let mut waiters = keeping(&b, ts);
+    for w in &mut waiters {
+        w.patience = Patience::Since(now.saturating_sub(w.ticket.registered_tick));
+    }
+    plan(&b, &m, leases, &waiters, now)
+}
+
+/// What the process of `t` plans with 1 thread of 8 free, `since` milliseconds after the queue first
+/// offered it a thread.
+fn after(since: u64, leases: &[Live], t: Ticket, now: u64) -> Plan {
+    let (m, b) = server(7.0 - leases.len() as f64);
+    let mut waiters = keeping(&b, vec![t]);
+    waiters[0].patience = Patience::Since(since);
+    plan(&b, &m, leases, &waiters, now)
+}
+
+/// It waits for 2 threads while 1 is free, for at most `within_ms` more.
+fn narrow(within_ms: u64) -> Reason {
+    Reason::Narrow {
+        need: 2,
+        free: 1,
+        within_ms,
+    }
+}
+
+/// A run that nobody measured a pace of, `age` milliseconds old, and idle on its one thread.
+fn beside(age_ms: u64, expected_ms: Option<u64>) -> Live {
+    let mut holder = lane("holder", 0, None);
+    holder.expected_ms = expected_ms;
+    Live {
+        age_ms,
+        cpu_threads: Some(0.0),
+        ..live(holder, 1)
+    }
 }
 
 /// A suite that holds 7 threads and ends in about 10 s.
@@ -55,7 +88,7 @@ fn a_long_suite_offered_one_thread_waits_for_its_floor() {
     let four = (0..4).map(|at| lane(&format!("p{at}"), at, Some(POLLY)));
     let plan = plan_at(7.0, &[], four.collect(), 500);
     assert!(granted(&plan).is_empty(), "{plan:?}");
-    assert_eq!(reason(&plan, "p0"), Reason::Threads { need: 2, free: 1 });
+    assert_eq!(reason(&plan, "p0"), narrow(SETTLE_MS - 500));
     // Once that load has passed, the first starts on more than the floor.
     let four = (0..4).map(|at| lane(&format!("p{at}"), at, Some(POLLY)));
     let plan = plan_at(0.0, &[], four.collect(), 1_500);
@@ -68,10 +101,21 @@ fn a_long_suite_offered_one_thread_waits_for_its_floor() {
 
 #[test]
 fn past_its_settle_time_it_starts_on_what_is_free() {
-    let waits = plan_at(7.0, &[], vec![lane("p", 0, Some(POLLY))], SETTLE_MS - 1);
-    assert_eq!(reason(&waits, "p"), Reason::Threads { need: 2, free: 1 });
-    let starts = plan_at(7.0, &[], vec![lane("p", 0, Some(POLLY))], SETTLE_MS);
+    let suite = || lane("p", 0, Some(POLLY));
+    let waits = after(SETTLE_MS - 1, &[], suite(), 9_000);
+    assert_eq!(reason(&waits, "p"), narrow(1));
+    let starts = after(SETTLE_MS, &[], suite(), 9_000);
     assert_eq!(granted(&starts), [("p".to_owned(), 1)]);
+}
+
+/// On a full machine the wait for the first thread can take minutes. It uses up none of the wait
+/// for a better width, or the suite would start on the first thread that comes free.
+#[test]
+fn a_long_wait_for_the_first_thread_leaves_the_wait_for_the_floor() {
+    for (pace, settle) in [(Some(POLLY), SETTLE_MS), (None, 1_000)] {
+        let plan = after(0, &[], lane("p", 0, pace), 120_000);
+        assert_eq!(reason(&plan, "p"), narrow(settle));
+    }
 }
 
 #[test]
@@ -119,10 +163,61 @@ fn the_floor_leaves_short_fixed_and_impatient_runs_alone() {
 
 #[test]
 fn a_suite_nothing_measured_counts_as_long() {
-    let plan = plan_at(7.0, &[], vec![lane("new", 0, None)], 999);
-    assert_eq!(reason(&plan, "new"), Reason::Threads { need: 2, free: 1 });
-    let plan = plan_at(7.0, &[], vec![lane("new", 0, None)], 1_000);
+    // Beside programs that are no runs, nobody is known to give a thread back: the least.
+    let plan = after(999, &[], lane("new", 0, None), 999);
+    assert_eq!(reason(&plan, "new"), narrow(1));
+    let plan = after(1_000, &[], lane("new", 0, None), 1_000);
     assert_eq!(granted(&plan), [("new".to_owned(), 1)]);
+}
+
+/// A run beside it that may end or settle down within ten seconds is worth those ten seconds. One
+/// that is known to use its threads for longer is not.
+#[test]
+fn a_suite_nothing_measured_waits_longer_only_beside_a_run_that_may_free_threads() {
+    let long = Some(100_000);
+    for (holder, settle, why) in [
+        (
+            beside(30_000, None),
+            10_000,
+            "nothing says how long it takes",
+        ),
+        (beside(95_000, long), 10_000, "it ends in five seconds"),
+        (beside(999, long), 10_000, "its whole grant still counts"),
+        (beside(30_000, long), 1_000, "it goes on for longer"),
+        (beside(300_000, long), 1_000, "it may never end"),
+    ] {
+        let plan = |since| {
+            let holder = std::slice::from_ref(&holder);
+            after(since, holder, lane("new", 0, None), 60_000)
+        };
+        assert_eq!(reason(&plan(settle - 1), "new"), narrow(1), "{why}");
+        assert_eq!(granted(&plan(settle)), [("new".to_owned(), 1)], "{why}");
+    }
+}
+
+/// The first plan with its floor free starts it, however long it could still wait.
+#[test]
+fn it_starts_as_soon_as_its_floor_is_free() {
+    let (m, b) = server(5.0);
+    let mut waiters = keeping(&b, vec![lane("new", 0, None)]);
+    waiters[0].patience = Patience::Since(1);
+    let plan = plan(&b, &m, &[beside(30_000, None)], &waiters, 40_000);
+    assert_eq!(granted(&plan), [("new".to_owned(), 2)]);
+}
+
+/// Two suites below their floor hold nothing for each other: each starts by its own clock, also
+/// while the one ahead of it still waits.
+#[test]
+fn two_suites_that_wait_for_their_floor_never_hold_each_other() {
+    let (m, b) = server(6.0);
+    for (at, run) in ["first", "second"].into_iter().enumerate() {
+        let two = vec![lane("first", 0, None), lane("second", 1, None)];
+        let mut waiters = keeping(&b, two);
+        waiters[1 - at].patience = Patience::Its;
+        waiters[at].patience = Patience::Since(10_000);
+        let plan = plan(&b, &m, &[beside(30_000, None)], &waiters, 60_000);
+        assert_eq!(granted(&plan), [(run.to_owned(), 1)], "{plan:?}");
+    }
 }
 
 #[test]
@@ -137,7 +232,7 @@ fn a_run_that_will_not_wait_starts_on_what_it_is_offered() {
     let (m, b) = server(7.0);
     for pace in [None, Some(POLLY)] {
         let mut waiters = keeping(&b, vec![lane("now", 0, pace)]);
-        waiters[0].waits = false;
+        waiters[0].patience = Patience::None;
         let plan = plan(&b, &m, &[], &waiters, 10);
         assert_eq!(granted(&plan), [("now".to_owned(), 1)], "{pace:?}");
     }

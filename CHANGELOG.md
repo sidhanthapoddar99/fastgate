@@ -10,6 +10,7 @@ Gate
 Speed
 
 - **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 158 to 138 s on an 8-core server.
+- **A run that would start on one or two threads of a busy machine waits up to 10 s for more.** Most test tools keep the number of threads they start with, so such a run stayed slow to its end, also when the rest of the machine was free a moment later. fastgate waited 1 s for a run it had not measured, and counted the time in which no thread was free at all. Now the wait starts with the first free thread and ends as soon as enough of them are free. A run with `--filter` never waits for it, and `fastgate queue` says why a run waits and for how long.
 - **A run of one Rust target now takes the threads that other runs free.** A focused run that started on one thread beside a full machine kept that one thread to its end, also when everything else was done. Its cases now spread over the free threads as soon as the other run ends, as they already did in a run of several targets.
 - **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
 

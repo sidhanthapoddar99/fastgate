@@ -65,7 +65,7 @@ pub(super) fn schedule_with(
     now_ms: u64,
 ) -> fastgate_schedule::schedule::Verdict {
     use fastgate_schedule::model::{Budget, Machine, Ticket};
-    use fastgate_schedule::schedule::{Waiter, plan};
+    use fastgate_schedule::schedule::{Patience, Waiter, plan};
 
     let budget = Budget {
         threads: budget_threads,
@@ -89,7 +89,7 @@ pub(super) fn schedule_with(
     let waiter = Waiter {
         ticket,
         bounds: Vec::new(),
-        waits,
+        patience: if waits { Patience::Its } else { Patience::None },
     };
     plan(&budget, &machine, leases, &[waiter], now_ms)
         .entries

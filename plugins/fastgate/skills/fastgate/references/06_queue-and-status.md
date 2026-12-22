@@ -58,6 +58,13 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | `threads` on a Rust target | the most of its test cases that run at once. It starts on one thread when no more are free, and its cases take more threads, up to `threads`, as they free up |
 | the width of a Rust build | not capped by `threads`. The Rust targets of one run build one at a time, each on all of the run's threads and at a low priority, so the tests beside it keep their speed. For fewer compiler jobs, set `CARGO_BUILD_JOBS` in the target's `env`. Waiting for another target's build does not count toward the target's `timeout`. The build and the Rust and pytest cases beside it share the run's memory: 2 GiB for each compiler job, 1.5 GiB for each Rust case and 1 GiB for each pytest process. In a plain `fastgate run` without services, a case is charged at most its thread's part of the memory. A build leaves room for one case, so a run of 8 threads and 16 GiB builds with 7 compiler jobs. What does not fit waits. A gate, or a run with services, whose memory cannot hold one compiler job stops with exit 3; a plain run then builds with one job |
 
+Most test tools keep the number of threads they start with. So a whole test run that is offered fewer than a quarter of the threads it could have, or fewer than 2, waits a moment for more. The moment starts when the first thread is offered. It is up to 10 s for a run fastgate has not measured yet, and for a measured one a twentieth of its best time, from 1 to 10 s. The run starts as soon as enough threads are free, and after that moment on what is free. `fastgate queue` then says "it waits for 6 threads, 1 is free, and it starts on what is free within 8s", and `--json` gives the reason `narrow` with `need`, `free` and `within_ms`. These never wait for more threads:
+
+- a run with `--filter` or `--case`;
+- a run with a fixed number of threads;
+- a run that fastgate knows to be short;
+- a run whose own deadline is less than 10 s away.
+
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.

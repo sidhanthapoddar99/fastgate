@@ -8,7 +8,7 @@ use crate::store::{Admission, TicketFile};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{self, Grant, Registration, Ticket};
-use fastgate_schedule::schedule::{Reason, Verdict, share};
+use fastgate_schedule::schedule::{self, Patience, Reason, Verdict, share};
 use std::time::{Duration, Instant};
 
 /// How long a run that does not wait may clean up what holds the machine before it leaves.
@@ -26,6 +26,8 @@ pub(super) struct Pending {
     last_wait: Option<String>,
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
+    /// When the queue first offered it fewer threads than it waits for.
+    offered: Option<Instant>,
 }
 
 pub(super) enum Step {
@@ -186,6 +188,7 @@ impl Queue {
             last_wait: None,
             inventory: None,
             tried: None,
+            offered: None,
         })
     }
 
@@ -340,7 +343,7 @@ impl Queue {
     fn plan_step(
         &self,
         a: &Admission,
-        pending: &Pending,
+        pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
     ) -> Result<Planned> {
@@ -353,8 +356,8 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let waits = waiting_for.mode().deadline().is_some();
-        let (scan, plan, machine) = self.plan_with(a, t, waits, disk)?;
+        let patience = patience(waiting_for, pending.offered);
+        let (scan, plan, machine) = self.plan_with(a, t, patience, disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
             self.store.clear_cancel(&t.run)?;
@@ -378,9 +381,33 @@ impl Queue {
                     reserve,
                 })))
             }
-            Some(v @ Verdict::Waits { .. }) => Ok(Planned::Wait(v)),
+            Some(v @ Verdict::Waits { .. }) => {
+                if matches!(
+                    &v,
+                    Verdict::Waits {
+                        reason: Reason::Narrow { .. },
+                        ..
+                    }
+                ) {
+                    pending.offered.get_or_insert_with(Instant::now);
+                }
+                Ok(Planned::Wait(v))
+            }
             None => Err(internal("the plan left out the run that asked")),
         }
+    }
+}
+
+/// How long a run that was first offered a thread at `offered` may still wait for a better width.
+/// One that has to start sooner than that wait may take, or leave, takes the width it is offered.
+fn patience(waiting_for: WaitFor<'_>, offered: Option<Instant>) -> Patience {
+    let settled = Instant::now().checked_add(Duration::from_millis(schedule::SETTLE_MOST_MS));
+    match waiting_for.mode().deadline() {
+        Some(end) if settled.is_some_and(|settled| settled < end) => {
+            let since = offered.map_or(Duration::ZERO, |at| at.elapsed());
+            Patience::Since(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+        }
+        _ => Patience::None,
     }
 }
 

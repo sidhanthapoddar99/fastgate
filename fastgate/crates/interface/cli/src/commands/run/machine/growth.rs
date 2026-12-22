@@ -60,7 +60,12 @@ impl Reserved {
         };
         std::thread::scope(|scope| {
             let ends = Ends(send);
-            scope.spawn(move || grows.until_ended(&receive, Spare::new(run.clone())));
+            // Without a thread for it the run only keeps the width it has.
+            let _ = std::thread::Builder::new()
+                .name("fastgate growth".into())
+                .spawn_scoped(scope, move || {
+                    grows.until_ended(&receive, Spare::new(run.clone()));
+                });
             let out = targets();
             drop(ends);
             out

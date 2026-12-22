@@ -8,6 +8,7 @@ mod capacity;
 mod charges;
 mod child;
 mod floor;
+pub use floor::SETTLE_MOST_MS;
 mod order;
 mod room;
 pub mod share;
@@ -94,9 +95,22 @@ pub fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live>
 pub struct Waiter {
     pub ticket: Ticket,
     pub bounds: Vec<Bound>,
-    /// Whether its run waits for its turn when this plan does not start it. One that will not
-    /// wait takes the width it is offered, because a wait for a better width would end it.
-    pub waits: bool,
+    pub patience: Patience,
+}
+
+/// How long a waiter still waits for a better width than the one it is offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patience {
+    /// It starts now or leaves, so it takes the width it is offered.
+    None,
+    /// The run that plans has waited this long since the queue first offered it a thread. A wait
+    /// for the first thread is no part of it: on a full machine that wait alone would use it up,
+    /// and the run would start on the first thread that comes free.
+    Since(u64),
+    /// Another process's run. Only its own process knows when it was first offered a thread, and
+    /// that process starts it once its patience ends. Until then it keeps no room for itself, so
+    /// two runs that wait for a better width never hold each other.
+    Its,
 }
 
 /// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
@@ -118,6 +132,14 @@ pub enum Reason {
     Threads {
         need: u32,
         free: u32,
+    },
+    /// It could start on the `free` threads, but keeps that width for as long as it runs. So it
+    /// waits a moment for `need` of them, then starts on what is free.
+    Narrow {
+        need: u32,
+        free: u32,
+        /// The longest it still waits for them.
+        within_ms: u64,
     },
     Memory {
         need: u64,
@@ -373,7 +395,6 @@ pub fn plan_with_child_rooms(
         let pass = Pass {
             reserve: own.kept(),
             starved: order::starved(&w.ticket, boot_ms),
-            waited_ms: boot_ms.saturating_sub(w.ticket.registered_tick),
             place,
             leases,
             behind: behind

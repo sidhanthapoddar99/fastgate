@@ -54,8 +54,6 @@ pub(super) struct Walk<'a> {
 pub(super) struct Pass<'a> {
     pub reserve: crate::model::Kept,
     pub starved: bool,
-    /// How long it has waited since it registered.
-    pub waited_ms: u64,
     pub place: usize,
     pub leases: &'a [Live],
     /// The waiters after it, with the budget each plans on.
@@ -90,10 +88,9 @@ impl Walk<'_> {
         let t = &w.ticket;
         let check = self.check(w).and_then(|offered| {
             let width = self.shared(w, offered, &pass.behind);
-            let short = self.too_few(t, width.threads, pass.leases).or_else(|| {
-                let floor = self.below_floor(t, offered, pass.waited_ms);
-                floor.filter(|_| w.waits)
-            });
+            let short = self
+                .too_few(t, width.threads, pass.leases)
+                .or_else(|| self.below_floor(w, offered, pass.leases));
             match short {
                 Some(reason) if !starved => Err(reason),
                 _ => Ok(width),
@@ -259,6 +256,10 @@ fn bounds(w: &Waiter, spent: &BTreeMap<PathBuf, Charges>, need: u64) -> Result<(
 pub(super) fn shared(reason: &Reason) -> bool {
     matches!(
         reason,
-        Reason::Threads { .. } | Reason::Memory { .. } | Reason::Floor { .. } | Reason::RunsAlone
+        Reason::Threads { .. }
+            | Reason::Narrow { .. }
+            | Reason::Memory { .. }
+            | Reason::Floor { .. }
+            | Reason::RunsAlone
     )
 }

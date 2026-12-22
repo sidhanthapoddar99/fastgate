@@ -102,7 +102,7 @@ fn growth_takes_at_most_half_of_what_is_free_at_every_level() {
     let waiter = Waiter {
         ticket,
         bounds: vec![Bound { dir, read }],
-        waits: true,
+        patience: Patience::Its,
     };
     let m = machine();
     let plan = plan(&budget(&m), &m, &[], &[waiter], 1_000);
@@ -171,7 +171,7 @@ fn growth_stays_inside_a_cgroup_above_the_run() {
         Waiter {
             ticket,
             bounds,
-            waits: true,
+            patience: Patience::Its,
         }
     };
     let m = machine();
@@ -244,7 +244,7 @@ fn an_ask_for_a_whole_container_starts_while_others_in_it_hold_a_little() {
         let waiter = Waiter {
             ticket,
             bounds,
-            waits: true,
+            patience: Patience::Its,
         };
         let m = machine();
         match &plan(&budget(&m), &m, &[], &[waiter], 1_000).entries[0].1 {
