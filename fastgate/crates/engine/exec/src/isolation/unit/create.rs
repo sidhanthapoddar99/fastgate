@@ -5,14 +5,15 @@ use super::{Claim, CreateFault, Os, Unit};
 use crate::capabilities::{Applied, Limit};
 use crate::isolation::handle::Handle;
 use crate::isolation::spec::{Level, UnitSpec};
-use crate::isolation::systemd::scope::{RunSlice, StartFailure};
+use crate::isolation::systemd::scope::{LeaseHome, RunHome, RunSlice, StartFailure};
 use crate::process::owned;
 use fastgate_base::process::{Birth, Identity};
 
-/// A run's own slice, nested in `parent` when given, with swap off read back. A spec that leaves
-/// swap on is refused, because the slice cannot be made without turning it off. It is recorded for a
-/// signal to stop before the manager accepts it, and its kill evidence is held through `parent`
-/// before anything runs in it.
+/// Where a run's targets go, with swap off read back: `parent`'s slice when this process is the
+/// command of its lease, or else a slice of the run's own, nested in `parent` when given. A spec
+/// that leaves swap on is refused, because the slice cannot be made without turning it off. It is
+/// recorded for a signal to stop before the manager accepts it, and its kill evidence is held
+/// through `parent` before anything runs in it.
 pub(in crate::isolation) fn create_slice(
     parent: Option<&Unit>,
     spec: &UnitSpec,
@@ -20,13 +21,24 @@ pub(in crate::isolation) fn create_slice(
 ) -> Result<Unit, CreateFault> {
     refuse_slice(spec)?;
     let deadline = spec.deadline;
+    // A lease that outlives this process gets no targets of its own: were this process killed, only
+    // the claim on a slice of the run's own lets the next sweep end what it left.
+    let lease = parent
+        .filter(|parent| parent.ends_with_us())
+        .and_then(Unit::dir)
+        .and_then(|dir| LeaseHome::of(&spec.name.registration, dir));
     let slice = owned::prepare_slice(|| {
+        if let Some(lease) = lease {
+            record(&Claim::Lease(lease.dir())).map_err(CreateFault::Unsubmitted)?;
+            return Ok(RunHome::Lease(lease));
+        }
         RunSlice::start_until(
             &spec.name.registration,
             parent.and_then(Unit::dir),
             deadline,
             |claim| record(&Claim::Slice(claim)),
         )
+        .map(RunHome::Own)
         .map_err(|failure| match failure {
             StartFailure::Unsubmitted(why) => CreateFault::Unsubmitted(why),
             StartFailure::Retired(why) => CreateFault::Retired(why),
@@ -37,7 +49,7 @@ pub(in crate::isolation) fn create_slice(
         })
     })?;
     let evidence = match parent.and_then(Unit::evidence) {
-        Some(hold) => match hold(&slice.dir, Some(deadline), None) {
+        Some(hold) => match hold(slice.dir(), Some(deadline), None) {
             Ok(check) => Some(check),
             Err(why) => {
                 let stopped = slice.stop_until(deadline).is_ok();
@@ -51,8 +63,8 @@ pub(in crate::isolation) fn create_slice(
     };
     Ok(Unit {
         handle: Handle::Slice {
-            unit: slice.name.clone(),
-            dir: slice.dir.clone(),
+            unit: slice.name().to_owned(),
+            dir: slice.dir().to_owned(),
             ownership: Default::default(),
         },
         applied: Applied {

@@ -91,12 +91,30 @@ pub fn fixture_command(slice: &Slice, action: &str) {
     assert!(status.success());
 }
 
+/// Starts `argv` in the slice's scope, with a pipe for its input. A shell waits until it is in
+/// the scope, then becomes the command.
+pub fn start_in_scope(
+    slice: &Slice,
+    argv: &[std::ffi::OsString],
+    memory_max: Option<u64>,
+) -> std::process::Child {
+    const WAIT: &str =
+        r#"until [[ $(< /proc/self/cgroup) == *"/$0" ]]; do sleep 0.01; done; exec -- "$@""#;
+    let child = std::process::Command::new("/bin/bash")
+        .args(["-p", "-c", WAIT, &slice.scope])
+        .args(argv)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("the payload's shell");
+    slice
+        .start_scope(child.id(), "test", memory_max, client::deadline())
+        .expect("the slice's scope");
+    child
+}
+
 /// A sleeping payload in the slice's scope, started once the scope holds it.
 pub fn start_payload(slice: &Slice) -> std::process::Child {
-    let payload = slice
-        .command(&["/bin/sleep".into(), "30".into()], None)
-        .spawn()
-        .expect("replacement payload");
+    let payload = start_in_scope(slice, &["/bin/sleep".into(), "30".into()], None);
     let end = Instant::now() + Duration::from_secs(5);
     let scope = slice.dir().join(&slice.scope);
     while populated(&scope) != Some(true) {

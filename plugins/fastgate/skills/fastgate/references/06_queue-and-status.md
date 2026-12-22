@@ -29,15 +29,15 @@ A `fastgate run` that started on fewer threads than its targets can use takes mo
 
 fastgate decides by itself how much memory a run gets:
 
-1. The first run asks for 4 GiB. With many threads it can get more, 2 GiB for each thread, up to 32 GiB.
+1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. A run that is stopped at its limit asks for twice as much the next time.
+3. After a run was stopped at its limit, the next one waits for that much again and gets twice as much when that is free.
 
 So when a run stops for memory (FG8024, FG8027), read the message and do what it says:
 
 | The message says | Do this |
 |---|---|
-| the next run asks for at least `<size>` | run the same command again |
+| the next run gets `<size>`, or less when that much is not free | run the same command again. If it stops again at less than `<size>`, wait until `fastgate queue` shows that much free memory |
 | the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 

@@ -32,6 +32,26 @@ Reuse
 - A green run stores no pass when another run over the same files was red while it ran.
 - A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
 
+Resources
+
+- **A resource can start its programs through a version manager.** With the shims of mise, asdf or pyenv on `PATH`, or with an activated virtualenv in the project, a resource with `stop` or `release` stopped with FG6024. Now `stop` starts the program that was chosen when the resource started. A shim also no longer costs the kept pass when a step's `env` holds `{dir}`, `{port}` or `{id}`, or when it is a `go` with no version chosen.
+
+Runs
+
+- **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.
+- fastgate needs `busctl` on `PATH` instead of `systemd-run`. Both come with systemd.
+- **A run costs systemd less**, on Linux. fastgate asks it only for the values it uses, a run started through the queue makes one unit less, and disk accounting no longer switches on and off with every test. This too counts most on a machine with many cores.
+- When systemd does not make a command's scope, the command now ends as "could not run" after at most 20 seconds, with the reason. Before, it could wait for the target's whole time limit.
+
+- **A run on a large machine gets memory for all of its threads.** Each thread a run is granted brings 2 GiB, but no run got more than 32 GiB, however large the machine. Now only the machine's budget and the project's `[share] memory` limit it. A desktop with 32 threads and 123 GiB gives a run alone on it 24 threads, and now 48 GiB instead of 32. A server with 96 threads and 369 GiB gives it 144 GiB. A machine with 8 threads gives the same as before. A run beside others still gets no more than its threads' equal part of what is free.
+- **A run alone leaves memory for the next one.** Above the 4 GiB it asks for first, or what earlier runs showed it needs, a run now gets at most half of what is free. Before, one wide run could hold nearly all memory until it ended, so a small run beside it waited although threads and memory were free. On a machine with 16 threads and 32 GiB, a first run alone gets about 17 GiB instead of 24.
+- **A run that was stopped for memory no longer waits for twice as much.** The next run waits only for the limit that was hit, or for what a complete run used, and gets twice the limit when that much is free, also past 32 GiB. Before, it waited for the doubled amount, and where other programs hold much of the memory it could wait until its time limit.
+- **A run in a small container no longer waits for ever.** fastgate sized its first run at almost the container's whole memory limit, and what other programs in it use was never free, so the run waited until its time limit. It now starts on what is free there, from three quarters of that size, as it already did on a machine without a container.
+- **A run with containers no longer starts on less memory than they need.** On a machine with little free memory it could start on three quarters of its size and then stop with FG8011, "the order for … needs 4.0 GiB of container memory to finish". It now waits until its containers and a small runner fit.
+- A run's own temporary folder may hold a quarter of the run's memory, also past 2 GiB.
+- `fastgate db session` gets more than 8 GiB when it is granted more than 4 threads. It still waits for no more than 8.
+- For Rust builds in RAM, `fastgate doctor` proposes up to a quarter of the machine's memory, on machines of 32 GB or more, and `fastgate setup` suggests a quarter of the memory disk's free room. Neither has a fixed most any more.
+
 ## 0.6.1
 
 Gate

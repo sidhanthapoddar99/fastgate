@@ -74,6 +74,7 @@ fn recorded_first(subject: Subject) {
     let record = |claim: &Claim<'_>| {
         names.borrow_mut().push(match claim {
             Claim::Slice(claim) => claim.name().to_owned(),
+            Claim::Lease(dir) => panic!("no lease holds this process: {}", dir.display()),
             Claim::Handle(handle) => named(handle),
         });
         Ok(())
@@ -155,6 +156,7 @@ impl Host {
     fn of(claim: &Claim<'_>) -> Self {
         match claim {
             Claim::Slice(claim) => Self::Slice(claim.name().to_owned()),
+            Claim::Lease(dir) => panic!("no lease holds this process: {}", dir.display()),
             Claim::Handle(Handle::Fake { id }) => Self::Fake(*id),
             Claim::Handle(Handle::Group { .. }) => Self::Group,
             Claim::Handle(Handle::Slice { unit, .. }) => Self::Slice(unit.clone()),

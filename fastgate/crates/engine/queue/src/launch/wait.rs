@@ -236,6 +236,10 @@ impl Started {
             ack.as_ref().and_then(|ack| ack.memory.as_ref()),
             asked,
         )?;
+        let unstarted = ack.as_ref().is_some_and(never_started);
+        if retired.is_none() && self.slice.is_some() && !unstarted {
+            return Err(self.unknown("its slice was gone before its counters were read"));
+        }
         let settled_peak = retired
             .as_ref()
             .and_then(|retired| retired.kernel_memory_peak);
@@ -260,8 +264,8 @@ impl Started {
                 .is_ok_and(|cancelled| !cancelled);
         if self.owns {
             let ack = ack_name(&self.ack);
-            if record.pending_creation() && matches!(ended, Ended::Cancelled(None)) {
-                // A gated cancellation can retire the slice before the launcher attaches.
+            if record.pending_creation() && unstarted {
+                // The slice can retire before the launcher attaches to it.
                 self.store.finish_unstarted(&a, &self.registration, ack)?;
             } else {
                 self.store.end_launch(&a, &self.registration, ack)?;
@@ -551,6 +555,8 @@ impl Started {
     /// Gives the run's slice [`GRACE`] and then proves the pinned cgroup was removed.
     /// Return the identity used to check the launcher's terminal counters, and for a launcher
     /// that died before writing them, any OOM that the kernel or systemd recorded for this slice.
+    /// `None` when there was nothing to retire: a run without a slice, or a slice that systemd has
+    /// neither made nor will make.
     pub(super) fn settle(
         &self,
         deadline: Option<Instant>,
@@ -563,7 +569,9 @@ impl Started {
             return self.settle_without_slice(deadline);
         };
         let dir = slice.dir();
-        let SampledSlice { owner, pin, .. } = self.pinned_sample(slice, sampled)?;
+        let Some(SampledSlice { owner, pin, .. }) = self.pinned_sample(slice, sampled)? else {
+            return Ok(None);
+        };
         let launcher = self.launcher_scope.as_ref();
         // A launcher lost to an OOM kill already shows it: the rest of the slice is stopped at
         // once, not given the grace a slice that may still empty on its own gets.
@@ -634,23 +642,28 @@ impl Started {
         }
     }
 
+    /// The slice this run made, bound to its cgroup. A launcher that ends at once can be gone
+    /// before systemd has run the slice's start job, so this waits for that job.
     fn pinned_sample(
         &self,
         slice: &Slice,
         sampled: Option<SampledSlice>,
-    ) -> fastgate_diag::Result<SampledSlice> {
-        if let Some(sampled) = sampled {
+    ) -> fastgate_diag::Result<Option<SampledSlice>> {
+        if sampled.is_some() {
             return Ok(sampled);
         }
         let record = self.store.registered_launch(&self.registration)?;
-        let (owner, pin) = slice.bind_pinned(&record.slice_ownership).map_err(|why| {
-            self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
-        })?;
-        Ok(SampledSlice {
+        let bound = slice
+            .unstarted_ownership(&record.slice_ownership)
+            .and_then(|owner| owner.map(|owner| slice.bind_pinned(&owner)).transpose())
+            .map_err(|why| {
+                self.unproved_retirement(RetirementError::new(RetirementStage::Pin, why))
+            })?;
+        Ok(bound.map(|(owner, pin)| SampledSlice {
             owner,
             pin,
             peak: None,
-        })
+        }))
     }
 
     fn terminal_memory<'a>(
@@ -663,7 +676,7 @@ impl Started {
         };
         let ack =
             ack.ok_or_else(|| self.unknown("the launcher did not acknowledge the command"))?;
-        if ack.end.is_none() && matches!(ack.start, Start::Cancelled | Start::Failed(_)) {
+        if never_started(ack) {
             return Ok(None);
         }
         let memory = ack.memory.as_ref().ok_or_else(|| {
@@ -712,6 +725,11 @@ fn cap_event(ack: Option<&Ack>, memory: Option<&SliceMemory>, slice_oom: bool) -
         || memory.is_some_and(|memory| {
             memory.local_oom > 0 || (memory.max > 0 && memory.kills == 0 && ack.retired.is_none())
         })
+}
+
+/// The receipt says that the launcher ended without starting the command.
+fn never_started(ack: &Ack) -> bool {
+    ack.end.is_none() && matches!(ack.start, Start::Cancelled | Start::Failed(_))
 }
 
 /// The receipt of a launcher that started the command and then failed before writing its end.

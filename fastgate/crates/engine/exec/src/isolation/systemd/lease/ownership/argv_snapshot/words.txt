@@ -169,87 +169,30 @@ env: SYSTEMD_LOG_RATELIMIT_KMSG unset
 env: SYSTEMD_EXEC_PID unset
 env: DEBUG_INVOCATION unset
 
-== systemd-run: scope, memory cap, no write cap
-program: systemd-run
-word: --user
-word: --scope
-word: --quiet
-word: --expand-environment=no
-word: --slice=app-qqmj6r7pkubo.slice
-word: --unit=lcfr4n9gbf3t.scope
-word: -p
-word: MemorySwapMax=0
-word: -p
-word: TimeoutStopSec=10s
-word: -p
-word: OOMPolicy=continue
-word: -p
-word: MemoryMax=1073741824
-word: --description=fast-gate launch fixture+1.ack
-word: --
-word: /bin/bash
-word: -p
-word: -c
-word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
-word: fastgate-launch
-word: /fixture/fastgate
-word: __launch
-word: --fixture
-env: XDG_RUNTIME_DIR=<manager runtime>
+== scope: memory cap
+("lcfr4n9gbf3t.scope", "fail", [("Description", <"fast-gate launch fixture+1.ack">),
+("Slice", <"app-qqmj6r7pkubo.slice">),
+("PIDs", <[uint32 4242]>),
+("OOMPolicy", <"continue">),
+("MemorySwapMax", <uint64 0>),
+("TimeoutStopUSec", <uint64 10000000>),
+("MemoryMax", <uint64 1073741824>)], @a(sa(sv)) [])
 
-== systemd-run: scope, memory cap, write cap
-program: systemd-run
-word: --user
-word: --scope
-word: --quiet
-word: --expand-environment=no
-word: --slice=app-qqmj6r7pkubo.slice
-word: --unit=lcfr4n9gbf3t.scope
-word: -p
-word: MemorySwapMax=0
-word: -p
-word: TimeoutStopSec=10s
-word: -p
-word: OOMPolicy=continue
-word: -p
-word: IOAccounting=yes
-word: -p
-word: MemoryMax=1073741824
-word: --description=fast-gate launch fixture+1.ack
-word: --
-word: /bin/bash
-word: -p
-word: -c
-word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
-word: fastgate-launch
-word: /fixture/fastgate
-word: __launch
-word: --fixture
-env: XDG_RUNTIME_DIR=<manager runtime>
+== scope: memory cap, a manager with io
+("lcfr4n9gbf3t.scope", "fail", [("Description", <"fast-gate launch fixture+1.ack">),
+("Slice", <"app-qqmj6r7pkubo.slice">),
+("PIDs", <[uint32 4242]>),
+("OOMPolicy", <"continue">),
+("IOAccounting", <true>),
+("MemorySwapMax", <uint64 0>),
+("TimeoutStopUSec", <uint64 10000000>),
+("MemoryMax", <uint64 1073741824>)], @a(sa(sv)) [])
 
-== systemd-run: scope, no memory cap
-program: systemd-run
-word: --user
-word: --scope
-word: --quiet
-word: --expand-environment=no
-word: --slice=app-qqmj6r7pkubo.slice
-word: --unit=lcfr4n9gbf3t.scope
-word: -p
-word: MemorySwapMax=0
-word: -p
-word: TimeoutStopSec=10s
-word: -p
-word: OOMPolicy=continue
-word: --description=fast-gate launch fixture+1.ack
-word: --
-word: /bin/bash
-word: -p
-word: -c
-word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
-word: fastgate-launch
-word: /fixture/fastgate
-word: __launch
-word: --fixture
-env: XDG_RUNTIME_DIR=<manager runtime>
+== scope: no memory cap
+("lcfr4n9gbf3t.scope", "fail", [("Description", <"fast-gate launch fixture+1.ack">),
+("Slice", <"app-qqmj6r7pkubo.slice">),
+("PIDs", <[uint32 4242]>),
+("OOMPolicy", <"continue">),
+("MemorySwapMax", <uint64 0>),
+("TimeoutStopUSec", <uint64 10000000>)], @a(sa(sv)) [])
 

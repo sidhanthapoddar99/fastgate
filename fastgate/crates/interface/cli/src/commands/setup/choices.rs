@@ -98,10 +98,10 @@ pub(super) fn defs(machine: Machine) -> Vec<Def> {
     defs
 }
 
-/// The GiB of memory disk to offer for Rust builds: a quarter of its free room, at most 16 GiB,
-/// and nothing when that is less than 2 GiB.
+/// The GiB of memory disk to offer for Rust builds: a quarter of its free room, and
+/// nothing when that is less than 2 GiB.
 pub(super) fn ram_gib(tmpfs_free_bytes: u64) -> Option<u64> {
-    let gib = (tmpfs_free_bytes / 4 / (1 << 30)).min(16);
+    let gib = tmpfs_free_bytes / 4 / (1 << 30);
     (gib >= 2).then_some(gib)
 }
 

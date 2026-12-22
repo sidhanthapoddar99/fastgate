@@ -56,17 +56,23 @@ impl Fixture {
     }
 }
 
+/// What the next run waits for, and what it is worth giving.
+fn asks(fixture: &Fixture) -> (u64, u64) {
+    let history = fixture.history();
+    (history.needs().unwrap(), history.wants().unwrap())
+}
+
 #[test]
-fn a_stopped_run_doubles_the_next_ask_and_leaves_the_estimate_alone() {
+fn a_stopped_run_wants_twice_its_cap_and_leaves_the_estimate_alone() {
     let fixture = Fixture::new();
     fixture.history().record_whole(whole(0, GIB, GIB)).unwrap();
     let before = fixture.history().estimate();
     fixture.history().record_stop(4 * GIB).unwrap();
-    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+    assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
     assert_eq!(fixture.history().estimate(), before);
     // A later stop at a smaller cap, such as on a busy machine, teaches nothing new.
     fixture.history().record_stop(2 * GIB).unwrap();
-    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+    assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
 }
 
 #[test]
@@ -93,11 +99,11 @@ fn file_cache_never_raises_the_ask() {
 
 #[test]
 fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
-    for (used, peak, needs) in [
-        (GIB, 3 * GIB, 5 * GIB / 4),
-        (6 * GIB, 9 * GIB, 15 * GIB / 2),
+    for (used, peak, needs, wants) in [
+        (GIB, 3 * GIB, 5 * GIB / 4, 5 * GIB / 4),
+        (6 * GIB, 9 * GIB, 15 * GIB / 2, 15 * GIB / 2),
         // Between the two, a burst that no sample saw looks like file cache.
-        (GIB, 6 * GIB, 8 * GIB),
+        (GIB, 6 * GIB, 4 * GIB, 8 * GIB),
     ] {
         let fixture = Fixture::new();
         fixture.history().record_stop(4 * GIB).unwrap();
@@ -105,7 +111,7 @@ fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
             .history()
             .record_whole(whole(0, used, peak))
             .unwrap();
-        assert_eq!(fixture.history().needs(), Some(needs), "{used} {peak}");
+        assert_eq!(asks(&fixture), (needs, wants), "{used} {peak}");
     }
 }
 
@@ -119,7 +125,7 @@ fn a_run_that_reused_passes_never_ends_a_stop() {
             .record_pass(whole(0, GIB / 8, GIB / 8))
             .unwrap();
     }
-    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+    assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
 }
 
 #[test]
