@@ -3,13 +3,13 @@
 //! two say that something decides the result that no key holds.
 
 use super::verdict::purge;
-use super::{Attempt, Results, VerdictKey, read, unavailable};
+use super::{Attempt, Results, VerdictKey, publish, read, unavailable};
 use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use std::{fs, io};
 
 /// How long a target's first wrong pass is remembered, and how long a target that had two reuses
@@ -106,6 +106,31 @@ impl Results {
             let bytes = super::sealed::seal(&id);
             let _ = with_ordinary(path, LockMode::Shared, |path| {
                 crate::maintenance::automatic::write(path, &bytes)
+            });
+        }
+    }
+
+    /// Remembers a failure of a run that looked `keys` up at the time `looked` and found no pass that
+    /// holds. One that was there all the same rests on files beside the key, such as a system's
+    /// headers, that are not as they were. The failure says nothing of it, and it is right again
+    /// when they move back, so it stays. One that another run stored since the look ends.
+    pub fn remember_failure_beside<'k>(
+        &self,
+        keys: impl IntoIterator<Item = &'k VerdictKey>,
+        failed: &VerdictKey,
+        (root, looked): (&Path, SystemTime),
+        id: &str,
+    ) {
+        let kept = keys.into_iter().filter(|key| self.made_in(root, key));
+        let kept = kept.filter_map(|key| Some((key.clone(), self.receipt(&key.selector)?)));
+        let kept = kept.filter(|(_, pass)| pass.saved < looked);
+        let (mut keys, passes): (Vec<_>, Vec<_>) = kept.unzip();
+        self.remember_shared_start(&mut keys, failed, id);
+        for (key, mut pass) in keys.into_iter().zip(passes) {
+            pass.selector = key.selector;
+            // A pass that cannot be written again is lost, as after any other failure.
+            let _ = with_ordinary(&self.entry(&pass.selector), LockMode::Shared, |path| {
+                publish(path, pass)
             });
         }
     }

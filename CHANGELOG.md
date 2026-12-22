@@ -31,6 +31,7 @@ Reuse
 - **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
 - A green run stores no pass when another run over the same files was red while it ran.
 - A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
+- **A Rust target reuses its pass when you undo an edit of a file that only the compiler named**, such as a document behind `include_str!`. Before, a red run over the edited file cost the target one more full run after the undo.
 - **A Python environment at `.env/`, or a link named `.env`, no longer stops lint and typecheck.** They ended as "could not run" (FG9013, "a native input root could not be verified") when such a folder or link lay in the checkout. fastgate now looks at the entry itself, does not go into it, and reads nothing there. A check whose program lies in such a folder runs and keeps no pass.
 
 Resources

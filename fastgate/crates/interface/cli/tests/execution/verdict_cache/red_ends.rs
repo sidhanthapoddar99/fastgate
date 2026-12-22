@@ -307,6 +307,33 @@ fn a_part_of_two_selected_targets_ends_its_pass_when_it_is_red() {
     }
 }
 
+/// The key leaves out an ignored file that a test opens, so the pass holds it beside the key. The run
+/// that failed over another text found that pass and could not use it. Its failure says nothing of
+/// the first text, and still ends the pass of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failure_over_another_ignored_file_leaves_the_pass_of_the_first_one() {
+    let project = project(
+        "[boundary.code]\npaths = ['note', 'data/**']\n\
+         [target.t]\nboundary = 'code'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
+    );
+    let log = "data/fixture.log";
+    project.write(".gitignore", &format!("/{log}\n"));
+    let reads = format!("read -r line < {log}\nif [ \"$line\" = bad ]; then exit 1; fi\n");
+    project.write("note", &format!("{NOTE}{reads}{ENDS}"));
+    commit(project.root(), "a test that opens an ignored file");
+    project.write(log, "good\n");
+    project.fresh_once("the first text");
+    for round in ["once", "twice"] {
+        project.write(log, "bad\n");
+        run(&project, &["t"], &[], 1);
+        project.write(log, "good\n");
+        project.reused(&format!("only the other text was red, {round}"));
+    }
+    run(&project, &["--cache-shadow", "t"], &["fail"], 1);
+    project.fresh_once("the first text itself was red");
+}
+
 /// Both runs found no pass and started. The red one ended while the green one still ran, so the
 /// green one began before the failure and does not take it back.
 #[test]

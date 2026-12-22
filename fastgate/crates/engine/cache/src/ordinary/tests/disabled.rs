@@ -481,3 +481,32 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     store.remember_shared_start([&mut later], &failed, "start");
     assert!(store.same_failure(&later, &failed, &v.root));
 }
+
+/// The pass that was there at the look rests on files beside the key that moved. One that came after
+/// the look is over the files that the failure was over.
+#[test]
+fn a_failure_keeps_the_pass_from_before_its_look_and_ends_a_later_one() {
+    let v = Verdict::new();
+    let store = &v.fixture.store;
+    let failed = v.key(&v.inputs(&["input"], "same"));
+    let look = || {
+        let mut key = failed.clone();
+        store.since_failure([&mut key], &failed, &v.root);
+        key
+    };
+    let first = look();
+    v.remember(&attempt(store, &v.root, "t", &first), &first, "a")
+        .unwrap();
+    let saved = store.saved(&first).expect("a pass");
+    let tick = Duration::from_nanos(1);
+    for id in ["red", "red again"] {
+        let under_way = look();
+        let at = (v.root.as_path(), saved + tick);
+        store.remember_failure_beside([&under_way], &failed, at, id);
+        assert!(!store.same_failure(&under_way, &failed, &v.root), "{id}");
+        assert!(matches!(v.lookup(&look(), 0), Lookup::Hit(_)), "{id}");
+    }
+    let key = look();
+    store.remember_failure_beside([&key], &failed, (&v.root, saved), "red");
+    assert!(matches!(v.lookup(&look(), 0), Lookup::Miss(_)));
+}
