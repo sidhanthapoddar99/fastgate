@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Probe, Queue, Store};
+use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -74,6 +75,63 @@ fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     lease.ticket.seq += 1;
     launch.apply_width(&mut lease).unwrap();
     assert_eq!(lease.grant.threads, 1);
+}
+
+/// The width a program of 0.6.1 accepts for `lease`, by its own rule: as many threads as the memory
+/// pays for, until that memory is `growth.most`.
+fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
+    let ask = &lease.ticket.ask;
+    let growth = ask.grow.unwrap();
+    let funded = u32::try_from(runner_memory / growth.per_thread).unwrap();
+    let limit = match runner_memory < growth.most {
+        true => ask.threads_max.min(funded),
+        false => ask.threads_max,
+    };
+    lease.grant.threads.max(limit)
+}
+
+/// Programs of several versions share one queue. One that finds a width it does not accept calls
+/// the record damaged, and starts nothing while that run lives.
+#[test]
+fn an_older_program_accepts_every_width_this_one_borrows() {
+    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24)] {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path()).unwrap();
+        let mut q = Queue::of_a_run(store.clone(), model::Limits::test_defaults());
+        q.probe = Probe::Fixed(Machine::fixed(32, 128 * GIB, 128 * GIB));
+        let mut own = Request::fixture("run", 24, memory * GIB);
+        own.ask.threads_min = 1;
+        own.ask.grow = Some(model::Growth {
+            per_thread: 4 * GIB,
+            most: 100 * GIB,
+            ..Default::default()
+        });
+        let mut peer = Request::fixture("peer", 20, GIB);
+        peer.ask.threads_min = 20;
+        let peer = q.admit(peer, Wait::No, &mut |_| {}).unwrap();
+        let mut lease = q.admit(own, Wait::No, &mut |_| {}).unwrap();
+        // The memory for its own work, whatever the grant added to its ask.
+        lease.runner_memory = memory * GIB;
+        let start = lease.threads();
+        let ceiling = lease.record.width_limit(lease.runner_memory);
+        peer.release().unwrap();
+        assert_eq!(
+            ceiling,
+            borrowed.max(start),
+            "{memory} GiB: {:?}",
+            lease.record
+        );
+        let written = store
+            .read_lease(&store.lease_path(lease.run()))
+            .unwrap()
+            .unwrap();
+        let accepted = accepted_by_0_6_1(&written, lease.runner_memory);
+        assert!(
+            ceiling <= accepted,
+            "{memory} GiB: borrows {ceiling}, accepted {accepted}"
+        );
+        lease.release().unwrap();
+    }
 }
 
 fn bad_peer(store: &Store, bad_width: bool) -> crate::store::LeaseFile {

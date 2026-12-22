@@ -285,6 +285,7 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
         growth.most = 100 * GIB;
         growth.base = 4 * GIB;
     }
+    own.lease.ticket.ask = own.lease.ticket.ask.granted();
     assert_eq!(limit(&own, &[]), 24);
     own.lease.grant.memory = 30 * GIB;
     assert_eq!(limit(&own, &[]), 15);
