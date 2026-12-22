@@ -1,0 +1,262 @@
+//! Who goes first, and what keeps whom waiting.
+
+use super::*;
+
+const GIB: u64 = 1 << 30;
+
+#[test]
+fn the_first_target_in_line_builds_next() {
+    let mut table = table(16 * GIB, 8);
+    assert_eq!(jobs(&mut table, "a", build(5, 8)), Some(7));
+    assert_eq!(jobs(&mut table, "c", build(2, 8)), None);
+    assert_eq!(jobs(&mut table, "b", build(1, 8)), None);
+    granted(&mut table, "a", Ask::LongEnded);
+    assert_eq!(jobs(&mut table, "c", build(2, 8)), None, "b goes first");
+    assert_eq!(jobs(&mut table, "b", build(1, 8)), Some(7));
+}
+
+/// A build leaves room for one case, such as one whose program Cargo has already linked, and
+/// always has one job.
+#[test]
+fn a_build_leaves_room_for_one_case() {
+    for (memory, width, expected) in [
+        (16 * GIB, 8, 7),
+        (8 * GIB, 4, 3),
+        (4 * GIB, 2, 1),
+        (JOB, 1, 1),
+    ] {
+        let mut table = table(memory, 8);
+        assert_eq!(jobs(&mut table, "a", build(0, width)), Some(expected));
+    }
+    let mut table = table(16 * GIB, 8);
+    assert!(starts(&mut table, "a", build(0, 8)));
+    assert!(starts(&mut table, "a", case(0)), "beside the build");
+}
+
+#[test]
+fn a_build_waits_for_the_cases_and_lets_no_new_one_start() {
+    let mut table = table(9 * GIB, 8);
+    for _ in 0..3 {
+        assert!(starts(&mut table, "b", case(1)));
+    }
+    assert!(!starts(&mut table, "a", build(2, 8)), "4.5 GiB are held");
+    assert!(!starts(&mut table, "b", case(1)), "the build is next");
+    granted(&mut table, "b", CASE_ENDED);
+    let started = jobs(&mut table, "a", build(2, 8));
+    assert_eq!(started, Some(3), "9 GiB hold three beside two cases");
+    assert!(!starts(&mut table, "b", case(1)), "nothing is left");
+}
+
+/// The build waits for a suite, not for the cases, so what is left is theirs meanwhile.
+#[test]
+fn cases_go_on_while_suites_leave_no_room_for_a_build() {
+    let mut table = table(8 * GIB, 8);
+    assert!(starts(&mut table, "s", suite(1, 2, 6656 * MIB)));
+    assert!(!starts(&mut table, "a", build(0, 8)));
+    assert!(starts(&mut table, "b", case(2)));
+    granted(&mut table, "s", Ask::Gone);
+    assert!(!starts(&mut table, "b", case(2)), "now the build is next");
+}
+
+/// A stream of short cases does not hold back a wide suite: once the cases that run have ended, it
+/// starts, and no new one started meanwhile.
+#[test]
+fn a_wide_suite_starts_once_the_running_cases_end() {
+    let mut table = table(64 * GIB, 8);
+    for _ in 0..8 {
+        assert!(starts(&mut table, "a", case(0)));
+    }
+    assert!(!starts(&mut table, "a", case(0)), "no slot is free");
+    assert!(!starts(&mut table, "s", suite(1, 7, GIB)));
+    for _ in 0..7 {
+        assert!(!starts(&mut table, "s", suite(1, 7, GIB)));
+        granted(&mut table, "a", CASE_ENDED);
+        assert!(!starts(&mut table, "a", case(0)), "the suite is next");
+    }
+    assert!(starts(&mut table, "s", suite(1, 7, GIB)));
+    assert!(!starts(&mut table, "a", case(0)), "all 8 slots are used");
+}
+
+/// While something longer than a case holds the slots a suite needs, the others are the cases'.
+#[test]
+fn cases_use_the_free_slots_until_long_work_ends() {
+    for holder in [suite(0, 2, GIB), build(0, 30)] {
+        // The suite waits for slots beside the other suite, and for memory beside the build.
+        let mut table = table(64 * GIB, 8);
+        assert!(starts(&mut table, "long", holder));
+        assert!(!starts(&mut table, "wide", suite(1, 7, 20 * GIB)));
+        assert!(starts(&mut table, "a", case(2)), "{holder:?}");
+        granted(&mut table, "long", Ask::LongEnded);
+        assert!(!starts(&mut table, "a", case(2)), "the suite is next");
+        granted(&mut table, "a", CASE_ENDED);
+        assert!(starts(&mut table, "wide", suite(1, 7, 20 * GIB)));
+    }
+}
+
+/// A suite and a build that both wait for the cases never keep room from each other: the first in
+/// line starts, then the other.
+#[test]
+fn a_waiting_suite_and_a_waiting_build_do_not_block_each_other() {
+    for (first, second) in [
+        (suite(0, 8, 9 * GIB), build(1, 8)),
+        (build(0, 8), suite(1, 8, 9 * GIB)),
+    ] {
+        let mut table = table(10 * GIB, 8);
+        assert!(starts(&mut table, "c", case(2)));
+        assert!(!starts(&mut table, "y", second));
+        assert!(!starts(&mut table, "x", first));
+        granted(&mut table, "c", CASE_ENDED);
+        assert!(!starts(&mut table, "y", second), "the first keeps the room");
+        assert!(starts(&mut table, "x", first));
+        assert!(!starts(&mut table, "y", second));
+        granted(&mut table, "x", Ask::LongEnded);
+        assert!(starts(&mut table, "y", second));
+    }
+}
+
+/// A later suite does not take what an earlier one waits for, unless the run's order lets it pass.
+#[test]
+fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
+    let mut table = table(64 * GIB, 8);
+    assert!(starts(&mut table, "long", suite(0, 4, GIB)));
+    assert!(!starts(&mut table, "wide", suite(1, 8, GIB)));
+    let small = |passes| Ask::Long {
+        place: 2,
+        work: Long::Suite {
+            slots: 2,
+            bytes: GIB,
+        },
+        passes,
+    };
+    assert!(!starts(&mut table, "small", small(false)));
+    assert!(starts(&mut table, "small", small(true)));
+}
+
+/// Doctests that run alone take their slots, the memory of their compilers and the turn at once.
+#[test]
+fn a_doctest_call_takes_its_slots_with_the_turn() {
+    let docs = long(0, Long::Build { width: 4, slots: 8 });
+    let mut table = table(64 * GIB, 6);
+    assert!(starts(&mut table, "b", build(1, 4)));
+    assert!(!starts(&mut table, "a", docs), "another build has the turn");
+    assert!(
+        starts(&mut table, "c", case(2)),
+        "only a build is in its way"
+    );
+    granted(&mut table, "b", Ask::LongEnded);
+    assert!(!starts(&mut table, "a", docs), "a case holds a slot");
+    assert!(!starts(&mut table, "c", case(2)), "the doctests are next");
+    granted(&mut table, "c", CASE_ENDED);
+    let room = granted(&mut table, "a", docs).expect("all of it is free");
+    assert_eq!((room.slots, room.jobs), (6, 4), "as many as the run has");
+}
+
+/// Between Rust targets a free slot goes to the first in line, as long as it can use it.
+#[test]
+fn a_free_slot_goes_to_the_first_target_that_waits() {
+    let mut table = table(64 * GIB, 2);
+    assert!(starts(&mut table, "b", case(1)));
+    assert!(starts(&mut table, "b", case(1)));
+    assert!(!starts(&mut table, "a", case(0)));
+    granted(&mut table, "b", CASE_ENDED);
+    assert!(!starts(&mut table, "b", case(1)), "a waited first");
+    assert!(starts(&mut table, "a", case(0)));
+    granted(&mut table, "b", CASE_ENDED);
+    assert!(starts(&mut table, "b", case(1)), "a waits no more");
+}
+
+/// A target that got a slot, reached its cap or has no case left holds nobody back.
+#[test]
+fn a_target_that_can_start_nothing_holds_nobody_back() {
+    let capped = Ask::Case {
+        place: 0,
+        each: CASE,
+        cap: 1,
+    };
+    let mut at_cap = table(64 * GIB, 4);
+    assert!(starts(&mut at_cap, "a", capped));
+    assert!(!starts(&mut at_cap, "a", capped));
+    assert!(starts(&mut at_cap, "b", case(1)));
+
+    let mut empty = table(64 * GIB, 2);
+    for _ in 0..2 {
+        assert!(starts(&mut empty, "b", case(1)));
+    }
+    assert!(!starts(&mut empty, "a", case(0)));
+    granted(&mut empty, "b", CASE_ENDED);
+    granted(&mut empty, "a", Ask::NoCase { place: 0 });
+    assert!(starts(&mut empty, "b", case(1)));
+}
+
+/// A launch too big for what a suite leaves waits for the suite, and smaller ones go on meanwhile.
+#[test]
+fn a_launch_that_only_a_suite_keeps_waiting_holds_back_no_smaller_one() {
+    let doctest = Ask::Case {
+        place: 0,
+        each: JOB,
+        cap: 8,
+    };
+    let mut table = table(8 * GIB, 8);
+    assert!(starts(&mut table, "s", suite(3, 2, 8 * GIB - CASE)));
+    assert!(!starts(&mut table, "a", doctest));
+    assert!(starts(&mut table, "b", case(1)));
+}
+
+/// A run never comes down to fewer threads than its work holds or than a suite waits for.
+#[test]
+fn a_run_narrows_only_to_what_is_held_and_asked() {
+    let to = |table: &mut Table, slots| {
+        granted(table, "run", Ask::Width { slots }).map(|room| room.slots)
+    };
+    let mut table = table(64 * GIB, 8);
+    for _ in 0..3 {
+        assert!(starts(&mut table, "a", case(0)));
+    }
+    assert_eq!(to(&mut table, 2), Some(3), "three cases run");
+    assert!(!starts(&mut table, "a", case(0)));
+    assert_eq!(to(&mut table, 8), Some(8), "it grows at once");
+    assert!(!starts(&mut table, "s", suite(1, 6, GIB)));
+    assert_eq!(to(&mut table, 2), Some(6), "a suite waits for six");
+    for _ in 0..3 {
+        granted(&mut table, "a", CASE_ENDED);
+    }
+    assert!(starts(&mut table, "s", suite(1, 6, GIB)));
+}
+
+/// A plain run has memory for each thread, however little that is.
+#[test]
+fn a_plain_run_charges_a_case_its_threads_part_at_most() {
+    let plain = Allowance {
+        memory: 4 * GIB,
+        most: Some(512 * MIB),
+    };
+    assert_eq!((plain.width(8, CASE), gate(4 * GIB).width(8, CASE)), (8, 2));
+    let mut table = Table::new(plain, 8, JOB, CASE);
+    for _ in 0..8 {
+        let room = granted(&mut table, "a", case(0)).expect("a slot");
+        assert_eq!((room.slots, room.bytes), (1, 512 * MIB));
+    }
+    assert!(!starts(&mut table, "a", case(0)));
+}
+
+#[test]
+fn too_little_memory_and_memory_nobody_held_are_errors() {
+    let tight = table(CASE - 1, 8);
+    let why = |ask| tight.next("a", ask).expect_err("refused");
+    assert!(why(build(0, 1)).contains("cannot fund one compiler job"));
+    assert!(why(case(0)).contains("cannot fund a launch"));
+    assert!(why(Ask::CaseEnded { bytes: 1 }).contains("nothing held"));
+}
+
+/// Each piece of long work waits at a place of its own, also while a build runs, and a build of no
+/// width still builds with a job.
+#[test]
+fn a_place_belongs_to_one_piece_of_work_and_a_build_has_a_job() {
+    let mut table = table(16 * GIB, 8);
+    assert_eq!(jobs(&mut table, "a", build(0, 0)), Some(1));
+    assert_eq!(jobs(&mut table, "b", build(1, 4)), None);
+    let twice = table.next("c", build(1, 4)).expect_err("refused");
+    assert!(twice.contains("wait at place 1"), "{twice}");
+    let again = table.next("a", build(0, 4)).expect_err("refused");
+    assert!(again.contains("an earlier build"), "{again}");
+}
