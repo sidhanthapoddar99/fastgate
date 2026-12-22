@@ -1,10 +1,10 @@
 //! What the watch on ignored files nobody named adds to a pass, or why the run stores none.
 //!
 //! A file a role already claims is left alone: an input of the key, a tool's stamp, a file the
-//! build read, fastgate's own state. Of the rest, a file a test read that changed during the run
-//! keeps this run's pass from being stored, because the pass would hold for bytes the file no
-//! longer holds. A file opened and unchanged gets a stamp of its content, which can only make the
-//! pass harder to reuse. Nothing here deletes an earlier pass.
+//! build read, what Cargo and fastgate keep for themselves in a build folder. Of the rest, a file
+//! a test read that changed during the run keeps this run's pass from being stored, because the
+//! pass would hold for bytes the file no longer holds. A file opened and unchanged gets a stamp of
+//! its content, which can only make the pass harder to reuse. Nothing here deletes an earlier pass.
 
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::ignored::{READ_BYTES, READ_FILES};

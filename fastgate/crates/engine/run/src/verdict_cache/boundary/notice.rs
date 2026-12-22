@@ -27,14 +27,15 @@ impl Run<'_> {
         }
     }
 
-    /// A test read `path`, an ignored file that changed during the run, so the run stores no pass.
+    /// `path`, an ignored file, was read and changed during the run, so the run stores no pass. The
+    /// watch sees that a file was read, and not by which program.
     pub(super) fn warn_changed(&mut self, target: &str, path: &Path, why: &mut String) {
         let Some(shown) = self.visible_ignored(path) else {
-            self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a test read it while `{target}` ran. The pass was not stored."));
+            self.warn(&RUN_WRITES_INPUT, &format!("1 protected ignored file changed after a program read it while `{target}` ran. The pass was not stored."));
             return;
         };
         let mut text = format!(
-            "`{shown}` changed while `{target}` ran, after a test read it, and Git ignores it, so \
+            "`{shown}` changed while `{target}` ran, after a program read it, and Git ignores it, so \
              the pass is not stored and the next run starts `{target}` again."
         );
         if let Some(advice) = super::super::cargo_advice::program(
