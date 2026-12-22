@@ -208,7 +208,7 @@ fn a_step_that_failed_in_a_gate_ends_every_pass_that_needs_it() {
 }
 
 #[test]
-fn a_step_that_failed_ends_the_pass_of_a_unit_the_run_did_not_select() {
+fn a_step_that_failed_in_a_run_of_one_unit_ends_every_pass_that_needs_it() {
     a_failed_step_ends_the_pass_of_every_unit_that_needs_it(&["run", "probe", "--json"]);
 }
 
