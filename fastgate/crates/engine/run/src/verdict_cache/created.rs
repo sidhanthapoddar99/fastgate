@@ -18,15 +18,16 @@ impl Run<'_> {
         (created, after): (Created, &Snapshot),
         (pass, artifacts): (&VerdictPass, &[InputStamp]),
     ) -> Option<VerdictKey> {
-        if created != Created::Declared || pending.more || target.build_mode == Some("group") {
+        if created != Created::Declared || pending.choice.more || target.build_mode == Some("group")
+        {
             return None;
         }
         let keys = self.keys(&target.name, &pending.environment, after)?;
         // Another run may have failed over the created files while this one ran.
-        if !self.store.knows_marks(&pending.key, &keys.own) {
+        if !self.store.knows_marks(&pending.choice.key, &keys.own) {
             return None;
         }
-        if keys.own.selector == pending.key.selector {
+        if keys.own.selector == pending.choice.key.selector {
             return Some(keys.own);
         }
         // A pass lost here costs the next run its reuse and never an answer.

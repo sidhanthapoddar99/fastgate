@@ -244,7 +244,13 @@ fn verification_samples_keep_resource_inputs_and_turn_off_inner_results() {
     run.sample_every_match();
     let result = run.decide_all(&c.asked(&c.names[..1]));
     assert!(result.sampled.contains("mail"));
-    assert!(run.pending["mail"].key.parts.contains_key("resource inbox"));
+    assert!(
+        run.pending["mail"]
+            .choice
+            .key
+            .parts
+            .contains_key("resource inbox")
+    );
     assert!(
         super::super::tool_replay(&c.loaded.config, "mail", None, Some(&run))
             == crate::contract::ToolReplay::Off

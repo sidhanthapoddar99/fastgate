@@ -1,8 +1,11 @@
 use super::*;
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Language, Languages, PassInputs};
+use crate::verdict_cache::snapshot::until;
 use crate::verdict_cache::tests::{committed_checkout, drawn_run, passing_report, scope};
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_cache::ordinary::{PassCounts, VerdictPass};
+use fastgate_cache::outputs::Outputs;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::load::{Find, LoadOptions, load};
 use fastgate_workspace::config::{Loaded, Run as TargetConfig};
@@ -333,6 +336,7 @@ fn s1_go_env_fact_is_never_exported_in_before_handoff() {
     let mut coord = fixture.run(&coord_dir, &coord_langs);
     let _ = coord.decide_all(&fixture.asked(&["alpha"]));
 
+    assert!(coord.before_handoff().is_some());
     let pending = coord.pending.get_mut("alpha").expect("pending alpha");
     let mut facts = pending.before.facts().to_vec();
     facts.push(("go env".to_owned(), format!("GOPROXY={SENTINEL}\nGOWORK=")));
@@ -364,16 +368,95 @@ fn s1_go_env_fact_is_never_exported_in_before_handoff() {
         .unwrap(),
     );
 
-    if let Some(handoff) = coord.before_handoff()
-        && let Some(bytes) = handoff.to_bytes()
-    {
-        assert!(
-            !bytes
-                .windows(SENTINEL.len())
-                .any(|w| w == SENTINEL.as_bytes()),
-            "raw go env credentials must never appear in .before-handoff.bin"
-        );
+    assert!(
+        coord.before_handoff().is_none(),
+        "raw go env credentials must never appear in .before-handoff.bin"
+    );
+}
+
+/// Each field holds what no default gives, so one that is lost on the way shows.
+#[test]
+fn a_worker_gets_every_field_of_the_decision_and_the_look() {
+    let fixture = Fixture::alpha();
+    let langs = Languages::new();
+    let lang = CountingLang::default();
+    let coord_langs = Languages::new().with(&lang);
+    let coord_dir = fixture.claim("coord");
+    let mut coord = fixture.run(&coord_dir, &coord_langs);
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+
+    let pending = coord.pending.get_mut("alpha").expect("pending alpha");
+    let key = |selector: &str| {
+        let mut key = pending.choice.key.clone();
+        key.selector = selector.to_owned();
+        key
+    };
+    pending.choice = Choice {
+        missed: false,
+        matched: true,
+        moved: vec![key("moved")],
+        key: key("own"),
+        grouped: Some(key("grouped")),
+        more: true,
+        failed: key("failed"),
+        looked: std::time::UNIX_EPOCH,
+        sampled: Some(VerdictPass {
+            origin: "an earlier run".into(),
+            counts: PassCounts {
+                passed: std::num::NonZeroUsize::MIN,
+                skipped: 3,
+            },
+            cases: "cases".into(),
+        }),
+    };
+    pending.before.warning = Some("a warning".into());
+    pending.before.computed = ["scripts/run.sh:4".to_owned()].into();
+    pending.before.test_files = Some(vec!["a.test.ts".to_owned()]);
+    let handoff = coord.before_handoff().expect("coordinator exports handoff");
+    let bytes = handoff.to_bytes().expect("encode");
+
+    let worker_dir = fixture.claim("worker");
+    let mut worker = fixture.run(&worker_dir, &langs);
+    worker.with_before_handoff(BeforeHandoff::from_bytes(&bytes).expect("decode"));
+    let decided = worker.decide_all(&fixture.asked(&["alpha"]));
+    assert!(decided.sampled.contains("alpha"));
+    let (sent, got) = (&coord.pending["alpha"], &worker.pending["alpha"]);
+    let written = |choice: &Choice| serde_json::to_value(choice).unwrap();
+    assert_eq!(written(&got.choice), written(&sent.choice));
+    assert_eq!(got.before.key(), sent.before.key());
+    assert_eq!(got.before.warning, sent.before.warning);
+    assert_eq!(got.before.computed, sent.before.computed);
+    assert_eq!(got.before.test_files, sent.before.test_files);
+    assert_eq!(got.before.facts(), sent.before.facts());
+    assert_eq!(got.environment, sent.environment);
+    assert_eq!(got.launched, sent.launched);
+}
+
+#[test]
+fn half_a_decision_and_a_file_of_another_version_are_refused() {
+    let fixture = Fixture::alpha();
+    let lang = CountingLang::default();
+    let langs = Languages::new().with(&lang);
+    let dir = fixture.claim("coord");
+    let mut coord = fixture.run(&dir, &langs);
+    let _ = coord.decide_all(&fixture.asked(&["alpha"]));
+    let handoff = coord.before_handoff().expect("coordinator exports handoff");
+
+    let whole = serde_json::to_value(&handoff.bundle.entries[0]).unwrap();
+    assert!(serde_json::from_value::<TargetHandoff>(whole.clone()).is_ok());
+    let fields = whole["choice"].as_object().unwrap();
+    assert_eq!(fields.len(), 9);
+    for field in fields.keys() {
+        let mut half = whole.clone();
+        half["choice"].as_object_mut().unwrap().remove(field);
+        let read = serde_json::from_value::<TargetHandoff>(half);
+        assert!(read.is_err(), "a decision without `{field}` was read");
     }
+
+    let mut older = handoff.to_bytes().expect("encode");
+    assert!(BeforeHandoff::from_bytes(&older).is_some());
+    older[..WIRE_MAGIC.len()].copy_from_slice(b"fgbh2");
+    assert!(BeforeHandoff::from_bytes(&older).is_none());
 }
 
 #[test]

@@ -73,6 +73,7 @@ use fastgate_workspace::{
     config::{LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
+use serde::{Deserialize, Serialize};
 use snapshot::Snapshot;
 use std::{
     borrow::Cow,
@@ -274,23 +275,22 @@ pub struct Finished {
     pub audits: Vec<Audit>,
 }
 
-struct Pending {
+/// What the store said of a target, and the keys that its run stores and marks. The worker that
+/// runs the target gets it whole or not at all, because a decision about reuse must not rest on
+/// half of it. So no field has a default, and an `Option` that is missing is an error too.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
     missed: bool,
     /// Whether the store held a pass that matches, which a start of the target then ends.
     matched: bool,
     /// The keys whose pass rests on a file beside the key that was another one at the look, so a
     /// failure of this run leaves that pass.
     moved: Vec<VerdictKey>,
-    /// The watch on the ignored files the key leaves out, while the target runs.
-    watch: boundary::Watch,
-    /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
-    observed: Vec<InputStamp>,
-    /// The files that a test opened in this run or for an earlier pass.
-    learned: boundary::Recorded,
-    attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
     /// two the run makes.
+    #[serde(deserialize_with = "Option::deserialize")]
     grouped: Option<VerdictKey>,
     /// Whether `key` is for more than the run makes: the whole target, or a group's build.
     more: bool,
@@ -298,11 +298,23 @@ struct Pending {
     failed: VerdictKey,
     /// When the store held no pass.
     looked: SystemTime,
+    #[serde(deserialize_with = "Option::deserialize")]
+    sampled: Option<VerdictPass>,
+}
+
+struct Pending {
+    choice: Choice,
+    /// The watch on the ignored files the key leaves out, while the target runs.
+    watch: boundary::Watch,
+    /// Stamps of ignored files a test opened, checked beside the compiler's own extra inputs.
+    observed: Vec<InputStamp>,
+    /// The files that a test opened in this run or for an earlier pass.
+    learned: boundary::Recorded,
+    attempt: Attempt,
     before: Snapshot,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
-    sampled: Option<VerdictPass>,
 }
 
 impl<'a> Run<'a> {
@@ -532,13 +544,13 @@ impl<'a> Run<'a> {
     fn explain_ignored_miss(&mut self, name: &str, pending: &Pending) {
         // The starter and coordinator discard misses. Only the run that
         // retains this decision compares the original snapshot, before publication.
-        if pending.missed
+        if pending.choice.missed
             && let Some((_, note)) = self.decisions.get_mut(name)
         {
             note.changed_ignored = self.store.ignored_changes(
                 &self.loaded.root,
                 name,
-                &pending.key,
+                &pending.choice.key,
                 pending.before.inputs().whole(),
                 note.ignored_pass.as_ref(),
             );
@@ -829,9 +841,9 @@ impl<'a> Run<'a> {
         {
             self.list_compiled(&target.name, &extras.named);
         }
-        let key = match (&pending.grouped, target.build_mode) {
+        let key = match (&pending.choice.grouped, target.build_mode) {
             (Some(grouped), Some("group")) => grouped,
-            _ => &pending.key,
+            _ => &pending.choice.key,
         };
         // Another run may have been red over the same files since this target began, or may have
         // started it anew. A pass from before that must not stay behind, because the store can drop
@@ -839,7 +851,7 @@ impl<'a> Run<'a> {
         if pass.is_some()
             && !self
                 .store
-                .same_failure(key, &pending.failed, &self.loaded.root)
+                .same_failure(key, &pending.choice.failed, &self.loaded.root)
         {
             return Ok(
                 "the target was red elsewhere or started again while it ran, so its pass is not stored",
@@ -1182,7 +1194,7 @@ impl Run<'_> {
         let checking = self
             .pending
             .get(target)
-            .is_some_and(|pending| pending.sampled.is_some());
+            .is_some_and(|pending| pending.choice.sampled.is_some());
         let mode = if checking {
             Mode::Off
         } else if self.shadow.is_some() {

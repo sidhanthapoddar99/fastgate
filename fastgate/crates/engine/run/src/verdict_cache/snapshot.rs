@@ -1,5 +1,8 @@
 //! The inputs of a target at one moment, as its key holds them.
 
+mod to_worker;
+pub(super) use to_worker::SnapshotHandoff;
+
 use super::apart::Apart;
 use super::around::{self, Beside};
 use super::reach::{Allowed, Reach, reach};
