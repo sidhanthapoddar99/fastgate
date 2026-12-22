@@ -20,6 +20,8 @@ pub(crate) enum Msg {
     Mouse(MouseEvent),
     Resized(u16, u16),
     Tick(Clock),
+    /// The screen shows everything and no message waits.
+    Idle,
     /// `first`: the one of a start that still waits for the machine and the queue.
     Document {
         doc: Box<Status>,

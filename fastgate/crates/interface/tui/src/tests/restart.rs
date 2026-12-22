@@ -5,21 +5,21 @@ use super::{chosen, place, said};
 use crate::app::mode::Mode;
 use crate::app::opened::{Pane, What};
 use crate::app::{Effect, Msg};
-use crate::export::{ExportMove, Progress};
+use crate::export::{Export, ExportMove, Progress};
 use crate::model::look::Tab;
 use crate::pages::Page;
-use crate::testing::{Stage, story};
+use crate::testing::{Stage, placed, story};
 use crate::updates::{InPlace, UpgradeMove};
 
 /// A second more than the pause that a person must make.
 const PAUSE: u64 = 11_000;
 
 fn put(stage: &mut Stage, file: u64) {
-    stage.send(Msg::Updates(UpgradeMove::Replaced(InPlace {
+    stage.send(Msg::Updates(UpgradeMove::Replaced(Some(InPlace {
         have: "0.1.229".into(),
         version: "0.1.230".into(),
         file,
-    })));
+    }))));
 }
 
 /// Time goes by, and the numbers stay fresh.
@@ -127,7 +127,7 @@ fn an_export_an_install_or_a_save_under_way_holds_the_restart() {
     put(&mut s, 1);
     pass(&mut s, PAUSE);
     assert!(handed(&s).is_empty(), "an install is under way");
-    s.send(Msg::Updates(UpgradeMove::Installed(Ok("0.1.231".into()))));
+    s.send(Msg::Updates(UpgradeMove::Installed(Ok(placed(1)))));
     pass(&mut s, 1_000);
     assert_eq!(handed(&s).len(), 1);
 
@@ -141,6 +141,97 @@ fn an_export_an_install_or_a_save_under_way_holds_the_restart() {
     s.send(Msg::ThemeSaved(Ok("tui.toml".into())));
     pass(&mut s, 1_000);
     assert_eq!(handed(&s).len(), 1);
+}
+
+#[test]
+fn r_cuts_off_nothing_that_the_view_started_and_says_what_still_runs() {
+    let mut exporting = at("2");
+    let step = ExportMove::Step(Progress {
+        part: "logs".into(),
+        done: 1,
+        of: 9,
+    });
+    exporting.app().export = Export::Writing(None);
+    exporting.send(Msg::Export(step));
+    let mut saving = at("2");
+    let theme = saving.app().theme.scheme;
+    saving.app().count_saves(&[Effect::SaveTheme(theme)]);
+    let mut installing = at("2");
+    installing.app().upgrade = crate::updates::Upgrade::Installing {
+        known: crate::testing::newer(),
+        version: "0.1.231".into(),
+    };
+    let done = Msg::Export(ExportMove::Done(Err("the disk is full".into())));
+    let saved = Msg::ThemeSaved(Ok("tui.toml".into()));
+    let installed = Msg::Updates(UpgradeMove::Installed(Ok(placed(1))));
+    for (mut s, what, ends) in [
+        (exporting, "an export is being written", done),
+        (saving, "a change is being saved", saved),
+        (installing, "fastgate 0.1.231 is being installed", installed),
+    ] {
+        s.press("R");
+        assert!(handed(&s).is_empty(), "{what}");
+        let why = format!("The view does not restart while {what}.");
+        assert_eq!(said(s.app()), why);
+        s.send(ends);
+        s.press("R");
+        assert_eq!(handed(&s).len(), 1, "once it is done: {what}");
+    }
+}
+
+#[test]
+fn an_install_from_the_view_that_does_not_start_is_tried_and_said_once() {
+    let mut s = Stage::new(story());
+    s.app().upgrade = crate::updates::Upgrade::Installing {
+        known: crate::testing::newer(),
+        version: "0.1.231".into(),
+    };
+    s.send(Msg::Updates(UpgradeMove::Installed(Ok(placed(1)))));
+    pass(&mut s, PAUSE);
+    assert_eq!(handed(&s).len(), 1);
+    s.send(Msg::NotRestarted("the program could not start".into()));
+    s.press("down");
+    s.send(Msg::Updates(UpgradeMove::Replaced(Some(placed(1)))));
+    pass(&mut s, PAUSE);
+    assert_eq!(handed(&s).len(), 1, "the look found the same file");
+    assert_eq!(said(s.app()), "");
+}
+
+#[test]
+fn nothing_of_a_restart_stays_once_this_version_is_in_place_again() {
+    for tried in [false, true] {
+        let mut s = at("2");
+        if tried {
+            pass(&mut s, PAUSE);
+            s.send(Msg::NotRestarted("the program could not start".into()));
+            s.press("up");
+        }
+        let before = handed(&s).len();
+        s.send(Msg::Updates(UpgradeMove::Replaced(None)));
+        assert!(!s.screen(120, 40).contains("is installed"));
+        pass(&mut s, PAUSE);
+        assert_eq!(handed(&s).len(), before, "nothing to restart into");
+        s.press("R");
+        assert!(said(s.app()).starts_with("No other fastgate is in this one's place"));
+        // What was known of a newer version is read again.
+        let reads = |e: &&Effect| matches!(e, Effect::Updates(crate::updates::Errand::Read));
+        assert_eq!(s.did.iter().filter(reads).count(), 2);
+        put(&mut s, 2);
+        pass(&mut s, PAUSE);
+        assert_eq!(handed(&s).len(), before + 1, "and the next one counts");
+    }
+}
+
+#[test]
+fn a_look_at_the_program_s_place_draws_only_what_is_new() {
+    let mut s = Stage::new(story());
+    let looks = [(None, false), (Some(placed(1)), true)];
+    let again = [(Some(placed(1)), false), (None, true), (None, false)];
+    for (found, draws) in looks.into_iter().chain(again) {
+        s.app().take_dirty();
+        s.send(Msg::Updates(UpgradeMove::Replaced(found.clone())));
+        assert_eq!(s.app().take_dirty(), draws, "{found:?}");
+    }
 }
 
 #[test]

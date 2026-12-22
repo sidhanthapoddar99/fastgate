@@ -70,8 +70,8 @@ fn a_newer_version_is_installed() {
     let known = Upgrade::Known(updates(Some("0.3.2"), None));
     let state = after(known, UpgradeMove::Install);
     assert_eq!(state, installing());
-    let state = after(state, UpgradeMove::Installed(Ok("0.3.2".into())));
-    assert_eq!(state, installed(0));
+    let state = after(state, UpgradeMove::Installed(Ok(put("0.3.2", 1))));
+    assert_eq!(state, installed(1));
     assert_eq!(state.newer(), None, "it is in place, so it is not news");
 }
 
@@ -118,7 +118,7 @@ fn an_answer_nobody_waits_for_changes_nothing() {
     for step in [
         UpgradeMove::Told(updates(Some("0.3.2"), None)),
         UpgradeMove::Looked(Ok(updates(Some("0.3.2"), None))),
-        UpgradeMove::Installed(Ok("0.3.2".into())),
+        UpgradeMove::Installed(Ok(put("0.3.2", 1))),
     ] {
         let mut state = known.clone();
         assert!(!state.advance(step));
@@ -134,7 +134,7 @@ fn each_refusal_says_why() {
     };
     says(Upgrade::Asked, "already looking");
     says(installing(), "0.3.2 is already being installed");
-    says(installed(0), &in_place(&put("0.3.2", 0)));
+    says(installed(1), &in_place(&put("0.3.2", 1)));
     says(Upgrade::Known(updates(None, None)), "You have 0.3.1");
     let cannot = updates(None, Some("this is a development build"));
     says(Upgrade::Known(cannot), "this is a development build.");
@@ -151,7 +151,7 @@ fn a_look_says_what_it_found_and_what_to_do() {
 }
 
 fn replaced(version: &str, file: u64) -> UpgradeMove {
-    UpgradeMove::Replaced(put(version, file))
+    UpgradeMove::Replaced(Some(put(version, file)))
 }
 
 #[test]
@@ -171,6 +171,18 @@ fn another_program_in_the_view_s_place_is_installed_from_every_state_but_an_inst
         "the install's answer says"
     );
     assert_eq!(state, installing());
+}
+
+#[test]
+fn a_place_with_no_other_program_ends_only_the_wait_for_a_restart() {
+    let known = Upgrade::Known(updates(Some("0.3.2"), None));
+    for mut state in [Upgrade::NotAsked, Upgrade::Asked, known, installing()] {
+        let before = state.clone();
+        assert!(!state.advance(UpgradeMove::Replaced(None)));
+        assert_eq!(state, before);
+    }
+    let state = after(installed(1), UpgradeMove::Replaced(None));
+    assert_eq!(state, Upgrade::NotAsked, "it asks anew what is known");
 }
 
 #[test]

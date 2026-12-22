@@ -5,9 +5,9 @@ use crate::LogText;
 use crate::app::Start;
 use crate::copy::Takes;
 use crate::shell;
-use crate::testing::{NOW, story};
+use crate::testing::{NOW, placed, story};
 use crate::theme::Theme;
-use crate::updates::Updates;
+use crate::updates::{InPlace, Updates};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -41,8 +41,10 @@ pub(super) struct Does {
     pub(super) stop: AtomicBool,
     pub(super) saved: AtomicU32,
     pub(super) installed: AtomicU32,
-    /// The newer version a test put in the program's place.
-    pub(super) in_place: std::sync::Mutex<Option<String>>,
+    /// What a test put in the program's place.
+    pub(super) in_place: std::sync::Mutex<Option<InPlace>>,
+    /// The file there changed since the last look.
+    pub(super) moved: AtomicBool,
     pub(super) restarts: AtomicU32,
     /// What the last restart was told of where the person is.
     pub(super) back: std::sync::Mutex<String>,
@@ -108,24 +110,22 @@ impl Actions for Does {
         Err("this world keeps no logs".into())
     }
 
-    fn install_update(&self) -> Result<String, String> {
+    fn install_update(&self) -> Result<InPlace, String> {
         std::thread::sleep(SAVING + Duration::from_millis(200));
         self.installed.fetch_add(1, Ordering::Relaxed);
-        Ok("0.1.231".into())
+        Ok(placed(1))
     }
     fn stop_asked(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
-    fn replaced(&self) -> Option<crate::updates::InPlace> {
-        let version = fastgate_base::sync::lock(&self.in_place).clone()?;
-        Some(crate::updates::InPlace {
-            have: "0.1.230".into(),
-            version,
-            file: 1,
-        })
+    fn replaced(&self) -> Option<InPlace> {
+        lock(&self.in_place).clone()
+    }
+    fn still_in_place(&self) -> bool {
+        !self.moved.load(Ordering::Relaxed)
     }
     fn restart(&self, back: &str) -> String {
-        *fastgate_base::sync::lock(&self.back) = back.to_owned();
+        *lock(&self.back) = back.to_owned();
         self.restarts.fetch_add(1, Ordering::Relaxed);
         "the new program could not start".into()
     }

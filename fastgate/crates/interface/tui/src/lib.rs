@@ -111,12 +111,15 @@ pub trait Actions: Send + Sync + 'static {
     fn updates(&self) -> updates::Updates;
     /// Looks for a newer version now.
     fn check_updates(&self) -> Result<updates::Updates, String>;
-    /// Puts the newest version in the place of the one in use, and gives back the version in
-    /// its place then.
-    fn install_update(&self) -> Result<String, String>;
+    /// Puts the newest version in the place of the one in use, and gives back what is in its
+    /// place then, as [`Self::replaced`] tells it from there on.
+    fn install_update(&self) -> Result<updates::InPlace, String>;
     /// Another version of fastgate that took this program's place since the view started. It is
     /// asked after each document, so while the file there is the one asked last it costs one `stat`.
     fn replaced(&self) -> Option<updates::InPlace>;
+    /// Whether the file told last is still the one in this program's place. The screen's thread
+    /// asks, so this costs one `stat` and never waits for a program.
+    fn still_in_place(&self) -> bool;
     /// Starts the fastgate in this program's place in this process's stead, with the same
     /// arguments, folder and environment, and with `back` in [`VIEW_ENV`], which says where the
     /// person was. It returns only when that could not be done, with why.

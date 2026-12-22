@@ -101,9 +101,9 @@ impl Actions for Nothing {
         Ok(super::updates::newer())
     }
 
-    fn install_update(&self) -> Result<String, String> {
+    fn install_update(&self) -> Result<crate::updates::InPlace, String> {
         std::thread::sleep(Duration::from_secs(2));
-        Ok(super::updates::NEWER.to_owned())
+        Ok(super::placed(1))
     }
 
     fn export(
@@ -152,6 +152,10 @@ impl Actions for Nothing {
 
     fn replaced(&self) -> Option<crate::updates::InPlace> {
         None
+    }
+
+    fn still_in_place(&self) -> bool {
+        true
     }
 
     fn restart(&self, _: &str) -> String {

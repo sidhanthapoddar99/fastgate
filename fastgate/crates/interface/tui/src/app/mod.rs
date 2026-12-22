@@ -21,6 +21,7 @@ use crate::pages::Page;
 use crate::pages::said::Tip;
 use crate::shell::layout;
 use crate::theme::Theme;
+use crate::updates::UpgradeMove;
 use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
@@ -150,8 +151,13 @@ impl App {
     /// Takes one message. It gives back what the program must do.
     pub(crate) fn take(&mut self, msg: Msg) -> Vec<Effect> {
         let page = self.page;
-        // A move of the mouse changes the screen only where it starts or ends a hover.
-        self.dirty |= !matches!(msg, Msg::Tick(_)) && !message::is_move(&msg);
+        // A move of the mouse changes the screen only where it starts or ends a hover, and a look
+        // at the program's place only where it finds something new.
+        let quiet = matches!(
+            msg,
+            Msg::Tick(_) | Msg::Idle | Msg::Updates(UpgradeMove::Replaced(_))
+        );
+        self.dirty |= !quiet && !message::is_move(&msg);
         self.saving = self.saving.saturating_sub(usize::from(msg.saved()));
         if matches!(msg, Msg::Key(_) | Msg::Mouse(_)) {
             self.touched_ms = self.clock.steady_ms;
@@ -171,8 +177,8 @@ impl App {
                 // The clock on the screen shows seconds.
                 self.dirty |= clock.wall_ms / 1000 != self.clock.wall_ms / 1000;
                 self.clock = clock;
-                effects = self.restart_in_a_pause();
             }
+            Msg::Idle => effects = self.restart_in_a_pause(),
             Msg::Document { doc, first } => self.document(doc, first),
             Msg::Log { ticket, read } => self.log(ticket, read),
             Msg::About { key, read } => self.about(key, read),

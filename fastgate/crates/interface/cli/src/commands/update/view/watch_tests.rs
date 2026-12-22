@@ -110,13 +110,60 @@ fn a_new_file_that_gives_no_version_says_nothing_until_the_next_one() {
 }
 
 #[test]
-fn a_new_file_that_hangs_holds_the_look_for_seconds_only() {
+fn a_new_file_that_hangs_holds_the_look_for_seconds_only_and_the_screen_never() {
     let place = Place::new();
     let watch = place.watch();
     place.put_that("exec sleep 60");
     let began = std::time::Instant::now();
-    assert_eq!(Place::settled(&watch), None);
+    std::thread::scope(|threads| {
+        let look = threads.spawn(|| Place::settled(&watch));
+        while place.starts() == 0 && !look.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The screen's thread asks this.
+        assert!(!watch.still_there());
+        assert!(!look.is_finished(), "it did not wait for the program");
+        assert_eq!(look.join().expect("the look"), None);
+    });
     assert!(began.elapsed() < std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn an_install_and_the_looks_before_and_after_it_tell_one_file() {
+    // The install says it first, and the next look tells the same without a start.
+    let place = Place::new();
+    let watch = place.watch();
+    place.put("0.3.2");
+    let told = watch.installed("0.3.2".into());
+    assert_eq!((told.version.as_str(), told.file), ("0.3.2", 1));
+    assert_eq!(watch.other(), Some(told.clone()));
+    assert!(watch.still_there());
+    assert_eq!(place.starts(), 0);
+    // A look came between the file and the install's answer.
+    place.put("0.3.3");
+    assert_eq!(Place::settled(&watch).as_deref(), Some("0.3.3"));
+    let told = watch.installed("0.3.3".into());
+    assert_eq!(told.file, 2);
+    assert_eq!(watch.other(), Some(told));
+}
+
+#[test]
+fn a_file_that_moved_since_it_was_asked_is_not_the_one_told() {
+    let place = Place::new();
+    let watch = place.watch();
+    place.put("0.3.2");
+    assert!(!watch.still_there(), "nothing was told yet");
+    Place::settled(&watch);
+    assert!(watch.still_there());
+    let starts = place.starts();
+    place.put("0.3.3");
+    assert!(!watch.still_there());
+    std::fs::remove_file(&place.path).expect("gone");
+    assert!(!watch.still_there());
+    assert_eq!(place.starts(), starts, "the question starts nothing");
+    place.put("0.3.1");
+    assert_eq!(Place::settled(&watch), None);
+    assert!(!watch.still_there(), "it is this version again");
 }
 
 #[test]

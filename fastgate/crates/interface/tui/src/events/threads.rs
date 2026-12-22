@@ -95,11 +95,9 @@ pub(super) fn documents(
         if !out.put(source.status(), false) {
             return;
         }
-        if let Some(found) = actions.replaced() {
-            let told = Mail::Said(Msg::Updates(UpgradeMove::Replaced(found)));
-            if out.mail.send(told).is_err() {
-                return;
-            }
+        let looked = UpgradeMove::Replaced(actions.replaced());
+        if out.mail.send(Mail::Said(Msg::Updates(looked))).is_err() {
+            return;
         }
         let wait = Duration::from_millis(to_second(fastgate_base::time::now_ms()));
         let first = match asks.recv_timeout(wait) {

@@ -3,7 +3,7 @@
 
 pub(crate) mod daily;
 mod view;
-pub(crate) use view::{Watch, check_now, install_newest, known, restart};
+pub(crate) use view::{Watch, check_now, install_newest, known};
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use crate::version::{EMBEDDED, shown};

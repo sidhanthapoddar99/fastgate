@@ -5,7 +5,7 @@ use crate::app::mode::Mode;
 use crate::app::{App, Effect, Need, Notice};
 use crate::export::Export;
 use crate::pages::Page;
-use crate::updates::{Errand, Upgrade, UpgradeMove, found};
+use crate::updates::{Errand, Upgrade, UpgradeMove, found, not_while};
 
 /// Without a key or the mouse for this long, a restart comes under nobody's hand.
 const PAUSE_MS: u64 = 10_000;
@@ -28,7 +28,9 @@ impl App {
 
     /// Hands the terminal to the other fastgate in this program's place, or says why not.
     pub(super) fn restart(&mut self) -> Vec<Effect> {
-        match self.upgrade.restart() {
+        let allowed = self.upgrade.restart();
+        let allowed = allowed.and_then(|()| self.still_runs().map_or(Ok(()), Err));
+        match allowed {
             Ok(()) => {
                 let back = self.leave_word();
                 self.upgrade.advance(UpgradeMove::Restart);
@@ -50,16 +52,24 @@ impl App {
         }
     }
 
+    /// What this view started and a restart would cut off, as the reason not to restart now. The
+    /// state of the upgrade itself holds a restart until an install ends.
+    fn still_runs(&self) -> Option<String> {
+        let what = match self.export {
+            Export::Writing(_) => "an export is being written",
+            _ if self.saving > 0 => "a change is being saved",
+            _ => return None,
+        };
+        Some(not_while(what))
+    }
+
     fn pauses(&self) -> bool {
         let still = self.clock.steady_ms.saturating_sub(self.touched_ms);
         let plain = matches!(self.mode, Mode::Menu | Mode::Page | Mode::Opened(_));
-        let exports = match self.export {
-            Export::Writing(_) => true,
-            // The page says where the zip is, and another view would not know.
-            Export::Wrote(_) | Export::Failed(_) => self.page == Page::Export,
-            Export::NotStarted => false,
-        };
-        still >= PAUSE_MS && plain && !exports && self.saving == 0 && self.back.is_none()
+        // The page says where the zip is, and another view would not know.
+        let exported = matches!(self.export, Export::Wrote(_) | Export::Failed(_));
+        let reads = exported && self.page == Page::Export;
+        still >= PAUSE_MS && plain && !reads && self.back.is_none() && self.still_runs().is_none()
     }
 
     /// The view is back, because the fastgate in its place could not start in its stead.
@@ -94,6 +104,7 @@ impl App {
         if self.upgrade.advance(step) {
             self.notice = notice.or(self.notice.take());
             self.need = Need::Document;
+            self.dirty = true;
         }
     }
 
