@@ -187,7 +187,7 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
          \x20    grants::denies_expired src/grants.rs:88 left 3, right 4\n\
          \x20✓ web    400 cases · 41s\n\
          \x20✓ docs   3 cases\n\
-         \x20– parity not run\n\
+         \x20! parity not run\n\
          Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 not run · width 1.4 of 32 · idle 35%\n\
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"

@@ -12,7 +12,9 @@ mod tests;
 pub use paint::{Painter, ansi, plain};
 pub use ratatui::text::Line;
 
+use crate::model::runs::outcome;
 use crate::theme::Theme;
+use fastgate_status::outcome;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
@@ -148,10 +150,10 @@ pub enum Mark {
 impl Mark {
     fn glyph(self) -> (&'static str, Tone) {
         match self {
-            Self::Passed => ("✓", Tone::Ok),
+            Self::Passed => (outcome(outcome::PASSED).0, Tone::Ok),
             Self::Cached => ("↺", Tone::Info),
-            Self::Failed => ("✗", Tone::Bad),
-            Self::NotRun => ("–", Tone::Warn),
+            Self::Failed => (outcome(outcome::FAILED).0, Tone::Bad),
+            Self::NotRun => (outcome(outcome::NOT_RUN).0, Tone::Warn),
         }
     }
 }
