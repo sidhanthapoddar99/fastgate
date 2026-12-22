@@ -4,9 +4,11 @@ pub(crate) mod cargo;
 mod format;
 mod packages;
 pub(crate) mod runtime;
+mod surroundings;
 
 pub(crate) use cargo::Sources as CargoSources;
 pub(crate) use format::{format_configs, has_edition, manifest};
+pub(crate) use surroundings::Surroundings;
 
 use fastgate_workspace::check::{Tool, Unit};
 #[cfg(test)]
