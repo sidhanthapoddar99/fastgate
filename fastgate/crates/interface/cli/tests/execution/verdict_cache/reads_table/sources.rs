@@ -1,12 +1,15 @@
 //! A Rust target counts its boundary alongside build inputs and explicit reads.
 //! Doctest macros with unknown paths prevent storing a pass.
 
-use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
+use super::{
+    READS_DATA, TABLE, fails_with, kept, names_every_read, package, project_with, ran, run,
+};
 use crate::common::Sample;
 use std::fs;
 use std::path::Path;
 
 mod followed;
+mod forms;
 mod paths;
 use paths::{scan_warnings, uncertain_guide};
 
@@ -89,29 +92,6 @@ fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_counts_what_it_leads
     }
 }
 
-/// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's
-/// name. Edits inside the boundary rerun the target, and adding a failing example to
-/// the guide must fail even though the default filter ignores Markdown.
-fn a_guide_counts_by_content(form: &str) {
-    let sample = doctested(|dir| {
-        write(dir, "docs/guide.md", "Plain words.\n");
-        // Only rustdoc expands it, so no build of the library names the guide.
-        let top = format!(
-            "#![cfg_attr(\n    doctest,\n    // the guide\n    {form} = include_str!(\"../../../docs/guide.md\")\n)]"
-        );
-        package(dir, "a", &top, "");
-    });
-    counts_boundary_input(&sample);
-    sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
-    let (exit, report, _) = run(&sample);
-    assert_eq!(exit, 1, "the guide's doctest runs: {report}");
-}
-
-#[test]
-fn docs_named_past_a_comment_in_their_attribute_count_by_content() {
-    a_guide_counts_by_content("doc");
-}
-
 #[cfg(unix)]
 #[test]
 fn a_library_reached_through_a_link_reuses_until_the_input_changes() {
@@ -161,74 +141,13 @@ fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_keeps_boundary_input
     counts_boundary_input(&sample);
 }
 
-/// A tracked file stays covered even if the scanner cannot resolve its use.
-fn fails_once_the_example_breaks(sample: &Sample) {
-    fails_once_changed(sample, EXAMPLE, "left: \"bad\"");
-}
-
 /// The example that `doctest` reads after an edit that breaks it.
 const EXAMPLE: (&str, &str) = ("docs/example.txt", "bad\n");
-
-#[test]
-fn a_file_macro_past_a_comment_in_a_doc_block_reuses_until_the_input_changes() {
-    for block in [
-        "/// ```\n/// assert_eq!(include_str! /* source */ (\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
-        "/// ```\n/// assert_eq!(include_str /* source */ !(\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
-    ] {
-        let sample = doctested(|dir| package(dir, "a", block, ""));
-        fails_once_the_example_breaks(&sample);
-    }
-}
-
-#[test]
-fn a_file_macro_past_a_comment_in_an_included_guide_reuses_until_the_input_changes() {
-    let sample = doctested(|dir| {
-        let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
-        let guide =
-            format!("```\nassert_eq!(include_str! /* source */ ({read}).trim(), \"ok\");\n```\n");
-        write(dir, "docs/guide.md", &guide);
-        let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
-        package(dir, "a", top, "");
-    });
-    fails_once_the_example_breaks(&sample);
-}
-
-/// The doctest passes, reuses that pass, then fails after an ordinary edit.
-fn a_doctest_reads_the_examples(block: &str) {
-    let sample = doctested(|dir| {
-        write(dir, "docs/example.rs", "\"ok\"\n");
-        package(dir, "a", block, "");
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("docs/example.txt", "bad\n");
-    sample.write("docs/example.rs", "\"bad\"\n");
-    fails_with(&sample, "left: \"bad\"");
-}
-
-#[test]
-fn a_file_macro_split_over_two_lines_of_a_doc_comment_reuses_until_the_input_changes() {
-    a_doctest_reads_the_examples(
-        "/// ```\n/// let v: &str = include\n/// !(\"../../../docs/example.rs\");\n/// assert_eq!(v.trim(), \"ok\");\n/// ```\npub fn shared() {}",
-    );
-}
-
-#[test]
-fn an_escaped_file_macro_in_a_doc_string_still_counts_tracked_edits() {
-    a_doctest_reads_the_examples(
-        "#[doc = \"```\\nassert_eq!(\\x69nclude_str!(\\\"../../../docs/example.txt\\\").trim(), \\\"ok\\\");\\n```\"]\npub fn shared() {}",
-    );
-}
-
-#[test]
-fn docs_named_by_a_raw_identifier_count_by_content() {
-    a_guide_counts_by_content("r#doc");
-}
 
 /// After the doctests passed and kept their pass, `path` changes to `text`, and the run must fail
 /// for `because`.
 fn fails_once_changed(sample: &Sample, (path, text): (&str, &str), because: &str) {
-    ran(sample);
+    names_every_read(&ran(sample));
     kept(sample);
     sample.write(path, text);
     fails_with(sample, because);
@@ -238,28 +157,6 @@ fn fails_once_changed(sample: &Sample, (path, text): (&str, &str), because: &str
 const GUIDE: &str = "```\nassert!(true);\n```\n";
 const BROKEN_GUIDE: (&str, &str) = ("docs/guide.md", "```\nassert!(false);\n```\n");
 const FALSE: &str = "assertion failed: false";
-
-#[test]
-fn a_doc_attribute_whose_name_a_macro_gives_counts_by_content() {
-    let sample = doctested(|dir| {
-        write(dir, "docs/guide.md", "Plain words.\n");
-        let top = "#[cfg(doctest)]\nmacro_rules! guided { ($name:ident) => {\n    \
-                   #[$name = include_str!(\"../../../docs/guide.md\")] pub fn guided() {}\n}; }\n\
-                   #[cfg(doctest)]\nguided!(doc);";
-        package(dir, "a", top, "");
-    });
-    fails_once_changed(&sample, BROKEN_GUIDE, FALSE);
-}
-
-#[test]
-fn an_example_after_an_html_comment_reuses_until_the_input_changes() {
-    // The marker belongs to the comment, so the indented line is a code block.
-    let block = "/// <!--\n/// - note -->\n///\n///     \
-                 assert_eq!(include_str!(\"../../../docs/example.txt\").trim(), \"ok\");\n\
-                 pub fn shared() {}";
-    let sample = doctested(|dir| package(dir, "a", block, ""));
-    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
-}
 
 #[test]
 fn a_guide_that_git_ignores_counts_by_content_where_the_table_narrows_nothing() {
@@ -295,6 +192,7 @@ fn an_ignored_file_in_a_rust_fence_is_keyed_by_content() {
         package(dir, "a", &block, "");
     });
     let first = ran(&sample);
+    names_every_read(&first);
     assert!(scan_warnings(&first).is_empty(), "{first}");
     kept(&sample);
     sample.write(EXAMPLE.0, EXAMPLE.1);

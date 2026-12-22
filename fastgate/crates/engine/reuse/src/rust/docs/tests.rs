@@ -33,6 +33,20 @@ fn a_path_is_read_with_its_escapes_and_past_a_comment() {
 }
 
 #[test]
+fn a_guide_is_found_however_its_attribute_is_written() {
+    for source in [
+        "#![cfg_attr(\n    doctest,\n    // the guide\n    doc = include_str!(\"x.md\")\n)]",
+        "#[r#doc = include_str!(\"x.md\")] pub fn f() {}",
+        "macro_rules! m { ($name:ident) => { #[$name = include_str!(\"x.md\")] pub fn f() {} }; }",
+    ] {
+        let found = read(source);
+        let guide = (Macro::Text, Base::Source, "x.md".to_owned());
+        assert_eq!(found.files, [guide], "{source}");
+        assert_eq!(found.unsure, None, "{source}");
+    }
+}
+
+#[test]
 fn a_path_from_the_package_s_folder_counts_and_a_fixed_one_below_out_dir_needs_nothing() {
     let source = "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/guide.md\"));\n\
                   include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\
@@ -112,6 +126,21 @@ fn rustdoc_literals_and_comments_add_the_files_the_examples_read() {
         (
             "/// ```\n/// let v: &str = include\n/// !(\"x\");\n/// ```\npub fn f() {}",
             Macro::Code,
+            "x",
+        ),
+        (
+            "/// ```\n/// include_str! /* source */ (\"x\");\n/// ```\npub fn f() {}",
+            Macro::Text,
+            "x",
+        ),
+        (
+            "/// ```\n/// include_str /* source */ !(\"x\");\n/// ```\npub fn f() {}",
+            Macro::Text,
+            "x",
+        ),
+        (
+            "/// <!--\n/// - note -->\n///\n///     include_str!(\"x\");\npub fn f() {}",
+            Macro::Text,
             "x",
         ),
         (
@@ -279,7 +308,7 @@ fn a_rust_identifier_alone_is_not_a_file_macro_call() {
 #[test]
 fn a_document_keeps_all_known_files_and_the_first_uncertainty_line() {
     let markdown = "Intro\n\n```rust\n# include_str!(\"guide.txt\");\ninclude!(env!(\"UNKNOWN\"));\n```\n\n\
-                    ~~~no_run\ninclude_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/img\"));\nuse std::include as other;\n~~~";
+                    ~~~no_run\ninclude_bytes! /* image */ (concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/img\"));\nuse std::include as other;\n~~~";
     let found = document(markdown);
     assert_eq!(
         found.files,

@@ -21,20 +21,16 @@ fn a_guide_inside_its_package_that_git_ignores_counts_by_content() {
 }
 
 #[test]
-fn a_guide_named_from_the_package_s_folder_counts_by_content() {
-    // The same with `reads`, which counts it whatever the scan finds.
-    for declared in ["", "reads = ['docs/guide.md']\n"] {
-        let sample = doctested(|dir| {
-            let config = format!("[target.rust]\nrunner = 'rust'\nbudget = '30s'\n{declared}");
-            crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-            append(dir, ".gitignore", "/docs/guide.md\n");
-            write(dir, "docs/guide.md", GUIDE);
-            let path = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/guide.md\")";
-            let top = format!("#![cfg_attr(doctest, doc = include_str!({path}))]");
-            package(dir, "a", &top, "");
-        });
-        fails_once_changed(&sample, BROKEN_GUIDE, FALSE);
-    }
+fn a_guide_that_the_scan_and_the_target_both_name_counts_by_content() {
+    let sample = doctested(|dir| {
+        append(dir, "fastgate.toml", "reads = ['docs/guide.md']\n");
+        append(dir, ".gitignore", "/docs/guide.md\n");
+        write(dir, "docs/guide.md", GUIDE);
+        let path = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/guide.md\")";
+        let top = format!("#![cfg_attr(doctest, doc = include_str!({path}))]");
+        package(dir, "a", &top, "");
+    });
+    fails_once_changed(&sample, BROKEN_GUIDE, FALSE);
 }
 
 #[test]

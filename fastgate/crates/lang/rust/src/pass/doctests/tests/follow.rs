@@ -73,15 +73,24 @@ fn a_link_out_of_the_checkout_is_unsure() {
 }
 
 #[test]
-fn a_module_in_a_file_that_is_not_rust_is_read_from_its_own_folder() {
-    let (_dir, root) = checkout("#[path = \"inner/extra.inc\"]\npub mod extra;\n");
-    write(
-        &root,
-        "crates/a/src/inner/extra.inc",
-        &doctest("../../../../docs/x.txt"),
-    );
-    let reach = found(&root, ["crates/a/src/inner/extra.inc", "docs/x.txt"]);
-    assert_eq!(reach_of(&root), reach);
+fn a_module_with_a_path_is_read_from_its_own_folder() {
+    for (path, module, example) in [
+        // No Rust file, so only the attribute names it.
+        (
+            "inner/extra.inc",
+            "crates/a/src/inner/extra.inc",
+            "../../../../docs/x.txt",
+        ),
+        (
+            "../../../shared/extra.rs",
+            "shared/extra.rs",
+            "../docs/x.txt",
+        ),
+    ] {
+        let (_dir, root) = checkout(&format!("#[path = \"{path}\"]\npub mod extra;\n"));
+        write(&root, module, &doctest(example));
+        assert_eq!(reach_of(&root), found(&root, [module, "docs/x.txt"]));
+    }
 }
 
 #[test]
