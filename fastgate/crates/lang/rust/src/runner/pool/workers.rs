@@ -55,7 +55,7 @@ pub(super) struct Desk<'e> {
 pub(super) fn dispatch<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     desk: Desk<'e>,
-    send: mpsc::SyncSender<Msg>,
+    send: mpsc::Sender<Msg>,
 ) {
     while !desk.finished() {
         if let Err(why) = crate::runner::remaining(desk.pool.ctx, desk.pool.deadline) {
@@ -148,7 +148,7 @@ impl<'e> Desk<'e> {
     }
 
     /// Starts a worker with `work`. When its thread cannot start, the slot goes back.
-    fn start<'s>(self, scope: &'s Scope<'s, 'e>, mut work: Work<'e>, send: mpsc::SyncSender<Msg>)
+    fn start<'s>(self, scope: &'s Scope<'s, 'e>, mut work: Work<'e>, send: mpsc::Sender<Msg>)
     where
         'e: 's,
     {
@@ -177,7 +177,7 @@ impl<'e> Desk<'e> {
     }
 
     /// Runs `next`, and then what the target gets a slot for, until there is none for it now.
-    fn work(&self, mut next: Option<Work<'e>>, send: &mpsc::SyncSender<Msg>) {
+    fn work(&self, mut next: Option<Work<'e>>, send: &mpsc::Sender<Msg>) {
         let _working = self.counts.enter();
         while let Some(work) = next {
             let goes_on = match work {
@@ -208,7 +208,7 @@ impl<'e> Desk<'e> {
     }
 
     /// Runs a claimed case. `false` when the worker must stop.
-    fn case(&self, case: &Case, launch: Launch, send: &mpsc::SyncSender<Msg>) -> bool {
+    fn case(&self, case: &Case, launch: Launch, send: &mpsc::Sender<Msg>) -> bool {
         if lock(&self.counts.started).is_none() {
             self.counts.early.fetch_add(1, Ordering::Relaxed);
         }
@@ -226,7 +226,7 @@ impl<'e> Desk<'e> {
 
     /// Runs one claimed case, which holds `launch` until its process is shown gone, and sends its
     /// result. `false` when the worker must stop.
-    fn one(&self, case: &Case, launch: Launch, send: &mpsc::SyncSender<Msg>) -> bool {
+    fn one(&self, case: &Case, launch: Launch, send: &mpsc::Sender<Msg>) -> bool {
         let (pool, queue) = (self.pool, self.queue);
         let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
         self.counts.ran.fetch_add(1, Ordering::AcqRel);
@@ -273,12 +273,7 @@ impl<'e> Desk<'e> {
 }
 
 /// Stops the queue with `why` as its fault, sent once whichever worker stops it first.
-fn stopped(
-    queue: &Queue<'_, Arc<Case>>,
-    send: &mpsc::SyncSender<Msg>,
-    why: Diagnostic,
-    case: &Case,
-) {
+fn stopped(queue: &Queue<'_, Arc<Case>>, send: &mpsc::Sender<Msg>, why: Diagnostic, case: &Case) {
     if queue.stop() {
         let _ = send.send(Msg::Done(
             Box::new(Completed::fault(why)),

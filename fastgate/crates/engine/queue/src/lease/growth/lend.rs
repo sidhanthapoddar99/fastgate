@@ -49,14 +49,17 @@ impl CapacityEvents {
     /// within it and says how many threads the work holds then, which can be more. The ledger is
     /// charged for the width, or for what is held while that is more, and only a wider width ever
     /// raises it: threads that went back may be another run's by now.
+    ///
+    /// `None` when the queue could not be asked. Then `settle` was not called and the charge is as
+    /// it was, so the caller asks again.
     pub fn adjust<E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
         now: Use,
         settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
-    ) -> std::result::Result<u32, E> {
+    ) -> std::result::Result<Option<u32>, E> {
         self.pending.store(false, Ordering::Release);
-        let next = self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
+        self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
             let fit = self.fitting(lease, admission, now);
             let next = fit.as_ref().map_or(now.width, |fit| fit.width);
             let held = settle(next)?.min(record.charged_width(lease.threads()));
@@ -65,8 +68,7 @@ impl CapacityEvents {
             }
             charge(lease, admission, record, next.max(held))?;
             Ok(next)
-        })?;
-        Ok(next.unwrap_or(now.width))
+        })
     }
 
     /// Does `change` to the launch record under the admission lock, or nothing while the queue is

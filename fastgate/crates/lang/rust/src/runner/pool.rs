@@ -89,7 +89,7 @@ pub(super) struct Feed<'e> {
     pool: &'e Pool<'e, 'e>,
     queue: &'e Queue<'e, Arc<Case>>,
     counts: &'e Counts,
-    send: mpsc::SyncSender<Msg>,
+    send: mpsc::Sender<Msg>,
 }
 
 /// What the pool's workers count while they run.
@@ -202,7 +202,8 @@ pub(super) fn execute_fed<R: Send>(
     let mut result = None;
     let mut test_run = None;
     std::thread::scope(|scope| {
-        let (send, receive) = mpsc::sync_channel::<Msg>(pool.member.cap() as usize);
+        // No worker waits here for the reader: it gave its slot back, so another would start.
+        let (send, receive) = mpsc::channel::<Msg>();
         let desk = workers::Desk {
             pool,
             queue: &queue,
@@ -260,7 +261,7 @@ pub(super) fn execute_fed<R: Send>(
 fn start_dispatcher<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     desk: workers::Desk<'e>,
-    send: mpsc::SyncSender<Msg>,
+    send: mpsc::Sender<Msg>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("rust-case-ask".into())

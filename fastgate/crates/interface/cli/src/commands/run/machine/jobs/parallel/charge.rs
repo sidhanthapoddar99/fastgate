@@ -75,7 +75,11 @@ impl Charge {
         } else if lends {
             self.borrow_or_return(driver, batch, needed, released)?;
         } else if released && let Some(events) = &self.events {
-            batch.width = events.grow(driver.lease, batch.width, needed)?;
+            let Some(next) = events.grow(driver.lease, batch.width, needed)? else {
+                batch.capacity_changed = true;
+                return Ok(());
+            };
+            batch.width = next;
             batch.peak_width = batch.peak_width.max(batch.width);
             let width = Some(batch.width);
             batch.suites.width(width).map_err(super::fault)?;
@@ -116,10 +120,16 @@ impl Charge {
         let mut held = batch.suites.width(None).map_err(super::fault)?;
         let width = batch.width;
         if released || self.over.is_none_or(|last| held < last) {
-            batch.width = events.adjust(driver.lease, Use { width, wanted }, |next| {
+            let next = events.adjust(driver.lease, Use { width, wanted }, |next| {
                 held = batch.suites.width(Some(next)).map_err(super::fault)?;
                 Ok::<_, Failure>(held)
             })?;
+            // The queue could not be asked, so it charges what it did, and the next turn asks again.
+            let Some(next) = next else {
+                batch.capacity_changed = true;
+                return Ok(());
+            };
+            batch.width = next;
             batch.peak_width = batch.peak_width.max(batch.width);
         }
         self.over = still_charged(held, width.max(self.over.unwrap_or(0)), batch.width);

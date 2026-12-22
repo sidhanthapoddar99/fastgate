@@ -122,16 +122,17 @@ impl CapacityEvents {
     }
 
     /// Replan only on a release event or the initial subscription. Existing
-    /// waiters go first. Every check and the new width commit share one lock.
-    pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> Result<u32> {
+    /// waiters go first. Every check and the new width commit share one lock. `None` when the
+    /// queue could not be asked, so the caller asks again.
+    pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> Result<Option<u32>> {
         self.pending.store(false, Ordering::Release);
         let ceiling = wanted.min(self.ceiling);
         if width >= ceiling || self.registration != lease.registration() {
-            return Ok(width);
+            return Ok(Some(width));
         }
         let store = &lease.store;
         let Ok(admission) = store.admission() else {
-            return Ok(width);
+            return Ok(None);
         };
         let registration = lease.registration();
         let mut record = store.registered_launch(&registration)?;
@@ -139,10 +140,10 @@ impl CapacityEvents {
             || record.stage != Stage::Running
             || record.remaining_threads.is_some()
         {
-            return Ok(width);
+            return Ok(Some(width));
         }
         if record.effective_width(lease.record())? != width {
-            return Ok(width);
+            return Ok(Some(width));
         }
         let next = self
             .offer(store, &admission, width, ceiling)
@@ -151,7 +152,7 @@ impl CapacityEvents {
             record.expanded_threads = Some(next);
             store.write_launch(&admission, lease.run(), &record)?;
         }
-        Ok(next)
+        Ok(Some(next))
     }
 
     /// Unavailable observations or a damaged peer can withhold an offer,

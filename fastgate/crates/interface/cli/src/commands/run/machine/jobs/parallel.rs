@@ -164,6 +164,22 @@ enum WorkerEvent {
     Prepared(Box<retry::Done>),
 }
 
+/// The threads that a Rust target of at most `cap` names to its tests in a run of `width` that was
+/// `granted` so many. What the run got beyond its grant it can lose before the worker looks, and
+/// the worker takes no job for more than its run has.
+fn named(cap: u32, width: u32, granted: u32) -> u32 {
+    cap.min(width).min(granted).max(1)
+}
+
+#[cfg(test)]
+#[test]
+fn a_rust_target_names_no_thread_that_its_run_can_lose() {
+    assert_eq!(named(u32::MAX, 8, 6), 6, "two of the eight are borrowed");
+    assert_eq!(named(u32::MAX, 3, 6), 3, "the run gave three back");
+    assert_eq!(named(2, 8, 6), 2);
+    assert_eq!(named(u32::MAX, 0, 6), 1);
+}
+
 impl Driver<'_, '_> {
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
@@ -742,22 +758,22 @@ impl Driver<'_, '_> {
         super::super::is_rust(&self.work.loaded.config.runs[id.run_name()].kind)
     }
 
-    /// The Rust targets of `ready` that start now, and how many cases each may run at once. Each
-    /// worker takes memory before its first build, so there are never more of them than the run has
-    /// threads.
+    /// The Rust targets of `ready` that start now, and the threads each [`named`] to its tests. How
+    /// many cases run at once is the table's to say. Each worker takes memory before its first build,
+    /// so there are never more of them than the run has threads.
     fn rust_widths<'i>(
         &self,
         batch: &Batch,
         ready: impl Iterator<Item = &'i JobId>,
     ) -> BTreeMap<JobId, u32> {
         let running = batch.active.keys().filter(|id| self.is_rust(id)).count();
-        let cases = |id: &JobId| {
+        let named = |id: &JobId| {
             let kind = &self.work.loaded.config.runs[id.run_name()].kind;
-            let most = fastgate_run::width::leaf_width(kind);
-            (id.clone(), most.min(batch.width).max(1))
+            let cap = fastgate_run::width::leaf_width(kind);
+            (id.clone(), named(cap, batch.width, self.lease.threads()))
         };
         let more = (batch.width as usize).saturating_sub(running);
-        ready.take(more).map(cases).collect()
+        ready.take(more).map(named).collect()
     }
 
     /// Keeps what the shared steps made, for the leaves that need them, and gives back their slots.

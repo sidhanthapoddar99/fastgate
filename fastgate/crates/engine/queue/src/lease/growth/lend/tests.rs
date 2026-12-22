@@ -60,7 +60,7 @@ impl Lone {
     fn settled(&self, now: Use, held: u32) -> u32 {
         let settle = |_| Ok::<_, Box<Diagnostic>>(held);
         let next = self.events.adjust(&self.lease, now, settle);
-        next.expect("adjusted")
+        next.expect("adjusted").expect("the queue was asked")
     }
 
     /// What a gate does once its tests ended, with nothing held.
@@ -213,7 +213,7 @@ fn the_new_width_is_settled_before_the_ledger_goes_down() {
         seen = Some((next, own.charged_width(12)));
         Ok::<_, Box<Diagnostic>>(4)
     });
-    assert_eq!(next.expect("adjusted"), 6);
+    assert_eq!(next.expect("adjusted"), Some(6));
     assert_eq!(seen, Some((6, 16)));
     assert_eq!(lone.charged(), 6);
 }
@@ -245,6 +245,27 @@ fn a_run_that_could_not_settle_keeps_its_charge() {
     let next = lone.events.adjust(&lone.lease, now, unread);
     assert!(next.is_err());
     assert_eq!(lone.charged(), 16);
+}
+
+/// The caller must hear that nothing was settled, or it would take what it still owes for given back.
+#[test]
+fn a_look_the_queue_could_not_take_settles_nothing_and_says_so() {
+    let mut lone = Lone::new();
+    lone.adjust(12, 12);
+    let _waits = lone.waits(&ticket("second", (1, 64), 2));
+    let now = Use {
+        width: 16,
+        wanted: 64,
+    };
+    let known = lone.events.registration.clone();
+    lone.events.registration.seq += 1;
+    let never = |_| -> Result<u32> { panic!("the work settled on a width nobody gave") };
+    let next = lone.events.adjust(&lone.lease, now, never);
+    assert_eq!(next.expect("no fault"), None);
+    assert_eq!(lone.charged(), 16);
+    lone.events.registration = known;
+    assert_eq!(lone.adjust(16, 3), 6, "the next look settles");
+    assert_eq!(lone.charged(), 6);
 }
 
 #[test]

@@ -206,17 +206,20 @@ command = ["sh", "-ec", 'echo "$FASTGATE_LEASE_THREADS" > width; echo ok > gate'
 timeout = "10s"
 "#;
 
-/// Three cases of one target end only once all three run at once. The run starts on the one thread
-/// that a peer leaves, so the second case starts after the peer ended, in the worker that began with
-/// one thread.
+/// Three cases of one target end only once all three run at once, and so do two of its doctests. The
+/// run starts on the one thread that a peer leaves, so the second case starts after the peer ended,
+/// in the worker that began with one thread.
 #[test]
 fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
     if crate::common::guard_off() {
         return;
     }
-    let cases: String = (0..3)
-        .map(|n| format!("#[test] fn c{n}() {{ marks::mark_and_wait(\"c{n}\", 3); }}\n"))
-        .collect();
+    let docs = (0..2).map(|n| {
+        format!("/// ```\n/// marks::mark_and_wait(\"d{n}\", 5);\n/// ```\npub fn d{n}() {{}}\n")
+    });
+    let cases =
+        (0..3).map(|n| format!("#[test] fn c{n}() {{ marks::mark_and_wait(\"c{n}\", 3); }}\n"));
+    let cases: String = docs.chain(cases).collect();
     let s = crate::runners::rust_pool::workspace(
         "[target.app]\nrunner = 'rust'\npackages = ['app']\n\n[target.other]\nrunner = 'command'\ncommand = ['true']\n",
         &[("app", &cases)],
@@ -230,8 +233,9 @@ fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
     let run = s
         .command()
         .env(FIXED.0, FIXED.1)
-        // The memory of three cases from the start, because a run gains threads only on memory it has.
-        .env(crate::common::LIGHT_JOBS.0, "4608")
+        // The memory of three cases, or of two compiler jobs and a case, from the start, because a run
+        // gains threads only on memory it has.
+        .env(crate::common::LIGHT_JOBS.0, "6144")
         .env("FG_TEST_THREAD_MEMORY_MIB", "0")
         .envs(crate::common::fixture::tool_homes())
         .args(["run", "app", "other", "--no-cache", "--json"])

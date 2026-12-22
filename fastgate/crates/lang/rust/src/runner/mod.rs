@@ -178,7 +178,11 @@ impl RustRunner<'_> {
         let deadline = clock::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
-        let width = fastgate_run::width::test_width(self.settings.threads, ctx.width)
+        // The run can gain threads while the target runs, and its table holds what runs at once to
+        // those it has.
+        let shared = self.funding.as_ref().filter(|one| one.allowance.is_some());
+        let most = shared.map_or(ctx.width, |funding| funding.width);
+        let width = fastgate_run::width::test_width(self.settings.threads, most)
             .min(ctx.resource_case_limit());
         let metadata = {
             let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
@@ -261,14 +265,7 @@ impl RustRunner<'_> {
         };
         let run = self.funding.as_ref().and_then(open).transpose();
         let run = run.map_err(|why| incomplete(ctx, why))?;
-        // The run can gain threads while the target runs, and its cases may use them then.
-        let most = |funding: &crate::jobs::Funding| {
-            fastgate_run::width::test_width(self.settings.threads, funding.width)
-                .min(ctx.resource_case_limit())
-        };
-        let funding = self.funding.as_ref().filter(|_| run.is_some());
-        let cap = funding.map_or(width, most);
-        Ok(pool::slots::Member::new(cap, run, deadline))
+        Ok(pool::slots::Member::new(width, run, deadline))
     }
 
     /// Whether the target runs a case its inventory lists.

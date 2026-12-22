@@ -37,12 +37,12 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
             let _ = send.send(());
         })
         .unwrap();
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 6).unwrap(), Some(1));
     drop(held);
     receive
         .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
+    assert_eq!(events.grow(&lease, 1, 6).unwrap(), Some(6));
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.charged_threads(), 6);
@@ -54,7 +54,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(original.grant.threads, 1);
     lease.narrow(3).unwrap();
     assert_eq!(store.scan().unwrap().leases[0].charged_threads(), 3);
-    assert_eq!(events.grow(&lease, 3, 8).unwrap(), 3);
+    assert_eq!(events.grow(&lease, 3, 8).unwrap(), Some(3));
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn an_unrelated_damaged_entry_withholds_only_the_extra_threads() {
     let _peer = bad_peer(&store, false);
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert!(store.scan().unwrap().require_complete().is_err());
-    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 8).unwrap(), Some(1));
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     let store = Store::at(temp.path()).unwrap();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 4).unwrap(), 4);
+    assert_eq!(events.grow(&lease, 1, 4).unwrap(), Some(4));
 
     let mut claim_queue = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
     claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
