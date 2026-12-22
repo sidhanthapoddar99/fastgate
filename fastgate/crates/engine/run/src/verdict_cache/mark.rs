@@ -9,18 +9,22 @@
 //! are at that moment, and every pass of the target when one of its files was written since the
 //! target began.
 //!
-//! Four limits are accepted. Three are of a run that did not look:
+//! Five limits are accepted. Four are of a run that did not look:
 //! - One that is stopped before its target ended leaves the older pass, which stands on a green run
 //!   of its own. The stop can come from the user, from another target's failure or from a shared
 //!   service that died.
 //! - A target that deletes a file Git does not track, which no index of the checkout had seen,
 //!   leaves the pass that knew the file. Only the times of folders would tell, and many tools move
 //!   those in every run.
+//! - A target that puts a folder in the place of another leaves the pass that knew the first one,
+//!   when the files in the new folder are older than the run and the folder itself is not. An
+//!   ordinary write in a folder looks the same, and it would end every pass.
 //! - On Windows, which tells no change time, a target that writes a file in place and leaves it an
 //!   old write time leaves the pass that knew the earlier text. A test that resets a file with a
-//!   copy that keeps times, such as Python's `shutil.copy2`, does that.
+//!   copy that keeps times, such as Python's `shutil.copy2`, does that. A folder that is put in
+//!   the place of another one does it too.
 //!
-//! The fourth is of any run. The store deletes its oldest entries when it is over its size limit,
+//! The fifth is of any run. The store deletes its oldest entries when it is over its size limit,
 //! the marks among them. A mark that is written and deleted while another run of the target is
 //! under way does not reach that run. It takes a full store of newer passes, or a checkout whose
 //! limit keeps none.

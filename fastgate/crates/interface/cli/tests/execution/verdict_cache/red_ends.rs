@@ -14,6 +14,7 @@ const ENDS: &str = "if [ -e 'GIT/left' ]; then sleep 60 </dev/null >/dev/null 2>
                     if [ -e 'GIT/slow' ]; then sleep 60; fi\n\
                     if [ -e 'GIT/writes' ]; then echo x > data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/deletes' ]; then rm data/input.txt; exit 1; fi\n\
+                    if [ -e 'GIT/turns' ]; then rm data/input.txt; mkdir data/input.txt; exit 1; fi\n\
                     if [ -e 'GIT/reaches' ]; then rm data/beside/value.txt; exit 1; fi\n\
                     if [ -e 'GIT/swaps' ]; then mv data 'GIT/was'; mv 'GIT/other' data; exit 1; fi\n\
                     [ ! -e 'GIT/fail' ]\n";
@@ -127,6 +128,16 @@ fn a_failure_that_deletes_a_tracked_file_ends_the_pass_that_knew_it() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     run_at(&project, &tree, &["--no-cache", "t"], (&["deletes"], 1));
     project.fresh_once("the test failed over this file and deleted it");
+}
+
+#[test]
+fn a_failure_that_puts_a_folder_in_the_place_of_a_file_ends_the_pass_that_knew_it() {
+    let project = project(COMMAND);
+    project.fresh_once("the first run");
+    run(&project, &["--no-cache", "t"], &["turns"], 1);
+    fs::remove_dir(project.root().join("data/input.txt")).expect("removed");
+    project.write("data/input.txt", "one");
+    project.fresh_once("the test failed over the file and made it a folder");
 }
 
 /// The file lies in another boundary, and the target reaches it through a link alone.

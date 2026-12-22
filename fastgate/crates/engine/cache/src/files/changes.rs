@@ -209,13 +209,18 @@ impl Files {
                 moved.insert(folder);
             }
         }
-        // A scoped look leaves out what no target needs, so only the disk can say of such a file.
-        let there = |seen: &Option<Seen>| seen.is_some_and(|seen| seen.kind != Kind::Absent);
+        let lost = |name: &str, seen: Option<Seen>| match seen {
+            Some(seen) => seen.kind == Kind::Absent,
+            // A scoped look leaves out what no target needs, so only the disk can say of such a
+            // file. A folder in its place is not the file.
+            None => {
+                let now = self.root.join(name).symlink_metadata();
+                now.map_or(true, |now| now.is_dir())
+            }
+        };
         names.iter().any(|(name, seen)| {
             let folder = Path::new(name).parent();
-            !there(seen)
-                && folder.is_some_and(|folder| moved.contains(folder))
-                && self.root.join(name).symlink_metadata().is_err()
+            folder.is_some_and(|folder| moved.contains(folder)) && lost(name, *seen)
         })
     }
 

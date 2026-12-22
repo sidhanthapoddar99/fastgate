@@ -209,7 +209,7 @@ impl<'a> Ground<'a> {
             // checkout, can go with its whole folder and leave no other trace.
             let before = observed.baseline();
             let gone = |file: &String| {
-                before.identities.has_file(file) && !loaded.root.join(file).exists()
+                before.identities.has_file(file) && !loaded.root.join(file).is_file()
             };
             let loses = |name: &str| {
                 let configs = before.configs.get(name);
