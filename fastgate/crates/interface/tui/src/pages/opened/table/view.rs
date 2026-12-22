@@ -21,7 +21,7 @@ fn spots(run: &CommandRun, targets: &[OpenTarget<'_>]) -> Vec<Spot> {
         return Vec::new();
     }
     let parts = run.parts.read().copied().unwrap_or_default();
-    let before = (parts.waited_ms + parts.ready_ms > 0).then_some(Spot::Startup);
+    let before = (parts.waited_ms.saturating_add(parts.ready_ms) > 0).then_some(Spot::Startup);
     let after = (parts.finished_ms > 0).then_some(Spot::Finishing);
     let ran = (0..targets.len()).map(Spot::Target);
     before.into_iter().chain(ran).chain(after).collect()

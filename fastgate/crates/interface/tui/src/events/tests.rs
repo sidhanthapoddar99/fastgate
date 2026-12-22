@@ -3,10 +3,10 @@
 mod world;
 
 use super::*;
-use crate::testing::story;
+use crate::testing::{placed, story};
 use fastgate_status::Part;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use world::{Hands, key, play, pressed, real};
 
 const NEVER: u32 = u32::MAX;
@@ -216,7 +216,7 @@ fn another_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_wi
     let restarts = move |hands: Hands| -> Box<dyn FnMut(&str)> {
         Box::new(move |frame| match step {
             0 if frame.contains("dev-desktop") => {
-                *fastgate_base::sync::lock(&hands.does.in_place) = Some("0.1.231".into());
+                *lock(&hands.does.in_place) = Some(placed(1));
                 step = 1;
             }
             1 if frame
@@ -251,7 +251,7 @@ fn another_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_wi
 fn in_a_pause_the_view_restarts_by_itself_and_tries_a_file_that_does_not_start_only_once() {
     let mut frames_after = 0;
     let waits = move |hands: Hands| -> Box<dyn FnMut(&str)> {
-        *fastgate_base::sync::lock(&hands.does.in_place) = Some("0.1.231".into());
+        *lock(&hands.does.in_place) = Some(placed(1));
         Box::new(move |frame| {
             if frame.contains("fastgate did not restart: the new program could not start") {
                 frames_after += 1;
@@ -269,9 +269,107 @@ fn in_a_pause_the_view_restarts_by_itself_and_tries_a_file_that_does_not_start_o
     assert!(played.ended.is_ok());
     assert_eq!(played.actions.restarts.load(Ordering::Relaxed), 1);
     assert_eq!(played.handed, 1);
-    let back = fastgate_base::sync::lock(&played.actions.back).clone();
+    let back = lock(&played.actions.back).clone();
     assert!(back.contains("page=Now\n"), "{back}");
     assert!(back.contains("before=0.1.230\n"), "{back}");
+}
+
+/// The pause ends while a key waits to be read: the key came with the end, or while the frame
+/// after it was drawn.
+#[test]
+fn a_key_that_waits_when_the_pause_ends_acts_and_the_view_does_not_restart() {
+    for with_the_end in [true, false] {
+        let later = Arc::new(AtomicU64::new(0));
+        let (jump, mut step) = (Arc::clone(&later), 0);
+        let presses = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+            *lock(&hands.does.in_place) = Some(placed(1));
+            Box::new(move |frame| match step {
+                0 if frame.contains("the view restarts when you pause") => {
+                    jump.store(20_000, Ordering::Relaxed);
+                    if with_the_end {
+                        hands.press('2');
+                    }
+                    step = 1;
+                }
+                1 => {
+                    if !with_the_end {
+                        hands.press('2');
+                    }
+                    step = 2;
+                }
+                2 if frame.contains("How did each run go") => {
+                    hands.press('q');
+                    step = 3;
+                }
+                _ => {}
+            })
+        };
+        let played = play(NEVER, presses, |since| {
+            let (later, clock) = (later.load(Ordering::Relaxed), real(since));
+            Clock {
+                wall_ms: clock.wall_ms + later,
+                steady_ms: clock.steady_ms + later,
+            }
+        });
+        assert!(played.ended.is_ok());
+        assert_eq!(played.handed, 0, "came with the end: {with_the_end}");
+    }
+}
+
+#[test]
+fn the_terminal_is_not_given_to_a_file_that_was_not_asked_its_version() {
+    let mut step = 0;
+    let restarts = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        *lock(&hands.does.in_place) = Some(placed(1));
+        Box::new(move |frame| match step {
+            0 if frame.contains("the view restarts when you pause") => {
+                hands.does.moved.store(true, Ordering::Relaxed);
+                hands.press('R');
+                step = 1;
+            }
+            1 if frame.contains("fastgate did not restart: ") => {
+                hands.press('q');
+                step = 2;
+            }
+            _ => {}
+        })
+    };
+    let played = play(NEVER, restarts, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.handed, 0);
+    let last = played.frames.last().expect("frames");
+    let why = "the program in its place just changed";
+    assert!(last.contains(why), "{last}");
+}
+
+/// The clock goes ten times as fast, so a restart that is still planned comes.
+#[test]
+fn the_restart_is_off_once_the_program_in_place_is_this_version_again() {
+    let mut step = 0;
+    let reverts = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        *lock(&hands.does.in_place) = Some(placed(1));
+        Box::new(move |frame| {
+            let offered = frame.contains("fastgate 0.1.231 is installed");
+            match step {
+                0 if offered => {
+                    *lock(&hands.does.in_place) = None;
+                    step = 1;
+                }
+                1 if !offered || frame.contains("did not restart") => {
+                    hands.press('q');
+                    step = 2;
+                }
+                _ => {}
+            }
+        })
+    };
+    let played = play(NEVER, reverts, |since| {
+        let mut clock = real(since);
+        clock.steady_ms *= 10;
+        clock
+    });
+    assert!(played.ended.is_ok());
+    assert_eq!(played.handed, 0);
 }
 
 #[test]

@@ -74,9 +74,10 @@ pub(crate) enum UpgradeMove {
     Look,
     Looked(Result<Updates, String>),
     Install,
-    Installed(Result<String, String>),
-    /// The program's file was replaced since the view started, by another version of fastgate.
-    Replaced(InPlace),
+    Installed(Result<InPlace, String>),
+    /// What the last look at the program's place found: another version of fastgate that took it
+    /// since the view started, or none.
+    Replaced(Option<InPlace>),
     /// The view hands the terminal to it.
     Restart,
 }
@@ -101,20 +102,16 @@ impl Upgrade {
                 let known = known.clone();
                 Self::Installing { known, version }
             }
-            (Self::Installing { known, .. }, UpgradeMove::Installed(Ok(version))) => {
-                let have = known.have.clone();
-                Self::placed(InPlace {
-                    have,
-                    version,
-                    file: 0,
-                })
-            }
+            (Self::Installing { .. }, UpgradeMove::Installed(Ok(found))) => Self::placed(found),
             // The install's own answer comes, and says what is in place then.
             (Self::Installing { .. }, UpgradeMove::Replaced(_)) => return false,
-            (Self::Installed { found, .. }, UpgradeMove::Replaced(now)) if *found == now => {
+            (Self::Installed { found, .. }, UpgradeMove::Replaced(Some(now))) if *found == now => {
                 return false;
             }
-            (_, UpgradeMove::Replaced(found)) => Self::placed(found),
+            (_, UpgradeMove::Replaced(Some(found))) => Self::placed(found),
+            // This version is there again, or a file that is still being written. What is known
+            // of a newer version is asked anew.
+            (Self::Installed { .. }, UpgradeMove::Replaced(None)) => Self::NotAsked,
             (Self::Installed { found, .. }, UpgradeMove::Restart) if RESTARTS => Self::Installed {
                 found: found.clone(),
                 tried: true,
@@ -165,6 +162,9 @@ impl Upgrade {
         match self {
             Self::Installed { .. } if RESTARTS => Ok(()),
             Self::Installed { found, .. } => Err(in_place(found)),
+            Self::Installing { version, .. } => {
+                Err(not_while(&format!("fastgate {version} is being installed")))
+            }
             _ => Err(
                 "No other fastgate is in this one's place, so the view does not restart."
                     .to_owned(),
@@ -226,6 +226,11 @@ pub(crate) fn found(updates: &Updates) -> String {
         (None, Some(_)) => format!("{said} Install update puts it in place."),
         (None, None) => said,
     }
+}
+
+/// Why the view does not restart while something it started still runs.
+pub(crate) fn not_while(what: &str) -> String {
+    format!("The view does not restart while {what}.")
 }
 
 /// What to do once another version is in place and the view does not restart by itself.

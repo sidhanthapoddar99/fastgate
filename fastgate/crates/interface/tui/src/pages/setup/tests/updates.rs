@@ -4,7 +4,7 @@
 use super::{GLOBAL, IN_FORCE, line, rows_of, stage, to};
 use crate::app::{Effect, Msg};
 use crate::catalogue::{Change, Layer, Value};
-use crate::testing::{Stage, newer, story};
+use crate::testing::{Stage, newer, placed, story};
 use crate::theme::{Role, Scheme, Theme};
 use crate::updates::{Errand, Updates, UpgradeMove};
 
@@ -160,7 +160,7 @@ fn an_install_says_each_step_and_starts_once() {
     let shown = screen(&stage);
     assert!(line(&shown, INSTALL).contains("installing 0.1.231…"));
     assert!(shown.contains("0.1.231 is already being installed"));
-    stage.send(Msg::Updates(UpgradeMove::Installed(Ok("0.1.231".into()))));
+    stage.send(Msg::Updates(UpgradeMove::Installed(Ok(placed(1)))));
     let shown = screen(&stage);
     assert!(line(&shown, INSTALL).contains("0.1.231 installed"));
     assert!(
@@ -179,13 +179,12 @@ fn an_install_says_each_step_and_starts_once() {
 #[test]
 fn another_program_put_in_place_from_elsewhere_offers_the_restart_on_every_page() {
     let mut stage = at(current(), "update:install", SIZE);
-    stage.send(Msg::Updates(UpgradeMove::Replaced(
+    stage.send(Msg::Updates(UpgradeMove::Replaced(Some(
         crate::updates::InPlace {
-            have: "0.1.230".into(),
             version: "0.1.232".into(),
-            file: 1,
+            ..placed(1)
         },
-    )));
+    ))));
     let said = "fastgate 0.1.232 is installed";
     let shown = screen(&stage);
     assert!(

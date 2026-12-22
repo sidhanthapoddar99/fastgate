@@ -3,6 +3,7 @@
 use super::{DEVELOPMENT, by_hand, keep, look, placed, ready, source};
 use crate::version::shown;
 use fastgate_base::own_program::{self, Stamp};
+use fastgate_base::sync::lock;
 use fastgate_tui::updates::{InPlace, Updates};
 use fastgate_update::{Checked, SELF_INSTALLS, Source, newer, version_of};
 use std::path::{Path, PathBuf};
@@ -61,26 +62,6 @@ pub(crate) fn install_newest(home: &Path) -> Result<String, String> {
     }
 }
 
-/// Starts the fastgate at this program's place in this process's stead, with the same arguments,
-/// folder and environment, once it proves to be another version. `back` tells it where the person
-/// was. Returns only when it could not, with why.
-pub(crate) fn restart(back: &str) -> String {
-    let own = match own_program::own() {
-        Ok(own) => own,
-        Err(e) => return format!("the running program could not be found: {e}"),
-    };
-    let place = own.path.display();
-    match version_of(&own.path) {
-        Some(version) if version != shown() => {}
-        Some(version) => return format!("the fastgate at {place} is {version}, as this one"),
-        None => return format!("no fastgate that starts is at {place}"),
-    }
-    let mut again = own_program::again(&own.path);
-    again.env(fastgate_base::env::VIEW_ENV, back);
-    let error = own_program::restart(&mut again);
-    format!("{place} could not start: {error}")
-}
-
 /// Watches this program's place for another version of fastgate. Each look costs one `stat` while
 /// the file there is the one asked last. A changed file is started once, to ask its version, and
 /// only when two looks in a row found it the same, because it may still be written.
@@ -98,6 +79,15 @@ struct Seen {
     other: Option<String>,
     /// How many files were asked.
     files: u64,
+}
+
+impl Seen {
+    /// A file keeps its number, whoever tells of it and however often.
+    fn know(&mut self, file: Option<Stamp>, other: Option<String>) {
+        self.files += u64::from(file != self.asked);
+        self.asked = file;
+        self.other = other;
+    }
 }
 
 impl Watch {
@@ -126,25 +116,63 @@ impl Watch {
     /// Another version of fastgate at this program's place now.
     pub(crate) fn other(&self) -> Option<InPlace> {
         let place = self.place.as_ref()?;
-        let stamp = own_program::stamp(place).ok();
-        let mut seen = fastgate_base::sync::lock(&self.seen);
+        let stamp = self.stamp();
+        let mut seen = lock(&self.seen);
         let last = std::mem::replace(&mut seen.last, stamp);
         if stamp != seen.asked {
             if stamp != last {
                 return None;
             }
-            seen.asked = stamp;
-            seen.files += 1;
+            // The program may hang, and the screen's thread asks `still_there` meanwhile.
+            drop(seen);
             let said = stamp.and_then(|_| version_of(place));
-            seen.other = said.filter(|version| *version != self.have);
+            seen = lock(&self.seen);
+            seen.know(stamp, said.filter(|version| *version != self.have));
         }
         let version = seen.other.clone()?;
-        let (have, file) = (self.have.clone(), seen.files);
-        Some(InPlace {
-            have,
+        Some(self.told(version, seen.files))
+    }
+
+    /// The version that the view's own install put there. The install started that program to ask
+    /// it, so the next look starts nothing and tells this same file.
+    pub(crate) fn installed(&self, version: String) -> InPlace {
+        let stamp = self.stamp();
+        let mut seen = lock(&self.seen);
+        seen.last = stamp;
+        seen.know(stamp, Some(version.clone()));
+        self.told(version, seen.files)
+    }
+
+    /// Whether the other version told last is still there. One `stat`.
+    pub(crate) fn still_there(&self) -> bool {
+        let stamp = self.stamp();
+        let seen = lock(&self.seen);
+        seen.other.is_some() && stamp == seen.asked
+    }
+
+    fn stamp(&self) -> Option<Stamp> {
+        own_program::stamp(self.place.as_ref()?).ok()
+    }
+
+    fn told(&self, version: String, file: u64) -> InPlace {
+        InPlace {
+            have: self.have.clone(),
             version,
             file,
-        })
+        }
+    }
+
+    /// Starts the fastgate at this program's place in this process's stead, with the same
+    /// arguments, folder and environment. `back` tells it where the person was. Returns only when
+    /// it could not, with why.
+    pub(crate) fn restart(&self, back: &str) -> String {
+        let Some(place) = &self.place else {
+            return "the running program could not be found".to_owned();
+        };
+        let mut again = own_program::again(place);
+        again.env(fastgate_base::env::VIEW_ENV, back);
+        let error = own_program::restart(&mut again);
+        format!("{} could not start: {error}", place.display())
     }
 }
 

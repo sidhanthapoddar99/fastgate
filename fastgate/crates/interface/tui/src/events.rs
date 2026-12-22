@@ -173,8 +173,13 @@ impl Links {
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
             Effect::Restart(back) => {
-                let actions = Arc::clone(&self.actions);
-                let why = screen.hand_over(&|| actions.restart(&back))?;
+                let actions = &self.actions;
+                // The next look asks a file that came since the last one. A start to ask it here
+                // would hold up the screen and the keys.
+                let why = match actions.still_in_place() {
+                    true => screen.hand_over(&|| actions.restart(&back))?,
+                    false => "the program in its place just changed".to_owned(),
+                };
                 drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
             }
             Effect::Export => self.run_export()?,
@@ -274,7 +279,14 @@ pub(crate) fn turn(
             screen.draw(app)?;
         }
         let wait = Duration::from_millis(to_second(now.wall_ms) + AFTER_MS);
-        let mail = inbox.recv_timeout(wait).ok();
+        // A message that waits comes first, so a key ends the pause and is never lost.
+        let mail = match inbox.try_recv() {
+            Ok(mail) => Some(mail),
+            Err(_) => {
+                links.perform_all(app.take(Msg::Idle), screen)?;
+                inbox.recv_timeout(wait).ok()
+            }
+        };
         now = clock();
         // Every message meets the time it came at.
         links.perform_all(app.take(Msg::Tick(now)), screen)?;

@@ -138,11 +138,12 @@ impl Stage {
         self
     }
 
-    /// Both clocks go on.
+    /// Both clocks go on, and nothing comes meanwhile.
     pub(crate) fn wait(&mut self, ms: u64) {
         self.clock.wall_ms += ms;
         self.clock.steady_ms += ms;
         self.send(Msg::Tick(self.clock));
+        self.send(Msg::Idle);
     }
 
     /// Someone set the wall clock.

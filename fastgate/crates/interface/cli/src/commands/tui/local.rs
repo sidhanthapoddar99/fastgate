@@ -157,17 +157,22 @@ impl fastgate_tui::Actions for Local {
         crate::commands::update::check_now(&located.path)
     }
 
-    fn install_update(&self) -> Result<String, String> {
+    fn install_update(&self) -> Result<fastgate_tui::updates::InPlace, String> {
         let located = self.located.as_ref().map_err(Clone::clone)?;
-        crate::commands::update::install_newest(&located.path)
+        let version = crate::commands::update::install_newest(&located.path)?;
+        Ok(self.watch.installed(version))
     }
 
     fn replaced(&self) -> Option<fastgate_tui::updates::InPlace> {
         self.watch.other()
     }
 
+    fn still_in_place(&self) -> bool {
+        self.watch.still_there()
+    }
+
     fn restart(&self, back: &str) -> String {
-        crate::commands::update::restart(back)
+        self.watch.restart(back)
     }
 
     fn export(
