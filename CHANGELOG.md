@@ -4,8 +4,8 @@
 
 Speed
 
-- **Linters that build in another folder run beside the long one.** In a project with a Rust API and several other linters, the lint rung of a cold gate went from 157 to 138 s on an 8-core server.
-- **A cold run always builds first what the most tests wait for.** The order used to depend on chance, and a bad one cost 12 to 13 s of a gate of about 500 s.
+- **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 157 to 138 s on an 8-core server.
+- **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
 
 Rust
 
