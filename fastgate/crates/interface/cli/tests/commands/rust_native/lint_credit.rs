@@ -170,6 +170,22 @@ fn a_shared_twin_edited_during_typecheck_commands_withdraws_the_shared_pass() {
     withdrawn(&sample);
 }
 
+/// Ignore rules that nobody committed keep a stored pass from answering a later command. The pass
+/// that the lint rung of this gate has just stored still stands for the typecheck rung, which looks
+/// again because it ran a unit of its own: no file moved.
+#[test]
+fn a_gate_with_uncommitted_ignore_rules_lends_the_lint_pass() {
+    let (_, types) = CONFIG.split_once("[target.rust-types]").unwrap();
+    let (types, _) = types.split_once("[target.format]").unwrap();
+    let other = types.replacen("15s", "16s", 1);
+    let sample = lint_clippy_with(&format!(
+        "[target.rust-types]{types}[target.other-types]{other}"
+    ));
+    fs::write(sample.dir.path().join(".fastignore"), "notes/\n").unwrap();
+    let (doc, _) = counted(&sample, &["gate", "--all"], 0);
+    assert_eq!(typecheck(&doc)["status"], "passed", "{doc:#}");
+}
+
 /// A lint command unit that adds a Rust file after the gate chose the typecheck rung's work.
 const ADDS_EXTRA: &str = "[target.lint-command]\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"sh\", \"-c\", \"printf 'pub fn extra() {}\\\\n' > src/extra.rs\"]\nboundary = 'lane-test'\n";
 

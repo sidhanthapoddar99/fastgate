@@ -626,7 +626,9 @@ impl<'a> Run<'a> {
             self.wait(looked, None);
             return None;
         }
-        if let Some(why) = looked.pending.before.draft.take() {
+        if !self.confirms
+            && let Some(why) = looked.pending.before.draft.take()
+        {
             looked.note.why = why;
             self.wait(looked, None);
             return None;
