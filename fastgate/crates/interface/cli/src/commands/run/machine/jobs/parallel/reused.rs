@@ -126,7 +126,12 @@ impl Work<'_> {
                 languages,
                 at,
             );
-            decide(keyed.verdicts(args), &keyed.planned.config, languages)
+            let verdicts = keyed.verdicts(args);
+            let verdicts = match self.answers_always {
+                true => verdicts.map(|run| run.with_always(verdict_cache::Always::Answers)),
+                false => verdicts,
+            };
+            decide(verdicts, &keyed.planned.config, languages)
         })
     }
 }

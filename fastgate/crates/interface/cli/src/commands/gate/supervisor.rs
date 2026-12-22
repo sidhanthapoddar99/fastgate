@@ -295,12 +295,13 @@ impl Coordinator<'_, '_> {
             picked,
             home: self.home,
             project: self.project,
+            whole: !self.admission.test_only,
         };
         let answered = tests.look(queue, &BTreeSet::new());
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
-        if selected && left.targets.is_empty() {
-            match self.look(&tests, &answered, (&id, &binding), interrupt)? {
+        if selected && look::may_be_whole(&tests, &answered) {
+            match self.look(&tests, &answered, (&id, &binding), interrupt, report)? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
                     return Ok(());

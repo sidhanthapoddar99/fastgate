@@ -48,6 +48,8 @@ const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
 mod follow_ups;
 mod format_pass;
+#[cfg(unix)]
+mod gate_always;
 mod gate_look;
 mod lint_credit;
 mod modules;

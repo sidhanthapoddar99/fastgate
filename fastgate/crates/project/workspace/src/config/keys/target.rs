@@ -46,7 +46,8 @@ pub enum CacheInputs {
     /// The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit
     /// takes it as `auto`.
     Declared,
-    /// No files can tell, such as for a test that calls a live service: the target always runs.
+    /// No files can tell, such as for a test that calls a live service: the target always runs. Only
+    /// a gate with nothing else to run reuses its green result, for a day and with a note.
     Never,
 }
 

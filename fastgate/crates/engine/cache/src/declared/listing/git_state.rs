@@ -1,10 +1,13 @@
-//! What Git says of the checkout beside its files, for a command that asks Git.
+//! What Git says of the checkout beside its files, for a command that asks Git, and everything else
+//! that a command could read there.
 
 use super::Listing;
 use crate::Unkeyable;
 use crate::declared::refusal;
+use crate::files::everything;
 use crate::key::feed;
 use sha2::{Digest, Sha256};
+use std::time::Instant;
 
 impl Listing<'_> {
     /// What Git says of this checkout beside its files: the commit of HEAD, the tags, what is
@@ -34,5 +37,32 @@ impl Listing<'_> {
             feed(&mut hash, b"branch", &name.unwrap_or_default());
         }
         Ok(hash.finalize().into())
+    }
+
+    /// Everything of this checkout that a command could read, as facts of a key: the listed files
+    /// by their bytes, the ignored ones by their stamps, Git's own state, the checkout's place and
+    /// this program. It is taken once for the moment.
+    pub fn everything(&self, until: Instant) -> Result<Vec<(String, String)>, Unkeyable> {
+        let look = || {
+            let files = self.files();
+            let ignored = files.every_ignored(&*self.ignored_entries(until)?, until)?;
+            let git = everything::git::state(&self.place.repo, until)?;
+            let program = everything::program();
+            let program = program.ok_or_else(|| refusal("this program's own file is not there"))?;
+            // Times and file numbers never match between two checkouts, and neither may a pass.
+            let place = Sha256::digest(files.root().as_os_str().as_encoded_bytes());
+            let facts = [
+                ("every listed file", files.whole()),
+                ("every ignored file", ignored),
+                ("Git's own state", git),
+                ("the checkout's place", place.into()),
+                ("the fastgate program", program),
+            ];
+            let named = |(name, digest): (&str, [u8; 32])| {
+                (name.to_owned(), fastgate_base::hex::encode(digest))
+            };
+            Ok(facts.map(named).to_vec())
+        };
+        self.everything.get_or_init(look).clone()
     }
 }
