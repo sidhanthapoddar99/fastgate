@@ -156,7 +156,7 @@ fn every_refusal_route_requires_an_inert_occurrence_to_suppress_it() {
         walk(
             &sources,
             &files,
-            false,
+            Default::default(),
             [(
                 dir.path().into(),
                 args.iter().map(|s| s.to_string()).collect(),
