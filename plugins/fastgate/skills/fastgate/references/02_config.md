@@ -1019,7 +1019,7 @@ From 0.3.4, the test programs that the built-in Rust runner starts itself also g
 
 ### Which Rust a run uses
 
-From 0.6.1, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both. To test another release on purpose:
+From 0.6.2, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both. To test another release on purpose:
 
 ```toml
 # .fastgate/boundaries/<name>.toml: one target on another release
