@@ -72,3 +72,34 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
         project.settled("ts", &format!("{how} came before {words:?} was stopped"));
     }
 }
+
+/// Commands under one lease have their notes in one folder. One check here starts after the other
+/// was killed, or runs beside it and is stopped first.
+#[test]
+fn a_check_that_was_killed_beside_another_one_ends_its_pass() {
+    let project = Project::new();
+    project.settled("ts", "the first check");
+    let during = ": > \"../.git/${PWD##*/}.up\"\n[ ! -e ../.git/waits ] || sleep 60\n";
+    let program = env!("CARGO_BIN_EXE_fastgate");
+    let start = |unit: &str| format!("'{program}' typecheck {unit} --no-cache & {unit}=$!");
+    let up = |folder: &str| format!("while [ ! -e .git/{folder}.up ]; do sleep 0.05; done");
+    let (ts, ty) = (start("ts"), start("ty"));
+    let (web, app) = (up("web"), up("app"));
+    let after = format!("{ts}\n{web}\nkill -9 $ts\nwait $ts\nrm .git/waits\n{ty}\nwait $ty\n");
+    let beside =
+        format!("{ts}\n{web}\n{ty}\n{app}\nkill $ty\nwait $ty\nkill -9 $ts\nwait $ts\ntrue\n");
+    for script in [&after, &beside] {
+        project.write(".git/waits", "");
+        project.write(".git/during", during);
+        let mut command = project.sample.kept_command();
+        command.args("queue exec --edit --threads 1 --memory 256MiB -- sh -c".split(' '));
+        let out = command.arg(script).output().expect("the binary runs");
+        assert!(out.status.success(), "{script}: {out:?}");
+        project.write(".git/during", "true\n");
+        let _ = fs::remove_file(project.root().join(".git/waits"));
+        for folder in ["web", "app"] {
+            fs::remove_file(project.root().join(format!(".git/{folder}.up"))).expect("it ran");
+        }
+        project.settled("ts", &format!("it was killed in {script}"));
+    }
+}

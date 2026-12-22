@@ -34,6 +34,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone, Copy)]
 pub(in crate::commands) struct Scoped<'a> {
     pub run: &'a RunId,
+    /// This command, of which the lease of `run` can hold several.
+    pub command: &'a RunId,
     /// The grant the check runs its tools under. Without one it can only answer from stored passes.
     pub lease: Option<&'a Lease>,
     pub home: &'a Home,
@@ -48,7 +50,7 @@ impl<'a> Scoped<'a> {
             home: self.home,
             project: self.project,
             lease: self.run.as_str(),
-            run: self.run.as_str(),
+            run: self.command.as_str(),
         }
     }
 }

@@ -72,12 +72,14 @@ impl OpenEnds<'_> {
         left((self.home, self.project), &self.name(""), stopped)
     }
 
-    /// Ends the passes of what is left of the notes that begin with `what` once a signal stops this
-    /// process, for a command under the lease of another one. No process of its own outlives the
-    /// stop, and a script that holds the lease can start the next command.
-    pub(super) fn end_at_stop(&self, what: &str) {
+    /// Ends the passes of what the command's notes left once a signal stops this process, for a
+    /// command under the lease of another one. No process of its own outlives the stop, and a script
+    /// that holds the lease can start the next command.
+    pub(super) fn end_at_stop(&self) {
         let (home, project) = (self.home.clone(), self.project.clone());
-        let (notes, lease) = (self.name(what), self.lease.to_owned());
+        let (notes, lease) = (self.name(""), self.lease.to_owned());
+        // Without the watcher the stop is a kill, whose notes the holder of the lease settles.
+        let _ = owned::install();
         owned::at_stop(move || end((&home, &project), (&notes, &lease), true));
     }
 }

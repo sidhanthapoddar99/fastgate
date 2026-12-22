@@ -223,9 +223,9 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let interrupted = interrupt.requested();
     if !lease.is_inherited() {
-        // Every fastgate command under the lease is over. One that was killed left its notes, also
-        // when a script went on after it and ended well.
-        open_ends::end_lost((&home, &project.id), lease.run().as_str(), interrupted);
+        // Every fastgate command under the lease is over, and one that a stop reached has settled
+        // its notes. So what is left was killed, also when a script went on after it and ended well.
+        open_ends::end_lost((&home, &project.id), lease.run().as_str(), false);
     }
     if !interrupted && let (Some(sizing), Ok(Some(finished))) = (&sizing, &finished) {
         warnings.extend(sizing.record(finished));
