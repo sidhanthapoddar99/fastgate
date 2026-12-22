@@ -61,31 +61,45 @@ impl Run<'_> {
                 .flatten();
             Ok((attempt, old.map_or(decision, Lookup::Miss)))
         };
-        if let Some(whole) = keys.whole.filter(|_| self.shadow.is_none())
-            && let (attempt, decision @ Lookup::Hit(_)) = look(&whole)?
-        {
-            return Ok(Found {
-                key: whole,
-                attempt,
-                decision,
-                more: true,
-            });
+        let mut refused = None;
+        if let Some(whole) = keys.whole.filter(|_| self.shadow.is_none()) {
+            let (attempt, decision) = look(&whole)?;
+            if let Lookup::Hit(_) = decision {
+                return Ok(Found {
+                    key: whole,
+                    attempt,
+                    decision,
+                    more: true,
+                });
+            }
+            refused = decision.refused().map(str::to_owned);
         }
         if self.scoped.contains_key(target) && self.loaded.config.reuse == Reuse::Whole {
             return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
         }
-        let (attempt, decision) = look(&keys.own)?;
+        let (attempt, mut decision) = look(&keys.own)?;
         let grouped = keys.grouped.filter(|_| self.shadow.is_none());
         if let Lookup::Miss(_) = decision
             && let Some(grouped) = grouped.filter(|key| self.store.made_in(root, key))
-            && let (attempt, decision @ Lookup::Hit(_)) = look(&grouped)?
         {
-            return Ok(Found {
-                key: grouped,
-                attempt,
-                decision,
-                more: true,
-            });
+            let (attempt, decision) = look(&grouped)?;
+            if let Lookup::Hit(_) = decision {
+                return Ok(Found {
+                    key: grouped,
+                    attempt,
+                    decision,
+                    more: true,
+                });
+            }
+            refused = refused.or_else(|| decision.refused().map(str::to_owned));
+        }
+        // A pass under another key was there and did not count, which says more than that none is
+        // under this one.
+        if let Lookup::Miss(why) = &mut decision
+            && Lookup::<()>::Miss(why.clone()).refused().is_none()
+            && let Some(refused) = refused
+        {
+            *why = refused;
         }
         Ok(Found {
             key: keys.own,
