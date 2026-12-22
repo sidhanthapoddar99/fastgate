@@ -31,6 +31,8 @@ pub(crate) enum Msg {
         ticket: u64,
         read: Result<Log, String>,
     },
+    /// The answer to a [`Work::saves`].
+    Saved(Box<Msg>),
     ThemeSaved(Result<String, String>),
     /// What came of setting a suggestion's status: its short id, or why it was not set.
     Marked {
@@ -78,14 +80,22 @@ pub(crate) enum Msg {
     },
 }
 
+/// What the thread that reads the documents is asked.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Effect {
-    ReadLog {
-        ticket: u64,
-        path: PathBuf,
-    },
-    /// To the terminal's clipboard.
-    Copy(String),
+pub(crate) enum Ask {
+    Refresh,
+    /// The case lists are read only while a page shows them.
+    Cases(bool),
+    Activity(bool),
+    /// The newest runs of the project the view shows, or of every project.
+    RunsOf(Option<String>),
+    /// The window of the list of runs the Runs page shows, or `None` when it does not show.
+    RunsWindow(Option<fastgate_status::RunsAsk>),
+}
+
+/// A small job for the program, done one after another.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Work {
     SaveTheme(Scheme),
     /// What setup offers on this machine.
     ReadSetup,
@@ -100,12 +110,10 @@ pub(crate) enum Effect {
     ReadSettings,
     /// The agents fastgate's skill can be added to.
     ReadIntegrations,
-    /// About a newer fastgate, maybe over the network.
-    Updates(Errand),
+    /// The lists of known vulnerabilities, over the network.
+    ReadLists,
     /// The text of one config file.
     ReadConfigFile(String),
-    /// One zip of the logs, records and settings, in Downloads.
-    Export,
     /// One setting in one layer's file.
     SaveSetting {
         layer: crate::catalogue::Layer,
@@ -118,16 +126,41 @@ pub(crate) enum Effect {
         key: String,
         status: String,
     },
-    /// The lists of known vulnerabilities, over the network.
-    ReadLists,
-    Refresh,
-    /// The case lists are read only while a page shows them.
-    ReadCases(bool),
-    ReadActivity(bool),
-    /// The newest runs of the project the view shows, or of every project.
-    ReadRunsOf(Option<String>),
-    /// The window of the list of runs the Runs page shows, or `None` when it does not show.
-    ReadRunsWindow(Option<fastgate_status::RunsAsk>),
+}
+
+impl Work {
+    /// Whether it saves something the person chose, which the end of the view waits for. Its
+    /// answer then comes as [`Msg::Saved`].
+    pub(crate) fn saves(&self) -> bool {
+        match self {
+            Self::SaveTheme(_)
+            | Self::SaveSetup { .. }
+            | Self::TakeAdvice(_)
+            | Self::SaveSetting { .. }
+            | Self::Mark { .. } => true,
+            Self::ReadSetup
+            | Self::ReadSettings
+            | Self::ReadIntegrations
+            | Self::ReadLists
+            | Self::ReadConfigFile(_) => false,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    Ask(Ask),
+    Work(Work),
+    ReadLog {
+        ticket: u64,
+        path: PathBuf,
+    },
+    /// To the terminal's clipboard.
+    Copy(String),
+    /// About a newer fastgate, maybe over the network.
+    Updates(Errand),
+    /// One zip of the logs, records and settings, in Downloads.
+    Export,
     Quit,
     /// The other fastgate in this program's place takes the terminal, in this process's stead, and
     /// hears where the person is.
@@ -137,30 +170,8 @@ pub(crate) enum Effect {
 }
 
 impl Effect {
-    /// Whether it saves something the person chose. Its answer is a [`Msg::saved`].
     pub(crate) fn saves(&self) -> bool {
-        matches!(
-            self,
-            Self::SaveTheme(_)
-                | Self::SaveSetup { .. }
-                | Self::SaveSetting { .. }
-                | Self::TakeAdvice(_)
-                | Self::Mark { .. }
-        )
-    }
-}
-
-impl Msg {
-    /// Whether it answers an [`Effect::saves`].
-    pub(crate) fn saved(&self) -> bool {
-        matches!(
-            self,
-            Self::ThemeSaved(_)
-                | Self::SetupSaved { .. }
-                | Self::SettingSaved { .. }
-                | Self::AdviceTaken { .. }
-                | Self::Marked { .. }
-        )
+        matches!(self, Self::Work(work) if work.saves())
     }
 }
 

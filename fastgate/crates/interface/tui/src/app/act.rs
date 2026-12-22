@@ -14,7 +14,7 @@ mod updates;
 
 use super::mode::{Mode, Step};
 use super::trail::{Choice, Picker};
-use super::{App, Effect, Need, Notice};
+use super::{App, Ask, Effect, Need, Notice, Work};
 use crate::copy;
 use crate::model::look::Days;
 use crate::pages::Page;
@@ -124,7 +124,7 @@ impl App {
             Act::Explain => self.step(Step::Explain),
             Act::Refresh => {
                 self.say("Reading everything again.");
-                return vec![Effect::Refresh];
+                return vec![Effect::Ask(Ask::Refresh)];
             }
             Act::Restart => return self.restart(),
             Act::Find => self.step(Step::StartFind),
@@ -298,7 +298,7 @@ impl App {
             return Vec::new();
         }
         self.say("Reading the lists again. The page follows when they are here.");
-        vec![Effect::ReadLists]
+        vec![Effect::Work(Work::ReadLists)]
     }
 
     /// The days every page counts. Analytics alone has 92 days; the other pages keep the days

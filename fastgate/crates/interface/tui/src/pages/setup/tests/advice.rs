@@ -2,8 +2,8 @@
 //! one that lists every option not taken before it takes them all.
 
 use super::{at_row, line, stage};
-use crate::app::Effect;
 use crate::app::mode::{Mode, SettingPage};
+use crate::app::{Effect, Work};
 use crate::pages::setup::advice::{Offer, Preview};
 use crate::testing::{Stage, story};
 
@@ -11,7 +11,7 @@ const WIDE: (u16, u16) = (200, 120);
 
 fn taken(stage: &Stage) -> Vec<Vec<String>> {
     let taken = stage.did.iter().filter_map(|e| match e {
-        Effect::TakeAdvice(keys) => Some(keys.clone()),
+        Effect::Work(Work::TakeAdvice(keys)) => Some(keys.clone()),
         _ => None,
     });
     taken.collect()

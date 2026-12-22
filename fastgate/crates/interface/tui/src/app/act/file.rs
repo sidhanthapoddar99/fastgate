@@ -3,7 +3,7 @@
 
 use super::By;
 use crate::app::mode::{FileBox, Mode, SettingPage, Step};
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Work};
 use crate::cx::Catalogued;
 
 #[cfg(test)]
@@ -29,7 +29,7 @@ impl App {
             ..SettingPage::default()
         };
         self.step(Step::Set(Box::new(page)));
-        vec![Effect::ReadConfigFile(path)]
+        vec![Effect::Work(Work::ReadConfigFile(path))]
     }
 
     /// What a config file is, in a few words: as the catalogue lists it, else its layer's file.

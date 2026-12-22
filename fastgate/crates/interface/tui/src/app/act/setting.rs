@@ -4,7 +4,7 @@
 use super::{Act, By};
 use crate::app::mode::edit::Editor;
 use crate::app::mode::{Mode, SettingPage, Step};
-use crate::app::{App, Effect, Need, Notice};
+use crate::app::{App, Effect, Need, Notice, Work};
 use crate::cx::Offered;
 use crate::pages::Page;
 use crate::setup::Choice;
@@ -18,7 +18,7 @@ impl App {
     pub(crate) fn ask_setup(&mut self, effects: &mut Vec<Effect>) {
         if self.page == Page::Global && self.offered == Offered::NotAsked {
             self.offered = Offered::Reading;
-            effects.push(Effect::ReadSetup);
+            effects.push(Effect::Work(Work::ReadSetup));
             if self.need == Need::Nothing {
                 self.need = Need::Document;
             }
@@ -74,15 +74,17 @@ impl App {
             self.step(Step::Close);
             self.say("Saving…");
             let keys = preview.offers.into_iter().map(|offer| offer.key).collect();
-            return vec![Effect::TakeAdvice(keys)];
+            return vec![Effect::Work(Work::TakeAdvice(keys))];
         }
         if let Some(editor) = &mut page.editor {
             let change = editor.enter();
             return change.map_or_else(Vec::new, |c| self.send_setting(c));
         }
-        let save = page.choice.as_ref().map(|c| Effect::SaveSetup {
-            key: c.key.clone(),
-            picked: c.picked,
+        let save = page.choice.as_ref().map(|c| {
+            Effect::Work(Work::SaveSetup {
+                key: c.key.clone(),
+                picked: c.picked,
+            })
         });
         self.step(Step::Close);
         if save.is_some() {
@@ -156,7 +158,7 @@ impl App {
             self.notice = Some(self.saved(Ok(file.clone())));
         }
         // The rows keep the choices they have until the new ones come, so the selected row stays.
-        vec![Effect::ReadSetup]
+        vec![Effect::Work(Work::ReadSetup)]
     }
 
     /// The choice's title, the label of option `picked`, and the theme it names.

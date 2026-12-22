@@ -25,7 +25,7 @@ use crate::updates::UpgradeMove;
 use fastgate_status::{Commands, Status};
 use keys::Where;
 use log::{Log, LogMove};
-pub(crate) use message::{Clock, Effect, Msg, Notice, is_move};
+pub(crate) use message::{Ask, Clock, Effect, Msg, Notice, Work, is_move};
 use mode::Mode;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Position;
@@ -92,7 +92,7 @@ pub(crate) struct App {
     pub(crate) upgrade: crate::updates::Upgrade,
     pub(crate) export: crate::export::Export,
     /// How many choices of the person are being saved.
-    saving: usize,
+    pub(crate) saving: usize,
     /// When the last key, click or move of the mouse came, by the steady clock.
     touched_ms: u64,
     /// What is still to be put back as it was before a restart.
@@ -154,7 +154,6 @@ impl App {
             Msg::Tick(_) | Msg::Idle | Msg::Updates(UpgradeMove::Replaced(_))
         );
         self.dirty |= !quiet && !message::is_move(&msg);
-        self.saving = self.saving.saturating_sub(usize::from(msg.saved()));
         if matches!(msg, Msg::Key(_) | Msg::Mouse(_)) {
             self.touched_ms = self.clock.steady_ms;
         }
@@ -177,6 +176,10 @@ impl App {
             Msg::Idle => effects = self.restart_in_a_pause(),
             Msg::Document { doc, first } => self.document(doc, first),
             Msg::Log { ticket, read } => self.log(ticket, read),
+            Msg::Saved(answer) => {
+                self.saving = self.saving.saturating_sub(1);
+                return self.take(*answer);
+            }
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Marked { status, saved } => effects = self.marked(&status, saved),
             Msg::ListsNotAsked(why) => {

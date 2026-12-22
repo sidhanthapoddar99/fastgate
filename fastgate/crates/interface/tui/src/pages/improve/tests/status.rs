@@ -1,7 +1,7 @@
 //! Each stored suggestion's history and status, and the key that moves it.
 
 use super::{ROOMY, at, rows, said, stored};
-use crate::app::{Effect, Msg};
+use crate::app::{Effect, Msg, Work};
 use crate::testing::{Stage, story};
 
 /// The status of each row, the last words of its line.
@@ -81,14 +81,14 @@ fn x_moves_a_stored_status_on_and_the_row_shows_it() {
         let marks: Vec<&Effect> = s
             .did
             .iter()
-            .filter(|e| matches!(e, Effect::Mark { .. }))
+            .filter(|e| matches!(e, Effect::Work(Work::Mark { .. })))
             .collect();
         let [
-            Effect::Mark {
+            Effect::Work(Work::Mark {
                 project,
                 key,
                 status,
-            },
+            }),
         ] = marks[..]
         else {
             panic!("one mark: {:?}", s.did);
@@ -137,7 +137,9 @@ fn x_on_one_the_page_works_out_says_why_it_has_no_status() {
     s.did.clear();
     s.press("x");
     assert!(
-        !s.did.iter().any(|e| matches!(e, Effect::Mark { .. })),
+        !s.did
+            .iter()
+            .any(|e| matches!(e, Effect::Work(Work::Mark { .. }))),
         "{:?}",
         s.did
     );

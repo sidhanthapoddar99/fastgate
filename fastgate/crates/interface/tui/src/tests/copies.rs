@@ -1,7 +1,7 @@
 //! What `c` sends and says.
 
 use super::said;
-use crate::app::{Effect, Notice};
+use crate::app::{Effect, Notice, Work};
 use crate::copy::Takes;
 use crate::pages::{Copied, Page};
 use crate::testing::{Stage, story};
@@ -88,10 +88,10 @@ fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     // Setup's theme row opens its pop-up; the next theme is picked and saved.
     s.press("9 / colours enter enter down enter");
     let blue = Scheme::ALL.iter().position(|s| *s == Scheme::Blue);
-    let saved = Effect::SaveSetup {
+    let saved = Effect::Work(Work::SaveSetup {
         key: "theme".into(),
         picked: blue.expect("a theme"),
-    };
+    });
     assert!(s.did.contains(&saved), "{:?}", s.did);
     assert_eq!(
         said(s.app()),

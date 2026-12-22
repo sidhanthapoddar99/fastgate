@@ -2,8 +2,8 @@
 //! page's layer and its answer said, a refusal kept in the pop-up, and In force shown only.
 
 use crate::app::Msg;
-use crate::app::message::Effect;
 use crate::app::mode::{Mode, Step};
+use crate::app::{Effect, Work};
 use crate::catalogue::{Change, Layer, Value};
 use crate::cx::Catalogued;
 use crate::pages::Page;
@@ -14,7 +14,11 @@ fn on(page: Page) -> Stage {
     let mut stage = Stage::new(story());
     stage.app().page = page;
     stage.wait(0);
-    assert!(stage.did.contains(&Effect::ReadSettings), "{:?}", stage.did);
+    assert!(
+        stage.did.contains(&Effect::Work(Work::ReadSettings)),
+        "{:?}",
+        stage.did
+    );
     assert!(matches!(stage.app().catalogue, Catalogued::Read(_)));
     stage
 }
@@ -32,7 +36,9 @@ fn open(stage: &mut Stage, key: &str) {
 
 fn sent(stage: &Stage) -> Vec<(Layer, String, Change)> {
     let sent = stage.did.iter().filter_map(|e| match e {
-        Effect::SaveSetting { layer, key, change } => Some((*layer, key.clone(), change.clone())),
+        Effect::Work(Work::SaveSetting { layer, key, change }) => {
+            Some((*layer, key.clone(), change.clone()))
+        }
         _ => None,
     });
     sent.collect()
@@ -189,6 +195,6 @@ fn opening_another_settings_page_reads_the_settings_again() {
     stage.press("8");
     let again = stage.did[before..]
         .iter()
-        .filter(|e| **e == Effect::ReadSettings);
+        .filter(|e| **e == Effect::Work(Work::ReadSettings));
     assert_eq!(again.count(), 1);
 }

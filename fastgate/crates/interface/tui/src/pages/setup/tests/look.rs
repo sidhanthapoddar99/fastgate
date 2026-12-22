@@ -2,7 +2,7 @@
 
 use super::{at_row, line, stage};
 use crate::app::mode::Mode;
-use crate::app::{Effect, Msg};
+use crate::app::{Effect, Msg, Work};
 use crate::testing::{Stage, story};
 use crate::theme::Scheme;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -30,7 +30,7 @@ fn find(shown: &str, text: &str) -> (u16, u16) {
 
 fn saves(stage: &Stage) -> Vec<(String, usize)> {
     let saved = stage.did.iter().filter_map(|e| match e {
-        Effect::SaveSetup { key, picked } => Some((key.clone(), *picked)),
+        Effect::Work(Work::SaveSetup { key, picked }) => Some((key.clone(), *picked)),
         _ => None,
     });
     saved.collect()

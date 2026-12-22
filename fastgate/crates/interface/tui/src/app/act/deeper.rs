@@ -4,7 +4,7 @@ use crate::app::log::LogMove;
 use crate::app::mode::{Mode, Step};
 use crate::app::opened::{Opened, What};
 use crate::app::trail::{Choice, Place};
-use crate::app::{App, Effect, Need};
+use crate::app::{App, Effect, Need, Work};
 use crate::pages::{Enter, Page, RowKey};
 use fastgate_status::CommandRun;
 
@@ -58,7 +58,7 @@ impl App {
             Enter::Export => self.start_export(),
             Enter::NextTheme => {
                 self.theme = self.theme.with(self.theme.scheme.next());
-                vec![Effect::SaveTheme(self.theme.scheme)]
+                vec![Effect::Work(Work::SaveTheme(self.theme.scheme))]
             }
         }
     }

@@ -5,11 +5,11 @@
 mod threads;
 
 use crate::app::log::{Log, MOST};
-use crate::app::{App, Clock, Effect, Msg, is_move};
+use crate::app::{App, Ask, Clock, Effect, Msg, Work, is_move};
 use crate::copy::osc52;
 use crate::screen::Screen;
 use crate::updates::UpgradeMove;
-use crate::{Actions, Scheme, Source};
+use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -38,39 +38,6 @@ pub(crate) enum Mail {
 /// The newest document and whether it is the first one. It holds one, so a terminal that takes
 /// no output does not pile them up.
 type Slot = Arc<Mutex<Option<(Box<Status>, bool)>>>;
-
-enum Ask {
-    Refresh,
-    Cases(bool),
-    Activity(bool),
-    RunsOf(Option<String>),
-    RunsWindow(Option<fastgate_status::RunsAsk>),
-}
-
-enum Work {
-    Save(Scheme),
-    ReadSetup,
-    SaveSetup {
-        key: String,
-        picked: usize,
-    },
-    TakeAdvice(Vec<String>),
-    ReadSettings,
-    ReadIntegrations,
-    ReadLists,
-    ReadConfigFile(String),
-    SaveSetting {
-        layer: crate::catalogue::Layer,
-        key: String,
-        change: crate::catalogue::Change,
-    },
-    /// One tracked suggestion of a project, by its key, to a status a person chose.
-    Mark {
-        project: String,
-        key: String,
-        status: String,
-    },
-}
 
 /// The ways from the screen's thread to the others.
 pub(crate) struct Links {
@@ -136,39 +103,8 @@ impl Links {
             Effect::Quit => return Ok(true),
             Effect::Stop => screen.stop()?,
             Effect::Copy(text) => screen.send(&osc52(&text))?,
-            Effect::Refresh => drop(self.asks.send(Ask::Refresh)),
-            Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
-            Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
-            Effect::ReadRunsOf(project) => drop(self.asks.send(Ask::RunsOf(project))),
-            Effect::ReadRunsWindow(ask) => drop(self.asks.send(Ask::RunsWindow(ask))),
-            Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
-            Effect::SaveSetup { key, picked } => {
-                drop(self.work.send(Work::SaveSetup { key, picked }));
-            }
-            Effect::TakeAdvice(keys) => {
-                drop(self.work.send(Work::TakeAdvice(keys)));
-            }
-            Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
-            Effect::ReadConfigFile(path) => drop(self.work.send(Work::ReadConfigFile(path))),
-            Effect::ReadLists => drop(self.work.send(Work::ReadLists)),
-            Effect::ReadIntegrations => drop(self.work.send(Work::ReadIntegrations)),
-            Effect::SaveSetting { layer, key, change } => {
-                drop(self.work.send(Work::SaveSetting { layer, key, change }));
-            }
-            Effect::Mark {
-                project,
-                key,
-                status,
-            } => {
-                drop(self.work.send(Work::Mark {
-                    project,
-                    key,
-                    status,
-                }));
-            }
-            Effect::SaveTheme(scheme) => {
-                drop(self.work.send(Work::Save(scheme)));
-            }
+            Effect::Ask(ask) => drop(self.asks.send(ask)),
+            Effect::Work(work) => drop(self.work.send(work)),
             Effect::Updates(errand) => self.run_errand(errand)?,
             Effect::Restart(back) => {
                 let actions = &self.actions;
@@ -201,7 +137,9 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                self.saving = self.saving.saturating_sub(u32::from(msg.saved()));
+                self.saving = self
+                    .saving
+                    .saturating_sub(u32::from(matches!(msg, Msg::Saved(_))));
                 if matches!(msg, Msg::Updates(UpgradeMove::Installed(_))) {
                     self.installing = false;
                 }

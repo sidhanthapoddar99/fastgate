@@ -4,7 +4,7 @@
 
 use crate::app::mode::edit::{self, Editor};
 use crate::app::mode::{Mode, SettingPage, Step};
-use crate::app::{App, Effect, Need, Notice};
+use crate::app::{App, Effect, Need, Notice, Work};
 use crate::catalogue::{Catalogue, Change, Entry, From, Kind, Layer, Saved};
 use crate::cx::Catalogued;
 use crate::pages::Page;
@@ -25,7 +25,7 @@ impl App {
         if self.catalogue == Catalogued::NotAsked {
             self.catalogue = Catalogued::Reading;
         }
-        effects.push(Effect::ReadSettings);
+        effects.push(Effect::Work(Work::ReadSettings));
     }
 
     /// Takes the settings the program read.
@@ -133,7 +133,7 @@ impl App {
         editor.typing = false;
         let key = editor.entry.key.clone();
         self.say("Saving…");
-        vec![Effect::SaveSetting { layer, key, change }]
+        vec![Effect::Work(Work::SaveSetting { layer, key, change })]
     }
 
     /// Says what a save did and closes the pop-up; a refusal stays in the pop-up beside the value
@@ -169,7 +169,7 @@ impl App {
             }
         }
         self.need = Need::Document;
-        vec![Effect::ReadSettings]
+        vec![Effect::Work(Work::ReadSettings)]
     }
 
     fn saved_words(&self, layer: Layer, key: &str, sent: Option<Change>, saved: &Saved) -> String {
