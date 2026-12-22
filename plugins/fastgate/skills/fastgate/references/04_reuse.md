@@ -414,7 +414,7 @@ For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ign
 
 ## A gate with nothing else to run
 
-A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the run that made it. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), still does.
+A test target or command unit with `cache-inputs = "never"` runs in every `fastgate run`, and in every gate that has anything to run. From 0.6.0 there is one exception: a whole `gate` in which everything else answers from its pass reuses the green result of such a target too, for 24 hours after the run that made it. So a gate on an unchanged tree ends at once. Only targets with this key get this. A target without it that runs each time for another reason, such as `ssh` in its command (§ Targets that always run), runs in every gate too. If a result up to 24 hours old is good enough for it, set `cache-inputs = "never"` on it.
 
 The gate says so in one line, with each target and the age of its result, and as `always_run_reused` in `--json`. `fastgate merge` prints the line too. **It does not say that the target would pass now**: a service that stopped, a new advisory in a list on the network, Docker's state and the date are not checked again. When that matters, such as before a release, run `fastgate run <target>`, which starts these targets every time, or `fastgate gate --all --no-cache`, which runs everything.
 
