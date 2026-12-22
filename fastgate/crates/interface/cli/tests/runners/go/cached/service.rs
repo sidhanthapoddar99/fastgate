@@ -156,7 +156,8 @@ fn service_target(mode: Mode) -> String {
 }
 
 fn service_run(sample: &Sample, path: &str, mode: Mode) -> (Value, i32) {
-    let cache = super::super::seed::cache(sample.home.path());
+    let cache =
+        crate::common::go_seed::cache_of(sample.home.path(), &crate::common::go_seed::Library::ALL);
     let out = sample
         .kept_command()
         .args(["run", "go", "--json"])

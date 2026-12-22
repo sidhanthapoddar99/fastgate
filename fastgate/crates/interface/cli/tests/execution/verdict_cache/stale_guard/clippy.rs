@@ -344,26 +344,54 @@ fn lints(doc: &Value) -> Vec<(&str, BTreeSet<&str>)> {
 
 /// Clippy with `--no-deps` skips the lints of a crate that it builds only for another one, and
 /// Cargo then calls that build fresh for the crate's own unit.
-#[test]
-fn a_finding_shows_in_its_own_unit_alone_whichever_unit_builds_the_crate_first() {
-    let (of_leaf, of_math) = ("\"--package=leaf\"", "\"--package=mathlib\"");
-    for (all_targets, (rule, body), selections, math_at) in [
-        (true, WARNED, [of_leaf, of_math], 1),
-        (false, WARNED, [of_leaf, of_math], 1),
-        (true, WARNED, [of_leaf, ""], 1),
-        (false, WARNED, [of_leaf, ""], 1),
-        (false, DENIED, [of_leaf, of_math], 1),
-        (true, DENIED, [of_math, of_leaf], 0),
-    ] {
-        let mut expected = [("passed", BTreeSet::new()), ("passed", BTreeSet::new())];
-        expected[math_at] = ("failed", BTreeSet::from([rule, "clippy::identity_op"]));
-        let sample = units_at_one_root(all_targets, body, selections);
-        // The second run finds every crate built.
-        for _ in 0..2 {
-            let (rc, doc) = run_native_json(&sample, &["lint", "--changed", "HEAD~1"]);
-            let case = format!("all-targets {all_targets}, {rule}, {selections:?}: {doc}");
-            assert_eq!(rc, 1, "{case}");
-            assert_eq!(lints(&doc), expected, "{case}");
-        }
+fn a_finding_shows_in_its_own_unit_alone(
+    all_targets: bool,
+    (rule, body): (&str, &str),
+    selections: [&str; 2],
+    math_at: usize,
+) {
+    let mut expected = [("passed", BTreeSet::new()), ("passed", BTreeSet::new())];
+    expected[math_at] = ("failed", BTreeSet::from([rule, "clippy::identity_op"]));
+    let sample = units_at_one_root(all_targets, body, selections);
+    // The second run finds every crate built.
+    for _ in 0..2 {
+        let (rc, doc) = run_native_json(&sample, &["lint", "--changed", "HEAD~1"]);
+        let case = format!("all-targets {all_targets}, {rule}, {selections:?}: {doc}");
+        assert_eq!(rc, 1, "{case}");
+        assert_eq!(lints(&doc), expected, "{case}");
     }
+}
+
+/// The arguments of a unit that checks one crate.
+const OF_LEAF: &str = "\"--package=leaf\"";
+const OF_MATH: &str = "\"--package=mathlib\"";
+
+#[test]
+fn a_warning_shows_in_its_own_unit_alone_with_all_targets() {
+    a_finding_shows_in_its_own_unit_alone(true, WARNED, [OF_LEAF, OF_MATH], 1);
+}
+
+#[test]
+fn a_warning_shows_in_its_own_unit_alone_without_all_targets() {
+    a_finding_shows_in_its_own_unit_alone(false, WARNED, [OF_LEAF, OF_MATH], 1);
+}
+
+#[test]
+fn a_warning_shows_in_the_unit_of_the_workspace_alone_with_all_targets() {
+    a_finding_shows_in_its_own_unit_alone(true, WARNED, [OF_LEAF, ""], 1);
+}
+
+#[test]
+fn a_warning_shows_in_the_unit_of_the_workspace_alone_without_all_targets() {
+    a_finding_shows_in_its_own_unit_alone(false, WARNED, [OF_LEAF, ""], 1);
+}
+
+#[test]
+fn a_denied_finding_shows_in_its_own_unit_alone_when_the_other_builds_the_crate_first() {
+    a_finding_shows_in_its_own_unit_alone(false, DENIED, [OF_LEAF, OF_MATH], 1);
+}
+
+#[test]
+fn a_denied_finding_shows_in_its_own_unit_alone_when_that_unit_builds_the_crate_first() {
+    a_finding_shows_in_its_own_unit_alone(true, DENIED, [OF_MATH, OF_LEAF], 0);
 }

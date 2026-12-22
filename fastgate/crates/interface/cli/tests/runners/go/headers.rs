@@ -1,7 +1,7 @@
 //! Packages that Go does not key by all they are built from.
 
-use super::{initialise_project_cache, project, run_with_cache, seed};
-use crate::common::fixture;
+use super::{project, run_with_cache};
+use crate::common::{fixture, go_seed};
 use std::fs;
 
 /// Go keys a package by the files of its own folder, and its assembly can read a header elsewhere.
@@ -38,7 +38,7 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
         "go",
         &format!("echo \"$*\" >> '{}'", calls.display()),
     );
-    seed::prepare_private(|| initialise_project_cache(&sample));
+    go_seed::fill_project(&sample);
     let go = |args: &[&str]| {
         let _ = fs::remove_file(&calls);
         let (doc, exit) = run_with_cache(&sample, dir, args, &[("PATH", &path)], None);

@@ -4,19 +4,30 @@ use super::{ALL, Project};
 use crate::common::{document, git};
 use std::fs;
 
-/// A Rust edit must not start tsc, and a Python edit no more.
-#[test]
-fn only_the_content_of_files_that_the_tool_opens_counts() {
+/// A project whose units all have a pass, so that a fresh check says that the pass did not count.
+fn checked_once() -> Project {
     let project = Project::new();
     for unit in ALL {
         project.settled(unit, "the first check");
     }
+    project
+}
+
+/// A Rust edit must not start tsc, and a Python edit no more.
+#[test]
+fn a_file_that_no_tool_opens_does_not_count() {
+    let project = checked_once();
     for file in ["src/lib.rs", "notes.md"] {
         project.write(file, "two\n");
         for unit in ALL {
             project.reused(unit, file);
         }
     }
+}
+
+#[test]
+fn the_content_of_a_file_that_typescript_opens_counts_for_it_alone() {
+    let project = checked_once();
     for (file, text) in [("web/other.mts", "export {}\n"), ("data.json", "{}\n")] {
         project.write(file, text);
         for unit in ALL {
@@ -27,6 +38,11 @@ fn only_the_content_of_files_that_the_tool_opens_counts() {
         project.reused("py", file);
         project.reused("ty", file);
     }
+}
+
+#[test]
+fn the_content_of_a_python_file_counts_for_the_python_tools_alone() {
+    let project = checked_once();
     for file in ["app/other.py", "app/stubs/a.pyi", "app/py.typed"] {
         project.write(file, "");
         for unit in ALL {

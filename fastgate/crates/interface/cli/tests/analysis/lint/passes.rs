@@ -177,72 +177,103 @@ fn an_edit_of_the_persons_ignore_files_ends_the_passes() {
 }
 
 /// A config of oxlint can lead out of the checkout, where nothing says that a file changed.
-#[test]
-fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
-    let project = Project::new();
-    let root = project.0.dir.path();
-    let outside = tempfile::tempdir().unwrap();
-    let plugin = outside.path().join("plugin.js");
-    fs::write(&plugin, "").unwrap();
-    fs::write(outside.path().join("base.json"), "{}").unwrap();
-    fs::write(outside.path().join("shared.ts"), "").unwrap();
-    write(outside.path(), "folder/index.js", "");
-    let (plugin, folder) = (plugin.display(), outside.path().display());
-    write(root, "web/rules.ts", "export default {}\n");
-    write(root, "web/more/index.ts", "export default {}\n");
-    write(root, "web/own.js", "module.exports = {}\n");
-    for (file, inside, leading_out) in [
-        (
-            "web/oxlint.config.ts",
-            "import rules from './rules.js'\nimport more from './more'\n// it's fine: ['../*', '../../**']\n".to_owned(),
-            format!("import rules from \"{plugin}\"\n"),
-        ),
-        // A name without its ending, one of a folder, and `.js` for a file in TypeScript.
-        (
-            "web/more/index.ts",
-            "export default {}\n".to_owned(),
-            format!("export * from '{folder}/shared'\n"),
-        ),
-        (
-            "web/more/index.ts",
-            "export default {}\n".to_owned(),
-            format!("export * from '{folder}/folder'\n"),
-        ),
-        (
-            "web/more/index.ts",
-            "export default {}\n".to_owned(),
-            format!("export * from '{folder}/shared.js'\n"),
-        ),
-        (
-            "web/rules.ts",
-            "export default {}\n".to_owned(),
-            format!("export * from '{plugin}'\n"),
-        ),
-        (
-            "web/.oxlintrc.json",
-            r#"{"$schema":"../node_modules/oxlint/schema.json","jsPlugins":["./own"],"rules":{"no-restricted-imports":["error","../*"]}}"#.to_owned(),
-            format!(r#"{{"jsPlugins":[{{"name":"own","specifier":"{plugin}"}}]}}"#),
-        ),
-        (
-            "web/own.js",
-            "module.exports = {}\n".to_owned(),
-            format!("module.exports = require('{folder}/shared')\n"),
-        ),
-        (
-            "web/tsconfig.json",
-            r#"{"include":["src"]}"#.to_owned(),
-            format!(r#"{{"extends":"{folder}/base.json"}}"#),
-        ),
-    ] {
+struct Leads {
+    project: Project,
+    outside: tempfile::TempDir,
+}
+
+/// Configs that stay in the checkout. What the first imports and what the second loads counts too.
+const IMPORTS: &str = "import rules from './rules.js'\nimport more from './more'\n// it's fine: ['../*', '../../**']\n";
+const LOADS: &str = r#"{"$schema":"../node_modules/oxlint/schema.json","jsPlugins":["./own"],"rules":{"no-restricted-imports":["error","../*"]}}"#;
+
+impl Leads {
+    fn new() -> Self {
+        let outside = tempfile::tempdir().unwrap();
+        for (file, text) in [
+            ("plugin.js", ""),
+            ("base.json", "{}"),
+            ("shared.ts", ""),
+            ("folder/index.js", ""),
+        ] {
+            write(outside.path(), file, text);
+        }
+        let project = Project::new();
+        let root = project.0.dir.path();
+        write(root, "web/rules.ts", "export default {}\n");
+        write(root, "web/more/index.ts", "export default {}\n");
+        write(root, "web/own.js", "module.exports = {}\n");
+        Self { project, outside }
+    }
+
+    /// `file` leaves a pass with the text `inside`, and none while it holds `leading_out`, where
+    /// `{out}` is the folder outside.
+    fn no_pass_while(&self, file: &str, inside: &str, leading_out: &str) {
+        let out = self.outside.path().display().to_string();
+        let leading_out = leading_out.replace("{out}", &out);
         // The second gate says whether the first kept a pass.
-        for (text, kept) in [(&inside, true), (&leading_out, false), (&inside, true)] {
-            write(root, file, text);
-            project.gate(0);
-            let (units, _) = project.gate(0);
+        for (text, kept) in [(inside, true), (&leading_out, false), (inside, true)] {
+            write(self.project.0.dir.path(), file, text);
+            self.project.gate(0);
+            let (units, _) = self.project.gate(0);
             let script = units.iter().find(|unit| unit["name"] == "script").unwrap();
             assert_eq!(!script["reused"].is_null(), kept, "{text}: {script:#}");
         }
     }
+}
+
+#[test]
+fn a_config_that_leads_out_of_the_checkout_leaves_no_pass() {
+    let leads = Leads::new();
+    leads.no_pass_while(
+        "web/oxlint.config.ts",
+        IMPORTS,
+        "import rules from \"{out}/plugin.js\"\n",
+    );
+    leads.no_pass_while(
+        "web/tsconfig.json",
+        r#"{"include":["src"]}"#,
+        r#"{"extends":"{out}/base.json"}"#,
+    );
+}
+
+/// The config names a folder, whose file names one without its ending and a folder.
+#[test]
+fn an_imported_folder_that_leads_out_of_the_checkout_leaves_no_pass() {
+    let leads = Leads::new();
+    write(leads.project.0.dir.path(), "web/oxlint.config.ts", IMPORTS);
+    for to in ["shared", "folder"] {
+        let leading_out = format!("export * from '{{out}}/{to}'\n");
+        leads.no_pass_while("web/more/index.ts", "export default {}\n", &leading_out);
+    }
+}
+
+/// `.js` can stand for a file in TypeScript, in the config and in what it imports.
+#[test]
+fn an_import_by_another_ending_that_leads_out_of_the_checkout_leaves_no_pass() {
+    let leads = Leads::new();
+    write(leads.project.0.dir.path(), "web/oxlint.config.ts", IMPORTS);
+    for (file, to) in [
+        ("web/more/index.ts", "shared.js"),
+        ("web/rules.ts", "plugin.js"),
+    ] {
+        let leading_out = format!("export * from '{{out}}/{to}'\n");
+        leads.no_pass_while(file, "export default {}\n", &leading_out);
+    }
+}
+
+#[test]
+fn a_plugin_that_leads_out_of_the_checkout_leaves_no_pass() {
+    let leads = Leads::new();
+    leads.no_pass_while(
+        "web/.oxlintrc.json",
+        LOADS,
+        r#"{"jsPlugins":[{"name":"own","specifier":"{out}/plugin.js"}]}"#,
+    );
+    leads.no_pass_while(
+        "web/own.js",
+        "module.exports = {}\n",
+        "module.exports = require('{out}/shared')\n",
+    );
 }
 
 #[test]
