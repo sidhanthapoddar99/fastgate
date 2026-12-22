@@ -68,7 +68,7 @@ pub(super) fn convert(files: &[Old], project: &Project<'_>) -> Result<Vec<New>, 
         return Ok(Vec::new());
     }
     let main = docs.iter_mut().find(|(file, _)| file.role == Role::Main);
-    let since = if recipe::own_memory(project.db).is_some() {
+    let since = if recipe::own_memory(project.db)?.is_some() {
         MEMORY_SINCE
     } else if pools.is_empty() {
         SINCE

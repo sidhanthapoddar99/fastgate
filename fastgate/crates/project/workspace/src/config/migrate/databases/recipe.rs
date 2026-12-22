@@ -2,6 +2,7 @@
 
 use super::HELPER_PATH;
 use super::definition::Definition;
+use crate::config::build::database::docker_size;
 use crate::config::keys::database::{DbSection, HookDef, HookExpansion};
 use fastgate_base::hook_args::HookArgs;
 use std::collections::BTreeMap;
@@ -147,18 +148,21 @@ pub(super) fn pool(
 
 /// The limit that the machine set for its servers, in the form of a resource's `memory`. None where
 /// it kept the default, which the helper keeps too.
-pub(super) fn own_memory(machine: Option<&DbSection>) -> Option<String> {
-    let own = &machine?.memory;
-    if *own == DbSection::default().memory {
-        return None;
-    }
-    let count = own.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-    Some(match &own[count.len()..] {
-        "g" => format!("{count}GiB"),
-        "m" => format!("{count}MiB"),
-        "k" => format!("{count}KiB"),
-        _ => format!("{}KiB", count.parse::<u64>().ok()? / 1024),
-    })
+pub(super) fn own_memory(machine: Option<&DbSection>) -> Result<Option<String>, String> {
+    let default = DbSection::default().memory;
+    let Some(own) = machine
+        .map(|own| &own.memory)
+        .filter(|own| **own != default)
+    else {
+        return Ok(None);
+    };
+    let (count, unit) = docker_size(own).map_err(|why| format!("`db.memory`: {why}"))?;
+    Ok(Some(match unit {
+        'g' => format!("{count}GiB"),
+        'm' => format!("{count}MiB"),
+        'k' => format!("{count}KiB"),
+        _ => format!("{}KiB", count.div_ceil(1024)),
+    }))
 }
 
 fn base(db: &Definition, machine: Option<&DbSection>) -> Result<Recipe, String> {
@@ -193,7 +197,7 @@ fn base(db: &Definition, machine: Option<&DbSection>) -> Result<Recipe, String> 
                 .collect(),
             env: Vec::new(),
         },
-        memory: own_memory(machine),
+        memory: own_memory(machine)?,
         ..Recipe::default()
     })
 }
@@ -215,7 +219,7 @@ fn built(db: &Definition, machine: Option<&DbSection>) -> Result<Vec<Step>, Stri
         server.run.extend(["-c".to_owned(), setting.clone()]);
     }
     server.above = db.comments(&["settings", "initdb-args", "schemas", "shards"]);
-    if own_memory(machine).is_none() {
+    if own_memory(machine)?.is_none() {
         let memory = DbSection::default().memory;
         server.above.extend([
             format!("# This server may use {memory} of memory. The queue holds `container-memory` of the global"),

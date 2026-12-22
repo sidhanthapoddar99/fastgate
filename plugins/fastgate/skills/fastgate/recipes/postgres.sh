@@ -558,6 +558,7 @@ release() {
     # Already gone, by itself or by an earlier release: nothing is left to do.
     [ -n "$found" ] || return 0
     [ "$tries" -lt 20 ] || fail "Docker did not remove $found"
+    # shellcheck disable=SC2086 # each ID is a word
     [ "$tries" -gt 0 ] || say_killed $found
     docker rm -f -v $found > /dev/null && return 0
     # Docker refuses while it removes the container by itself, which ends within moments.

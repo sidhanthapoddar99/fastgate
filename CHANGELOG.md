@@ -26,7 +26,7 @@ Resources
 - `postgres.sh` holds its server to that size. Without the key, a server could use 3 GiB while the queue held 1 GiB for it. Copy the new `postgres.sh` into your project to use the key.
 - A service killed for memory now fails the target it served, with a message that names the resource and its `memory` key, and no pass is stored. Before, the tests failed with a lost connection, or passed. A script that starts a container says so with the words "killed for memory"; `postgres.sh` does.
 - A target with resources gets its measured share of the run's threads, as one with `[database]` does.
-- `fastgate config migrate` writes `memory` for a database whose limit this machine sets under `[db]`.
+- `fastgate config migrate --databases` writes `memory` for a database whose limit this machine sets under `[db]`.
 
 Queue
 

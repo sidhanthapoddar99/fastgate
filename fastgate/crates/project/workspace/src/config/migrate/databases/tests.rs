@@ -283,7 +283,9 @@ fn a_machines_memory_limit_is_written_in_the_units_of_a_resource() {
         ("768m", Some("768MiB")),
         ("524288k", Some("524288KiB")),
         ("1073741824b", Some("1048576KiB")),
-        ("1073741824", Some("1048576KiB")),
+        ("512b", Some("1KiB")),
+        ("2000b", Some("2KiB")),
+        ("0512m", Some("512MiB")),
     ] {
         let db = DbSection {
             memory: own.into(),
@@ -296,6 +298,22 @@ fn a_machines_memory_limit_is_written_in_the_units_of_a_resource() {
         assert_eq!(line, written, "{own}: {file}");
         let since = if written.is_some() { "0.5.2" } else { "0.5.0" };
         assert!(text(&new, "fastgate.toml").contains(since), "{own}");
+    }
+}
+
+/// No size may turn into another one. Docker reads `2048M` as 2 GiB, and a config with it never loads.
+#[test]
+fn a_memory_limit_that_no_config_may_hold_is_refused() {
+    for own in ["2048M", "1G", "1gb", "00g", "bogus", "g", ""] {
+        let db = DbSection {
+            memory: own.into(),
+            ..DbSection::default()
+        };
+        let refused = converted(&[("fastgate.toml", DATABASE)], Some(&db)).unwrap_err();
+        assert!(
+            refused.contains(&format!("`{own}` is not a size")),
+            "{refused}"
+        );
     }
 }
 
