@@ -5,6 +5,7 @@
 Runs
 
 - Every test case of a run now takes its thread and its memory from one pool of the whole run, whatever target it belongs to. Before, each Rust target held some of the run's threads and lent those it did not use. A Rust target now starts at once, also while other targets use every thread, and a suite or a command that waits for threads gets them once the running cases end.
+- A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
 - A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
 
 ## 0.6.0
