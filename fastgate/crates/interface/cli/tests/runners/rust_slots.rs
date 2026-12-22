@@ -189,13 +189,18 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
 /// `later` has its cases listed by then. `later`'s first four cases then need the whole share at
 /// once. So it is for two parts of one target, and for two targets that each run a step of their
 /// own first. `first` runs its cases on its own threads alone, because one of them on the only
-/// thread of `later` would wait for a target that cannot start.
+/// thread of `later` would wait for a target that cannot start. Each builds with one compiler job,
+/// whose memory fits beside four cases. A build that waits for memory lets no further case start, so
+/// a wider build of the target that builds last would keep the last of the four from starting.
 #[test]
 fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let first = waiting();
     let later = filling(8);
     let rust = |name: &str, more: &str| {
-        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{more}")
+        format!(
+            "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
+             env = {{ CARGO_BUILD_JOBS = '1' }}\n{more}"
+        )
     };
     let part = "selection = 'opt-in'\n";
     let own_folder = "target-dir = 'target-later'\n";
