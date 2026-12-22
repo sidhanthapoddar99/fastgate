@@ -355,17 +355,28 @@ impl Slice {
     /// as a whole when the kernel kills one of its processes for memory, before the gate opens,
     /// because it starts with `OOMPolicy=continue`, and this process watches it. After an error
     /// the child must be killed, because it has no scope.
+    ///
+    /// systemd gets [`PLACEMENT`] for it and no more, also when `deadline` is later, because a
+    /// start job that fails after systemd took the call is reported to nobody.
     pub fn start_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
+        self.start_scope_within(pid, deadline, PLACEMENT)
+    }
+
+    fn start_scope_within(
+        &self,
+        pid: u32,
+        deadline: Option<Instant>,
+        placement: Duration,
+    ) -> Result<PathBuf, String> {
         let early = || format!("producer {pid} ended before it entered a scope");
         if ended(pid) {
             return Err(early());
         }
-        let deadline = deadline.unwrap_or_else(client::default_deadline);
+        let limit = Instant::now() + placement;
+        let deadline = deadline.map_or(limit, |deadline| deadline.min(limit));
         let unit = self.next_scope();
         let description = format!("fastgate {}", self.logical);
-        let mut properties = scope_properties(&self.name, &description, pid, io_available());
-        // The unit goes away when it ends, also after a failure, which this process reports.
-        properties.push(("CollectMode", "inactive-or-failed".into()));
+        let properties = self.scope_properties(&description, pid, io_available());
         bus::start_unit(&unit, properties, deadline).map_err(|why| match ended(pid) {
             true => format!("{}: {why}", early()),
             false => format!("systemd did not start a scope for producer {pid}: {why}"),
@@ -390,7 +401,23 @@ impl Slice {
         super::scope_kills::end_whole(&scope, deadline)?;
         Ok(scope)
     }
+
+    fn scope_properties<'a>(
+        &'a self,
+        description: &'a str,
+        pid: u32,
+        count_io: bool,
+    ) -> bus::Properties<'a> {
+        let mut properties = scope_properties(&self.name, description, pid, count_io);
+        // The unit goes away when it ends, also after a failure, which this process reports.
+        properties.push(("CollectMode", "inactive-or-failed".into()));
+        properties
+    }
 }
+
+/// How long systemd may take to answer the call for a command's scope and to put the command in it.
+/// Under a very full machine this takes seconds; a target's own limit can be an hour.
+const PLACEMENT: Duration = Duration::from_secs(20);
 
 /// What every scope of fastgate's starts with, around the process `pid`: its slice, and a memory
 /// kill that systemd leaves to fastgate.

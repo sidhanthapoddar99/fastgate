@@ -306,7 +306,9 @@ fn touch_in_a_scope(folder: &Path, limit: Duration) -> Result<PathBuf, String> {
     let mut child =
         held::launch(words, &touch, &[], held::Place::Beside).expect("the startup shell");
     let began = Instant::now();
-    let placed = slice.start_scope(child.id(), Some(began + limit));
+    // The command's own limit is an hour, and the placement's is `limit`.
+    let hour = began + Duration::from_secs(3600);
+    let placed = slice.start_scope_within(child.id(), Some(hour), limit);
     assert!(began.elapsed() < limit + Duration::from_secs(5));
     if placed.is_ok() {
         let mut gate = child.stdin.take().expect("the gate");

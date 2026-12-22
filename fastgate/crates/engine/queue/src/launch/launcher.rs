@@ -217,6 +217,9 @@ impl Call {
             .opening
             .advisory(|| {})
             .ok_or("the launch had no time left")?;
+        // The last quarter is for saying why, because the acknowledgement has the same cutoff.
+        let now = Instant::now();
+        let end = now + end.saturating_duration_since(now) * 3 / 4;
         slice.enter_scope(
             ack_name(&self.ack),
             self.options.scope_memory,

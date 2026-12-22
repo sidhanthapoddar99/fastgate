@@ -417,6 +417,7 @@ impl Session {
         };
         let spawned = std::cell::Cell::new(Instant::now());
         let kills = std::cell::Cell::new(None);
+        let unplaced = std::cell::Cell::new(false);
         // The scope ends as a whole on an OOM kill, and its count is taken, before the gate opens.
         let place = |pid| {
             let Some(slice) = slice else {
@@ -425,6 +426,7 @@ impl Session {
             let held = slice
                 .start_scope(pid, Some(deadline))
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
+            unplaced.set(held.is_err());
             kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
             Ok(())
         };
@@ -454,6 +456,9 @@ impl Session {
             .map_err(|error| {
                 if owned::launches_blocked() {
                     self.scratch.retain_for_recovery();
+                    Failed::Start(error.cause)
+                } else if unplaced.get() {
+                    // The tool never ran, so it was not too slow, however late this is.
                     Failed::Start(error.cause)
                 } else if Instant::now() >= deadline {
                     Failed::Timeout(limit)
