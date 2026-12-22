@@ -113,6 +113,20 @@ child_tests! {
         assert!(r.kept_listing().is_some());
     }
 
+    fn the_tracked_names_come_from_the_one_listing_that_the_first_look_takes() {
+        let tmp = repo(&["a.txt", "sub/b.txt"]);
+        let dir = tmp.path();
+        write(dir, "sub/new.txt", "x\n");
+        let r = Repo::open(&dir.join("sub")).unwrap();
+        assert_eq!(r.first_tracked().unwrap(), ["b.txt"]);
+        let kept = r.kept_listing().expect("the listing it read from");
+        let until = Instant::now() + Duration::from_secs(60);
+        let ForLook::Taken(taken) = r.listing_for_look(until) else {
+            panic!("the first look asks Git again");
+        };
+        assert!(std::sync::Arc::ptr_eq(&kept, &taken));
+    }
+
     fn a_folder_git_names_whole_is_listed_with_its_files() {
         let tmp = repo(&["a.txt"]);
         let dir = tmp.path();
