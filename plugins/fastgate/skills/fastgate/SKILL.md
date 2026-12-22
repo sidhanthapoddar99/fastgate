@@ -69,7 +69,7 @@ Upgrading to 0.4.3? A project whose `min-version` is below 0.4.2 stops with FG20
 
 Upgrading to 0.4.2? Projects with `.fastgate/.fastignore`, `[cache] exclude` or `include-ignored` must run `fastgate config migrate`. Review the preview first (`references/01_install.md` § After an update to 0.4.2). For TypeScript, 0.4.2 can choose `bun check` for an existing `tsc` unit. Check the choice with `fastgate why <unit>`.
 
-Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is stored while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target stands in the file of the boundary it tests, `.fastgate/boundaries/<name>.toml`. Commit `fastgate.toml`, the shared files in `.fastgate/` and each `.fastignore` before you rely on reuse, because no pass is reused while they differ from `HEAD`. `fastgate run --all` includes opt-in targets, so read their commands first, because opt-in suites are often slow or reach services.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
