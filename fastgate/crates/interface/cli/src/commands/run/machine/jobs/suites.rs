@@ -52,6 +52,11 @@ impl Suites {
         Ok(self.lost.is_some())
     }
 
+    /// The compiler jobs of the build that runs now, none before the run's memory is known.
+    pub(super) fn building(&self) -> Result<u32, String> {
+        self.turns.as_ref().map_or(Ok(0), Turns::building)
+    }
+
     /// The run's table, for a worker's start to look at it once more just before it begins.
     pub(super) fn table(&self) -> Option<Turns> {
         self.turns.clone()

@@ -114,14 +114,27 @@ pub fn live_width(
     let ticket = &own.lease.ticket;
     let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
     let budget = ticket.policy.budget(machine).strictest(kept);
+    let room = Room::new(&budget, machine, leases);
+    widened(&room, leases, own, ceiling, budget.threads)
+}
+
+/// `own`'s threads and what `room` has beside them, up to `ceiling`, while all the leases together
+/// hold at most `most`.
+pub(super) fn widened(
+    room: &Room,
+    leases: &[crate::schedule::Live],
+    own: &crate::schedule::Live,
+    ceiling: u32,
+    most: u32,
+) -> u32 {
+    let current = own.charged_threads();
     let held = leases
         .iter()
         .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
         .map(|live| live.charged_threads())
         .fold(0, u32::saturating_add);
-    let room = Room::new(&budget, machine, leases);
-    let mut extra = ticket.clone();
-    extra.ask = crate::model::Ask::resources(ceiling - current, 0);
+    let mut extra = own.lease.ticket.clone();
+    extra.ask = crate::model::Ask::resources(ceiling.saturating_sub(current), 0);
     let offer = room.fits(&extra).unwrap_or_default();
-    current.saturating_add(offer.min(budget.threads.saturating_sub(held)))
+    current.saturating_add(offer.min(most.saturating_sub(held)))
 }

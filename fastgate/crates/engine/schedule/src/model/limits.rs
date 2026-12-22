@@ -16,6 +16,8 @@ pub struct Limits {
     pub memory_floor: Amount,
     pub disk_floor: Amount,
     pub starve_after: Duration,
+    /// Whether a run that is alone may borrow the threads `reserve_cpu` keeps.
+    pub lends: bool,
 }
 
 impl Limits {
@@ -34,7 +36,13 @@ impl Limits {
             memory_floor,
             disk_floor,
             starve_after,
+            lends: false,
         }
+    }
+
+    /// These limits, with whether a run that is alone may borrow the threads they keep free.
+    pub fn lending(self, lends: bool) -> Self {
+        Self { lends, ..self }
     }
 
     /// The limits an empty `[reserve]` gives, for tests that need no config.
@@ -46,6 +54,7 @@ impl Limits {
             memory_floor: Amount::Count(3 << 29),
             disk_floor: Amount::Percent(5),
             starve_after: Duration::from_secs(600),
+            lends: false,
         }
     }
 

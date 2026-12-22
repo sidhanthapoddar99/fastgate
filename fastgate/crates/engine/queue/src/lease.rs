@@ -2,7 +2,7 @@
 
 mod external;
 mod growth;
-pub use growth::CapacityEvents;
+pub use growth::{CapacityEvents, Use};
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
@@ -35,6 +35,8 @@ pub struct Lease {
     waited: Duration,
     /// The floor its command keeps while it runs; `None` for an enclosing run's lease.
     pub(crate) watch: Option<crate::launch::Watch>,
+    /// Whether its command gives way to the other programs of the machine.
+    pub(crate) low: bool,
 }
 
 impl Lease {
@@ -86,6 +88,7 @@ impl Lease {
             covered_claims: Vec::new(),
             waited,
             watch: Some(watch),
+            low: queue.low,
         }
     }
 
@@ -157,12 +160,17 @@ impl Lease {
         self.record.ticket.explicit_share()
     }
 
+    /// The CPU class the run's own unit is weighted for.
+    pub(crate) fn cpu_class(&self) -> fastgate_exec::isolation::types::CpuClass {
+        crate::launch::cpu_class(self.record.ticket.who.class, self.low)
+    }
+
     /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
         crate::machine::units::systemd::lease::applied(
             root,
             self.runner_memory(),
-            crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
+            crate::scope::weight(self.cpu_class()),
         )
     }
 
@@ -444,6 +452,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         covered_claims: Vec::new(),
         waited: Duration::ZERO,
         watch: None,
+        low: queue.low,
     }))
 }
 

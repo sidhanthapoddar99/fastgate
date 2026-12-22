@@ -29,6 +29,7 @@ impl Limits {
             memory_floor: Amount::Count(memory_floor),
             disk_floor: Amount::Count(0),
             starve_after: Duration::from_secs(600),
+            lends: false,
         }
     }
 }

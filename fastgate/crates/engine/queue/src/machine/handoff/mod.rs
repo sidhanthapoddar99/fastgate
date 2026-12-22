@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 
 pub(crate) const PAYLOAD: &str = "--fastgate-payload";
 
+/// The byte that lets a gate become its payload.
+const GRANT: u8 = b'y';
+/// As [`GRANT`], for a payload that gives way to the machine's other programs.
+const LOW_GRANT: u8 = b'l';
+
 /// Whether a launcher that leads its own process group keeps a witness of its members: it
 /// reaps them itself, and recovery signals them by the witness after it dies.
 pub(crate) const GROUP_WITNESS: bool = true;
@@ -300,10 +305,16 @@ fn verify_peer(stream: &UnixStream, expected: u32) -> io::Result<()> {
 pub(crate) struct Handoff {
     listener: UnixListener,
     name: String,
+    low: bool,
 }
 
 impl Handoff {
-    pub(crate) fn prepare(receipt: &std::path::Path, unit: Option<LeaseUnit>) -> io::Result<Self> {
+    /// The gate of a payload, which gives way to the machine's other programs when it is `low`.
+    pub(crate) fn prepare(
+        receipt: &std::path::Path,
+        unit: Option<LeaseUnit>,
+        low: bool,
+    ) -> io::Result<Self> {
         if let Some(unit) = unit {
             match unit {}
         }
@@ -313,7 +324,11 @@ impl Handoff {
         let name = format!("fastgate-exec-{}-{name}", std::process::id());
         let listener = UnixListener::bind_addr(&address(OsStr::new(&name))?)?;
         listener.set_nonblocking(true)?;
-        Ok(Self { listener, name })
+        Ok(Self {
+            listener,
+            name,
+            low,
+        })
     }
 
     pub(crate) fn command(&self, launcher: &[OsString], argv: &[OsString]) -> Command {
@@ -348,17 +363,23 @@ impl Handoff {
         verify_peer(&stream, expected)?;
         stream.set_read_timeout(Some(SPAWN_TIMEOUT))?;
         stream.set_write_timeout(Some(SPAWN_TIMEOUT))?;
-        Ok(Pending(stream))
+        Ok(Pending {
+            stream,
+            grant: if self.low { LOW_GRANT } else { GRANT },
+        })
     }
 }
 
 /// The verified gate is still waiting for a byte. Dropping it revokes the start.
-pub(crate) struct Pending(UnixStream);
+pub(crate) struct Pending {
+    stream: UnixStream,
+    grant: u8,
+}
 
 impl Pending {
     pub(crate) fn authorize(self) -> io::Result<ExecProof> {
-        (&self.0).write_all(b"y")?;
-        Ok(ExecProof(self.0))
+        (&self.stream).write_all(&[self.grant])?;
+        Ok(ExecProof(self.stream))
     }
 }
 
@@ -403,8 +424,15 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
         Err(_) => return 3,
     };
     let mut grant = [0];
-    if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
+    if proof.read_exact(&mut grant).is_err() {
         return 3;
+    }
+    match grant {
+        [GRANT] => {}
+        // Linux keeps a priority for each thread, so only this one, which becomes the payload, can
+        // lower it.
+        [LOW_GRANT] => crate::machine::procs::give_way(None),
+        _ => return 3,
     }
     yield_to_the_launcher_in_an_oom();
     let _ = fastgate_base::launch::replace(Command::new(executable).args(argv));
@@ -503,7 +531,8 @@ mod tests {
     fn a_revoked_pending_handoff_cannot_execute_late() {
         let d = tempfile::tempdir().expect("temp");
         let ready = d.path().join("ran");
-        let gate = Handoff::prepare(&d.path().join("test+revoked.ack"), None).expect("handoff");
+        let gate =
+            Handoff::prepare(&d.path().join("test+revoked.ack"), None, false).expect("handoff");
         let name = gate.name.clone().into();
         drop(gate);
         assert_eq!(

@@ -228,6 +228,12 @@ impl Turns {
         Ok(answer != Answer::Wait)
     }
 
+    /// The compiler jobs of the build that runs now.
+    pub fn building(&self) -> Result<u32, String> {
+        let _lock = self.lock()?;
+        Ok(self.read()?.building())
+    }
+
     /// Why nothing of the run may start any more, when a part of it stopped the run.
     ///
     /// It takes no lock, so a look never waits for a writer. It reads the refusal's own file, which

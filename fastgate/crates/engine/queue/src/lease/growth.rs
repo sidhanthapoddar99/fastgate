@@ -1,6 +1,9 @@
 //! Lend newly released CPU without moving the original lease lock or changing
 //! the slice. Only a registered coordinator can publish a higher worker limit.
 
+mod lend;
+pub use lend::Use;
+
 use super::Lease;
 use crate::store::{LaunchRecord, Stage};
 use fastgate_diag::Result;
@@ -19,6 +22,8 @@ pub struct CapacityEvents {
     queue: crate::Queue,
     registration: model::Registration,
     ceiling: u32,
+    /// Whether the run holds threads of the reserve, or has not come down from them yet.
+    borrowed: AtomicBool,
 }
 
 impl Lease {
@@ -44,7 +49,11 @@ impl Lease {
     ) -> Option<CapacityEvents> {
         let machine = queue.machine().ok()?;
         let budget = self.record.ticket.policy.budget(&machine);
-        let ceiling = ceiling.min(budget.threads);
+        let most = match queue.limits.lends {
+            true => machine.threads,
+            false => budget.threads,
+        };
+        let ceiling = ceiling.min(most);
         if ceiling <= self.threads() {
             return None;
         }
@@ -71,6 +80,7 @@ impl Lease {
             queue,
             registration: self.registration(),
             ceiling,
+            borrowed: AtomicBool::new(false),
         })
     }
 }
@@ -97,7 +107,10 @@ fn changed(event: &Event, own: &std::path::Path) -> bool {
                         .extension()
                         .is_some_and(|ext| ext == "json" || ext == "run")
             }
-            EventKind::Create(_) => path.extension().is_some_and(|ext| ext == "run"),
+            // A new ticket is a run that may wait for threads this one borrowed.
+            EventKind::Create(_) => path
+                .extension()
+                .is_some_and(|ext| ext == "run" || ext == "json"),
             _ => false,
         }
     })

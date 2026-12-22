@@ -13,6 +13,15 @@ Runs
 - **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
 - What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
 
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
+- **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
+
+Settings
+
+- The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
+- `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
+- Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
+
 Reuse
 
 - **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.

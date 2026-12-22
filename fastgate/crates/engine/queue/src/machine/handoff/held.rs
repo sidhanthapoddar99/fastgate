@@ -323,12 +323,18 @@ pub(crate) fn foreground_permits(
 /// unit as every process it starts is.
 pub(crate) struct Handoff {
     unit: Option<LeaseUnit>,
+    low: bool,
 }
 
 impl Handoff {
-    pub(crate) fn prepare(receipt: &std::path::Path, unit: Option<LeaseUnit>) -> io::Result<Self> {
+    /// The gate of a payload, which gives way to the machine's other programs when it is `low`.
+    pub(crate) fn prepare(
+        receipt: &std::path::Path,
+        unit: Option<LeaseUnit>,
+        low: bool,
+    ) -> io::Result<Self> {
         let _ = receipt;
-        Ok(Self { unit })
+        Ok(Self { unit, low })
     }
 
     /// The payload's own command: it is started in the unit directly, with no gate before it.
@@ -354,6 +360,7 @@ impl Handoff {
         let _ = deadline;
         Ok(Pending {
             unit: self.unit,
+            low: self.low,
             slot: payload.slot.clone(),
         })
     }
@@ -362,6 +369,7 @@ impl Handoff {
 /// A gate waiting for its authorization: the payload starts in the unit when it is given.
 pub(crate) struct Pending {
     unit: Option<LeaseUnit>,
+    low: bool,
     slot: Arc<Mutex<Slot>>,
 }
 
@@ -374,7 +382,7 @@ impl Pending {
             ));
         };
         *slot = Slot::Running(match &self.unit {
-            Some(unit) => Run::InUnit(Box::new(os::start(unit, *cmd)?)),
+            Some(unit) => Run::InUnit(Box::new(os::start(unit, *cmd, self.low)?)),
             None => Run::Plain(cmd.spawn()?),
         });
         Ok(ExecProof)
@@ -553,7 +561,7 @@ mod os {
 
     /// Starts `cmd` suspended in the run Job, writing to this launcher's own output as a payload
     /// a launcher replaces itself with does, and lets it run.
-    pub(super) fn start(unit: &Unit, cmd: Command) -> io::Result<Started> {
+    pub(super) fn start(unit: &Unit, cmd: Command, low: bool) -> io::Result<Started> {
         let program = std::path::PathBuf::from(cmd.get_program());
         let text = |part: &std::ffi::OsStr| {
             part.to_str()
@@ -571,7 +579,7 @@ mod os {
             env: &env,
             cwd: cmd.get_current_dir(),
             shares_output: true,
-            low: false,
+            low,
         };
         let held = Backend::host()
             .map_err(io::Error::other)?
@@ -607,7 +615,7 @@ mod os {
     }
 
     /// Starts `cmd` as the leader of a process group of its own inside the session.
-    pub(super) fn start(unit: &Unit, mut cmd: Command) -> io::Result<Started> {
+    pub(super) fn start(unit: &Unit, mut cmd: Command, low: bool) -> io::Result<Started> {
         let backend = Backend::host().map_err(io::Error::other)?;
         let spec = UnitSpec::nested(String::new(), Level::Target(0), std::time::Instant::now());
         let group = backend
@@ -615,6 +623,9 @@ mod os {
             .map_err(|fault| io::Error::other(fault.why().to_owned()))?;
         let held = backend.spawn(&group, &mut cmd)?;
         let pid = held.identity().pid;
+        if low {
+            crate::machine::procs::give_way(Some(pid));
+        }
         held.release()?;
         Ok(Started { group, pid })
     }

@@ -2,6 +2,7 @@ mod children;
 mod cpu;
 mod floor;
 mod growth;
+mod lending;
 mod memory;
 mod ordering;
 mod priority;

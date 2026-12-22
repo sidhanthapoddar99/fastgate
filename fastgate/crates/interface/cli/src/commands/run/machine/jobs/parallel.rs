@@ -409,7 +409,7 @@ impl Driver<'_, '_> {
                     }
                     if batch.active.is_empty() && batch.preparing.is_none() {
                         batch.interrupted = interrupted;
-                        return Ok(());
+                        return charge.finish(self);
                     }
                     // Finished events already carry checked receipts. Only on
                     // interrupt, expose them to the signal writer before waiting
@@ -860,6 +860,14 @@ impl Batch {
         let mut held = self.claimed();
         held.extend(orphaned);
         held
+    }
+
+    /// The threads the run's work uses now: what its targets hold, the slots lent of the rest, and
+    /// a build that runs on more than its target's own.
+    fn in_use(&self) -> Result<u32, Failure> {
+        let held = self.held().into_iter().fold(0, u32::saturating_add);
+        let building = self.suites.building().map_err(fault)?;
+        Ok(held.saturating_add(self.spare.threads()).max(building))
     }
 
     /// Lends the threads that neither a target nor the shared steps hold, so the run has at most

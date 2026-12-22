@@ -28,6 +28,11 @@ impl Spare {
         SpareSlots::orphaned(&self.run)
     }
 
+    /// The threads that are lent now.
+    pub(super) fn threads(&self) -> u32 {
+        self.threads
+    }
+
     /// Whether any thread is lent now.
     pub(super) fn lends(&self) -> bool {
         self.threads > 0

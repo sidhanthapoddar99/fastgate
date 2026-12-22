@@ -188,15 +188,20 @@ impl Table {
         width.min(fit.max(1))
     }
 
-    /// All the memory that is held now.
-    fn held(&self) -> u64 {
-        let build = match &self.turn {
+    /// The compiler jobs that run now.
+    pub(super) fn building(&self) -> u32 {
+        match &self.turn {
             Some(Turn {
                 phase: Phase::Runs { jobs },
                 ..
-            }) => u64::from(*jobs) * self.job,
+            }) => *jobs,
             _ => 0,
-        };
+        }
+    }
+
+    /// All the memory that is held now.
+    fn held(&self) -> u64 {
+        let build = u64::from(self.building()) * self.job;
         build + self.cases.values().chain(self.suites.values()).sum::<u64>()
     }
 

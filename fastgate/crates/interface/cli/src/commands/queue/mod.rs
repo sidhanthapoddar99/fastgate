@@ -14,7 +14,11 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_queue::{Queue, Store};
 use fastgate_schedule::Limits;
 use fastgate_store::{Area, Home};
-use fastgate_workspace::config::{FlagValue, build::reserve::AdmissionReserve};
+use fastgate_workspace::config::{
+    FlagValue,
+    build::reserve::AdmissionReserve,
+    global::{IdleCores, RunPriority},
+};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "queue",
@@ -118,6 +122,7 @@ pub(super) fn open_for(home: &Home, reserve: &AdmissionReserve) -> Result<Queue,
     if reserve.machine.is_some() {
         queue.override_reserve(limits(&reserve.effective)?);
     }
+    queue.low = reserve.effective.priority.value == RunPriority::Low;
     queue.reclaim_services = Some((home.clone(), super::resources::recovery::for_admission));
     queue.disk_paths.extend([
         home.root().to_path_buf(),
@@ -139,7 +144,8 @@ pub(crate) fn limits(
         parsed.memory_floor,
         parsed.disk_floor,
         parsed.starve_after,
-    ))
+    )
+    .lending(reserve.idle_cores.value == IdleCores::Lend))
 }
 
 /// The RAM build budget the global config's `[ram]` sets on a machine with `memory_total` bytes.
