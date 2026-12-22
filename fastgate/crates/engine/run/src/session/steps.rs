@@ -302,7 +302,6 @@ fn one(
     let id = format!("step.{name}");
     if req.fresh
         && let Err(d) = req.languages.go_flags.guard(
-            &id,
             super::go_flags::Command::step(req.root, step),
             &mut env,
             req.config.strict_env,
