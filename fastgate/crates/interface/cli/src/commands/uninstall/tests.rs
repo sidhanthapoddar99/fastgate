@@ -1,5 +1,5 @@
 use super::plan::{Kind, Left, Plan, Sources};
-use super::{Done, remove, text};
+use super::{Done, Entries, refusal, remove, text};
 use fastgate_store::{Home, Located, locate_from};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -280,7 +280,7 @@ fn a_failed_removal_keeps_the_program_and_says_what_failed() {
         "the program stays so uninstall can run again"
     );
     assert!(plan.items.iter().all(|i| !i.removed));
-    let shown = text(&plan, Done::Incomplete, 0);
+    let shown = text(&plan, Done::Incomplete, Entries::default());
     assert!(shown.contains("not removed"), "{shown}");
 }
 
@@ -300,7 +300,23 @@ fn a_removal_takes_every_item_and_leaves_the_project_files() {
     assert!(!a.program.exists());
     assert!(project.join("fastgate.toml").exists());
     assert!(project.join(".fastgate/boundaries").exists());
-    let shown = text(&plan, Done::Removed, 0);
+    let shown = text(&plan, Done::Removed, Entries::default());
     assert!(shown.contains("fastgate is uninstalled."), "{shown}");
     assert!(shown.contains("fastgate.toml and .fastgate/"), "{shown}");
+}
+
+/// Without the queue's record nothing stops a kept service, so it keeps uninstall from removing
+/// anything. `fastgate queue` lists no such service, so the answer names what does.
+#[test]
+fn a_kept_service_refuses_by_the_command_that_releases_it() {
+    let held = |runs, kept_services| Entries {
+        runs,
+        kept_services,
+    };
+    assert_eq!(refusal(held(0, 0)), None);
+    let kept = refusal(held(0, 3)).expect("a refusal");
+    assert!(kept.contains("3 services") && kept.contains("`fastgate resources gc`"));
+    assert!(!kept.contains("fastgate queue"), "{kept}");
+    let run = refusal(held(1, 3)).expect("a refusal");
+    assert!(run.contains("`fastgate queue`"), "{run}");
 }

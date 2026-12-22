@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1
+
+Updates
+
+- **`fastgate update` no longer waits for a prepared service that no test uses.** A resource with `prepare` keeps its service up for later runs. The update counted it as a run (FG1030), although `fastgate queue` showed none, so it could wait for ever.
+- `fastgate uninstall` still refuses while such a service is up, because it would delete the only record of it. It now says so and names `fastgate resources gc`. `--dry-run` and `--json` count these services in `kept_services`, apart from `active_runs`.
+- `fastgate resources gc --help` says that it covers every project of the account, and that each release needs one free thread and does not wait for it.
+
 ## 0.6.0
 
 Gate
