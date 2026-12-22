@@ -1,8 +1,9 @@
 //! What `mise` answered, kept for the looks that follow while no command ran.
 //!
 //! `mise which <name>` names the first folder of `mise bin-paths` that holds `<name>` as a program,
-//! so one question settles all of them. While mise lists the same folders in the same order, and
-//! neither a folder nor the file it holds under that name changed, mise names the same program.
+//! so one question settles all of them. While mise itself is the same program and lists the same
+//! folders in the same order, and neither a folder nor the file it holds under that name changed,
+//! mise names the same program.
 //! Every look asks mise for the folders itself, so this never guesses which config files, variables
 //! or installs mise reads: a change of any of them that matters changes the list. The states are
 //! read before mise is asked for the program, so a tool that changes meanwhile is asked for again.
@@ -19,10 +20,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-/// The state of each folder and of the file it holds under one name, `None` for what is not there.
+/// The state of mise itself, then of each folder and of the file it holds under one name, `None`
+/// for what is not there.
 type States = Vec<Option<Identity>>;
 
 /// What mise answered in one folder and environment.
@@ -87,12 +89,14 @@ impl Known {
     }
 }
 
-/// The question whose answer settles `query`, when `query` asks mise for a program.
+/// The question whose answer settles `query`, when `query` asks mise for a program. Never on
+/// Windows, where a program's file has one of many endings, so its name does not say which file to
+/// watch.
 pub(super) fn folders_of(query: &ToolQuery) -> Option<ToolQuery> {
     let stem = Path::new(&query.program)
         .file_stem()
         .and_then(OsStr::to_str)?;
-    (is_manager_which(query) && stem.eq_ignore_ascii_case("mise"))
+    (!cfg!(windows) && is_manager_which(query) && stem.eq_ignore_ascii_case("mise"))
         .then(|| ToolQuery::new(&query.program, ["bin-paths"], &query.cwd))
 }
 
@@ -105,9 +109,10 @@ pub(super) struct Question {
 }
 
 impl Question {
-    /// `None` when a folder is not absolute or its state cannot be read, so mise is asked.
-    pub(super) fn new(key: String, folders: String, name: &str) -> Option<Self> {
-        let mut states = Vec::new();
+    /// The question for the program `name` to the `mise` that listed `folders`. `None` when a
+    /// folder is not absolute or a state cannot be read, so mise is asked.
+    pub(super) fn new(key: String, folders: String, mise: &Path, name: &str) -> Option<Self> {
+        let mut states = vec![Some(state(mise)??)];
         for folder in folders.lines().map(Path::new) {
             if !folder.is_absolute() {
                 return None;
@@ -136,14 +141,14 @@ impl Question {
         }
     }
 
-    /// Whether `answer` is what the folders say: a file in the first of them that holds the name,
-    /// or no answer when none holds it.
+    /// Whether `answer` is what the folders say: the file of that name in the first of them that
+    /// holds one, or no answer when none does.
     fn agrees(&self, answer: &Result<String, String>) -> bool {
-        let mut folders = self.folders.lines().zip(self.states.chunks(2));
+        let mut folders = self.folders.lines().zip(self.states[1..].chunks(2));
         let holds = folders.find(|(_, states)| states[1].is_some());
         match (answer, holds) {
             (Ok(path), Some((folder, _))) => {
-                PathBuf::from(path.trim_end()).parent() == Some(Path::new(folder))
+                Path::new(path.trim_end()) == Path::new(folder).join(&self.name)
             }
             (Err(why), None) => !self.folders.is_empty() && why.ends_with(NO_ANSWER),
             _ => false,

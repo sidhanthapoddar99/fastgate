@@ -538,7 +538,7 @@ impl Answers {
         let question = toolset::folders_of(query).and_then(|asked| {
             let folders = self.ask_within(&asked, effective, env, limit).ok()?;
             let key = shared::key_digest(&self.keys, &asked, effective);
-            toolset::Question::new(key, folders, &query.args[1])
+            toolset::Question::new(key, folders, Path::new(&query.program), &query.args[1])
         });
         if let Some(known) = question.as_ref().and_then(toolset::Question::known) {
             return known;

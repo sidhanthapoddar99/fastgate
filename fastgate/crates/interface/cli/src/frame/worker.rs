@@ -373,9 +373,11 @@ impl Recipe {
 
     /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
     /// worker what the tools told this command so far. `name` tells the reports apart where the link
-    /// names them.
+    /// names them. The worker may run a command that changes a tool, so no later worker takes what
+    /// mise said before this one.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
         let known = crate::languages::answers();
+        fastgate_run::verdict_cache::toolset::forget();
         Report::create(Link::host(), name, &self.0, &known)
     }
 

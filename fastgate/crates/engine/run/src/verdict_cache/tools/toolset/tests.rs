@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-/// Two folders of programs, where mise lists the first before the second.
+/// A mise and two folders of programs, where mise lists the first before the second.
 struct Installs {
     dir: tempfile::TempDir,
     folders: String,
@@ -16,6 +16,7 @@ impl Installs {
             fs::create_dir(&folder).unwrap();
             folders.push_str(&format!("{}\n", folder.display()));
         }
+        fs::write(dir.path().join("mise"), "a").unwrap();
         Self { dir, folders }
     }
 
@@ -26,7 +27,8 @@ impl Installs {
     }
 
     fn ask(&self, folders: &str) -> Question {
-        Question::new("key".into(), folders.into(), "node").unwrap()
+        let mise = self.dir.path().join("mise");
+        Question::new("key".into(), folders.into(), &mise, "node").unwrap()
     }
 }
 
@@ -61,7 +63,7 @@ fn an_answer_holds_while_the_folders_and_the_program_are_as_they_were() {
 
 #[test]
 fn a_change_of_what_an_answer_rests_on_asks_mise_again() {
-    let changes: [Change; 5] = [
+    let changes: [Change; 6] = [
         ("another list", |on| {
             on.folders.lines().rev().collect::<Vec<_>>().join("\n")
         }),
@@ -75,6 +77,11 @@ fn a_change_of_what_an_answer_rests_on_asks_mise_again() {
         }),
         ("the program gone", |on| {
             fs::remove_file(on.dir.path().join("two/node")).unwrap();
+            on.folders.clone()
+        }),
+        ("another mise", |on| {
+            fs::remove_file(on.dir.path().join("mise")).unwrap();
+            fs::write(on.dir.path().join("mise"), "bb").unwrap();
             on.folders.clone()
         }),
         ("the name in an earlier folder", |on| {
@@ -113,6 +120,10 @@ fn an_answer_that_the_folders_do_not_give_is_never_kept() {
     let elsewhere = Ok(format!("{}/node\n", installs.dir.path().display()));
     let asked = installs.ask(&installs.folders);
     assert!(!asked.agrees(&elsewhere), "a program outside the folders");
+    let sibling = Ok(format!("{}/two/node.exe\n", installs.dir.path().display()));
+    assert!(!asked.agrees(&sibling), "another name in the right folder");
+    let more = second.clone() + "a warning\n";
+    assert!(!asked.agrees(&Ok(more)), "more than the program");
     assert!(
         !asked.agrees(&no_answer()),
         "no answer though a folder has it"
@@ -125,7 +136,12 @@ fn an_answer_that_the_folders_do_not_give_is_never_kept() {
         "not the first folder that has it"
     );
     assert!(!installs.ask("").agrees(&no_answer()), "no folders listed");
-    assert!(Question::new("key".into(), "bin\n".into(), "node").is_none());
+    let at = installs.dir.path();
+    let asked = |mise: &str, folders: &str| {
+        Question::new("key".into(), folders.into(), &at.join(mise), "node")
+    };
+    assert!(asked("mise", "bin\n").is_none(), "a relative folder");
+    assert!(asked("no-mise", &installs.folders).is_none(), "no mise");
 }
 
 #[test]

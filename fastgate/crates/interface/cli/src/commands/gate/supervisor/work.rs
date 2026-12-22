@@ -192,10 +192,11 @@ impl Work<'_, '_> {
             };
             let answered = tests.look(&self.queue);
             ran = !tests.left(&answered).targets.is_empty();
+            let outcome = tests.run(self.ctx, (&self.queue, self.lease), (&answered, false));
             if ran {
                 self.process_ran();
             }
-            tests.run(self.ctx, (&self.queue, self.lease), (&answered, false))
+            outcome
         });
         Some((Row::outcome("run", outcome, start.elapsed()), ran))
     }
@@ -299,11 +300,12 @@ impl Work<'_, '_> {
                 project: self.project,
                 commit: self.inputs.head().ok().flatten(),
             };
-            let ran = self.moved.get();
+            let moved = self.moved.get();
+            let outcome = tests.run(&ctx, (&self.queue, self.lease), (self.answered, moved));
             if !tests.left(self.answered).targets.is_empty() {
                 self.process_ran();
             }
-            let outcome = tests.run(&ctx, (&self.queue, self.lease), (self.answered, ran))?;
+            let outcome = outcome?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
