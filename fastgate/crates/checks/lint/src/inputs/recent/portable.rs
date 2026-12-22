@@ -130,7 +130,7 @@ impl Scan<'_> {
             return Ok(());
         }
         self.window.check(&meta)?;
-        if private {
+        if private && (meta.is_dir() || meta.is_symlink()) {
             return Ok(());
         }
         let (path, meta) = if meta.is_symlink() {

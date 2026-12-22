@@ -8,7 +8,7 @@ mod phases;
 mod reads;
 #[cfg(test)]
 mod tests;
-pub use kind::runs;
+pub use kind::{runs, runs_by_name};
 pub(super) use links::Chain;
 
 use super::cover::Cover;

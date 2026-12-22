@@ -2,7 +2,7 @@
 
 use super::Digests;
 use super::cover::Cover;
-use super::walk::{Folder, runs, too_much};
+use super::walk::{Folder, runs, runs_by_name, too_much};
 use crate::files::pool::each;
 use crate::files::scan::{Scan, Table};
 use crate::files::seen::{Look, Seen};
@@ -229,7 +229,12 @@ fn one(
     if read || program || forbidden(Path::new(path)) {
         let seen = look.at(path, hint)?;
         // A private file that nothing can run counts by its size and times, also behind a link.
-        let runnable = || !fs::metadata(&full).is_ok_and(|behind| !runs(path, &behind));
+        let runnable = || {
+            let real = fastgate_base::path::canonical(&full);
+            seen.executable
+                || runs_by_name(Path::new(path))
+                || real.map_or(true, |real| runs_by_name(&real))
+        };
         if program && seen.unopened && runnable() {
             return Err(Stop::Refused(
                 "a protected program or link target cannot be verified by content".into(),

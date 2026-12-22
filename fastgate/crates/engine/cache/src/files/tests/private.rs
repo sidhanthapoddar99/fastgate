@@ -132,6 +132,12 @@ fn an_ignored_link_to_one_counts_by_its_times_unless_it_can_run() {
     assert_ne!(seen().expect("counted"), first);
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o700)).expect("a program");
     assert!(seen().is_err(), "nobody reads what this program does");
+    let library = elsewhere.path().join(".env.d");
+    fs::create_dir(&library).expect("a folder");
+    fs::write(library.join("a.so"), "code").expect("a file");
+    fs::remove_file(fixture.root.join(".env")).expect("no link");
+    link(library.join("a.so"), fixture.root.join(".env"));
+    assert!(seen().is_err(), "a program loads this one");
 }
 
 /// A commit of a file inside the cone and two outside it, then a sparse checkout of the cone.
