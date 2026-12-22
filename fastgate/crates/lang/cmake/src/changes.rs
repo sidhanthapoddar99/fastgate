@@ -33,9 +33,10 @@ impl Stamp {
         Self::of_meta(&fs::metadata(path).ok()?)
     }
 
-    /// A folder's times move with every file in it, so a folder only is there or is not.
+    /// A folder's times move with every file in it, and a device has no contents, so each of them
+    /// only is there or is not.
     pub(crate) fn of_meta(meta: &fs::Metadata) -> Option<Self> {
-        if meta.is_dir() {
+        if !meta.is_file() && !meta.is_symlink() {
             return Some(Self(0, (0, 0), None));
         }
         let written = moment(meta.modified().ok()?);

@@ -198,7 +198,9 @@ pub(in crate::commands::native_check) fn check(
             .receipts
             .start_scan(&loaded.root, threads, left_out)
     };
-    let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone()).and_then(start);
+    let started = LeftOut::new(&loaded.root, loaded.project.fastignore.clone())
+        .map(|left_out| left_out.building_in(build_folders.values().cloned()))
+        .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let scheduled = schedule::run(&jobs, (home, project), &mut retained, |job| {
         let capped = loaded

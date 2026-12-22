@@ -69,8 +69,9 @@ pub(crate) struct Asked {
     written: BTreeSet<PathBuf>,
 }
 
-/// The folders whose files are not the project's input: its build folder, and CMake's own files,
-/// which a change of CMake replaces.
+/// The folders whose files are not the project's input: its build folder, CMake's own files, which a
+/// change of CMake replaces, and the kernel's account of the machine, whose files are new at every
+/// look. The devices are no such folder, because a RAM disk with ordinary files lies among them.
 pub(crate) struct Own<'a> {
     pub root: &'a Path,
     pub build: &'a Path,
@@ -79,7 +80,7 @@ pub(crate) struct Own<'a> {
 
 impl Own<'_> {
     fn counts(&self, path: &Path) -> bool {
-        let machine = ["/proc", "/sys", "/dev"];
+        let machine = ["/proc", "/sys"];
         !path.starts_with(self.build)
             && !self.cmake.is_some_and(|cmake| path.starts_with(cmake))
             && !machine.iter().any(|folder| path.starts_with(folder))

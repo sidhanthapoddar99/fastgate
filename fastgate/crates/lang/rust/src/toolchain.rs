@@ -61,6 +61,11 @@ impl Toolchain for Launch {
         ) {
             command.env("PATH", path);
         }
+        // Cargo keeps what it learns about the compiler only when this names the toolchain's folder.
+        // Mise sets the release alone, such as `1.100.1`.
+        if let Some(name) = self.bin.parent().and_then(Path::file_name) {
+            command.env("RUSTUP_TOOLCHAIN", name);
+        }
         command
             .env("RUSTC", self.bin.join("rustc"))
             .env("RUSTC_WRAPPER", "")

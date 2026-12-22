@@ -40,6 +40,11 @@ pub(super) struct Project {
 impl Project {
     /// `None` when this machine cannot build C and C++ with CMake.
     pub(super) fn new(files: &[(&str, &str)]) -> Option<Self> {
+        Self::in_folder(&std::env::temp_dir(), files)
+    }
+
+    /// A project whose checkout lies in `parent`.
+    pub(super) fn in_folder(parent: &Path, files: &[(&str, &str)]) -> Option<Self> {
         for tool in ["cmake", "ctest", "cc", "c++"] {
             let works = Command::new(tool).arg("--version").output();
             if !works.is_ok_and(|out| out.status.success()) {
@@ -47,7 +52,8 @@ impl Project {
                 return None;
             }
         }
-        let sample = Sample::with_home(tempfile::tempdir().expect("a home on disk"));
+        let home = tempfile::tempdir().expect("a home on disk");
+        let sample = Sample::with_home_and_checkout_in(home, parent);
         let tools = tempfile::tempdir().expect("a folder for the compilers");
         for tool in ["cc", "c++"] {
             let note = format!("echo \"$*\" >> '{}'", tools.path().join("calls").display());
@@ -74,7 +80,11 @@ impl Project {
     }
 
     pub(super) fn cxx() -> Option<Self> {
-        Self::new(&[
+        Self::cxx_in(&std::env::temp_dir())
+    }
+
+    pub(super) fn cxx_in(parent: &Path) -> Option<Self> {
+        let files = [
             ("CMakeLists.txt", CXX_LISTS),
             ("limit.h", "#define LIMIT 10\nint limit();\n"),
             (
@@ -85,7 +95,8 @@ impl Project {
                 "limit_test.cpp",
                 "#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n",
             ),
-        ])
+        ];
+        Self::in_folder(parent, &files)
     }
 
     pub(super) fn write(&self, name: &str, text: &str) {

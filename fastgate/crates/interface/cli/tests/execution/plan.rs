@@ -359,8 +359,12 @@ fn resource_changes_and_missing_proof_select_only_the_consumers_and_their_parent
     );
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "resource"]);
+    // Every Git before 2.51 stops at this word, and an answer may not depend on Git's age.
+    let tools = tempfile::tempdir().unwrap();
+    let old = "case \"$*\" in *objectmode*) echo 'fatal: unknown format element: objectmode' >&2; exit 128;; esac";
+    let path = common::fixture::shim(tools.path(), "git", old);
     let selected = || {
-        let (doc, out) = sample.json(&["plan", "--changed", "HEAD"]);
+        let (doc, out) = sample.json_env(&["plan", "--changed", "HEAD"], &[("PATH", &path)]);
         assert_eq!(code(&out), 0, "{doc}");
         let mut got = names(&doc, "targets");
         got.sort();

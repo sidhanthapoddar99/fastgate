@@ -235,6 +235,45 @@ fn a_program_pointed_at_the_checkout_reads_what_the_project_promises() {
     assert_eq!(promised(&narrow), Ok(Configure::FreshCache));
 }
 
+/// The RAM disk lies among the devices, and its files are a project's like any others. A device has
+/// no contents that a configure could rest on, so only its coming and going counts.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_on_the_ram_disk_counts_and_a_devices_times_do_not() {
+    let dir = tempfile::tempdir_in("/dev/shm").expect("a folder on the RAM disk");
+    let root = dir.path();
+    let value = root.join("value");
+    fs::write(&value, "10").expect("a file");
+    let gone = root.join("gone").display().to_string();
+    let pattern = root.join("*.local").display().to_string();
+    let lines: [(&str, usize, &str, &[&str]); 4] = [
+        ("CMakeLists.txt", 1, "file", &["STRINGS", "value", "found"]),
+        ("CMakeLists.txt", 1, "file", &["GLOB", "found", &pattern]),
+        ("CMakeLists.txt", 1, "if", &["EXISTS", &gone]),
+        ("CMakeLists.txt", 1, "if", &["EXISTS", "/dev/null"]),
+    ];
+    seen(root, &lines);
+    let own = Own {
+        root,
+        build: &root.join("build"),
+        cmake: None,
+    };
+    // The call started well after the files were written, or their contents count as not known.
+    let started = (crate::changes::now().0 + 5, 0);
+    let before = tree(root, None).expect("the files");
+    let asked = Asked::read(&root.join("trace.json"), &own, started, before).expect("an answer");
+    let now = || asked.configure(root, None);
+    assert_eq!(now(), Ok(Configure::Keep));
+    assert_eq!(asked.files["/dev/null"], Stamp::of(Path::new("/dev/zero")));
+    fs::write(root.join("new.local"), "").expect("a file");
+    assert_eq!(now(), Ok(Configure::Again));
+    fs::write(&gone, "").expect("a file");
+    assert_eq!(now(), Ok(Configure::FreshCache));
+    fs::remove_file(&gone).expect("no file");
+    fs::write(&value, "11 is another value").expect("an edit");
+    assert_eq!(now(), Ok(Configure::FreshCache));
+}
+
 /// What a project with a configure program started in the checkout, and a promise of
 /// `scripts/**` and `config.h`, records; `before` is called between the snapshot and the record.
 fn promised(root: &Path, build: &Path, before: impl FnOnce()) -> (Asked, Promise) {

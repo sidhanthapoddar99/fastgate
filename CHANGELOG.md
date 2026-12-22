@@ -7,6 +7,11 @@ Gate
 - `fastgate gate`, `lint` and `typecheck` look at their stored passes before they ask the queue. When nothing changed they end at once, also while other runs hold the whole machine. Before, each waited its turn and started a worker only to find the same passes. In `--json`, `lease` is then null, and so are `threads` and `memory_bytes` of `lint` and `typecheck`.
 - `PWD`, `OLDPWD`, `SHLVL` and `INVOCATION_ID` never reach a lint or typecheck tool, on any system. On macOS and Windows a check from another folder or a deeper shell could miss its stored pass.
 
+Runs
+
+- A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
+- With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
+
 ## 0.5.3
 
 Lint and type checks
