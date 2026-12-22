@@ -70,6 +70,7 @@ fn command() -> Command {
         .about("Pick the live view's theme and fastgate's machine-wide settings")
         .long_about(
             "Pick the live view's theme and a few machine-wide settings: the cores tests may use, \
+             whether a run that is alone may use the rest too, the priority of builds and tests, \
              tips after a run, the room for stored passes, and, where the system has them, \
              cleaning old Rust builds and Rust builds in memory. Each choice has its own page: \
              every option says what it means for you, with a sketch of what it does on this \
