@@ -21,6 +21,8 @@ pub enum Fate {
 pub struct Masker {
     /// Longest first, and none is empty.
     secrets: Vec<Vec<u8>>,
+    /// Whether a secret starts with this byte. Most bytes start none, so none is searched for there.
+    starts: [bool; 256],
     mark: &'static str,
     /// The bytes that wait.
     held: Vec<u8>,
@@ -35,8 +37,13 @@ impl Masker {
         secrets.retain(|secret| !secret.is_empty());
         secrets.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         secrets.dedup();
+        let mut starts = [false; 256];
+        for secret in &secrets {
+            starts[usize::from(secret[0])] = true;
+        }
         Self {
             secrets,
+            starts,
             mark,
             held: Vec::new(),
             covered: 0,
@@ -50,7 +57,7 @@ impl Masker {
         let could_start = |at: &usize| {
             let tail = &self.held[*at..];
             let mut longer = self.secrets.iter().take_while(|s| s.len() > tail.len());
-            longer.any(|secret| secret.starts_with(tail))
+            self.starts[usize::from(tail[0])] && longer.any(|secret| secret.starts_with(tail))
         };
         let waits = ((end + 1).saturating_sub(longest)..end).find(could_start);
         self.settle(waits.unwrap_or(end))
@@ -66,7 +73,10 @@ impl Masker {
         let mut decided = Vec::with_capacity(ready);
         for at in 0..ready {
             let tail = &self.held[at..];
-            let secret = self.secrets.iter().find(|secret| tail.starts_with(secret));
+            let mut secrets = self.secrets.iter();
+            let secret = self.starts[usize::from(tail[0])]
+                .then(|| secrets.find(|secret| tail.starts_with(secret)))
+                .flatten();
             let fate = match secret {
                 _ if at < self.covered => Fate::Hidden,
                 Some(_) => Fate::Marked,

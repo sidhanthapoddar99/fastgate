@@ -129,7 +129,7 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
 }
 
 /// The secrets a command's words hold: the value of a flag or a label whose name marks a secret,
-/// and a request header's credentials, as `fastgate_base::secret` names them.
+/// and a request header's credentials, as `fastgate_base::secret` names them. None is empty.
 pub(in crate::commands) fn of_arguments(words: &[&[u8]]) -> Vec<Vec<u8>> {
     let mut secrets = Vec::new();
     let mut flag_before: Option<&[u8]> = None;
@@ -157,6 +157,7 @@ pub(in crate::commands) fn of_arguments(words: &[&[u8]]) -> Vec<Vec<u8>> {
             header_values(&mut secrets, key, value);
         }
     }
+    secrets.retain(|secret| !secret.is_empty());
     secrets
 }
 
@@ -196,6 +197,22 @@ mod tests {
             );
         }
         assert!(!found.iter().any(|known| known == b"8"));
+    }
+
+    #[test]
+    fn an_empty_value_is_no_secret() {
+        for words in [
+            &["--password", ""][..],
+            &["--password", "  "],
+            &["--password="],
+            &["--password=  "],
+        ] {
+            let words: Vec<&[u8]> = words.iter().map(|word| word.as_bytes()).collect();
+            assert_eq!(of_arguments(&words), [] as [Vec<u8>; 0], "{words:?}");
+        }
+        // The quotes of an empty quoted value are text, and what they hold is not.
+        let found = of_arguments(&[b"Authorization: Bearer \"\""]);
+        assert!(!found.is_empty() && found.iter().all(|secret| secret == b"\"\""));
     }
 
     #[test]
