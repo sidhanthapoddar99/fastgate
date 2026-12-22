@@ -50,6 +50,25 @@ fn project() -> (Project, Unit) {
     (p, unit)
 }
 
+/// `--checkers` limits only the checkers, not the threads that read and parse.
+#[test]
+fn each_call_of_the_compiler_with_work_is_told_its_threads() {
+    let (p, unit) = project();
+    p.set(
+        "fake.sh",
+        r#"
+if [ "$1" = "--version" ]; then echo 'Version 7.0.2'; exit 0; fi
+echo "$GOMAXPROCS" >> threads.log
+case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
+echo "$PWD/a.ts"
+"#,
+    );
+    let result = p.run_with(&unit, 1);
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+    let threads = std::fs::read_to_string(p.root().join("app/threads.log")).expect("log");
+    assert_eq!(threads, "1\n1\n1\n");
+}
+
 #[test]
 fn a_verified_config_finding_does_not_count_as_a_checked_source() {
     let (p, unit) = project();

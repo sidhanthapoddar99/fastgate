@@ -123,7 +123,7 @@ fn command(
         name_files(unit, ctx, &cwd, &mut argv)?;
     }
     argv.splice(0..0, ctx.control.front.iter().cloned());
-    let configure = environment(unit, ctx, env, toolchain);
+    let configure = environment(unit, env, toolchain);
     let own;
     let search = match ctx.control.bound.and_then(|bound| bound.search) {
         Some(search) => Some(search),
@@ -196,7 +196,7 @@ fn explicit(cwd: &std::path::Path, path: &std::path::Path) -> Option<String> {
 }
 
 fn start(unit: &Unit, ctx: &Ctx<'_>, command: &Command) -> Result<Output> {
-    process::run(command, ctx.threads, ctx.limit, ctx.control).map_err(|f| failed(unit, f))
+    process::run(command, ctx.limit, ctx.control).map_err(|f| failed(unit, f))
 }
 
 /// The unit's launcher, its program, from its pinned toolchain when it has one, and `words`.
@@ -221,26 +221,16 @@ pub(super) fn command_line(
 
 pub(super) fn environment<'a>(
     unit: &'a Unit,
-    ctx: &'a Ctx<'a>,
     env: &'a [(String, String)],
     toolchain: Option<&'a dyn Toolchain>,
 ) -> impl FnOnce(&mut Command) + 'a {
     move |command| {
-        configure_environment(command, unit.tool, ctx, env);
+        command.envs(env.iter().map(|(key, value)| (key, value)));
+        crate::tools::environment(command, unit.tool);
         if let Some(toolchain) = toolchain {
             toolchain.apply(command);
         }
     }
-}
-
-fn configure_environment(
-    command: &mut Command,
-    tool: fastgate_workspace::check::Tool,
-    ctx: &Ctx<'_>,
-    env: &[(String, String)],
-) {
-    command.envs(env.iter().map(|(key, value)| (key, value)));
-    crate::tools::environment(command, tool, ctx);
 }
 
 /// A check's report and what its exit said.

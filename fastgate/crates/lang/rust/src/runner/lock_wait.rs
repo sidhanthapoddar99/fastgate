@@ -21,12 +21,12 @@ pub(super) fn watched<T>(ctx: &RunCtx<'_>, run: impl FnOnce(Watch) -> T) -> T {
 /// The words Cargo prints before it blocks on its package cache, build or artifact lock.
 const BLOCKED: &[u8] = b"Blocking waiting for file lock";
 
-/// Whether Cargo, which printed `stderr`, waited for another Cargo.
+/// Whether Cargo, which printed `stderr`, waited for a build of another Cargo in the same folder. The
+/// package cache is free again as soon as the other one has read its packages.
 pub(crate) fn blocked(stderr: &str) -> bool {
-    stderr
-        .as_bytes()
-        .windows(BLOCKED.len())
-        .any(|w| w == BLOCKED)
+    let holds = |line: &str| line.as_bytes().windows(BLOCKED.len()).any(|w| w == BLOCKED);
+    let mut lines = stderr.lines();
+    lines.any(|line| holds(line) && !line.ends_with("package cache"))
 }
 
 /// The most of one line kept while it arrives: Cargo's lock line is short, and a longer line is
@@ -97,6 +97,16 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn only_a_wait_for_a_folder_is_a_wait_for_another_build() {
+        let line = |lock: &str| format!("    Blocking waiting for file lock on {lock}\n");
+        assert!(blocked(&line("build directory")));
+        assert!(blocked(&line("artifact directory")));
+        assert!(!blocked(&line("package cache")));
+        assert!(blocked(&(line("package cache") + &line("build directory"))));
+        assert!(!blocked("   Compiling a v0.1.0\n"));
     }
 
     #[test]

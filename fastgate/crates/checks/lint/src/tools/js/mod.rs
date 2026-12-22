@@ -15,7 +15,6 @@ use crate::run::{Ctx, invoke};
 use crate::tool::{Argv, Exit};
 use crate::tools::{PassReads, ThreadLimit};
 use fastgate_workspace::check::{Tool, Unit};
-use std::process::Command;
 
 /// The names that decide how these tools resolve their inputs.
 pub(crate) const RESOLUTION_NAMES: &[&str] = &["package.json", "node_modules"];
@@ -79,7 +78,11 @@ pub(crate) fn thread_limit(tool: Tool, n: &str) -> Option<ThreadLimit> {
         Tool::Oxlint | Tool::Oxfmt | Tool::BunCheck => {
             Some((vec!["--threads".to_owned(), n.to_owned()], Vec::new()))
         }
-        Tool::Tsc => Some((vec!["--checkers".to_owned(), n.to_owned()], Vec::new())),
+        // `--checkers` limits only the checkers; the Go runtime reads this variable for the rest.
+        Tool::Tsc => Some((
+            vec!["--checkers".to_owned(), n.to_owned()],
+            vec![("GOMAXPROCS".to_owned(), n.to_owned())],
+        )),
         _ => None,
     }
 }
@@ -190,14 +193,6 @@ fn printed_policy(stdout: &str) -> Result<Warnings, String> {
             options.max_warnings
         },
     })
-}
-
-/// The variables the tool's process gets besides the thread limit. tsc's native compiler reads
-/// `GOMAXPROCS` for its thread count, which a lane with no CPU placement of its own sets.
-pub(crate) fn environment(command: &mut Command, tool: Tool, ctx: &Ctx<'_>) {
-    if tool == Tool::Tsc && ctx.control.inherit_affinity {
-        command.env("GOMAXPROCS", ctx.threads.max(1).to_string());
-    }
 }
 
 /// Where a JavaScript launcher keeps the tools it installed, beneath a project folder.
