@@ -85,34 +85,51 @@ fn an_unchanged_gate_ends_while_another_run_holds_the_machine() {
     assert!(doc["lease"].is_string(), "{doc:#}");
 }
 
-/// How often the history and the logs hold a run of each target of the gate.
-fn recorded(sample: &Sample) -> (Vec<(String, i64)>, usize) {
-    let home = sample.home.path().join("fastgate");
-    let reader = fastgate_analytics::timings::open_reader_at(&home);
-    let reader = reader.expect("the history opens").expect("a history");
-    let sql = "SELECT target, count(*) FROM target_run GROUP BY target ORDER BY target";
-    let mut statement = reader.connection().prepare(sql).expect(sql);
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
-    let rows = rows.expect(sql).map(|row| row.expect("a count")).collect();
-    let logs = fs::read_dir(home.join("logs")).expect("the logs").flatten();
-    let runs = logs.filter_map(|project| fs::read_dir(project.path().join("logs")).ok());
-    (rows, runs.flatten().count())
+/// The fixture's config with a test target that only an edit of `notes/layout.txt` reaches.
+fn config_with_test_apart() -> String {
+    let (config, _) = CONFIG.split_once("[target.format]").unwrap();
+    let config = config
+        .replace(
+            "command = [\"true\"]\nboundary = 'lane-test'",
+            "command = [\"true\"]\nboundary = 'other'",
+        )
+        .replace("follows = [\"test\"]", "boundary = 'lane-test'");
+    format!("{config}\n[boundary.other]\npaths = ['notes/layout.txt']\n")
+}
+
+/// The folders that the rungs of every gate left in the logs, one for each run of theirs.
+fn rung_runs(sample: &Sample) -> usize {
+    let logs = fs::read_dir(sample.home.path().join("fastgate/logs"));
+    let projects = logs.expect("the logs").flatten();
+    let entries = projects.filter_map(|project| fs::read_dir(project.path()).ok());
+    let runs = entries.flatten().flatten();
+    runs.filter(|run| run.path().is_dir() && run.file_name() != "logs")
+        .count()
 }
 
 /// The look finds passes for every rung but the last. The worker reports them, so the look itself
 /// leaves no run behind.
 #[test]
 fn a_look_that_ends_at_the_last_rung_records_no_run() {
-    let sample = stored("");
-    let (once, logs) = recorded(&sample);
-    assert!(once.iter().all(|(_, count)| *count == 1), "{once:?}");
-    assert!(once.len() > COMMANDS.len(), "{once:?}");
-    sample.write("notes/layout.txt", "ok\nand more\n");
-    let doc = report(&sample, &["gate", "--all"], 0);
-    assert!(doc["lease"].is_string(), "{doc:#}");
-    let (twice, more) = recorded(&sample);
-    assert!(twice.iter().all(|(_, count)| *count == 2), "{twice:?}");
-    assert_eq!(more, 2 * logs);
+    let style = unit_at("style", "lint", "notes/style.txt");
+    let shapes = unit_at("shapes", "check", "notes/shapes.txt");
+    let sample = stored_as(config_with_test_apart() + &style + &shapes);
+    let gate = |edited: &[&str]| {
+        for name in edited {
+            let path = sample.dir.path().join(name);
+            let text = fs::read_to_string(path).unwrap();
+            sample.write(name, &format!("{text}\n"));
+        }
+        let before = rung_runs(&sample);
+        let doc = report(&sample, &["gate", "--changed"], 0);
+        assert!(doc["lease"].is_string(), "{doc:#}");
+        (command(&doc, 0).clone(), rung_runs(&sample) - before)
+    };
+    let (_, runs) = gate(&["notes/style.txt", "notes/shapes.txt"]);
+    assert!(runs > 0);
+    let (style, again) = gate(&["notes/shapes.txt"]);
+    assert!(!style["reused"].is_null(), "{style:#}");
+    assert_eq!(again, runs);
 }
 
 /// Such a unit keeps no pass, so every gate runs it and no gate says green without it.
@@ -130,14 +147,7 @@ fn a_unit_that_always_runs_still_runs_in_an_unchanged_gate() {
 /// change reaches no test, because a target drawn there would end the look before the others.
 #[test]
 fn a_unit_drawn_for_a_sample_by_the_gates_look_runs_fresh_after_the_wait() {
-    let (config, _) = CONFIG.split_once("[target.format]").unwrap();
-    let config = config
-        .replace(
-            "command = [\"true\"]\nboundary = 'lane-test'",
-            "command = [\"true\"]\nboundary = 'other'",
-        )
-        .replace("follows = [\"test\"]", "boundary = 'lane-test'");
-    let config = format!("{config}\n[boundary.other]\npaths = ['notes/layout.txt']\n");
+    let config = config_with_test_apart();
     let style = unit_at("style", "lint", "notes/style.txt");
     let native = |doc: &Value| doc["rungs"][0]["details"]["units"][0]["cache"]["state"].clone();
     let commands = |doc: &Value| command(doc, 0)["cache"]["state"].clone();
