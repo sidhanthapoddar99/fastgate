@@ -1,9 +1,7 @@
 //! What a target's producer is started with and what its faults say, pinned so a change to how
 //! producers start, retire or report shows here first:
 //!
-//! - the words and settings each kind of start composes, in `pins/<io>.txt`, one file per answer
-//!   of "does the manager delegate `io`", because that answer adds a scope property. Only
-//!   the path of the manager's helper depends on the host and is masked;
+//! - the words and settings each kind of start composes, in `pins/words.txt`;
 //! - the fault texts, in `pins/texts.txt`;
 //! - the order of the calls a start makes, on the real `systemd` and `group` units, each in a
 //!   fresh process of this test binary, since retirement there touches every child of the process.
@@ -11,7 +9,7 @@
 //! `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
-use fastgate_exec::isolation::systemd::scope::{self, RunSlice};
+use fastgate_exec::isolation::systemd::scope::RunSlice;
 // The home reports its start and kill faults in these words itself.
 use fastgate_exec::producer::texts as home_texts;
 use std::fmt::Write as _;
@@ -98,8 +96,7 @@ fn producer_snapshot() -> String {
 
 #[test]
 fn a_producer_starts_with_the_pinned_words_and_settings() {
-    let io = if scope::io_available() { "io" } else { "no-io" };
-    golden(&format!("{io}.txt"), &producer_snapshot());
+    golden("words.txt", &producer_snapshot());
 }
 
 fn texts_snapshot() -> String {

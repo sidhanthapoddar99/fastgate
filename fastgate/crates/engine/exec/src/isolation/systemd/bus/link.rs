@@ -11,6 +11,7 @@ use rustix::net::{
     AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect, recv,
     send, socket_with,
 };
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io;
 use std::os::fd::OwnedFd;
@@ -51,7 +52,7 @@ impl Link {
             .map_err(io::Error::other)?;
         let mut first = greeting.into_bytes();
         first.extend_from_slice(hello.data());
-        link.write(&first, end)?;
+        link.write(&mut first.as_slice(), end)?;
         let answer = link.line(end)?;
         if !answer.starts_with(b"OK ") {
             let answer = String::from_utf8_lossy(&answer).into_owned();
@@ -60,19 +61,37 @@ impl Link {
                 answer.trim_end()
             )));
         }
-        let reply = link.reply(&hello, end)?;
-        if reply.message_type() == Type::Error {
+        let replies = link.replies(&[hello], end)?;
+        if replies
+            .iter()
+            .any(|reply| reply.message_type() == Type::Error)
+        {
             return Err(io::Error::other("the bus refused the greeting"));
         }
         Ok(link)
     }
 
-    /// Sends `request` and waits for its reply, which can be an error reply. After a failure the
-    /// link must not be used again, because the reply can still come.
-    pub(super) fn call(&mut self, request: &Message, end: Instant) -> Result<Message, CallError> {
-        // The other side acts on whole messages only, so a request cut short was never made.
-        self.write(request.data(), end).map_err(CallError::Unsent)?;
-        self.reply(request, end).map_err(CallError::Unanswered)
+    /// Sends `requests` in one write and waits for the reply to each, which can be an error reply.
+    /// After a failure the link must not be used again, because a reply can still come.
+    pub(super) fn call(
+        &mut self,
+        requests: &[Message],
+        end: Instant,
+    ) -> Result<Vec<Message>, CallError> {
+        let bytes: Vec<u8> = requests
+            .iter()
+            .flat_map(|request| request.data().iter().copied())
+            .collect();
+        let mut unsent = bytes.as_slice();
+        if let Err(why) = self.write(&mut unsent, end) {
+            // The other side acts on whole messages only, so a request cut short was never made.
+            let first = requests.first().map_or(0, |request| request.data().len());
+            return Err(match bytes.len() - unsent.len() < first {
+                true => CallError::Unsent(why),
+                false => CallError::Unanswered(why),
+            });
+        }
+        self.replies(requests, end).map_err(CallError::Unanswered)
     }
 
     /// Makes every later send on this link fail, as one to a closed bus does.
@@ -81,11 +100,12 @@ impl Link {
         rustix::net::shutdown(&self.socket, rustix::net::Shutdown::Write).expect("shut down");
     }
 
-    fn write(&mut self, mut bytes: &[u8], end: Instant) -> io::Result<()> {
+    /// Sends `bytes`, and leaves in it what did not go out.
+    fn write(&mut self, bytes: &mut &[u8], end: Instant) -> io::Result<()> {
         while !bytes.is_empty() {
             left(end)?;
             match send(&self.socket, bytes, SendFlags::NOSIGNAL) {
-                Ok(sent) => bytes = &bytes[sent..],
+                Ok(sent) => *bytes = &bytes[sent..],
                 Err(Errno::AGAIN) => self.wait(PollFlags::OUT, end)?,
                 Err(Errno::INTR) => {}
                 Err(why) => return Err(why.into()),
@@ -94,10 +114,13 @@ impl Link {
         Ok(())
     }
 
-    /// The reply to `request`. What else the bus sends, such as a signal, is dropped.
-    fn reply(&mut self, request: &Message, end: Instant) -> io::Result<Message> {
-        let serial = request.primary_header().serial_num();
-        loop {
+    /// The reply to each of `requests`, in their order. What else the bus sends, such as a signal,
+    /// is dropped.
+    fn replies(&mut self, requests: &[Message], end: Instant) -> io::Result<Vec<Message>> {
+        let serials = requests.iter().map(|r| r.primary_header().serial_num());
+        let mut waiting: BTreeMap<_, _> = serials.zip(0..).collect();
+        let mut replies = Vec::with_capacity(requests.len());
+        while !waiting.is_empty() {
             self.fill(START, end)?;
             let (_, length) =
                 PrimaryHeader::parse_with_len(&self.received).map_err(io::Error::other)?;
@@ -108,10 +131,15 @@ impl Link {
             let bytes = self.received.drain(..length).collect();
             let message = Message::from_parts(bytes, &mut Vec::new()).map_err(io::Error::other)?;
             let answers = matches!(message.message_type(), Type::MethodReturn | Type::Error);
-            if answers && message.header().reply_serial() == Some(serial) {
-                return Ok(message);
+            let request = (message.header().reply_serial())
+                .filter(|_| answers)
+                .and_then(|serial| waiting.remove(&serial));
+            if let Some(request) = request {
+                replies.push((request, message));
             }
         }
+        replies.sort_by_key(|(request, _)| *request);
+        Ok(replies.into_iter().map(|(_, reply)| reply).collect())
     }
 
     /// One line of the greeting, with its end.

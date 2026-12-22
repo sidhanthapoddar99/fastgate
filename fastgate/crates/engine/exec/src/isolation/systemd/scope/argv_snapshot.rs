@@ -1,8 +1,7 @@
-//! The exact words a target's scope start hands to `systemd-run`, and the startup shell a child
-//! runs without a slice, pinned for a fixed run in `argv_snapshot/<io>.txt`: one file per answer
-//! of "does the manager delegate `io`", because that answer adds a property.
-//! The arguments of the call that makes a run's slice are pinned in `argv_snapshot/run-slice.txt`,
-//! with the claim's random nonce masked. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
+//! The exact words of the startup shell a child runs, in a slice and without one, pinned for a
+//! fixed run in `argv_snapshot/words.txt`. The arguments of the call that makes a run's slice are pinned in
+//! `argv_snapshot/run-slice.txt`, with the claim's random nonce masked, and those of the call that
+//! makes a command's scope in `argv_snapshot/command-scope.txt`. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
 use std::fmt::Write as _;
@@ -66,12 +65,26 @@ fn snapshot() -> String {
 }
 
 #[test]
-fn a_target_scope_starts_with_the_pinned_words() {
-    let io = if io_available() { "io" } else { "no-io" };
+fn a_command_starts_with_the_pinned_words() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/isolation/systemd/scope/argv_snapshot")
-        .join(format!("{io}.txt"));
-    crate::snapshot::check(path, &snapshot(), "the words a target scope starts with");
+        .join("src/isolation/systemd/scope/argv_snapshot/words.txt");
+    crate::snapshot::check(path, &snapshot(), "the words a command starts with");
+}
+
+/// The arguments of the call that puts a command in a scope of its target's slice.
+#[test]
+fn a_commands_scope_starts_with_the_pinned_call() {
+    let target = fixed_run().target(3);
+    let mut out = String::new();
+    for (title, count_io) in [("writes not counted", false), ("writes counted", true)] {
+        let properties = target.scope_properties("fastgate fixture/3", 4242, count_io);
+        let body = bus::submission("wfixture.scope", properties);
+        let text = zbus::Variant::from(zbus::Structure::from(body)).to_string();
+        let _ = writeln!(out, "== {title}\n{}\n", text.replace("), (", "),\n("));
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/isolation/systemd/scope/argv_snapshot/command-scope.txt");
+    crate::snapshot::check(path, &out, "the command scope start call");
 }
 
 /// The arguments of the run slice's start call in GVariant text form, one property a line.
@@ -82,7 +95,8 @@ fn run_slice_snapshot(bind_scope: Option<&str>) -> String {
         .strip_prefix("fast-gate runner ")
         .and_then(|rest| rest.split_once(' '))
         .map_or("", |(nonce, _)| nonce);
-    let body = super::start::submission(claim.name(), &description, bind_scope);
+    let properties = super::start::slice_properties(&description, bind_scope);
+    let body = bus::submission(claim.name(), properties);
     let text = zbus::Variant::from(zbus::Structure::from(body)).to_string();
     format!(
         "{}\n",

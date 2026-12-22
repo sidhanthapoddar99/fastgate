@@ -45,7 +45,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(50);
 /// Sends one `SIGTERM` to the owned tree and waits up to `grace`, counted from here, for it to
 /// empty on kernel events. Returns `true` when the tree is already empty, or `false` when the
 /// caller must escalate to `SIGKILL`.
-pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, grace: Duration) -> bool {
+pub(super) fn stop_tree(home: Option<&scope::RunHome>, grace: Duration) -> bool {
     let deadline = Instant::now() + grace;
     super::linux::reap_exited_children();
     if grace.is_zero() {
@@ -54,11 +54,13 @@ pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, grace: Duration) -> boo
     let Ok(sigchld) = SigchldPipe::open() else {
         return false;
     };
+    // No new slice gets work once a stop has begun.
+    let slices = home.map_or_else(Vec::new, scope::RunHome::slices);
     let mut tree = RunTree {
-        slice,
+        events: slices.iter().filter_map(open_events).collect(),
+        slices,
         deadline,
         sigchld,
-        events: slice.and_then(open_events),
     };
     fastgate_base::bounded_io::within(Some(deadline), || stop_until(&mut tree, deadline))
 }
@@ -94,18 +96,26 @@ fn stop_until(tree: &mut impl Tree, deadline: Instant) -> bool {
     }
 }
 
-struct RunTree<'a> {
-    slice: Option<&'a scope::RunSlice>,
+struct RunTree {
+    slices: Vec<scope::RunSlice>,
     deadline: Instant,
     sigchld: SigchldPipe,
-    events: Option<File>,
+    /// The `cgroup.events` of each slice that is still there.
+    events: Vec<File>,
 }
 
-impl Tree for RunTree<'_> {
+impl Tree for RunTree {
     fn left(&mut self, looks: &mut Looks) -> Left {
         self.sigchld.drain();
         super::linux::reap_exited_children();
-        if !cgroup_empty(&mut self.events) || !super::children().is_empty() {
+        // Each file is read, because one whose change nobody read ends the next wait at once.
+        let mut occupied = false;
+        self.events.retain_mut(|events| {
+            let populated = populated(events);
+            occupied |= populated == Some(true);
+            populated.is_some()
+        });
+        if occupied || !super::children().is_empty() {
             return looks.running();
         }
         if tree::no_children() == Ok(true) {
@@ -115,11 +125,11 @@ impl Tree for RunTree<'_> {
     }
 
     fn ask(&mut self) {
-        signal_all(self.slice, self.deadline);
+        signal_all(&self.slices, self.deadline);
     }
 
     fn wait(&mut self, limit: Duration) -> bool {
-        wait_event(&self.sigchld, self.events.as_ref(), limit)
+        wait_event(&self.sigchld, &self.events, limit)
     }
 }
 
@@ -139,22 +149,15 @@ fn read_events(file: &mut File) -> io::Result<String> {
     Ok(text)
 }
 
-fn cgroup_empty(events: &mut Option<File>) -> bool {
-    let Some(file) = events.as_mut() else {
-        return true;
-    };
-    match read_events(file) {
-        Ok(text) => cgroup::populated(&text) == Some(false),
-        Err(err)
-            if matches!(
-                Errno::from_io_error(&err),
-                Some(Errno::NOENT | Errno::NODEV)
-            ) =>
-        {
-            *events = None;
-            true
-        }
-        Err(_) => false,
+/// Whether the slice behind `events` holds a process, or `None` once the slice is gone. One that
+/// cannot be read may hold one.
+fn populated(events: &mut File) -> Option<bool> {
+    match read_events(events) {
+        Ok(text) => Some(cgroup::populated(&text) != Some(false)),
+        Err(err) => match Errno::from_io_error(&err) {
+            Some(Errno::NOENT | Errno::NODEV) => None,
+            _ => Some(true),
+        },
     }
 }
 
@@ -203,11 +206,11 @@ impl Looks {
 
 /// Sends `SIGTERM` once to each process the stop waits for: the slice's, and each live descendant,
 /// such as a database's build script, which runs beside the slice.
-fn signal_all(slice: Option<&scope::RunSlice>, deadline: Instant) {
+fn signal_all(slices: &[scope::RunSlice], deadline: Instant) {
     let direct = super::children();
     let missed = ask_all(
         deadline,
-        || running(slice, deadline),
+        || running(slices, deadline),
         |pid| {
             members::signal_descendants_best_effort([pid], Signal::TERM)
                 .1
@@ -251,38 +254,26 @@ fn ask_all(
     missed
 }
 
-fn running(slice: Option<&scope::RunSlice>, deadline: Instant) -> BTreeSet<u32> {
+fn running(slices: &[scope::RunSlice], deadline: Instant) -> BTreeSet<u32> {
     let mut pids: BTreeSet<u32> = super::children()
         .into_iter()
         .filter_map(|pid| u32::try_from(pid).ok())
         .collect();
-    if let Some(slice) = slice
-        && let Ok(in_slice) = slice_members::members(&slice.dir)
-    {
-        pids.extend(in_slice);
+    for slice in slices {
+        pids.extend(slice_members::members(&slice.dir).into_iter().flatten());
     }
     pids.extend(tree::look_until(deadline).live);
     pids
 }
 
-fn wait_event(sigchld: &SigchldPipe, events: Option<&File>, remaining: Duration) -> bool {
+fn wait_event(sigchld: &SigchldPipe, events: &[File], remaining: Duration) -> bool {
     let Ok(timeout) = Timespec::try_from(remaining) else {
         return false;
     };
-    let result = match events {
-        Some(file) => {
-            let mut fds = [
-                PollFd::new(&sigchld.rx, PollFlags::IN),
-                PollFd::new(file, PollFlags::PRI | PollFlags::ERR),
-            ];
-            poll(&mut fds, Some(&timeout))
-        }
-        None => {
-            let mut fds = [PollFd::new(&sigchld.rx, PollFlags::IN)];
-            poll(&mut fds, Some(&timeout))
-        }
-    };
-    matches!(result, Ok(_) | Err(Errno::INTR))
+    let mut fds = vec![PollFd::new(&sigchld.rx, PollFlags::IN)];
+    let changed = PollFlags::PRI | PollFlags::ERR;
+    fds.extend(events.iter().map(|file| PollFd::new(file, changed)));
+    matches!(poll(&mut fds, Some(&timeout)), Ok(_) | Err(Errno::INTR))
 }
 
 #[cfg(test)]

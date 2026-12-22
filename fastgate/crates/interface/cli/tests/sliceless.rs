@@ -206,7 +206,7 @@ mod tests {
 mod linux {
     use super::*;
 
-    /// What hides the user's systemd manager: no `systemd-run` to find and no socket to reach.
+    /// What hides the user's systemd manager: no `busctl` to find and no socket to reach.
     fn hidden(place: &Place) -> Vec<(&'static str, PathBuf)> {
         let bin = place.path("bin");
         fs::create_dir(&bin).expect("fixture folder");
