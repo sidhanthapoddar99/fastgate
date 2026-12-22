@@ -1,5 +1,6 @@
 //! Cargo chooses the build targets. Only a finished build with per-package coverage can pass.
 
+pub(crate) mod configs;
 mod dependencies;
 mod driver;
 mod folder;
@@ -59,7 +60,13 @@ pub fn run(
         words.push(own.clone());
         asked.insert(own);
     }
-    let linked = linked(unit, ctx, &launch, &workspace.workspace_root, &asked)?;
+    let configs = configs(unit, ctx, &workspace.workspace_root, &packages)?;
+    let kind = driver::Kind {
+        workspace: &workspace.workspace_root,
+        asked: &asked,
+        configs: &configs,
+    };
+    let linked = linked(unit, ctx, &launch, &kind)?;
     let target_dir = build_dir(unit, ctx, &workspace.workspace_root)?;
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
@@ -67,7 +74,7 @@ pub fn run(
     let (out, guard_report, waited) = guarded_clippy(
         unit,
         ctx,
-        (&launch, &linked),
+        (&launch, &linked, &configs),
         &workspace,
         &target_dir,
         &words,
@@ -140,7 +147,7 @@ pub fn run(
 fn guarded_clippy(
     unit: &Unit,
     ctx: &Ctx<'_>,
-    (launch, linked): (&Launch, &driver::Linked<'_>),
+    (launch, linked, configs): (&Launch, &driver::Linked<'_>, &configs::Configs),
     workspace: &Workspace,
     target_dir: &str,
     words: &[String],
@@ -155,6 +162,7 @@ fn guarded_clippy(
     let compiler = clippy_compiler(unit, ctx, launch);
     let mut guard = Session::begin_for_clippy(workspace, Path::new(target_dir));
     guard.compiler = compiler;
+    guard.clippy_configs = configs.clone();
     let failed = |why: String| invoke::unreadable(unit, &why);
     let waited = std::cell::Cell::new(false);
     let call = || {
@@ -190,6 +198,10 @@ fn guarded_clippy(
     }
     guard.record();
     drop(retry_lock);
+    if guard.without_config {
+        let why = "read another clippy.toml than the one that was there before, or none";
+        return Err(invoke::unreadable(unit, why));
+    }
     if let Some(reads) = ctx.control.build_reads {
         let read = guard.observed_inputs();
         reads.keep(unit, read.into_compiled_inputs(&BTreeSet::new()));
@@ -253,22 +265,30 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
     }
 }
 
+/// The config that Clippy takes for each of `packages`, before Cargo starts.
+fn configs(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    workspace: &Path,
+    packages: &[&Package],
+) -> invoke::Result<configs::Configs> {
+    let named = crate::inputs::clippy_dirs(unit, ctx.root, workspace)
+        .map_err(|why| invoke::unreadable(unit, &why))?;
+    let folders = packages
+        .iter()
+        .filter_map(|package| package.manifest_path.parent());
+    Ok(configs::Configs::of(folders, &named))
+}
+
 /// Clippy's front end with a driver path for what `unit` asks for, so that no other call's build
 /// answers for it.
 fn linked<'a>(
     unit: &Unit,
     ctx: &Ctx<'_>,
     launch: &'a Launch,
-    workspace: &Path,
-    asked: &BTreeSet<String>,
+    kind: &driver::Kind<'_>,
 ) -> invoke::Result<driver::Linked<'a>> {
     let failed = |why: String| invoke::unreadable(unit, &why);
-    let configs = crate::inputs::clippy_configs(unit, ctx.root, ctx.project_files);
-    let kind = driver::Kind {
-        workspace,
-        asked,
-        configs: &configs.map_err(failed)?,
-    };
     let none = |why| failed(format!("could not place Clippy's driver: {why}"));
     let real = driver::real(launch).map_err(none)?;
     let folder = home_dir(unit, ctx, &kind.name(&real).map_err(failed)?)?;

@@ -10,6 +10,7 @@
 //! Clippy's front end chooses the driver's path itself, and starts the Cargo that `CARGO` names. This
 //! program takes that place: it puts the link where the driver was, and becomes the real Cargo.
 
+use super::configs::Configs;
 use crate::toolchain::Launch;
 use fastgate_base::env::CLIPPY_DRIVER_ENV;
 use fastgate_lint::language::Toolchain;
@@ -29,8 +30,7 @@ pub(super) struct Kind<'a> {
     pub workspace: &'a Path,
     /// The words that select the packages.
     pub asked: &'a BTreeSet<String>,
-    /// Every file that Clippy may take its config from, there or not.
-    pub configs: &'a BTreeSet<PathBuf>,
+    pub configs: &'a Configs,
 }
 
 impl Kind<'_> {
@@ -47,36 +47,15 @@ impl Kind<'_> {
         for word in self.asked {
             add(word.as_bytes());
         }
-        for config in self.configs {
-            let (state, text) = match state(config) {
-                Ok(there) => there,
-                Err(why) if absent(&why) => continue,
-                Err(why) => return Err(format!("could not read {}: {why}", config.display())),
-            };
+        for config in self.configs.files() {
+            let text = std::fs::read(config)
+                .map_err(|why| format!("could not read {}: {why}", config.display()))?;
             add(config.as_os_str().as_encoded_bytes());
-            add(state.as_bytes());
             add(&text);
         }
         let key = key.finalize();
         Ok(format!("clippy-{}", fastgate_base::hex::encode(&key[..16])))
     }
-}
-
-/// What a config is now: its text, and the stamps of its name and of its file. A config that was
-/// away while Cargo built is another one when it comes back, so that build does not answer for it.
-/// Windows tells no change time, so there a file moved away and back looks the same.
-fn state(config: &Path) -> std::io::Result<(String, Vec<u8>)> {
-    use fastgate_base::fs::inspect::Identity;
-    let name = Identity::from_path(config, &std::fs::symlink_metadata(config)?)?;
-    let mut file = std::fs::File::open(config)?;
-    let mut text = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut text)?;
-    Ok((format!("{name:?} {:?}", Identity::from_file(&file)?), text))
-}
-
-fn absent(why: &std::io::Error) -> bool {
-    use std::io::ErrorKind::{NotADirectory, NotFound};
-    matches!(why.kind(), NotFound | NotADirectory)
 }
 
 /// The driver of the toolchain in the spelling that Clippy's front end gives it: beside the front
@@ -185,11 +164,11 @@ mod tests {
     fn each_kind_of_call_has_a_name_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("clippy.toml");
-        let configs = BTreeSet::from([dir.path().join("a/clippy.toml"), config.clone()]);
         let words = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect();
         let (all, one): (BTreeSet<String>, _) = (words(&["--workspace"]), words(&["--package=a"]));
         let name = |driver: &str, workspace: &str, asked| {
-            let (workspace, configs) = (Path::new(workspace), &configs);
+            let configs = &Configs::of([dir.path()].into_iter(), &BTreeSet::new());
+            let workspace = Path::new(workspace);
             let kind = Kind {
                 workspace,
                 asked,
