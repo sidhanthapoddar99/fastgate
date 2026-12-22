@@ -254,7 +254,11 @@ pub(crate) fn lease_unit(
     root: &Path,
     dir: PathBuf,
 ) -> Option<fastgate_exec::isolation::Unit> {
-    fastgate_exec::isolation::Unit::enclosing_lease_slice(dir, lease.slice_applied(root))
+    fastgate_exec::isolation::Unit::enclosing_lease_slice(
+        dir,
+        lease.slice_applied(root),
+        lease.is_own_command(),
+    )
 }
 
 /// The words for a refusal of a command inside its lease: `guard` for a required guard the lease

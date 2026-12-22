@@ -217,3 +217,83 @@ budget = "60s"
     let out = sample.run(&["queue", "exec", "--threads", "2", "--", "sh", "-c", &both]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
 }
+
+/// Two runs in one queued shell, one of them with a detached child. The shell keeps the lease alive
+/// when a run is killed, so only that run's own records can end what it left.
+#[test]
+fn a_run_killed_in_a_shared_lease_is_cleaned_up_while_the_lease_lives() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &crate::common::bounded(
+            r#"
+[target.killed]
+runner = "command"
+command = ["sh", "-c", "setsid sleep 600 </dev/null >/dev/null 2>&1 & echo $! > detached.tmp; echo $$ > leader.pid; mv detached.tmp detached.pid; while [ ! -e release-killed ]; do sleep 0.05; done"]
+budget = "60s"
+
+[target.other]
+runner = "command"
+command = ["sh", "-c", "touch other-started; while [ ! -e release-other ]; do sleep 0.05; done"]
+budget = "60s"
+
+[target.quick]
+runner = "command"
+command = ["true"]
+budget = "30s"
+"#,
+        ),
+    );
+    commit(sample.dir.path(), "a run killed in a shared lease");
+    let at = |name: &str| sample.dir.path().join(name);
+    let fastgate = env!("CARGO_BIN_EXE_fastgate");
+    let both = format!(
+        "'{fastgate}' run killed & echo $! > coordinator.tmp; mv coordinator.tmp coordinator.pid; \
+         '{fastgate}' run other"
+    );
+    let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
+    let mut shell = sample
+        .command()
+        .args(["queue", "exec", "--threads", "2", "--", "sh", "-c", &both])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn the shared lease");
+    let started = Instant::now() + ARRIVES;
+    while !(at("detached.pid").exists() && at("other-started").exists()) {
+        assert!(Instant::now() < started, "both targets start");
+        assert!(shell.try_wait().expect("poll the shell").is_none());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let who = |file: &str| {
+        let pid = fs::read_to_string(at(file)).expect("read a pid");
+        Identity::of(pid.trim().parse().expect("a pid"))
+            .expect("read an identity")
+            .expect("a live process")
+    };
+    let (coordinator, leader) = (who("coordinator.pid"), who("leader.pid"));
+    let detached = who("detached.pid");
+    guard.sleeper_pid = Some(detached.pid);
+
+    let pid = Pid::from_raw(coordinator.pid as i32).expect("a pid");
+    kill_process(pid, Signal::KILL).expect("SIGKILL one coordinator");
+    // The command ends too, so nothing but the unit still names the detached child.
+    fs::write(at("release-killed"), "").expect("let the command end");
+    assert_exits_within(&leader, ARRIVES, "the killed run's command");
+
+    let next = sample.run(&["run", "quick", "--json"]);
+    assert_eq!(next.status.code(), Some(0), "{next:?}");
+    assert_exits_within(&detached, ARRIVES, "the killed run's detached child");
+    guard.sleeper_pid = None;
+    assert!(
+        shell.try_wait().expect("poll the shell").is_none(),
+        "the other run and the shell go on"
+    );
+    fs::write(at("release-other"), "").expect("let the other run end");
+    let ended = shell.wait().expect("the shell ends");
+    assert_eq!(ended.code(), Some(0), "the other run passes");
+}

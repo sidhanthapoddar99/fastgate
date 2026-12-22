@@ -21,7 +21,10 @@ pub(in crate::isolation) fn create_slice(
 ) -> Result<Unit, CreateFault> {
     refuse_slice(spec)?;
     let deadline = spec.deadline;
+    // A lease that outlives this process gets no targets of its own: were this process killed, only
+    // the claim on a slice of the run's own lets the next sweep end what it left.
     let lease = parent
+        .filter(|parent| parent.ends_with_us())
         .and_then(Unit::dir)
         .and_then(|dir| LeaseHome::of(&spec.name.registration, dir));
     let slice = owned::prepare_slice(|| {
