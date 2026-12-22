@@ -94,7 +94,7 @@ impl Damaged {
 }
 
 /// Everything in the queue now.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Scan {
     pub leases: Vec<Live>,
     /// Waiting runs that checked the queue within [`STALL_MS`].

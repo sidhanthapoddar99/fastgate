@@ -54,7 +54,10 @@ impl Room {
         }
         let free = u64::try_from(self.available_to(t)).map(|free| bound.unwrap_or(free).min(free));
         match free {
-            Ok(free) if free >= asked - asked / 4 => asked.min(free).max(growth.min_memory),
+            Ok(free) if free >= asked - asked / 4 => {
+                let least = growth.min_memory.max(growth.known.min(asked));
+                asked.min(free).max(least)
+            }
             _ => asked,
         }
     }

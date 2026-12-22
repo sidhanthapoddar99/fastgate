@@ -7,7 +7,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 /// Each fastgate process's `git -C` calls, by the process that started them.
-fn calls_by_process(log: &Path) -> BTreeMap<String, Vec<String>> {
+pub(super) fn calls_by_process(log: &Path) -> BTreeMap<String, Vec<String>> {
     let mut by_process = BTreeMap::<String, Vec<String>>::new();
     for line in fs::read_to_string(log).unwrap_or_default().lines() {
         let (process, call) = line.split_once(' ').unwrap();
@@ -50,9 +50,9 @@ fn assert_budgets(run: &str, log: &Path) {
     }
 }
 
-#[test]
-fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
-    let mut f = Fixture::new();
+/// Puts a `git` first on the search path of `f` that logs each call of fastgate's own, and gives
+/// its folder and the log.
+pub(super) fn log_git(f: &mut Fixture) -> (tempfile::TempDir, std::path::PathBuf) {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("calls");
     let git = FIXTURE_PATH
@@ -68,6 +68,13 @@ fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
     );
     write_script(&bin.path().join("git"), &script);
     f.search = format!("{}:{FIXTURE_PATH}", bin.path().display()).into();
+    (bin, log)
+}
+
+#[test]
+fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
+    let mut f = Fixture::new();
+    let (_bin, log) = log_git(&mut f);
     f.run("one");
     assert_budgets("fresh run", &log);
     fs::remove_file(&log).unwrap();

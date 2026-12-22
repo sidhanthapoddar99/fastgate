@@ -98,7 +98,10 @@ impl Starter<'_> {
             (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
         }
         let role = launch_role(work, graph);
-        let history = forecast::load(queue, work, &mut request)?;
+        let (history, why) = forecast::load(queue, work, &mut request)?;
+        if let Some(why) = why {
+            self.ctx.admission.asks_memory_because(&request.run, why);
+        }
         self.runner = crate::commands::db::workers::require_room(
             work.loaded,
             &work.picked.targets,
@@ -173,7 +176,8 @@ impl Starter<'_> {
         if let Some(Err(why)) = &lane {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
-        let lease = admitted.map_err(queue_fault)?;
+        let lease =
+            admitted.map_err(|fault| queue_fault(ctx.admission.not_admitted(&asked.run, fault)))?;
         Ok(Continue(Grant {
             lease,
             lane,
@@ -300,9 +304,11 @@ impl Starter<'_> {
         mut warnings: Vec<Diagnostic>,
     ) -> Result<Outcome, Failure> {
         super::sweep_after_worker(&finished.0, &mut warnings);
+        let config = &self.work.loaded.config;
+        let limit = fastgate_run::session::start_budget(config, &self.work.picked.targets);
         let next_ask = forecast::after_stop(
             self.queue,
-            &grant.asked,
+            (&grant.asked, limit),
             history.as_ref(),
             &finished.0,
             &grant.lease,
@@ -332,7 +338,7 @@ impl Starter<'_> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
         if !work.audit {
-            forecast::record(history, &finished, judged);
+            forecast::record(history, &finished, judged, &work.picked.targets);
         }
         if let Some(timing) = &mut timings
             && let [target] = work.picked.targets.as_slice()

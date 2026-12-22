@@ -130,7 +130,9 @@ pub(crate) fn plan_budget(
     }
     let mut refused = Vec::new();
     let mut waiters = Vec::new();
+    let boot_ms = crate::clock::boot_ms();
     for mut ticket in tickets {
+        ticket.lapse(boot_ms);
         let own = caller == Some(&ticket.run);
         let run = ticket.run.clone();
         ticket = match super::within::project_claim(ticket, scan) {
@@ -171,7 +173,7 @@ pub(crate) fn plan_budget(
         machine,
         &charged,
         &waiters,
-        crate::clock::boot_ms(),
+        boot_ms,
         &scan.child_rooms,
     );
     plan.entries.extend(refused);
@@ -356,7 +358,7 @@ mod tests {
                 .plan_with(
                     &admission,
                     &ticket,
-                    schedule::Patience::Since(0),
+                    (schedule::Patience::Since(0), false),
                     &crate::disk::ProbeSet::default(),
                 )
                 .expect("read MemAvailable");
@@ -387,7 +389,12 @@ mod tests {
             let admission = queue.store.admission().expect("admission");
             let disk = crate::disk::ProbeSet::default();
             queue
-                .plan_with(&admission, ticket, schedule::Patience::Since(0), &disk)
+                .plan_with(
+                    &admission,
+                    ticket,
+                    (schedule::Patience::Since(0), false),
+                    &disk,
+                )
                 .expect("a live machine");
             queue.store.root().join("cpu.json").exists()
         };

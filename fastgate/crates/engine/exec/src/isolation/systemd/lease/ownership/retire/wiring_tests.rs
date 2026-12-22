@@ -2,6 +2,7 @@ use super::*;
 use crate::rerun;
 use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::fs::{self, File};
+use std::time::Duration;
 
 const MODE: &str = "FG_TEST_PINNED_STOP_CONFLICT";
 const INVOCATION: &str = "123456789abcdef0123456789abcdef0";
