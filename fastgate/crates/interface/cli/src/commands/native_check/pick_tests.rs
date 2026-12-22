@@ -142,7 +142,7 @@ fn fastignore_prunes_incidental_inventory_but_keeps_readers_and_config() {
     ];
     loaded.project.fastignore =
         fastgate_workspace::config::FastIgnore::parse(project_rules.into()).unwrap();
-    let pick = super::full(Kind::Lint, &loaded, &files, &files).unwrap();
+    let pick = super::full(Kind::Lint, &loaded, &files, &files);
     assert_eq!(pick.files, ["app/a.py", "fastgate.toml", "app/.fastignore"]);
     assert_eq!(pick.tracked, pick.files);
     assert!(pick.configuration.contains("app/.fastignore"));

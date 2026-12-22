@@ -7,7 +7,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
     Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
-    for_rung_with_inputs_and_configs, select_checks, with_unseen,
+    for_rung_with_inputs_and_configs, with_unseen,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +52,7 @@ pub(super) fn selected<'a>(
     if unsure.is_some() {
         return select(None);
     }
-    let plan = select_checks(compiled, changes)?;
+    let plan = fastgate_workspace::select::select(compiled, changes)?;
     if changes.paths.len() == 1
         && changes.outside.is_empty()
         && let Ok(picks) = select(Some(&plan))
@@ -185,10 +185,7 @@ fn planned(kind: Kind, loaded: &Loaded, unit: Planned, global: &BTreeSet<String>
     let full = kind.whole_unit()
         || tool == fastgate_workspace::check::Tool::Clippy
         || unit.reasons.iter().any(|r| match r.why {
-            Why::Unowned
-            | Why::OutsideRoot
-            | Why::NoTargetReached { .. }
-            | Why::FullRun
+            Why::FullRun
             | Why::UnverifiedInput
             | Why::Unseen { .. }
             | Why::TrackedLinkChanged

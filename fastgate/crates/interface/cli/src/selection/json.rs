@@ -12,8 +12,6 @@ pub(crate) fn outcome(o: Outcome) -> &'static str {
     match o {
         Outcome::FullRun => "full-run",
         Outcome::Selected => "selected",
-        Outcome::Unowned => "unowned",
-        Outcome::NoTargetReached => "no-target-reached",
         Outcome::AllIgnored => "all-ignored",
         Outcome::NothingChanged => "nothing-changed",
     }
@@ -82,11 +80,6 @@ pub(crate) fn reason(r: &Reason) -> Value {
             }
             Why::Selects { rule, owner, via } => {
                 ("selects", Some(rule), Some(owner), via.as_slice(), None)
-            }
-            Why::Unowned => ("unowned", None, None, &[], None),
-            Why::OutsideRoot => ("outside-root", None, None, &[], None),
-            Why::NoTargetReached { rule, owner } => {
-                ("no-target-reached", Some(rule), owner.as_deref(), &[], None)
             }
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),

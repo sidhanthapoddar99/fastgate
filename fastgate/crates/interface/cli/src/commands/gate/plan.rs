@@ -215,7 +215,8 @@ impl Inputs {
                     .and_then(|pick| pick.require_gate_coverage(&self.checked))
             }
             Scope::All { tracked } => {
-                pick::full(kind, &self.checked, &self.repo.first_files()?, tracked)
+                let files = self.repo.first_files()?;
+                Ok(pick::full(kind, &self.checked, &files, tracked))
             }
         }
     }
@@ -235,8 +236,8 @@ impl Inputs {
             Scope::All { tracked } => {
                 let files = self.repo.first_files()?;
                 Ok([
-                    pick::full(Kind::Lint, &self.checked, &files, tracked)?,
-                    pick::full(Kind::Typecheck, &self.checked, &files, tracked)?,
+                    pick::full(Kind::Lint, &self.checked, &files, tracked),
+                    pick::full(Kind::Typecheck, &self.checked, &files, tracked),
                 ])
             }
         }

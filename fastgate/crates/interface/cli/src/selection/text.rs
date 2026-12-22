@@ -49,11 +49,6 @@ pub(crate) fn reason(r: &Reason) -> String {
                 steps(owner, via)
             )
         }
-        Why::Unowned => format!("{path}: outside all boundary paths"),
-        Why::OutsideRoot => {
-            format!("{path}: outside the project root")
-        }
-        Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::ToolConfig => format!("{path}: tool config changed"),
         Why::UnverifiedInput => format!("{path}: no earlier input state is available"),
         Why::Unseen { by, kept_by } => unseen(path, *by, kept_by.as_ref()),
@@ -118,17 +113,6 @@ fn unseen(path: &str, by: Unseen, kept_by: Option<&Pattern>) -> String {
     }
 }
 
-/// Why a path that was meant to select a target selected none.
-fn no_target(path: &str, rr: &RuleRef, owner: Option<&str>) -> String {
-    match owner {
-        Some(owner) => format!("{path}: {} → `{owner}` reaches no target", rule(rr)),
-        None => format!(
-            "{path}: {} ignores it and only opt-in targets read it",
-            rule(rr)
-        ),
-    }
-}
-
 fn target(out: &mut String, compiled: &Compiled, times: &Times, p: &Planned, note: &str) {
     let t = &compiled.model().targets[&p.name];
     let last = times.get(&p.name).map_or_else(
@@ -161,9 +145,6 @@ fn verdict(plan: &Plan) -> String {
     match plan.outcome {
         Outcome::FullRun => format!("{n} target(s): the full run"),
         Outcome::Selected => format!("{n} target(s) from {} changed path(s)", plan.paths.len()),
-        Outcome::Unowned | Outcome::NoTargetReached => {
-            format!("{n} target(s) reached by the changes")
-        }
         Outcome::AllIgnored => {
             "no target: every changed path is ignored, so a run passes with exit 0".into()
         }
