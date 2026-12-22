@@ -1,13 +1,18 @@
 # Changelog
 
+## 0.6.2
+
+Gate
+
+- **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Such a folder is one fastgate never opens, for example one under `.cswap`. The tools of these units now get the `PATH` that tests already get: without such folders, and without missing, empty and repeated ones. Before, the first gate of a second session ran them all again: 3.3 s instead of 0.4 s on vite. Each of these units runs once more after the update.
+- When only such a folder holds the program that one of these units starts first, the unit ends with exit 3 and names the folder. Before, it ended with "the native launch inputs could not be verified", or ran without keeping a pass.
+
 ## 0.6.1
 
 Gate
 
 - **A repo without Go no longer ends as "could not run" (FG6024, "`go env GOFLAGS` did not succeed")** when a script only names `go` and a version manager left a `go` that answers nothing. It happened to a gate that got one thread. Now only a command that is `go` itself stops there. A script runs with its `GOFLAGS` as they were, and a warning says so.
-- **Lint and typecheck units keep their pass when `PATH` starts with a folder fastgate never opens**, such as the one an agent session adds under `.cswap`. Before, tools that start with `env node` ran in every gate, and with them every target with `cache-inputs = "never"`: one unchanged gate took 8.4 s instead of 1.7 s. fastgate asks such a folder only whether the program is there.
-- **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Their tools now get the `PATH` that tests already get: without folders fastgate never opens, and without missing, empty and repeated ones. When only such a folder holds the program a unit starts first, the unit ends with exit 3 and names the folder. Each of these units runs once more after the update.
-- **A target with a `[database]` keeps its pass when `PATH` starts with such a folder.** Its database was counted as another one when `build-template` starts a program by its bare name, such as `sh`, so the target ran again.
+- **Lint and typecheck units keep their pass when `PATH` starts with a folder fastgate never opens**, such as the one an agent session adds under `.cswap`. Before, tools that start with `env node` ran in every gate, and with them every target with `cache-inputs = "never"`: one unchanged gate took 8.4 s instead of 1.7 s. fastgate asks such a folder only whether the program is there. When it is, the unit keeps no pass, as before.
 - **A green gate now says in its text why something ran**, with one line for all targets and units that share the reason, such as `api-clippy, api-rustfmt and 5 more ran: there is no matching verified pass (environment variables changed: PATH)`. Before, only `--json` had it.
 - **`fastgate why` explains lint, format and typecheck units.** Before, it said that no such target exists (FG6029), and for TypeScript it named only the checker. In `--json`, `cache` holds the last decision.
 - The FG4024 warning, which offers `cache-inputs = "never"`, no longer appears for targets that already set it.
