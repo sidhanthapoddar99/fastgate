@@ -42,7 +42,7 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 | The message says | Do this |
 |---|---|
 | the next run waits up to `<time>` for `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
-| the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
+| the run, or an earlier run, already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
 ## Check the machine: `fastgate doctor`

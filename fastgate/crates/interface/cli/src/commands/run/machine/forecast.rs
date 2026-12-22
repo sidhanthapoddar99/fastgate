@@ -133,24 +133,33 @@ pub(super) fn after_stop(
     let most = queue.most_memory(asked).ok()?;
     let cap = lease.runner_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
+    // The next run goes by all that earlier ones showed, not by this stop alone.
+    let least = cap.max(history.map_or(0, |history| history.least(u64::MAX)));
+    let wants = history.and_then(WorkloadHistory::wants).unwrap_or(0);
     // Services beside the runner take their part of what the run may get.
-    if !fastgate_queue::worth_waiting(lease.memory(), most) {
+    let services = lease.external_memory();
+    if !fastgate_queue::worth_waiting(least.saturating_add(services), most) {
+        let who = if least > cap {
+            "an earlier run"
+        } else {
+            "the run"
+        };
         return Some(format!(
-            "the run already had {}, about the most its limits allow. Run it on fewer threads \
+            "{who} already had {}, about the most its limits allow. Run it on fewer threads \
              (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
              `[share] memory`",
-            bytes(cap)
+            bytes(least)
         ));
     }
     recorded.map(|()| {
-        let most = most.saturating_sub(lease.external_memory());
+        let most = most.saturating_sub(services);
         let waits = fastgate_queue::known_for(queue.limits.starve_after, limit);
         let waits = u64::try_from(waits.as_millis()).unwrap_or(u64::MAX);
         format!(
             "the next run waits up to {} for {}, and gets {} when that much is free",
             fastgate_base::format::duration(waits),
-            bytes(cap),
-            bytes(cap.saturating_mul(2).min(most))
+            bytes(least),
+            bytes(cap.saturating_mul(2).max(wants).min(most))
         )
     })
 }
@@ -158,12 +167,11 @@ pub(super) fn after_stop(
 /// What the history of this run is kept under: its work, and the thread limits the user set. What a
 /// run on more threads took says little about the next one, so a new limit starts a new history.
 fn key(work: &Work<'_>, request: &Request) -> Option<String> {
-    let targets = &work.picked.targets;
-    let one = targets.len() == 1;
+    let targets = work.picked.targets.as_slice();
     let own: Vec<_> = selected_leaves(&work.loaded.config, targets)
         .filter_map(|(name, kind)| match kind {
-            // The work of one command names its width already.
-            RunKind::Command { .. } if one => None,
+            // The work of one command names its width already. That of a split target does not.
+            RunKind::Command { .. } if targets == [name] => None,
             kind => Some((name, kind.thread_cap().or(kind.most_threads())?)),
         })
         .collect();
