@@ -45,9 +45,35 @@ fn committed_file_is_the_project_blob_in_head_even_with_pending_edits() {
             .unwrap()
             .is_empty()
     );
-    for bad in [".fastgate/./reads.toml", "../app[1]/.fastgate/reads.toml"] {
+    for bad in [
+        ".fastgate/./reads.toml",
+        "../app[1]/.fastgate/reads.toml",
+        "docs/.env/.fastignore",
+        "docs/.env.local",
+        ".cswap/.fastignore",
+    ] {
         assert!(repo.committed_blobs(&[bad.into()]).is_err());
     }
+}
+
+#[test]
+fn a_folder_with_the_name_of_a_secret_holds_ordinary_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("token-api");
+    let names = ["docs/api-key/.fastignore", "private/reads.toml"].map(str::to_owned);
+    for name in &names {
+        let file = project.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, name).unwrap();
+    }
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-qm", "initial"]);
+    let repo = Repo::open_with(&project, &Inherited::default()).unwrap();
+    assert_eq!(repo.committed_blobs(&names).unwrap().len(), 2);
+    let base = repo.head().unwrap().unwrap();
+    let texts = repo.declarations_at(&base, &names.each_ref().map(String::as_str));
+    assert_eq!(texts.unwrap(), names);
 }
 
 #[cfg(unix)]

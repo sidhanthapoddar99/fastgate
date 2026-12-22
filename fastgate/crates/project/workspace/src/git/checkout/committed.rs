@@ -4,7 +4,7 @@ use crate::git::{
     Repo,
     run::{git, git_input},
 };
-use fastgate_base::{forbidden, path::checkout_label, secret::is_secret_name};
+use fastgate_base::{forbidden, path::checkout_label};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -90,13 +90,13 @@ impl Repo {
         left.is_empty().then_some(result)
     }
 
+    /// The path in the checkout of a config or ignore file that the loader read, given by its path in
+    /// the project. A folder may have any name, such as `api-key`, because only the files that no
+    /// command may read are refused.
     fn declaration_path(&self, relative: &str) -> Result<String, String> {
         let path = format!("{}{relative}", self.prefix);
-        if !checkout_label(&path)
-            || forbidden(Path::new(&path))
-            || path.split('/').any(is_secret_name)
-        {
-            return Err("expected a non-secret file relative to the project".into());
+        if !checkout_label(&path) || forbidden(Path::new(&path)) {
+            return Err("expected a readable file relative to the project".into());
         }
         Ok(path)
     }
