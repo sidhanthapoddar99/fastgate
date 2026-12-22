@@ -43,8 +43,8 @@ pub(super) struct Table {
     suites: BTreeMap<String, Room>,
     /// The one build that runs.
     turn: Option<(String, Room)>,
-    /// The long work that waits, by its place.
-    line: BTreeMap<u32, (String, Long)>,
+    /// The long work that waits, by its place, with whether it may pass an earlier suite.
+    line: BTreeMap<u32, (String, Long, bool)>,
     /// The targets that have a launch waiting, by their place, with what it is and its bytes.
     waiting: BTreeMap<u32, (String, Next, u64)>,
     /// Why nothing of the run may start any more. It never changes back.
@@ -128,11 +128,11 @@ impl Table {
         let waits = self
             .line
             .entry(place)
-            .or_insert_with(|| (member.to_owned(), work));
+            .or_insert_with(|| (member.to_owned(), work, passes));
         if waits.0 != member {
             return Err(format!("two pieces of long work wait at place {place}"));
         }
-        waits.1 = work;
+        (waits.1, waits.2) = (work, passes);
         let Some(room) = self.fits(work, true) else {
             return Ok(Answer::Wait);
         };
@@ -189,22 +189,27 @@ impl Table {
 
     /// Whether the long work at `place`, whose room is free, may take it before all that waits.
     fn may_start(&self, place: u32, work: Long, passes: bool) -> bool {
-        let suite = |work: Long| matches!(work, Long::Suite { .. });
-        let passes = passes && suite(work);
-        let kept = self
-            .keeper()
-            .is_none_or(|(first, keeps)| first == place || passes && suite(keeps));
-        // A suite behind another one takes no room that the earlier one waits for, although
-        // something longer than a case holds the rest of it now.
-        let earlier = |(_, waits): &(String, Long)| suite(*waits);
-        kept && (passes || !suite(work) || !self.line.range(..place).any(|(_, w)| earlier(w)))
+        let kept = self.keeper().is_none_or(|(first, keeps)| {
+            first == place || passes && is_suite(work) && is_suite(keeps)
+        });
+        kept && !self.barred(place, work, passes)
+    }
+
+    /// Whether an earlier suite in line keeps the one at `place` from starting. It takes no room that
+    /// the earlier one waits for, although something longer than a case holds the rest of it now.
+    fn barred(&self, place: u32, work: Long, passes: bool) -> bool {
+        let earlier = |(_, waits, _): &(String, Long, bool)| is_suite(*waits);
+        is_suite(work) && !passes && self.line.range(..place).any(|(_, waits)| earlier(waits))
     }
 
     /// The long work that keeps the room that comes free: the first in line that could start if
-    /// the running cases alone ended.
+    /// the running cases alone ended. What is barred could not, so it keeps nothing.
     fn keeper(&self) -> Option<(u32, Long)> {
-        let mut line = self.line.iter().map(|(place, (_, work))| (*place, *work));
-        line.find(|(_, work)| self.fits(*work, false).is_some())
+        let mut line = self.line.iter().map(|(place, waits)| (*place, waits));
+        line.find(|(place, (_, work, passes))| {
+            self.fits(*work, false).is_some() && !self.barred(*place, *work, *passes)
+        })
+        .map(|(place, (_, work, _))| (place, *work))
     }
 
     /// The room that `work` takes, if that is free now, or once no case runs when not `now`.
@@ -371,7 +376,7 @@ impl Table {
     fn long_ended(&mut self, member: &str) {
         self.turn.take_if(|(who, _)| who == member);
         self.suites.remove(member);
-        self.line.retain(|_, (who, _)| who != member);
+        self.line.retain(|_, (who, ..)| who != member);
     }
 
     fn gone(&mut self, member: &str) {
@@ -391,6 +396,10 @@ fn build_jobs(width: u32, left: u64, (each, beside): (u64, u64)) -> u32 {
     }
     let beside = left.saturating_sub(beside) / each.max(1);
     width.min(u32::try_from(beside).unwrap_or(u32::MAX).max(1))
+}
+
+fn is_suite(work: Long) -> bool {
+    matches!(work, Long::Suite { .. })
 }
 
 #[cfg(test)]

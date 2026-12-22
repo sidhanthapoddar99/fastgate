@@ -137,6 +137,24 @@ fn a_suite_passes_an_earlier_one_only_when_the_order_lets_it() {
     assert!(starts(&mut table, "small", small(true)));
 }
 
+/// A suite that an earlier one keeps from starting holds back no case and no build, although its own
+/// room is free, because nothing it waits for ends with the cases.
+#[test]
+fn a_suite_that_may_not_start_keeps_no_room() {
+    let mut table = table(8 * GIB, 8);
+    assert!(starts(&mut table, "long", suite(0, 2, 4 * GIB)));
+    assert!(!starts(&mut table, "wide", suite(1, 3, 6 * GIB)));
+    assert!(!starts(&mut table, "small", suite(2, 1, 2 * GIB)));
+    assert!(starts(&mut table, "c", case(4)));
+    assert!(starts(&mut table, "b", build(3, 1)));
+    for ends in ["b", "long"] {
+        granted(&mut table, ends, Ask::LongEnded);
+    }
+    assert!(!starts(&mut table, "c", case(4)), "now wide keeps the room");
+    granted(&mut table, "c", CASE_ENDED);
+    assert!(starts(&mut table, "wide", suite(1, 3, 6 * GIB)));
+}
+
 /// Doctests that run alone take the turn, and a slot and a compiler's memory for each one, at once.
 #[test]
 fn a_doctest_call_takes_its_slots_with_the_turn() {
