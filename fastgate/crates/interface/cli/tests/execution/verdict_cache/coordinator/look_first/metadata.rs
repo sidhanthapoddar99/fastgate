@@ -2,7 +2,7 @@
 //! later commands take that answer, but only while a new call would say the same: each change
 //! here is one that Git does not show, so only the answer's own proof can see it.
 
-use super::busy::Busy;
+use crate::common::busy::Busy;
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::{Sample, commit, document, fixture, write};
 use serde_json::Value;

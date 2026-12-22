@@ -2,6 +2,7 @@
 
 use super::{SliceClaim, StartFailure, manager};
 use crate::isolation::systemd::bus::{self, Method};
+use fastgate_base::env::LAUNCHER_STRIPPED_NAMES;
 use std::process::Command;
 use std::time::Instant;
 use zbus::Variant;
@@ -164,7 +165,9 @@ shopt -s execfail || exit 125
         // not carry `SHLVL` explicitly so fastgate workers inherit a clean environment.
         text.push_str("unset -v SHLVL && declare -a SHLVL || exit 125\n");
     }
-    for name in environment.removed {
+    // The lines above removed these for good. A second `unset` would undo the array.
+    let stripped = |name: &&&str| !LAUNCHER_STRIPPED_NAMES.contains(*name);
+    for name in environment.removed.iter().filter(stripped) {
         if !valid_name(name) {
             return Err("the child environment has an unsupported removal".into());
         }

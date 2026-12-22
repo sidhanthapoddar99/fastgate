@@ -335,9 +335,9 @@
         "checkers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Each TypeScript type-check unit's checker: bun check with its version, the Bun's path and where it came from (the pin file, or PATH), or tsc and why." },
         "lint_credit": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } }, "description": "In a gate's typecheck rung: each lint unit whose verified pass, such as Clippy's, covered changed source files that no unit of the rung covered, with those files. A whole run lists the unit with no files when the rung has no unit of its own." },
         "waived": { "type": "array", "items": { "type": "object", "required": ["path", "rule"], "additionalProperties": false, "properties": { "path": { "type": "string" }, "rule": { "type": "string" } } }, "description": "In a gate's lint or typecheck rung: each changed source that no unit checked and that a `[gate.without-paths]` glob leaves unchecked on purpose, with the glob. Absent when the rung left nothing out." },
-        "lease": { "type": "string" },
-        "threads": { "type": "integer", "minimum": 1 },
-        "memory_bytes": { "type": "integer", "minimum": 0 }
+        "lease": { "type": ["string", "null"], "description": "The grant the check ran under. Null, with `threads` and `memory_bytes`, when stored passes answered every unit, because the check then asked for none." },
+        "threads": { "type": ["integer", "null"], "minimum": 1 },
+        "memory_bytes": { "type": ["integer", "null"], "minimum": 0 }
       },
       "if": { "properties": { "ok": { "const": true } } },
       "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }

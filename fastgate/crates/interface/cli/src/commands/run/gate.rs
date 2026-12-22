@@ -12,6 +12,7 @@ use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
@@ -83,9 +84,15 @@ pub(in crate::commands) struct Tests<'a> {
 }
 
 impl Tests<'_> {
-    /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`.
-    pub(in crate::commands) fn look(&self, queue: &Queue) -> Answered {
-        self.with(self.picked, None, |work| {
+    /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`. Those
+    /// in `drawn` run fresh although a pass matches, because an earlier look of the gate drew them.
+    pub(in crate::commands) fn look(&self, queue: &Queue, drawn: &BTreeSet<String>) -> Answered {
+        let own = self.picked.targets.iter();
+        let earlier = Answered {
+            sampled: own.filter(|name| drawn.contains(*name)).cloned().collect(),
+            ..Answered::default()
+        };
+        self.with(self.picked, Some(&earlier), |work| {
             work.look(self.home, queue, |_| {})
         })
     }

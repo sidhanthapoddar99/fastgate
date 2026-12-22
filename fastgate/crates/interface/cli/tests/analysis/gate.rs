@@ -4,7 +4,7 @@ use std::{fs, path::Path, process::Command};
 
 mod admission;
 mod command_selection;
-mod command_units;
+pub(crate) mod command_units;
 mod coverage;
 mod delta;
 mod exact;

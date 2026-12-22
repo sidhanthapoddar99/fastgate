@@ -210,9 +210,11 @@ pub(crate) fn environment(command: &mut Command, tool: Tool, ctx: &Ctx<'_>) {
     js::environment(command, tool, ctx);
 }
 
-/// The variables removed from every tool's environment.
+/// The variables removed from every tool's environment: the tools' own, and what a shell or systemd
+/// sets for each process, so that no tool sees a value that its stored pass does not hold.
 pub(crate) fn removed_env() -> impl Iterator<Item = &'static str> {
-    python::REMOVED_ENV.iter().copied()
+    let own = python::REMOVED_ENV.iter().copied();
+    own.chain(fastgate_base::env::LAUNCHER_STRIPPED_NAMES)
 }
 
 /// File and folder names that decide how these tools resolve their inputs.

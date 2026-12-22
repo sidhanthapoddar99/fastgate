@@ -141,23 +141,35 @@ fn assert_gate_cap(store: &Store, lease: &Lease) {
     assert_eq!(read("memory.swap.max"), 0);
 }
 
-/// A `PATH` whose `git` writes each call's arguments as one line of `calls/git.calls`, then runs
-/// the real git.
+/// A `PATH` whose `git` writes each call's arguments as one line of `calls/git.calls`, makes the
+/// edit that [`edit_at`] planned for that call, then runs the real git.
 pub(crate) fn recording_git(calls: &Path) -> String {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|folder| folder.join("git"))
         .find(|path| path.is_file())
         .expect("a git on PATH");
-    let log = calls.join("git.calls");
+    let log = calls.join("git.calls").display().to_string();
+    let (at, edit) = (calls.join("at"), calls.join("edit"));
+    let (at, edit) = (at.display(), edit.display());
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
-        log.display(),
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{log}'\n\
+         if [ -e '{at}' ] && [ \"$(wc -l < '{log}')\" -ge \"$(cat '{at}')\" ] && mv '{at}' '{at}.done'\n\
+         then sh '{edit}'; fi 2>/dev/null\n\
+         exec '{}' \"$@\"\n",
         real.display()
     );
     let git = calls.join("git");
     write_script(&git, &script);
     let path = std::env::var("PATH").unwrap_or_default();
     format!("{}:{path}", calls.display())
+}
+
+/// Forgets the recorded calls and has the shell words `edit` run once, just before call `nth` of the
+/// next ones, counted from 1.
+pub(crate) fn edit_at(calls: &Path, nth: usize, edit: &str) {
+    fs::write(calls.join("git.calls"), "").unwrap();
+    fs::write(calls.join("edit"), edit).unwrap();
+    fs::write(calls.join("at"), nth.to_string()).unwrap();
 }
 
 /// Each recorded call's arguments, past `-C <folder>`.

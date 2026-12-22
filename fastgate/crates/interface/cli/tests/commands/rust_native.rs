@@ -47,6 +47,7 @@ const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
 mod follow_ups;
 mod format_pass;
+mod gate_look;
 mod lint_credit;
 mod modules;
 mod selection_reads;
@@ -251,8 +252,8 @@ fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work(
     assert!(rung.to_string().contains("FG9013"), "{doc:#}");
 }
 
-/// A gate in which nothing ran takes its tests from the supervisor's look, which spoke for the
-/// checkout then: its worker looks again only after a process ran that may have written a file.
+/// A gate in which nothing ran takes its tests from one look, which spoke for the checkout
+/// then: only a process that ran may have written a file since.
 #[test]
 fn an_unchanged_gate_takes_its_tests_from_one_look() {
     use crate::analysis::gate::worker::{git_calls, recording_git};
@@ -265,11 +266,12 @@ fn an_unchanged_gate_takes_its_tests_from_one_look() {
     let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
     let reused = doc["rungs"][0]["details"]["units"][0]["reused"].clone();
     assert!(!reused.is_null(), "{doc:#}");
+    assert!(doc["lease"].is_null(), "{doc}");
     let looks = git_calls(calls.path())
         .iter()
         .filter(|call| call.contains("--ignored"))
         .count();
-    // Two looks fewer than a gate that takes its tests twice: the worker takes the supervisor's.
+    // The gate's own look answers every rung, so no worker chooses its work again.
     assert_eq!(looks, 5, "{doc}");
 }
 

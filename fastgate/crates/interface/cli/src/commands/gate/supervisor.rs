@@ -3,7 +3,7 @@
 use super::{
     Admission, TARGET, limits,
     plan::{Inputs, Mode, Selection},
-    report::{Kept, Report, Row, TESTS},
+    report::{Kept, Report},
 };
 use crate::commands::cache::old_builds::AfterAnswer;
 use crate::commands::{queue, run};
@@ -21,9 +21,11 @@ use fastgate_queue::{
 use fastgate_schedule::{Cap, Class, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
+use std::collections::BTreeSet;
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+mod look;
 mod settle;
 mod work;
 pub(super) use crate::commands::run::fault;
@@ -139,10 +141,12 @@ fn work(
         inputs: &inputs,
         home: &machine.home,
         project: &machine.project,
-        queue: machine.queue,
-        lease: &lease,
+        queue: &machine.queue,
+        run: lease.run(),
+        lease: Some(&lease),
         // The binding holds, so what the supervisor settled is for this very content.
         answered: &answered,
+        drawn: &worker.drawn(),
         moved: std::cell::Cell::new(false),
     };
     work.run(tests, &binding, report)?;
@@ -250,7 +254,7 @@ fn supervise(
     )?);
     AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
     coordinator.run(
-        tests.unwrap_or(&empty),
+        (tests.unwrap_or(&empty), tests.is_some()),
         binding,
         &interrupt,
         report,
@@ -274,7 +278,8 @@ struct Coordinator<'a, 'b> {
 impl Coordinator<'_, '_> {
     fn run(
         &self,
-        picked: &Picked,
+        // The tests, and whether their selection could be made. Without one there are none here.
+        (picked, selected): (&Picked, bool),
         binding: String,
         interrupt: &Interrupt,
         report: &mut Report,
@@ -284,7 +289,6 @@ impl Coordinator<'_, '_> {
         let queue = &self.queue;
         let id = RunId::generate();
         report.kept = Kept::of(loaded, self.home, self.project, &id);
-        let start = Instant::now();
         let tests = run::Tests {
             args: self.args,
             loaded,
@@ -292,20 +296,23 @@ impl Coordinator<'_, '_> {
             home: self.home,
             project: self.project,
         };
-        let answered = tests.look(queue);
+        let answered = tests.look(queue, &BTreeSet::new());
         let left = tests.left(&answered);
-        if self.admission.test_only && left.targets.is_empty() && !picked.targets.is_empty() {
-            // Every answer is stored, so the gate needs no grant and no worker. An edit since the
-            // selection was made could have selected more, which no worker is left to notice.
-            let now = Inputs::binding_now(self.args, self.mode)?;
-            if limits::bind(&now, self.mode, self.admission.cap) != binding {
-                return Err(fault(
-                    "the gate plan changed while its stored passes were read",
-                ));
+        let mut drawn = BTreeSet::new();
+        if selected && left.targets.is_empty() {
+            match self.look(&tests, &answered, (&id, &binding))? {
+                Ok(_) if interrupt.requested() => {
+                    report.interrupt_worker();
+                    return Ok(());
+                }
+                Ok(rows) => {
+                    for (index, row) in rows {
+                        report.rungs[index] = row;
+                    }
+                    return Ok(());
+                }
+                Err(sampled) => drawn = sampled,
             }
-            let outcome = tests.reused(self.ctx, &answered);
-            report.rungs[TESTS] = Row::outcome("run", outcome, start.elapsed());
-            return Ok(());
         }
         // The queue is asked once, for what the stored passes left.
         let (project, admission) = (self.project, self.admission);
@@ -343,6 +350,7 @@ impl Coordinator<'_, '_> {
         let plan = crate::frame::WorkerPlan::Gate {
             binding,
             answered,
+            drawn,
             databases,
         };
         launch_worker(&mut lease, &plan, timeout, interrupt, report, warnings)

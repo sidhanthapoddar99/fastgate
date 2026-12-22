@@ -1,6 +1,6 @@
 //! A machine that another run holds whole, and the runs that wait for it.
 
-use crate::common::Sample;
+use super::Sample;
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -11,7 +11,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Waits until `what` holds.
 #[track_caller]
-pub(super) fn until(what: &str, mut holds: impl FnMut() -> bool) {
+pub(crate) fn until(what: &str, mut holds: impl FnMut() -> bool) {
     let deadline = Instant::now() + PATIENCE;
     while !holds() {
         assert!(Instant::now() < deadline, "{what}");
@@ -19,15 +19,21 @@ pub(super) fn until(what: &str, mut holds: impl FnMut() -> bool) {
     }
 }
 
+/// How many requests the queue of `project` has numbered, or nothing when it numbered none.
+pub(crate) fn tickets(project: &Sample) -> String {
+    let seq = project.runtime().join("fastgate/queue/v5/seq");
+    fs::read_to_string(seq).unwrap_or_default()
+}
+
 /// Another run that holds every thread of the sample's machine until it is let go.
-pub(super) struct Busy<'a> {
+pub(crate) struct Busy<'a> {
     project: &'a Sample,
     marks: tempfile::TempDir,
     holder: Child,
 }
 
 impl<'a> Busy<'a> {
-    pub(super) fn new(project: &'a Sample) -> Self {
+    pub(crate) fn new(project: &'a Sample) -> Self {
         let marks = tempfile::tempdir().unwrap();
         let hold = "touch \"$0/held\"; until [ -e \"$0/free\" ]; do sleep 0.02; done";
         let threads = ["queue", "exec", "--threads", "1-9999", "--memory", "64MiB"];
@@ -49,11 +55,11 @@ impl<'a> Busy<'a> {
     }
 
     /// Starts fastgate with `args` and waits until it asks the queue, for the ticket it wrote.
-    pub(super) fn waiting(&self, args: &[&str], env: &[(&str, &str)]) -> (Child, Value) {
+    pub(crate) fn waiting(&self, args: &[&str], env: &[(&str, &str)]) -> (Child, Value) {
         self.waiting_for(self.project.kept_command().args(args).envs(env.to_vec()))
     }
 
-    pub(super) fn waiting_for(&self, command: &mut Command) -> (Child, Value) {
+    pub(crate) fn waiting_for(&self, command: &mut Command) -> (Child, Value) {
         let mut run = piped(command);
         // A run's ID ends in its process ID, and a gate's holds it in base 16.
         let names = [format!("-{}.json", run.id()), format!("-{:x}-", run.id())];
@@ -82,7 +88,7 @@ impl<'a> Busy<'a> {
         (run, ticket)
     }
 
-    pub(super) fn free(mut self) {
+    pub(crate) fn free(mut self) {
         fs::write(self.marks.path().join("free"), "").unwrap();
         assert!(self.holder.wait().unwrap().success());
     }
@@ -95,7 +101,7 @@ impl Drop for Busy<'_> {
     }
 }
 
-pub(super) fn piped(command: &mut Command) -> Child {
+pub(crate) fn piped(command: &mut Command) -> Child {
     command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
