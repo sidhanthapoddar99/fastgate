@@ -170,7 +170,7 @@ impl Work<'_, '_> {
                 project: self.project,
             };
             let answered = tests.look(&self.queue);
-            tests.run(self.ctx, (&self.queue, self.lease), &answered)
+            tests.run(self.ctx, (&self.queue, self.lease), (&answered, false))
         });
         Some(Row::outcome("run", outcome, start.elapsed()))
     }
@@ -285,7 +285,8 @@ impl Work<'_, '_> {
                 home: self.home,
                 project: self.project,
             };
-            let outcome = tests.run(&ctx, (&self.queue, self.lease), self.answered)?;
+            let ran = self.moved.get();
+            let outcome = tests.run(&ctx, (&self.queue, self.lease), (self.answered, ran))?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

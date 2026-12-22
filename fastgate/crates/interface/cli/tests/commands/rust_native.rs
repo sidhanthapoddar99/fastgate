@@ -251,6 +251,59 @@ fn a_file_that_a_lint_command_unit_adds_stops_a_typecheck_rung_that_had_no_work(
     assert!(rung.to_string().contains("FG9013"), "{doc:#}");
 }
 
+/// A gate in which nothing ran takes its tests from the supervisor's look, which spoke for the
+/// checkout then: its worker looks again only after a process ran that may have written a file.
+#[test]
+fn an_unchanged_gate_takes_its_tests_from_one_look() {
+    use crate::analysis::gate::worker::{git_calls, recording_git};
+    let sample = project();
+    let calls = tempfile::tempdir().unwrap();
+    let path = recording_git(calls.path());
+    let env = [("PATH", path.as_str())];
+    report_with_env(&sample, &["gate", "--all"], 0, &env);
+    fs::write(calls.path().join("git.calls"), "").unwrap();
+    let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
+    let reused = doc["rungs"][0]["details"]["units"][0]["reused"].clone();
+    assert!(!reused.is_null(), "{doc:#}");
+    let looks = git_calls(calls.path())
+        .iter()
+        .filter(|call| call.contains("--ignored"))
+        .count();
+    // Two looks fewer than a gate that takes its tests twice: the worker takes the supervisor's.
+    assert_eq!(looks, 5, "{doc}");
+}
+
+/// A lint command unit writes a file that the test target reads, after the supervisor chose and
+/// answered the tests, so the test rung looks again and never passes on what it answered.
+#[test]
+fn a_test_input_that_a_lint_command_unit_writes_stops_the_test_rung() {
+    let sample = project();
+    let root = sample.dir.path();
+    let (head, _) = CONFIG.split_once("[target.clippy]").unwrap();
+    let unit = "[target.stamp]\nrunner = \"command\"\nrung = \"lint\"\ncommand = [\"sh\", \"-c\", \"date +%s%N > src/stamp.txt\"]\nboundary = 'lane-test'\n";
+    let gate = "[gate]\nwithout = [\"typecheck\"]\n";
+    let config = format!("{gate}{head}{unit}");
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
+    git(
+        root,
+        &[
+            "commit",
+            "-qam",
+            "a lint command unit that writes a test input",
+        ],
+    );
+    for _ in 0..2 {
+        let doc = report(&sample, &["gate", "--all"], 3);
+        let rungs = doc["rungs"].as_array().unwrap();
+        let tests = rungs.iter().find(|rung| rung["name"] == "test").unwrap();
+        assert_ne!(tests["status"], "passed", "{doc:#}");
+        assert!(
+            doc["diagnostics"].to_string().contains("changed"),
+            "{doc:#}"
+        );
+    }
+}
+
 #[test]
 fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
     let sample = project();
