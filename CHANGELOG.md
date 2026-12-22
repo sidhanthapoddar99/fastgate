@@ -12,6 +12,7 @@ Gate
 
 Runs
 
+- **A project keeps its stored passes when a folder or a boundary has a name like a secret**, such as `docs/api-key/.fastignore`, `.fastgate/boundaries/private.toml` or a project in `apps/token-api/`. Before, one such name made every target and every lint or type check of the project run again each time, and `fastgate why` said "expected a non-secret file relative to the project".
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
 
