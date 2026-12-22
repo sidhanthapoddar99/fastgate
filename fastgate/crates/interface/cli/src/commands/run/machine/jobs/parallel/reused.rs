@@ -17,8 +17,6 @@ use fastgate_run::verdict_cache::{self, Notes, preparation::NO_LOOK};
 use fastgate_workspace::config::{Config, JobId};
 use std::collections::{BTreeMap, BTreeSet};
 
-type Asked = Vec<(String, BTreeMap<String, String>)>;
-
 /// Parts and workers that prepare their inputs take a fresh look.
 pub(super) fn accepts_handoff(config: &Config, id: &JobId) -> bool {
     matches!(id, JobId::Target(name) if config.runs[name].needs.is_empty())
@@ -257,53 +255,34 @@ impl Driver<'_, '_> {
                     continue;
                 }
             }
-            ready.insert(name, above);
+            ready.insert(name.clone(), above.to_vec());
         }
-        let asked = self
-            .work
-            .asked(
-                ready.keys().copied(),
-                &self.lease.env(),
-                (config, languages),
-                verdicts,
-            )
-            .into_iter()
-            .map(|(name, env)| {
-                let above = ready[&name].to_vec();
-                (name, env, above)
-            })
-            .collect();
-        (asked, multiple)
+        let (leaves, lease) = (ready.into_iter(), self.lease.env());
+        let place = (config, languages);
+        (self.work.asked(leaves, &lease, place, verdicts), multiple)
     }
 }
 
 impl Work<'_> {
-    /// Each target among `names` of the planned `config` that may reuse a pass, with
-    /// the environment its worker would key it by: the lease's variables and the target's own over
-    /// fastgate's.
-    pub(in crate::commands::run::machine) fn asked<'n>(
+    /// Each of `leaves` of the planned `config` that may reuse a pass, as its worker would key it.
+    pub(in crate::commands::run::machine) fn asked(
         &self,
-        names: impl Iterator<Item = &'n String>,
+        leaves: impl Iterator<Item = again::Leaf>,
         lease: &[(String, String)],
         (config, languages): (&Config, &Languages<'_>),
         verdicts: &verdict_cache::Run<'_>,
-    ) -> Asked {
+    ) -> Vec<verdict_cache::Asked> {
         if self.filter.is_some() {
             return Vec::new();
         }
-        names
-            .filter_map(|name| {
-                let run = config.runs.get(name)?;
-                if !session::may_reuse(name, run, verdicts) {
-                    return None;
-                }
-                let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
-                environment.extend(run.env.clone());
-                let root = &self.loaded.root;
-                let env =
-                    session::keyed_environment(config, languages, root, (name, run), environment)?;
-                Some((name.clone(), env))
-            })
+        let place = (self.loaded.root.as_path(), config, languages);
+        let may = |(name, _): &again::Leaf| {
+            let run = config.runs.get(name);
+            run.is_some_and(|run| session::may_reuse(name, run, verdicts))
+        };
+        let leaves = leaves.filter(may);
+        leaves
+            .filter_map(|leaf| again::keyed(leaf, lease, place))
             .collect()
     }
 }
@@ -342,10 +321,9 @@ impl Driver<'_, '_> {
                 if packet.exit != 0 {
                     return None;
                 }
-                let width = packet.worker.document["width"].as_u64();
                 let above = id.names().1.and(runs.get(id.names().0));
                 let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-                Some(((id.run_name().to_owned(), above, width), proof))
+                Some(((id.run_name().to_owned(), above), proof))
             })
             .collect();
         if pending.is_empty()
@@ -384,20 +362,12 @@ impl Driver<'_, '_> {
             .map(|(id, _)| id.clone())
             .collect();
         let runs = &self.work.loaded.config.runs;
-        // Each worker keyed its actual share. The coordinator's budget for
-        // all targets together would make a stable sibling look changed.
-        let leaves = ids
-            .iter()
-            .filter_map(|id| {
-                let Settled::Judged(packet) = &batch.results[id] else {
-                    return None;
-                };
-                let width = packet.worker.document["width"].as_u64();
-                let above = id.names().1.and(runs.get(id.names().0));
-                let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
-                Some((id.run_name().to_owned(), above, width))
-            })
-            .collect();
+        let leaf = |id: &JobId| {
+            let above = id.names().1.and(runs.get(id.names().0));
+            let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
+            (id.run_name().to_owned(), above)
+        };
+        let leaves = ids.iter().map(leaf).collect();
         let moved = self.work.moved(self.home, dir, leaves, Some(self.lease));
         for id in ids {
             if let Some(moved) = moved.get(id.run_name()) {

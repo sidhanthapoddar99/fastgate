@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::SystemTime;
 
-/// A reused leaf, its parent steps and the worker's actual grant, if any.
-pub(in crate::commands::run) type Leaf = (String, Vec<String>, Option<u64>);
+/// A leaf and the steps that its parent needs.
+pub(in crate::commands::run) type Leaf = (String, Vec<String>);
 
 /// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
 pub(in crate::commands::run) fn moved(
@@ -48,26 +48,15 @@ pub(in crate::commands::run) fn moved(
     missing
 }
 
-/// `leaf` with the environment that its pass is keyed by, or `None` when nothing can key it.
+/// `leaf` with the environment that its pass is keyed by, the lease's variables and its own over
+/// fastgate's, or `None` when nothing can key it. No key holds how wide the lease lets it run.
 pub(super) fn keyed(
-    (name, above, grant): Leaf,
+    (name, above): Leaf,
     lease: &[(String, String)],
     (root, config, languages): (&Path, &Config, &Languages<'_>),
 ) -> Option<verdict_cache::Asked> {
     let run = config.runs.get(&name)?;
     let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
-    let grant = grant.filter(|w| *w != 0);
-    let limit = run.kind.command_width().map(u64::from);
-    if grant.is_some() || limit.is_some() {
-        for key in std::iter::once(fastgate_base::env::THREADS_ENV)
-            .chain(fastgate_base::env::TOOL_WIDTH_ENV_NAMES)
-        {
-            if let Some(value) = environment.get_mut(key) {
-                let width = grant.or_else(|| value.parse().ok())?;
-                *value = width.min(limit.unwrap_or(width)).to_string();
-            }
-        }
-    }
     environment.extend(run.env.clone());
     let env = session::keyed_environment(config, languages, root, (&name, run), environment)?;
     Some((name, env, above))
@@ -117,7 +106,7 @@ fn red_jobs(
     let (mut asked, mut unkeyed) = (Vec::new(), BTreeSet::new());
     for leaf in leaves {
         for above in above(leaf) {
-            match keyed(((*leaf).to_owned(), above, None), lease, place) {
+            match keyed(((*leaf).to_owned(), above), lease, place) {
                 Some(job) => asked.push(job),
                 None => _ = unkeyed.insert((*leaf).to_owned()),
             }
@@ -160,9 +149,7 @@ impl Work<'_> {
     /// Those of the run's targets, each answered whole, whose pass no longer matches.
     pub(in crate::commands::run) fn answers_moved(&self, home: &Home) -> BTreeMap<String, Moved> {
         let leaves = self.picked.targets.iter();
-        let leaves: Vec<Leaf> = leaves
-            .map(|name| (name.clone(), Vec::new(), None))
-            .collect();
+        let leaves: Vec<Leaf> = leaves.map(|name| (name.clone(), Vec::new())).collect();
         match self.looking_from(home) {
             Some(dir) => self.moved(home, &dir, leaves, None),
             None => leaves
@@ -195,7 +182,7 @@ pub(in crate::commands::run) fn check(
         let needs = needs.get(&target.name).map_or(&[][..], Vec::as_slice);
         let found = target.reused_leaves(needs);
         found
-            .map(|(name, above)| (name.to_owned(), above.to_vec(), None))
+            .map(|(name, above)| (name.to_owned(), above.to_vec()))
             .collect()
     };
     let reused: Vec<Leaf> = report.targets.iter().flat_map(leaves).collect();
@@ -239,4 +226,120 @@ pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
              went on. {next}{hint}"
         ),
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{keyed, session};
+    use fastgate_base::env::LEASE_ENV_NAMES;
+    use fastgate_base::fs::claimed::Claimed as Folder;
+    use fastgate_run::verdict_cache;
+    use fastgate_run::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus, verdict::Judged};
+    use fastgate_workspace::config::{Find, LoadOptions, Run, load, migrate};
+    use fastgate_workspace::git::Repo;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+
+    static NARROWED: BTreeMap<String, Run> = BTreeMap::new();
+
+    const PROJECT: &str = r#"
+[boundary.all]
+paths = ['**']
+[target.capped]
+boundary = 'all'
+runner = 'command'
+command = ['true']
+threads = 4
+[target.own]
+boundary = 'all'
+runner = 'command'
+command = ['true']
+env.CARGO_BUILD_JOBS = '3'
+[target.files]
+boundary = 'all'
+runner = 'command'
+per-file = { command = ['true', '{file}'], files = ['src/*.rs'] }
+threads = 2
+[target.crate]
+boundary = 'all'
+runner = 'rust'
+packages = ['a']
+"#;
+
+    /// So the coordinator can key a leaf without knowing the width its worker got.
+    #[test]
+    fn a_leaf_has_one_key_on_every_width() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(root.join("src")).expect("the sources");
+        migrate::write_test_project(root.join("fastgate.toml"), PROJECT).expect("the config");
+        let manifest = "[package]\nname = 'a'\nversion = '0.1.0'\nedition = '2024'\n";
+        fs::write(root.join("Cargo.toml"), manifest).expect("the manifest");
+        let lock = "version = 4\n\n[[package]]\nname = \"a\"\nversion = \"0.1.0\"\n";
+        fs::write(root.join("Cargo.lock"), lock).expect("the lock file");
+        fs::write(root.join("src/lib.rs"), "").expect("the library");
+        for words in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &["commit", "-qm", "one"],
+        ] {
+            fastgate_base::test_git::git(&root, words);
+        }
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root))).expect("the project");
+        let home = fastgate_store::Home::fixture(dir.path().join("home"));
+        let project = fastgate_store::ProjectId::explicit("p").expect("an ID");
+        let logs = Folder::claim(&dir.path().join("logs")).expect("the run's folder");
+        let names: Vec<String> = loaded.config.runs.keys().cloned().collect();
+        let repo = Repo::open(&loaded.root).expect("the checkout");
+        crate::languages::of_project((&loaded, &home, &project), None, |languages| {
+            let decisions = || {
+                let scope = verdict_cache::Scope {
+                    loaded: &loaded,
+                    scoped: &NARROWED,
+                    home: &home,
+                    project: &project,
+                    run_id: "1-1",
+                    dir: &logs,
+                    languages,
+                    shadow: false,
+                    repo: repo.clone(),
+                };
+                let reload = Box::new(|| Some(loaded.options.clone()));
+                verdict_cache::Run::new(scope, reload).expect("the store")
+            };
+            let place = (loaded.root.as_path(), &loaded.config, languages);
+            let on = |width: u32| {
+                let lease = LEASE_ENV_NAMES.map(|name| (name.to_owned(), width.to_string()));
+                let leaf = |name: &String| keyed((name.clone(), Vec::new()), &lease, place);
+                names.iter().map(|name| leaf(name).expect(name)).collect()
+            };
+            let mut first = decisions();
+            let one = first.decide_leaves(on(1), &BTreeSet::new());
+            assert!(one.reused.is_empty(), "nothing is stored yet");
+            let targets = names.iter().filter(|name| *name != "crate").map(|name| {
+                let mut result = CaseResult::new(CaseId(name.clone()), Reported::Passed, None);
+                result.retries = Some(0);
+                let case = Judged {
+                    case_key: None,
+                    result,
+                    status: CaseStatus::Passed,
+                    why: None,
+                };
+                let log = logs.path().join(name);
+                let passed = TargetStatus::Passed;
+                session::TargetReport {
+                    cases: vec![case],
+                    ..session::TargetReport::unmeasured(name, passed, log, "fixture")
+                }
+            });
+            let report = super::super::look::reused_run(targets.collect());
+            let stored = first.finish(&report, Ok(()));
+            let seven = decisions().decide_leaves(on(7), &BTreeSet::new());
+            // The files and what the runner says of its tools, which a Rust target adds to.
+            assert_eq!(one.snapshots, seven.snapshots);
+            assert_eq!(seven.snapshots.len(), names.len(), "each has a key");
+            let reused: Vec<_> = seven.reused.keys().collect();
+            assert_eq!(reused, ["capped", "files", "own"], "{:?}", stored.notes);
+        });
+    }
 }

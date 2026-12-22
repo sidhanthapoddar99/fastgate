@@ -54,21 +54,12 @@ impl Driver<'_, '_> {
                 let Some(mut verdicts) = verdicts else {
                     return Revisions::new();
                 };
-                let asked = self.work.asked(
-                    check.parents.keys(),
-                    &self.lease.env(),
-                    (config, languages),
-                    &verdicts,
-                );
-                let jobs = asked
-                    .into_iter()
-                    .map(|(name, env)| {
-                        let above = check.parents[&name].clone();
-                        (name, env, above)
-                    })
-                    .collect();
+                let leaves = check.parents.clone().into_iter();
+                let asked =
+                    self.work
+                        .asked(leaves, &self.lease.env(), (config, languages), &verdicts);
                 verdicts.capture_preparation();
-                verdicts.part_snapshots(jobs);
+                verdicts.part_snapshots(asked);
                 verdicts.take_preparation()
             },
         )

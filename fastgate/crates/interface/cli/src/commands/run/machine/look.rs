@@ -52,10 +52,11 @@ impl Work<'_> {
                 verdicts.sample(drawn);
             }
             let names = self.picked.targets.iter();
+            let leaves = names.map(|name| (name.clone(), Vec::new()));
             // There is no lease yet, and no key holds what one grants.
-            let mut asked = self.asked(names, &[], (planned, languages), &verdicts);
-            asked.retain(|(name, _)| !verdicts.only_keeps(name));
-            for (_, env) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
+            let mut asked = self.asked(leaves, &[], (planned, languages), &verdicts);
+            asked.retain(|(name, ..)| !verdicts.only_keeps(name));
+            for (_, env, _) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
                 // The lease gives the run a folder of its own, which no key holds.
                 env.remove("TMPDIR");
             }
@@ -63,8 +64,12 @@ impl Work<'_> {
             // part or a mandatory fresh run already guarantees a partial
             // answer, let the coordinator decide those consumers together.
             if asked.len() < self.picked.targets.len() {
-                asked.retain(|(name, _)| planned.runs[name].needs.is_empty());
+                asked.retain(|(name, ..)| planned.runs[name].needs.is_empty());
             }
+            let asked: Vec<_> = asked
+                .into_iter()
+                .map(|(name, env, _)| (name, env))
+                .collect();
             if asked.is_empty() {
                 return Answered::default();
             }
