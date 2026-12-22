@@ -10,7 +10,7 @@ pub(super) fn launch_count(
     loaded: &fastgate_workspace::config::Loaded,
     grant: &dyn super::ResourceGrant,
     t: &super::In<'_>,
-    assigned: u32,
+    req: &super::Request<'_>,
 ) -> Result<u32> {
     use fastgate_workspace::config::RunKind;
     let (count, needed) = if let Some((min, max)) = loaded.copy_range(t.run) {
@@ -29,13 +29,16 @@ pub(super) fn launch_count(
     {
         return Err("pytest-xdist requires the full test selection".into());
     }
-    let width = crate::width::leaf_width(&t.run.kind).min(assigned);
-    if needed > width {
+    let threads = crate::width::leaf_width(&t.run.kind).min(t.share.width());
+    if needed > threads {
         return Err(
-            format!("{count} copies require at least {needed} threads, granted {width}").into(),
+            format!("{count} copies require at least {needed} threads, granted {threads}").into(),
         );
     }
-    Ok(count)
+    match t.unfunded(req, needed) {
+        Some(why) => Err(why.into()),
+        None => Ok(count),
+    }
 }
 
 type Env = BTreeMap<String, String>;
