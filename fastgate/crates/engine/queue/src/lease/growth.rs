@@ -160,7 +160,7 @@ impl CapacityEvents {
         let held = lease.runner_memory();
         let raises = record.raises() && !self.stuck.load(Ordering::Acquire);
         let (next, memory) = self
-            .offer(store, &admission, (width, ceiling), raises)
+            .offer(store, &admission, (width, ceiling), (held, raises))
             .unwrap_or((width, held));
         if next <= width {
             return Ok(width);
@@ -200,7 +200,7 @@ impl CapacityEvents {
         store: &crate::Store,
         admission: &crate::store::Admission,
         (width, ceiling): (u32, u32),
-        raises: bool,
+        (held, raises): (u64, bool),
     ) -> Option<(u32, u64)> {
         let mut scan = store.scan().ok()?;
         if !scan.damaged.is_empty()
@@ -227,7 +227,8 @@ impl CapacityEvents {
                 ceiling,
             ));
         }
-        let held = own.lease.grant.memory;
+        // Its slice allows what the runner holds: services may have a part of the grant, and a limit
+        // that did not go up is charged all the same.
         let funded = own.lease.width_limit(held);
         let next = schedule::live_width(&machine, &scan.leases, own, ceiling.min(funded));
         Some((next, held))

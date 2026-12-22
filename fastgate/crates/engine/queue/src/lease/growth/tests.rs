@@ -77,6 +77,63 @@ fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     assert_eq!(lease.grant.threads, 1);
 }
 
+/// Services hold a part of the grant, so a wider run neither asks for that part nor counts on it.
+#[test]
+fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (mut lease, q) = running(&store);
+    let mut record = store.registered_launch(&lease.registration()).unwrap();
+    record.external_memory = std::num::NonZeroU64::new(GIB / 4);
+    let admission = store.admission().unwrap();
+    store
+        .write_launch(&admission, lease.run(), &record)
+        .unwrap();
+    admission.release().unwrap();
+    lease.runner_memory = (GIB * 3 / 4).into();
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
+    let record = store.registered_launch(&lease.registration()).unwrap();
+    assert_eq!(record.expanded_threads, Some(6));
+    assert_eq!(record.expanded_memory, None);
+    assert_eq!(lease.runner_memory(), GIB * 3 / 4);
+}
+
+/// systemd did not raise the limit, so the run goes on with the memory it has: it asks no second
+/// time, and takes only the threads that this memory pays for.
+#[test]
+fn a_limit_that_does_not_go_up_leaves_the_run_what_it_has() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
+    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.grow = Some(model::Growth {
+        per_thread: 2 * GIB,
+        most: 16 * GIB,
+        ..Default::default()
+    });
+    ticket.ask = ticket.ask.granted(4 * GIB);
+    let record = model::Lease::fixture(ticket, 1);
+    let mut launch = LaunchRecord::for_ticket(&record.ticket);
+    launch.stage = Stage::Running;
+    launch.slice_dir = Some(temp.path().join("no.slice"));
+    let admission = store.admission().unwrap();
+    let file = store
+        .write_lease_with_launch(&admission, &record, &launch)
+        .unwrap();
+    admission.release().unwrap();
+    let lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 2);
+    assert_eq!(lease.runner_memory(), 4 * GIB);
+    let record = store.registered_launch(&lease.registration()).unwrap();
+    let charged = record.expanded_memory.expect("systemd may still raise it");
+    assert!(charged > 4 * GIB, "{charged}");
+}
+
 /// The memory a run has now is charged like a grant, and a number it was never funded for is refused.
 #[test]
 fn a_grown_run_is_charged_for_the_memory_it_has_now() {
