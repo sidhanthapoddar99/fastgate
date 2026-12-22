@@ -56,7 +56,7 @@ impl Charge {
         } else if released && let Some(events) = &self.events {
             self.looked = Instant::now();
             let before = driver.lease.runner_memory();
-            batch.width = events.grow(driver.lease, batch.width, needed)?;
+            batch.width = events.grow(driver.lease, batch.width, needed);
             let more = driver.lease.runner_memory().saturating_sub(before);
             if let Some(allowance) = batch.allowance.as_mut().filter(|_| more > 0) {
                 *allowance = allowance.raised(more, batch.width);

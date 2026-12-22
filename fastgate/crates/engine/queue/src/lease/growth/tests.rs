@@ -1,3 +1,7 @@
+#[cfg(all(test, target_os = "linux"))]
+mod nested;
+mod raise;
+
 use super::*;
 use crate::{Probe, Queue, Store};
 use fastgate_schedule::{Request, Wait};
@@ -38,12 +42,12 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
             let _ = send.send(());
         })
         .unwrap();
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 6), 1);
     drop(held);
     receive
         .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
+    assert_eq!(events.grow(&lease, 1, 6), 6);
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.charged_threads(), 6);
@@ -55,7 +59,7 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     assert_eq!(original.grant.threads, 1);
     lease.narrow(3).unwrap();
     assert_eq!(store.scan().unwrap().leases[0].charged_threads(), 3);
-    assert_eq!(events.grow(&lease, 3, 8).unwrap(), 3);
+    assert_eq!(events.grow(&lease, 3, 8), 3);
 }
 
 #[test]
@@ -92,51 +96,77 @@ fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
     admission.release().unwrap();
     lease.runner_memory = (GIB * 3 / 4).into();
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
+    assert_eq!(events.grow(&lease, 1, 6), 6);
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.expanded_threads, Some(6));
     assert_eq!(record.expanded_memory, None);
     assert_eq!(lease.runner_memory(), GIB * 3 / 4);
 }
 
-/// systemd did not raise the limit, so the run goes on with the memory it has: it asks no second
-/// time, and takes only the threads that this memory pays for.
+/// Only a waiter that needs room the run could take goes first. One that waits for a lock, or for
+/// the full share of another project, gains nothing when the free threads stay idle.
 #[test]
-fn a_limit_that_does_not_go_up_leaves_the_run_what_it_has() {
+fn a_waiter_that_needs_no_shared_room_does_not_hold_growth_back() {
+    type Change = fn(&mut Ticket);
+    let share: Change = |ticket| ticket.cap.threads = Some(1);
+    let lock: Change = |ticket| {
+        let locks = &mut ticket.ask.locks;
+        locks.insert("db".into(), model::LockMode::Exclusive);
+    };
+    let wide: Change = |ticket| ticket.ask.threads_min = 16;
+    let cases = [
+        ("other", lock, 6),
+        ("other", share, 6),
+        // The run's own threads count in this share, so it would take what the waiter waits for.
+        ("p", share, 1),
+        ("other", wide, 1),
+    ];
+    for (at, (project, change, expected)) in cases.into_iter().enumerate() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path()).unwrap();
+        let (lease, q) = running(&store);
+        let entry = |run: &str| {
+            let mut ticket = Ticket::fixture(run, 8, GIB);
+            ticket.ask.threads_min = 1;
+            ticket.who.project = project.into();
+            change(&mut ticket);
+            ticket
+        };
+        let admission = store.admission().unwrap();
+        let holder = model::Lease::fixture(entry("holder"), 1);
+        let launch = LaunchRecord::for_ticket(&holder.ticket);
+        let _holder = store
+            .write_lease_with_launch(&admission, &holder, &launch)
+            .unwrap();
+        let _waiter = store.write_ticket(&admission, &entry("waiter")).unwrap();
+        admission.release().unwrap();
+        let events = lease.subscribe(q, 8, || {}).unwrap();
+        assert_eq!(events.grow(&lease, 1, 6), expected, "case {at}");
+    }
+}
+
+/// The threads a run took a moment ago are not idle, however long it had the first ones.
+#[test]
+fn new_threads_of_a_grown_run_are_not_lent_before_it_could_use_them() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
-    let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
-    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
-    let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
-    ticket.ask.threads_min = 1;
-    ticket.ask.grow = Some(model::Growth {
-        per_thread: 2 * GIB,
-        most: 16 * GIB,
-        ..Default::default()
-    });
-    ticket.ask = ticket.ask.granted(4 * GIB);
-    let record = model::Lease::fixture(ticket, 1);
-    let mut launch = LaunchRecord::for_ticket(&record.ticket);
-    launch.stage = Stage::Running;
-    launch.slice_dir = Some(temp.path().join("no.slice"));
-    let admission = store.admission().unwrap();
-    let file = store
-        .write_lease_with_launch(&admission, &record, &launch)
-        .unwrap();
-    admission.release().unwrap();
-    let lease = Lease::held(&q, record, file, Duration::ZERO, GIB);
+    let (lease, q) = running(&store);
+    let idle = || {
+        let scan = store.scan().unwrap();
+        let live = scan.registered(&lease.registration()).unwrap();
+        live.can_share_cpu(0)
+    };
+    assert!(idle());
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
-    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 2);
-    assert_eq!(lease.runner_memory(), 4 * GIB);
-    // Everyone counts what systemd may still give it, and a command inside it may not use it.
-    let record = store.registered_launch(&lease.registration()).unwrap();
-    assert_eq!(record.expanded_memory, None);
-    assert_eq!(record.runner_memory(lease.record()).unwrap(), 4 * GIB);
-    let scan = store.scan().unwrap();
-    let live = scan.registered(&lease.registration()).unwrap();
-    assert_eq!(live.lease.grant.memory, 4 * GIB);
-    assert!(live.charged() > 4 * GIB, "{live:?}");
+    assert_eq!(events.grow(&lease, 1, 6), 6);
+    assert!(!idle());
+    let record = std::fs::OpenOptions::new()
+        .write(true)
+        .open(store.launch_path(lease.run()))
+        .unwrap();
+    let before = std::time::SystemTime::now() - Duration::from_secs(2);
+    record.set_modified(before).unwrap();
+    assert!(idle());
 }
 
 /// The memory a run has now is charged like a grant, and a number it was never funded for is refused.
@@ -190,7 +220,7 @@ fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
 /// the record damaged, and starts nothing while that run lives.
 #[test]
 fn an_older_program_accepts_every_width_this_one_borrows() {
-    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24)] {
+    for (memory, borrowed) in [(20, 5), (31, 7), (32, 24), (40, 24), (100, 24)] {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path()).unwrap();
         let mut q = Queue::of_a_run(store.clone(), model::Limits::test_defaults());
@@ -253,7 +283,7 @@ fn an_unrelated_damaged_entry_withholds_only_the_extra_threads() {
     let _peer = bad_peer(&store, false);
     let events = lease.subscribe(q, 8, || {}).unwrap();
     assert!(store.scan().unwrap().require_complete().is_err());
-    assert_eq!(events.grow(&lease, 1, 8).unwrap(), 1);
+    assert_eq!(events.grow(&lease, 1, 8), 1);
 }
 
 #[test]
@@ -309,7 +339,7 @@ fn a_supplemental_claim_under_a_grown_parent_never_inherits_parent_accounting() 
     let store = Store::at(temp.path()).unwrap();
     let (lease, q) = running(&store);
     let events = lease.subscribe(q, 8, || {}).unwrap();
-    assert_eq!(events.grow(&lease, 1, 4).unwrap(), 4);
+    assert_eq!(events.grow(&lease, 1, 4), 4);
 
     let mut claim_queue = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
     claim_queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));

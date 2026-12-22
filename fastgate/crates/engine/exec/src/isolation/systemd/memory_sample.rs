@@ -26,23 +26,40 @@ pub fn read(path: &Path) -> io::Result<Option<MemoryReading>> {
 }
 
 pub fn read_at(dir: &OwnedFd) -> io::Result<Option<MemoryReading>> {
-    let Some(max) = maximum(dir)? else {
-        return Ok(None);
-    };
-    let before = current(dir)?;
-    field(dir, "memory.stat")?
-        .ok_or_else(|| io::Error::other("missing memory.stat beside finite memory.max"))?;
-    let after = current(dir)?;
-    if maximum(dir)? != Some(max) || unlinked(dir)? {
-        return Err(io::Error::other(
-            "the cgroup or its memory.max changed during sampling",
-        ));
-    }
+    steady(dir, |max| {
+        let before = current(dir)?;
+        field(dir, "memory.stat")?
+            .ok_or_else(|| io::Error::other("missing memory.stat beside finite memory.max"))?;
+        Ok(MemoryReading {
+            max,
+            used: before.max(current(dir)?),
+        })
+    })
+}
 
-    Ok(Some(MemoryReading {
-        max,
-        used: before.max(after),
-    }))
+/// What `sample` reads while the group keeps one memory.max, or `None` without a limit. A run's
+/// limit can go up while a command inside it reads, so a limit that moved is read once more.
+fn steady<T>(dir: &OwnedFd, sample: impl Fn(u64) -> io::Result<T>) -> io::Result<Option<T>> {
+    for _ in 0..2 {
+        let Some(max) = maximum(dir)? else {
+            return Ok(None);
+        };
+        let read = sample(max)?;
+        if unlinked(dir)? {
+            return Err(io::Error::other("the cgroup ended during sampling"));
+        }
+        if maximum(dir)? == Some(max) {
+            return Ok(Some(read));
+        }
+    }
+    Err(io::Error::other(
+        "the cgroup's memory.max kept changing during sampling",
+    ))
+}
+
+/// As [`steady`], for the group of an enclosing grant, which always has a limit.
+fn enclosing<T>(dir: &OwnedFd, sample: impl Fn(u64) -> io::Result<T>) -> io::Result<T> {
+    steady(dir, sample)?.ok_or_else(|| io::Error::other("the enclosing memory limit is missing"))
 }
 
 pub fn estimate(path: &Path) -> io::Result<Option<(MemoryReading, u64)>> {
@@ -66,30 +83,24 @@ pub fn capacity(
     grant: u64,
     children: &[(OwnedFd, u64, usize)],
 ) -> io::Result<u64> {
-    let limit = maximum(parent)?
-        .ok_or_else(|| io::Error::other("the enclosing memory limit is missing"))?;
-    let before = current(parent)?;
-    let growth = children
-        .iter()
-        .filter_map(|(child, grant, levels)| {
-            let dir = rustix::io::fcntl_dupfd_cloexec(child, 0).ok()?;
-            super::membership::under(dir, parent, *levels)
-                .ok()?
-                .then_some(())?;
-            current(child).ok().map(|used| used.saturating_sub(*grant))
-        })
-        .fold(0_u64, u64::saturating_add);
-    let after = current(parent)?;
-    if maximum(parent)? != Some(limit) || unlinked(parent)? {
-        return Err(io::Error::other(
-            "the enclosing memory limit changed while sampling",
-        ));
-    }
-    Ok(room_for_allocations(
-        limit.min(grant),
-        before.max(after),
-        growth,
-    ))
+    enclosing(parent, |limit| {
+        let before = current(parent)?;
+        let growth = children
+            .iter()
+            .filter_map(|(child, grant, levels)| {
+                let dir = rustix::io::fcntl_dupfd_cloexec(child, 0).ok()?;
+                super::membership::under(dir, parent, *levels)
+                    .ok()?
+                    .then_some(())?;
+                current(child).ok().map(|used| used.saturating_sub(*grant))
+            })
+            .fold(0_u64, u64::saturating_add);
+        Ok(room_for_allocations(
+            limit.min(grant),
+            before.max(current(parent)?),
+            growth,
+        ))
+    })
 }
 
 fn room_for_allocations(cap: u64, total: u64, excess_over_grants: u64) -> u64 {
@@ -105,19 +116,14 @@ pub fn upper_bound(
     caller: Option<&Path>,
     supervisor_scope: Option<&Path>,
 ) -> io::Result<u64> {
-    let limit = maximum(parent)?
-        .ok_or_else(|| io::Error::other("the enclosing memory limit is missing"))?;
-    // Both are parts of the enclosing workload. Either may be the caller's own scope.
-    // Take the larger attribution to avoid counting the same scope twice.
-    let own = caller
-        .map_or(0, |scope| owned_charge(parent, scope))
-        .max(supervisor_scope.map_or(0, |scope| owned_charge(parent, scope)));
-    if maximum(parent)? != Some(limit) || unlinked(parent)? {
-        return Err(io::Error::other(
-            "the enclosing memory limit changed while sampling its own use",
-        ));
-    }
-    Ok(limit.min(grant).saturating_sub(own))
+    enclosing(parent, |limit| {
+        // Both are parts of the enclosing workload. Either may be the caller's own scope.
+        // Take the larger attribution to avoid counting the same scope twice.
+        let own = caller
+            .map_or(0, |scope| owned_charge(parent, scope))
+            .max(supervisor_scope.map_or(0, |scope| owned_charge(parent, scope)));
+        Ok(limit.min(grant).saturating_sub(own))
+    })
 }
 
 fn owned_charge(parent: &OwnedFd, relative: &Path) -> u64 {
@@ -229,5 +235,25 @@ mod tests {
                 340
             );
         }
+    }
+
+    /// The limit of a run goes up while a command inside it looks at what is left.
+    #[test]
+    fn a_limit_that_goes_up_during_a_sample_is_read_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = dir.path().join("memory.max");
+        let set = |max: u64| std::fs::write(&limit, max.to_string()).unwrap();
+        let pin = open(dir.path()).unwrap();
+        set(400);
+        let raised = steady(&pin, |max| {
+            set(800);
+            Ok(max)
+        });
+        assert_eq!(raised.unwrap(), Some(800));
+        let moving = steady(&pin, |max| {
+            set(max + 1);
+            Ok(max)
+        });
+        assert!(moving.is_err());
     }
 }

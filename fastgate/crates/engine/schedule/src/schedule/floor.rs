@@ -5,7 +5,7 @@
 //! threads it lacks are often held only for a moment: runs that start together do their own
 //! start-up work outside any lease, and that reads as load outside fastgate for a second or two.
 //! So a long suite offered fewer threads than its floor waits for its settle time, then starts on
-//! what it is offered. That time starts with the first offer of a thread, not with the wait for one.
+//! what it is offered. That time runs only while it is offered some, not while it waits for one.
 //! Waiting longer for a lease that ends soon is `too_few`'s rule, which runs first.
 
 use super::share::{self, LONG_MS};

@@ -321,14 +321,15 @@ fn growth_respects_floor_controller_base_and_external_ceiling() {
 #[test]
 fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     let mut own = live(growing("small", (1, 32), 1), 1);
-    own.memory_now = Some(0);
     own.lease.ticket.ask = own.lease.ticket.ask.granted(4 * GIB);
-    let gets = |m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| {
+    let holds = |used: u64, m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| {
         let mut leases = peers.to_vec();
         leases.push(own.clone());
-        let (threads, memory) = live_growth(m, &leases, own, bounds, 32);
+        let (threads, memory) = live_growth(m, &leases, (own, used * GIB), bounds, 32);
         (threads, memory / GIB)
     };
+    let gets =
+        |m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| holds(0, m, own, peers, bounds);
     let m = machine();
     assert_eq!(gets(&m, &own, &[], &[]), (24, 32));
     let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
@@ -350,10 +351,9 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     assert_eq!(gets(&m, &own, &[], &[unread]), (2, 4));
     // The run uses 4 GiB, which come out of a cgroup only when its slice is in there.
     let mut inside = own.clone();
-    inside.memory_now = Some(4 * GIB);
-    assert_eq!(gets(&m, &inside, &[], &[of(10, 6)]), (2, 4));
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (2, 4));
     inside.slice = Some("/sys/fs/cgroup/user.slice/capped.slice/run.slice".into());
-    assert_eq!(gets(&m, &inside, &[], &[of(10, 6)]), (4, 8));
+    assert_eq!(holds(4, &m, &inside, &[], &[of(10, 6)]), (4, 8));
     // It started with three quarters of its ask, and is not lifted to the ask where none is free.
     let mut less = own.clone();
     less.lease.ticket.ask.memory = 8 * GIB;
@@ -361,11 +361,26 @@ fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
     assert_eq!(gets(&m, &less, &[], &[of(5, 5)]), (3, 6));
     // What it uses itself is no load beside it.
     let mut busy = own.clone();
-    (busy.memory_now, busy.cpu_threads) = (Some(4 * GIB), Some(1.0));
+    busy.cpu_threads = Some(1.0);
     let mut used = Machine::fixed(32, 128 * GIB, budget(&m).floor + 6 * GIB);
     used.busy_threads = 1.0;
-    assert_eq!(gets(&used, &busy, &[], &[]), (4, 8));
+    assert_eq!(holds(4, &used, &busy, &[], &[]), (4, 8));
     // A record of a program that raises no limit keeps the memory it has.
     own.lease.ticket.ask = growing("small", (1, 32), 1).ask;
     assert_eq!(gets(&m, &own, &[], &[]), (2, 4));
+}
+
+/// A run that starts with enough memory to borrow any width still gets the memory of the threads it
+/// takes, or its cases wait for memory on threads it holds.
+#[test]
+fn a_run_that_started_with_much_memory_gets_more_with_its_threads() {
+    let m = Machine::fixed(96, 384 * GIB, 384 * GIB);
+    let mut own = growing("big", (1, u32::MAX), 1);
+    own.ask.grow.as_mut().expect("grows").most = 300 * GIB;
+    own.ask = own.ask.granted(36 * GIB);
+    let mut own = live(own, 18);
+    own.lease.grant.memory = 36 * GIB;
+    let leases = [own.clone()];
+    let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96);
+    assert_eq!((threads, memory / GIB), (88, 176));
 }

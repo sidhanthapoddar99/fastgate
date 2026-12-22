@@ -124,9 +124,11 @@ impl super::Ask {
     pub fn granted(mut self, memory: u64) -> Self {
         let own = self.shared_memory.is_empty() && self.external_minimum() == 0;
         if let Some(growth) = &mut self.grow {
-            let any = growth.most.min(ANY_WIDTH);
-            growth.live = (own && memory < any).then_some(growth.most);
-            growth.most = growth.live.map_or(any, |_| memory);
+            growth.live = (own && memory < growth.most).then_some(growth.most);
+            growth.most = match growth.live {
+                Some(_) => memory,
+                None => growth.most.min(ANY_WIDTH),
+            };
         }
         self
     }

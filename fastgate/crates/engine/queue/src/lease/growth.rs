@@ -3,10 +3,12 @@
 //! inside it, use it.
 //! Only a registered coordinator can publish a higher worker limit.
 
+mod offer;
+
 use super::Lease;
 use crate::store::{LaunchRecord, Stage};
 use fastgate_diag::Result;
-use fastgate_schedule::{model, schedule};
+use fastgate_schedule::model;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, Watcher};
 use std::sync::{
@@ -60,6 +62,11 @@ impl Lease {
                 .store
                 .registered_launch(&self.registration())
                 .is_ok_and(|record| record.raises())
+    }
+
+    /// What the launch record says of a run that has `width` threads now.
+    fn borrowed(&self, width: u32) -> Option<u32> {
+        (width > self.threads()).then_some(width)
     }
 
     fn subscribe(
@@ -135,18 +142,22 @@ impl CapacityEvents {
         self.ceiling
     }
 
-    /// Replan only on a release event or the initial subscription. Existing
-    /// waiters go first. Every check and the new width commit share one lock.
-    pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> Result<u32> {
+    /// The width of the run after a look for more, at least the `width` it has. Replan only on a
+    /// release event or the initial subscription. A queue that cannot be read or told now only
+    /// keeps the run on that width.
+    pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> u32 {
+        self.grown(lease, width, wanted).unwrap_or(width)
+    }
+
+    /// Existing waiters go first. Every check and the new width commit share one lock.
+    fn grown(&self, lease: &Lease, width: u32, wanted: u32) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
         let ceiling = wanted.min(self.ceiling);
         if width >= ceiling || self.registration != lease.registration() {
             return Ok(width);
         }
         let store = &lease.store;
-        let Ok(admission) = store.admission() else {
-            return Ok(width);
-        };
+        let admission = store.admission()?;
         let registration = lease.registration();
         let mut record = store.registered_launch(&registration)?;
         if record.registered != Some(registration.seq)
@@ -155,8 +166,10 @@ impl CapacityEvents {
         {
             return Ok(width);
         }
-        if record.effective_width(lease.record())? != width {
-            return Ok(width);
+        if record.expanded_threads != lease.borrowed(width) {
+            // The queue could not be told how the last look ended.
+            record.expanded_threads = lease.borrowed(width);
+            store.write_launch(&admission, lease.run(), &record)?;
         }
         let held = lease.runner_memory();
         let raises = record.raises() && !self.stuck.load(Ordering::Acquire);
@@ -174,77 +187,39 @@ impl CapacityEvents {
         admission
             .release()
             .map_err(|why| crate::store::unknown(lease.run(), &why.to_string()))?;
-        if memory > held && !self.raised(lease, (&record, memory), width)? {
+        if memory > held && !self.raised(lease, (&record, memory), width) {
             return Ok(width);
         }
         Ok(next)
     }
 
     /// Raises the run's limit to the `memory` it was promised, and lets everyone use it once the
-    /// kernel has it. `false` when it did not go up: the run then keeps the `width` it had. The
-    /// memory stays charged, because systemd may still raise the limit later, and nothing asks for
-    /// more.
-    fn raised(
-        &self,
-        lease: &Lease,
-        (promised, memory): (&LaunchRecord, u64),
-        width: u32,
-    ) -> Result<bool> {
+    /// kernel has it. `false` when it did not go up, or the queue could not be told: the run then
+    /// keeps the `width` it had. The memory stays charged, because the limit is up or systemd may
+    /// still raise it later, and nothing asks for more.
+    fn raised(&self, lease: &Lease, (promised, memory): (&LaunchRecord, u64), width: u32) -> bool {
         let up = promised.raise(memory).is_ok();
-        self.stuck.store(!up, Ordering::Release);
-        let admission = lease.store.admission()?;
-        let mut record = lease.store.registered_launch(&lease.registration())?;
-        if up {
-            (record.expanded_memory, record.promised_memory) = (Some(memory), None);
-        } else {
-            record.expanded_threads = (width > lease.threads()).then_some(width);
-        }
-        lease.store.write_launch(&admission, lease.run(), &record)?;
-        if up {
+        let told = self.tell(lease, up.then_some(memory), width).is_ok();
+        self.stuck.store(!(up && told), Ordering::Release);
+        if up && told {
             lease.runner_memory.store(memory, Ordering::Release);
         }
-        Ok(up)
+        up && told
     }
 
-    /// Unavailable observations or a damaged peer can withhold an offer,
-    /// but cannot invalidate the work already funded by this registration.
-    fn offer(
-        &self,
-        store: &crate::Store,
-        admission: &crate::store::Admission,
-        (width, ceiling): (u32, u32),
-        (held, raises): (u64, bool),
-    ) -> Option<(u32, u64)> {
-        let mut scan = store.scan().ok()?;
-        if !scan.damaged.is_empty()
-            || !scan.tickets.is_empty()
-            || scan.returned_tickets().next().is_some()
-            || scan.cancels.contains(&self.registration.run)
-        {
-            return None;
+    /// Writes how the raise ended: the memory everyone may use from now on, or the `width` the run
+    /// keeps without it.
+    fn tell(&self, lease: &Lease, memory: Option<u64>, width: u32) -> Result<()> {
+        let admission = lease.store.admission()?;
+        let mut record = lease.store.registered_launch(&lease.registration())?;
+        if memory.is_some() {
+            record.expanded_memory = memory;
+            // A higher limit that systemd was asked for before can still come.
+            record.promised_memory = record.promised_memory.filter(|more| Some(*more) > memory);
+        } else {
+            record.expanded_threads = lease.borrowed(width);
         }
-        // Discard the last CPU interval of a retired lease before measuring.
-        store.reclaim(admission, &scan.dead).ok()?;
-        let machine = self.queue.measured(admission, &mut scan, None).ok()?;
-        let own = scan.registered(&self.registration)?;
-        if own.charged_threads() != width {
-            return None;
-        }
-        if raises {
-            let bounds = crate::admit::bounds_above(&own.lease.ticket);
-            return Some(schedule::live_growth(
-                &machine,
-                &scan.leases,
-                own,
-                &bounds,
-                ceiling,
-            ));
-        }
-        // Its slice allows what the runner holds: services may have a part of the grant, and a limit
-        // that did not go up is charged all the same.
-        let funded = own.lease.width_limit(held);
-        let next = schedule::live_width(&machine, &scan.leases, own, ceiling.min(funded));
-        Some((next, held))
+        lease.store.write_launch(&admission, lease.run(), &record)
     }
 }
 

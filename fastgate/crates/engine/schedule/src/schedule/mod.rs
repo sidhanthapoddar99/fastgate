@@ -51,15 +51,18 @@ pub struct Live {
     pub cpu_threads: Option<f64>,
     /// How long ago it was granted.
     pub age_ms: u64,
+    /// How long ago it last took more threads, when it did.
+    pub grown_ms: Option<u64>,
     /// The cgroup folder of its slice, when it has one.
     pub slice: Option<PathBuf>,
 }
 
 impl Live {
-    /// Only a lease present for a whole window can lend idle CPU. Give
+    /// Only a lease that had its threads for a whole window can lend idle CPU. Give
     /// freshly launched work at least one second to start its workers.
     pub fn can_share_cpu(&self, window_ms: u64) -> bool {
-        self.age_ms >= window_ms.max(1_000) && self.charged_threads() > 0
+        let had_ms = self.grown_ms.unwrap_or(u64::MAX).min(self.age_ms);
+        had_ms >= window_ms.max(1_000) && self.charged_threads() > 0
     }
 
     pub fn charged_threads(&self) -> u32 {
@@ -107,11 +110,12 @@ pub struct Waiter {
 pub enum Patience {
     /// It starts now or leaves, so it takes the width it is offered.
     None,
-    /// The run that plans has waited this long since the queue first offered it a thread. A wait
-    /// for the first thread is no part of it: on a full machine that wait alone would use it up,
-    /// and the run would start on the first thread that comes free.
+    /// The run that plans has waited this long for its floor in all, while the queue offered it
+    /// fewer threads. A wait for the first thread, or for a run that ends soon, is no part of it: on
+    /// a full machine that wait alone would use it up, and the run would start on the first thread
+    /// that comes free.
     Since(u64),
-    /// Another process's run. Only its own process knows when it was first offered a thread, and
+    /// Another process's run. Only its own process knows how long it was offered a thread, and
     /// that process starts it once its patience ends. By the time it has been in the queue for as
     /// long as that patience lasts, it may start at its next look, so from then on the runs behind
     /// it leave it what it is offered. Otherwise one younger run after another could take that
@@ -125,17 +129,6 @@ pub enum Patience {
 pub struct Bound {
     pub dir: PathBuf,
     pub read: Result<CgroupMemory, String>,
-}
-
-impl Reason {
-    /// Whether the run waits by choice: `ask` could start on what is free, and waits for more.
-    pub fn declines(&self, ask: &Ask) -> bool {
-        match self {
-            Self::Narrow { .. } => true,
-            Self::Threads { free, .. } => *free >= ask.threads_min,
-            _ => false,
-        }
-    }
 }
 
 /// Why a run waits.

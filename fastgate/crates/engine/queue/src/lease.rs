@@ -212,10 +212,13 @@ impl Lease {
 
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
     pub fn verify_capture_scope(&self) -> fastgate_diag::Result<()> {
-        let record = self
-            .store
-            .registered_launch(&self.record.ticket.registration())?;
-        verify_capture_scope(record, &self.record)
+        let verify = || {
+            let record = self.store.registered_launch(&self.registration())?;
+            verify_capture_scope(record, &self.record)
+        };
+        // Without the admission lock the limit can go up after the record was read. What the queue
+        // charges goes up before the limit, so the next record covers it.
+        verify().or_else(|_| verify())
     }
 
     /// A reusable check for starting another producer under this verified lease.
@@ -363,7 +366,7 @@ fn verify_capture_scope(
     record: crate::store::LaunchRecord,
     lease: &model::Lease,
 ) -> fastgate_diag::Result<()> {
-    let memory = record.runner_memory(lease)?;
+    let charged = record.charged_memory(lease)?;
     let Some(dir) = record.slice_dir else {
         return Ok(()); // The capture performs the no-swap check for a fallback lease.
     };
@@ -375,7 +378,7 @@ fn verify_capture_scope(
             return Err("the capture is outside its enclosing lease's slice".into());
         }
         let _pinned = record.slice_ownership.pin(&dir)?;
-        crate::scope::verify_memory_cap(&dir, memory).map(|_| ())
+        crate::scope::verify_memory_cap(&dir, charged).map(|_| ())
     };
     verify().map_err(|why| {
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::COMMAND_NOT_RUN, why).into()
@@ -438,8 +441,12 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     let Some(mut record) = store.read_lease(&path)? else {
         return Ok(None);
     };
-    launch.apply_width(&mut record)?;
     let runner_memory = launch.runner_memory(&record)?;
+    // The queue counts more threads for the run as soon as it was promised their memory. Until the
+    // run has that memory a command inside it starts on no more than the memory there is pays for.
+    let funded = record.width_limit(runner_memory);
+    launch.apply_width(&mut record)?;
+    record.grant.threads = record.grant.threads.min(funded);
     if launch.external_memory.is_some() {
         verify_capture_scope(launch, &record)?;
     }

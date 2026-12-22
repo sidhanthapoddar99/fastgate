@@ -139,13 +139,14 @@ pub fn live_width(
 
 /// The width of a live run and the memory for it, when other runs released threads. The memory is
 /// what the run would get if it started now on that width, so growing takes no more than starting
-/// late does: at every level at most half of what is free above its first ask. `bounds` are the
-/// cgroups above the run and above the process that asked for it. Without the memory for a thread
-/// the run does not take it, and a limit that cannot be read gives it none.
+/// late does: at every level at most half of what is free above its first ask. `used` is what the
+/// programs of the run hold now without their file cache, which the machine counts as free already.
+/// `bounds` are the cgroups above the run and above the process that asked for it. Without the
+/// memory for a thread the run does not take it, and a limit that cannot be read gives it none.
 pub fn live_growth(
     machine: &crate::model::Machine,
     leases: &[Live],
-    own: &Live,
+    (own, used): (&Live, u64),
     bounds: &[Bound],
     ceiling: u32,
 ) -> (u32, u64) {
@@ -160,12 +161,11 @@ pub fn live_growth(
         .filter(|live| live.lease.run() != own.lease.run())
         .cloned()
         .collect();
-    let Some(bound) = room_above(&waiter, own, &others) else {
+    let Some(bound) = room_above(&waiter, (own, used), &others) else {
         return (funded(held), held);
     };
     // What the run itself uses now is no load beside it.
     let mut machine = machine.clone();
-    let used = own.memory_now.unwrap_or(0);
     machine.memory_available = machine.memory_available.saturating_add(used);
     machine.busy_threads = (machine.busy_threads - own.cpu_threads.unwrap_or(0.0)).max(0.0);
     let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
@@ -204,7 +204,7 @@ fn starting_now(own: &Live, bounds: &[Bound]) -> Option<(crate::schedule::Waiter
 /// uses, so only there is that use its own to spend again.
 fn room_above(
     waiter: &crate::schedule::Waiter,
-    own: &Live,
+    (own, used): (&Live, u64),
     others: &[Live],
 ) -> Option<Option<u64>> {
     let spent = crate::schedule::spent_under(others, std::slice::from_ref(waiter));
@@ -218,7 +218,7 @@ fn room_above(
             .slice
             .as_ref()
             .is_some_and(|dir| dir.starts_with(&bound.dir));
-        let used = own.memory_now.filter(|_| inside).unwrap_or(0);
+        let used = if inside { used } else { 0 };
         let room = read.max.saturating_sub(read.used.saturating_sub(used));
         let room = room.saturating_sub(taken);
         least = Some(least.map_or(room, |least: u64| least.min(room)));

@@ -59,6 +59,7 @@ fn live(t: Ticket, threads: u32) -> Live {
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 60_000,
+        grown_ms: None,
         slice: None,
     }
 }

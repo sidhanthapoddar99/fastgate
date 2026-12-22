@@ -1,6 +1,6 @@
 mod cancel_job;
 mod observed_wait;
-mod startup_ack;
+pub(crate) mod startup_ack;
 
 use super::*;
 
@@ -55,7 +55,7 @@ pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     (store, lease, slice)
 }
 
-fn fixture_queue(store: &Store) -> Queue {
+pub(crate) fn fixture_queue(store: &Store) -> Queue {
     use fastgate_base::amount::Amount;
 
     let mut limits = Limits::test_defaults();
@@ -67,7 +67,7 @@ fn fixture_queue(store: &Store) -> Queue {
     queue
 }
 
-fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
+pub(crate) fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
     crate::ticket::fixture(run, root, "fixture", "fixture", threads, 256 << 20)
 }
 

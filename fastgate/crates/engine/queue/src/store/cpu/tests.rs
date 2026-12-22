@@ -296,6 +296,7 @@ fn a_peers_own_load_takes_no_wait() {
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
+        grown_ms: None,
         slice: None,
     };
     let mut ring = Ring::default();
@@ -461,6 +462,7 @@ fn unavailable_running_count_respects_existing_grants_and_load1() {
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 5_000,
+        grown_ms: None,
         slice: None,
     }];
     let mut empty = Ring::default();
@@ -531,6 +533,7 @@ fn long_window_just_inside_cutoff_respects_live_runnable_count() {
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 500,
+        grown_ms: None,
         slice: None,
     }];
     let mut ring_lease = Ring {
@@ -575,6 +578,7 @@ fn older_idle_measured_lease_cannot_hide_burst_and_long_windows_without_running_
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 9_500,
+        grown_ms: None,
         slice: None,
     }];
     let mut prev = sample_at(1_000, 0, 100_000);
@@ -708,6 +712,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
         cpu_threads: None,
         remaining_threads: None,
         age_ms: 600,
+        grown_ms: None,
         slice: None,
     };
     to.before.insert(registration_key(&lease), 1_500_000);

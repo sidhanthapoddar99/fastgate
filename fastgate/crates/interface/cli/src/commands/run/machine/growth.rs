@@ -107,11 +107,8 @@ impl Grows<'_> {
         let (mut width, mut allowance) = (self.own, self.allowance);
         let most = self.wanted.min(self.events.ceiling());
         while next(told, width < most) {
-            // A queue that cannot be read now only keeps the run on the width it has.
             let before = self.lease.runner_memory();
-            if let Ok(grown) = self.events.grow(self.lease, width, self.wanted) {
-                width = grown;
-            }
+            width = self.events.grow(self.lease, width, self.wanted);
             let more = self.lease.runner_memory().saturating_sub(before);
             let raised = allowance.raised(more, width);
             if more > 0 && self.turns.raise(raised).is_ok() {

@@ -1,6 +1,8 @@
 //! Ticket publication and one planning attempt.
 
 mod recovery;
+mod settling;
+
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
@@ -26,9 +28,7 @@ pub(super) struct Pending {
     last_wait: Option<String>,
     inventory: Option<u64>,
     tried: Option<(u64, Instant)>,
-    /// When the queue first offered it a width that it did not take. Every wait for a better one
-    /// counts from here, whatever it waits for, so they never add up.
-    offered: Option<Instant>,
+    settling: settling::Settling,
 }
 
 pub(super) enum Step {
@@ -189,7 +189,7 @@ impl Queue {
             last_wait: None,
             inventory: None,
             tried: None,
-            offered: None,
+            settling: settling::Settling::default(),
         })
     }
 
@@ -357,7 +357,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let patience = patience(waiting_for, pending.offered);
+        let patience = patience(waiting_for, pending.settling.waited(Instant::now()));
         let (scan, plan, machine) = self.plan_with(a, t, patience, disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
@@ -383,9 +383,7 @@ impl Queue {
                 })))
             }
             Some(v @ Verdict::Waits { .. }) => {
-                if matches!(&v, Verdict::Waits { reason, .. } if reason.declines(&t.ask)) {
-                    pending.offered.get_or_insert_with(Instant::now);
-                }
+                pending.settling.note(&v, Instant::now());
                 Ok(Planned::Wait(v))
             }
             None => Err(internal("the plan left out the run that asked")),
@@ -393,14 +391,13 @@ impl Queue {
     }
 }
 
-/// How long a run that was first offered a thread at `offered` may still wait for a better width.
-/// One that has to start sooner than that wait may take, or leave, takes the width it is offered.
-fn patience(waiting_for: WaitFor<'_>, offered: Option<Instant>) -> Patience {
+/// How long a run that `waited` for its floor may still wait for it. One that has to start sooner
+/// than the longest such wait may take, or leave, takes the width it is offered.
+fn patience(waiting_for: WaitFor<'_>, waited: Duration) -> Patience {
     let settled = Instant::now().checked_add(Duration::from_millis(schedule::SETTLE_MOST_MS));
     match waiting_for.mode().deadline() {
         Some(end) if settled.is_some_and(|settled| settled < end) => {
-            let since = offered.map_or(Duration::ZERO, |at| at.elapsed());
-            Patience::Since(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+            Patience::Since(u64::try_from(waited.as_millis()).unwrap_or(u64::MAX))
         }
         _ => Patience::None,
     }

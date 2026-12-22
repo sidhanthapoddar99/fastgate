@@ -45,8 +45,8 @@ pub(super) fn plan_at(busy: f64, leases: &[Live], ts: Vec<Ticket>, now: u64) -> 
     plan(&b, &m, leases, &waiters, now)
 }
 
-/// What the process of `t` plans with 1 thread of 8 free, `since` milliseconds after the queue first
-/// offered it a thread.
+/// What the process of `t` plans with 1 thread of 8 free, after it waited `since` milliseconds for
+/// its floor.
 fn after(since: u64, leases: &[Live], t: Ticket, now: u64) -> Plan {
     let (m, b) = server(7.0 - leases.len() as f64);
     let mut waiters = keeping(&b, vec![t]);
@@ -268,20 +268,6 @@ fn a_suite_that_may_start_first_brings_its_reserve_along() {
     ];
     let plan = plan(&b, &m, &[holder], &waiters, 10_000);
     assert!(granted(&plan).is_empty(), "{plan:?}");
-}
-
-/// The wait for a run that ends soon and the wait for the floor both count from the first offer.
-#[test]
-fn a_suite_that_waits_for_a_run_that_ends_soon_was_offered_a_width() {
-    let holder = [ending_soon()];
-    let suite = || lane("p", 0, Some(POLLY));
-    let waits = plan_at(0.0, &holder, vec![suite()], 60_000);
-    let why = reason(&waits, "p");
-    assert!(matches!(why, Reason::Threads { .. }) && why.declines(&suite().ask));
-    let full = plan_at(1.0, &holder, vec![suite()], 60_000);
-    let why = reason(&full, "p");
-    assert!(matches!(why, Reason::Threads { free: 0, .. }), "{why:?}");
-    assert!(!why.declines(&suite().ask), "nothing was offered: {why:?}");
 }
 
 #[test]

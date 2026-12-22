@@ -90,8 +90,9 @@ impl LaunchRecord {
             .map_or(Ok(lease.grant.memory), |memory| self.grown(lease, memory))
     }
 
-    /// What the queue counts for the run: what it has, or what it was promised when that is more.
-    pub(super) fn charged_memory(&self, lease: &model::Lease) -> Result<u64> {
+    /// What the queue counts for the run: what it has, or what it was promised when that is more. The
+    /// run may use only [`Self::runner_memory`], but its limit in the kernel can be as high as this.
+    pub(crate) fn charged_memory(&self, lease: &model::Lease) -> Result<u64> {
         let held = self.runner_memory(lease)?;
         self.promised_memory
             .map_or(Ok(held), |memory| Ok(self.grown(lease, memory)?.max(held)))

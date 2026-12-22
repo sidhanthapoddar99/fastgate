@@ -284,11 +284,14 @@ fn verify(
                 "the lease disappeared while proving membership",
             )
         })?;
+    // The kernel has a higher limit before the run may use it, so it is held to what the queue
+    // charges, which goes up first.
+    let charged = launch.charged_memory(&lease)?;
     // Only this local view is narrowed. Machine admission continues to charge the whole grant.
     lease.grant.memory = launch.runner_memory(&lease)?;
     if !crate::machine::cgroup::pinned_memory(pin)
         .map_err(|error| refused(registration, &error.to_string()))?
-        .is_some_and(|memory| memory.max <= lease.grant.memory)
+        .is_some_and(|memory| memory.max <= charged)
     {
         return Err(refused(
             registration,
