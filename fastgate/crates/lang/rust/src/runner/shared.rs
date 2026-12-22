@@ -20,7 +20,7 @@ mod kept;
 pub(super) mod turn;
 
 use super::cargo::{GuardedBuild, Stream, capture, guarded_build, run_build};
-use super::pool::slots::Member;
+use super::pool::slots::{Member, Ready};
 use crate::jobs::Funding;
 use crate::metadata::{proof, runner::Metadata};
 use crate::stale_guard::ObservedInputs;
@@ -402,21 +402,19 @@ fn fresh(
     })
 }
 
-/// Waits for the first of the slots `member` lent while the target waited, and gives how many are
-/// back. Each case worker waits for its own slot, so the others may come back later.
+/// Waits for the first slot a target whose build ended can go on on.
 pub(super) fn take_back(
     ctx: &RunCtx<'_>,
     member: &Member,
     deadline: Instant,
-) -> fastgate_diag::Result<usize> {
-    member.reclaim();
-    if let Some(held) = member.take_some() {
-        return Ok(held);
+) -> fastgate_diag::Result<Ready> {
+    if let Some(ready) = member.take_any() {
+        return Ok(ready);
     }
     super::remaining(ctx, deadline)?;
     Err(super::incomplete(
         ctx,
-        "could not take back the target's own test slots",
+        "no test slot came free for the target",
     ))
 }
 
