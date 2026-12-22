@@ -108,7 +108,15 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
     let plain = [("PATH", path.as_str())];
     // A gate restarts itself without `SHLVL`, so these forms cover the restart as well.
     let restarted = [("PATH", path.as_str()), ("SHLVL", "2")];
+    let listed = || {
+        let calls = git_calls(calls.path()).into_iter();
+        calls
+            .filter(|call| call.starts_with("worktree list"))
+            .count()
+    };
+    // The first gate of a checkout may list them, to say how the last run in another one differs.
     s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
+    let first = listed();
     let inside = s.json_in(&s.slot, &["gate", "--all"], &plain, 0);
     assert_eq!(inside["root"], slot, "{inside}");
     assert_eq!(statuses(&inside), ["passed"; 4], "{inside}");
@@ -129,12 +137,9 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
         &inside,
         "gating from outside left the slot's rows intact",
     );
-    let listed = git_calls(calls.path())
-        .into_iter()
-        .filter(|call| call.starts_with("worktree list"))
-        .count();
     assert_eq!(
-        listed, 4,
+        listed() - first,
+        4,
         "each gate resolves its name once: its restart and its worker never list the worktrees"
     );
 }
