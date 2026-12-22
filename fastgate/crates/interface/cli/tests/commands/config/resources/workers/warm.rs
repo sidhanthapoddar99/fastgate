@@ -187,7 +187,7 @@ fn a_warm_service_of_another_home_is_named_with_its_home() {
                     panic!("{doc:#}");
                 };
                 assert_eq!(service["name"], "web", "{doc:#}");
-                assert_eq!(service["memory"], 1 << 30, "{doc:#}");
+                assert_eq!(service["memory"], 64 << 20, "{doc:#}");
                 let worktree = service["worktree"].as_str().unwrap();
                 assert!(
                     p.dir
@@ -197,6 +197,10 @@ fn a_warm_service_of_another_home_is_named_with_its_home() {
                 assert_eq!(service["home"], home, "{doc:#}");
                 let text = p.run(&["resources", command], &from_other).stdout;
                 let text = String::from_utf8(text).unwrap();
+                assert!(
+                    text.contains(" external resources of this home\n"),
+                    "{text}"
+                );
                 let way = format!("run `fastgate resources gc` with FASTGATE_HOME={home}");
                 assert_eq!(
                     (text.contains(&way), text.contains("is gone")),

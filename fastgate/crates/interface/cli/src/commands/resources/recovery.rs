@@ -4,6 +4,7 @@ mod admission;
 mod helper;
 use super::fault;
 use crate::frame::spec::{Failure, Outcome};
+use crate::frame::usage_error::quote;
 pub(in crate::commands) use admission::for_admission;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_queue::{Lease, Store};
@@ -80,6 +81,7 @@ impl Elsewhere {
     fn end(&self) -> String {
         match &self.home {
             Some(home) if Path::new(home).is_dir() => {
+                let home = quote(home);
                 format!("to end it, run `fastgate resources gc` with FASTGATE_HOME={home}")
             }
             Some(home) => format!(
@@ -379,11 +381,13 @@ impl Report {
             );
         }
         if self.rows.is_empty() {
-            text.push_str(if gc {
-                "no abandoned external resources\n"
+            let kind = if gc { "abandoned" } else { "registered" };
+            let whose = if self.elsewhere.is_empty() {
+                ""
             } else {
-                "no registered external resources\n"
-            });
+                " of this home"
+            };
+            let _ = writeln!(text, "no {kind} external resources{whose}");
         }
         for service in &self.elsewhere {
             let _ = writeln!(
