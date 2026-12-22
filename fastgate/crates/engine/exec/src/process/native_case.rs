@@ -42,6 +42,9 @@ const HELPER: &str = "__fastgate-native-case";
 /// The long-lived supervisor that runs one case after another.
 #[cfg(target_os = "linux")]
 const WORKER: &str = "__fastgate-native-cases";
+/// Becomes a target's wrap, which then starts [`WORKER`].
+#[cfg(target_os = "linux")]
+const WRAP: &str = "__fastgate-native-wrap";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
 #[cfg(unix)]
@@ -299,6 +302,11 @@ fn stopped() -> io::Error {
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let helper = args.next()?;
+    #[cfg(target_os = "linux")]
+    if helper == WRAP {
+        eprintln!("{SUPERVISION_FAILED}{}", pooled::wrapped::enter(args));
+        return Some(ExitCode::from(125));
+    }
     #[cfg(target_os = "linux")]
     if helper == WORKER {
         let name = args.next().and_then(|name| name.into_string().ok());

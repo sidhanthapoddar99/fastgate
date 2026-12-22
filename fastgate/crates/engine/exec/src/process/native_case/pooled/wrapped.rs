@@ -4,8 +4,9 @@
 //! fastgate itself. A wrap that starts a child, or runs the program inside itself as an emulator or
 //! a memory checker does, fails that and starts for each case.
 
-use super::super::{Request, WORKER, stopped, transport};
+use super::super::{Request, WORKER, WRAP, stopped, transport};
 use super::Supervisor;
+use crate::isolation::group::{retire, tree};
 use crate::process::owned;
 use fastgate_base::reaper;
 use fastgate_base::sync::lock;
@@ -13,6 +14,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::MemfdFlags;
 use rustix::process::{Pid, PidfdFlags, Signal, kill_process_group, pidfd_open};
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::os::linux::fs::MetadataExt;
@@ -23,10 +25,15 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// The wraps that cannot carry a supervisor, so no later case asks them again.
-static REFUSED: Mutex<BTreeSet<Vec<String>>> = Mutex::new(BTreeSet::new());
+/// How long a wrap may take to start a supervisor. A slower one starts for each case, whose own
+/// time limit then holds for it.
+const START: Duration = Duration::from_secs(10);
+
+/// The wraps that cannot carry a supervisor, each with the folder it starts in, so no later case
+/// asks them again.
+static REFUSED: Mutex<BTreeSet<(Vec<String>, PathBuf)>> = Mutex::new(BTreeSet::new());
 
 /// All that a case gets from the wrap and before it. Cases with equal ones can share a supervisor.
 #[derive(PartialEq, Eq)]
@@ -42,12 +49,18 @@ impl Setting {
     /// The setting of a case whose wrap may start a supervisor.
     pub(super) fn of(request: &Request<'_>) -> Option<Self> {
         let wrap = request.argv.get(..request.wrap)?.to_vec();
-        if wrap.is_empty() || lock(&REFUSED).contains(&wrap) {
+        let cwd = request.cwd.to_owned();
+        if wrap.is_empty() {
             return None;
         }
+        let place = (wrap, cwd);
+        if lock(&REFUSED).contains(&place) {
+            return None;
+        }
+        let (wrap, cwd) = place;
         Some(Self {
             wrap,
-            cwd: request.cwd.to_owned(),
+            cwd,
             environment: request.environment.to_vec(),
             isolated: request.isolated,
             removed: request.removed.iter().map(ToString::to_string).collect(),
@@ -66,42 +79,43 @@ impl Setting {
             .stderr(Stdio::from(said.try_clone()?))
             .process_group(0);
         fastgate_base::trace::record_child_process();
-        let Ok(child) = owned::launching(|| reaper::spawn(&mut command)) else {
-            // The case's own start says what is wrong with the wrap.
-            return Ok(self.refuse());
-        };
-        let answered = answer(&listener, &child, request);
+        let child = owned::launching(|| reaper::spawn(&mut command))?;
+        let limit = START.min(request.cap);
+        let answered = answer(&listener, &child, (limit, request.stop));
         let quiet = said.metadata().is_ok_and(|said| said.len() == 0);
-        match answered {
-            Ok(Some(control)) if quiet => Ok(Some(Supervisor {
-                child: Some(child),
-                control,
-                setting: Some(self),
-            })),
-            answered => {
-                // Without its socket a supervisor ends, and then a wrap that waited for it.
-                let stop = answered.err();
-                drop(listener);
-                end(child)?;
-                match stop {
-                    Some(why) => Err(why),
-                    None => Ok(self.refuse()),
-                }
+        let refused = match answered {
+            Ok(Answer::Supervisor(control)) if quiet => {
+                return Ok(Some(Supervisor {
+                    child: Some(child),
+                    control,
+                    setting: Some(self),
+                }));
             }
+            // Its socket is closed now, so the supervisor ends, and then a wrap that waited for it.
+            Ok(Answer::Supervisor(_) | Answer::Other) => {
+                super::wait_exit(&child, super::CLEANUP);
+                Ok(true)
+            }
+            // A case near the end of its target's time leaves the wrap too little of it to judge.
+            Ok(Answer::Silent) => Ok(limit == START),
+            Err(why) => Err(why),
+        };
+        end(child)?;
+        if refused? {
+            // The case's own start says what is wrong with the wrap.
+            lock(&REFUSED).insert((self.wrap, self.cwd));
         }
+        Ok(None)
     }
 
-    fn refuse(self) -> Option<Supervisor> {
-        lock(&REFUSED).insert(self.wrap);
-        None
-    }
-
-    /// The wrap as a case would start it, with a supervisor in the case's place.
+    /// The wrap as a case would start it, with a supervisor in the case's place. What the wrap
+    /// leaves running stays below it, because [`enter`] ran first.
     fn command(&self, name: &str) -> io::Result<Command> {
         let own = transport::clean_supervisor()?;
-        let mut command = Command::new(&self.wrap[0]);
+        let mut command = Command::new(own.get_program());
         command
-            .args(&self.wrap[1..])
+            .arg(WRAP)
+            .args(&self.wrap)
             .arg(own.get_program())
             .args([WORKER, name])
             .current_dir(&self.cwd);
@@ -132,25 +146,33 @@ fn name() -> String {
     format!("fastgate-case-{}-{start}-{now}", std::process::id())
 }
 
-/// The socket of the supervisor that `child` became, or none when the wrap ended, took the case's
-/// whole time, or something else answered.
+/// What came of a wrap that should start a supervisor.
+enum Answer {
+    /// The socket of the supervisor that the wrap became.
+    Supervisor(UnixStream),
+    /// The wrap ended, or something else answered.
+    Other,
+    /// Nothing answered in time.
+    Silent,
+}
+
 fn answer(
     listener: &UnixListener,
     child: &Child,
-    request: &Request<'_>,
-) -> io::Result<Option<UnixStream>> {
+    (within, stop): (Duration, Option<&dyn Fn() -> bool>),
+) -> io::Result<Answer> {
     let pid = Pid::from_child(child);
     let ended = pidfd_open(pid, PidfdFlags::empty())?;
-    let limit = Instant::now() + request.cap;
+    let limit = Instant::now() + within;
     loop {
-        if request.stop.is_some_and(|stop| stop()) {
+        if stop.is_some_and(|stop| stop()) {
             return Err(stopped());
         }
         let left = limit.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(None);
+            return Ok(Answer::Silent);
         }
-        let wait = match request.stop {
+        let wait = match stop {
             Some(_) => left.min(super::exchange::STOP_POLL),
             None => left,
         };
@@ -167,10 +189,13 @@ fn answer(
         if asks {
             let (control, _) = listener.accept()?;
             let peer = rustix::net::sockopt::socket_peercred(&control)?;
-            return Ok((peer.pid == pid && is_own(pid)).then_some(control));
+            return Ok(match peer.pid == pid && is_own(pid) {
+                true => Answer::Supervisor(control),
+                false => Answer::Other,
+            });
         }
         if ended {
-            return Ok(None);
+            return Ok(Answer::Other);
         }
     }
 }
@@ -185,12 +210,30 @@ fn is_own(pid: Pid) -> bool {
     runs.is_some() && runs == file("/proc/self/exe".into())
 }
 
-/// Ends a wrap that holds no case, with all that is still in its process group.
+/// Ends a wrap that holds no case, with all that is still in its process group. One that cannot be
+/// shown gone blocks later launches.
 fn end(child: Child) -> io::Result<()> {
-    super::wait_exit(&child, super::CLEANUP);
     // Not reaped yet, so the number still names this group.
     let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
-    owned::reap(child).map_err(io::Error::other)
+    owned::reap(child).map_err(|why| {
+        owned::block_launches();
+        io::Error::other(why)
+    })
+}
+
+/// Turns this process into the wrap `words`, below which every process stays that it leaves
+/// running, because Linux keeps a subreaper one across the start of another program. Gives why
+/// that failed.
+pub(in crate::process::native_case) fn enter(
+    mut words: impl Iterator<Item = OsString>,
+) -> io::Error {
+    if let Err(why) = tree::become_subreaper() {
+        return io::Error::other(why);
+    }
+    match words.next() {
+        Some(program) => Command::new(program).args(words).exec(),
+        None => io::ErrorKind::InvalidInput.into(),
+    }
 }
 
 /// The supervisor's side: its end of the socket `name`. A library that every program loads, such as
@@ -203,7 +246,9 @@ pub(in crate::process::native_case) fn connect(name: &str) -> io::Result<UnixStr
             "the wrap loads a library into every program",
         ));
     }
-    if crate::isolation::group::tree::no_children() != Ok(true) {
+    if tree::no_children() != Ok(true) {
+        // Without this process they would be fastgate's own children.
+        let _ = retire::tree(Duration::ZERO, || {});
         return Err(io::Error::other("the wrap left a process running"));
     }
     UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)

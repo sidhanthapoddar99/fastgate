@@ -10,7 +10,7 @@ const SLOTS: usize = 2;
 
 /// Cases that hold only under the wrap: its variable, its umask, its folder and an empty standard
 /// input.
-fn cases(more: &str) -> String {
+fn cases(count: usize, more: &str) -> String {
     let mut text = String::from(
         r#"
 #[cfg(test)]
@@ -31,7 +31,7 @@ fn wrapped() {
 }
 "#,
     );
-    for case in 0..CASES {
+    for case in 0..count {
         text += &format!("#[test] fn case_{case}() {{ wrapped(); }}\n");
     }
     text + more
@@ -40,7 +40,12 @@ fn wrapped() {
 /// A project whose wrap notes each start, but those for Cargo and for the list of tests, and then
 /// goes on with `last`.
 fn wrapped(more: &str, last: &str) -> Sample {
-    let sample = project(&cases(more));
+    wrapping(&cases(CASES, more), last)
+}
+
+/// [`wrapped`] over these cases.
+fn wrapping(cases: &str, last: &str) -> Sample {
+    let sample = project(cases);
     let root = sample.dir.path();
     fs::write(root.join(".git/info/exclude"), "/starts*\n").unwrap();
     let text = format!(
@@ -151,6 +156,38 @@ fn a_wrap_that_cannot_carry_a_supervisor_starts_for_each_case() {
         // Each slot may have tried once before the first refusal was known.
         let tried = CASES..=CASES + SLOTS;
         assert!(tried.contains(&starts), "{why}: {starts} starts");
+    }
+}
+
+/// A wrap that hangs with a supervisor gets ten seconds once for each slot, and then no more.
+#[test]
+fn a_wrap_that_hangs_with_a_supervisor_starts_for_each_case() {
+    let last = "case \" $* \" in *'__fastgate-native-cases'*) exec sleep 300 ;; esac\nexec \"$@\"";
+    let sample = wrapped("", last);
+    let start = std::time::Instant::now();
+    let result = run(&sample, 0);
+    assert_eq!(result["cases"]["passed"], CASES, "{result}");
+    assert!(start.elapsed() < std::time::Duration::from_secs(45));
+    assert!((CASES + 1..=CASES + SLOTS).contains(&starts(&sample)));
+}
+
+/// What the wrap leaves running is a fault of every case, as it is without a shared supervisor.
+#[test]
+fn a_process_that_a_wrap_leaves_running_is_seen_and_ended() {
+    for behind in [
+        "(sleep 300 & echo $! >> starts.left)",
+        "setsid sleep 300 &\necho $! >> starts.left",
+    ] {
+        let last = format!("{{ {behind}\n}} > /dev/null 2>&1\nexec \"$@\"");
+        let sample = wrapping(&cases(2, ""), &last);
+        let result = run(&sample, 1);
+        assert_eq!(result["cases"]["passed"], 0, "{behind}: {result}");
+        let left = fs::read_to_string(sample.dir.path().join("starts.left")).unwrap();
+        assert!(!left.is_empty());
+        for pid in left.lines() {
+            let line = fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            assert!(!line.contains("sleep"), "{behind}: {pid} still runs");
+        }
     }
 }
 
