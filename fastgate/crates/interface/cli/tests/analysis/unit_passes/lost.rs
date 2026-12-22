@@ -30,8 +30,8 @@ fn a_check_that_lost_its_worker_ends_its_pass() {
     }
 }
 
-/// One check found something, and the last one still runs. Inside another command's lease the check
-/// has no worker of its own.
+/// One check ended without a clean verdict, and the last one still runs. Inside another command's
+/// lease the check has no worker of its own.
 #[test]
 fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
     let project = Project::new();
@@ -40,10 +40,18 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
     let leased: Vec<&str> = leased.split(' ').collect();
     let program = env!("CARGO_BIN_EXE_fastgate");
     let nested = [&leased[..], &[program, "typecheck"]].concat();
-    for words in [&["typecheck"][..], &["gate", "--all"], &nested] {
-        let waits = "grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 60\n";
-        project.write(".git/fail", "");
-        project.write(".git/during", waits);
+    // A file that makes the tool of `ts` find something, or die before it can say.
+    let ways = [
+        (&["typecheck"][..], "fail"),
+        (&["typecheck"], "dies"),
+        (&["gate", "--all"], "fail"),
+        (&nested, "fail"),
+    ];
+    let during = "[ \"${PWD##*/}\" != web ] || [ ! -e ../.git/dies ] || kill -9 $PPID\n\
+                  grep -aq /ty /proc/$PPID/cmdline || exit 0\n: > ../.git/waits\nsleep 60\n";
+    for (words, how) in ways {
+        project.write(&format!(".git/{how}"), "");
+        project.write(".git/during", during);
         let before = project.checks("ts");
         let mut command = project.sample.kept_command();
         command.args(words).args(["--no-cache", "--json"]);
@@ -51,16 +59,16 @@ fn a_check_that_failed_before_the_user_stopped_ends_its_pass() {
             let ready = project.root().join(".git/waits").is_file();
             let ready = ready && project.checks("ts") > before;
             if ready {
-                // The tool has said what it found, and nothing tells when fastgate has read it.
+                // The tool has ended, and nothing tells when fastgate has read what it said.
                 std::thread::sleep(Duration::from_secs(2));
             }
             ready
         });
-        assert_eq!(out.status.code(), Some(130), "{words:?}: {out:?}");
-        for mark in ["fail", "waits"] {
+        assert_eq!(out.status.code(), Some(130), "{words:?}, {how}: {out:?}");
+        for mark in [how, "waits"] {
             fs::remove_file(project.root().join(".git").join(mark)).expect("removed");
         }
         project.write(".git/during", "true\n");
-        project.settled("ts", &format!("it had failed when {words:?} was stopped"));
+        project.settled("ts", &format!("{how} came before {words:?} was stopped"));
     }
 }

@@ -12,6 +12,7 @@ use sizing::Sizing;
 use super::open;
 use super::project::project;
 use crate::commands::load_args::config_file_arg;
+use crate::commands::open_ends;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::RunId;
@@ -221,6 +222,11 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         retain_log(path);
     }
     let interrupted = interrupt.requested();
+    if !lease.is_inherited() {
+        // Every fastgate command under the lease is over. One that was killed left its notes, also
+        // when a script went on after it and ended well.
+        open_ends::end_lost((&home, &project.id), lease.run().as_str(), interrupted);
+    }
     if !interrupted && let (Some(sizing), Ok(Some(finished))) = (&sizing, &finished) {
         warnings.extend(sizing.record(finished));
     }
@@ -240,7 +246,7 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     };
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
     let asked = Asked {
-        project: project.id,
+        project: project.id.as_str().to_owned(),
         target,
         requested,
     };

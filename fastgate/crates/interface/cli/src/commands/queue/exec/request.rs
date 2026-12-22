@@ -22,7 +22,7 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
     };
     Ok(Request {
         run,
-        project: project.id.clone(),
+        project: project.id.as_str().to_owned(),
         worktree: project.root.clone(),
         target,
         class: if m.get_flag("edit") {
