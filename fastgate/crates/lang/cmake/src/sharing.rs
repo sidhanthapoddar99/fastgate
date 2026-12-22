@@ -20,6 +20,7 @@ use crate::project::{COMPILERS, Project, compiler};
 use compile::Settings;
 use fastgate_base::executable::relative_entry;
 use fastgate_base::fs::atomic;
+use fastgate_base::time::unique;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -333,14 +334,6 @@ pub(crate) fn replace_then(
         .inspect_err(|_| {
             let _ = fs::remove_file(&temp);
         })
-}
-
-/// A name no other process or call of this one uses.
-pub(crate) fn unique() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("{}.{n}", std::process::id())
 }
 
 /// Puts a link to `to` at `at`, in place of an earlier one.

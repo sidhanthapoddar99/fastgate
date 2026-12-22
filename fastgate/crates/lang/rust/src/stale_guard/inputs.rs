@@ -6,15 +6,16 @@ pub(super) mod walk;
 
 use super::discover::{PreCallEntry, Snapshot, probe_pre_call, real};
 use super::locate::{Kind, UnitLocation};
-use super::state::{InputRecord, Timestamp, now_timestamp};
+use super::state::{InputRecord, Timestamp};
 use fastgate_base::fs::{file, inspect::Identity};
-use fastgate_base::hex;
+use fastgate_base::{hex, time::unix};
 use fastgate_workspace::git::Repo;
 use serde_json::Value;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use walk::{Listed, Outputs, list_git_files, walk_dir_entries};
 
 /// A file's stat memo vouches for its bytes only once both its change and modification times are
@@ -40,7 +41,7 @@ pub(super) struct LiveCache {
 impl Default for LiveCache {
     fn default() -> Self {
         Self {
-            now: now_timestamp(),
+            now: unix(SystemTime::now()).unwrap_or_default(),
             entries: HashMap::with_capacity(256),
             hashes: HashMap::new(),
             git_lists: HashMap::new(),

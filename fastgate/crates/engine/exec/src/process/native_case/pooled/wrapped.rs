@@ -24,7 +24,6 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a wrap may take to start a supervisor. A slower one starts for each case, whose own
@@ -145,11 +144,7 @@ impl Setting {
 
 /// A name no other supervisor of this machine has.
 fn name() -> String {
-    static STARTED: AtomicU64 = AtomicU64::new(0);
-    let start = STARTED.fetch_add(1, Ordering::Relaxed);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let now = now.map_or(0, |now| now.as_nanos());
-    format!("fastgate-case-{}-{start}-{now}", std::process::id())
+    format!("fastgate-case-{}", fastgate_base::time::unique())
 }
 
 /// What came of a wrap that should start a supervisor.

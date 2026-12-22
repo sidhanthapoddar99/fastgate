@@ -12,7 +12,7 @@
 //! `-skip` pattern that no test can match, and Go keys each result by that pattern.
 
 use fastgate_base::fs::{atomic, file, flock};
-use fastgate_base::hex;
+use fastgate_base::{hex, time::unique};
 use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -223,21 +223,6 @@ fn word(mark: Option<&str>, hidden: Option<Time>) -> Option<String> {
         let text = format!("{mark:?} {hidden:?}");
         hex::encode(Sha256::digest(text))[..16].to_owned()
     })
-}
-
-/// A word no other run of this user writes.
-fn unique() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    format!(
-        "{}-{}-{}",
-        since.as_nanos(),
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )
 }
 
 fn at(path: &Path, why: &std::io::Error) -> String {

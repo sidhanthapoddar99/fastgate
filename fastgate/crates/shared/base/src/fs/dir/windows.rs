@@ -98,14 +98,9 @@ pub(super) fn names(dir: &Dir) -> io::Result<Vec<String>> {
 
 pub(super) fn entry(dir: &Dir, name: &str) -> io::Result<Entry> {
     let meta = std::fs::symlink_metadata(dir.path.join(name))?;
-    let modified = meta
-        .modified()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
-        });
+    let modified = crate::time::unix(meta.modified()?);
     Ok(Entry {
         plain_file: rules::plain_file(meta.file_attributes()) && meta.is_file(),
-        modified_secs: modified,
+        modified_secs: modified.unwrap_or_default().0,
     })
 }

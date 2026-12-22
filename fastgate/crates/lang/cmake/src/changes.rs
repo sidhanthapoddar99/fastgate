@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 /// A moment, in seconds and nanoseconds of Unix time.
 pub(crate) type Moment = (i64, i64);
@@ -288,9 +288,7 @@ pub(crate) fn now() -> Moment {
 }
 
 pub(crate) fn moment(time: SystemTime) -> Moment {
-    let age = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let seconds = i64::try_from(age.as_secs()).unwrap_or(i64::MAX);
-    (seconds, i64::from(age.subsec_nanos()))
+    fastgate_base::time::unix(time).unwrap_or_default()
 }
 
 #[cfg(test)]

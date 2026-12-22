@@ -16,6 +16,7 @@ pub(crate) mod clock;
 pub(crate) mod index;
 
 use fastgate_base::fs::{atomic, flock, size};
+use fastgate_base::time::unique;
 use index::Hash;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -249,11 +250,6 @@ pub(crate) fn local(path: &Path) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn local(_: &Path) -> bool {
     false
-}
-
-/// A name no other process or call of this one uses.
-fn unique() -> String {
-    super::unique()
 }
 
 /// A copy of `from` at `to` that shares its blocks until one of them is written.

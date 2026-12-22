@@ -1,11 +1,12 @@
 //! Identity of an opened file or directory. No file bytes are read.
 
+use crate::time::unix;
 #[cfg(unix)]
 use std::fs;
 use std::fs::{File, Metadata};
 use std::io;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 /// Device and inode on Unix, volume serial number and handle file index on Windows.
 #[derive(
@@ -234,11 +235,7 @@ pub fn stamped_now() -> (i64, i64) {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let since = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
-        (seconds, i64::from(since.subsec_nanos()))
+        unix(SystemTime::now()).unwrap_or_default()
     }
 }
 
@@ -255,9 +252,7 @@ pub fn quiet_before(now: SystemTime) -> (i64, i64) {
 
 /// Whole seconds and nanoseconds since 1970. A time before 1970 lies before every file's time.
 pub fn time_of(at: SystemTime) -> (i64, i64) {
-    at.duration_since(UNIX_EPOCH).map_or((i64::MIN, 0), |at| {
-        (at.as_secs().cast_signed(), at.subsec_nanos().into())
-    })
+    unix(at).unwrap_or((i64::MIN, 0))
 }
 
 /// Unix permissions and type, or Windows file attributes.
@@ -352,6 +347,7 @@ mod tests {
 
     #[test]
     fn a_file_is_quiet_two_seconds_after_its_times_and_never_by_a_clock_before_1970() {
+        use std::time::UNIX_EPOCH;
         let at = |secs, nanos| UNIX_EPOCH + Duration::new(secs, nanos);
         assert_eq!(quiet_before(at(100, 7)), (98, 7));
         assert_eq!(quiet_before(at(2, 0)), (0, 0));

@@ -6,7 +6,7 @@ use fastgate_base::fs::flock;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 /// How long a folder stays after its last run.
 pub(crate) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -163,9 +163,7 @@ fn info(dir: &Path) -> Info {
 }
 
 fn time_of(file: &Path) -> Option<u64> {
-    let used = fs::metadata(file).and_then(|meta| meta.modified()).ok()?;
-    let age = used.duration_since(UNIX_EPOCH).ok()?;
-    u64::try_from(age.as_millis()).ok()
+    fastgate_base::time::unix_ms(fs::metadata(file).ok()?.modified().ok()?)
 }
 
 pub(crate) fn bytes(dir: &Path) -> u64 {

@@ -10,7 +10,7 @@ use crate::sharing::kept::{self, At, Ended, Job, KEYED, settled::Settled};
 use crate::sharing::store::Store;
 use crate::sharing::store::clock::Time;
 use crate::sharing::store::index::{Hash, Index};
-use crate::sharing::unique;
+use fastgate_base::time::unique;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
