@@ -19,6 +19,8 @@ const GIB: u64 = 1 << 30;
 const AT_ONCE: (usize, usize) = (1, 0);
 /// One window more: its first reading, and the one that ends it.
 const ONE_WINDOW: (usize, usize) = (2, 1);
+/// The clock of Windows moves in steps of up to 16 ms, so a wait can end that much early.
+const CLOCK_STEP: Duration = Duration::from_millis(16);
 
 struct Desk {
     _dir: tempfile::TempDir,
@@ -135,7 +137,7 @@ fn a_suite_that_waits_for_its_floor_beside_an_idle_run_measures_too() {
 #[test]
 fn a_reading_from_before_the_other_run_is_no_recent_one() {
     let idle = peer_uses(2);
-    let desk = Desk::new(&idle).beside(23, 5_000).read(&idle, 5_100);
+    let desk = Desk::new(&idle).beside(23, 5_000).read(&idle, 5_500);
     assert_eq!((desk.width(24), reads_and_waits()), (22, ONE_WINDOW));
 }
 
@@ -156,11 +158,12 @@ fn a_run_that_will_not_wait_for_its_turn_measures_only_before_it_leaves() {
 #[test]
 fn a_run_that_waits_for_its_turn_borrows_on_a_whole_window_only() {
     let idle = peer_uses(2);
-    let desk = Desk::new(&idle).beside(24, 5_000).read(&idle, 5_100);
+    let desk = Desk::new(&idle).beside(24, 5_000).read(&idle, 5_500);
     let started = Instant::now();
     assert_eq!(desk.width(24), 22);
     let waited = started.elapsed();
-    assert!(waited >= Duration::from_secs(1), "{waited:?}");
+    let whole = Duration::from_secs(1);
+    assert!(waited + CLOCK_STEP >= whole, "{waited:?}");
     assert_eq!(reads_and_waits().1, 0);
 }
 

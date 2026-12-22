@@ -190,9 +190,21 @@ pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path,
     fastgate_base::process::boot_id().map_err(|e| (std::path::Path::new("the boot ID"), e))
 }
 
-/// Seconds since boot as the host reports them, in milliseconds.
+/// Milliseconds since boot, including suspend. `sysinfo` counts whole seconds, which is longer than
+/// the shortest window that the CPU is measured over.
+#[cfg(windows)]
 pub(crate) fn boot_ms() -> u64 {
-    sysinfo::System::uptime().unwrap_or(0).saturating_mul(1000)
+    winsafe::GetTickCount64()
+}
+
+/// Milliseconds since boot, including suspend. `sysinfo` counts whole seconds, which is longer than
+/// the shortest window that the CPU is measured over.
+#[cfg(unix)]
+pub(crate) fn boot_ms() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    (now.tv_sec as u64)
+        .saturating_mul(1_000)
+        .saturating_add((now.tv_nsec as u64) / 1_000_000)
 }
 
 /// Directory watchers on these hosts have no close event. Touch the exact

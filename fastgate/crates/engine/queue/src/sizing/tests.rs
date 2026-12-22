@@ -156,7 +156,8 @@ fn a_stopped_run_with_little_time_still_starts_on_what_is_free() {
     let limit = Duration::from_secs(3);
     assert!(queue.limits.starve_after > limit);
     assert_eq!(offered(&queue, request, limit), (Some(cap), Some(free)));
-    assert!(started.elapsed() >= limit / 2);
+    // The clock of Windows moves in steps of up to 16 ms, so a wait can end that much early.
+    assert!(started.elapsed() + Duration::from_millis(16) >= limit / 2);
 }
 
 /// It starts at once or leaves, so it takes what there is.

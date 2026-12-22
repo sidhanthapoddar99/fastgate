@@ -32,7 +32,7 @@ group() {
 }
 
 group fastgate-exec --lib isolation::darwin::macos_tests process::native_case::unix process::capture scratch::tests
-group fastgate-queue --lib lease::external machine::procs
+group fastgate-queue --lib lease::external machine::procs clock::tests admit::pending::window
 group fastgate-run --lib session::resources verdict_cache::decide_tests::resources
 group fastgate-workspace --lib layout_tests::resources
 group fastgate --bin fastgate commands::resources
