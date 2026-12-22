@@ -1,9 +1,10 @@
 //! Workload inputs shared by the cache lookup and the launcher.
 
-use super::{Share, search_path};
+use super::Share;
 use crate::language::Languages;
 use crate::process::{Launcher, redact::Redactor};
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
+use fastgate_base::search_path;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};

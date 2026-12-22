@@ -243,12 +243,13 @@ pub(crate) fn pinned_configs(tool: Tool) -> Option<fn(&Unit) -> Box<Diagnostic>>
     (tool == Tool::Mypy).then_some(python::launch::config_changed)
 }
 
-/// Binds the roots the tool's interpreter imports from, beside its launch inputs.
+/// Binds the roots the tool's interpreter imports from, beside its launch inputs. `executable` is
+/// `None` for a tool that fastgate never opens.
 pub(crate) fn launch_roots(
     unit: &Unit,
     roots: &mut Roots,
     files: &BTreeSet<String>,
-    executable: &Path,
+    executable: Option<&Path>,
     cwd: &Path,
 ) -> io::Result<()> {
     if unit.tool == Tool::Mypy {

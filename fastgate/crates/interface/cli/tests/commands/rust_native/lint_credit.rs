@@ -43,6 +43,37 @@ fn a_lint_clippy_pass_covers_the_typecheck_rung_without_a_typecheck_unit() {
     assert_eq!(rung["details"]["lint_credit"]["clippy"][0], "src/child.rs");
 }
 
+/// fastgate never opens such a program, so no later command may rest on its pass. The gate that
+/// ran it still needs it once.
+#[test]
+fn a_clippy_from_a_private_folder_covers_the_typecheck_rung_of_its_own_gate_alone() {
+    let sample = lint_clippy_with("");
+    let bin = ".rustup/toolchains/1.100.1-test-fixture/bin";
+    for tool in ["cargo", "cargo-clippy"] {
+        let tool = sample.home.path().join(bin).join(tool);
+        let text = fs::read_to_string(&tool).unwrap();
+        let text = text.replacen("#!/bin/sh", "#!/usr/bin/env sh", 1);
+        crate::common::write_script(&tool, &text);
+    }
+    let private = sample.home.path().join(".env/bin");
+    fs::create_dir_all(&private).unwrap();
+    crate::common::write_script(&private.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
+    let search = format!("{}:{}", private.display(), std::env::var("PATH").unwrap());
+    let calls = sample.home.path().join("clippy-invocations");
+    for _ in 0..2 {
+        fs::write(&calls, "").unwrap();
+        let env = [
+            ("FG_FIXTURE_CLIPPY_INVOCATIONS", calls.to_str().unwrap()),
+            ("PATH", &search),
+        ];
+        let doc = report_with_env(&sample, &["gate", "--all"], 0, &env);
+        let runs = fs::read_to_string(&calls).unwrap().lines().count();
+        assert_eq!(runs, 1, "{doc:#}");
+        assert_eq!(typecheck(&doc)["status"], "passed", "{doc:#}");
+        assert!(doc.to_string().contains("FG9002"), "{doc:#}");
+    }
+}
+
 #[test]
 fn a_second_gate_credits_from_its_own_lint_pass_and_never_from_the_first() {
     let sample = lint_clippy_with("");

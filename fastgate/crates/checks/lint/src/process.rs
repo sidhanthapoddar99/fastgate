@@ -1,8 +1,10 @@
 //! Launch native checkers with the current capture budget and granted CPU lanes.
 
 use crate::run::Control;
+use fastgate_base::executable::which;
 use fastgate_exec::affinity;
 use fastgate_exec::process::capture::{ByteBudget, Failed, MAX_OUTPUT, Output, Session};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -35,21 +37,29 @@ pub(crate) fn run(
     }
 }
 
-/// The child's command: `argv` started in `cwd`, with the settings every tool takes and then the
-/// tool's own. A version manager in front of the tool only asks, whatever the tool's settings say,
-/// so a pinned version that is not installed fails and nothing is downloaded.
+/// The child's command: `argv` started in `cwd` with `search` as its search path, the settings every
+/// tool takes and then the tool's own. A version manager in front of the tool
+/// only asks, whatever the tool's settings say, so a pinned version that is not installed fails and
+/// nothing is downloaded.
 pub(crate) fn command(
     argv: &[String],
-    cwd: &Path,
+    (search, cwd): (Option<&OsStr>, &Path),
     configure: impl FnOnce(&mut Command),
 ) -> Result<Command, Failed> {
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| Failed::Start("the launcher is empty".into()))?;
-    let mut command = Command::new(program);
+    // The start gets the file itself, because a system's own search for a bare name may use
+    // fastgate's `PATH` or folder.
+    let found = which(cwd, search.unwrap_or_default(), program);
+    let found = found.ok_or_else(|| Failed::Start(format!("`{program}` is not on `PATH`")))?;
+    let mut command = Command::new(found);
     command.args(args).current_dir(cwd);
     for name in crate::tools::removed_env() {
         command.env_remove(name);
+    }
+    if let Some(search) = search {
+        command.env("PATH", search);
     }
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
     configure(&mut command);
@@ -62,12 +72,17 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    /// The search path of this process.
+    fn search() -> std::ffi::OsString {
+        std::env::var_os("PATH").expect("a PATH")
+    }
+
     fn launch(
         argv: &[String],
         limit: Duration,
         configure: impl FnOnce(&mut Command),
     ) -> Result<Output, Failed> {
-        let command = command(argv, Path::new("."), configure)?;
+        let command = command(argv, (Some(&search()), Path::new(".")), configure)?;
         run(&command, 1, limit, Control::default())
     }
 
@@ -75,7 +90,7 @@ mod tests {
     #[test]
     fn a_tool_never_sees_what_a_shell_sets_for_each_process() {
         let argv = ["/usr/bin/env".to_owned()];
-        let command = command(&argv, Path::new("."), |_| {}).expect("a command");
+        let command = command(&argv, (Some(&search()), Path::new(".")), |_| {}).expect("a command");
         for name in fastgate_base::env::LAUNCHER_STRIPPED_NAMES {
             let removed =
                 |(key, value): (&std::ffi::OsStr, Option<_>)| key == name && value.is_none();
@@ -89,6 +104,32 @@ mod tests {
             let stripped = fastgate_base::env::LAUNCHER_STRIPPED_NAMES.contains(&name);
             assert!(!stripped, "{name}: {shown}");
         }
+    }
+
+    /// macOS looks a bare name up on fastgate's own `PATH`, which may name another copy than the
+    /// tool's `PATH` and its pass do.
+    #[test]
+    fn a_tool_starts_by_the_file_its_search_path_finds() {
+        let root = tempfile::tempdir().expect("a project");
+        let started = |name: &str| {
+            let command = command(&[name.to_owned()], (Some(&search()), root.path()), |_| {});
+            Path::new(command.expect("a command").get_program()).to_owned()
+        };
+        let sh = which(root.path(), &search(), "sh").expect("sh");
+        assert_eq!(started("sh"), sh);
+        assert!(sh.is_absolute(), "{}", sh.display());
+        std::fs::create_dir(root.path().join("bin")).expect("a folder");
+        std::os::unix::fs::symlink(&sh, root.path().join("bin/sh")).expect("a program");
+        assert_eq!(started("bin/sh"), root.path().join("bin/sh"));
+        let none = command(
+            &["no-such-tool".into()],
+            (Some(&search()), root.path()),
+            |_| {},
+        );
+        assert!(
+            matches!(none, Err(Failed::Start(_))),
+            "no other search may find one"
+        );
     }
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {

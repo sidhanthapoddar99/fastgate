@@ -18,6 +18,7 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -41,7 +42,17 @@ pub use build_dir::{BuildDirFault, build_dir};
 pub(crate) use build_dir::{located, unique, unit_folder};
 pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
+pub use launch::Unseen;
 pub use report_budget::{ReportBudget, ReportLimits};
+
+/// The launcher and the tool of one launch, by the files they were found at.
+#[derive(Clone, Copy)]
+pub struct Bound<'a> {
+    pub launcher: Option<&'a Path>,
+    pub tool: &'a Path,
+    /// The search path every call gets instead of the one other tools get.
+    pub search: Option<&'a OsStr>,
+}
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
@@ -59,6 +70,8 @@ pub struct Control<'a> {
     pub front: &'a [String],
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,
+    /// The files that every call of the running unit's tool starts, found once with its inputs.
+    pub bound: Option<Bound<'a>>,
     /// The invoking command's pre-launch evidence, held through publication.
     pub publication_baseline: Option<&'a CommandBaseline>,
     /// Native-only files discovered after the command baseline, held through publication.
@@ -182,6 +195,7 @@ fn checked(
         let guarded = Ctx {
             control: Control {
                 before_child: Some(&check),
+                bound: Some(launch.bound()),
                 ..ctx.control
             },
             ..*ctx

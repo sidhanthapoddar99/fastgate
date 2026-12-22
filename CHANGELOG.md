@@ -2,6 +2,11 @@
 
 ## 0.6.2
 
+Gate
+
+- **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Such a folder is one fastgate never opens, for example one under `.cswap`. The tools of these units now get the `PATH` that tests already get: without such folders, and without missing, empty and repeated ones. Before, the first gate of a second session ran them all again: 3.3 s instead of 0.4 s on vite. Each of these units runs once more after the update.
+- **A lint, format or typecheck unit whose program lies in such a folder now runs.** It starts the same program as your shell, keeps no pass, and one warning (FG9002) names the folder. Before, it ended with exit 3 and "the native launch inputs could not be verified".
+
 Speed
 
 - **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 158 to 138 s on an 8-core server.
