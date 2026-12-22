@@ -1,6 +1,7 @@
 //! Ticket publication and one planning attempt.
 
 mod recovery;
+mod window;
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
@@ -37,6 +38,8 @@ pub(super) enum Step {
 enum Planned {
     Grant(Box<Offer>),
     Wait(Verdict),
+    /// A window of CPU readings could start the run on more threads.
+    Measure,
 }
 
 #[derive(PartialEq, Eq)]
@@ -269,10 +272,17 @@ impl Queue {
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
         let mut tried_ram_cache = false;
+        let mut measured = false;
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
-            let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
+            let offer = match self.plan_step(&a, pending, waiting_for, disk, measured)? {
                 Planned::Grant(offer) => offer,
+                Planned::Measure => {
+                    a.release().map_err(|error| internal(&error.to_string()))?;
+                    crate::store::wait_for_window();
+                    measured = true;
+                    continue;
+                }
                 Planned::Wait(reason) => {
                     if let Some(step) =
                         self.after_wait(a, pending, waiting_for, reason, &mut tried_ram_cache)?
@@ -343,6 +353,7 @@ impl Queue {
         pending: &Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
+        measured: bool,
     ) -> Result<Planned> {
         let t = &pending.ticket;
         self.verify_child_ticket(t)?;
@@ -362,6 +373,10 @@ impl Queue {
         }
         waiting_for.check(&t.run)?;
         self.store.check_child_waiter(&scan, t)?;
+        let seen = (&scan, &plan, &machine);
+        if !measured && self.window_could_widen(t, waiting_for.mode(), seen, disk)? {
+            return Ok(Planned::Measure);
+        }
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted {
                 threads,

@@ -4,8 +4,11 @@
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
 //! a stored reading. When none serves and the guess it would use instead cuts the grant, it looks
 //! back over the command's own start, and it waits for a window only when that does not show an idle
-//! machine.
+//! machine. A reading can also be too old to show how busy the other runs of fastgate are. Then the
+//! new run waits for a window itself, after it has released the admission lock.
 
+#[cfg(test)]
+pub(crate) mod fake;
 mod idle;
 
 use super::{Admission, Store, io};
@@ -27,6 +30,8 @@ const MIN_MS: u64 = 200;
 const KEEP_MS: u64 = 10_000;
 /// A new reading joins the ring only this long after the newest one.
 const EVERY_MS: u64 = 250;
+/// How long a run waits for a window that begins with a reading of its own.
+pub(crate) const SHORT_WINDOW: std::time::Duration = std::time::Duration::from_millis(EVERY_MS);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Reading {
@@ -154,6 +159,10 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
+    #[cfg(test)]
+    if let Some(set) = fake::reading(leases) {
+        return Ok(set);
+    }
     let own_us = machine::own_cpu_us();
     let before = lease_counters(leases);
     let since_ms = Some(boot_ms());
@@ -185,22 +194,31 @@ fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
 
 /// The newest reading at least a window old within `KEEP_MS`, else the oldest at least `MIN_MS`
 /// within `KEEP_MS`. Readings older than `KEEP_MS` are never used, because averaging across a long
-/// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting.
-fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
+/// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting. One
+/// that every lease in `leases` was there for goes first, because a lease younger than its window is
+/// charged all its threads.
+fn pick<'a>(readings: &'a [Reading], boot_ms: u64, leases: &[Live]) -> Option<&'a Reading> {
     let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
-    let fresh = |r: &&Reading| age(r) <= KEEP_MS;
-    readings
+    let within = |most: u64| {
+        let fresh = || readings.iter().filter(|r| age(r) <= most);
+        fresh()
+            .filter(|r| age(r) >= WINDOW_MS)
+            .max_by_key(|r| r.boot_ms)
+            .or_else(|| {
+                fresh()
+                    .filter(|r| age(r) >= MIN_MS)
+                    .min_by_key(|r| r.boot_ms)
+            })
+    };
+    // A lease in its first second is charged all its threads on any window.
+    let youngest = leases
         .iter()
-        .filter(fresh)
-        .filter(|r| age(r) >= WINDOW_MS)
-        .max_by_key(|r| r.boot_ms)
-        .or_else(|| {
-            readings
-                .iter()
-                .filter(fresh)
-                .filter(|r| age(r) >= MIN_MS)
-                .min_by_key(|r| r.boot_ms)
-        })
+        .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
+        .map(|l| l.age_ms)
+        .min();
+    youngest
+        .and_then(|age| within(age.min(KEEP_MS)))
+        .or_else(|| within(KEEP_MS))
 }
 
 /// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
@@ -347,9 +365,18 @@ fn measure(
     )
 }
 
+/// Waits until the reading this run has just stored is a window old. Call it with the admission lock
+/// released, so no other run waits for it too.
+pub(crate) fn wait_for_window() {
+    pause(SHORT_WINDOW);
+}
+
 fn pause(window: std::time::Duration) {
     #[cfg(test)]
-    tests::PAUSES.with(|p| p.set(p.get() + 1));
+    {
+        tests::PAUSES.with(|p| p.set(p.get() + 1));
+        fake::note_wait();
+    }
     std::thread::sleep(window);
 }
 
@@ -367,7 +394,8 @@ fn measure_from(
     // taken off a second time as the process's own use.
     let start = start.filter(|_| !holds_a_lease(leases));
     let (mut now, mut running) = read(leases)?;
-    let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
+    let base =
+        pick(&ring.readings, now.boot_ms, leases).is_some_and(|r| is_base(r, now.boot_ms, running));
     if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
         // The load average trails the machine by a minute, so it still carries a run that just
         // ended, and a platform without a runnable count gives half its threads. Such a guess must
@@ -403,7 +431,7 @@ fn measure_with(
     unmeasured_cap: Option<(u32, u32)>,
     start: Option<&Reading>,
 ) -> (f64, Option<u64>) {
-    let busy = match pick(&ring.readings, now.boot_ms) {
+    let busy = match pick(&ring.readings, now.boot_ms, leases) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
             // This command's own start is no work outside fastgate. Counters that did not run on say

@@ -189,6 +189,15 @@ impl Queue {
         })
     }
 
+    /// Whether the machine this queue reads keeps the CPU counters that a lease is measured against.
+    fn counts_cpu(&self) -> bool {
+        #[cfg(test)]
+        if crate::store::fake_cpu::is_set() {
+            return true;
+        }
+        matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS
+    }
+
     /// The machine now, with the CPU `sample` measures for `scan`'s leases where the host keeps
     /// counters.
     fn machine_with(
@@ -201,7 +210,7 @@ impl Queue {
         ) -> fastgate_diag::Result<(f64, Option<u64>)>,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
-        if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
+        if self.counts_cpu() {
             let budget = plan::budget(&self.limits, &machine, &scan.leases)?;
             (machine.busy_threads, machine.cpu_window_ms) = sample(
                 &mut scan.leases,
@@ -416,18 +425,7 @@ impl Queue {
         present.extend(scan.damaged.iter().filter_map(|d| RunId::new(&d.run).ok()));
         present.insert(own.run.clone());
         self.store.forget_cancels(&present)?;
-        let mut tickets: Vec<Ticket> = scan
-            .tickets
-            .iter()
-            // A pending waiter can require exactly the bytes released
-            // by cleanup. Only existing grants compete with that helper.
-            .filter(|t| {
-                !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run)
-            })
-            .cloned()
-            .collect();
-        tickets.extend(scan.returned_tickets());
-        tickets.push(own.clone());
+        let tickets = waiting_with(own, &scan);
         self.store.sample_child_rooms(&mut scan, &tickets);
         // A child's grant comes out of its parent's, so what else keeps the machine busy changes
         // nothing for it, and a look at that can take a quarter second.
@@ -474,6 +472,21 @@ impl Queue {
         };
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
+}
+
+/// The runs that `own` is planned among, itself the last of them.
+fn waiting_with(own: &Ticket, scan: &Scan) -> Vec<Ticket> {
+    let mut tickets: Vec<Ticket> = scan
+        .tickets
+        .iter()
+        // A pending waiter can require exactly the bytes released
+        // by cleanup. Only existing grants compete with that helper.
+        .filter(|t| !own.service_release() && t.run != own.run && !scan.cancels.contains(&t.run))
+        .cloned()
+        .collect();
+    tickets.extend(scan.returned_tickets());
+    tickets.push(own.clone());
+    tickets
 }
 
 /// The budget in one line, for messages.
