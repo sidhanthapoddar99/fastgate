@@ -168,23 +168,29 @@ fn guard_defaults_are_skipped_on_ordinary_commands() {
     assert_eq!(guard.probes(), 0);
 }
 
+/// The script starts, because its text proves no launch. GOFLAGS stays as it was, so the Go it
+/// starts reads its own settings, and no pass is kept whose key would lack them.
 #[test]
-fn guard_defaults_unavailable_cannot_silently_drop_tags() {
+fn guard_defaults_unavailable_keep_the_tags_warn_and_store_no_pass() {
     let guard = guarded("");
     let shim = guard.dir.path().join("bin/go");
     let body = fs::read_to_string(&shim).unwrap();
-    fs::write(
-        shim,
-        body.replace(
-            "exec \"$real\"",
-            "if [ \"$*\" = 'env GOFLAGS' ]; then exit 2; fi\nexec \"$real\"",
-        ),
-    )
-    .unwrap();
+    let refusing = "if [ \"$*\" = 'env GOFLAGS' ]; then exit 2; fi\nexec \"$real\"";
+    fs::write(shim, body.replace("exec \"$real\"", refusing)).unwrap();
+    guard.write("settings", "GOFLAGS=-tags=integration\n");
+    guard.write("image", "bad");
     let (doc, code) = guard.check(&["check"]);
-    assert_eq!(code, 3, "{doc}");
-    assert!(doc.to_string().contains("env GOFLAGS"), "{doc}");
-    assert_eq!(guard.probes(), 1);
+    assert_eq!(code, 1, "the integration test ran: {doc}");
+    guard.write("image", "good");
+    for _ in 0..2 {
+        let (doc, code) = guard.check(&["check"]);
+        assert_eq!(code, 0, "{doc}");
+        assert!(
+            doc.to_string().contains("without changing GOFLAGS"),
+            "{doc}"
+        );
+        assert!(doc["targets"][0]["reused"].is_null(), "{doc}");
+    }
 }
 
 #[test]

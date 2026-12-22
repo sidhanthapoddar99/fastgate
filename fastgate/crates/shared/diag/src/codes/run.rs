@@ -325,6 +325,22 @@ pub const BUN_EXTRA_ARGS: Code = Code {
     next: Some("fastgate config explain target.test-files"),
 };
 
+pub const OTHER_COMPILER: Code = Code {
+    id: "FG6045",
+    exit: ExitClass::Usage,
+    title: "The shell chooses another Rust than the project pins",
+    explain: "The project's toolchain file names one Rust release, and the shell chose another: the \
+variable `RUSTUP_TOOLCHAIN` and a `rustup override` for the folder both beat the file for rustup, and \
+the shims of a version manager such as mise set the variable themselves. fastgate runs the pinned \
+release for the tests, the steps and every other Cargo call, as Clippy and rustfmt always do, and the \
+warning names both. To choose another release on purpose, write it in the project's config: \
+`env = { RUSTUP_TOOLCHAIN = \"1.99.1\" }` in a target, or `pass-env = [\"RUSTUP_TOOLCHAIN\"]` under \
+`[cache]`, which lets the shell choose for the whole project, as a CI matrix does. Where the pinned \
+release cannot take its place, such as with `RUSTC` set in the shell, the message says which release \
+the tests built with. The warning never changes the exit code.",
+    next: Some("rustup show active-toolchain"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -357,4 +373,5 @@ pub const ALL: &[&Code] = &[
     &RUN_LEAVES_INPUT,
     &PROJECT_DRIVER,
     &BUN_EXTRA_ARGS,
+    &OTHER_COMPILER,
 ];

@@ -373,14 +373,14 @@ impl Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
-    after_environment(options, |_| Ok(()))
+    after_environment(options, |_, _| Ok(()))
 }
 
 /// A command may need to restart with its selected environment. Resolve those
 /// settings before asking Git, so only the final process asks about the index.
 pub fn after_environment(
     options: &LoadOptions,
-    enter: fn(&Config) -> Result<(), Vec<Diagnostic>>,
+    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     load_found(options, Found::default(), enter)
 }
@@ -406,13 +406,13 @@ pub fn load_given(
         instead: given,
         ..Found::default()
     };
-    load_found(options, found, |_| Ok(()))
+    load_found(options, found, |_, _| Ok(()))
 }
 
 fn load_found(
     options: &LoadOptions,
     mut found: Found,
-    enter: fn(&Config) -> Result<(), Vec<Diagnostic>>,
+    enter: fn(&Path, &Config) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     fastgate_base::trace::record_config_load();
     let _span = fastgate_base::trace::span("config_load");
@@ -442,7 +442,7 @@ fn load_found(
         std::mem::take(&mut found.faults),
     )
     .map_err(|faults| with_warnings(with_root(faults, &root), &found.warnings))?;
-    enter(&config)?;
+    enter(&root, &config)?;
     let rules::LoadedRules {
         fastignore,
         rule_index,

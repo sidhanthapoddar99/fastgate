@@ -356,7 +356,7 @@ impl Run<'_> {
         self.files = Some(Arc::clone(&base_files));
         self.answers.look_at(&base_files);
         for mut looked in built {
-            self.warn_computed(&looked.pending.before.computed);
+            self.warn_computed(&looked.target, &looked.pending.before.computed);
             self.note_start(
                 &looked.target,
                 &looked.pending.before,

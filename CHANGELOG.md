@@ -1,6 +1,41 @@
 # Changelog
 
+## 0.6.2
+
+Speed
+
+- **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 157 to 138 s on an 8-core server.
+- **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
+
+Rust
+
+- **Changed: the Rust release that `rust-toolchain.toml` pins now wins over the shell's.** Before, `RUSTUP_TOOLCHAIN`, a `rustup override` or a version manager's shim could choose another one, and a gate could be green on a Rust that the project does not use. mise sets the variable in every shell when its global config names a Rust. The tests, the steps and every other Cargo call now use the pinned release, as Clippy and rustfmt already did. A run and a gate say once, with FG6045, which release they set aside, and the gate's last line names both.
+  - **A CI matrix that sets `RUSTUP_TOOLCHAIN=beta` needs one line** in `fastgate.toml`, or every job tests the pinned release:
+
+    ```toml
+    [cache]
+    pass-env = ["RUSTUP_TOOLCHAIN"]
+    ```
+  - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
+  - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
+  - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
+- Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
+
+Reuse
+
+- **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
+- A green run stores no pass when another run over the same files was red while it ran.
+- A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
+
 ## 0.6.1
+
+Gate
+
+- **A repo without Go no longer ends as "could not run" (FG6024, "`go env GOFLAGS` did not succeed")** when a script only names `go` and a version manager left a `go` that answers nothing. It happened to a gate that got one thread. Now only a command that is `go` itself stops there. A script runs with its `GOFLAGS` as they were, and a warning says so.
+- **Lint and typecheck units keep their pass when `PATH` starts with a folder fastgate never opens**, such as the one an agent session adds under `.cswap`. Before, tools that start with `env node` ran in every gate, and with them every target with `cache-inputs = "never"`: one unchanged gate took 8.4 s instead of 1.7 s. fastgate asks such a folder only whether the program is there. When it is, the unit keeps no pass, as before.
+- **A green gate now says in its text why something ran**, with one line for all targets and units that share the reason, such as `api-clippy, api-rustfmt and 5 more ran: there is no matching verified pass (environment variables changed: PATH)`. Before, only `--json` had it.
+- **`fastgate why` explains lint, format and typecheck units.** Before, it said that no such target exists (FG6029), and for TypeScript it named only the checker. In `--json`, `cache` holds the last decision.
+- The FG4024 warning, which offers `cache-inputs = "never"`, no longer appears for targets that already set it.
 
 Updates
 
@@ -18,9 +53,6 @@ Reuse
 - **A pass that was found and not used now says why.** The report said "there is no matching verified pass", also when one was there and a file the build read had changed, or its recheck ran out of time. It now says "the matching pass was not used" and the reason.
 - **A slow disk or a long list of files no longer costs a pass.** Before a pass is used, fastgate looks again at the files the build read. All of them shared 2 seconds, and after that everything was built again. Now each file has 10 seconds of its own, so only a file system that does not answer ends the look, and the report names the file.
 - **A cold run keeps the pass of a target beside which another Cargo builds.** Before, a target could store no pass (FG6038) because Cargo wrote its own `.rustc_info.json` again in the build folder of another workspace, so the next run started it once more. On one project that made the first unchanged gate after a cold one take 177 s instead of about 2 s. A program in such a folder still counts.
-- **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
-- A green run stores no pass when another run over the same files was red while it ran.
-- A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
 
 ## 0.6.0
 

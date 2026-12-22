@@ -25,7 +25,10 @@ pub(super) fn version(
     toolchain: Option<&dyn Toolchain>,
 ) -> Result<String> {
     let tool = unit.tool.name();
-    let command = command(unit, ctx, toolchain, None, &version_words(unit), &[])?;
+    let mut plain = *ctx;
+    // One key for the answer, whatever stands in front of the tool.
+    plain.control.front = &[];
+    let command = command(unit, &plain, toolchain, None, &version_words(unit), &[])?;
     match found_version(unit, ctx, launch, &command)? {
         Ok(v) if v == unit.version => Ok(v),
         Ok(_) => Err(error(
@@ -126,6 +129,7 @@ fn command(
         argv[unit.launcher.len()] = explicit(&cwd, &tool)
             .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
     }
+    argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, ctx, env, toolchain);
     process::command(&argv, &cwd, configure).map_err(|f| failed(unit, f))
 }

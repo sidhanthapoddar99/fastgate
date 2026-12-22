@@ -55,6 +55,8 @@ pub struct Control<'a> {
     pub report_limits: Option<ReportLimits>,
     /// The running unit's own allowance, which [`scoped`] makes from `report_limits`.
     pub report_budget: Option<&'a ReportBudget>,
+    /// The words in front of the unit's tool, such as those that lower its priority.
+    pub front: &'a [String],
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,
     /// The invoking command's pre-launch evidence, held through publication.

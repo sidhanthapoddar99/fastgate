@@ -2,6 +2,7 @@
 //! need is then compiled once.
 
 use crate::inputs::Surroundings;
+use crate::toolchain;
 use fastgate_base::path::{canonical, lexical};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Run;
@@ -23,17 +24,18 @@ pub fn of_tests<'a>(
     units: impl Iterator<Item = &'a Unit>,
     runs: impl Iterator<Item = &'a Run>,
 ) -> BTreeMap<PathBuf, PathBuf> {
-    let places: Vec<PathBuf> = units
-        .filter(|unit| unit.tool == Tool::Clippy)
-        .filter_map(|unit| canonical(unit.cwd(root)).ok())
+    let clippy = units.filter(|unit| unit.tool == Tool::Clippy);
+    let around: BTreeMap<PathBuf, Around> = clippy
+        .filter_map(|unit| Some((canonical(unit.cwd(root)).ok()?, unit)))
+        .map(|(place, unit)| {
+            let around = Around::of(root, &place, unit);
+            (place, around)
+        })
         .collect();
-    if places.is_empty() {
+    if around.is_empty() {
         return BTreeMap::new();
     }
-    let around: BTreeMap<&PathBuf, Option<Surroundings>> = places
-        .iter()
-        .map(|place| (place, Surroundings::of(place, &BTreeMap::new()).ok()))
-        .collect();
+    let mut compilers = Compilers::default();
     let mut found: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
     let mut apart = BTreeSet::new();
     for run in runs {
@@ -50,7 +52,7 @@ pub fn of_tests<'a>(
         let Ok(workspace) = canonical(workspace) else {
             continue;
         };
-        match clippy_builds_alike(&around, &workspace, (root, run)) {
+        match clippy_builds_alike(&around, &workspace, (root, run), &mut compilers) {
             Some(alike) if marked(&workspace) => {
                 if !alike {
                     apart.insert(workspace.clone());
@@ -79,13 +81,31 @@ pub fn of_tests<'a>(
     usable
 }
 
+/// What says where a Clippy unit builds: the same for units that wait for each other's builds. It
+/// is the folder of its workspace's tests in `folders`, else the workspace. `None` for another tool
+/// and for a workspace that cannot be found.
+pub fn builds_in(
+    root: &Path,
+    unit: &Unit,
+    folders: &BTreeMap<PathBuf, PathBuf>,
+) -> Option<PathBuf> {
+    if unit.tool != Tool::Clippy {
+        return None;
+    }
+    let manifest = unit.cwd(root).join("Cargo.toml");
+    let workspace = crate::builds::workspace::root_of(root, manifest.to_str()?).ok()?;
+    let workspace = canonical(&workspace).ok()?;
+    Some(folders.get(&workspace).cloned().unwrap_or(workspace))
+}
+
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
 /// of `run`. `None` when no unit is there. What cannot be read is not the same, and neither is a
 /// test build under a `wrap`, which can set anything.
 fn clippy_builds_alike(
-    units: &BTreeMap<&PathBuf, Option<Surroundings>>,
+    units: &BTreeMap<PathBuf, Around>,
     workspace: &Path,
     (root, run): (&Path, &Run),
+    compilers: &mut Compilers,
 ) -> Option<bool> {
     let inside = units
         .iter()
@@ -95,9 +115,56 @@ fn clippy_builds_alike(
     if !run.wrap.is_empty() {
         return Some(false);
     }
-    let tests = canonical(run.cwd.as_deref().unwrap_or(root)).ok();
-    let tests = tests.and_then(|cwd| Surroundings::of(&cwd, &run.env).ok());
-    Some(inside.all(|unit| matches!((unit, &tests), (Some(unit), Some(tests)) if unit.same(tests))))
+    let Ok(cwd) = canonical(run.cwd.as_deref().unwrap_or(root)) else {
+        return Some(false);
+    };
+    let Ok(tests) = Surroundings::of(&cwd, &run.env) else {
+        return Some(false);
+    };
+    Some(inside.all(|unit| {
+        let same = unit.cargo.as_ref().is_some_and(|cargo| cargo.same(&tests));
+        same && compilers.same(unit.rustc.as_deref(), &cwd, &run.env)
+    }))
+}
+
+/// What a Clippy unit's Cargo call gets from outside its own words.
+struct Around {
+    cargo: Option<Surroundings>,
+    /// The compiler of the toolchain Clippy runs from.
+    rustc: Option<PathBuf>,
+}
+
+impl Around {
+    fn of(root: &Path, place: &Path, unit: &Unit) -> Self {
+        let launch = toolchain::launch(unit, root);
+        Self {
+            cargo: Surroundings::of(place, &BTreeMap::new()).ok(),
+            rustc: launch.ok().map(|launch| launch.rustc()),
+        }
+    }
+}
+
+/// What each compiler said of itself, asked once: every unit and target of a workspace may share one.
+#[derive(Default)]
+struct Compilers {
+    clippy: BTreeMap<PathBuf, Option<String>>,
+    tests: BTreeMap<(PathBuf, BTreeMap<String, String>), Option<String>>,
+}
+
+impl Compilers {
+    /// Whether Clippy's compiler `rustc` and the one of a test build in `cwd` with the variables
+    /// `set` are the same. One folder for two compilers would hold every outside crate twice.
+    fn same(&mut self, rustc: Option<&Path>, cwd: &Path, set: &BTreeMap<String, String>) -> bool {
+        let Some(rustc) = rustc else {
+            return false;
+        };
+        let clippy = self.clippy.entry(rustc.to_owned());
+        let clippy =
+            clippy.or_insert_with(|| toolchain::query_rustc_version(cwd, rustc.as_ref(), &[]));
+        let tests = self.tests.entry((cwd.to_owned(), set.clone()));
+        let tests = tests.or_insert_with(|| toolchain::compiler(cwd, set));
+        clippy.is_some() && clippy == tests
+    }
 }
 
 /// Whether a Clippy that runs in `place` leaves Cargo's marker in its build folder. A scan of the

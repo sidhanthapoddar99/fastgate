@@ -30,16 +30,16 @@ const ALL: [(&str, &str); 7] = [
     ("mathlib/src/lib.rs", "dead_code"),
 ];
 
-const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
+pub(super) const RUST: &str = "[target.unit]\nboundary = \"sources\"\nrunner = \"rust\"\n";
 const COMMAND: &str =
     "[target.unit]\nboundary = \"sources\"\nrunner = \"command\"\ncommand = [\"true\"]\n";
-const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
-const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
+pub(super) const LINT: [&str; 3] = ["lint", "--changed", "HEAD~1"];
+pub(super) const TESTS: [&str; 3] = ["run", "unit", "--no-cache"];
 
 /// A workspace with a proc macro, a crate with a build script and a feature, a crate that uses both
 /// and has a test, and a crate outside it. `rust` is what the config says of the test target, and
 /// `units` holds the arguments of each Clippy unit.
-fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
+pub(super) fn workspace(clean: bool, rust: &str, units: &[&str]) -> Sample {
     workspace_in(".", clean, rust, units)
 }
 
@@ -149,7 +149,7 @@ fn files(dir: &Path, name: &str, end: &str) -> Vec<PathBuf> {
 }
 
 /// How many times Clippy checked the crate outside the workspace, in the checkout and in the home.
-fn outside_checked(sample: &Sample) -> (usize, usize) {
+pub(super) fn outside_checked(sample: &Sample) -> (usize, usize) {
     let count = |dir: &Path| {
         let all = files(dir, "liboutside-", ".rmeta");
         let names: BTreeSet<_> = all.iter().filter_map(|path| path.file_name()).collect();

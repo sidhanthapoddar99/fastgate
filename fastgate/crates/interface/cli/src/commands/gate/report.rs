@@ -129,6 +129,9 @@ pub(super) struct Report {
     pub(super) day_old: Option<DayOld>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// What the verdict line says of a Rust other than the pinned one.
+    #[serde(skip)]
+    pub(super) other_rust: Vec<String>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -200,6 +203,7 @@ impl Row {
                     );
                 }
             }
+            text.push_str(&ran_text(&details));
             let credited = details.get("lint_credit").cloned();
             if let Some(credited) = credited.and_then(|said| serde_json::from_value(said).ok()) {
                 let said = crate::commands::native_check::coverage::credit_text(name, &credited);
@@ -267,6 +271,39 @@ impl Row {
     }
 }
 
+/// The most names one line of [`ran_text`] gives.
+const NAMED: usize = 3;
+
+/// Why each target and unit of a green rung ran although a stored pass could have answered it: one
+/// line for each reason, because one cause, such as a changed variable, often reaches them all.
+fn ran_text(details: &Value) -> String {
+    let mut reasons: Vec<(&str, Vec<String>)> = Vec::new();
+    for row in rows(details, "targets").chain(rows(details, "units")) {
+        let why = row["cache"]["why"]
+            .as_str()
+            .and_then(|why| why.lines().next());
+        let (Some(name), Some(why)) = (row["name"].as_str(), why) else {
+            continue;
+        };
+        if row["reused"]["origin"].is_string() {
+            continue;
+        }
+        let name = verdict::single_line(name);
+        match reasons.iter_mut().find(|(known, _)| *known == why) {
+            Some((_, names)) => names.push(name),
+            None => reasons.push((why, vec![name])),
+        }
+    }
+    let line = |(why, names): (&str, Vec<String>)| {
+        let more = names.len().saturating_sub(NAMED);
+        let more = (more > 0).then(|| format!(" and {more} more"));
+        let named = names[..names.len().min(NAMED)].join(", ");
+        let why = verdict::single_line(why);
+        format!("  {named}{} ran: {why}\n", more.unwrap_or_default())
+    };
+    reasons.into_iter().map(line).collect()
+}
+
 /// The test step's result as `run` prints it.
 fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
     let mut printed = Printed::new(exit, String::new(), String::new());
@@ -317,6 +354,7 @@ impl Report {
             packages: None,
             day_old: None,
             judged: None,
+            other_rust: Vec::new(),
             show_insights: false,
             measured_insight_work: false,
         }

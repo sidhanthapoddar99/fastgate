@@ -8,6 +8,7 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
+use fastgate_lang_rust::{clippy, jobs::JOB_BYTES};
 use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::run::BuildReads;
 use fastgate_lint::{Control, Job, Scope, run_jobs};
@@ -172,7 +173,7 @@ pub(in crate::commands::native_check) fn check(
     })?;
     let work_check = lease.capture_check(serial);
     let build_reads = BuildReads::default();
-    let build_folders = fastgate_lang_rust::clippy::of_tests(
+    let build_folders = clippy::of_tests(
         &loaded.root,
         jobs.iter().map(|job| job.unit),
         loaded.config.runs.values(),
@@ -207,17 +208,38 @@ pub(in crate::commands::native_check) fn check(
     if let Some(answers) = &mut answers {
         answers.start(selected.iter().map(|job| job.unit.name.as_str()));
     }
-    let scheduled = schedule::run(&jobs, (home, project), &mut retained, |job| {
-        let capped = loaded
-            .config
-            .checks
-            .get(&job.unit.name)
-            .and_then(|check| check.threads)
-            .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
-        let mut job_ctx = ctx;
-        job_ctx.threads = capped;
-        run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
-    });
+    // The first lane's compiler jobs have their memory. A second one gets what is left, and only
+    // cores the first leaves free: its tools yield to the others.
+    let front = fastgate_exec::producer::yielding();
+    let spare = (lease.memory() / JOB_BYTES).saturating_sub(threads as u64);
+    let spare = threads.min(usize::try_from(spare).unwrap_or(threads));
+    let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
+    let place = |job: &Job<'_>| {
+        beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
+    };
+    let places: Vec<_> = jobs.iter().map(place).collect();
+    let scheduled = schedule::run(
+        &jobs,
+        (home, project),
+        &mut retained,
+        &places,
+        |job, lane| {
+            let mut job_ctx = ctx;
+            let mut threads = threads;
+            if lane != schedule::lanes::FIRST {
+                job_ctx.control.front = &front;
+                threads = spare;
+            }
+            let capped = loaded
+                .config
+                .checks
+                .get(&job.unit.name)
+                .and_then(|check| check.threads)
+                .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
+            job_ctx.threads = capped;
+            run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
+        },
+    );
     // A run that some passes answered says nothing of what the whole selection takes.
     let whole = scheduled.fresh_work && answered.is_empty();
     observed.fresh_work.set(whole);

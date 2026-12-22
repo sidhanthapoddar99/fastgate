@@ -88,6 +88,7 @@ pub(crate) fn worker_args_for(
         .transpose()?;
     let words = std::iter::once(exe.into_os_string())
         .chain(crate::commands::gate::starter_handoff_args())
+        .chain(crate::commands::gate::rust_handoff_args())
         .chain(trace_seed.into_iter().flat_map(|seed| {
             [
                 OsString::from(fastgate_base::trace::ARG_MARKER),
