@@ -72,7 +72,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let name = m.get_one::<String>("target").expect("required target");
     let run = m.get_one::<String>("run");
     if run.is_none()
-        && let Some(outcome) = checker(&loaded, name)?
+        && let Some(outcome) = unit(&loaded, name)?
     {
         return Ok(outcome);
     }
@@ -140,34 +140,40 @@ fn latest_cache(
     serde_json::to_value(note).ok()
 }
 
-/// A TypeScript type-check unit's explanation: which program checks it, and where its Bun came
-/// from, the pin file or `PATH`. None for any other target. A check unit has no test selection to
+/// The explanation of a lint, format or type-check unit: the last decision about its pass and, for
+/// TypeScript, which program checks it. None for a test target. A unit has no test selection to
 /// explain, so `run_id` and `explanation` are null, as the schema allows.
-fn checker(
+fn unit(
     loaded: &fastgate_workspace::config::Loaded,
     name: &str,
 ) -> Result<Option<Outcome>, Failure> {
-    let typescript = loaded
-        .config
-        .checks
-        .get(name)
-        .is_some_and(|check| check.unit.tool.checks_typescript());
-    if !typescript {
+    let Some(check) = loaded.config.checks.get(name) else {
         return Ok(None);
+    };
+    let tool = check.unit.tool;
+    let mut outcome = Outcome::new();
+    let mut text = if tool.checks_typescript() {
+        let mut chosen = crate::selection::checkers(&mut loaded.clone(), &[name.to_owned()])?;
+        let checker = chosen.checkers.remove(name).unwrap_or_default();
+        let text = format!("{name}: a TypeScript type check\nchecker: {checker}\n");
+        outcome = outcome.field("checker", checker).diagnostics(chosen.notes);
+        text
+    } else {
+        format!("{name}: a check with {}\n", tool.name())
+    };
+    let cache = latest_cache(loaded, name);
+    match &cache {
+        Some(cache) => describe_cache(&mut text, cache),
+        None => text.push_str("cache: no run of it is recorded in this checkout\n"),
     }
-    let mut chosen = crate::selection::checkers(&mut loaded.clone(), &[name.to_owned()])?;
-    let checker = chosen.checkers.remove(name).unwrap_or_default();
     Ok(Some(
-        Outcome::new()
-            .text(format!(
-                "{name}: a TypeScript type check\nchecker: {checker}\n"
-            ))
+        outcome
+            .text(text)
             .field("target", name)
             .field("source", "current")
             .field("run_id", None::<String>)
             .field("explanation", None::<explain::Target>)
-            .field("checker", checker)
-            .diagnostics(chosen.notes),
+            .field("cache", cache),
     ))
 }
 
@@ -189,63 +195,7 @@ fn describe(name: &str, target: &explain::Target) -> String {
         );
     }
     if let Some(cache) = &target.cache {
-        let _ = writeln!(
-            text,
-            "cache: {}",
-            cache["why"].as_str().unwrap_or("unknown")
-        );
-        if let Some(origin) = cache["origin"].as_str() {
-            let _ = writeln!(text, "  origin run {origin}");
-        }
-        if let Some(count) = cache["protected_unwatched"].as_u64() {
-            let entries = if count == 1 {
-                "entry is"
-            } else {
-                "entries are"
-            };
-            let _ = writeln!(
-                text,
-                "  {count} protected ignored {entries} outside the pass key"
-            );
-        }
-        if let Some(message) = runview::cache::preparation(cache) {
-            let _ = writeln!(text, "  {message}");
-        }
-        if let Some(detail) = cache.get("changed_ignored") {
-            describe_ignored(&mut text, detail);
-        }
-        if let Some(changed) = cache["changed"].as_array() {
-            let names: Vec<String> = changed
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(|part| {
-                    if part == "environment" {
-                        match cache.get("changed_environment") {
-                            Some(serde_json::Value::Array(vars)) => {
-                                let vars: Vec<_> =
-                                    vars.iter().filter_map(serde_json::Value::as_str).collect();
-                                if vars.is_empty() {
-                                    "environment (unknown)".into()
-                                } else {
-                                    format!("environment ({})", vars.join(", "))
-                                }
-                            }
-                            Some(serde_json::Value::Null) => "environment (unknown)".into(),
-                            _ => part.to_owned(),
-                        }
-                    } else {
-                        part.to_owned()
-                    }
-                })
-                .collect();
-            if !names.is_empty() {
-                let _ = writeln!(
-                    text,
-                    "  changed since the previous cache decision: {}",
-                    names.join(", ")
-                );
-            }
-        }
+        describe_cache(&mut text, cache);
     }
     let unwatched = target
         .cache
@@ -269,6 +219,67 @@ fn describe(name: &str, target: &explain::Target) -> String {
         }
     }
     text
+}
+
+/// The last decision about a stored pass, and what changed since the one before.
+fn describe_cache(text: &mut String, cache: &serde_json::Value) {
+    let _ = writeln!(
+        text,
+        "cache: {}",
+        cache["why"].as_str().unwrap_or("unknown")
+    );
+    if let Some(origin) = cache["origin"].as_str() {
+        let _ = writeln!(text, "  origin run {origin}");
+    }
+    if let Some(count) = cache["protected_unwatched"].as_u64() {
+        let entries = if count == 1 {
+            "entry is"
+        } else {
+            "entries are"
+        };
+        let _ = writeln!(
+            text,
+            "  {count} protected ignored {entries} outside the pass key"
+        );
+    }
+    if let Some(message) = runview::cache::preparation(cache) {
+        let _ = writeln!(text, "  {message}");
+    }
+    if let Some(detail) = cache.get("changed_ignored") {
+        describe_ignored(text, detail);
+    }
+    if let Some(changed) = cache["changed"].as_array() {
+        let names: Vec<String> = changed
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(|part| {
+                if part == "environment" {
+                    match cache.get("changed_environment") {
+                        Some(serde_json::Value::Array(vars)) => {
+                            let vars: Vec<_> =
+                                vars.iter().filter_map(serde_json::Value::as_str).collect();
+                            if vars.is_empty() {
+                                "environment (unknown)".into()
+                            } else {
+                                format!("environment ({})", vars.join(", "))
+                            }
+                        }
+                        Some(serde_json::Value::Null) => "environment (unknown)".into(),
+                        _ => part.to_owned(),
+                    }
+                } else {
+                    part.to_owned()
+                }
+            })
+            .collect();
+        if !names.is_empty() {
+            let _ = writeln!(
+                text,
+                "  changed since the previous cache decision: {}",
+                names.join(", ")
+            );
+        }
+    }
 }
 
 fn describe_ignored(text: &mut String, detail: &serde_json::Value) {

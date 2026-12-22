@@ -548,7 +548,7 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
-        self.warn_computed(&before.computed);
+        self.warn_computed(&target, &before.computed);
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
@@ -658,8 +658,12 @@ impl<'a> Run<'a> {
         self.wait(looked, Some(pass));
     }
 
-    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run.
-    pub(super) fn warn_computed(&mut self, computed: &BTreeSet<String>) {
+    /// Emits each `COMPUTED_PROGRAM` warning in `computed` once on this run, unless `target` always
+    /// runs, because then it already has what the warning offers.
+    pub(super) fn warn_computed(&mut self, target: &str, computed: &BTreeSet<String>) {
+        if self.always_runs(target) {
+            return;
+        }
         for site in computed {
             let cause = format!(
                 "{site} computes a program name, so inputs across the checkout count. Use a literal program name or set `cache-inputs = \"never\"` if the program reads external state."

@@ -95,7 +95,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2059 | fastgate 0.4.2 or later detects a Git rule hiding a known project config file | Remove the Git ignore rule or force-add the file with `git add -f -- path/to/file` and commit it. An untracked `.fastignore` hidden by Git is inactive. Other hidden files may go unnoticed because fastgate checks only known paths. Keep `.fastgate/local/` ignored |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG4023 | two test targets have the same runner, folder, tests and settings, so a run of both runs each test twice | Put `covered-by = ["<the other target>"]` on one of them, or remove it |
-| FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state |
+| FG4024 | A program name is computed. The pass includes the whole checkout | Use a literal command or disable reuse if it needs external state. A target with `cache-inputs = "never"` gets no such warning |
 | FG4025 | A file or word in `cache.data-names` went away | Check the declaration against the script and remove stale names |
 | FG6043 | A project driver selects the files | Use the native runner to reuse passes |
 | FG6044 | Extra Bun arguments can change the file selection | Remove `args` and use `bunfig` for a custom config |
