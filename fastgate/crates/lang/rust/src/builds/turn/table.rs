@@ -30,6 +30,9 @@ pub(super) struct Table {
     /// The builds that wait for the turn, by the place of their target in the run's order.
     line: BTreeMap<u32, String>,
     turn: Option<Turn>,
+    /// The most compiler jobs a build may start with now, when the run became narrower than it was
+    /// when its workers started.
+    most: Option<u32>,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
 }
@@ -92,6 +95,7 @@ impl Table {
             suites: BTreeMap::new(),
             line: BTreeMap::new(),
             turn: None,
+            most: None,
             refused: None,
         }
     }
@@ -127,7 +131,7 @@ impl Table {
 
     fn build(&mut self, member: &str, place: u32, width: u32) -> Result<Answer, String> {
         // A build of no width still compiles, with one job.
-        let width = width.max(1);
+        let width = width.min(self.most.unwrap_or(width)).max(1);
         if self.allowance.memory < self.job {
             let job = self.job >> 20;
             return Err(format!(
@@ -188,20 +192,26 @@ impl Table {
         width.min(fit.max(1))
     }
 
-    /// The compiler jobs that run now.
-    pub(super) fn building(&self) -> u32 {
-        match &self.turn {
-            Some(Turn {
-                phase: Phase::Runs { jobs },
-                ..
-            }) => *jobs,
-            _ => 0,
+    /// The table whose builds start with at most `most` compiler jobs from now on.
+    pub(super) fn within(&self, most: u32) -> Self {
+        Self {
+            most: Some(most),
+            ..self.clone()
+        }
+    }
+
+    /// The member whose build runs now, and its compiler jobs.
+    pub(super) fn building(&self) -> Option<(&str, u32)> {
+        let turn = self.turn.as_ref()?;
+        match turn.phase {
+            Phase::Runs { jobs } => Some((&turn.member, jobs)),
+            Phase::Collects => None,
         }
     }
 
     /// All the memory that is held now.
     fn held(&self) -> u64 {
-        let build = u64::from(self.building()) * self.job;
+        let build = self.building().map_or(0, |(_, jobs)| u64::from(jobs)) * self.job;
         build + self.cases.values().chain(self.suites.values()).sum::<u64>()
     }
 

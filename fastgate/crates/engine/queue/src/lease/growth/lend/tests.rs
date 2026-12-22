@@ -53,12 +53,20 @@ impl Lone {
 
     fn adjust(&self, width: u32, held: u32) -> u32 {
         let wanted = 64;
-        let now = Use {
-            width,
-            held,
-            wanted,
-        };
-        self.events.adjust(&self.lease, now).expect("adjusted")
+        self.settled(Use { width, wanted }, held)
+    }
+
+    /// The new width of a run whose work holds `held` threads by then.
+    fn settled(&self, now: Use, held: u32) -> u32 {
+        let settle = |_| Ok::<_, Box<Diagnostic>>(held);
+        let next = self.events.adjust(&self.lease, now, settle);
+        next.expect("adjusted")
+    }
+
+    /// What a gate does once its tests ended, with nothing held.
+    fn back_to_grant(&self, width: u32) -> u32 {
+        let (width, wanted) = (width.min(12), 12);
+        self.settled(Use { width, wanted }, 0)
     }
 
     fn charged(&self) -> u32 {
@@ -164,18 +172,79 @@ fn threads_given_back_are_taken_again_only_once_the_other_run_had_its_time() {
     assert_eq!(lone.adjust(6, 6), 11);
 }
 
+/// The gate keeps what is left after its tests: the rest runs another run's work now.
 #[test]
-fn a_gate_goes_back_to_its_grant_from_above_and_from_below() {
+fn a_gate_gives_back_what_it_borrowed_and_never_takes_threads_of_another_run() {
     let lone = Lone::new();
     lone.adjust(12, 12);
-    lone.events.back_to_grant(&lone.lease).expect("back");
+    assert_eq!(lone.back_to_grant(16), 12);
     assert_eq!(lone.charged(), 12);
+
     lone.adjust(12, 12);
-    let _second = lone.runs(ticket("second", (1, 64), 2), 1);
+    let second = lone.waits(&ticket("second", (1, 64), 2));
     lone.adjust(16, 6);
     assert_eq!(lone.charged(), 6);
-    lone.events.back_to_grant(&lone.lease).expect("back");
-    assert_eq!(lone.charged(), 12);
+    drop(second);
+    let second = lone.runs(ticket("second", (1, 64), 2), 6);
+    assert_eq!(lone.back_to_grant(6), 6);
+    assert_eq!(
+        lone.charged(),
+        6,
+        "with the six of the second run, the budget"
+    );
+
+    second.release().expect("the second run ended");
+    assert_eq!(lone.back_to_grant(6), 12, "nobody has them now");
+}
+
+/// What has not started yet is held to the new width before another run can see free threads.
+#[test]
+fn the_new_width_is_settled_before_the_ledger_goes_down() {
+    let lone = Lone::new();
+    lone.adjust(12, 12);
+    let _waits = lone.waits(&ticket("second", (1, 64), 2));
+    let mut seen = None;
+    let now = Use {
+        width: 16,
+        wanted: 64,
+    };
+    let next = lone.events.adjust(&lone.lease, now, |next| {
+        let own = lone.store.registered_launch(&lone.lease.registration())?;
+        seen = Some((next, own.charged_width(12)));
+        Ok::<_, Box<Diagnostic>>(4)
+    });
+    assert_eq!(next.expect("adjusted"), 6);
+    assert_eq!(seen, Some((6, 16)));
+    assert_eq!(lone.charged(), 6);
+}
+
+/// A build beside other targets can hold more than the run's threads. That is the run's own
+/// affair: it is never charged for more than before.
+#[test]
+fn what_the_work_holds_never_raises_the_charge() {
+    let lone = Lone::new();
+    lone.adjust(12, 12);
+    let _waits = lone.waits(&ticket("second", (1, 64), 2));
+    assert_eq!(lone.adjust(16, 30), 6);
+    assert_eq!(lone.charged(), 16);
+    lone.adjust(6, 9);
+    lone.adjust(6, 14);
+    assert_eq!(lone.charged(), 9);
+}
+
+#[test]
+fn a_run_that_could_not_settle_keeps_its_charge() {
+    let lone = Lone::new();
+    lone.adjust(12, 12);
+    let _waits = lone.waits(&ticket("second", (1, 64), 2));
+    let now = Use {
+        width: 16,
+        wanted: 64,
+    };
+    let unread = |_| Err(crate::store::unknown(lone.lease.run(), "unread"));
+    let next = lone.events.adjust(&lone.lease, now, unread);
+    assert!(next.is_err());
+    assert_eq!(lone.charged(), 16);
 }
 
 #[test]

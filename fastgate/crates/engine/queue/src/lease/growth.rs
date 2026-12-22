@@ -33,7 +33,7 @@ impl Lease {
         limits: &model::Limits,
         wake: impl Fn() + Send + 'static,
     ) -> Option<CapacityEvents> {
-        let ceiling = self.record.width_limit(self.runner_memory);
+        let ceiling = self.width_limit();
         if ceiling <= self.threads() {
             return None;
         }
@@ -185,6 +185,12 @@ impl LaunchRecord {
     pub(crate) fn apply_width(&self, lease: &mut model::Lease) -> Result<()> {
         lease.grant.threads = self.effective_width(lease)?;
         Ok(())
+    }
+
+    /// The threads the ledger charges a run of `grant` for.
+    pub(crate) fn charged_width(&self, grant: u32) -> u32 {
+        let changed = self.remaining_threads.or(self.expanded_threads);
+        changed.unwrap_or(grant)
     }
 
     fn effective_width(&self, lease: &model::Lease) -> Result<u32> {

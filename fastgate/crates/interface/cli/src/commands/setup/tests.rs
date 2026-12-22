@@ -426,6 +426,27 @@ fn passes_off_writes_reuse_false_turning_them_on_removes_it_and_a_reuse_set_by_h
     assert!(changes(&defs, &picked, &set).is_empty(), "\"whole\" stays");
 }
 
+/// The recommended value is the default by whichever row it was picked, a number typed by hand too.
+#[test]
+fn the_recommended_value_picked_on_another_row_also_removes_the_key() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let text = "[reserve]\ncpu = \"50%\"\n";
+    std::fs::write(located.path.join("fastgate.toml"), text).expect("seed");
+    let (mut defs, _, form, set) = read(&located, &EVERYTHING);
+    let cpu = form.choices.iter().position(|c| c.key == "reserve.cpu");
+    let cpu = cpu.expect("offered");
+    let def = &mut defs[cpu];
+    def.options.push(def.options[def.recommended].clone());
+    let mut picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    picked[cpu] = def.options.len() - 1;
+    assert_eq!(
+        plan(&changes(&defs, &picked, &set)),
+        ["fastgate.toml: remove reserve.cpu, so the default holds"]
+    );
+}
+
 /// The view takes the recommended option by taking keys out of the file: a choice stands for
 /// every key it changes, with the older name of one, and any other setting for itself.
 #[test]

@@ -141,7 +141,7 @@ pub(super) fn changes(defs: &[Def], picked: &[usize], held: &[Held]) -> Vec<Chan
         if !same {
             // The recommended option is the default, so the key goes: a later fastgate's better
             // default then still reaches the file.
-            let default = picked == def.recommended && def.spot != Spot::View;
+            let default = offer.value == *recommended && def.spot != Spot::View;
             out.push(Change {
                 spot: def.spot,
                 to: offer.value.clone().filter(|_| !default),

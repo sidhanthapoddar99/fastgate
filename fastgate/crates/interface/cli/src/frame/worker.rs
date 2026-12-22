@@ -128,6 +128,9 @@ pub(crate) enum WorkerPlan {
         /// only reports them, and which it drew for a verification sample.
         #[serde(default, skip_serializing_if = "Answered::is_empty")]
         answered: Answered,
+        /// Whether it is a rung of a gate that may borrow the threads the reserve keeps free.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        borrows: bool,
     },
     Target(Box<TargetJob>),
 }
@@ -498,6 +501,7 @@ mod tests {
             targets: current.clone(),
             coordinator: None,
             lane: None,
+            borrows: false,
             answered: Answered::default(),
         };
         let written = serde_json::to_string(&plan).unwrap();

@@ -37,6 +37,9 @@ pub struct Lease {
     pub(crate) watch: Option<crate::launch::Watch>,
     /// Whether its command gives way to the other programs of the machine.
     pub(crate) low: bool,
+    /// The threads the verified enclosing registration still had when this was read, where they
+    /// are fewer than its grant.
+    remaining: Option<u32>,
 }
 
 impl Lease {
@@ -54,16 +57,23 @@ impl Lease {
         let registration = self.registration();
         let mut record = self.store.registered_launch(&registration)?;
         if record.registered == Some(registration.seq)
-            && remaining
-                < record
-                    .remaining_threads
-                    .or(record.expanded_threads)
-                    .unwrap_or(self.threads())
+            && remaining < record.charged_width(self.threads())
         {
             record.remaining_threads = Some(remaining);
             self.store.write_launch(&admission, self.run(), &record)?;
         }
         Ok(())
+    }
+
+    /// The most threads the run may ever use on the memory it has.
+    pub fn width_limit(&self) -> u32 {
+        self.record.width_limit(self.runner_memory)
+    }
+
+    /// The threads that are left of the grant: fewer than it once the run gave some to another.
+    pub fn threads_left(&self) -> u32 {
+        self.remaining
+            .map_or(self.threads(), |left| left.min(self.threads()))
     }
 
     pub(crate) fn held(
@@ -89,6 +99,7 @@ impl Lease {
             waited,
             watch: Some(watch),
             low: queue.low,
+            remaining: None,
         }
     }
 
@@ -438,6 +449,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     };
     launch.apply_width(&mut record)?;
     let runner_memory = launch.runner_memory(&record)?;
+    let remaining = launch.remaining_threads;
     if launch.external_memory.is_some() {
         verify_capture_scope(launch, runner_memory)?;
     }
@@ -453,6 +465,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         waited: Duration::ZERO,
         watch: None,
         low: queue.low,
+        remaining,
     }))
 }
 

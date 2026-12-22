@@ -134,7 +134,11 @@ pub(super) fn dispatch(
             stop: Mutex::new(None),
             forward,
             // Without a cgroup, capture serializes to keep the retirement attribution exact.
-            width: lease.threads(),
+            // A gate may have given threads to another run before this rung.
+            width: match super::is_gate(lease) {
+                true => lease.threads_left(),
+                false => lease.threads(),
+            },
             parallel,
         }
     };

@@ -297,6 +297,7 @@ impl Coordinator<'_, '_> {
             project: self.project,
             whole: !self.admission.test_only,
             commit: self.inputs.head().ok().flatten(),
+            borrows: true,
         };
         let answered = tests.look(queue, &BTreeSet::new());
         let left = tests.left(&answered);

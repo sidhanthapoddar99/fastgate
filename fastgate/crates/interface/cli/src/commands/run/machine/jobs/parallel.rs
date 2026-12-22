@@ -294,8 +294,8 @@ impl Driver<'_, '_> {
         let mut next_sample = Instant::now() + locks::INTERVAL;
         let abort = AtomicBool::new(false);
         let (send, receive) = mpsc::channel();
+        let mut charge = charge::Charge::new(self, batch, send.clone());
         let result = thread::scope(|scope| {
-            let mut charge = charge::Charge::new(self, batch, send.clone());
             let result = (|| {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
@@ -392,6 +392,8 @@ impl Driver<'_, '_> {
                                 .map_err(output_fault)?;
                             Ok(())
                         })?;
+                    } else {
+                        charge.drain(self, batch);
                     }
                     self.lend_spare(batch);
                     // A leaf that could start but did not fit takes the width of the finished
@@ -409,7 +411,7 @@ impl Driver<'_, '_> {
                     }
                     if batch.active.is_empty() && batch.preparing.is_none() {
                         batch.interrupted = interrupted;
-                        return charge.finish(self);
+                        return Ok(());
                     }
                     // Finished events already carry checked receipts. Only on
                     // interrupt, expose them to the signal writer before waiting
@@ -448,9 +450,12 @@ impl Driver<'_, '_> {
                     failure.0.extend(why.0);
                 }
             }
+            if let Err(why) = charge.finish(self, batch) {
+                failure.0.extend(why.0);
+            }
             return Err(failure);
         }
-        Ok(())
+        charge.finish(self, batch)
     }
 
     fn start_ready(
@@ -863,11 +868,23 @@ impl Batch {
     }
 
     /// The threads the run's work uses now: what its targets hold, the slots lent of the rest, and
-    /// a build that runs on more than its target's own.
-    fn in_use(&self) -> Result<u32, Failure> {
+    /// what a build takes beyond the share of its own target. With `most`, a build that has not
+    /// started yet gets no more compiler jobs than that.
+    fn in_use(&self, most: Option<u32>) -> Result<u32, Failure> {
+        Ok(self.used(self.suites.building(most).map_err(fault)?))
+    }
+
+    /// The same while the worker of that run builds with that many compiler jobs.
+    fn used(&self, building: Option<(String, u32)>) -> u32 {
         let held = self.held().into_iter().fold(0, u32::saturating_add);
-        let building = self.suites.building().map_err(fault)?;
-        Ok(held.saturating_add(self.spare.threads()).max(building))
+        let beyond = building.map_or(0, |(member, jobs)| {
+            let mut runs = self.active.iter();
+            let own = runs.find(|(_, run)| run.as_str() == member);
+            let share = own.and_then(|(id, _)| self.shares.get(id)?.held());
+            jobs.saturating_sub(share.unwrap_or(0))
+        });
+        let lent = self.spare.threads();
+        held.saturating_add(lent).saturating_add(beyond)
     }
 
     /// Lends the threads that neither a target nor the shared steps hold, so the run has at most

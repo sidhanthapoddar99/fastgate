@@ -228,10 +228,18 @@ impl Turns {
         Ok(answer != Answer::Wait)
     }
 
-    /// The compiler jobs of the build that runs now.
-    pub fn building(&self) -> Result<u32, String> {
+    /// The member whose build runs now, and its compiler jobs. With `most`, a build that starts
+    /// after this look starts with no more jobs than that.
+    pub fn building(&self, most: Option<u32>) -> Result<Option<(String, u32)>, String> {
         let _lock = self.lock()?;
-        Ok(self.read()?.building())
+        let mut table = self.read()?;
+        if let Some(most) = most {
+            table = table.within(most);
+            self.write(&table)?;
+        }
+        Ok(table
+            .building()
+            .map(|(member, jobs)| (member.to_owned(), jobs)))
     }
 
     /// Why nothing of the run may start any more, when a part of it stopped the run.

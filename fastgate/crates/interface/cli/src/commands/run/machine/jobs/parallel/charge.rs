@@ -48,12 +48,16 @@ impl Charge {
         if needed == 0 {
             return Ok(());
         }
-        // The rungs after a gate's tests use its whole grant, so it gives none of it back for good.
-        if needed < batch.width && !is_gate(driver) {
+        let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
+        // What a run borrowed goes back when others come, so it must go on listening for them. The
+        // rungs after a gate's tests use its grant, so a gate gives none of it back for good.
+        let borrowed = lends && batch.width > driver.lease.threads();
+        if needed < batch.width && !is_gate(driver) && !borrowed {
             driver.lease.narrow(needed)?;
             self.events = None;
+            self.over = None;
             batch.width = needed;
-        } else if self.events.as_ref().is_some_and(CapacityEvents::lends) {
+        } else if lends {
             self.borrow_or_return(driver, batch, needed, released)?;
         } else if released && let Some(events) = &self.events {
             batch.width = events.grow(driver.lease, batch.width, needed)?;
@@ -63,6 +67,22 @@ impl Charge {
             }
         }
         Ok(())
+    }
+
+    /// Nothing more starts, because a target failed or the run was asked to stop. What a run
+    /// borrowed goes back as its last targets end, not once all of them did. The run ends in any
+    /// case, and a look that fails leaves its threads charged, so that is no fault of its own.
+    pub(super) fn drain(&mut self, driver: &Driver<'_, '_>, batch: &mut Batch) {
+        let released = std::mem::take(&mut batch.capacity_changed);
+        let settled = (batch.results.len(), batch.preparing.is_some());
+        let changed = released || self.settled != Some(settled);
+        let lends = self.events.as_ref().is_some_and(CapacityEvents::lends);
+        if lends && (changed || self.over.is_some()) {
+            self.settled = Some(settled);
+            let _ = batch
+                .in_use(None)
+                .and_then(|held| self.borrow_or_return(driver, batch, held, released));
+        }
     }
 
     /// The width of a run that may borrow the reserve. What it no longer may use goes back to the
@@ -77,33 +97,36 @@ impl Charge {
         let Some(events) = &self.events else {
             return Ok(());
         };
-        let held = batch.in_use()?;
-        let before = batch.width;
-        let comes_down = self.over.is_none_or(|last| held < last);
-        if released || before < events.ceiling() && comes_down {
-            let now = Use {
-                width: before,
-                held,
-                wanted,
-            };
-            batch.width = events.adjust(driver.lease, now)?;
+        let mut held = batch.in_use(None)?;
+        let width = batch.width;
+        if released || self.over.is_none_or(|last| held < last) {
+            batch.width = events.adjust(driver.lease, Use { width, wanted }, |next| {
+                if next < width {
+                    batch.spare.recall();
+                }
+                held = batch.in_use(Some(next))?;
+                Ok::<_, Failure>(held)
+            })?;
             batch.peak_width = batch.peak_width.max(batch.width);
-        }
-        if batch.width < before {
-            batch.spare.recall();
         }
         self.over = (held > batch.width).then_some(held);
         Ok(())
     }
 
-    /// The run's tests ended. What a gate runs after them uses its grant, no more and no less.
-    pub(super) fn finish(&self, driver: &Driver<'_, '_>) -> Result<(), Failure> {
-        match &self.events {
-            Some(events) if events.lends() && is_gate(driver) => {
-                Ok(events.back_to_grant(driver.lease)?)
-            }
-            _ => Ok(()),
-        }
+    /// The run's workers are gone. What a gate runs after its tests uses its grant, or what is
+    /// left of it while another run has the rest.
+    pub(super) fn finish(&self, driver: &Driver<'_, '_>, batch: &Batch) -> Result<(), Failure> {
+        let Some(events) = self.events.as_ref().filter(|_| is_gate(driver)) else {
+            return Ok(());
+        };
+        let grant = driver.lease.threads();
+        let now = Use {
+            width: batch.width.min(grant),
+            wanted: grant,
+        };
+        events
+            .adjust(driver.lease, now, |next| batch.in_use(Some(next)))
+            .map(drop)
     }
 }
 
@@ -111,11 +134,19 @@ fn is_gate(driver: &Driver<'_, '_>) -> bool {
     super::super::super::is_gate(driver.lease)
 }
 
-/// Whether the run's width follows the queue. A gate's does only while it may borrow the reserve.
+/// Whether the run's width follows the queue. A gate's does only in the rung that may borrow the
+/// reserve, whose worker has a run of its own inside the gate's grant. Another run inside an
+/// enclosing grant leaves that grant alone.
 fn owns_grant(driver: &Driver<'_, '_>) -> bool {
-    driver.ctx.run_worker.is_some()
-        && driver.lease.run().as_str() == driver.work.run_id
-        && (driver.limits.lends || !is_gate(driver))
+    let borrows = match &driver.ctx.run_worker {
+        Some(crate::frame::WorkerPlan::Run { borrows, .. }) => *borrows,
+        Some(_) => false,
+        None => return false,
+    };
+    match is_gate(driver) {
+        true => driver.limits.lends && borrows,
+        false => driver.lease.run().as_str() == driver.work.run_id,
+    }
 }
 
 /// A queued job can use its ceiling. An already running command keeps

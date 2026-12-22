@@ -86,6 +86,8 @@ pub(in crate::commands) struct Tests<'a> {
     pub whole: bool,
     /// The commit checked out, `None` when it could not be read.
     pub commit: Option<&'a str>,
+    /// Whether this rung may borrow the threads the reserve keeps free. Only the tests do.
+    pub borrows: bool,
 }
 
 impl Tests<'_> {
@@ -163,6 +165,7 @@ impl Tests<'_> {
                 .as_ref()
                 .and_then(|plan| plan.databases())
                 .cloned();
+            let work = (work, self.borrows);
             machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work, databases)
         })
     }

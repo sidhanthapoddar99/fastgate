@@ -6,7 +6,7 @@
 use super::super::Lease;
 use super::CapacityEvents;
 use crate::store::{Admission, LaunchRecord, Scan, Stage};
-use fastgate_diag::Result;
+use fastgate_diag::{Diagnostic, Result};
 use fastgate_schedule::model::{Machine, Ticket};
 use fastgate_schedule::schedule::{self, Live};
 use std::cmp::Ordering as Than;
@@ -17,10 +17,24 @@ use std::sync::atomic::Ordering;
 pub struct Use {
     /// Up to how many it starts work.
     pub width: u32,
-    /// How many its work holds now, which can be more after the width went down.
-    pub held: u32,
     /// How many it could use.
     pub wanted: u32,
+}
+
+/// What the queue as it is says about a run's width.
+struct Fit {
+    width: u32,
+    why: Why,
+}
+
+enum Why {
+    /// It is alone. Above `usual` it borrows.
+    Alone { usual: u32 },
+    /// It borrowed and others came. It is down once it holds no more than its width and nobody
+    /// waits, and from then on it grows and waits as every other run does.
+    Returns { waited_for: bool },
+    /// It holds nothing of the reserve.
+    Usual,
 }
 
 impl CapacityEvents {
@@ -30,34 +44,38 @@ impl CapacityEvents {
     }
 
     /// The width of the run from now on: more while it is alone, its even part once others came.
-    /// The ledger is charged for it, or for what is held while that is more.
-    pub fn adjust(&self, lease: &Lease, now: Use) -> Result<u32> {
+    ///
+    /// `settle` gets that width before the ledger changes. It keeps what has not started yet
+    /// within it and says how many threads the work holds then, which can be more. The ledger is
+    /// charged for the width, or for what is held while that is more, and only a wider width ever
+    /// raises it: threads that went back may be another run's by now.
+    pub fn adjust<E: From<Box<Diagnostic>>>(
+        &self,
+        lease: &Lease,
+        now: Use,
+        settle: impl FnOnce(u32) -> std::result::Result<u32, E>,
+    ) -> std::result::Result<u32, E> {
         self.pending.store(false, Ordering::Release);
-        self.recorded(lease, |admission, record| {
-            let next = self.fitting(lease, admission, now).unwrap_or(now.width);
-            charge(lease, admission, record, next.max(now.held))?;
+        let next = self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
+            let fit = self.fitting(lease, admission, now);
+            let next = fit.as_ref().map_or(now.width, |fit| fit.width);
+            let held = settle(next)?.min(record.charged_width(lease.threads()));
+            if let Some(fit) = fit {
+                self.borrowed.store(fit.borrows(held), Ordering::Release);
+            }
+            charge(lease, admission, record, next.max(held))?;
             Ok(next)
-        })
-        .map(|next| next.unwrap_or(now.width))
-    }
-
-    /// The run goes on at its grant, whatever it borrowed or gave away. Nothing of it may hold
-    /// more any longer.
-    pub fn back_to_grant(&self, lease: &Lease) -> Result<()> {
-        self.borrowed.store(false, Ordering::Release);
-        self.recorded(lease, |admission, record| {
-            charge(lease, admission, record, lease.threads())
-        })
-        .map(drop)
+        })?;
+        Ok(next.unwrap_or(now.width))
     }
 
     /// Does `change` to the launch record under the admission lock, or nothing while the queue is
     /// out of reach or the run is not the one that runs.
-    fn recorded<T>(
+    fn recorded<T, E: From<Box<Diagnostic>>>(
         &self,
         lease: &Lease,
-        change: impl FnOnce(&Admission, &mut LaunchRecord) -> Result<T>,
-    ) -> Result<Option<T>> {
+        change: impl FnOnce(&Admission, &mut LaunchRecord) -> std::result::Result<T, E>,
+    ) -> std::result::Result<Option<T>, E> {
         let registration = lease.registration();
         if self.registration != registration {
             return Ok(None);
@@ -73,7 +91,7 @@ impl CapacityEvents {
     }
 
     /// The width that suits the queue as it is, or `None` when it cannot be told.
-    fn fitting(&self, lease: &Lease, admission: &Admission, now: Use) -> Option<u32> {
+    fn fitting(&self, lease: &Lease, admission: &Admission, now: Use) -> Option<Fit> {
         let store = &lease.store;
         let mut scan = store.scan().ok()?;
         if !scan.damaged.is_empty() || scan.cancels.contains(&self.registration.run) {
@@ -89,10 +107,10 @@ impl CapacityEvents {
         let usual = own.lease.ticket.policy.budget(&machine).threads;
         if waiting.is_empty() && schedule::beside(&leases, &own).next().is_none() {
             let lent = schedule::lent_width(&machine, &leases, &own, ceiling);
-            let width = lent.max(now.width.min(usual));
-            self.borrowed
-                .store(width.max(now.held) > usual, Ordering::Release);
-            return Some(width);
+            return Some(Fit {
+                width: lent.max(now.width.min(usual)),
+                why: Why::Alone { usual },
+            });
         }
         if self.borrowed.load(Ordering::Acquire) {
             let part = |with: &[Ticket]| {
@@ -102,19 +120,34 @@ impl CapacityEvents {
             let served =
                 self.queue
                     .served_beside(&machine, &leases, (&own, part(&waiting)), &waiting);
-            let width = part(&served);
-            // It is down, and from here on it grows and waits as every other run does.
-            let down = now.held <= width && waiting.is_empty();
-            self.borrowed.store(!down, Ordering::Release);
-            return Some(width);
+            return Some(Fit {
+                width: part(&served),
+                why: Why::Returns {
+                    waited_for: !waiting.is_empty(),
+                },
+            });
         }
         let may_grow = waiting.is_empty()
             && own.charged_threads() == now.width
             && (own.remaining_threads.is_none() || started(&machine, &leases, &own));
-        Some(match may_grow {
-            true => regrown(&machine, &leases, own, ceiling).max(now.width),
-            false => now.width,
+        Some(Fit {
+            width: match may_grow {
+                true => regrown(&machine, &leases, own, ceiling).max(now.width),
+                false => now.width,
+            },
+            why: Why::Usual,
         })
+    }
+}
+
+impl Fit {
+    /// Whether the run, which holds `held` threads, still has to give some back.
+    fn borrows(&self, held: u32) -> bool {
+        match self.why {
+            Why::Alone { usual } => self.width.max(held) > usual,
+            Why::Returns { waited_for } => waited_for || held > self.width,
+            Why::Usual => false,
+        }
     }
 }
 

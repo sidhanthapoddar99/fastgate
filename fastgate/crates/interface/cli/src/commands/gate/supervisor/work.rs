@@ -227,7 +227,10 @@ impl Work<'_, '_> {
         self.offer_look();
         let mut ran = false;
         let outcome = picked.and_then(|picked| {
-            let tests = self.tests(inputs, &picked);
+            let tests = run::Tests {
+                borrows: false,
+                ..self.tests(inputs, &picked)
+            };
             let answered = tests.look(self.queue, self.drawn);
             ran = !tests.left(&answered).targets.is_empty();
             let outcome = tests.run(self.ctx, (self.queue, lease), (&answered, false));
@@ -249,6 +252,7 @@ impl Work<'_, '_> {
             project: self.project,
             whole: !self.mode.test_only(),
             commit: inputs.head().ok().flatten(),
+            borrows: true,
         }
     }
 
