@@ -110,17 +110,18 @@ pub(super) fn borrow<'s, 'e: 's>(
     send: mpsc::SyncSender<Msg>,
 ) {
     while !queue.finished() {
+        if let Err(why) = crate::runner::remaining(pool.ctx, pool.deadline) {
+            if queue.stop() {
+                lock(&counts.faults).push(*why);
+            }
+            break;
+        }
         let room = counts.working.load(Ordering::Acquire) < pool.cap;
         let wants = room && queue.has_waiting() && !pool.quiet.paused();
         pool.member.wants(wants);
         let slot = wants.then(|| pool.member.borrow()).flatten();
         let taken = slot.and_then(|slot| Some((slot, counts.enter(pool.cap)?)));
         let Some((slot, working)) = taken else {
-            if let Err(why) = crate::runner::remaining(pool.ctx, pool.deadline)
-                && queue.stop()
-            {
-                lock(&counts.faults).push(*why);
-            }
             fastgate_base::trace::record_poll_wakeup();
             // Others hold what it waits for, so the wait is no part of the target's own time.
             let sleep = if wants {

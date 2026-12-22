@@ -420,6 +420,8 @@ impl Member {
 
     /// Takes every own slot back. `false` when the deadline came first.
     pub(in crate::runner) fn take_all(&self) -> bool {
+        // Busy until it has them all, so nobody starts a case on one between two takes.
+        let _taking = Taking::start(self);
         (0..self.own.len()).all(|slot| self.take(slot))
     }
 
