@@ -168,6 +168,20 @@ fn clippy_of_a_whole_workspace_builds_in_the_folder_of_its_tests() {
     assert!(doc["units"][0]["reused"].is_object(), "{doc}");
 }
 
+/// Mise names the toolchain by its release alone. Cargo finds no toolchain folder of that name, and
+/// then leaves out the file by which a build folder is known.
+#[test]
+fn a_cold_checkout_passes_under_a_short_toolchain_name() {
+    let sample = workspace(true, RUST, &[""]);
+    let channel = fs::read_to_string(sample.dir.path().join("rust-toolchain.toml")).unwrap();
+    let release = channel.split('"').nth(1).unwrap();
+    let env = [RUN_MEMORY, ("RUSTUP_TOOLCHAIN", release)];
+    let (rc, doc) = run_native_json_with(&sample, &LINT, &env);
+    assert_eq!(rc, 0, "{doc}");
+    assert_eq!(outside_checked(&sample), (1, 0));
+    assert!(sample.dir.path().join("target/.rustc_info.json").is_file());
+}
+
 #[test]
 fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
     for tests_first in [false, true] {
