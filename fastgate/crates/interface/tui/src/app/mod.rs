@@ -3,6 +3,7 @@
 //! a person can do runs in a test without a terminal.
 
 pub(crate) mod act;
+mod back;
 pub(crate) mod keys;
 pub(crate) mod listing;
 pub(crate) mod log;
@@ -92,6 +93,12 @@ pub(crate) struct App {
     pub(crate) agents: crate::cx::Agents,
     pub(crate) upgrade: crate::updates::Upgrade,
     pub(crate) export: crate::export::Export,
+    /// How many choices of the person are being saved.
+    saving: usize,
+    /// When the last key, click or move of the mouse came, by the steady clock.
+    touched_ms: u64,
+    /// What is still to be put back as it was before a restart.
+    back: Option<back::Back>,
     /// Where the mouse is, until a key is pressed, and what stood under it when it came there.
     mouse_at: Option<Position>,
     tip: Option<Tip>,
@@ -130,6 +137,9 @@ impl App {
             agents: crate::cx::Agents::NotAsked,
             upgrade: crate::updates::Upgrade::NotAsked,
             export: crate::export::Export::NotStarted,
+            saving: 0,
+            touched_ms: 0,
+            back: None,
             mouse_at: None,
             tip: None,
             need: Need::Nothing,
@@ -142,12 +152,18 @@ impl App {
         let page = self.page;
         // A move of the mouse changes the screen only where it starts or ends a hover.
         self.dirty |= !matches!(msg, Msg::Tick(_)) && !message::is_move(&msg);
+        self.saving = self.saving.saturating_sub(usize::from(msg.saved()));
+        if matches!(msg, Msg::Key(_) | Msg::Mouse(_)) {
+            self.touched_ms = self.clock.steady_ms;
+        }
+        let whole = matches!(msg, Msg::Document { first: false, .. });
         let mut effects = Vec::new();
         match msg {
             Msg::Key(key) => effects = self.key(key),
             Msg::Mouse(event) if message::is_move_event(event) => self.hover(event),
             Msg::Mouse(event) => {
                 self.notice = None;
+                self.back = None;
                 effects = self.mouse(event);
             }
             Msg::Resized(width, height) => self.resize((width, height)),
@@ -155,6 +171,7 @@ impl App {
                 // The clock on the screen shows seconds.
                 self.dirty |= clock.wall_ms / 1000 != self.clock.wall_ms / 1000;
                 self.clock = clock;
+                effects = self.restart_in_a_pause();
             }
             Msg::Document { doc, first } => self.document(doc, first),
             Msg::Log { ticket, read } => self.log(ticket, read),
@@ -169,6 +186,7 @@ impl App {
             Msg::ConfigFile { path, read } => self.config_file_read(&path, read),
             Msg::Updates(step) => self.updates_came(step),
             Msg::NotRestarted(why) => self.not_restarted(&why),
+            Msg::CameBack(said) => self.come_back(&said),
             Msg::Export(step) => self.export_came(step),
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
@@ -185,7 +203,13 @@ impl App {
             }
         }
         self.follow(page, &mut effects);
+        effects.extend(self.put_back(whole));
+        self.count_saves(&effects);
         effects
+    }
+
+    pub(crate) fn count_saves(&mut self, effects: &[Effect]) {
+        self.saving += effects.iter().filter(|effect| effect.saves()).count();
     }
 
     fn resize(&mut self, size: (u16, u16)) {
@@ -203,6 +227,7 @@ impl App {
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
         self.notice = None;
         self.mouse_at = None;
+        self.back = None;
         keys::act(self.place(), key).map_or_else(Vec::new, |act| self.act(act))
     }
 

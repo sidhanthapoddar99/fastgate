@@ -3,15 +3,16 @@
 //! [`Plan::of`], so they never disagree.
 
 use super::bars;
-use super::boxed;
+use super::head_of;
 use super::layout::{Frame, down, inner_room};
 use crate::app::log::LogState;
 use crate::app::opened::{Opened, Pane};
 use crate::cx::Cx;
 use crate::pages::{Room, opened};
+use crate::widgets::details::{Button, highlight, on_button};
 use crate::widgets::panel::{self, EDGES as EDGE_ROWS, Head, SIDES};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 /// The log keeps at least this many lines, or a third of a tall page, so the failure and its
 /// values are in sight.
@@ -124,7 +125,22 @@ fn shares(free: u16, fault: u16, timeline: u16) -> (u16, u16) {
     (fault_least + fault_more, least + timeline_more)
 }
 
-pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame) {
+/// The button under `at` in the box of what failed: on its edge, or in its lines.
+pub(crate) fn button_at(cx: &Cx<'_>, opened: &Opened, plan: &Plan, at: Position) -> Option<Button> {
+    let area = plan.fault;
+    if !area.contains(at) {
+        return None;
+    }
+    let inner = panel::inner(area);
+    let detail = opened::fault(cx, opened, (inner.width, plan.short));
+    let head = head_of(&detail);
+    let edge = panel::note(area, &head)
+        .and_then(|note| on_button(note, std::slice::from_ref(&head.note), 0, at));
+    edge.or_else(|| on_button(inner, &detail.lines, 0, at))
+}
+
+/// `over`: the mouse is over the command, so all of it shows that a click takes it.
+pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame, over: bool) {
     let t = cx.theme;
     let title = frame.title;
     let inner = Rect::new(title.x + 1, title.y, title.width.saturating_sub(2), 1);
@@ -141,12 +157,12 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
     }
     if plan.fault.height > 0 {
         let width = inner_room(plan.fault).width;
-        boxed(
-            t,
-            buf,
-            plan.fault,
-            opened::fault(cx, opened, (width, plan.short)),
-        );
+        let detail = opened::fault(cx, opened, (width, plan.short));
+        let inside = panel::draw(t, buf, plan.fault, &head_of(&detail));
+        panel::fill(buf, inside, detail.lines.iter().cloned());
+        if over {
+            highlight(t, buf, inside, (&detail.lines, 0));
+        }
     }
     if plan.timeline.height > 0 {
         let room = inner_room(plan.timeline);

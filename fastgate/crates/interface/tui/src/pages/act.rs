@@ -1,9 +1,9 @@
 //! What a page answers to Enter and to `c`. The app does it.
 
-use super::{Page, Room, RowKey};
+use super::{Detail, Page, Room, RowKey};
 use crate::cx::Cx;
 use crate::model::runs::run_rerun;
-use crate::widgets::details::{self, Shown};
+use crate::widgets::details::{self, Button, Shown};
 use fastgate_status::{CommandRun, FailureCause};
 use ratatui::text::Line;
 use std::path::PathBuf;
@@ -98,9 +98,24 @@ impl Copied {
         }
     }
 
-    /// The command under a heading with its copy button, in a block of its own lines, or why
-    /// there is none. A long command wraps at its words, because a cut one cannot be read. In a
-    /// short box of `room` it stands on one line where the whole command fits.
+    /// The command in a box of its own, titled `name`, with its copy button on the box's edge; or
+    /// why there is none.
+    pub(crate) fn boxed(&self, cx: &Cx<'_>, name: &str, width: u16) -> Detail {
+        let right = match self {
+            Self::Text { .. } => Line::from(Button::Copy.spans(cx.theme, true)),
+            Self::Nothing(_) => Line::default(),
+        };
+        Detail {
+            title: Line::raw(name.to_owned()),
+            right,
+            lines: self.shown().lines(cx.theme, width),
+            hints: Vec::new(),
+        }
+    }
+
+    /// The command under a heading with its copy button, in lines of its own, or why there is
+    /// none. A long command wraps at its words, because a cut one cannot be read. In a short box
+    /// of `room` it stands on one line where the whole command fits.
     pub(crate) fn block_in(&self, cx: &Cx<'_>, name: &str, room: Room) -> Vec<Line<'static>> {
         let rows = if room.scrolls() { u16::MAX } else { room.rows };
         details::command_in(cx.theme, name, self.shown(), (room.width, rows))

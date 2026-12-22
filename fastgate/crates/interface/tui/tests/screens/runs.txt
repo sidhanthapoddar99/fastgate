@@ -54,8 +54,8 @@
  │ 18.8/23.1/32       │ │ Why          assertion: rename returns 200                 crates/api/tests/projects.rs:161 ▐
  │                    │ │ ID           harbor-3c1d2e4f5a6b                                                            ▐
  │ Memory         65% │ │ Reused       3 of 5                                                                         │
- │ ━━━━━━━━━━━╸────── │ │ ── Run it again ─────────────────────────────────────────────────────────── [copy] c copies │
- │ 18.6/41.3/64.0 GiB │ │ │ fastgate gate                                                                             │
+ │ ━━━━━━━━━━━╸────── │ │ ── Run it again ─────────────────────────────────────────────────────────────────────── ⧉ c │
+ │ 18.6/41.3/64.0 GiB │ │ fastgate gate                                                                               │
  │                    │ │                                                                                             │
  │ Writes    212 MB/s │ │ ── Where the time went ────────────────────────────────────────────────────── 3m 26s in all │
  │                    │ │ ········░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████████▒▒ │
@@ -103,8 +103,8 @@
  │ 18.8/23.1/32       │ │ Why          assertion: rename returns 200                                                         crates/api/tests/projects.rs:161 ▐
  │                    │ │ ID           harbor-3c1d2e4f5a6b                                                                                                    ▐
  │ Memory         65% │ │ Reused       3 of 5                                                                                                                 │
- │ ━━━━━━━━━━━╸────── │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────── [copy] c copies │
- │ 18.6/41.3/64.0 GiB │ │ │ fastgate gate                                                                                                                     │
+ │ ━━━━━━━━━━━╸────── │ │ ── Run it again ─────────────────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │ 18.6/41.3/64.0 GiB │ │ fastgate gate                                                                                                                       │
  │                    │ │                                                                                                                                     │
  │ Writes    212 MB/s │ │ ── Where the time went ────────────────────────────────────────────────────────────────────────────────────────────── 3m 26s in all │
  │                    │ │ ···········░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████████████████████████▒▒▒ │
@@ -133,8 +133,8 @@
  │ In force         8 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │              crates/api/tests/projects.rs:161                              │
  │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░███████████████████▒▒ │ │ ID           harbor-3c1d2e4f5a6b                                           │
  │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒ │ │ Reused       3 of 5                                                        │
- │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ ── Run it again ────────────────────────────────────────── [copy] c copies │
- │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ │ fastgate gate                                                            │
+ │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓█████▒ ✗ 3 of 1,212 │ │ ── Run it again ────────────────────────────────────────────────────── ⧉ c │
+ │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒ │ │ fastgate gate                                                              │
  │                    │ │▌Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ·░▓▓▓▓▓▓████▒ ✗ 3 of 1,395 │ │                                                                            │
  │ Help             ? │ │ Fri 15:21  ✗ failed    fastgate   lint        slot-1        21s   ░███████████▒ ✗ plan.rs:88 │ │ ── Where the time went ───────────────────────────────────── 3m 26s in all │
  │ Integrations     · │ │ Thu 17:05  ✓ passed    harbor     gate        slot-3     2m 50s   ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ │ │ ·······░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████▒ │

@@ -76,7 +76,13 @@ fn hints(app: &App) -> Vec<Hint> {
         rank,
     };
     let select = Act::Move(By::Rows(1));
-    match &app.mode {
+    // Another program waits in this one's place: the key that starts it stands first.
+    let restart = app
+        .upgrade
+        .restart()
+        .ok()
+        .map(|()| at(Act::Restart, "restart now", 0));
+    let hints = match &app.mode {
         Mode::Finding | Mode::FindingInLog(_) => vec![
             at(select, "move", 2),
             at(Act::Keep, "keep", 0),
@@ -136,7 +142,10 @@ fn hints(app: &App) -> Vec<Hint> {
             at(Act::Explain, "help", 2),
             at(Act::Quit, "quit", 3),
         ],
-    }
+    };
+    // Where the keys go to a text, this one is a letter.
+    let restart = restart.filter(|hint| !hint.key.is_empty());
+    restart.into_iter().chain(hints).collect()
 }
 
 /// The longest name of a project in the words of a key.

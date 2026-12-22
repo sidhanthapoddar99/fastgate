@@ -154,7 +154,7 @@ impl Actions for Nothing {
         None
     }
 
-    fn restart(&self) -> String {
+    fn restart(&self, _: &str) -> String {
         "this view runs on a stage".to_owned()
     }
 }

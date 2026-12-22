@@ -39,6 +39,8 @@ pub(crate) struct Opened {
     /// The first visible line of the log.
     pub(crate) top: usize,
     pub(crate) find: String,
+    /// The first line that was in view before a restart, once the log is read.
+    pub(crate) resumes: Option<usize>,
     /// The line of the current match.
     pub(crate) hit: Option<usize>,
     /// Which failure `f` is on.
@@ -84,6 +86,7 @@ impl Opened {
             log: LogState::Missing("This target kept no log.".into()),
             top: 0,
             find: String::new(),
+            resumes: None,
             hit: None,
             failure: None,
             failures,
@@ -230,6 +233,9 @@ impl Opened {
         if self.hit.is_none() && !self.failures().is_empty() {
             // Without a line for it the log stays at its top, and `f` says why.
             let _ = self.show(self.failure.unwrap_or(0));
+        }
+        if let Some(line) = self.resumes.take() {
+            self.top = line;
         }
     }
 

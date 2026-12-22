@@ -39,6 +39,7 @@ pub use screen::give_back_modes;
 pub use pages::improve::rules::reuse::suggested_config;
 pub use theme::{Scheme, Theme};
 
+use fastgate_base::env::VIEW_ENV;
 use fastgate_status::Status;
 use std::path::Path;
 use std::sync::Arc;
@@ -113,12 +114,13 @@ pub trait Actions: Send + Sync + 'static {
     /// Puts the newest version in the place of the one in use, and gives back the version in
     /// its place then.
     fn install_update(&self) -> Result<String, String>;
-    /// A newer fastgate that took this program's place since the view started. It is asked after
-    /// each document, so while the file there is the one seen last it costs one `stat`.
+    /// Another version of fastgate that took this program's place since the view started. It is
+    /// asked after each document, so while the file there is the one asked last it costs one `stat`.
     fn replaced(&self) -> Option<updates::InPlace>;
-    /// Starts the newer fastgate in this program's place in this process's stead, with the same
-    /// arguments, folder and environment. It returns only when that could not be done, with why.
-    fn restart(&self) -> String;
+    /// Starts the fastgate in this program's place in this process's stead, with the same
+    /// arguments, folder and environment, and with `back` in [`VIEW_ENV`], which says where the
+    /// person was. It returns only when that could not be done, with why.
+    fn restart(&self, back: &str) -> String;
     /// Writes one zip of the logs, records and settings in Downloads, telling `step` how far it
     /// got, and gives back the zip.
     fn export(&self, step: &mut dyn FnMut(export::Progress)) -> Result<export::Written, String>;
@@ -151,7 +153,10 @@ pub fn run(
         size: screen::size()?,
         note,
     });
+    let back = std::env::var(VIEW_ENV).ok();
+    let effects = back.map_or_else(Vec::new, |back| app.take(app::Msg::CameBack(back)));
     let (mut links, inbox) = events::Links::start(source, actions)?;
+    links.perform_all(effects, &mut screen)?;
     events::read_keys(&links)?;
     let started = std::time::Instant::now();
     events::turn(&mut app, &mut screen, &mut links, &inbox, || app::Clock {

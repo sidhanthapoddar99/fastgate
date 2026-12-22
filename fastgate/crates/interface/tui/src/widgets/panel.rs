@@ -83,9 +83,7 @@ pub(crate) fn inner(area: Rect) -> Rect {
 /// The note gives way first, then the title is cut.
 fn titles(t: &Theme, buf: &mut Buffer, area: Rect, head: &Head) {
     let room = usize::from(area.width.saturating_sub(4));
-    let note_w = head.note.width();
     let title_w = head.title.width();
-    let both = title_w + 2 + note_w + 2 < room;
     if title_w > 0 {
         let mut title = head.title.clone();
         let colour = match head.focused {
@@ -99,15 +97,23 @@ fn titles(t: &Theme, buf: &mut Buffer, area: Rect, head: &Head) {
         buf.set_line(area.x + 2, area.y, &title, width);
         buf.set_span(area.x + 2 + width, area.y, &Span::raw(" "), 1);
     }
-    if note_w > 0 && (both || title_w == 0) {
+    if let Some(at) = note(area, head) {
         let mut note = head.note.clone();
         note.style = t.style(Role::Dim).patch(note.style);
-        let width = u16::try_from(note_w).unwrap_or(0);
-        let x = area.right() - 3 - width;
-        buf.set_span(x - 1, area.y, &Span::raw(" "), 1);
-        buf.set_line(x, area.y, &note, width);
-        buf.set_span(x + width, area.y, &Span::raw(" "), 1);
+        buf.set_span(at.x - 1, at.y, &Span::raw(" "), 1);
+        buf.set_line(at.x, at.y, &note, at.width);
+        buf.set_span(at.right(), at.y, &Span::raw(" "), 1);
     }
+}
+
+/// Where the note stands on the top edge of the box, when it has room there.
+pub(crate) fn note(area: Rect, head: &Head) -> Option<Rect> {
+    let room = usize::from(area.width.saturating_sub(4));
+    let (note, title) = (head.note.width(), head.title.width());
+    let fits = title + 2 + note + 2 < room || title == 0;
+    let width = u16::try_from(note).ok().filter(|w| *w > 0 && fits)?;
+    let x = area.right().checked_sub(3 + width)?;
+    Some(Rect::new(x, area.y, width, 1))
 }
 
 /// What of the head has room on the top edge of a box `width` wide: the title, and the note

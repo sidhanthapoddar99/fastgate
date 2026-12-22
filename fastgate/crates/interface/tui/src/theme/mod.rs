@@ -51,19 +51,29 @@ enum Depth {
 pub struct Theme {
     pub scheme: Scheme,
     depth: Depth,
+    /// The terminal's font has signs beyond the ones that draw boxes and bars.
+    signs: bool,
+}
+
+/// Whether this is the system's own console or a terminal that says it can do nothing. It has no
+/// clipboard, and a font of a few hundred signs.
+pub(crate) fn is_console(term: &str) -> bool {
+    matches!(term, "linux" | "dumb")
 }
 
 impl Theme {
     /// The scheme for the full-screen view: 24-bit colour when the terminal says it can, and no
     /// colour when `NO_COLOR` is set and not empty.
     pub fn detect(scheme: Scheme) -> Self {
-        if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
-            return Self::plain(scheme);
-        }
-        let (_, colorterm) = fastgate_base::env::display_term();
+        let (term, colorterm) = fastgate_base::env::display_term();
+        let depth = match std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
+            true => Depth::Plain,
+            false => depth(&colorterm.to_lowercase()),
+        };
         Self {
             scheme,
-            depth: depth(&colorterm.to_lowercase()),
+            depth,
+            signs: !is_console(term),
         }
     }
 
@@ -79,7 +89,11 @@ impl Theme {
         } else {
             Scheme::Terminal
         };
-        Self { scheme, depth }
+        Self {
+            scheme,
+            depth,
+            signs: !is_console(term),
+        }
     }
 
     /// The scheme in 24-bit colour, for tests that must not depend on the terminal.
@@ -87,19 +101,35 @@ impl Theme {
         Self {
             scheme,
             depth: Depth::True,
+            signs: true,
         }
     }
 
     /// No colour at all. The open page and the selected row still show by brackets and bold.
+    #[cfg(test)]
     pub(crate) fn plain(scheme: Scheme) -> Self {
         Self {
             scheme,
             depth: Depth::Plain,
+            signs: true,
+        }
+    }
+
+    /// The same for the system's console, whose font lacks most signs.
+    #[cfg(test)]
+    pub(crate) fn on_console(self) -> Self {
+        Self {
+            signs: false,
+            ..self
         }
     }
 
     pub(crate) fn is_plain(&self) -> bool {
         self.depth == Depth::Plain
+    }
+
+    pub(crate) fn has_signs(&self) -> bool {
+        self.signs
     }
 
     /// The sign of a bar that lies along a line. With colour it fills the lower three quarters of
@@ -238,6 +268,16 @@ impl Theme {
             Style::new().add_modifier(Modifier::BOLD)
         } else {
             Style::new().bg(self.shade(self.palette().raised, Color::Reset))
+        }
+    }
+
+    /// A text under the mouse that a click takes: on the ground of the selected row, or underlined
+    /// where no ground is safe.
+    pub(crate) fn hovered(&self) -> Style {
+        if self.is_plain() || self.is_own() {
+            Style::new().add_modifier(Modifier::UNDERLINED)
+        } else {
+            self.selected()
         }
     }
 

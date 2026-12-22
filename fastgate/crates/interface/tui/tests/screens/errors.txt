@@ -17,9 +17,9 @@
  │ ·     │ ╭ Details ───────────────────────────────────────────── ✗ failing ─╮
  │ ·     │ │ Test      sidebar: keeps its width                               │
  │ ?     │ │ │ timed out after 30s waiting for .sidebar                       │
- │ ·     │ │ ── Run it again ──────────────────────────────── [copy] c copies │
- │       │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its     │
- │       │ │ │ width'                                                         │
+ │ ·     │ │ ── Run it again ──────────────────────────────────────────── ⧉ c │
+ │       │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its       │
+ │       │ │ width'                                                           │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open log  / find  c copy  t range           ? explain  q quit
@@ -88,9 +88,9 @@
  │ Export           · │ │ ✓  10 Dec     failed     case                ● build               Thu │ │                                                          │
  │                    │ │ ✓  9 Dec      failed     case                ● harbor · web        Wed │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
  │ Help             ? │ │ ✓  8 Dec      failed     case                ● fastgate · lint     Tue │ │                                                          │
- │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────── [copy] c copies │
- │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps │
- │                    │ │                                                                        │ │ │ its width'                                             │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector     Tue │ │ ── Run it again ──────────────────────────────────── ⧉ c │
+ │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust     Mon │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps   │
+ │                    │ │                                                                        │ │ its width'                                               │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ ── Open the run ───────────────────────── [open] o opens │
  │                    │ │                                                                        │ │ 14:24: harbor · web in slot-3                            │
@@ -349,10 +349,10 @@
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
  │ 18.8/23.1/32       │ │                                                                        │ │ Log       …-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log │
  │                    │ │                                                                        │ │                                                          │
- │ Memory         65% │ │                                                                        │ │ ── Run it again ──────────────────────── [copy] c copies │
- │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ │ fastgate run --no-fail-fast cli-tests --case           │
- │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leav │
- │                    │ │                                                                        │ │ │ es_no_result'                                          │
+ │ Memory         65% │ │                                                                        │ │ ── Run it again ──────────────────────────────────── ⧉ c │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │ fastgate run --no-fail-fast cli-tests --case             │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves │
+ │                    │ │                                                                        │ │ _no_result'                                              │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ ── Open the run ──────────────────────────────────────── │
  │ fastgate slot-3    │ │                                                                        │ │ Its newest run is not among the runs listed.             │
@@ -396,9 +396,9 @@
  │ Machine            │ │                                                                                                         │ │                                                                                     │
  │ Processor      72% │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/cli-tests.log    │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                                         │ │                                                                                     │
- │ 18.8/23.1/32       │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast cli-tests --case                                      │
- │ Memory         65% │ │                                                                                                         │ │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'               │
+ │ 18.8/23.1/32       │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast cli-tests --case                                        │
+ │ Memory         65% │ │                                                                                                         │ │ 'verdict_cache::interrupted::an_interrupted_audit_leaves_no_result'                 │
  │ ━━━━━━━━━━━╸────── │ │                                                                                                         │ │                                                                                     │
  │ 18.6/41.3/64.0 GiB │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │
@@ -436,9 +436,9 @@
  │ Integrations     · │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ Log       ~/.fastgate/runs/fastgate-77ab01cd23ef/1a22f0a1b2c-29e01/fastgate.log     │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │                    │ │                                                                                                         │ │ │ fastgate run --no-fail-fast fastgate --case                                       │
- │                    │ │                                                                                                         │ │ │ 'unseen::spelled::a_prefix_matches_its_word'                                      │
+ │                    │ │                                                                                                         │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                                                         │ │ fastgate run --no-fail-fast fastgate --case                                         │
+ │                    │ │                                                                                                         │ │ 'unseen::spelled::a_prefix_matches_its_word'                                        │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Open the run ─────────────────────────────────────────────────────────────────── │
  │                    │ │                                                                                                         │ │ Its newest run is not among the runs listed.                                        │

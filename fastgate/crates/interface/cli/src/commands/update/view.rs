@@ -3,7 +3,7 @@
 use super::{DEVELOPMENT, by_hand, keep, look, placed, ready, source};
 use crate::version::shown;
 use fastgate_base::own_program::{self, Stamp};
-use fastgate_tui::updates::Updates;
+use fastgate_tui::updates::{InPlace, Updates};
 use fastgate_update::{Checked, SELF_INSTALLS, Source, newer, version_of};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -62,35 +62,42 @@ pub(crate) fn install_newest(home: &Path) -> Result<String, String> {
 }
 
 /// Starts the fastgate at this program's place in this process's stead, with the same arguments,
-/// folder and environment, once it proves to be a fastgate newer than this one. Returns only when
-/// it could not, with why.
-pub(crate) fn restart() -> String {
+/// folder and environment, once it proves to be another version. `back` tells it where the person
+/// was. Returns only when it could not, with why.
+pub(crate) fn restart(back: &str) -> String {
     let own = match own_program::own() {
         Ok(own) => own,
         Err(e) => return format!("the running program could not be found: {e}"),
     };
     let place = own.path.display();
     match version_of(&own.path) {
-        Some(version) if newer(&version, shown()) => {}
-        Some(version) => return format!("the fastgate at {place} is {version}, not newer"),
+        Some(version) if version != shown() => {}
+        Some(version) => return format!("the fastgate at {place} is {version}, as this one"),
         None => return format!("no fastgate that starts is at {place}"),
     }
-    let error = own_program::restart(&mut own_program::again(&own.path));
+    let mut again = own_program::again(&own.path);
+    again.env(fastgate_base::env::VIEW_ENV, back);
+    let error = own_program::restart(&mut again);
     format!("{place} could not start: {error}")
 }
 
-/// Watches this program's place for a newer fastgate. Each look costs one `stat` while the file
-/// there is the one seen last; only a changed file is started, to ask its version.
+/// Watches this program's place for another version of fastgate. Each look costs one `stat` while
+/// the file there is the one asked last. A changed file is started once, to ask its version, and
+/// only when two looks in a row found it the same, because it may still be written.
 pub(crate) struct Watch {
     place: Option<PathBuf>,
     have: String,
     seen: Mutex<Seen>,
 }
 
-/// The file seen last at the place, and the newer version it said.
+/// The file asked last, and the other version it said.
 struct Seen {
-    stamp: Option<Stamp>,
-    newer: Option<String>,
+    asked: Option<Stamp>,
+    /// The file at the last look.
+    last: Option<Stamp>,
+    other: Option<String>,
+    /// How many files were asked.
+    files: u64,
 }
 
 impl Watch {
@@ -107,21 +114,37 @@ impl Watch {
         Self {
             place,
             have: have.to_owned(),
-            seen: Mutex::new(Seen { stamp, newer: None }),
+            seen: Mutex::new(Seen {
+                asked: stamp,
+                last: stamp,
+                other: None,
+                files: 0,
+            }),
         }
     }
 
-    /// The version of a newer fastgate at this program's place now.
-    pub(crate) fn newer(&self) -> Option<String> {
+    /// Another version of fastgate at this program's place now.
+    pub(crate) fn other(&self) -> Option<InPlace> {
         let place = self.place.as_ref()?;
         let stamp = own_program::stamp(place).ok();
         let mut seen = fastgate_base::sync::lock(&self.seen);
-        if stamp != seen.stamp {
-            seen.stamp = stamp;
+        let last = std::mem::replace(&mut seen.last, stamp);
+        if stamp != seen.asked {
+            if stamp != last {
+                return None;
+            }
+            seen.asked = stamp;
+            seen.files += 1;
             let said = stamp.and_then(|_| version_of(place));
-            seen.newer = said.filter(|version| newer(version, &self.have));
+            seen.other = said.filter(|version| *version != self.have);
         }
-        seen.newer.clone()
+        let version = seen.other.clone()?;
+        let (have, file) = (self.have.clone(), seen.files);
+        Some(InPlace {
+            have,
+            version,
+            file,
+        })
     }
 }
 

@@ -34,7 +34,7 @@ pub(crate) fn tiles(cx: &Cx<'_>, opened: &Opened) -> Vec<Tile> {
 }
 
 /// What failed and where, the other causes, and the command that repeats the one in view. For a
-/// run that passed, only that command.
+/// run that passed, only that command, in a box of its own.
 /// `short`: the page has no room to spare, so the command stands on one line where it fits.
 pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -> Detail {
     let t = cx.theme;
@@ -51,15 +51,12 @@ pub(crate) fn fault(cx: &Cx<'_>, opened: &Opened, (width, short): (u16, bool)) -
         lines.push(Line::default());
     }
     lines.extend(causes);
-    let again = chosen::again(cx, opened, width, short);
-    let failed = !lines.is_empty();
-    lines.extend(again);
-    let title = match failed {
-        true => Line::from(t.span(Role::Bad, "Failures")),
-        false => Line::raw("Again"),
-    };
+    if lines.is_empty() {
+        return chosen::again_alone(cx, opened, width);
+    }
+    lines.extend(chosen::again(cx, opened, width, short));
     Detail {
-        title,
+        title: Line::from(t.span(Role::Bad, "Failures")),
         right: note,
         lines,
         hints: Vec::new(),

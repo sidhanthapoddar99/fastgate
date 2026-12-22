@@ -41,7 +41,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         // kept none of its parts, so it has only the short form.
         let reused = match silent(run) {
             Some(_) => beside,
-            None => super::row::told_reused(cx, run),
+            None => super::row::told_reused(cx, run, room.width),
         };
         let mut said = Said::default();
         said.add(lines.into_iter().chain(reused).chain(again));

@@ -5,8 +5,20 @@ use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
-pub fn spawn(command: &mut Command) -> io::Result<Child> {
+/// What comes before every start of a child. What the live view was handed is for itself alone,
+/// and a process cannot take a variable out of its own environment safely while others read it.
+fn begin(command: &mut Command) {
+    use crate::env::VIEW_ENV;
+    static HANDED: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os(VIEW_ENV).is_some());
     crate::trace::observe_command(command);
+    if *HANDED {
+        command.env_remove(VIEW_ENV);
+    }
+}
+
+pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    begin(command);
     #[cfg(target_os = "linux")]
     return crate::reaper::spawn(command);
     #[cfg(not(target_os = "linux"))]
@@ -34,7 +46,7 @@ pub fn detached(command: &mut Command) -> io::Result<()> {
 
 /// Capture stdout and stderr. The helper has no input.
 pub fn output(command: &mut Command) -> io::Result<Output> {
-    crate::trace::observe_command(command);
+    begin(command);
     #[cfg(target_os = "linux")]
     return crate::reaper::output(command);
     #[cfg(not(target_os = "linux"))]
@@ -186,6 +198,38 @@ mod tests {
     fn linux_takes_no_spawn_lock() {
         let nested = super::locked(|| super::locked(|| Ok(7)));
         assert_eq!(nested.unwrap(), 7);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod handed_tests {
+    use crate::env::VIEW_ENV;
+    use std::process::Command;
+
+    /// A copy of this test program, started as a restart starts the live view, starts two
+    /// children, and neither sees what the view was handed.
+    #[test]
+    fn what_the_view_was_handed_stays_out_of_what_it_starts() {
+        let name = "launch::handed_tests::what_the_view_was_handed_stays_out_of_what_it_starts";
+        let asks = || {
+            let mut sh = Command::new("sh");
+            sh.args(["-c", &format!("test -z \"${{{VIEW_ENV}+set}}\"")]);
+            sh
+        };
+        if std::env::var_os(VIEW_ENV).is_some() {
+            assert!(super::output(&mut asks()).unwrap().status.success());
+            assert!(super::status(&mut asks()).unwrap().success());
+            return;
+        }
+        let own = std::env::current_exe().expect("this program");
+        let ran = Command::new(own)
+            .args(["--exact", name, "--nocapture"])
+            .env(VIEW_ENV, "page=Runs\n")
+            .output()
+            .expect("run the copy");
+        let text = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "the copy ran the test: {text}");
     }
 }
 

@@ -64,7 +64,7 @@ fn look(upgrade: &Upgrade) -> Told {
     let have = match upgrade {
         Upgrade::NotAsked | Upgrade::Asked | Upgrade::Looking(_) => None,
         Upgrade::Known(known) | Upgrade::Installing { known, .. } => Some(&known.have),
-        Upgrade::Installed { have, .. } => Some(have),
+        Upgrade::Installed { found, .. } => Some(&found.have),
     };
     let words = have.map_or_else(
         || vec!["looking…".to_owned()],
@@ -84,9 +84,12 @@ fn install(upgrade: &Upgrade) -> Told {
             Role::Text,
             vec![format!("installing {version}…"), "installing…".to_owned()],
         ),
-        Upgrade::Installed { version, .. } => (
+        Upgrade::Installed { found, .. } => (
             Role::Ok,
-            vec![format!("{version} installed"), "installed".to_owned()],
+            vec![
+                format!("{} installed", found.version),
+                "installed".to_owned(),
+            ],
         ),
         Upgrade::Known(known) | Upgrade::Looking(known) => match (&known.cannot, &known.newer) {
             (Some(_), _) => (Role::Dim, vec!["cannot update".to_owned()]),

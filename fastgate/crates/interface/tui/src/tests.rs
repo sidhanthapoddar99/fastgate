@@ -12,6 +12,7 @@ mod late;
 mod logs;
 mod menu;
 mod mouse;
+mod restart;
 mod selection;
 
 use crate::app::{App, Notice};

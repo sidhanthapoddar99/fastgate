@@ -135,6 +135,57 @@ fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     }
 }
 
+/// The story with one passed run that reused nothing, started with these arguments.
+fn started(args: Option<&str>, filter: Option<&str>) -> Status {
+    only(
+        |r| r.result == "passed" && r.reused.is_empty(),
+        |r| {
+            r.args = args.map(|args| args.split_whitespace().map(str::to_owned).collect());
+            r.filter = filter.map(str::to_owned);
+            for cases in r.targets.iter_mut().filter_map(|t| t.cases.as_mut()) {
+                cases.skipped = 0;
+            }
+        },
+    )
+}
+
+#[test]
+fn a_run_that_may_reuse_no_pass_says_which_flag_did_that() {
+    let by = |args, filter| {
+        let mut doc = started(args, filter);
+        crate::model::runs::reuses_none(&commands(&mut doc).runs[0])
+    };
+    assert_eq!(by(Some("web --filter save"), None), Some("--filter"));
+    assert_eq!(by(Some("--filter=save web"), None), Some("--filter"));
+    assert_eq!(by(Some("web --case a::b"), None), Some("--case"));
+    assert_eq!(by(Some("--no-cache"), None), Some("--no-cache"));
+    assert_eq!(by(None, Some("--case a::b")), Some("--case"));
+    // Nothing in these records keeps a run from a pass.
+    assert_eq!(by(Some("web --no-fail-fast"), None), None);
+    assert_eq!(by(Some("web -- --no-cache"), None), None);
+    assert_eq!(by(None, None), None);
+}
+
+#[test]
+fn the_reason_stands_on_the_reused_line_and_on_the_opened_run() {
+    let why = "a run with --filter reuses no pass";
+    let filtered = || started(Some("web --filter save"), Some("--filter save"));
+    // Runs with a filter are hidden at first.
+    let said = flowing(&screen(filtered(), WIDE, "n")).join(" ");
+    assert!(said.contains("Reused 0 of "), "{said}");
+    assert!(said.contains(why), "{said}");
+    let opened = screen(filtered(), WIDE, "n enter");
+    assert!(opened.contains("│ --filter, no reuse "), "{opened}");
+    let plain = || started(Some("web"), None);
+    for keys in ["", "enter"] {
+        let said = screen(plain(), WIDE, keys);
+        assert!(
+            !said.contains("reuses no pass") && !said.contains("no reuse"),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn a_saving_that_nobody_knows_is_not_0() {
     let doc = only(

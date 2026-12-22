@@ -71,6 +71,12 @@ Fixes
 - On macOS and Windows, Clippy and rustfmt units find a toolchain pinned as a plain release, such as `1.100.0`. On Windows, Clippy also needs the right to make symbolic links, which Developer Mode gives.
 - Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one compiled every outside crate twice.
 
+The terminal view
+
+- **The live view restarts by itself after an update**, once you pause for 10 seconds, and opens where you were. `R` does it at once. A view older than 0.6.2 still needs `R` one last time.
+- Commands in the live view are coloured by word, and a click anywhere on a command copies it.
+- A run's details say when `--filter`, `--case` or `--no-cache` is why it reused nothing.
+
 ## 0.6.1
 
 Gate

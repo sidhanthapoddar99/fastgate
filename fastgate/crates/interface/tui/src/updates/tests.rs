@@ -17,10 +17,19 @@ fn installing() -> Upgrade {
     }
 }
 
-fn installed() -> Upgrade {
-    Upgrade::Installed {
+/// The `file`th file put in the place, which says this version.
+fn put(version: &str, file: u64) -> InPlace {
+    InPlace {
         have: "0.3.1".into(),
-        version: "0.3.2".into(),
+        version: version.into(),
+        file,
+    }
+}
+
+fn installed(file: u64) -> Upgrade {
+    Upgrade::Installed {
+        found: put("0.3.2", file),
+        tried: false,
     }
 }
 
@@ -62,7 +71,7 @@ fn a_newer_version_is_installed() {
     let state = after(known, UpgradeMove::Install);
     assert_eq!(state, installing());
     let state = after(state, UpgradeMove::Installed(Ok("0.3.2".into())));
-    assert_eq!(state, installed());
+    assert_eq!(state, installed(0));
     assert_eq!(state.newer(), None, "it is in place, so it is not news");
 }
 
@@ -93,7 +102,7 @@ fn nothing_more_starts_while_one_is_under_way() {
         Upgrade::Asked,
         Upgrade::Looking(known),
         installing(),
-        installed(),
+        installed(1),
     ] {
         for step in [UpgradeMove::Ask, UpgradeMove::Look, UpgradeMove::Install] {
             let mut state = busy.clone();
@@ -125,7 +134,7 @@ fn each_refusal_says_why() {
     };
     says(Upgrade::Asked, "already looking");
     says(installing(), "0.3.2 is already being installed");
-    says(installed(), &in_place("0.3.2"));
+    says(installed(0), &in_place(&put("0.3.2", 0)));
     says(Upgrade::Known(updates(None, None)), "You have 0.3.1");
     let cannot = updates(None, Some("this is a development build"));
     says(Upgrade::Known(cannot), "this is a development build.");
@@ -141,15 +150,12 @@ fn a_look_says_what_it_found_and_what_to_do() {
     assert!(out.starts_with("fastgate 0.3.2 is out."), "{out}");
 }
 
-fn replaced(version: &str) -> UpgradeMove {
-    UpgradeMove::Replaced(InPlace {
-        have: "0.3.1".into(),
-        version: version.into(),
-    })
+fn replaced(version: &str, file: u64) -> UpgradeMove {
+    UpgradeMove::Replaced(put(version, file))
 }
 
 #[test]
-fn a_newer_program_in_the_view_s_place_is_installed_from_every_state_but_an_install() {
+fn another_program_in_the_view_s_place_is_installed_from_every_state_but_an_install() {
     let states = [
         Upgrade::NotAsked,
         Upgrade::Asked,
@@ -157,38 +163,59 @@ fn a_newer_program_in_the_view_s_place_is_installed_from_every_state_but_an_inst
         Upgrade::Looking(updates(None, None)),
     ];
     for state in states {
-        assert_eq!(after(state, replaced("0.3.2")), installed());
+        assert_eq!(after(state, replaced("0.3.2", 1)), installed(1));
     }
     let mut state = installing();
     assert!(
-        !state.advance(replaced("0.3.2")),
+        !state.advance(replaced("0.3.2", 1)),
         "the install's answer says"
     );
     assert_eq!(state, installing());
 }
 
 #[test]
-fn a_program_in_place_is_installed_once_and_a_newer_one_after_it_too() {
-    let mut state = installed();
-    assert!(!state.advance(replaced("0.3.2")), "nothing new");
-    let newer = after(state, replaced("0.3.3"));
-    assert_eq!(newer.waiting(), Some(in_place("0.3.3")));
+fn a_program_in_place_is_installed_once_and_each_file_after_it_too() {
+    let mut state = installed(1);
+    assert!(!state.advance(replaced("0.3.2", 1)), "nothing new");
+    let state = after(state, replaced("0.3.3", 2));
+    assert!(state.waiting()[0].starts_with("fastgate 0.3.3 is installed"));
 }
 
 #[test]
-fn only_a_view_with_a_newer_program_in_place_restarts() {
-    assert_eq!(installed().restart(), Ok(()));
+fn a_restart_is_tried_once_for_each_file_by_the_view_and_any_time_by_the_person() {
+    let state = installed(1);
+    assert!(state.restarts());
     assert_eq!(
-        installed().waiting().as_deref(),
-        Some("fastgate 0.3.2 is installed; press R to restart.")
+        state.waiting(),
+        [
+            "fastgate 0.3.2 is installed, the view restarts when you pause · R now",
+            "fastgate 0.3.2 is installed · R restarts now",
+        ]
     );
-    for state in [
+    let mut tried = after(state, UpgradeMove::Restart);
+    assert!(!tried.restarts(), "once");
+    assert_eq!(tried.restart(), Ok(()), "R tries again");
+    assert_eq!(
+        tried.waiting()[0],
+        "fastgate 0.3.2 is installed, this view runs 0.3.1 · R restarts it"
+    );
+    assert!(!tried.advance(replaced("0.3.2", 1)), "the same file");
+    assert!(
+        after(tried, replaced("0.3.2", 2)).restarts(),
+        "another file"
+    );
+}
+
+#[test]
+fn only_a_view_with_another_program_in_place_restarts() {
+    for mut state in [
         Upgrade::NotAsked,
         installing(),
         Upgrade::Known(updates(Some("0.3.2"), None)),
     ] {
         let why = state.restart().expect_err("nothing to restart into");
         assert!(why.contains("does not restart"), "{why}");
-        assert_eq!(state.waiting(), None);
+        assert!(state.waiting().is_empty() && !state.restarts());
+        assert!(!state.advance(UpgradeMove::Restart));
     }
 }

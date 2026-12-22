@@ -2,7 +2,7 @@
 
 use crate::cx::Cx;
 use crate::fmt::{self, UNKNOWN};
-use crate::model::runs::{Silent, run_usual, run_written, runs_like, silent};
+use crate::model::runs::{Silent, reuses_none, run_usual, run_written, runs_like, silent};
 use crate::model::speed::middle;
 use crate::model::sum::{Ratio, Sum, ratio};
 use crate::pages::{Tile, Told};
@@ -54,7 +54,7 @@ fn whole(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     (value, Line::raw(context))
 }
 
-fn tests(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
+fn tests(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let ran: Vec<_> = run.targets.iter().filter(|t| t.kind == "test").collect();
     let counted: Vec<_> = ran.iter().filter_map(|t| t.cases.as_ref()).collect();
     let sum =
@@ -80,6 +80,17 @@ fn tests(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
     ];
     let passed = format!("{} passed", fmt::number(sum(|c| c.passed)));
     let mut context = others_in_words(cx, &others);
+    if context.is_empty() {
+        let why = reuses_none(run).map_or_else(Vec::new, |flag| {
+            vec![
+                format!("all of them; {flag} reuses no pass"),
+                format!("{flag} reuses no pass"),
+                format!("{flag}, no reuse"),
+            ]
+        });
+        let fits = why.into_iter().find(|why| fmt::cells(why) <= cells);
+        context.push(Span::raw(fits.unwrap_or_else(|| "all of them".into())));
+    }
     // Two targets that hold the same tests ran them twice, and the sum counts them twice.
     let overlap = sum(|c| c.overlap.unwrap_or(0));
     if overlap > 0 {
@@ -97,9 +108,6 @@ fn others_in_words(cx: &Cx<'_>, others: &[(u64, &str, &str, Role)]) -> Vec<Span<
         }
         let text = format!("{sign}{} {word}", fmt::number(*n));
         said.push(cx.theme.span(*role, text));
-    }
-    if said.is_empty() {
-        said.push(Span::raw("all of them"));
     }
     said
 }

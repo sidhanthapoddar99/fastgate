@@ -44,6 +44,8 @@ pub(super) struct Does {
     /// The newer version a test put in the program's place.
     pub(super) in_place: std::sync::Mutex<Option<String>>,
     pub(super) restarts: AtomicU32,
+    /// What the last restart was told of where the person is.
+    pub(super) back: std::sync::Mutex<String>,
 }
 
 impl Actions for Does {
@@ -119,9 +121,11 @@ impl Actions for Does {
         Some(crate::updates::InPlace {
             have: "0.1.230".into(),
             version,
+            file: 1,
         })
     }
-    fn restart(&self) -> String {
+    fn restart(&self, back: &str) -> String {
+        *fastgate_base::sync::lock(&self.back) = back.to_owned();
         self.restarts.fetch_add(1, Ordering::Relaxed);
         "the new program could not start".into()
     }

@@ -28,8 +28,8 @@
  │       │ │ Time         2m 41s  no usual time yet                                               ▐
  │       │ │ ID           harbor-3c1d2e4f5a6b                                                     ▐
  │       │ │ Reused       4 of 5                                                                  ▐
- │       │ │ ── Run it again ──────────────────────────────────────────────────── [copy] c copies │
- │       │ │ │ fastgate gate --all                                                                │
+ │       │ │ ── Run it again ──────────────────────────────────────────────────────────────── ⧉ c │
+ │       │ │ fastgate gate --all                                                                  │
  │       │ │                                                                                      │
  │       │ │ ── Where the time went ─────────────────────────────────────────────── 2m 41s in all │
  │       │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
@@ -74,8 +74,8 @@
  │ ━━━━━━━━━━╸━━╸──── │ │ Time         2m 41s  no usual time yet                                                                                    ▐
  │ 18.8/23.1/32       │ │ ID           harbor-3c1d2e4f5a6b                                                                                          ▐
  │                    │ │ Reused       4 of 5                                                                                                       ▐
- │ Memory         65% │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────── [copy] c copies │
- │ ━━━━━━━━━━━╸────── │ │ │ fastgate gate --all                                                                                                     │
+ │ Memory         65% │ │ ── Run it again ───────────────────────────────────────────────────────────────────────────────────────────────────── ⧉ c │
+ │ ━━━━━━━━━━━╸────── │ │ fastgate gate --all                                                                                                       │
  │ 18.6/41.3/64.0 GiB │ │                                                                                                                           │
  │                    │ │ ── Where the time went ──────────────────────────────────────────────────────────────────────────────────── 2m 41s in all │
  │ Writes    212 MB/s │ │ ·········░░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████████▒▒▒▒ │
@@ -103,8 +103,8 @@
  │                    │ │ 14:02      ✗ failed    harbor     api         slot-2     2m 20s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒ ✗ 3 of 1,212 │ │ Time         2m 41s  no usual time yet                                              │
  │ Settings           │ │ 13:55      ✓ passed    notebook   gate        main          24s   ░░░░░███████████████████████████████▒ │ │ ID           harbor-3c1d2e4f5a6b                                                    │
  │ In force         8 │ │ 13:48      ! not run   lumen      gate        main           6s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ ! │ │ Reused       4 of 5                                                                 │
- │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ │ fastgate gate --all                                                               │
+ │ Global        !1 9 │ │ 13:40      ✓ passed    docs-site  gate        main          11s   ░░░░░░░███████████████████████████▒▒▒ │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │ Project          · │ │ 13:31      ✓ passed    harbor     gate        slot-3        14s   ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒▒▒ │ │ fastgate gate --all                                                                 │
  │ Project local    · │ │ 13:12      ✗ failed    harbor     api         slot-2     2m 31s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒ ✗ 3 of 1,212 │ │                                                                                     │
  │ Export           · │ │ Fri 18:20  ✓ passed    harbor     vector      slot-1     1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒ │ │ ── Where the time went ────────────────────────────────────────────── 2m 41s in all │
  │                    │ │ Fri 16:48  ✗ failed !  harbor     gate        slot-3     3m 26s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒ ✗ 3 of 1,395 │ │ ······░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████████████████████▒▒▒ │
@@ -211,9 +211,9 @@
  │ Export           · │ │ ✓  10 Dec     failed     case                ● build         Thu │ │                                                      │
  │                    │ │ ✓  9 Dec      failed     case                ● web           Wed │ │ Log       …or-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
  │ Help             ? │ │ ✓  8 Dec      failed     case                ● lint          Tue │ │                                                      │
- │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────── [copy] c copies │
- │                    │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar:   │
- │                    │ │                                                                  │ │ │ keeps its width'                                   │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● vector        Tue │ │ ── Run it again ──────────────────────────────── ⧉ c │
+ │                    │ │ ✓  7 Dec      failed     case                ● rust          Mon │ │ fastgate run --no-fail-fast web --case 'sidebar:     │
+ │                    │ │                                                                  │ │ keeps its width'                                     │
  │                    │ │                                                                  │ │                                                      │
  │                    │ │                                                                  │ │ ── Open the run ───────────────────── [open] o opens │
  │                    │ │                                                                  │ │ 14:24: harbor · web in slot-3                        │
@@ -257,8 +257,8 @@
  │ Export           · │ │ ✓  10 Dec     failed     case                ● docs-site · build    —                         1     Thu │ │                                                                                     │
  │                    │ │ ✓  9 Dec      failed     case                ● harbor · web         —                         3     Wed │ │ Log       ~/.fastgate/runs/harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log            │
  │ Help             ? │ │ ✓  8 Dec      failed     case                ● fastgate · lint      —                         1     Tue │ │                                                                                     │
- │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────── [copy] c copies │
- │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                 │
+ │ Integrations     · │ │ ✓  8 Dec      failed     names_no_change     ● harbor · vector      contract.rs:99            1     Tue │ │ ── Run it again ─────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │ ✓  7 Dec      failed     case                ● notebook · rust      —                         1     Mon │ │ fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                   │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │ ── Open the run ──────────────────────────────────────────────────── [open] o opens │
  │                    │ │                                                                                                         │ │ 14:24: harbor · web in slot-3                                                       │
@@ -330,8 +330,8 @@
  │       │ │ Runs      63                                                                         │
  │       │ │                                                                                      │
  │       │ │                                                                                      │
- │       │ │ ── See all ───────────────────────────────────────────────────────── [copy] c copies │
- │       │ │ │ fastgate times --slowest 20 -- fastgate                                            │
+ │       │ │ ── See all ───────────────────────────────────────────────────────────────────── ⧉ c │
+ │       │ │ fastgate times --slowest 20 -- fastgate                                              │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range            ? explain  q quit
@@ -375,8 +375,8 @@
  │ 18.6/41.3/64.0 GiB │ │                                                                  │ │ run::reuse::a_changed_input_runs_fresh               │
  │                    │ │                                                                  │ │   usual 7.4s  newest 7.4s                            │
  │ Writes    212 MB/s │ │                                                                  │ │                                                      │
- │                    │ │                                                                  │ │ ── See all ───────────────────────── [copy] c copies │
- │ fastgate slot-3    │ │                                                                  │ │ │ fastgate times --slowest 20 -- fastgate            │
+ │                    │ │                                                                  │ │ ── See all ───────────────────────────────────── ⧉ c │
+ │ fastgate slot-3    │ │                                                                  │ │ fastgate times --slowest 20 -- fastgate              │
  │ ○ this project     │ │                                                                  │ │                                                      │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────╯
 
@@ -422,8 +422,8 @@
  │                    │ │                                                                                                         │ │ cache::sampling::finds_a_wrong_pass                         3.1s     3.1s           │
  │                    │ │                                                                                                         │ │ lint::changed_files_only                                    1.9s     1.9s           │
  │                    │ │                                                                                                         │ │                                                                                     │
- │                    │ │                                                                                                         │ │ ── See all ──────────────────────────────────────────────────────── [copy] c copies │
- │                    │ │                                                                                                         │ │ │ fastgate times --slowest 20 -- fastgate                                           │
+ │                    │ │                                                                                                         │ │ ── See all ──────────────────────────────────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                                                         │ │ fastgate times --slowest 20 -- fastgate                                             │
  │                    │ │                                                                                                         │ │                                                                                     │
  │                    │ │                                                                                                         │ │                                                                                     │
  │ Machine            │ │                                                                                                         │ │                                                                                     │

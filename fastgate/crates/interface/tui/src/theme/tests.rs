@@ -6,6 +6,7 @@ impl Theme {
         Self {
             scheme,
             depth: Depth::Table,
+            signs: true,
         }
     }
 }

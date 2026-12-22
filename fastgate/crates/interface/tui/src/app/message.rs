@@ -50,8 +50,10 @@ pub(crate) enum Msg {
     Catalogue(Result<crate::catalogue::Catalogue, String>),
     /// What the program answered about a newer fastgate.
     Updates(UpgradeMove),
-    /// The newer fastgate in this program's place could not start in its stead, and why.
+    /// The fastgate in this program's place could not start in its stead, and why.
     NotRestarted(String),
+    /// Where the person was in the view that started this one in its stead.
+    CameBack(String),
     /// How far the export got, or the zip it wrote.
     Export(crate::export::ExportMove),
     /// The text of one config file.
@@ -131,10 +133,39 @@ pub(crate) enum Effect {
     /// The window of the list of runs the Runs page shows, or `None` when it does not show.
     ReadRunsWindow(Option<fastgate_status::RunsAsk>),
     Quit,
-    /// The newer fastgate in this program's place takes the terminal, in this process's stead.
-    Restart,
+    /// The other fastgate in this program's place takes the terminal, in this process's stead, and
+    /// hears where the person is.
+    Restart(String),
     /// The shell gets the terminal until it lets the view go on.
     Stop,
+}
+
+impl Effect {
+    /// Whether it saves something the person chose. Its answer is a [`Msg::saved`].
+    pub(crate) fn saves(&self) -> bool {
+        matches!(
+            self,
+            Self::SaveTheme(_)
+                | Self::SaveSetup { .. }
+                | Self::SaveSetting { .. }
+                | Self::TakeAdvice(_)
+                | Self::Mark { .. }
+        )
+    }
+}
+
+impl Msg {
+    /// Whether it answers an [`Effect::saves`].
+    pub(crate) fn saved(&self) -> bool {
+        matches!(
+            self,
+            Self::ThemeSaved(_)
+                | Self::SetupSaved { .. }
+                | Self::SettingSaved { .. }
+                | Self::AdviceTaken { .. }
+                | Self::Marked { .. }
+        )
+    }
 }
 
 /// One or a few lines above the keys, until the next key.

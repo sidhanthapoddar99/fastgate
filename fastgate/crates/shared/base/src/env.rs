@@ -119,6 +119,10 @@ pub const TMPFS_DIR_ENV: &str = "FASTGATE_TMPFS_DIR";
 /// Set to keep bare `fastgate` from opening the terminal view.
 pub const NO_TUI_ENV: &str = "FASTGATE_NO_TUI";
 
+/// Where a person was in the live view, from the view that started this one in its stead. No other
+/// program gets it: [`crate::launch`] takes it out of whatever the view starts.
+pub const VIEW_ENV: &str = "FASTGATE_VIEW";
+
 /// A folder or an address laid out as GitHub's releases, where updates come from instead.
 pub const RELEASES_ENV: &str = "FASTGATE_RELEASES";
 
@@ -201,7 +205,7 @@ pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
 pub const CLIPPY_DRIVER_ENV: &str = "FASTGATE_CLIPPY_DRIVER";
 
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 39] = [
+pub const ALL: [&str; 40] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -216,6 +220,7 @@ pub const ALL: [&str; 39] = [
     PRIVATE_QUEUE_ENV,
     TMPFS_DIR_ENV,
     NO_TUI_ENV,
+    VIEW_ENV,
     RELEASES_ENV,
     ADVISORIES_ENV,
     GUARD_ENV,

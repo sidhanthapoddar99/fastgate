@@ -13,7 +13,7 @@ use crate::shell::bars::filter::{self, Chip};
 use crate::shell::detail::Laid;
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
-use crate::widgets::details::Button;
+use crate::widgets::details::{Button, on_button};
 use crate::widgets::panel;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -152,19 +152,30 @@ impl App {
         }
     }
 
-    /// The button under `at`: of the detail, on a page that shows its rows, or of an opened
-    /// run's box of failures.
-    fn button_at(&self, at: Position) -> Option<Button> {
-        if let Some(opened) = self.mode.opened() {
-            let cx = self.cx()?;
-            let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
-            let inner = panel::inner(plan.fault);
-            let lines = crate::pages::opened::fault(&cx, opened, (inner.width, plan.short)).lines;
-            return crate::widgets::details::on_button(inner, &lines, 0, at);
+    /// The button under `at`, or the text of the command it copies: of the detail, on a page that
+    /// shows its rows, of an opened run's box of failures, or of a pop-up.
+    pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
+        match &self.mode {
+            Mode::Opened(opened) => {
+                let cx = self.cx()?;
+                let plan = crate::shell::opened::Plan::of(&cx, opened, self.size);
+                crate::shell::opened::button_at(&cx, opened, &plan, at)
+            }
+            Mode::Menu | Mode::Page => Laid::under(self, at)?.button_at(at),
+            Mode::Setting(_) => {
+                let (over, popup, _) = crate::shell::over::setting::popup(self, &self.cx()?)?;
+                let area = crate::widgets::popup::area(over, popup.lines.len());
+                on_button(panel::inner(area), &popup.lines, 0, at)
+            }
+            _ => None,
         }
-        let open = matches!(self.mode, Mode::Menu | Mode::Page);
-        let laid = Laid::under(self, at).filter(|_| open)?;
-        laid.button_at(at)
+    }
+
+    /// Whether the mouse is where a click copies the command in view.
+    pub(crate) fn over_command(&self) -> bool {
+        let fits = crate::shell::layout::fits(self.size);
+        let at = self.mouse_at.filter(|_| fits);
+        at.is_some_and(|at| self.button_at(at) == Some(Button::Copy))
     }
 
     /// The listed row drawn at `at`, on a page that shows its rows.

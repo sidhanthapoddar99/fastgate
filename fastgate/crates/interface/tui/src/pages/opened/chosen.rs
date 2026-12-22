@@ -6,7 +6,7 @@ use crate::app::opened::{Opened, What};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::runs::silent;
-use crate::pages::Side;
+use crate::pages::{Detail, Side};
 use crate::say;
 use crate::theme::{Phase, Role, Theme};
 use crate::widgets::{ends, filled};
@@ -162,11 +162,20 @@ fn times(t: &Theme, cost: &TargetCost) -> Vec<Vec<Span<'static>>> {
     .collect()
 }
 
-/// The command that `c` copies now: the failure in view again, else the whole run.
+/// What the command is called that does the run or its failure again.
+const AGAIN: &str = "Run it again";
+
+/// The command that `c` copies now, under what failed: the failure in view again, else the whole
+/// run.
 pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16, short: bool) -> Vec<Line<'static>> {
     let rows = if short { 1 } else { crate::pages::Room::ALL };
     let room = crate::pages::Room { width, rows };
-    opened.rerun().block_in(cx, "Run it again", room)
+    opened.rerun().block_in(cx, AGAIN, room)
+}
+
+/// The same in a box of its own, for a run with nothing else to say there.
+pub(super) fn again_alone(cx: &Cx<'_>, opened: &Opened, width: u16) -> Detail {
+    opened.rerun().boxed(cx, AGAIN, width)
 }
 
 /// The failures of the selected target when there is more to say than the first one, which stands

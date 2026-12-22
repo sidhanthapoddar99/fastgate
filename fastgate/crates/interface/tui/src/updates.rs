@@ -19,13 +19,15 @@ impl Updates {
     }
 }
 
-/// A newer fastgate in this program's place, which the view does not run yet.
+/// Another version of fastgate in this program's place, which the view does not run yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InPlace {
     /// The version the view runs.
     pub have: String,
     /// The version in its place.
     pub version: String,
+    /// Counts the files that took the place, so the same version put there again is another file.
+    pub file: u64,
 }
 
 /// Whether the view starts the program in its place in its own stead, in the same terminal.
@@ -56,10 +58,11 @@ pub(crate) enum Upgrade {
         known: Updates,
         version: String,
     },
-    /// This version is in place, and the view still runs the one before.
+    /// Another version is in place, and the view still runs the one before. `tried`: a restart
+    /// into this file was tried, so the view tries no more by itself.
     Installed {
-        have: String,
-        version: String,
+        found: InPlace,
+        tried: bool,
     },
 }
 
@@ -72,8 +75,10 @@ pub(crate) enum UpgradeMove {
     Looked(Result<Updates, String>),
     Install,
     Installed(Result<String, String>),
-    /// The program's file was replaced since the view started, by a newer fastgate.
+    /// The program's file was replaced since the view started, by another version of fastgate.
     Replaced(InPlace),
+    /// The view hands the terminal to it.
+    Restart,
 }
 
 impl Upgrade {
@@ -98,22 +103,38 @@ impl Upgrade {
             }
             (Self::Installing { known, .. }, UpgradeMove::Installed(Ok(version))) => {
                 let have = known.have.clone();
-                Self::Installed { have, version }
+                Self::placed(InPlace {
+                    have,
+                    version,
+                    file: 0,
+                })
             }
             // The install's own answer comes, and says what is in place then.
             (Self::Installing { .. }, UpgradeMove::Replaced(_)) => return false,
-            (Self::Installed { version, .. }, UpgradeMove::Replaced(found))
-                if *version == found.version =>
-            {
+            (Self::Installed { found, .. }, UpgradeMove::Replaced(now)) if *found == now => {
                 return false;
             }
-            (_, UpgradeMove::Replaced(InPlace { have, version })) => {
-                Self::Installed { have, version }
-            }
+            (_, UpgradeMove::Replaced(found)) => Self::placed(found),
+            (Self::Installed { found, .. }, UpgradeMove::Restart) if RESTARTS => Self::Installed {
+                found: found.clone(),
+                tried: true,
+            },
             _ => return false,
         };
         *self = next;
         true
+    }
+
+    fn placed(found: InPlace) -> Self {
+        Self::Installed {
+            found,
+            tried: false,
+        }
+    }
+
+    /// Whether the view restarts by itself once that disturbs nobody.
+    pub(crate) fn restarts(&self) -> bool {
+        RESTARTS && matches!(self, Self::Installed { tried: false, .. })
     }
 
     /// What the program last said. `None` before its first answer and after an install.
@@ -143,20 +164,33 @@ impl Upgrade {
     pub(crate) fn restart(&self) -> Result<(), String> {
         match self {
             Self::Installed { .. } if RESTARTS => Ok(()),
-            Self::Installed { version, .. } => Err(in_place(version)),
+            Self::Installed { found, .. } => Err(in_place(found)),
             _ => Err(
-                "No newer fastgate is in this one's place, so the view does not restart."
+                "No other fastgate is in this one's place, so the view does not restart."
                     .to_owned(),
             ),
         }
     }
 
-    /// What the view says while it runs an older version than the one in its place.
-    pub(crate) fn waiting(&self) -> Option<String> {
-        match self {
-            Self::Installed { version, .. } => Some(in_place(version)),
-            _ => None,
+    /// What the view says while it runs another version than the one in its place, from the most
+    /// words to the fewest. None when it does not.
+    pub(crate) fn waiting(&self) -> Vec<String> {
+        let Self::Installed { found, .. } = self else {
+            return Vec::new();
+        };
+        let version = &found.version;
+        let mut said = Vec::new();
+        if self.restarts() {
+            said.push(format!(
+                "fastgate {version} is installed, the view restarts when you pause · R now"
+            ));
+        } else {
+            said.push(in_place(found));
         }
+        if RESTARTS {
+            said.push(format!("fastgate {version} is installed · R restarts now"));
+        }
+        said
     }
 
     /// Why a look or an install does not start now, as a person reads it.
@@ -168,7 +202,7 @@ impl Upgrade {
             Self::Installing { version, .. } => {
                 format!("fastgate {version} is already being installed.")
             }
-            Self::Installed { version, .. } => in_place(version),
+            Self::Installed { found, .. } => in_place(found),
             Self::Known(known) => match &known.cannot {
                 Some(why) => cannot(why),
                 None => format!(
@@ -194,12 +228,13 @@ pub(crate) fn found(updates: &Updates) -> String {
     }
 }
 
-/// What to do once a version is in place.
-pub(crate) fn in_place(version: &str) -> String {
-    match RESTARTS {
-        true => format!("fastgate {version} is installed; press R to restart."),
-        false => format!("fastgate {version} is installed; quit and open the view again."),
-    }
+/// What to do once another version is in place and the view does not restart by itself.
+fn in_place(InPlace { have, version, .. }: &InPlace) -> String {
+    let what = match RESTARTS {
+        true => "R restarts it",
+        false => "quit and open it again",
+    };
+    format!("fastgate {version} is installed, this view runs {have} · {what}")
 }
 
 fn cannot(why: &str) -> String {

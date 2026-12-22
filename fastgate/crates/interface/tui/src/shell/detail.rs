@@ -8,7 +8,7 @@ use crate::cx::Cx;
 use crate::pages::said::{self, Hint, Tip};
 use crate::pages::{PageModel, Room, RowKey};
 use crate::theme::{Role, Theme};
-use crate::widgets::details::TITLE;
+use crate::widgets::details::{Button, TITLE, highlight, on_button};
 use crate::widgets::panel::{self, Head};
 use crate::widgets::{plain, wrapped};
 use ratatui::buffer::Buffer;
@@ -73,9 +73,8 @@ impl Laid {
     }
 
     /// The button of the lines in view under `at`.
-    pub(crate) fn button_at(&self, at: Position) -> Option<crate::widgets::details::Button> {
-        let inner = panel::inner(self.area);
-        crate::widgets::details::on_button(inner, &self.lines, self.top, at)
+    pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
+        on_button(panel::inner(self.area), &self.lines, self.top, at)
     }
 
     /// What the line under the mouse says, and the place it says it of.
@@ -83,11 +82,15 @@ impl Laid {
         tip_in(self.area, (&self.hints, self.top), at)
     }
 
-    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer) {
+    /// `over`: the mouse is over the command, so all of it shows that a click takes it.
+    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer, over: bool) {
         let (area, top, last) = (self.area, self.top, self.last_top());
         let (all, rows) = (self.lines.len(), self.rows());
         let inner = panel::draw(t, buf, area, &self.head);
-        panel::fill(buf, inner, self.lines.into_iter().skip(top));
+        panel::fill(buf, inner, self.lines.iter().skip(top).cloned());
+        if over {
+            highlight(t, buf, inner, (&self.lines, top));
+        }
         if last == 0 || inner.height == 0 {
             return;
         }
