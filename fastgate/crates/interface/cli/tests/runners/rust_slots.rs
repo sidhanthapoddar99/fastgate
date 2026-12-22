@@ -530,8 +530,15 @@ fn a_target_whose_own_slots_are_in_use_goes_on_on_the_free_slots_of_another() {
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
     let ran = log(target(&doc, "borrower"));
     assert!(
-        ran.contains("cases with 0 workers") && ran.contains("2 of the cases ran on slots"),
-        "no slot of its own was back: {ran}"
+        ran.contains("2 of the cases ran on slots"),
+        "they ran on slots of its own: {ran}"
+    );
+    // Its cases can also start in the moment before its build ends. Then they may end, and `atail`
+    // give the slots back, before the log counts its workers.
+    let before_the_end = ran.contains("2 of the cases started before the target's build ended");
+    assert!(
+        before_the_end || ran.contains("cases with 0 workers"),
+        "a slot of its own was back: {ran}"
     );
 }
 
