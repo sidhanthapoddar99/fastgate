@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+Rust
+
+- **fastgate says when the tests build with another Rust than the project pins.** The variable `RUSTUP_TOOLCHAIN` beats `rust-toolchain.toml`, and mise sets it in every shell when its global config names a Rust. A run and a gate now warn once with FG6045, which names both releases, and the gate's last line names them too. A stored pass never answered for another compiler, and still does not.
+- Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
+
 ## 0.5.3
 
 Lint and type checks

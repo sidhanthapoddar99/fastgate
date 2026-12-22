@@ -119,6 +119,9 @@ pub(super) struct Report {
     pub(super) packages: Option<crate::commands::vulnerabilities::Project>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// The compilers other than the pinned one that the tests built with.
+    #[serde(skip)]
+    pub(super) off_pin: Vec<crate::commands::run::off_pin::OffPin>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -306,6 +309,7 @@ impl Report {
             kept: None,
             packages: None,
             judged: None,
+            off_pin: Vec::new(),
             show_insights: false,
             measured_insight_work: false,
         }

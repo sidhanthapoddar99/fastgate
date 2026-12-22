@@ -5,6 +5,8 @@
 
 mod passes;
 mod shared;
+#[cfg(target_os = "linux")]
+mod toolchain;
 
 use super::{commit_workspace, write_with_restored_mtime};
 use crate::commands::schemas::{bundled, check, validator};

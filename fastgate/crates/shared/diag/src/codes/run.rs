@@ -325,6 +325,21 @@ pub const BUN_EXTRA_ARGS: Code = Code {
     next: Some("fastgate config explain target.test-files"),
 };
 
+pub const OTHER_COMPILER: Code = Code {
+    id: "FG6045",
+    exit: ExitClass::Usage,
+    title: "Rust targets build with another compiler than the pinned one",
+    explain: "The project's toolchain file names one Rust release, and Cargo started another. The \
+variable `RUSTUP_TOOLCHAIN` beats the file, and so does a `rustup override` for the folder. A version \
+manager can set the variable in every shell: mise does when its global config names a Rust. The \
+result is right for the compiler that ran, and it says nothing about the pinned one. Clippy and \
+rustfmt always run from the pinned toolchain, so they then build apart from the tests, and two \
+shells that choose different compilers run each other's tests again. Unset the variable, or name the \
+pinned release in the project's own config of the version manager. To test another release on \
+purpose, keep the variable: the warning never changes the exit code.",
+    next: Some("rustup show active-toolchain"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -357,4 +372,5 @@ pub const ALL: &[&Code] = &[
     &RUN_LEAVES_INPUT,
     &PROJECT_DRIVER,
     &BUN_EXTRA_ARGS,
+    &OTHER_COMPILER,
 ];

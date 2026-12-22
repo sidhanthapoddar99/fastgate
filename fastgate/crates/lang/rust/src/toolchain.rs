@@ -4,6 +4,7 @@
 use fastgate_lint::language::Toolchain;
 use fastgate_lint::run::invoke;
 use fastgate_workspace::check::{Tool, Unit};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -165,6 +166,35 @@ pub(crate) fn pin(cwd: &Path) -> Option<String> {
     };
     let named = |b: u8| b.is_ascii_alphanumeric() || b".-_".contains(&b);
     (!channel.is_empty() && channel.bytes().all(named)).then_some(channel)
+}
+
+/// What the compiler that a Cargo in `cwd` starts says of itself, with the variables in `set` over
+/// this process's own. The compiler is asked, because a variable, an override of rustup's, a Cargo
+/// config and a version manager's shim can each choose another than the toolchain file does.
+pub fn compiler(cwd: &Path, set: &BTreeMap<String, String>) -> Option<String> {
+    let get = |name: &str| {
+        let own = fastgate_base::env::lookup(set, name).map(OsString::from);
+        own.or_else(|| std::env::var_os(name))
+    };
+    let given: Vec<_> = set.clone().into_iter().collect();
+    resolve_cargo_compiler(cwd, get, &given, None).version
+}
+
+/// The release that the toolchain file for `cwd` pins and the one that `compiler` says it is, when
+/// they differ. A file that names no release, such as one that says `stable`, pins none.
+pub fn off_pin(cwd: &Path, compiler: &str) -> Option<(String, String)> {
+    let pinned = pin(cwd).filter(|channel| channel.starts_with(|c: char| c.is_ascii_digit()))?;
+    let mut lines = compiler.lines();
+    let release = lines
+        .find_map(|line| line.strip_prefix("release: "))?
+        .trim();
+    // A channel can leave out the patch, and can name the host after the release.
+    let holds = |whole: &str, part: &str, then: char| {
+        let rest = whole.strip_prefix(part);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(then))
+    };
+    (!holds(release, &pinned, '.') && !holds(&pinned, release, '-'))
+        .then(|| (pinned, release.to_owned()))
 }
 
 fn user_home() -> Option<PathBuf> {
@@ -405,7 +435,6 @@ pub(crate) fn become_it(tool: &mut Command) -> std::io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     /// Rustup's `cargo` puts `<cargo home>/bin` first on the search path of the wrapper Cargo
     /// starts, so the stamp changes with the copy there too. The cargo home here is the one under
@@ -483,6 +512,38 @@ mod tests {
         assert_eq!(pinned.as_deref(), Some("1.93.0"), "its TOML form");
         let pinned = write(&inner, "rust-toolchain", "toolchain.channel = \"1.93.0\"\n");
         assert_eq!(pinned, None, "one line is a channel name, and this is none");
+    }
+
+    /// Only a file that names a release pins one, and it may leave out the patch or add the host.
+    #[test]
+    fn a_compiler_is_off_the_pin_only_when_its_release_is_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let off = |channel: &str, release: &str| {
+            std::fs::write(dir.path().join("rust-toolchain"), format!("{channel}\n")).unwrap();
+            let said = format!("rustc {release} (abc 2026-11-25)\nrelease: {release}\nLLVM: 1\n");
+            off_pin(dir.path(), &said)
+        };
+        for (channel, release) in [
+            ("1.100.0", "1.100.0"),
+            ("1.100", "1.100.1"),
+            ("1.100.0-x86_64-unknown-linux-gnu", "1.100.0"),
+            ("1.101.0-beta.2", "1.101.0-beta.2"),
+            ("stable", "1.100.1"),
+            ("nightly-2026-12-01", "1.102.0-nightly"),
+        ] {
+            assert_eq!(off(channel, release), None, "{channel} {release}");
+        }
+        for (channel, release) in [
+            ("1.100.0", "1.100.1"),
+            ("1.100.1", "1.100.10"),
+            ("1.10", "1.100.1"),
+            ("1.100.0-x86_64-unknown-linux-gnu", "1.100.1"),
+            ("1.100.0", "1.102.0-nightly"),
+        ] {
+            let wanted = Some((channel.to_owned(), release.to_owned()));
+            assert_eq!(off(channel, release), wanted);
+        }
+        assert_eq!(off_pin(dir.path(), "no release"), None);
     }
 
     /// A version is what a `-vV` call that succeeded printed, and nothing else answers.
