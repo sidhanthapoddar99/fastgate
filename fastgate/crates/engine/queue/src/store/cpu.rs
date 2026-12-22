@@ -2,8 +2,11 @@
 //! seconds: the one-minute load average lags, and a reserve read from it can be overcommitted for
 //! a minute. So every admission of a run that has no parent reads `/proc/stat` and each running
 //! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
-//! a stored reading. It waits for a short window only when no stored reading serves and the guess it
-//! would use instead cuts the grant.
+//! a stored reading. When none serves and the guess it would use instead cuts the grant, it looks
+//! back over the command's own start, and it waits for a window only when that does not show an idle
+//! machine.
+
+mod idle;
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
@@ -12,6 +15,8 @@ use fastgate_base::kernel_files::CpuTicks;
 use fastgate_schedule::schedule::Live;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub use idle::note_start;
 
 const FILE: &str = "cpu.json";
 /// A window at least this long gives a steady rate.
@@ -35,7 +40,14 @@ struct Reading {
     /// Counters on either side of the machine reading, in microseconds by registration.
     before: BTreeMap<String, u64>,
     after: BTreeMap<String, u64>,
+    /// What this process and its children had used, in microseconds. Another process cannot use it,
+    /// so it is not stored.
+    #[serde(skip)]
+    own_us: Option<u64>,
 }
+
+/// Reads the machine and the leases' counters, with the count of running threads where there is one.
+type Read<'a> = dyn FnMut(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> + 'a;
 
 /// The ring. It is a cache of measurements, not a record of anyone's room, so one that cannot be
 /// read is replaced on the next look without blocking admission.
@@ -53,8 +65,8 @@ impl Store {
     /// current conservative load signal on platforms with a live runnable count, or a bounded
     /// initial grant respecting `unmeasured_cap = Some((budget_threads, reserve_threads))` when
     /// live telemetry is unavailable, while recording `now` for the next look. When that signal
-    /// would lower the grant and no recent reading exists, it measures a window of `EVERY_MS`
-    /// instead.
+    /// would lower the grant and no recent reading exists, it measures the time since the command
+    /// started, or else a window of `EVERY_MS`.
     pub fn sample_cpu(
         &self,
         _: &Admission,
@@ -141,6 +153,7 @@ fn registration_key(l: &Live) -> String {
 }
 
 fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
+    let own_us = machine::own_cpu_us();
     let before = lease_counters(leases);
     let since_ms = Some(boot_ms());
     let (ticks, running) = machine::cpu_ticks_and_running()?;
@@ -153,6 +166,7 @@ fn reading(leases: &[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)> {
             ticks,
             before,
             after,
+            own_us,
         },
         running,
     ))
@@ -304,6 +318,7 @@ fn look(
         load1,
         running,
         unmeasured_cap,
+        None,
     ))
 }
 
@@ -318,7 +333,15 @@ fn measure(
     load1: f64,
     unmeasured_cap: Option<(u32, u32)>,
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    measure_from(ring, leases, load1, unmeasured_cap, reading, pause)
+    let machine = (load1, unmeasured_cap);
+    measure_from(
+        ring,
+        leases,
+        machine,
+        idle::start(),
+        &mut reading,
+        &mut pause,
+    )
 }
 
 fn pause(window: std::time::Duration) {
@@ -328,42 +351,36 @@ fn pause(window: std::time::Duration) {
 }
 
 /// As [`measure`], with the machine read through `read` and a window waited out with `wait`.
+/// `start` is the reading this command took as it began.
 fn measure_from(
     ring: &mut Ring,
     leases: &mut [Live],
-    load1: f64,
-    unmeasured_cap: Option<(u32, u32)>,
-    mut read: impl FnMut(&[Live]) -> fastgate_diag::Result<(Reading, Option<u32>)>,
-    wait: impl FnOnce(std::time::Duration),
+    (load1, unmeasured_cap): (f64, Option<(u32, u32)>),
+    start: Option<&Reading>,
+    read: &mut Read<'_>,
+    wait: &mut dyn FnMut(std::time::Duration),
 ) -> fastgate_diag::Result<(f64, Option<u64>)> {
-    let (now, running) = read(leases)?;
+    let (mut now, mut running) = read(leases)?;
     let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
     if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
         // The load average trails the machine by a minute, so it still carries a run that just
-        // ended, and a platform without a runnable count gives half its threads. Measure a short
-        // window instead of letting such a guess cut the grant for the run's whole life. A quiet
-        // machine, or a ring with a reading to measure from, is admitted at once.
+        // ended, and a platform without a runnable count gives half its threads. Such a guess must
+        // not cut the grant for the run's whole life. The time since this command began mostly shows
+        // that nothing else works, and the run starts at once. Otherwise measure a short window. A
+        // quiet machine, or a ring with a reading to measure from, is admitted at once.
+        let alone = top_level_grants(leases) == 0.0;
         ring.readings.retain(|r| is_base(r, now.boot_ms, running));
-        keep(ring, now);
-        wait(std::time::Duration::from_millis(EVERY_MS));
-        let (later, running) = read(leases)?;
-        return Ok(measure_with(
-            ring,
-            later,
-            leases,
-            load1,
-            running,
-            unmeasured_cap,
-        ));
+        keep(ring, now.clone());
+        if alone && let Some(outside) = start.and_then(|s| idle::quiet(s, &now, running)) {
+            return Ok((outside, None));
+        }
+        match idle::wait_window(&now, start, alone, leases, read, wait)? {
+            idle::Waited::Quiet(outside) => return Ok((outside, None)),
+            idle::Waited::Whole(later, count) => (now, running) = (later, count),
+        }
     }
-    Ok(measure_with(
-        ring,
-        now,
-        leases,
-        load1,
-        running,
-        unmeasured_cap,
-    ))
+    let cap = unmeasured_cap;
+    Ok(measure_with(ring, now, leases, load1, running, cap, start))
 }
 
 fn measure_with(
@@ -373,10 +390,14 @@ fn measure_with(
     load1: f64,
     running: Option<u32>,
     unmeasured_cap: Option<(u32, u32)>,
+    start: Option<&Reading>,
 ) -> (f64, Option<u64>) {
     let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
+            // This command's own start is no work outside fastgate.
+            let own = idle::own_threads(reference, &now, start).unwrap_or(0.0);
+            let measured = (measured - own).max(0.0);
             if running.is_none() && window.is_some_and(|w| w > 2 * WINDOW_MS) {
                 // Without live runnable-thread telemetry, a multi-second gap can dilute a recent
                 // burst; use the bounded initial grant while keeping measured outside load as a
@@ -422,7 +443,7 @@ fn guess_would_lower(
     unmeasured_cap: Option<(u32, u32)>,
 ) -> bool {
     let (outside, _) = fallback_busy(now.ticks.cpus, load1, running, leases, unmeasured_cap);
-    outside >= 0.5
+    outside >= idle::QUIET
 }
 
 /// Guards an unusually long counter window (`> WINDOW_MS`, up to `KEEP_MS`) against a recent

@@ -123,6 +123,11 @@ pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
     )
 }
 
+/// This platform tells no process what its ended children used, so its own CPU time is unknown.
+pub(crate) fn own_cpu_us() -> Option<u64> {
+    None
+}
+
 /// Machine CPU counters with no live runnable-thread count on this platform.
 pub fn cpu_ticks_and_running() -> Result<(fastgate_base::kernel_files::CpuTicks, Option<u32>)> {
     Ok((cpu_ticks()?, None))
