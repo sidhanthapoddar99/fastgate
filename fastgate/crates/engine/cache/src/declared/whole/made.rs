@@ -5,8 +5,17 @@ use super::kept::rewrites;
 use crate::Unkeyable;
 use crate::declared::listing::Listing;
 use crate::declared::{Request, explicit};
-use crate::globs::GlobScope;
+use crate::globs::{GlobScope, exact};
+use fastgate_workspace::select::Pattern;
 use std::path::{Path, PathBuf};
+
+/// The read of the file `own`, relative to the project at `root`. `None` for a file that the steps
+/// write as `made`, because what they read stands for it.
+pub fn read_of(root: &Path, made: &[Pattern], own: &str) -> Result<Option<Pattern>, Unkeyable> {
+    let made = GlobScope::new(&explicit::with_folders(root, made))?;
+    let read = || Pattern::in_file(exact(own), root);
+    Ok((!made.includes(Path::new(own))).then(read))
+}
 
 /// What the run writes, as its config declares it. Equal ends cannot show that no other program
 /// changed such a file and put it back while a test read it, so a file is let off for that only
@@ -53,9 +62,9 @@ impl Made {
             if globs.is_empty() {
                 return Some(None);
             }
-            let patterns: Vec<fastgate_workspace::select::Pattern> = globs
+            let patterns: Vec<Pattern> = globs
                 .iter()
-                .map(|glob| fastgate_workspace::select::Pattern::in_file(glob.clone(), root))
+                .map(|glob| Pattern::in_file(glob.clone(), root))
                 .collect();
             GlobScope::new(&patterns).ok().map(Some)
         };

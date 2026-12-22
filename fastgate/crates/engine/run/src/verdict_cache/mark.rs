@@ -85,9 +85,10 @@ impl Run<'_> {
         let Some(pending) = self.pending.get(target) else {
             return false;
         };
-        let at = (self.loaded.root.as_path(), pending.looked);
+        let choice = &pending.choice;
+        let at = (self.loaded.root.as_path(), choice.looked);
         self.store
-            .remember_failure_beside(&pending.moved, &pending.failed, at, self.run_id);
+            .remember_failure_beside(&choice.moved, &choice.failed, at, self.run_id);
         true
     }
 
@@ -114,7 +115,7 @@ impl Run<'_> {
         let now = after.ok();
         let now = now.and_then(|after| self.keys(target, &pending.environment, after));
         match now {
-            Some(now) if now.failed.selector == pending.failed.selector => {}
+            Some(now) if now.failed.selector == pending.choice.failed.selector => {}
             Some(now) => self.store.remember_failure(&now.failed, self.run_id),
             // A store that cannot be written keeps its passes, as after any other failure.
             None => drop(self.store.end_verdicts(target, self.run_id)),
@@ -135,12 +136,13 @@ impl Run<'_> {
             }
             return always.is_some();
         };
-        let keys = std::iter::once(&mut pending.key).chain(&mut pending.grouped);
+        let choice = &mut pending.choice;
+        let keys = std::iter::once(&mut choice.key).chain(&mut choice.grouped);
         if let Some(failed) = &always {
             self.store.remember_start(keys, (failed, root), self.run_id);
-        } else if pending.matched {
+        } else if choice.matched {
             self.store
-                .remember_shared_start(keys, &pending.failed, self.run_id);
+                .remember_shared_start(keys, &choice.failed, self.run_id);
         }
         true
     }

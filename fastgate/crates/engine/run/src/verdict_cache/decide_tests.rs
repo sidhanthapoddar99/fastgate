@@ -5,11 +5,10 @@
 //! key of a target, hashed from one look, is the key that the store makes for that build alone.
 
 use super::key::{Built, action, settings, written_environment};
+use super::tests::{NONE, committed_checkout, drawn_run, passing_report, scope};
 use super::{Run, Scope, around};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
-use crate::session::{Report, TargetReport};
-use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{
     KeyedRun, SampleRate, VerdictKey, VerdictNote, VerdictScope, VerdictState,
@@ -59,42 +58,6 @@ fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
     env
 }
 
-fn passing_report(names: &[String]) -> Report {
-    let targets = names
-        .iter()
-        .map(|name| {
-            let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
-            result.retries = Some(0);
-            TargetReport {
-                cases: vec![crate::verdict::Judged {
-                    case_key: None,
-                    result,
-                    status: CaseStatus::Passed,
-                    why: None,
-                }],
-                ..TargetReport::unmeasured(
-                    name,
-                    TargetStatus::Passed,
-                    format!("{name}.log").into(),
-                    "fixture",
-                )
-            }
-        })
-        .collect();
-    Report {
-        no_work: None,
-        targets,
-        filter: None,
-        steps: Vec::new(),
-        width: 1,
-        queue: "none".into(),
-        seen: Default::default(),
-        diagnostics: Vec::new(),
-        stopped: None,
-        prepared: None,
-    }
-}
-
 fn note_tuple(
     note: &fastgate_cache::ordinary::VerdictNote,
 ) -> (u8, String, Vec<String>, Option<String>, Option<String>) {
@@ -111,9 +74,6 @@ fn note_tuple(
         note.origin.clone(),
     )
 }
-
-/// What a run that narrows nothing narrows.
-static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
 
 /// A checkout of Rust targets, each over the package folder of its own name, with a home for their
 /// passes and a stub `cargo` on the search path they run with.
@@ -157,7 +117,7 @@ impl Checkout {
         fastgate_workspace::config::migrate::write_test_project(root.join("fastgate.toml"), config)
             .unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-        super::tests::committed_checkout(&root);
+        committed_checkout(&root);
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
             names,
@@ -185,7 +145,7 @@ impl Checkout {
     }
 
     fn run<'a>(&'a self, home: &'a Home, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
-        self.run_of(&NONE, home, dir, languages)
+        drawn_run(scope(&self.loaded, (home, &self.project), dir, languages))
     }
 
     /// A run that narrows the targets in `scoped`.
@@ -196,37 +156,8 @@ impl Checkout {
         dir: &'a Folder,
         languages: &'a Languages<'a>,
     ) -> Run<'a> {
-        let options = self.loaded.options.clone();
-        let reload = Box::new(move || Some(options.clone()));
-        self.run_with(scoped, home, dir, languages, reload)
-    }
-
-    /// A run that narrows the targets in `scoped` and asks `reload` for the config's load options.
-    fn run_with<'a>(
-        &'a self,
-        scoped: &'a BTreeMap<String, TargetConfig>,
-        home: &'a Home,
-        dir: &'a Folder,
-        languages: &'a Languages<'a>,
-        reload: super::Reload<'a>,
-    ) -> Run<'a> {
-        let mut run = Run::new(
-            Scope {
-                loaded: &self.loaded,
-                scoped,
-                home,
-                project: &self.project,
-                run_id: "test-run",
-                dir,
-                languages,
-                shadow: false,
-                repo: fastgate_workspace::git::Repo::open(&self.loaded.root).unwrap(),
-            },
-            reload,
-        )
-        .expect("verdict cache run");
-        run.checks = super::check::Checks::Drawn;
-        run
+        let whole = scope(&self.loaded, (home, &self.project), dir, languages);
+        drawn_run(Scope { scoped, ..whole })
     }
 
     /// Stores a pass of each of `names`.
@@ -261,7 +192,7 @@ fn a_part_that_ran_without_a_key_cannot_look_complete() {
     run.audit_reads();
     run.refuse("part", "the part had no key");
     run.part_ended(&passing_report(&checkout.names).targets[0]);
-    let finished = run.finish(&passing_report(&["parent".into()]), Ok(()));
+    let finished = run.finish(&passing_report(&["parent"]), Ok(()));
     assert_eq!(finished.audits.len(), 1);
     let audit = &finished.audits[0];
     assert_eq!(audit.target, "part");
@@ -613,7 +544,8 @@ fn decide_and_finish<'a>(
 ) -> super::Notes {
     let (lang, dir) = (StubRust::default(), checkout.claim("finish"));
     let languages = Languages::new().with(&lang);
-    let mut run = checkout.run_with(&NONE, &checkout.home, &dir, &languages, reload);
+    let mut run = checkout.run(&checkout.home, &dir, &languages);
+    run.reload = reload;
     let first = run.decide_all(&checkout.asked(&checkout.names));
     assert!(first.reused.is_empty());
     decided();
@@ -802,6 +734,8 @@ fn a_runner_can_only_read_the_same_question_in_the_same_environment_and_phase() 
 }
 
 mod build_folders;
+#[cfg(all(test, unix))]
+mod ignored_script;
 #[cfg(all(test, unix))]
 mod legacy;
 

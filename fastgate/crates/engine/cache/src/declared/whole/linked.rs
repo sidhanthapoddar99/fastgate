@@ -2,6 +2,7 @@
 //! if they lay where the link is, so the files Git lists in that folder count for every target
 //! whose tests reach the link, whatever its boundary's filters leave out, docs included. The link's
 //! own text counts too, so a link that leads elsewhere changes the key though neither folder did.
+//! A link in such a folder leads on in the same way, to the end.
 //!
 //! The rows come from the checkout's listing, so nothing is walked. A folder that Git ignores holds
 //! no listed file: the walk of the ignored folders stands for it, where an output, a cache or an
@@ -11,6 +12,8 @@ use super::Whole;
 use crate::Unkeyable;
 use crate::declared::stamps::from_project;
 use crate::input::{InputKind, InputStamp};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Included, Unbounded};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -32,17 +35,44 @@ impl Whole {
             stamps.extend(self.stamp(&link, prefix)?);
             folders.push(folder);
         }
-        folders.sort_unstable();
+        let mut folders = self.behind_all(folders);
         // A folder inside another one that counts adds nothing.
         folders.dedup_by(|inner, outer| inner.starts_with(outer));
         let files = Arc::clone(&self.kept.files);
         for folder in &folders {
-            for path in files.listed_under(folder) {
+            let top = folder.as_os_str().is_empty();
+            let paths = if top {
+                files.listed()
+            } else {
+                files.listed_under(folder)
+            };
+            for path in paths {
                 stamps.extend(self.stamp(Path::new(path), prefix)?);
             }
         }
         self.behind = folders;
         Ok(stamps)
+    }
+
+    /// `folders`, and each folder that a link in one of them leads to, and so on, sorted. Each
+    /// counts once, so links that lead in a circle end.
+    fn behind_all(&self, mut folders: Vec<PathBuf>) -> Vec<PathBuf> {
+        if folders.is_empty() {
+            return folders;
+        }
+        let links = self.links.iter().chain(&self.ignored.links);
+        let links: BTreeMap<&Path, &PathBuf> = links.map(|(at, to)| (at.as_path(), to)).collect();
+        let mut found = BTreeSet::new();
+        while let Some(folder) = folders.pop() {
+            if found.contains(&folder) {
+                continue;
+            }
+            let inside = links.range::<Path, _>((Included(folder.as_path()), Unbounded));
+            let inside = inside.take_while(|(link, _)| link.starts_with(&folder));
+            folders.extend(inside.map(|(_, to)| (*to).clone()));
+            found.insert(folder);
+        }
+        found.into_iter().collect()
     }
 
     /// The stamp of the listed path `inside`, relative to the checkout's top, also of one that a

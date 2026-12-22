@@ -50,30 +50,25 @@ fn every_ignored_dependency_store_refuses_the_key() {
 
 #[test]
 fn an_owner_glob_can_name_an_ignored_folder_inside_its_pattern() {
-    let fixture = owned_tree(
-        "",
-        "",
-        "\n[[rule]]\npaths = [\"app/*/build/source.*\"]\nowner = \"t\"\n",
-    );
-    write(&fixture, "app/package/build/source.js", "source");
-    write(&fixture, "app/package/build/output.js", "output");
-    let inputs = fixture.run_inputs().unwrap();
-    assert!(has(&inputs, "app/package/build/source.js"));
-    assert!(!has(&inputs, "app/package/build/output.js"));
+    only_the_source_moves("app/*/build/source.*", "app/package/build");
 }
 
 #[test]
 fn an_owner_glob_can_name_an_ignored_folder_in_an_alternative() {
-    let fixture = owned_tree(
-        "",
-        "",
-        "\n[[rule]]\npaths = [\"app/{build,src}/source.*\"]\nowner = \"t\"\n",
-    );
-    write(&fixture, "app/build/source.js", "source");
-    write(&fixture, "app/build/output.js", "output");
-    let inputs = fixture.run_inputs().unwrap();
-    assert!(has(&inputs, "app/build/source.js"));
-    assert!(!has(&inputs, "app/build/output.js"));
+    only_the_source_moves("app/{build,src}/source.*", "app/build");
+}
+
+/// A rule with `glob` alone gives the target the source in `folder` and not the output beside it.
+#[track_caller]
+fn only_the_source_moves(glob: &str, folder: &str) {
+    let rule = format!("\n[[rule]]\npaths = [\"{glob}\"]\nowner = \"t\"\n");
+    let fixture = owned_tree(r#""app/**""#, "", &rule);
+    let [source, output] = ["source.js", "output.js"].map(|name| format!("{folder}/{name}"));
+    write(&fixture, &source, "before");
+    write(&fixture, &output, "before");
+    fixture.track();
+    assert!(fixture.moves(&source, "after"));
+    assert!(!fixture.moves(&output, "after"));
 }
 
 #[test]

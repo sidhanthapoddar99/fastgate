@@ -14,7 +14,7 @@ fn image_receipts_require_fresh_runner_results_after_upgrade() {
     run.decide_all(&asked);
     for name in &checkout.names {
         let old = previous_key(&run, name);
-        run.pending.get_mut(name).unwrap().key = old;
+        run.pending.get_mut(name).unwrap().choice.key = old;
     }
     let finished = run.finish(&passing_report(&checkout.names), Ok(()));
     for note in finished.notes.values() {

@@ -18,7 +18,7 @@ use super::{cargo_config, native_settings, workspace};
 use crate::clippy;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_base::ignored::CARGO_LOCKS;
-use fastgate_base::time::{millis, now_ms};
+use fastgate_base::time::now_ms;
 use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -346,12 +346,6 @@ fn removable(build: &Path) -> bool {
 
 fn bytes(dir: &Path) -> u64 {
     lane::search::bytes(dir)
-}
-
-/// When `time` was, in milliseconds of Unix time.
-fn unix_ms(time: std::time::SystemTime) -> Option<u64> {
-    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some(millis(since))
 }
 
 #[cfg(all(test, target_os = "linux"))]

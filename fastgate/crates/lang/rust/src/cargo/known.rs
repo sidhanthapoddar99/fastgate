@@ -11,6 +11,7 @@
 
 use crate::metadata::{graph::Metadata, proof};
 use crate::runner::shared;
+use fastgate_base::fs::file::quiet_before;
 use fastgate_base::sync::lock;
 use fastgate_run::language::ToolQuery;
 use fastgate_run::verdict_cache::ask_tool;
@@ -114,7 +115,8 @@ impl Question {
         limit: Duration,
         initial: impl FnOnce(&ToolQuery) -> Option<String>,
     ) -> Option<Self> {
-        let before = proof::quiet_before_now();
+        // A file as new as this call may have changed after Cargo read it.
+        let before = quiet_before(SystemTime::now());
         let configs = proof::configs_with(cwd, before, |name| env.get(name).cloned())?;
         let query = ToolQuery::new("cargo", ["-vV"], cwd);
         Some(Self {

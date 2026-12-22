@@ -1,11 +1,19 @@
 //! A verdict decision parses the config again only when a file the load consulted changed, and it
 //! still refuses every change a fresh load would see: an included file, a new local file, a new
-//! include match and a changed variable.
+//! include match and a changed variable. The checkout, run and report that the other verdict tests
+//! share are here too.
 
-use super::config_unchanged;
 use super::permit::reads_external;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, load};
-use std::{cell::Cell, fs, path::Path};
+use super::{Run, Scope, check::Checks, config_unchanged};
+use crate::language::Languages;
+use crate::session::{Report, TargetReport};
+use crate::verdict::{CaseStatus, Judged, TargetStatus};
+use crate::{CaseId, CaseResult, Reported};
+use fastgate_base::{fs::claimed::Claimed, test_git::git};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, Run as TargetConfig, load};
+use fastgate_workspace::git::Repo;
+use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 thread_local! {
     /// How many times this thread parsed the config again to compare it.
@@ -18,25 +26,74 @@ const INCLUDED: &str = "[test]\nbudget = \"40s\"\n";
 
 /// Only verdict fixtures need a real commit. Pure config comparisons use a directory marker.
 pub(super) fn committed_checkout(root: &Path) {
-    for args in [
-        &["init", "-q"][..],
-        &["add", "--", "."],
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@e.invalid",
-            "commit",
-            "-qm",
-            "fixture",
-        ],
-    ] {
-        let out = fastgate_base::test_git::command(root)
-            .args(args)
-            .env("PATH", crate::verdict_cache::test_path::host())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
+    git(root, &["init", "-q"]);
+    git(root, &["add", "--", "."]);
+    git(root, &["commit", "-qm", "fixture"]);
+}
+
+/// What a run that narrows no target narrows.
+pub(super) static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
+
+/// What a run over the checkout of `loaded` is given when it narrows no target.
+pub(super) fn scope<'a>(
+    loaded: &'a Loaded,
+    (home, project): (&'a Home, &'a ProjectId),
+    dir: &'a Claimed,
+    languages: &'a Languages<'a>,
+) -> Scope<'a> {
+    Scope {
+        loaded,
+        scoped: &NONE,
+        home,
+        project,
+        run_id: "test-run",
+        dir,
+        languages,
+        shadow: false,
+        repo: Repo::open(&loaded.root).unwrap(),
+    }
+}
+
+/// A run that draws no pass for a check by chance, so a test knows which targets are reused.
+pub(super) fn drawn_run(scope: Scope<'_>) -> Run<'_> {
+    let options = scope.loaded.options.clone();
+    let reload = Box::new(move || Some(options.clone()));
+    let mut run = Run::new(scope, reload).expect("verdict cache run");
+    run.checks = Checks::Drawn;
+    run
+}
+
+/// The report of a run in which each target of `names` passed its one case.
+pub(super) fn passing_report(names: &[impl AsRef<str>]) -> Report {
+    let target = |name: &str| {
+        let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
+        result.retries = Some(0);
+        TargetReport {
+            cases: vec![Judged {
+                case_key: None,
+                result,
+                status: CaseStatus::Passed,
+                why: None,
+            }],
+            ..TargetReport::unmeasured(
+                name,
+                TargetStatus::Passed,
+                format!("{name}.log").into(),
+                "fixture",
+            )
+        }
+    };
+    Report {
+        no_work: None,
+        targets: names.iter().map(|name| target(name.as_ref())).collect(),
+        filter: None,
+        steps: Vec::new(),
+        width: 1,
+        queue: "none".into(),
+        seen: Default::default(),
+        diagnostics: Vec::new(),
+        stopped: None,
+        prepared: None,
     }
 }
 

@@ -11,6 +11,7 @@ mod handoff;
 pub mod ignored;
 mod list;
 mod opens;
+mod owners;
 mod pool;
 pub(crate) mod preparation;
 mod scan;
@@ -24,7 +25,7 @@ pub use opens::Opens;
 pub use seen::Kind;
 
 use crate::Unkeyable;
-use crate::declared::Scopes;
+use crate::declared::{Owned, Scopes};
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_base::path::canonical;
@@ -32,6 +33,7 @@ use fastgate_workspace::boundary::Tracking;
 use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
+use owners::Owners;
 use scan::{Table, look, scan};
 use seen::Look;
 use sha2::{Digest, Sha256};
@@ -86,6 +88,8 @@ pub struct Files {
     trees: Vec<Tree>,
     nested: BTreeSet<String>,
     table: Table,
+    /// Which rules decide whose each listed file is, once somebody asked.
+    owners: OnceLock<Arc<Owners>>,
     links: OnceLock<Vec<(usize, Option<PathBuf>)>>,
     whole: OnceLock<[u8; 32]>,
     /// The look extended to each target's whole reach last made from this one, which the look
@@ -147,7 +151,7 @@ impl Files {
         let mut list = list?;
         let empty = Table::default();
         let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
-        let scan = scan(look, &mut list, was, scopes.clone())?;
+        let (scan, owners) = scan(look, &mut list, was, (scopes.clone(), None))?;
         let wrote = kept.is_none() || scan.stale > STALE;
         if wrote {
             // A lost index costs time and never an answer.
@@ -167,6 +171,7 @@ impl Files {
             trees: list.trees,
             nested: list.nested,
             table: scan.finish()?,
+            owners,
             links: OnceLock::new(),
             whole: OnceLock::new(),
             widened: Mutex::default(),
@@ -324,6 +329,11 @@ impl Files {
         !self.listed_under(path).is_empty()
     }
 
+    /// Every listed path, relative to the checkout's top, sorted.
+    pub(crate) fn listed(&self) -> &[String] {
+        &self.table.paths
+    }
+
     /// The listed paths below the folder at `path`, relative to the checkout's top, read from the
     /// sorted list without a walk.
     pub(crate) fn listed_under(&self, path: &Path) -> &[String] {
@@ -422,6 +432,25 @@ impl Files {
     /// file that a submodule's Git would add counts as tracked.
     pub(crate) fn tracking(&self, name: &str) -> Tracking {
         Tracking::of(self.is_untracked(name))
+    }
+
+    /// Which of the listed files, by its place in the list, leads to the targets of `owned`.
+    pub(crate) fn given(
+        &self,
+        owned: &Arc<Owned>,
+        until: Instant,
+    ) -> Result<impl Fn(usize) -> bool + use<>, Unkeyable> {
+        let list = (&self.table.paths, &self.trees[0].untracked);
+        let owners = Owners::of(owned, list, self.owners.get(), until)?;
+        if let Some(owners) = &owners {
+            // A look with a scope of its own kept them already.
+            let _ = self.owners.set(Arc::clone(owners));
+        }
+        let owned = Arc::clone(owned);
+        Ok(move |at| {
+            let owners = owners.as_ref();
+            owners.is_some_and(|owners| owners.lead(at, &owned))
+        })
     }
 
     /// A shared scoped look leaves unneeded regular files without a digest.

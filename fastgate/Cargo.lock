@@ -1249,7 +1249,6 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "getrandom 0.4.3",
- "libc",
  "nix",
  "rustix",
  "serde",

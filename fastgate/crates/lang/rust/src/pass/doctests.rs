@@ -13,9 +13,6 @@ use fastgate_base::path::lexical;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Why the table narrows nothing for a target that runs doctests.
-pub(crate) const UNLISTED: &str = "rustdoc records no file that a doctest reads";
-
 /// The kinds of target that can export macros to another package's doctests.
 const LIBRARIES: [&str; 4] = ["lib", "rlib", "dylib", "proc-macro"];
 

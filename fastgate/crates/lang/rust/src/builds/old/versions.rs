@@ -2,6 +2,7 @@
 //! and which of them are old.
 
 use super::Rule;
+use fastgate_base::time::unix_ms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
@@ -88,7 +89,7 @@ fn krate(name: &str) -> Option<&str> {
 /// When a compiler last wrote the version at `path`, or `None` when something else is in it. Each
 /// compile makes a new folder there for its session, which changes the time of `path` too.
 fn written(path: &Path) -> Option<u64> {
-    let time = |meta: &Metadata| super::unix_ms(meta.modified().ok()?);
+    let time = |meta: &Metadata| unix_ms(meta.modified().ok()?);
     let mut last = time(&fs::symlink_metadata(path).ok()?)?;
     for entry in fs::read_dir(path).ok()? {
         let entry = entry.ok()?;

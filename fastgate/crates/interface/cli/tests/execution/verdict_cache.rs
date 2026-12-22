@@ -25,6 +25,8 @@ mod moved;
 mod narrowed;
 mod observed;
 mod own_output;
+#[cfg(unix)]
+mod owned;
 mod programs;
 mod reads_table;
 mod red_ends;
@@ -38,6 +40,8 @@ mod stale_guard;
 mod step_context;
 mod unseen;
 mod whole;
+#[cfg(unix)]
+mod whose;
 
 use crate::common::{Sample, assert_reused, code, stdout, write_script};
 use serde_json::Value;

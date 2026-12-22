@@ -5,6 +5,7 @@ pub(super) const CONFIG: &str = "[boundary.suite]\npaths = ['in.txt']\n\
     [target.a]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['true']\n\
     cache-inputs = 'declared'\nreads = ['in.txt']\n";
 
+/// The inputs of the target `a`, narrowed to its boundary as those of every real target are.
 pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
     use fastgate_cache::declared::{
         Derived, Listing, Place, Request, Sees, collect_shared_verdict,
@@ -27,7 +28,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         search: std::ffi::OsStr::new(""),
         project: &loaded.project,
         around: Default::default(),
-        over: Sees::Everything,
+        over: Sees::Folders,
     };
     let until = Instant::now() + Duration::from_secs(30);
     let indexes = tempfile::tempdir().unwrap();
@@ -39,13 +40,17 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         hints: Default::default(),
     };
     let listing = Listing::look(std::sync::Arc::new(place), until, false).unwrap();
+    let outputs = listing.outputs(&req).unwrap();
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
+    let inputs = listing
+        .project_inputs(inputs, &req, "a", &outputs, Some(&Default::default()))
+        .unwrap();
     super::Snapshot::new(
         None,
         std::sync::Arc::clone(listing.files()),
         inputs,
         vec![("rustc".into(), rustc.into())],
-        listing.outputs(&req).unwrap(),
+        outputs,
     )
 }
 

@@ -417,6 +417,23 @@ fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
 }
 
 #[test]
+fn a_reads_table_changes_no_input_and_asks_cargo_nothing_more() {
+    let workspace = Workspace::new();
+    workspace.write("vendor/leaf/Cargo.toml", "[package]\nname = 'leaf'\n");
+    let outside = format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n");
+    let look = |lock: &str, extra: &[(&str, &str)]| {
+        workspace.write("Cargo.lock", lock);
+        let (found, mut asked) = workspace.inputs(&["a"], extra, &[]).unwrap();
+        asked.sort();
+        (found, asked)
+    };
+    let looks = || (look(LOCK, &[]), look(&outside, &[("leaf", "vendor/leaf")]));
+    let without = looks();
+    workspace.write(".fastgate/reads.toml", "[rust]\n'*' = ['docs/**']\n");
+    assert_eq!(looks(), without);
+}
+
+#[test]
 fn a_nested_project_can_still_key_a_sibling_package_in_its_checkout() {
     let workspace = Workspace::new();
     let top = workspace.root();

@@ -7,12 +7,13 @@
 
 use super::{Run, Snapshot, check::Checks, unix_now};
 use crate::session::ReusedPass;
+use fastgate_base::time::unix;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 /// A target or a part, its environment, and the steps that run above it.
 pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
@@ -330,15 +331,6 @@ impl Run<'_> {
         self.drawn.clone_from(targets);
         self.checks = Checks::Drawn;
     }
-}
-
-/// `at` as the times of files are compared.
-fn unix(at: SystemTime) -> Option<(i64, i64)> {
-    let since = at.duration_since(UNIX_EPOCH).ok()?;
-    Some((
-        since.as_secs().try_into().ok()?,
-        since.subsec_nanos().into(),
-    ))
 }
 
 #[cfg(test)]

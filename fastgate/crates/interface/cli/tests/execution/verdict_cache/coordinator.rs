@@ -4,6 +4,8 @@
 //! admission, even a run whose `PWD` names another folder still reuses in the coordinator.
 
 mod look_first;
+#[cfg(target_os = "linux")]
+mod own_widths;
 mod plan;
 mod refusals;
 

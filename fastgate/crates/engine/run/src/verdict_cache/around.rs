@@ -144,6 +144,20 @@ impl Beside {
         Ok(beside)
     }
 
+    /// Adds what the steps of each target that the unit `name` follows read, because an edit there
+    /// selects the unit too.
+    pub(super) fn follow(&mut self, loaded: &Loaded, name: &str) {
+        let config = &loaded.config;
+        let followed = loaded.compiled.leads().followed.get(name);
+        let parts = followed.into_iter().flatten();
+        let parts = parts.flat_map(|followed| config.execution_names(followed));
+        let runs = parts.filter_map(|part| config.runs.get(part));
+        let steps = runs.flat_map(|run| &run.needs);
+        let steps = steps.filter_map(|step| config.steps.get(step));
+        let inputs = steps.flat_map(|step| &step.inputs);
+        self.reads.extend(inputs.map(placed));
+    }
+
     /// Adds the programs of each step that starts in the target's environment, the steps not
     /// `apart`, to the target's own.
     pub(super) fn join_steps(&mut self, apart: &[super::apart::Apart]) {
@@ -152,6 +166,29 @@ impl Beside {
                 self.required.extend(programs.iter().cloned());
             }
         }
+    }
+
+    /// Adds the `scripts` that the target's own words name and Git does not list, relative to the
+    /// checkout's `top`. One that a step makes stays out, because what the step reads stands for
+    /// it, and so do all of them behind a step that does not say what it writes.
+    pub(super) fn count_scripts<'s>(
+        &mut self,
+        (top, root): (&Path, &Path),
+        steps: &[(&str, &Step)],
+        scripts: impl Iterator<Item = &'s Path>,
+    ) -> Result<(), Unkeyable> {
+        if steps.iter().any(|(_, step)| step.outputs.is_empty()) {
+            return Ok(());
+        }
+        for script in scripts {
+            let script = top.join(script);
+            let own = script.strip_prefix(root).ok();
+            if let Some(own) = own.and_then(fastgate_base::path::slashes) {
+                let read = fastgate_cache::declared::read_of(root, &self.made, &own)?;
+                self.reads.extend(read);
+            }
+        }
+        Ok(())
     }
 
     // A computed program uses a checkout listing without a boundary

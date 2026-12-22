@@ -247,11 +247,6 @@ impl Section {
             .map(String::as_str)
     }
 
-    /// Whether some program may read any file, so nothing is narrower than the whole checkout.
-    pub fn reads_everything(&self) -> bool {
-        self.reads().any(|glob| glob == EVERYTHING)
-    }
-
     /// A digest of what the section says, apart from where it says it.
     pub fn digest(&self) -> [u8; 32] {
         let mut hash = Sha256::new();

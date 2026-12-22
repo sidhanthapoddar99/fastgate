@@ -7,6 +7,7 @@
 
 pub mod braces;
 pub mod compiled;
+pub mod leads;
 pub mod matcher;
 pub mod model;
 pub mod plan;
@@ -18,6 +19,7 @@ pub mod select;
 pub mod tree;
 
 pub use compiled::{Compiled, validate};
+pub use leads::Leads;
 pub use model::{
     DatabasePaths, GroupEdges, Model, Name, Pattern, Rule, RuleAction, RuleOrigin, Rung,
     SelectionKind, Target, Tier,
@@ -27,5 +29,7 @@ pub use plan::{
     UnverifiedInput, Why,
 };
 pub use rung::{for_rung, for_rung_with_inputs_and_configs, with_unseen};
-pub use select::{covered, every_automatic, explain, full, select, select_checks, trace};
+pub use select::{
+    covered, deciding_rules, every_automatic, explain, full, select, select_checks, trace,
+};
 pub use tree::check_tree;

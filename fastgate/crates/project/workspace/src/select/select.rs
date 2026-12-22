@@ -148,13 +148,8 @@ pub fn trace(
         .map(|(name, database, p)| (name.to_owned(), database.to_owned(), p.clone()))
         .collect();
     let hits = compiled.rules().hits(path);
-    let active = hits
-        .iter()
-        .filter(|h| !compiled.ignores(h.rule, path, tracking));
-    let mut boundaries = active
-        .clone()
-        .filter(|h| matches!(model.rules[h.rule].origin, RuleOrigin::Boundary { .. }));
-    let first = boundaries.next().or_else(|| active.clone().next());
+    let deciding = deciding(compiled, &hits, path, tracking);
+    let first = deciding.first().copied();
     let outcome = match (first, hits.first()) {
         (None, Some(hit)) => Fate::Ignored {
             rule: RuleRef {
@@ -164,17 +159,18 @@ pub fn trace(
         },
         _ => fate(model, first),
     };
-    let also_owned = boundaries
+    let also_owned = deciding
+        .iter()
+        .skip(1)
         .filter_map(|h| match fate(model, Some(h)) {
             Fate::Owned { rule, owner } => Some((rule, owner)),
             _ => None,
         })
         .collect();
-    let shadowed = active
-        .filter(|h| {
-            matches!(model.rules[h.rule].origin, RuleOrigin::Explicit)
-                && first.is_none_or(|f| f.rule != h.rule)
-        })
+    let shadowed = hits
+        .iter()
+        .filter(|h| !in_boundary(model, h.rule) && !compiled.ignores(h.rule, path, tracking))
+        .filter(|h| first.is_none_or(|f| f.rule != h.rule))
         .map(|h| RuleRef {
             index: h.rule,
             pattern: h.pattern.clone(),
@@ -188,6 +184,40 @@ pub fn trace(
         databases,
         shadowed,
     })
+}
+
+/// Those of `hits` that decide whose the path is: every boundary that counts it, or else the first
+/// explicit rule.
+fn deciding<'h, 'c>(
+    compiled: &Compiled,
+    hits: &'h [RuleHit<'c>],
+    path: &str,
+    tracking: Tracking,
+) -> Vec<&'h RuleHit<'c>> {
+    let active = hits
+        .iter()
+        .filter(|h| !compiled.ignores(h.rule, path, tracking));
+    let mut boundaries: Vec<_> = active
+        .clone()
+        .filter(|h| in_boundary(compiled.model(), h.rule))
+        .collect();
+    if boundaries.is_empty() {
+        boundaries.extend(active.take(1));
+    }
+    boundaries
+}
+
+fn in_boundary(model: &Model, rule: usize) -> bool {
+    matches!(model.rules[rule].origin, RuleOrigin::Boundary { .. })
+}
+
+/// The rules that decide whose the path is, by index, as [`trace`] finds them. The key of a
+/// target asks this too, so that it holds every file whose change selects the target.
+/// [`Compiled::leads`] says which rules lead to a target.
+pub fn deciding_rules(compiled: &Compiled, path: &str, tracking: Tracking) -> Vec<usize> {
+    let hits = compiled.rules().hits(path);
+    let deciding = deciding(compiled, &hits, path, tracking);
+    deciding.into_iter().map(|hit| hit.rule).collect()
 }
 
 /// What the first rule that matched does with the path; no rule leaves it unowned.

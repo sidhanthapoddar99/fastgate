@@ -1,61 +1,46 @@
-//! Whether one process descends from another, read one parent at a time while both may be ending.
+//! What a process of a group has above it.
 
-use super::task_of;
-use std::collections::BTreeSet;
+use super::Task;
+use fastgate_base::proc::{self, Seen};
 
-/// How many ancestors may end during one question before it has no answer.
-const WALKS: usize = 16;
-
-/// Whether `pid` runs below `root`. An error when that could not be told, never a no.
-pub(super) fn has_ancestor(pid: u32, root: u32) -> Result<bool, String> {
-    below(pid, root, |pid| {
-        Ok(task_of(pid)?.map(|task| (task.parent, task.started)))
-    })
-}
-
-/// As [`has_ancestor`], where `read` gives the parent and the start of a process that is there. An
-/// ancestor that ends during a walk has left its children to another one, so the walk begins again.
-fn below(
+/// As [`proc::climb`], over this crate's reading of a process.
+pub(super) fn climb(
     pid: u32,
-    root: u32,
-    mut read: impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
+    look: impl FnMut(u32) -> Result<Seen<Task>, String>,
+    found: impl Fn(u32, &Task) -> Option<bool>,
 ) -> Result<bool, String> {
-    for _ in 0..WALKS {
-        if let Some(answer) = walk(pid, root, &mut read)? {
-            return Ok(answer);
-        }
-    }
-    Err(format!("the parents of process {pid} kept ending"))
+    proc::climb(pid, look, |task| (task.parent, task.started), found)
 }
 
-/// One walk up from `pid`. `None` when an ancestor ended meanwhile: its ID names no process, or one
-/// that started after its child, or the walk came to one ID twice. The kernel names parent 0 for a
-/// process that it is taking off the table. The top of the tree, a child of process 1, counts only
-/// when a second read finds the same process.
-fn walk(
+/// Whether `pid` runs below `root`, for a caller that is about to signal it. A hidden process above
+/// it is an error here: a no would leave `pid` running and say nothing.
+pub(super) fn runs_below(
     pid: u32,
     root: u32,
-    read: &mut impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
-) -> Result<Option<bool>, String> {
-    let (mut at, mut birth) = (pid, u64::MAX);
-    let mut seen = BTreeSet::new();
-    while seen.insert(at) {
-        let Some((parent, started)) = read(at)? else {
-            return Ok((at == pid).then_some(false));
-        };
-        if started > birth {
-            return Ok(None);
-        }
-        if parent == root {
-            return Ok(Some(true));
-        }
-        if parent < 2 {
-            let top = at == pid || parent == 1 && read(at)? == Some((parent, started));
-            return Ok(top.then_some(false));
-        }
-        (at, birth) = (parent, started);
-    }
-    Ok(None)
+    mut look: impl FnMut(u32) -> Result<Seen<Task>, String>,
+) -> Result<bool, String> {
+    let shown = |at| match look(at)? {
+        Seen::Hidden if at != pid => Err(format!(
+            "process {at}, above process {pid}, is hidden, so nothing says whose they are"
+        )),
+        seen => Ok(seen),
+    };
+    climb(pid, shown, below(root))
+}
+
+/// Whether the process climbed from runs below `root`.
+fn below(root: u32) -> impl Fn(u32, &Task) -> Option<bool> {
+    move |_, task| (task.parent == root).then_some(true)
+}
+
+/// Whether the process climbed from is, or runs below, the live process `leader` born at `started`.
+pub(super) fn led_by(leader: u32, started: u64) -> impl Fn(u32, &Task) -> Option<bool> {
+    move |pid, task| (pid == leader).then_some(!task.zombie && task.started == started)
+}
+
+/// Whether the process climbed from, or one above it, runs in the process group `group`.
+pub(super) fn grouped(group: u32) -> impl Fn(u32, &Task) -> Option<bool> {
+    move |_, task| (task.group == group as i32).then_some(true)
 }
 
 #[cfg(test)]
@@ -64,69 +49,101 @@ mod tests {
 
     const ROOT: u32 = 10;
 
-    /// The answer about process 30 when each read finds the next of `reads`, and how many it took.
-    fn asked(reads: &[(u32, Option<(u32, u64)>)]) -> (Result<bool, String>, usize) {
-        let mut taken = 0;
-        let answer = below(30, ROOT, |pid| {
-            let (expected, found) = reads[taken];
-            assert_eq!(pid, expected, "read {taken}");
-            taken += 1;
-            Ok(found)
-        });
-        (answer, taken)
+    /// A process as its parent, its group and its start.
+    fn task(parent: u32, group: u32, started: u64) -> Task {
+        let line = format!("1 (x) S {parent} {group} 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 {started}");
+        Task::parse(line.as_bytes()).expect("a stat line")
+    }
+
+    /// The answer about process 30 when its parent, process 20, ends as soon as it is looked at.
+    /// `after` holds the processes from then on.
+    fn climbed(
+        after: &[(u32, Task)],
+        found: impl Fn(u32, &Task) -> Option<bool>,
+    ) -> Result<bool, String> {
+        let mut ended = false;
+        let look = |pid| {
+            ended |= pid == 20;
+            let now = after.iter().find(|(at, _)| ended && *at == pid);
+            let before = (!ended).then(|| task(20, 7, 5));
+            Ok(now
+                .map(|(_, task)| *task)
+                .or(before)
+                .map_or(Seen::Gone, Seen::Here))
+        };
+        climb(30, look, found)
     }
 
     #[test]
-    fn a_parent_that_ends_during_the_walk_leaves_its_child_below_the_root() {
-        let ended = [(30, Some((20, 5))), (20, None), (30, Some((ROOT, 5)))];
-        assert_eq!(asked(&ended), (Ok(true), 3));
-        // Another process took the ID of the parent that ended.
-        let reused = [
-            (30, Some((20, 5))),
-            (20, Some((99, 8))),
-            (30, Some((ROOT, 5))),
-        ];
-        assert_eq!(asked(&reused), (Ok(true), 3));
-        // The kernel was taking the parent off the table when it was read.
-        let leaving = [
-            (30, Some((20, 5))),
-            (20, Some((0, 2))),
-            (30, Some((ROOT, 5))),
-        ];
-        assert_eq!(asked(&leaving), (Ok(true), 3));
+    fn a_parent_that_ends_during_the_walk_leaves_its_child_within_the_leaders_tree() {
+        let led = |after: &[(u32, Task)]| climbed(after, led_by(ROOT, 2));
+        let (first, leader) = ((1, task(0, 1, 0)), (ROOT, task(1, ROOT, 2)));
+        let (child, adopted) = ((30, task(20, 7, 5)), (30, task(ROOT, 7, 5)));
+        // Nothing ended.
+        let parent = (20, task(ROOT, 7, 4));
+        assert_eq!(led(&[child, parent, leader, first]), Ok(true));
+        // The parent ended, or another process took its ID, or the kernel was taking it away.
+        assert_eq!(led(&[adopted, leader, first]), Ok(true));
+        for other in [task(1, 9, 8), task(1, 9, 5), task(0, 9, 4)] {
+            let after = [adopted, (20, other), leader, first];
+            assert_eq!(led(&after), Ok(true), "{other:?}");
+        }
+        // The leader ended too, and the child was handed to process 1.
+        assert_eq!(led(&[(30, task(1, 7, 5)), first]), Ok(false));
+        // An older process has the leader's ID.
+        let other = (ROOT, task(1, ROOT, 1));
+        assert_eq!(led(&[adopted, other, first]), Ok(false));
     }
 
     #[test]
-    fn an_id_that_another_process_took_during_the_walk_is_no_answer() {
-        // The next owner of the ID is read as the top of the tree.
-        let taken = [
-            (30, Some((20, 5))),
-            (20, Some((1, 2))),
-            (20, Some((1, 9))),
-            (30, Some((ROOT, 5))),
-        ];
-        assert_eq!(asked(&taken), (Ok(true), 4));
-        // It is a child of the process that asks, born in the same tick.
-        let circle = [
-            (30, Some((20, 5))),
-            (20, Some((30, 5))),
-            (30, Some((ROOT, 5))),
-        ];
-        assert_eq!(asked(&circle), (Ok(true), 3));
+    fn a_parent_that_ends_during_the_walk_leaves_its_child_in_the_groups_tree() {
+        let grouped = |after: &[(u32, Task)]| climbed(after, grouped(ROOT));
+        let first = (1, task(0, 1, 0));
+        let (child, adopted) = ((30, task(20, 7, 5)), (30, task(15, 7, 5)));
+        let member = task(1, ROOT, 3);
+        assert_eq!(grouped(&[child, (20, member), first]), Ok(true));
+        assert_eq!(grouped(&[adopted, (15, member), first]), Ok(true));
+        for other in [task(1, 9, 8), task(1, 9, 5), task(0, 9, 4)] {
+            let after = [adopted, (20, other), (15, member), first];
+            assert_eq!(grouped(&after), Ok(true), "{other:?}");
+        }
+        let elsewhere = (20, task(1, 9, 4));
+        assert_eq!(grouped(&[child, elsewhere, first]), Ok(false));
+        assert_eq!(grouped(&[]), Ok(false));
+        // A member took the parent's ID, and the child was handed to process 1.
+        let orphan = (30, task(1, 7, 5));
+        assert_eq!(grouped(&[orphan, (20, task(1, ROOT, 5)), first]), Ok(false));
     }
 
     #[test]
-    fn a_process_that_ended_or_runs_elsewhere_is_not_below_the_root() {
-        assert_eq!(asked(&[(30, None)]), (Ok(false), 1));
-        let elsewhere = [(30, Some((20, 5))), (20, Some((1, 2))), (20, Some((1, 2)))];
-        assert_eq!(asked(&elsewhere), (Ok(false), 3));
-        let gone = [(30, Some((20, 5))), (20, None), (30, None)];
-        assert_eq!(asked(&gone), (Ok(false), 3));
+    fn a_process_under_a_hidden_one_is_an_error_to_who_would_signal_it() {
+        let below = |hidden: u32| {
+            runs_below(30, ROOT, |pid| {
+                Ok(match pid {
+                    _ if pid == hidden => Seen::Hidden,
+                    30 => Seen::Here(task(20, 7, 5)),
+                    20 => Seen::Here(task(ROOT, 7, 4)),
+                    _ => Seen::Gone,
+                })
+            })
+        };
+        assert_eq!(below(0), Ok(true), "nothing is hidden");
+        assert!(
+            below(20).is_err_and(|why| why.contains("process 20, above process 30, is hidden"))
+        );
+        assert_eq!(below(30), Ok(false), "it is not ours to signal");
     }
 
     #[test]
-    fn parents_that_keep_ending_give_no_answer() {
-        let answer = below(30, ROOT, |pid| Ok((pid == 30).then_some((20, 5))));
-        assert!(answer.is_err_and(|why| why.contains("kept ending")));
+    fn a_leader_that_is_process_1_of_its_container_has_a_tree_as_any_other() {
+        let first = (1, task(0, 1, 3));
+        for processes in [
+            vec![(30, task(1, 30, 5)), first],
+            vec![(30, task(20, 30, 5)), (20, task(1, 20, 4)), first],
+        ] {
+            assert_eq!(climbed(&processes, led_by(1, 3)), Ok(true));
+            assert_eq!(climbed(&processes, grouped(1)), Ok(true));
+            assert_eq!(climbed(&processes, led_by(1, 2)), Ok(false));
+        }
     }
 }

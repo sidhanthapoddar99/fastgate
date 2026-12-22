@@ -126,11 +126,6 @@ pub struct PassInputs {
     /// Output roots named by the build tool. Generated files there are not
     /// observed as undeclared inputs. Explicit and tracked inputs still count.
     pub build_outputs: Vec<PathBuf>,
-    /// The folders of the target's own packages, where `folders` holds wider ones, such as Go's
-    /// modules, whose tests can read any file of the module. A key that a reads table narrows
-    /// counts these in place of `folders`, because the table names what the tests read beyond
-    /// them. Empty where `folders` are the packages' own.
-    pub packages: Vec<PathBuf>,
     /// Absolute files, read whole wherever they live. One that is not there counts by its absence,
     /// so a file that appears while the target runs keeps no pass.
     pub files: Vec<PathBuf>,
@@ -141,13 +136,6 @@ pub struct PassInputs {
     pub python: Option<PathBuf>,
     /// Which files that Git ignores the target can read.
     pub ignored: Ignored,
-    /// The target's own packages whose build may read files that the build tool does not name,
-    /// such as a Rust package with a build script or a proc macro. A reads table narrows the key
-    /// only when it holds an entry of each, the project's written promise of what it reads.
-    pub promised: Vec<String>,
-    /// Why the target may read files that neither these inputs nor a reads table can list, so a
-    /// table narrows nothing for it.
-    pub unlisted: Option<String>,
     /// Advisory for the first fresh invocation in a checkout. It never enters the pass key.
     pub warning: Option<String>,
     /// Whether the target may read any file that Git lists in its reach, because the language

@@ -7,8 +7,11 @@ use fastgate_store::checkout_lock::{self, Hold, Unlockable};
 use std::io::{self, Write};
 
 /// Shares the checkout's lock for a standalone run. `None` means the project is not in a Git
-/// checkout, so there is nothing to share.
-pub(in crate::commands::run) fn hold(checkout: &Checkout) -> Result<Option<Hold>, Failure> {
+/// checkout, so there is nothing to share. `again` gives the command that asks for the same work.
+pub(in crate::commands::run) fn hold(
+    checkout: &Checkout,
+    again: impl FnOnce() -> String,
+) -> Result<Option<Hold>, Failure> {
     let Ok(repo) = checkout.repo() else {
         return Ok(None);
     };
@@ -20,17 +23,44 @@ pub(in crate::commands::run) fn hold(checkout: &Checkout) -> Result<Option<Hold>
         );
     })
     .map(Some)
-    .map_err(unlockable)
+    .map_err(|why| unlockable(why, again))
 }
 
-fn unlockable(Unlockable { path, error }: Unlockable) -> Failure {
+fn unlockable(why: Unlockable, again: impl FnOnce() -> String) -> Failure {
+    let path = why.path.display();
+    let next = if why.passing {
+        again()
+    } else {
+        format!("ls -l {path}")
+    };
     Diagnostic::error(
         &code::CANNOT_START,
         format!(
-            "the checkout's lock {} could not be taken: {error}",
-            path.display()
+            "the checkout's lock {path} could not be taken: {}",
+            why.error
         ),
     )
-    .next(format!("ls -l {}", path.display()))
+    .next(next)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_whose_holder_could_not_be_told_asks_for_the_same_run_again() {
+        let next = |passing| {
+            let why = Unlockable {
+                path: "/r/.git/fastgate-checkout.lock".into(),
+                error: io::Error::other("no answer"),
+                passing,
+            };
+            let Failure(told) = unlockable(why, || "fastgate run quick".into());
+            told[0].next_command().map(str::to_owned)
+        };
+        assert_eq!(next(true).as_deref(), Some("fastgate run quick"));
+        let look = "ls -l /r/.git/fastgate-checkout.lock";
+        assert_eq!(next(false).as_deref(), Some(look));
+    }
 }

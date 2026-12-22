@@ -3,7 +3,7 @@
 use crate::process::owned;
 use fastgate_base::fs::{
     file::{id_at, id_from_file},
-    flock::{FileLock, open_lock_file_nonblocking},
+    flock::{FileLock, open_private_lock},
 };
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::{
@@ -118,13 +118,7 @@ impl Drop for SharedOutputLock {
 /// releases its lock through the kernel on process exit.
 fn take_shared_lock(path: &Path) -> io::Result<FileLock> {
     for _ in 0..4 {
-        let file = open_lock_file_nonblocking(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "shared output lock must be a plain file",
-            ));
-        }
+        let file = open_private_lock(path, "shared output lock must be a plain file")?;
         let held = id_from_file(&file)?;
         let lock = FileLock::try_exclusive(file).map_err(|why| match why {
             TryLockError::WouldBlock => io::Error::new(

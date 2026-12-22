@@ -1,5 +1,8 @@
 //! The inputs of a target at one moment, as its key holds them.
 
+mod to_worker;
+pub(super) use to_worker::SnapshotHandoff;
+
 use super::apart::Apart;
 use super::around::{self, Beside};
 use super::reach::{Allowed, Reach, reach};
@@ -341,6 +344,8 @@ impl Reader<'_> {
         if check.is_some() {
             // A check tool starts nothing but itself, unlike a command.
             beside.programs = &[];
+        } else {
+            beside.follow(loaded, target);
         }
         let same_place = fastgate_base::path::canonical(cwd).ok()
             == fastgate_base::path::canonical(&loaded.root).ok();
@@ -362,13 +367,10 @@ impl Reader<'_> {
         let PassInputs {
             folders,
             build_outputs,
-            packages: _,
             mut files,
             mut facts,
             python,
             ignored,
-            promised,
-            unlisted: _,
             warning,
             whole_reach,
         } = match check {
@@ -421,17 +423,17 @@ impl Reader<'_> {
         reach.count_data(listing.files().root(), &mut files, &mut facts)?;
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
+        let own = reach.unlisted.iter().filter(|(at, _)| *at >= steps.len());
+        let scripts = own.map(|(_, path)| path.as_path());
+        beside.count_scripts((listing.files().root(), &loaded.root), &steps, scripts)?;
         let all = computed || reach.needs_checkout || everything;
         let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
         facts.extend(super::always::facts(everything, listing)?);
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
-        let kind = (run, &ignored, promised.as_slice());
-        // A table can add reads, never remove lane inputs. An unavailable
-        // optional package graph therefore cannot weaken the boundary.
-        // Required build and doctest scans already returned errors above.
-        let spoken = table.and_then(|table| table_reads(table, target, kind));
+        // A table can add reads, never remove lane inputs.
+        let spoken = table.and_then(|table| table_reads(table, target, run));
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
@@ -751,14 +753,13 @@ fn found_in(
 }
 
 /// Adds what the reads table says the programs of a target read to its key: their globs join its
-/// reads, and what they look for joins its facts. Whether the table may narrow the key. A path
-/// looked for that is a link, or has one on the way, is an error, because what a program finds
-/// there can change while the kind stays.
+/// reads, and what they look for joins its facts. A path looked for that is a link, or has one on
+/// the way, is an error, because what a program finds there can change while the kind stays.
 fn counted(
     read: Reads<'_>,
     loaded: &Loaded,
     (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
-) -> Result<bool, Unkeyable> {
+) -> Result<(), Unkeyable> {
     let Some(looked) = looked(&loaded.root, &read.looks) else {
         let why = "a path that the reads table looks for is a link, or cannot be read";
         return Err(Unkeyable::new(why.to_owned()));
@@ -771,15 +772,14 @@ fn counted(
     };
     beside.reads.extend(read.globs.iter().map(pattern));
     facts.push(("looks".into(), looked));
-    Ok(read.narrows)
+    Ok(())
 }
 
-/// What the reads table says a target of `kind` reads. A target with a test database also reads what
-/// builds the database, which the table does not describe, so the table does not narrow its key.
+/// What the reads table says the programs of `target` read, when it speaks of them.
 fn table_reads<'t>(
     table: &'t Table,
     target: &str,
-    (run, ignored, promised): (&fastgate_workspace::config::Run, &Ignored, &[String]),
+    run: &fastgate_workspace::config::Run,
 ) -> Option<Reads<'t>> {
     let language = match &run.kind {
         RunKind::Rust(_) => Language::Rust,
@@ -790,11 +790,7 @@ fn table_reads<'t>(
         }
         _ => return None,
     };
-    let mut read = matches!(ignored, Ignored::OwnPackages)
-        .then(|| fastgate_reuse::whole::reads(table, language, promised))
-        .flatten()?;
-    read.narrows &= run.database.is_none();
-    Some(read)
+    fastgate_reuse::whole::reads(table, language)
 }
 
 /// One scope determines both pass content and the revisions checked during a run.

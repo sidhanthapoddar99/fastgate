@@ -10,25 +10,9 @@ use std::collections::BTreeSet;
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The state of each file and folder an answer rests on, by path.
 pub(crate) type Stamps = BTreeMap<PathBuf, Value>;
-
-/// Two writes within one tick of the file system's clock leave the same times, and two seconds
-/// cover the coarsest clock, which FAT has. A file this new when a call began may have changed
-/// after Cargo read it.
-const QUIET: Duration = Duration::from_secs(2);
-
-/// The moment before which a file must have had its last change, to be the one that a call
-/// beginning now reads. A clock before 1970 makes no file old enough.
-pub(crate) fn quiet_before_now() -> (i64, i64) {
-    let quiet = SystemTime::now().checked_sub(QUIET);
-    let since = quiet.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-    since.map_or((i64::MIN, 0), |at| {
-        (at.as_secs().cast_signed(), at.subsec_nanos().into())
-    })
-}
 
 /// Cargo's configs from `cwd` up and in the home that `given` places, with the files they include.
 /// `given` says what a variable holds for Cargo. One that is absent counts as absent, so one that

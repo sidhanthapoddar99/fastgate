@@ -92,14 +92,8 @@ pub fn stamp(path: &Path) -> io::Result<Stamp> {
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
     let id = crate::fs::file::id_following(path)?;
     let written = std::fs::metadata(path)?.modified()?;
-    let since = written
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
-    Ok(Stamp {
-        id,
-        changed: (seconds, i64::from(since.subsec_nanos())),
-    })
+    let changed = crate::time::unix(written).unwrap_or_default();
+    Ok(Stamp { id, changed })
 }
 
 /// Whether this system can start another program in this process's stead, keeping its terminal.

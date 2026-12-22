@@ -3,7 +3,7 @@
 
 use super::table::{self, Task};
 use fastgate_base::bounded_io;
-use fastgate_base::proc::stat_path;
+use fastgate_base::proc::{self, Seen, stat_path};
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 mod ancestry;
 mod tree;
 
+use ancestry::{climb, grouped, led_by, runs_below};
 pub use tree::{presence, sweep};
 
 pub fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
@@ -32,17 +33,7 @@ pub fn within(group: Option<(u32, u64)>) -> Result<bool, String> {
     let Some((leader, started)) = group else {
         return Ok(false);
     };
-    let mut pid = std::process::id();
-    while let Some(task) = task_of(pid)? {
-        if pid == leader {
-            return Ok(!task.zombie && task.started == started);
-        }
-        if task.parent < 2 {
-            break;
-        }
-        pid = task.parent;
-    }
-    Ok(false)
+    climb(std::process::id(), look, led_by(leader, started))
 }
 
 pub fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
@@ -89,25 +80,8 @@ pub fn descendants() -> Result<std::collections::BTreeSet<u32>, String> {
 /// Whether process `pid`, or one of its ancestors read through each one's start, runs in process
 /// group `group`: what a group unit holds, the processes that run in its group and the trees they
 /// start, even those that left it for a group of their own.
-pub fn in_group_tree(mut pid: u32, group: u32) -> Result<bool, String> {
-    let mut birth = u64::MAX;
-    let mut seen = std::collections::BTreeSet::new();
-    while seen.insert(pid)
-        && let Some(task) = task_of(pid)?
-    {
-        if task.started > birth {
-            break;
-        }
-        if task.group == group as i32 {
-            return Ok(true);
-        }
-        if task.parent < 2 {
-            break;
-        }
-        birth = task.started;
-        pid = task.parent;
-    }
-    Ok(false)
+pub fn in_group_tree(pid: u32, group: u32) -> Result<bool, String> {
+    climb(pid, look, grouped(group))
 }
 
 /// A group whose every process has ended has stopped working.
@@ -169,7 +143,7 @@ pub fn signal_descendants_best_effort(
     let me = std::process::id();
     signal_candidates(candidates, me, |pid| {
         signal_pinned(pid, sig, "cannot be signalled", |_| {
-            ancestry::has_ancestor(pid, me)
+            runs_below(pid, me, look)
         })
     })
 }
@@ -216,6 +190,11 @@ fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
             entry => entry,
         })
         .collect()
+}
+
+fn look(pid: u32) -> Result<Seen<Task>, String> {
+    let read = |path: &_| bounded_io::text(path).map(String::into_bytes);
+    proc::look(pid, read, Task::parse)
 }
 
 fn task_of(pid: u32) -> Result<Option<Task>, String> {

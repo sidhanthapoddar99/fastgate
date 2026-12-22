@@ -1,10 +1,12 @@
 //! Identity of an opened file or directory. No file bytes are read.
 
+use crate::time::unix;
 #[cfg(unix)]
 use std::fs;
 use std::fs::{File, Metadata};
 use std::io;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 /// Device and inode on Unix, volume serial number and handle file index on Windows.
 #[derive(
@@ -129,16 +131,14 @@ pub fn is_link(meta: &Metadata) -> bool {
 #[cfg(windows)]
 pub fn is_link(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    meta.file_attributes() & super::windows_rules::FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// Open a Windows file or directory for metadata or reading, with explicit reparse handling.
 #[cfg(windows)]
 pub fn open_windows(path: &Path, read: bool, follow: bool) -> io::Result<File> {
+    use super::windows_rules::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
     use std::os::windows::fs::OpenOptionsExt;
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     let mut options = File::options();
     if read {
         options.read(true);
@@ -235,12 +235,24 @@ pub fn stamped_now() -> (i64, i64) {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let since = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
-        (seconds, i64::from(since.subsec_nanos()))
+        unix(SystemTime::now()).unwrap_or_default()
     }
+}
+
+/// Two writes within one tick of the file system's clock leave the same times. So a file vouches
+/// for its bytes only once its times are older than this, as Git treats a file that is as new as
+/// its index. Two seconds cover the coarsest clock, which FAT has.
+pub const QUIET: Duration = Duration::from_secs(2);
+
+/// The moment [`QUIET`] before `now`. A clock before 1970 makes nothing quiet. On Windows
+/// [`modified`] counts from 1601, so by that time nothing is quiet either.
+pub fn quiet_before(now: SystemTime) -> (i64, i64) {
+    now.checked_sub(QUIET).map_or((i64::MIN, 0), time_of)
+}
+
+/// Whole seconds and nanoseconds since 1970. A time before 1970 lies before every file's time.
+pub fn time_of(at: SystemTime) -> (i64, i64) {
+    unix(at).unwrap_or((i64::MIN, 0))
 }
 
 /// Unix permissions and type, or Windows file attributes.
@@ -331,6 +343,16 @@ mod tests {
             let meta = std::fs::metadata(&path).expect("meta");
             assert!(changed(&meta).expect("change time") >= before);
         }
+    }
+
+    #[test]
+    fn a_file_is_quiet_two_seconds_after_its_times_and_never_by_a_clock_before_1970() {
+        use std::time::UNIX_EPOCH;
+        let at = |secs, nanos| UNIX_EPOCH + Duration::new(secs, nanos);
+        assert_eq!(quiet_before(at(100, 7)), (98, 7));
+        assert_eq!(quiet_before(at(2, 0)), (0, 0));
+        assert_eq!(quiet_before(at(1, 0)), (i64::MIN, 0));
+        assert_eq!(time_of(UNIX_EPOCH - QUIET), (i64::MIN, 0));
     }
 
     #[test]

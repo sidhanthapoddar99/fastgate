@@ -4,6 +4,7 @@
 use super::super::Answers;
 use crate::database::{Databases, Session};
 use fastgate_base::env::LaunchEnv;
+use fastgate_base::test_git::git;
 use fastgate_cache::files::Files;
 use fastgate_store::Home;
 use fastgate_workspace::git::Repo;
@@ -40,12 +41,8 @@ fn look(dir: &std::path::Path) -> Arc<Files> {
     let root = dir.join("repo");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("m.sql"), "-- one\n").unwrap();
-    let path = crate::verdict_cache::test_path::host();
-    for args in [&["init", "-q"][..], &["add", "--", "."]] {
-        let mut git = fastgate_base::test_git::command(&root);
-        git.args(args).env("PATH", &path);
-        assert!(git.status().unwrap().success());
-    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "--", "."]);
     let repo = Repo::open(&root).unwrap();
     let until = Instant::now() + Duration::from_secs(10);
     let files = Files::look(&repo, &dir.join("index"), &Default::default(), until);

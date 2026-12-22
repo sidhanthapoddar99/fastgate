@@ -27,7 +27,7 @@ mod reasons;
 pub(super) mod search;
 
 use fastgate_base::fs::{atomic, file, flock, regular};
-use fastgate_base::time::{millis, now_ms};
+use fastgate_base::time::{millis, now_ms, unix_ms};
 use fastgate_run::placement::Lane;
 use fastgate_workspace::config::Run;
 use key::Key;
@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// The most lanes one project has.
 const MOST: u32 = 4;
@@ -188,8 +188,7 @@ impl Lanes {
     /// When a run last took the lane, in milliseconds of Unix time.
     fn used_at(&self, number: u32) -> Option<u64> {
         let lock = fs::metadata(self.dir(number).join(LOCK)).ok()?;
-        let age = lock.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-        Some(millis(age))
+        unix_ms(lock.modified().ok()?)
     }
 
     /// Takes a lane no run has and whose key `checkout` agrees with: one that it used before, else
