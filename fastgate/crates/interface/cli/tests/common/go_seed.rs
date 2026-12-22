@@ -207,17 +207,19 @@ fn prune(root: &Path, kept: &Path) {
         if !other || recipe(&path) == recipe(kept) || !path.is_dir() {
             continue;
         }
-        let Ok(held) = File::options()
-            .create(true)
-            .append(true)
-            .open(path.with_extension("lock"))
-        else {
-            continue;
-        };
-        if held.try_lock().is_ok() {
-            discard(root, &path);
-        }
-        drop(held);
+        discard_unread(root, &path);
+    }
+}
+
+/// Removes the seed at `path`, unless a test reads it. The other library's publisher prunes too, so
+/// the seed can be gone by the time its lock comes.
+fn discard_unread(root: &Path, path: &Path) {
+    let lock = path.with_extension("lock");
+    let Ok(held) = File::options().create(true).append(true).open(lock) else {
+        return;
+    };
+    if held.try_lock().is_ok() && path.is_dir() {
+        discard(root, path);
     }
 }
 
@@ -389,6 +391,17 @@ fn a_new_seed_removes_the_old_ones_no_test_reads() {
     for left in [read, kept, beside] {
         assert!(left.join("00/sample-d").is_file(), "{}", left.display());
     }
+}
+
+/// Two publishers can both list an old seed before either removes it.
+#[test]
+fn a_seed_that_another_publisher_removed_first_is_no_fault() {
+    let root = tempfile::tempdir_in(DISK).unwrap();
+    let seed = root.path().join("go-stdlib-old-trimmed");
+    fs::create_dir_all(&seed).unwrap();
+    discard_unread(root.path(), &seed);
+    assert!(!seed.exists());
+    discard_unread(root.path(), &seed);
 }
 
 /// While another test builds the ordinary library, one that needs the trimmed library goes on.

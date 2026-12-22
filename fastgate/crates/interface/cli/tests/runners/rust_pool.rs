@@ -354,10 +354,12 @@ fn a_target_takes_its_lent_slots_back_for_its_doctests_while_another_still_has_c
 fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
     let capped = sleepers(4, 2);
     let sample = workspace(
-        "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [step.wait]\ncommand = ['sh', '-c', 'until [ -e case-marks/sleep-0 ]; do sleep 0.05; done']\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
-         [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
+        &format!(
+            "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n{}\
+             [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
+             [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
+            step_until("wait", &["case-marks/sleep-0"]),
+        ),
         &[("quick", AFTER_ONE), ("capped", capped.as_str())],
     );
     let (doc, exit) = run(&sample, &["quick", "capped"]);

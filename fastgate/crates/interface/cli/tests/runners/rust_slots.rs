@@ -414,10 +414,10 @@ fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
     };
     let config = format!(
         "[share]\ncpu = '2'\n\
-         [step.built]\ncommand = ['sh', '-c', 'until [ -e case-marks/quick ]; do sleep 0.05; done']\n\
-         [step.wanted]\ncommand = ['sh', '-c', 'until [ -e case-marks/long ]; do sleep 0.05; done']\n\
-         {}{}[target.third]\nrunner = 'command'\nneeds = ['wanted']\n\
+         {}{}{}{}[target.third]\nrunner = 'command'\nneeds = ['wanted']\n\
          command = ['sh', '-c', 'touch case-marks/third']\n",
+        step_until("built", &["case-marks/quick"]),
+        step_until("wanted", &["case-marks/long"]),
         rust("long", "threads = 2\nneeds = ['built']\n"),
         rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
     );
@@ -476,8 +476,9 @@ fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
 
 /// The step ends once `late` builds, so a target that needs it asks for its turn to build only
 /// while another has it. It holds half the run's threads, which that target then starts on.
-const LATE_BUILDS: &str = "[step.late]\n\
-     command = ['sh', '-c', 'until [ -e late-builds ]; do sleep 0.05; done']\n";
+fn late_builds() -> String {
+    step_until("late", &["late-builds"])
+}
 
 /// `borrower` lends both its slots while it waits for its turn to build, and the two slow cases of
 /// `atail` start there while the other package of `atail` still builds. They end only once both
@@ -486,7 +487,8 @@ const LATE_BUILDS: &str = "[step.late]\n\
 #[test]
 fn a_target_whose_own_slots_are_in_use_goes_on_on_the_free_slots_of_another() {
     let config = format!(
-        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}",
+        "[share]\ncpu = '4'\n{}{}{}",
+        late_builds(),
         apart("atail", "'atail', 'late'", 2, "threads = 2\n"),
         apart("borrower", "'borrower'", 1, "needs = ['late']\n"),
     );
@@ -530,7 +532,8 @@ fn a_target_whose_own_slots_are_in_use_goes_on_on_the_free_slots_of_another() {
 #[test]
 fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
     let config = format!(
-        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}{}",
+        "[share]\ncpu = '4'\n{}{}{}{}",
+        late_builds(),
         apart("first", "'first', 'late'", 2, "threads = 2\n"),
         apart("second", "'second'", 1, "needs = ['late']\n"),
         apart(
