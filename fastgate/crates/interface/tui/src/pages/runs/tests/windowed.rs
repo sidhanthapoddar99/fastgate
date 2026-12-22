@@ -103,3 +103,24 @@ fn enter_opens_a_run_past_the_newest_the_document_lists() {
     };
     assert_eq!(run.id, format!("w{}", RUNS - 1));
 }
+
+#[test]
+fn a_failure_text_of_the_window_has_no_colour_codes_in_the_list_and_in_the_run() {
+    let mut doc = story();
+    let c = commands(&mut doc);
+    let failed = |r: &&fastgate_status::CommandRun| !r.failures.is_empty();
+    let mut run = c.runs.iter().find(failed).expect("a failed run").clone();
+    run.failures.truncate(1);
+    let first = &mut run.failures[0];
+    first.why = Some("\u{1b}[31mexpected 1\u{1b}[0m, got 2".into());
+    first.cause = vec!["#x1B[31mexpected 1#x1B[0m, got 2".into()];
+    c.runs = vec![run];
+    let mut s = Stage::new(doc);
+    s.press("2");
+    let list = s.screen(160, 48);
+    s.press("enter");
+    for screen in [list, s.screen(160, 48)] {
+        assert!(screen.contains("expected 1, got 2"), "{screen}");
+        assert!(!screen.contains("[31m"), "{screen}");
+    }
+}
