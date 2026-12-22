@@ -114,6 +114,15 @@ pub fn relative_entry(search: &OsStr) -> bool {
     std::env::split_paths(search).any(|dir| dir.is_relative())
 }
 
+/// Whether the system's search goes past `path` because no program is there. It asks what every
+/// start asks and opens nothing, so it may be asked of a folder fastgate never opens.
+pub fn passed_by(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(metadata) => !(metadata.is_file() && native(path, &metadata)),
+        Err(e) => passed_over(e.kind()),
+    }
+}
+
 pub fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && native(path, &metadata))
 }

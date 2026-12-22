@@ -923,7 +923,7 @@ mod recording {
     }
 
     #[test]
-    fn s3_forbidden_path_entry_and_linked_parent_are_rejected_before_stat() {
+    fn s3_a_program_behind_a_forbidden_name_is_never_shared_and_a_folder_without_it_is_a_miss() {
         let dir = tempfile::tempdir().unwrap();
         let forbidden_dir = dir.path().join(".env");
         let real_bin = dir.path().join("bin");
@@ -937,9 +937,12 @@ mod recording {
             format!("{}:{}", forbidden_dir.display(), real_bin.display()),
         );
         let query = ToolQuery::new("cargo", ["-vV"], dir.path());
+        let found = resolve_tool(&query, &env).map(|tool| tool.found_path);
+        assert_eq!(found, Some(real_bin.join("cargo")), "no cargo is there");
+        make_compiled_executable(&forbidden_dir.join("cargo"));
         assert!(
             resolve_tool(&query, &env).is_none(),
-            "forbidden PATH entry ahead of real tool must decline sharing before stating it"
+            "a program in a forbidden folder ahead of the real tool must decline sharing"
         );
 
         let secret_parent = dir.path().join(".env.local");
