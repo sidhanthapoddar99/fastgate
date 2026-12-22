@@ -293,3 +293,19 @@ fn a_unit_that_may_choose_its_tests_by_the_last_run_is_never_answered() {
     always.runs_again("nothing changed");
     always.runs_again("nothing changed again");
 }
+
+/// Nothing can answer for such a unit in a run that only keeps its pass, so the look before the
+/// queue leaves it out. The look of the whole checkout costs a large project the most of all.
+#[test]
+fn a_run_that_only_keeps_the_pass_does_not_look_for_one_before_the_queue() {
+    let always = Always::new();
+    let doc = always.json(&["run", "scan", "probe", "--keeps-always", "--json"], 0);
+    let stages = doc["stages"].as_array().unwrap();
+    let looks = |process: &str| {
+        let snapshot = |row: &&Value| row["name"] == "cache_before_snapshot";
+        let rows = stages.iter().filter(snapshot);
+        rows.filter(|row| row["process"] == process).count()
+    };
+    assert_eq!(looks("starter"), 0, "{doc:#}");
+    assert_eq!(looks("coordinator"), 2, "{doc:#}");
+}

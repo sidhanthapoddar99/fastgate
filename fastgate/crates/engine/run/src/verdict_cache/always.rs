@@ -64,7 +64,7 @@ impl Run<'_> {
     }
 
     /// Whether a matching pass of `target` is only kept for a later gate, and answers nothing here.
-    pub(super) fn only_keeps(&self, target: &str) -> bool {
+    pub fn only_keeps(&self, target: &str) -> bool {
         self.always != Always::Answers && self.always_runs(target)
     }
 

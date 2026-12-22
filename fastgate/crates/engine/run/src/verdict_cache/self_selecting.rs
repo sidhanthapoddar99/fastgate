@@ -90,8 +90,8 @@ pub(super) fn choices(words: &[&str], own: bool) -> Vec<String> {
 }
 
 /// Whether `choice`, one of the [`choices`] of `words`, follows an earlier run, which nothing in the
-/// checkout or in Git shows. An option of `fastgate last` does not: that command shows the last run
-/// and starts no test. `words` can hold more than one command, so each place of the option counts.
+/// checkout or in Git shows. `fastgate last --failed` does not: it shows the last failure and starts
+/// no test. `words` can hold more than one command, so each place of the option counts.
 pub(super) fn follows_last_run(choice: &str, words: &[&str]) -> bool {
     let shown = |at: usize| {
         let before = words[..at].iter().rposition(|word| !word.starts_with('-'));
@@ -100,7 +100,7 @@ pub(super) fn follows_last_run(choice: &str, words: &[&str]) -> bool {
         })
     };
     let mut places = (0..words.len()).filter(|&at| words[at] == choice);
-    LAST_RUN.contains(&name(choice)) && !places.all(shown)
+    LAST_RUN.contains(&name(choice)) && !(choice == "--failed" && places.all(shown))
 }
 
 /// An option without its value.
@@ -185,6 +185,7 @@ mod tests {
             ),
             (&["fastgate", "last", "--failed", "ctest", "--failed"], true),
             (&["last", "--failed"], true),
+            (&["fastgate", "last", "--lf"], true),
             (&["vitest", "--changed"], false),
             (&["git", "status"], false),
         ] {
