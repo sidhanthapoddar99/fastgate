@@ -13,6 +13,7 @@
           "required": [
             "result",
             "active_runs",
+            "kept_services",
             "items",
             "left"
           ],
@@ -29,7 +30,12 @@
             "active_runs": {
               "type": "integer",
               "minimum": 0,
-              "description": "Queue entries that are live or cannot be read. Uninstall removes nothing while any is there."
+              "description": "Runs that hold or wait for a share of this machine, and entries that cannot be read. Uninstall removes nothing while any is there."
+            },
+            "kept_services": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Services that a resource prepared and keeps for later runs. Uninstall removes nothing while any is there; `fastgate resources gc` releases them."
             },
             "items": {
               "type": "array",

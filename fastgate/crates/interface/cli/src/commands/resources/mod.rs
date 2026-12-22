@@ -98,7 +98,7 @@ fn command() -> Command {
         .subcommand(Command::new("status").about("Show registered leases without starting any commands")
             .long_about("List this home's resource reservations from the queue without running any resource command."))
         .subcommand(Command::new("gc").about("Reclaim resources of retired workers")
-            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation."))
+            .long_about("Run recorded cleanup only after the worker retires and the original inputs and tools are verified. A failed cleanup keeps the reservation. It covers every project and checkout of this account, not only this one. Each release takes one free thread and does not wait for it: with none free the command exits 3 and that service stays, so run it again when `fastgate queue` shows a free thread."))
 }
 
 fn fault(why: impl Into<String>) -> Diagnostic {

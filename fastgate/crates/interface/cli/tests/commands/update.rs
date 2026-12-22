@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const RELEASES: &str = "FASTGATE_RELEASES";
+pub(super) const RELEASES: &str = "FASTGATE_RELEASES";
 
 /// The version in use with its last number raised by `by`.
-fn later(by: u64) -> String {
+pub(super) fn later(by: u64) -> String {
     let have = product_version();
     let (rest, patch) = have.rsplit_once('.').expect("three numbers");
     let patch: u64 = patch.parse().expect("a number");
@@ -28,7 +28,7 @@ fn archive() -> String {
 }
 
 /// A folder laid out as GitHub's releases.
-struct Releases {
+pub(super) struct Releases {
     dir: tempfile::TempDir,
     listed: Vec<String>,
 }
@@ -42,13 +42,13 @@ impl Releases {
         }
     }
 
-    fn with(version: &str) -> Self {
+    pub(super) fn with(version: &str) -> Self {
         let mut releases = Self::new();
         releases.add(version, version);
         releases
     }
 
-    fn source(&self) -> String {
+    pub(super) fn source(&self) -> String {
         format!("file://{}", self.dir.path().display())
     }
 
@@ -94,7 +94,20 @@ impl Releases {
     }
 }
 
-/// A copy of the program in a folder of its own, as the installer puts it.
+/// The program copied into a folder of its own, as the installer puts it.
+pub(super) fn copied() -> (tempfile::TempDir, PathBuf) {
+    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a folder");
+    let program = bin.path().join("fastgate");
+    // A copy made in this process could stay open for writing in a command that another test
+    // starts meanwhile, and the system starts no such file.
+    let copied = Command::new("cp")
+        .args([Path::new(env!("CARGO_BIN_EXE_fastgate")), &program])
+        .status();
+    assert!(copied.expect("cp starts").success());
+    (bin, program)
+}
+
+/// A copy of the program and an account that uses it.
 struct Installed {
     sample: Sample,
     bin: tempfile::TempDir,
@@ -107,14 +120,7 @@ impl Installed {
     }
 
     fn of(sample: Sample) -> Self {
-        let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("a folder");
-        let program = bin.path().join("fastgate");
-        // A copy made in this process could stay open for writing in a command that another test
-        // starts meanwhile, and the system starts no such file.
-        let copied = Command::new("cp")
-            .args([Path::new(env!("CARGO_BIN_EXE_fastgate")), &program])
-            .status();
-        assert!(copied.expect("cp starts").success());
+        let (bin, program) = copied();
         Self {
             sample,
             bin,
