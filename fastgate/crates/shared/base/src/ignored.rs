@@ -26,7 +26,9 @@ pub const CARGO_LOCKS: [&str; 2] = [".cargo-build-lock", ".cargo-lock"];
 pub fn build_state(path: &Path) -> bool {
     path.ancestors().skip(1).any(|folder| {
         let own = path.strip_prefix(folder).unwrap_or(path).components();
-        let own: Vec<_> = own.filter_map(|name| name.as_os_str().to_str()).collect();
+        // A name that is no text is none of the known ones.
+        let own: Option<Vec<_>> = own.map(|name| name.as_os_str().to_str()).collect();
+        let Some(own) = own else { return false };
         let holds = |name: &&str| folder.join(name).is_file();
         match own.as_slice() {
             [CARGO_MARKER] => true,
