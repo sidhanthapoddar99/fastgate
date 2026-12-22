@@ -597,6 +597,7 @@ fn targets(
     let alone = || fastgate_lang_rust::jobs::Funding {
         member: work.run_id.to_owned(),
         width: most,
+        part: most,
         place: 0,
         alone: true,
         allowance,

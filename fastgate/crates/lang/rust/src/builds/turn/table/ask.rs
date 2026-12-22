@@ -19,8 +19,8 @@ pub(crate) struct Room {
 pub(crate) enum Long {
     /// A Cargo call of at most `width` compiler jobs, which needs the run's one build turn. It
     /// runs at a low priority beside the cases, so it takes no slot. A call that also runs what it
-    /// builds, as one of doctests, takes a slot for each job: at most `slots`, and as few as are
-    /// free when it starts.
+    /// builds, as one of doctests, takes a slot for each job: at most `slots`, and no less than
+    /// half of what the end of the cases could give it.
     Build {
         width: u32,
         slots: u32,

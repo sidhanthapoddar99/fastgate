@@ -34,6 +34,7 @@
 | a whole target, with its wait in the queue | `60m` | the target stops with exit 3, because it has no result | `timeout` on the target |
 
 - Every built-in test runner reports cases, and so does a `command` target with `per-file` or `junit = true`.
+- The `timeout` of a Rust target runs while any of its cases runs, and from 0.6.2 its short cases can wait then for longer ones of the run's other targets, so give a target that comes near its limit a longer `timeout`.
 - A language can have its own case limit: `[rust.test] budget`, `[go.test] budget`, `[python.test] budget`, and `[typescript.test] budget` for Vitest, Jest and Bun. It beats `[test] budget`.
 - Write a time as whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`.
 - Tell the user when you raise a limit, because a slow case fails on purpose.

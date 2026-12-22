@@ -13,14 +13,15 @@ pub const JOB_BYTES: u64 = 2 << 30;
 const CHECK_JOB_BYTES: u64 = 1 << 30;
 const JOBS: &str = "CARGO_BUILD_JOBS";
 
-/// Caps `CARGO_BUILD_JOBS` at what the share's memory funds, when the run is one queue job or the
-/// share says what memory the run has. A smaller positive value the checkout or its environment asks
-/// for stays.
-pub fn limit(share: &dyn Share, queue_job: bool, env: &mut BTreeMap<String, String>) {
+/// Caps `CARGO_BUILD_JOBS` at the target's `part` of the run's threads and at what the share's
+/// memory funds, when the run is one queue job or the share says what memory the run has. A smaller
+/// positive value the checkout or its environment asks for stays.
+pub fn limit(share: &dyn Share, queue_job: bool, part: u32, env: &mut BTreeMap<String, String>) {
     if !queue_job && share.allowance().is_none() {
         return;
     }
-    let width = funded(share.width(), share.allowance().map(|all| all.memory));
+    let width = share.width().min(part);
+    let width = funded(width, share.allowance().map(|all| all.memory));
     // Stay within this job's grant even if a checkout or its environment asks for more.
     let jobs = env.get(JOBS).map_or(width, |configured| {
         asked(configured).map_or(width, |jobs| jobs.min(width))
@@ -55,6 +56,9 @@ pub struct Funding {
     /// The target's place in the order the run started its targets. Of the builds that wait, the
     /// first goes next.
     pub place: u32,
+    /// The threads each of its cases is told it may use, such as for a Cargo call of its own: the
+    /// target's part of the run's threads.
+    pub part: u32,
     /// Whether no other target runs beside this one, so its build has nobody to leave room for.
     pub alone: bool,
     /// The memory that the run's builds and cases share, when a lease says it.

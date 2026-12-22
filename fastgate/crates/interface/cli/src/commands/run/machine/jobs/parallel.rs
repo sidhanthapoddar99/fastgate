@@ -171,6 +171,19 @@ fn named(cap: u32, width: u32, granted: u32) -> u32 {
     cap.min(width).min(granted).max(1)
 }
 
+/// The threads that a suite is told of the `threads` it would get, when it holds `slots` of the run's.
+/// A pool of few workers holds fewer slots than it has threads. The queue may charge the run for no
+/// more than its grant and what is held, so of the rest the suite is told what is [`named`].
+fn told(threads: u32, slots: u32, (width, granted): (u32, u32)) -> u32 {
+    named(threads, width, granted).max(slots)
+}
+
+/// The part of the run's `threads` for the cases of each of `targets` Rust targets. A case may call
+/// Cargo itself, and those of every target may do so at once.
+fn part(threads: u32, targets: usize) -> u32 {
+    (threads / u32::try_from(targets).unwrap_or(u32::MAX).max(1)).max(1)
+}
+
 #[cfg(test)]
 #[test]
 fn a_rust_target_names_no_thread_that_its_run_can_lose() {
@@ -178,6 +191,16 @@ fn a_rust_target_names_no_thread_that_its_run_can_lose() {
     assert_eq!(named(u32::MAX, 3, 6), 3, "the run gave three back");
     assert_eq!(named(2, 8, 6), 2);
     assert_eq!(named(u32::MAX, 0, 6), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn a_suite_is_told_no_borrowed_thread_that_it_holds_no_slot_for() {
+    let borrowed = (12, 8);
+    assert_eq!(told(12, 2, borrowed), 8, "a pool of two workers");
+    assert_eq!(told(12, 10, borrowed), 10, "the run stays charged for ten");
+    assert_eq!(told(12, 12, borrowed), 12, "a suite of a slot a thread");
+    assert_eq!(told(6, 2, borrowed), 6, "within the grant");
 }
 
 impl Driver<'_, '_> {
@@ -476,6 +499,7 @@ impl Driver<'_, '_> {
         ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let config = &self.work.loaded.config;
+        let rust_part = self.rust_part(batch);
         let allowance = batch.allowance;
         let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
         // Memory that may still be in use is never given out again, so no target starts, a Rust
@@ -570,6 +594,7 @@ impl Driver<'_, '_> {
                     build: super::super::is_rust(&config.runs[id.run_name()].kind).then_some(
                         crate::frame::worker::BuildShare {
                             threads: batch.most,
+                            part: rust_part,
                             place: batch.places[id],
                         },
                     ),
@@ -754,6 +779,10 @@ impl Driver<'_, '_> {
         });
         let mut widths =
             fastgate_run::width::split(batch.width, &active, parallel, suites, backfill);
+        let run = (batch.width, self.lease.threads());
+        for (id, threads) in &mut widths {
+            *threads = told(*threads, self.slots(id, *threads), run);
+        }
         widths.extend(self.rust_widths(batch, rust));
         widths
     }
@@ -778,6 +807,19 @@ impl Driver<'_, '_> {
         };
         let more = (batch.width as usize).saturating_sub(running);
         ready.take(more).map(named).collect()
+    }
+
+    /// The [`part`] of a Rust target that starts now, beside those that run or still wait.
+    fn rust_part(&self, batch: &Batch) -> u32 {
+        let left = |id: &&JobId| {
+            let state = batch.graph.state(id);
+            self.is_rust(id) && matches!(state, Some(State::Ready | State::Submitted))
+        };
+        let targets = match self.parallel_for(batch) {
+            true => batch.graph.nodes().filter(left).count(),
+            false => 1,
+        };
+        part(named(u32::MAX, batch.width, self.lease.threads()), targets)
     }
 
     /// Keeps what the shared steps made, for the leaves that need them, and gives back their slots.

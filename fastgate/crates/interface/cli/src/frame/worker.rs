@@ -269,6 +269,8 @@ pub(crate) enum LogDirectory {
 pub(crate) struct BuildShare {
     /// The most threads the whole run may get. The table of its slots says how many it has now.
     pub threads: u32,
+    /// The target's part of the run's threads, which each of its cases is told it may use.
+    pub part: u32,
     /// The target's place in the run's order, which has the longest target first. Of the builds that
     /// wait, the first goes next.
     pub place: u32,
@@ -280,6 +282,7 @@ impl TargetJob {
         self.build.map(|build| fastgate_lang_rust::jobs::Funding {
             member: self.run.as_str().to_owned(),
             width: build.threads,
+            part: build.part,
             place: build.place,
             // A target that is alone in its run needs no coordinator, and so no worker.
             alone: false,

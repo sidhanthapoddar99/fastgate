@@ -206,6 +206,34 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     );
 }
 
+/// Any case may call Cargo itself, and every case of the run may do so at once. So a case is told its
+/// target's even part of the run's threads, and that of a run's only target is told all of them.
+#[test]
+fn a_case_is_told_its_targets_part_of_the_runs_threads() {
+    let case = r#"#[test] fn told() {
+    let of = |name| std::env::var(name).unwrap();
+    let said = format!("{} {}", of("CARGO_BUILD_JOBS"), of("RUST_TEST_THREADS"));
+    std::fs::write(concat!("../told-", env!("CARGO_PKG_NAME")), said).unwrap();
+}
+"#;
+    let sample = workspace(
+        "[share]\ncpu = '4'\n\
+         [target.one]\nrunner = 'rust'\npackages = ['one']\n\
+         [target.two]\nrunner = 'rust'\npackages = ['two']\n",
+        &[("one", case), ("two", case)],
+    );
+    let told = |name: &str| {
+        let file = sample.dir.path().join(format!("told-{name}"));
+        fs::read_to_string(file).expect("the case ran")
+    };
+    let (doc, exit) = run(&sample, &["one", "two"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!((told("one"), told("two")), ("2 2".into(), "2 2".into()));
+    let (doc, exit) = run(&sample, &["one", "--no-cache"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(told("one"), "4 4");
+}
+
 /// `slow`'s build script gives Cargo three seconds to link `quick`'s tests, and then tells `slow`'s
 /// test whether `quick`'s case ran. No case of a target starts before its build ended: a case may
 /// call Cargo itself, and it would wait for that build's lock with its own time running.

@@ -276,8 +276,9 @@ impl Table {
                     jobs,
                 }
             }
-            // A call that runs doctests goes on as long as they do, so it starts on what is free
-            // now. If it waited for its whole width, no case of the run could start meanwhile.
+            // A call that runs doctests keeps the turn and the width it starts with until they end.
+            // So it waits for half of what it could get once no case runs, as a suite of a fixed
+            // width does. What a suite holds may stay in use for long, so it does not count.
             Long::Build {
                 width,
                 slots,
@@ -285,8 +286,11 @@ impl Table {
                 beside,
                 ..
             } => {
-                let width = width.min(slots).min(free.slots);
-                let jobs = build_jobs(width, free.bytes, (each, beside));
+                let jobs = |free: Room| {
+                    build_jobs(width.min(slots).min(free.slots), free.bytes, (each, beside))
+                };
+                let least = jobs(self.free(false)).div_ceil(2);
+                let jobs = Some(jobs(free)).filter(|jobs| *jobs >= least)?;
                 Room {
                     slots: jobs,
                     bytes: u64::from(jobs) * each,

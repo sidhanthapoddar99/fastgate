@@ -370,10 +370,11 @@ fn a_compiler_job_goes_first_where_it_fits() {
     assert!(starts(&mut table, "a", either));
 }
 
-/// A call that runs doctests starts on what is free, however long the rest stays in use, so the
-/// cases of the other targets go on.
+/// A call that runs doctests keeps the width it starts with and holds the run's one build turn, so it
+/// waits for half of what the end of the cases could give it. Then it starts on what is free, and
+/// the cases of the other targets go on.
 #[test]
-fn doctests_start_on_the_slots_and_the_memory_that_are_free() {
+fn doctests_start_once_half_of_what_they_can_get_is_free() {
     let calls = |memory, running| {
         let mut table = table(memory, 8);
         for _ in 0..running {
@@ -383,22 +384,40 @@ fn doctests_start_on_the_slots_and_the_memory_that_are_free() {
         room.map(|room| (room.jobs, room.slots))
     };
     assert_eq!(calls(64 * GIB, 0), Some((8, 8)));
-    assert_eq!(calls(64 * GIB, 5), Some((3, 3)));
-    assert_eq!(calls(64 * GIB, 8), None, "no slot is free");
+    assert_eq!(calls(64 * GIB, 4), Some((4, 4)));
+    assert_eq!(calls(64 * GIB, 5), None, "three of eight slots are free");
     assert_eq!(
         calls(10 * GIB, 2),
         Some((2, 2)),
-        "7 GiB, less those of one case"
+        "7 GiB, less those of one case, of the four that 10 GiB hold"
     );
+    assert_eq!(calls(10 * GIB, 4), None, "4 GiB hold one job beside a case");
     let mut table = table(64 * GIB, 8);
     for _ in 0..8 {
         assert!(starts(&mut table, "a", case(0)));
     }
-    assert!(!starts(&mut table, "d", doctests(1, 8, 8)));
-    granted(&mut table, "a", CASE_ENDED);
-    assert_eq!(jobs(&mut table, "d", doctests(1, 8, 8)), Some(1));
+    for _ in 0..4 {
+        assert!(!starts(&mut table, "d", doctests(1, 8, 8)));
+        assert!(!starts(&mut table, "a", case(0)), "the doctests are next");
+        granted(&mut table, "a", CASE_ENDED);
+    }
+    assert_eq!(jobs(&mut table, "d", doctests(1, 8, 8)), Some(4));
     granted(&mut table, "a", CASE_ENDED);
     assert!(starts(&mut table, "a", case(0)), "cases go on beside it");
+}
+
+/// What a suite holds may stay in use for its whole length, so doctests do not wait for it: they
+/// start on the little that is left of the run.
+#[test]
+fn doctests_wait_for_no_slot_and_no_memory_that_a_suite_holds() {
+    let mut table = table(64 * GIB, 8);
+    assert!(starts(&mut table, "s", suite(0, 5, GIB)));
+    assert!(starts(&mut table, "a", case(2)));
+    assert_eq!(jobs(&mut table, "d", doctests(1, 8, 8)), Some(2));
+    granted(&mut table, "d", Ask::LongEnded);
+    assert!(starts(&mut table, "t", suite(3, 1, 58 * GIB)));
+    let left = jobs(&mut table, "d", doctests(1, 8, 8));
+    assert_eq!(left, Some(1), "5 GiB, less those of two cases");
 }
 
 fn next_case(place: u32, failed: bool, takes: Takes) -> Ask<'static> {

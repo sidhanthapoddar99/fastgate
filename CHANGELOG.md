@@ -4,7 +4,7 @@
 
 Settings
 
-- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. A run or a gate of one test target keeps the usual cores. The default stays `keep`.
 - **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
 - The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
 - `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
@@ -62,7 +62,7 @@ Runs
 - **A run of one Rust target builds with every compiler job that its memory pays for.** Each build kept the memory of one test free, so 8 threads with 16 GiB built with 7 jobs. In a run of one target no test can start beside the build, so it now has 8. In a run of several targets that memory stays free for the tests of the others.
 - **A free thread now goes to the longest test that waits in the whole run**, by its recorded time, after those that failed the last time. Before, each target started its own longest test first, but a target could wait until another one had started all of its tests, and one long test then ran alone at the end. Tests that no run has timed count as long, and the targets share the threads between them.
 - A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
-- **Doctests that run after a target's cases start on the threads that are free then.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
+- **Doctests that run after a target's cases start once half of the threads they can use are free.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
 - A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
 - **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.
 - fastgate needs `busctl` on `PATH` instead of `systemd-run`. Both come with systemd.

@@ -43,7 +43,8 @@ impl RustRunner<'_> {
         };
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
-        let binaries = configured(binaries, &runtime, planned.width);
+        let part = funding.map_or(planned.width, |funding| funding.part.min(planned.width));
+        let binaries = configured(binaries, &runtime, part);
         ctx.launcher
             .authorize_native_cases(super::clock::real(deadline))?;
         let inventory = {
@@ -135,7 +136,7 @@ impl RustRunner<'_> {
 }
 
 /// The built `binaries` with the variables each of their processes gets. The loader, the package's
-/// identity and the funded width have the final word over `runtime`.
+/// identity and the threads a case is told of have the final word over `runtime`.
 fn configured(
     binaries: Vec<cargo::Binary>,
     runtime: &[(String, String)],
