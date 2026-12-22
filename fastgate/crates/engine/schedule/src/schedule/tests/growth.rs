@@ -384,3 +384,25 @@ fn a_run_that_started_with_much_memory_gets_more_with_its_threads() {
     let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 96);
     assert_eq!((threads, memory / GIB), (88, 176));
 }
+
+/// A run that waits for a lock starts once the lock is free, so growth leaves it the threads and the
+/// memory for that. It grows no further into the memory than half of what is then still free.
+#[test]
+fn a_live_run_leaves_a_waiting_run_the_room_to_start() {
+    let m = Machine::fixed(32, 128 * GIB, budget(&machine()).floor + 30 * GIB);
+    let mut own = growing("small", (1, 32), 1);
+    own.ask = own.ask.granted(4 * GIB);
+    let own = live(own, 1);
+    let beside = |waiter: Option<Ticket>| {
+        let mut leases = vec![own.clone()];
+        leases.extend(waiter.map(|ticket| expected(&m, &leases, &ticket)));
+        let (threads, memory) = live_growth(&m, &leases, (&own, 0), &[], 32);
+        (threads, memory / GIB)
+    };
+    let waiter = |threads, memory| ticket("next", "q", Class::Suite, threads, memory, 2);
+    assert_eq!(beside(None), (9, 18));
+    assert_eq!(beside(Some(waiter((1, 32), 4))), (8, 16));
+    // A quarter of the 24 threads it could hold, and never less than it needs to start at all.
+    assert_eq!(beside(Some(waiter((1, 32), 20))), (4, 8));
+    assert_eq!(beside(Some(waiter((20, 20), 4))), (4, 8));
+}

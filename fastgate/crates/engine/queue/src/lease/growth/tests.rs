@@ -1,6 +1,9 @@
 #[cfg(all(test, target_os = "linux"))]
+mod late;
+#[cfg(all(test, target_os = "linux"))]
 mod nested;
 mod raise;
+mod waiters;
 
 use super::*;
 use crate::{Probe, Queue, Store};
@@ -12,9 +15,14 @@ use std::time::Duration;
 const GIB: u64 = 1 << 30;
 
 fn running(store: &Store) -> (Lease, Queue) {
+    running_beside(store, 16, 8)
+}
+
+/// A live run on one thread that could use `most`, in the queue of a machine with `threads`.
+fn running_beside(store: &Store, threads: u32, most: u32) -> (Lease, Queue) {
     let mut q = Queue::new(store.clone(), model::Limits::fixture(GIB / 4));
-    q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
-    let mut ticket = Ticket::fixture("run", 8, GIB);
+    q.probe = Probe::Fixed(Machine::fixed(threads, 64 * GIB, 64 * GIB));
+    let mut ticket = Ticket::fixture("run", most, GIB);
     ticket.ask.threads_min = 1;
     let record = model::Lease::fixture(ticket, 1);
     let admission = store.admission().unwrap();
@@ -101,48 +109,6 @@ fn a_run_that_shares_its_grant_with_services_grows_within_its_own_part() {
     assert_eq!(record.expanded_threads, Some(6));
     assert_eq!(record.expanded_memory, None);
     assert_eq!(lease.runner_memory(), GIB * 3 / 4);
-}
-
-/// Only a waiter that needs room the run could take goes first. One that waits for a lock, or for
-/// the full share of another project, gains nothing when the free threads stay idle.
-#[test]
-fn a_waiter_that_needs_no_shared_room_does_not_hold_growth_back() {
-    type Change = fn(&mut Ticket);
-    let share: Change = |ticket| ticket.cap.threads = Some(1);
-    let lock: Change = |ticket| {
-        let locks = &mut ticket.ask.locks;
-        locks.insert("db".into(), model::LockMode::Exclusive);
-    };
-    let wide: Change = |ticket| ticket.ask.threads_min = 16;
-    let cases = [
-        ("other", lock, 6),
-        ("other", share, 6),
-        // The run's own threads count in this share, so it would take what the waiter waits for.
-        ("p", share, 1),
-        ("other", wide, 1),
-    ];
-    for (at, (project, change, expected)) in cases.into_iter().enumerate() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = Store::at(temp.path()).unwrap();
-        let (lease, q) = running(&store);
-        let entry = |run: &str| {
-            let mut ticket = Ticket::fixture(run, 8, GIB);
-            ticket.ask.threads_min = 1;
-            ticket.who.project = project.into();
-            change(&mut ticket);
-            ticket
-        };
-        let admission = store.admission().unwrap();
-        let holder = model::Lease::fixture(entry("holder"), 1);
-        let launch = LaunchRecord::for_ticket(&holder.ticket);
-        let _holder = store
-            .write_lease_with_launch(&admission, &holder, &launch)
-            .unwrap();
-        let _waiter = store.write_ticket(&admission, &entry("waiter")).unwrap();
-        admission.release().unwrap();
-        let events = lease.subscribe(q, 8, || {}).unwrap();
-        assert_eq!(events.grow(&lease, 1, 6), expected, "case {at}");
-    }
 }
 
 /// The threads a run took a moment ago are not idle, however long it had the first ones.

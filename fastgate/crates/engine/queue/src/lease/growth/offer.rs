@@ -2,9 +2,9 @@
 
 use super::CapacityEvents;
 use crate::store::{Admission, Scan, Store};
-use fastgate_base::RunId;
-use fastgate_schedule::model::Machine;
+use fastgate_schedule::model::{Machine, Ticket};
 use fastgate_schedule::schedule::{self, Reason, Verdict};
+use std::collections::BTreeSet;
 
 impl CapacityEvents {
     /// Unavailable observations or a damaged peer can withhold an offer,
@@ -29,18 +29,22 @@ impl CapacityEvents {
         let taken = || slice.as_deref().and_then(crate::machine::cgroup::taken);
         let before = taken().unwrap_or(0);
         let machine = self.queue.measured(admission, &mut scan, None).ok()?;
-        self.goes_first(&machine, &mut scan)?;
+        let next = self.goes_first(&machine, &mut scan)?;
         let own = scan.registered(&self.registration)?;
         if own.charged_threads() != width {
             return None;
         }
+        let aside = next
+            .iter()
+            .map(|ticket| schedule::expected(&machine, &scan.leases, ticket));
+        let leases: Vec<_> = scan.leases.iter().cloned().chain(aside).collect();
         if raises {
             let bounds = crate::admit::bounds_above(&own.lease.ticket);
             // The run goes on while the machine is read, so what it held both times is its own.
             let used = taken().unwrap_or(0).min(before);
             return Some(schedule::live_growth(
                 &machine,
-                &scan.leases,
+                &leases,
                 (own, used),
                 &bounds,
                 ceiling,
@@ -49,15 +53,19 @@ impl CapacityEvents {
         // Its slice allows what the runner holds: services may have a part of the grant, and a limit
         // that did not go up is charged all the same.
         let funded = own.lease.width_limit(held);
-        let next = schedule::live_width(&machine, &scan.leases, own, ceiling.min(funded));
+        let next = schedule::live_width(&machine, &leases, own, ceiling.min(funded));
         Some((next, held))
     }
 
-    /// `None` while a run waits that could start on what this one would take. One that waits for a
-    /// slot, a lock or the full share of another project gains nothing when this one takes nothing.
-    fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<()> {
+    /// The waiters that start as soon as what they wait for comes free, so this run leaves them the
+    /// room to start in. `None` while one waits for room that this run would take.
+    ///
+    /// The runs that wait for one slot or lock start one after another, so only the first of them
+    /// counts. If all did, a queue at one lock would keep every running run narrow for as long as it
+    /// lasts. A run that waits for the full share of another project gets nothing from this one.
+    fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
         if scan.tickets.is_empty() {
-            return Some(());
+            return Some(Vec::new());
         }
         let own = &scan.registered(&self.registration)?.lease.ticket;
         let project = own.who.project.clone();
@@ -67,18 +75,30 @@ impl CapacityEvents {
         self.queue.store.sample_child_rooms(scan, &tickets);
         let (limits, disk) = (&self.queue.limits, crate::disk::ProbeSet::default());
         let plan = crate::admit::plan_observed(limits, machine, scan, tickets, &disk).ok()?;
-        let shares = |run: &RunId| {
-            let waiter = scan.tickets.iter().find(|ticket| ticket.run == *run);
-            waiter.is_none_or(|ticket| ticket.who.project == project)
-        };
-        let elsewhere = |(run, verdict): &(RunId, Verdict)| match verdict {
-            Verdict::Granted { .. } => false,
-            Verdict::Waits { reason, .. } => match reason {
-                Reason::Slot { .. } | Reason::Lock { .. } | Reason::BehindLock { .. } => true,
-                Reason::ShareThreads { .. } | Reason::ShareMemory { .. } => !shares(run),
-                _ => false,
-            },
-        };
-        plan.entries.iter().all(elsewhere).then_some(())
+        let (mut slots, mut locks) = (BTreeSet::new(), BTreeSet::new());
+        let mut next = Vec::new();
+        for (run, verdict) in &plan.entries {
+            let Verdict::Waits { reason, .. } = verdict else {
+                return None;
+            };
+            let waiter = scan.tickets.iter().find(|ticket| ticket.run == *run)?;
+            // One inside another run's grant starts in the room of that grant.
+            let charged = schedule::machine_charge(waiter, &scan.leases);
+            let first = match reason {
+                Reason::Slot { name, .. } => charged && slots.insert(name),
+                Reason::Lock { name } => charged && locks.insert(name),
+                Reason::BehindLock { .. } => false,
+                Reason::ShareThreads { .. } | Reason::ShareMemory { .. }
+                    if waiter.who.project != project =>
+                {
+                    false
+                }
+                _ => return None,
+            };
+            if first {
+                next.push(waiter.clone());
+            }
+        }
+        Some(next)
     }
 }

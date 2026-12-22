@@ -8,7 +8,7 @@ mod capacity;
 mod charges;
 mod child;
 mod floor;
-pub use floor::SETTLE_MOST_MS;
+pub use floor::{SETTLE_MOST_MS, expected};
 mod order;
 mod room;
 pub mod share;

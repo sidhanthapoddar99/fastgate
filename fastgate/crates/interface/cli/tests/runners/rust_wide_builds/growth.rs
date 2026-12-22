@@ -95,22 +95,30 @@ fn now() -> f64 {
 }
 
 /// The kernel has the higher limit before the run may use it, and systemd can take its time to say
-/// so. The cases that start meanwhile start as always, also when the answer comes too late for the
-/// run to take the memory.
+/// so. The cases that start meanwhile start as always. When the answer comes too late for the run to
+/// take the memory, the run asks again at its next look, and its cases then spread out.
 #[test]
 fn cases_start_while_the_limit_of_their_run_goes_up() {
     if guard_off() {
         return;
     }
-    for (unit, held_ms) in [(".slice", 1_000), (".scope", 1_000), (".slice", 2_500)] {
+    let slow = [
+        (".slice", 1_000, 14),
+        (".scope", 1_000, 14),
+        (".slice", 2_500, 80),
+    ];
+    for (unit, held_ms, count) in slow {
         let held = Arc::new(Mutex::new(None));
         let set = held.clone();
         let raise = Rule::on("SetUnitProperties")
             .and(move |call| call.first.as_ref().is_some_and(|name| name.ends_with(unit)))
             .after(move |_| {
-                let from = now();
-                std::thread::sleep(Duration::from_millis(held_ms));
-                set.lock().unwrap().get_or_insert((from, now()));
+                let mut first = set.lock().unwrap();
+                if first.is_none() {
+                    let from = now();
+                    std::thread::sleep(Duration::from_millis(held_ms));
+                    *first = Some((from, now()));
+                }
             });
         let bus = FakeSystemd::start(vec![raise]).expect("fake bus");
         let memory = [
@@ -118,12 +126,16 @@ fn cases_start_while_the_limit_of_their_run_goes_up() {
             ("FG_TEST_THREAD_MEMORY_MIB", "1536"),
         ];
         let settings: Vec<_> = memory.into_iter().chain(bus.env()).collect();
-        let (cases, _) = beside_a_peer_that_ends(14, &settings);
-        assert_eq!(cases.len(), 14, "{unit} {held_ms} ms: {cases:?}");
+        let (cases, _) = beside_a_peer_that_ends(count, &settings);
+        assert_eq!(cases.len(), count, "{unit} {held_ms} ms: {cases:?}");
         let (from, to) = held.lock().unwrap().expect("a raised limit");
         assert!(
             cases.iter().any(|case| (from..to).contains(&case.from)),
             "{unit} {held_ms} ms, {from} to {to}: {cases:?}"
         );
+        if count > 14 {
+            let after = most(&cases, to);
+            assert!(after >= 4, "{after} at once after {to}: {cases:?}");
+        }
     }
 }

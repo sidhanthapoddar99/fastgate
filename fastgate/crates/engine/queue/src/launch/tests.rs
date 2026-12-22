@@ -1,4 +1,5 @@
 mod cancel_job;
+pub(crate) mod inherited_start;
 mod observed_wait;
 pub(crate) mod startup_ack;
 

@@ -29,24 +29,23 @@ fn without_a_slice(store: &Store) -> (Lease, CapacityEvents) {
     (lease, events)
 }
 
-/// systemd did not raise the limit, so the run goes on with the memory it has: it asks no second
-/// time, and takes only the threads that this memory pays for.
+/// systemd could not be asked, so the run goes on with the memory it has: it asks no second time, and
+/// takes only the threads that this memory pays for. Its peers get back what it was promised.
 #[test]
-fn a_limit_that_does_not_go_up_leaves_the_run_what_it_has() {
+fn a_limit_that_nobody_can_raise_leaves_the_run_what_it_has() {
     let temp = tempfile::tempdir().unwrap();
     let store = Store::at(temp.path()).unwrap();
     let (lease, events) = without_a_slice(&store);
     assert_eq!(events.grow(&lease, 1, 8), 1);
     assert_eq!(events.grow(&lease, 1, 8), 2);
     assert_eq!(lease.runner_memory(), 4 * GIB);
-    // Everyone counts what systemd may still give it, and a command inside it may not use it.
     let record = store.registered_launch(&lease.registration()).unwrap();
     assert_eq!(record.expanded_memory, None);
     assert_eq!(record.runner_memory(lease.record()).unwrap(), 4 * GIB);
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.lease.grant.memory, 4 * GIB);
-    assert!(live.charged() > 4 * GIB, "{live:?}");
+    assert_eq!(live.charged(), 4 * GIB);
 }
 
 /// The machine counts the run's file cache as free already, so only what its programs hold comes on
@@ -73,7 +72,7 @@ fn the_file_cache_of_a_run_is_not_counted_as_free_twice() {
 }
 
 /// The queue's lock fails once the limit was asked for, so nobody hears how that ended. The run
-/// keeps its width and its promise stays charged. The next look gives the threads back.
+/// keeps its width, and the next look gives the threads and the memory back.
 #[test]
 fn a_lock_that_fails_after_the_raise_leaves_the_run_as_wide_as_it_was() {
     let temp = tempfile::tempdir().unwrap();
@@ -99,8 +98,30 @@ fn a_lock_that_fails_after_the_raise_leaves_the_run_as_wide_as_it_was() {
     let record = store.registered_launch(&registration).unwrap();
     assert_eq!(
         (record.expanded_threads, record.promised_memory),
-        (Some(2), Some(16 * GIB))
+        (Some(2), None)
     );
+}
+
+/// systemd was asked and may still raise the limit, so its peers go on counting the promise. The run
+/// takes the threads that the memory it has pays for.
+#[test]
+fn a_limit_that_may_still_go_up_stays_charged() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (lease, events) = without_a_slice(&store);
+    let mut promised = store.registered_launch(&lease.registration()).unwrap();
+    promised.promised_memory = Some(16 * GIB);
+    let admission = store.admission().unwrap();
+    store
+        .write_launch(&admission, lease.run(), &promised)
+        .unwrap();
+    admission.release().unwrap();
+    *lock(&events.limit) = Limit::Awaited;
+    assert_eq!(events.grow(&lease, 1, 8), 2);
+    let record = store.registered_launch(&lease.registration()).unwrap();
+    assert_eq!(record.promised_memory, Some(16 * GIB));
+    assert_eq!(lease.runner_memory(), 4 * GIB);
+    assert_eq!(*lock(&events.limit), Limit::Awaited);
 }
 
 /// A limit that systemd was once asked for can still come, so a smaller one that came leaves it

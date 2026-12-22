@@ -146,26 +146,30 @@ impl Slice {
     }
 
     /// Raises the hard memory limit of the live slice, and of the launcher's scope in it, to `bytes`,
-    /// and returns once the kernel enforces both. The manager is told, not the cgroup alone, because it writes its own number
-    /// again at its next reload. After an error the limit may still go up later.
-    pub fn raise_memory(&self, bytes: u64, deadline: Instant) -> Result<(), String> {
-        let page = rustix::param::page_size() as u64;
-        let units = [
-            (&self.name, self.dir.clone()),
-            (&self.scope, self.dir.join(&self.scope)),
-        ];
-        for (unit, dir) in units {
-            let limit = vec![("MemoryMax", bytes.into())];
-            super::bus::set_properties(unit, limit, deadline)
-                .map_err(|why| format!("systemd did not raise the limit of {unit}: {why}"))?;
-            let raised = || {
-                read_memory_limit(&dir, "memory.max").is_ok_and(|max| max == bytes / page * page)
-            };
-            if !crate::isolation::poll::wait_until(deadline, Duration::from_millis(1), raised) {
-                return Err(format!("the kernel kept the old limit of {unit}"));
-            }
+    /// and says whether the kernel enforces both by `deadline`. After `false` they may still go up
+    /// later. An error says that systemd was never asked, so they stay as they are. The manager is
+    /// told, not the cgroup alone, because it writes its own number again at its next reload.
+    pub fn raise_memory(&self, bytes: u64, deadline: Instant) -> Result<bool, String> {
+        use super::bus::{CallError, set_properties};
+        let units = [&self.name, &self.scope];
+        let limits = units.map(|unit| (unit.as_str(), vec![("MemoryMax", bytes.into())]));
+        match set_properties(limits, deadline) {
+            Err(CallError::Unsent(why)) => Err(format!("systemd could not be asked: {why}")),
+            Err(CallError::Refused(_) | CallError::Unanswered(_)) => Ok(false),
+            Ok(()) => Ok(crate::isolation::poll::wait_until(
+                deadline,
+                Duration::from_millis(1),
+                || self.is_limited_to(bytes),
+            )),
         }
-        Ok(())
+    }
+
+    /// Whether the kernel holds the slice, and the launcher's scope in it, to `bytes` of memory.
+    pub fn is_limited_to(&self, bytes: u64) -> bool {
+        let page = rustix::param::page_size() as u64;
+        [self.dir.clone(), self.dir.join(&self.scope)]
+            .iter()
+            .all(|dir| read_memory_limit(dir, "memory.max").is_ok_and(|m| m == bytes / page * page))
     }
 
     /// The slice's cgroup folder.

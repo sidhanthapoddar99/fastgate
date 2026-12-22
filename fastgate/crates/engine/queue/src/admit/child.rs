@@ -5,7 +5,7 @@ pub(super) mod memory;
 
 use super::{Queue, Request, Wait};
 use crate::launch::StartWait;
-use crate::store::{Liveness, Scan, Store};
+use crate::store::{LaunchRecord, Liveness, Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Grant, Registration, Ticket};
 use fastgate_schedule::schedule::Live;
@@ -248,7 +248,21 @@ fn verify(
     registration: &Registration,
     dir: &Path,
 ) -> Result<fastgate_schedule::model::Lease> {
-    let launch = store.registered_launch(registration)?;
+    verify_as(
+        store,
+        registration,
+        dir,
+        store.registered_launch(registration)?,
+    )
+}
+
+/// [`verify`] by `launch`, the run's record as it was read just now.
+pub(crate) fn verify_as(
+    store: &Store,
+    registration: &Registration,
+    dir: &Path,
+    launch: LaunchRecord,
+) -> Result<fastgate_schedule::model::Lease> {
     if !matches!(
         crate::store::LaunchPhase::read(&launch),
         crate::store::LaunchPhase::Started { .. }
@@ -284,21 +298,37 @@ fn verify(
                 "the lease disappeared while proving membership",
             )
         })?;
-    // The kernel has a higher limit before the run may use it, so it is held to what the queue
-    // charges, which goes up first.
-    let charged = launch.charged_memory(&lease)?;
     // Only this local view is narrowed. Machine admission continues to charge the whole grant.
-    lease.grant.memory = launch.runner_memory(&lease)?;
-    if !crate::machine::cgroup::pinned_memory(pin)
+    lease.grant.memory = usable_memory(store, registration, pin, launch, &lease)?;
+    Ok(lease)
+}
+
+/// The memory a command inside the run may use, once the kernel is shown to hold the run's slice at
+/// `pin` to what the queue charges. That can be more, because it goes up before the kernel's limit,
+/// and the limit before anyone may use it.
+fn usable_memory(
+    store: &Store,
+    registration: &Registration,
+    pin: crate::machine::units::Pin,
+    mut launch: LaunchRecord,
+    lease: &fastgate_schedule::model::Lease,
+) -> Result<u64> {
+    let max = crate::machine::cgroup::pinned_memory(pin)
         .map_err(|error| refused(registration, &error.to_string()))?
-        .is_some_and(|memory| memory.max <= charged)
-    {
+        .map(|memory| memory.max);
+    // Without the admission lock both can go up after `launch` was read. A record read after the
+    // limit covers it.
+    if max > Some(launch.charged_memory(lease)?) {
+        launch = store.registered_launch(registration)?;
+    }
+    let charged = launch.charged_memory(lease)?;
+    if max.is_none_or(|max| max > charged) {
         return Err(refused(
             registration,
             "the kernel does not enforce the enclosing memory grant",
         ));
     }
-    Ok(lease)
+    launch.runner_memory(lease)
 }
 
 fn placement(parent: &Registration, dir: &Path, slice: Option<&crate::scope::Slice>) -> Result<()> {

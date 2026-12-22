@@ -134,7 +134,7 @@ fn a_live_slice_gets_a_higher_memory_limit() {
     let manager = show.output().expect("ask the manager").stdout;
     slice.stop_owned(&owner, false).expect("retire the slice");
     let _ = payload.wait();
-    raised.expect("the limit goes up");
+    assert_eq!(raised, Ok(true));
     assert_eq!(kernel.expect("a limit").trim(), (512 << 20).to_string());
     assert_eq!(String::from_utf8_lossy(&manager).trim(), "536870912");
 }
@@ -157,7 +157,7 @@ fn a_command_in_the_scope_may_use_the_higher_limit() {
     let scope = std::fs::read_to_string(slice.dir.join(&slice.scope).join("memory.max"));
     let ended = end_with_input(child, b"go\n");
     slice.stop_owned(&owner, false).expect("retire the slice");
-    raised.expect("both limits go up");
+    assert_eq!(raised, Ok(true));
     assert_eq!(scope.expect("a limit").trim(), (1_u64 << 30).to_string());
     assert!(ended.success(), "{ended}");
 }

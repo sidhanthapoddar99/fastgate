@@ -3,22 +3,22 @@
 //! inside it, use it.
 //! Only a registered coordinator can publish a higher worker limit.
 
+mod limit;
 mod offer;
 
 use super::Lease;
 use crate::store::{LaunchRecord, Stage};
+use fastgate_base::sync::lock;
 use fastgate_diag::Result;
 use fastgate_schedule::model;
+use limit::Limit;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{Event, EventKind, RecommendedWatcher, Watcher};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, Instant};
-
-/// systemd raises a limit in milliseconds. A run that does not get it in this time goes on without.
-const RAISED_WITHIN: Duration = Duration::from_secs(2);
+use std::time::Duration;
 
 /// A run that could use more threads looks again after this long without an event. A program that
 /// is no run ends or goes idle without a word to the queue, and what it leaves is free as well.
@@ -31,8 +31,7 @@ pub struct CapacityEvents {
     queue: crate::Queue,
     registration: model::Registration,
     ceiling: u32,
-    /// The slice's limit did not go up once, so nothing asks for more memory again.
-    stuck: AtomicBool,
+    limit: Mutex<Limit>,
 }
 
 impl Lease {
@@ -104,7 +103,7 @@ impl Lease {
             queue,
             registration: self.registration(),
             ceiling,
-            stuck: AtomicBool::new(false),
+            limit: Mutex::new(Limit::Known),
         })
     }
 }
@@ -156,6 +155,7 @@ impl CapacityEvents {
         if width >= ceiling || self.registration != lease.registration() {
             return Ok(width);
         }
+        self.ask_again(lease);
         let store = &lease.store;
         let admission = store.admission()?;
         let registration = lease.registration();
@@ -166,13 +166,9 @@ impl CapacityEvents {
         {
             return Ok(width);
         }
-        if record.expanded_threads != lease.borrowed(width) {
-            // The queue could not be told how the last look ended.
-            record.expanded_threads = lease.borrowed(width);
-            store.write_launch(&admission, lease.run(), &record)?;
-        }
+        self.settle(lease, &admission, &mut record, width)?;
         let held = lease.runner_memory();
-        let raises = record.raises() && !self.stuck.load(Ordering::Acquire);
+        let raises = record.raises() && *lock(&self.limit) == Limit::Known;
         let (next, memory) = self
             .offer(store, &admission, (width, ceiling), (held, raises))
             .unwrap_or((width, held));
@@ -192,52 +188,9 @@ impl CapacityEvents {
         }
         Ok(next)
     }
-
-    /// Raises the run's limit to the `memory` it was promised, and lets everyone use it once the
-    /// kernel has it. `false` when it did not go up, or the queue could not be told: the run then
-    /// keeps the `width` it had. The memory stays charged, because the limit is up or systemd may
-    /// still raise it later, and nothing asks for more.
-    fn raised(&self, lease: &Lease, (promised, memory): (&LaunchRecord, u64), width: u32) -> bool {
-        let up = promised.raise(memory).is_ok();
-        let told = self.tell(lease, up.then_some(memory), width).is_ok();
-        self.stuck.store(!(up && told), Ordering::Release);
-        if up && told {
-            lease.runner_memory.store(memory, Ordering::Release);
-        }
-        up && told
-    }
-
-    /// Writes how the raise ended: the memory everyone may use from now on, or the `width` the run
-    /// keeps without it.
-    fn tell(&self, lease: &Lease, memory: Option<u64>, width: u32) -> Result<()> {
-        let admission = lease.store.admission()?;
-        let mut record = lease.store.registered_launch(&lease.registration())?;
-        if memory.is_some() {
-            record.expanded_memory = memory;
-            // A higher limit that systemd was asked for before can still come.
-            record.promised_memory = record.promised_memory.filter(|more| Some(*more) > memory);
-        } else {
-            record.expanded_threads = lease.borrowed(width);
-        }
-        lease.store.write_launch(&admission, lease.run(), &record)
-    }
 }
 
 impl LaunchRecord {
-    /// Whether the run has a slice of its own, with a limit for its runner alone.
-    fn raises(&self) -> bool {
-        self.slice_dir.is_some() && self.external_memory.is_none()
-    }
-
-    /// Raises the limits of the run's units, once its slice is shown to be the one this record made.
-    fn raise(&self, memory: u64) -> std::result::Result<(), String> {
-        let dir = self.slice_dir.as_deref().ok_or("the run has no slice")?;
-        let _pinned = self.slice_ownership.pin(dir)?;
-        crate::scope::Slice::from_dir(dir)
-            .ok_or("the run's slice has another name")?
-            .raise_memory(memory, Instant::now() + RAISED_WITHIN)
-    }
-
     /// Both new workers and the queue use the same registered, memory-bounded ceiling.
     pub(crate) fn apply_width(&self, lease: &mut model::Lease) -> Result<()> {
         let (threads, memory) = (self.effective_width(lease)?, self.expanded_memory);

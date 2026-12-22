@@ -2,6 +2,7 @@
 //! a worker in it, with the record written step by step.
 
 use super::GIB;
+use crate::launch::tests::inherited_start::may_start;
 use crate::launch::tests::startup_ack::{helper, wait_for};
 use crate::launch::tests::{fixture_queue, fixture_request};
 use crate::launch::{Ended, Launch};
@@ -9,9 +10,8 @@ use crate::store::LaunchRecord;
 use crate::{Lease, Store};
 use fastgate_schedule::{Wait, model};
 use std::path::Path;
+use std::time::Duration;
 
-const CASE: &str =
-    "lease::growth::tests::nested::a_nested_run_starts_while_the_limit_is_ahead_of_the_record";
 /// Set for the worker inside the run: the folder both sides use.
 const WORKER: &str = "FG_TEST_GROWN_ROOT";
 
@@ -22,21 +22,16 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     if let Some(root) = std::env::var_os(WORKER) {
         return nested(Path::new(&root));
     }
-    let root = tempfile::tempdir().unwrap();
-    if !Store::uses_private_fixture() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", CASE, "--nocapture"])
-            .env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
+    let case =
+        "lease::growth::tests::nested::a_nested_run_starts_while_the_limit_is_ahead_of_the_record";
+    let Some(root) = private_queue(case) else {
         return;
-    }
+    };
     let (peer, mut lease) = granted(root.path());
     let worker = [
         std::env::current_exe().unwrap().into_os_string(),
         "--exact".into(),
-        CASE.into(),
+        case.into(),
         "--nocapture".into(),
     ];
     let Launch::Started(started) = lease
@@ -52,7 +47,7 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     let record = written(&lease, |record| {
         (record.expanded_threads, record.promised_memory) = (Some(2), Some(8 * GIB));
     });
-    record.raise(8 * GIB).unwrap();
+    assert_eq!(record.raise(8 * GIB, Duration::from_secs(10)), Ok(true));
     std::fs::write(root.path().join("promised"), "").unwrap();
     wait_for(&root.path().join("refused"));
     written(&lease, |record| {
@@ -69,8 +64,24 @@ fn a_nested_run_starts_while_the_limit_is_ahead_of_the_record() {
     peer.release().unwrap();
 }
 
+/// A folder for a queue of this process alone. Without one the test `case` runs again in a process
+/// that has it, and there is nothing left to do here.
+pub(super) fn private_queue(case: &str) -> Option<tempfile::TempDir> {
+    let root = tempfile::tempdir().unwrap();
+    if Store::uses_private_fixture() {
+        return Some(root);
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", case, "--nocapture"])
+        .env(fastgate_base::env::PRIVATE_QUEUE_ENV, root.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    None
+}
+
 /// A run on one of two threads, with 4 GiB that may grow to 16, and the peer that holds the other.
-fn granted(root: &Path) -> (Lease, Lease) {
+pub(super) fn granted(root: &Path) -> (Lease, Lease) {
     use std::os::unix::fs::DirBuilderExt;
     let private = root.join("fastgate");
     let mut folder = std::fs::DirBuilder::new();
@@ -99,7 +110,7 @@ fn granted(root: &Path) -> (Lease, Lease) {
 }
 
 /// The launch record of `lease` as `change` leaves it.
-fn written(lease: &Lease, change: impl FnOnce(&mut LaunchRecord)) -> LaunchRecord {
+pub(super) fn written(lease: &Lease, change: impl FnOnce(&mut LaunchRecord)) -> LaunchRecord {
     let admission = lease.store.admission().unwrap();
     let mut record = lease
         .store
@@ -117,8 +128,14 @@ fn written(lease: &Lease, change: impl FnOnce(&mut LaunchRecord)) -> LaunchRecor
 /// The worker's side: a command of the run, and a run it nests.
 fn nested(root: &Path) {
     let store = Store::at(&root.join("fastgate/queue")).unwrap();
+    let lease = scoped(&store).enclosing_for_run(true).unwrap().unwrap();
+    let registration = lease.registration();
+    let before = store.registered_launch(&registration).unwrap();
     std::fs::write(root.join("runs"), "").unwrap();
     wait_for(&root.join("promised"));
+    // The record can be read just before the promise, and the limit just after it went up.
+    let dir = before.slice_dir.clone().unwrap();
+    crate::admit::child::verify_as(&store, &registration, &dir, before).unwrap();
     may_use(&store, 1, 4 * GIB);
     let refused = asks_six(&store, root).unwrap_err();
     assert!(
@@ -129,6 +146,13 @@ fn nested(root: &Path) {
     wait_for(&root.join("confirmed"));
     may_use(&store, 2, 8 * GIB);
     asks_six(&store, root).unwrap();
+    // The run grows once more while a command inside it waits for the queue to start.
+    let started = may_start(&lease, |held| {
+        let mut record = store.registered_launch(&registration).unwrap();
+        record.promised_memory = Some(12 * GIB);
+        store.write_launch(held, lease.run(), &record).unwrap();
+    });
+    assert!(started.unwrap());
     std::fs::write(root.join("verified"), "").unwrap();
 }
 
@@ -155,7 +179,7 @@ fn asks_six(store: &Store, root: &Path) -> fastgate_diag::Result<Lease> {
 }
 
 /// A queue whose runs get slices. The limit this test itself runs under is not theirs.
-fn scoped(store: &Store) -> crate::Queue {
+pub(super) fn scoped(store: &Store) -> crate::Queue {
     let mut queue = fixture_queue(store);
     queue.scopes = true;
     queue.cgroups.clear();

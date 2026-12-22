@@ -1,7 +1,7 @@
 //! Asking for a share of the machine: take a lease now if the plan grants one, else wait in the
 //! queue with a ticket until it does.
 
-mod child;
+pub(crate) mod child;
 mod estimate;
 mod pending;
 mod plan;

@@ -10,8 +10,8 @@
 
 use super::share::{self, LONG_MS};
 use super::walk::{Pass, Walk};
-use super::{Live, Patience, Reason, Waiter};
-use crate::model::{Class, Ticket};
+use super::{Live, Patience, Reason, Room, Waiter};
+use crate::model::{Class, Grant, Lease, Machine, Ticket};
 
 /// The floor is this part of the most threads the suite could hold with nothing else running...
 const FLOOR_PART: u32 = 4;
@@ -61,12 +61,45 @@ fn may_free(live: &Live, leases: &[Live]) -> bool {
     !live.can_share_cpu(0) || share::usual(ticket, live.lease.grant.threads).is_none_or(ends)
 }
 
+/// The fewest threads `t` starts on in `room` when it is a long suite: a part of the most it could
+/// hold with nothing else running, and never more than that most.
+fn floor(room: &Room, t: &Ticket) -> u32 {
+    let most = room.reachable(t);
+    FLOOR_LEAST.max(most / FLOOR_PART).min(most)
+}
+
+/// The waiting run `t` as if it had just started beside `leases` on its floor, with the memory it
+/// asks for. Room that is left for this lease is room `t` can start in.
+pub fn expected(machine: &Machine, leases: &[Live], t: &Ticket) -> Live {
+    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
+    let budget = t.policy.budget(machine).strictest(kept);
+    let floor = floor(&Room::new(&budget, machine, leases), t);
+    Live {
+        lease: Lease {
+            ticket: t.clone(),
+            grant: Grant {
+                reserve: None,
+                threads: floor.max(t.ask.threads_min),
+                memory: t.ask.memory,
+                at_ms: 0,
+                order: None,
+            },
+            kept: None,
+        },
+        memory_now: None,
+        promised: None,
+        remaining_threads: None,
+        cpu_threads: None,
+        age_ms: 0,
+        grown_ms: None,
+        slice: None,
+    }
+}
+
 impl Walk<'_> {
-    /// The fewest threads `t` starts on when it is a long suite: a part of the most it could hold
-    /// with nothing else running, and never more than that most.
+    /// [`floor`] in the room this pass has left.
     pub(super) fn floor(&self, t: &Ticket) -> u32 {
-        let most = self.room.reachable(t);
-        FLOOR_LEAST.max(most / FLOOR_PART).min(most)
+        floor(&self.room, t)
     }
 
     /// The threads `w` is offered, when another process's run that waits for its floor may start on

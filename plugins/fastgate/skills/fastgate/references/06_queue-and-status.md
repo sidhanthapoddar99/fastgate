@@ -69,6 +69,8 @@ A run may wait longer than 10 s in all. When fastgate expects another run to end
 
 Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
 
+A running run takes no more threads while another run waits for threads. For the first run that waits for a slot or a lock it leaves a quarter of the threads that run could have, and the memory it asks for.
+
 A run of Rust tests does not keep its first width. When other runs or programs leave threads free, its cases spread over them, and its memory limit grows along, to at most what a run that starts at that moment would get. On Linux without a user systemd manager, on macOS and on Windows the limit stays, and so does the width it pays for.
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.

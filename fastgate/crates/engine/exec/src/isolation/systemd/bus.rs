@@ -172,10 +172,10 @@ pub(crate) fn start_unit(
     call(method, &submission(name, properties), end).map(drop)
 }
 
-/// Changes `properties` of the live unit `name`, for as long as the unit lives.
-pub(crate) fn set_properties(
-    name: &str,
-    properties: Properties<'_>,
+/// Changes the properties of live `units`, for as long as each lives. The requests go out together,
+/// so a slow answer about one unit does not keep the next from being asked for.
+pub(crate) fn set_properties<const N: usize>(
+    units: [(&str, Properties<'_>); N],
     end: Instant,
 ) -> Result<(), CallError> {
     let method = Method {
@@ -183,7 +183,14 @@ pub(crate) fn set_properties(
         interface: MANAGER,
         name: "SetUnitProperties",
     };
-    call(method, &(name, true, properties), end).map(drop)
+    let requests = units
+        .into_iter()
+        .map(|(name, properties)| request(method, &(name, true, properties)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let replies = call_all(&requests, end)?;
+    replies
+        .into_iter()
+        .try_for_each(|reply| accepted(reply).map(drop))
 }
 
 /// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
