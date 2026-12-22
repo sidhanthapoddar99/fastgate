@@ -16,6 +16,7 @@ Busy machines
 Runs
 
 - Stopping a run no longer sometimes waits its whole 10 seconds. A process whose parent had just ended is now asked to stop too.
+- A command that needs the room of a killed run now waits while that run's services are cleaned up. In a rare moment it ended with FG8003, "could not retire the service worker's empty slice", and ran nothing.
 
 Databases
 
