@@ -31,6 +31,7 @@ Busy machines
 
 - One slow read of a small file no longer costs a run its result with FG8011, "read deadline elapsed". A read may now take up to 10 seconds when its run has the time, and the launcher's note of how the command ended is asked for again.
 - FG6024 says "run mise install" only when a program is not there. Any other cause, such as systemd that did not answer in time, points at the log.
+- A mypy check no longer stops with FG9013, "mypy's verified config changed before launch or could not be rechecked", when its config files are read slowly. Such a read may now take the check's own time, and a late answer is asked again. A config that really changed still stops the check.
 
 ## 0.5.1
 
