@@ -1,9 +1,10 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
 use super::fault::{Fault, Kind};
-use super::{CGROUP_ROOT, invocation_path, manager_command, missing};
+use super::{CGROUP_ROOT, invocation_path, missing};
+use crate::isolation::systemd::bus::properties;
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::client::{properties, property, valid_invocation};
+use crate::isolation::systemd::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags};
 use serde::{Deserialize, Serialize};
@@ -124,7 +125,6 @@ impl SliceClaim {
 
     pub(super) fn manager_fields(&self, deadline: Instant) -> Result<String, String> {
         properties(
-            &mut manager_command("systemctl"),
             &self.name,
             &[
                 "LoadState",

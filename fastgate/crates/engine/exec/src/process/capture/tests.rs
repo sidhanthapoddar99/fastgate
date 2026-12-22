@@ -194,33 +194,29 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
 
     let fixture = tempfile::tempdir().expect("older user manager fixture");
     let root = fixture.path();
-    rerun::client(
-        root,
-        "systemctl",
-        r#"test "$*" = '--user show -p ControlGroupId -- -.slice' || exit 1
-printf 'probe\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/probes"
-# An older manager has no ControlGroupId property in the reply.
-exit 0"#,
-    );
-    rerun::host_client(root, "busctl");
-    let bus = FakeSystemd::start(vec![Rule::any().answer(Answer::error(
-        "org.freedesktop.DBus.Error.AccessDenied",
-        "an older manager gets no call",
-    ))])
+    let bus = FakeSystemd::start(vec![
+        // An older manager has no ControlGroupId property in the reply.
+        Rule::on("GetAll")
+            .and(|call| call.path == "/org/freedesktop/systemd1/unit/_2d_2eslice")
+            .answer(Answer::Properties(Vec::new())),
+        Rule::any().answer(Answer::error(
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "an older manager gets no other call",
+        )),
+    ])
     .expect("fake systemd bus");
 
     let name = "an_older_manager_leaves_no_runner_slice_or_claim";
     let mut fixture = rerun::again(module_path!(), name);
     bus.point(&mut fixture).env("PATH", root).env(FIXTURE, root);
     let out = leased_output(&mut fixture).expect("run the fixture with its own manager clients");
-    assert!(
-        bus.calls().is_empty(),
-        "no call reaches the bus: {:?}",
-        bus.calls()
-    );
     rerun::passed(&out, "an older manager");
-    let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
-    assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");
+    let calls = bus.calls();
+    assert_eq!(calls.len(), 6, "probe once per guarded attempt: {calls:?}");
+    assert!(
+        calls.iter().all(|call| call.member == "GetAll"),
+        "{calls:?}"
+    );
 }
 
 /// Runs a fixture child under the shared child lease, because a fallback capture in a concurrent

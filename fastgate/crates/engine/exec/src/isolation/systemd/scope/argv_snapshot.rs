@@ -1,9 +1,8 @@
 //! The exact words a target's scope start hands to `systemd-run`, and the startup shell a child
 //! runs without a slice, pinned for a fixed run in `argv_snapshot/<io>.txt`: one file per answer
 //! of "does the manager delegate `io`", because that answer adds a property.
-//! The `busctl` call that makes a run's slice is pinned in `argv_snapshot/run-slice.txt`, with its
-//! live values masked: the call's remaining timeout and the claim's random nonce. Its environment
-//! is the manager's, which the lease slice's snapshot pins. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
+//! The arguments of the call that makes a run's slice are pinned in `argv_snapshot/run-slice.txt`,
+//! with the claim's random nonce masked. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
 use std::fmt::Write as _;
@@ -75,60 +74,36 @@ fn a_target_scope_starts_with_the_pinned_words() {
     crate::snapshot::check(path, &snapshot(), "the words a target scope starts with");
 }
 
-/// The run slice's start call as words, with its live values masked.
-fn run_slice_snapshot() -> String {
-    let run = fixed_run();
-    let deadline = Instant::now() + std::time::Duration::from_secs(30);
-    let cmd = super::start::transient_command(&run.claim, None, deadline);
-    let mut out = String::from("== run slice start\n");
-    let _ = writeln!(
-        out,
-        "program {}",
-        crate::snapshot::manager_program(cmd.get_program())
-    );
-    for arg in cmd.get_args() {
-        let arg = arg.to_string_lossy();
-        let word = if arg.starts_with("--timeout=") {
-            "--timeout=<remaining>".to_owned()
-        } else if let Some(rest) = arg.strip_prefix("fast-gate runner ") {
-            let logical = rest.split_once(' ').map_or("", |(_, logical)| logical);
-            format!("fast-gate runner <nonce> {logical}")
-        } else {
-            arg.into_owned()
-        };
-        let _ = writeln!(out, "| {word}");
-    }
-    out
+/// The arguments of the run slice's start call in GVariant text form, one property a line.
+fn run_slice_snapshot(bind_scope: Option<&str>) -> String {
+    let claim = fixed_run().claim;
+    let description = claim.description();
+    let nonce = description
+        .strip_prefix("fast-gate runner ")
+        .and_then(|rest| rest.split_once(' '))
+        .map_or("", |(nonce, _)| nonce);
+    let body = super::start::submission(claim.name(), &description, bind_scope);
+    let text = zbus::Variant::from(zbus::Structure::from(body)).to_string();
+    format!(
+        "{}\n",
+        text.replace(nonce, "<nonce>").replace("), (", "),\n(")
+    )
 }
 
 #[test]
-fn the_run_slice_starts_with_the_pinned_busctl_call() {
+fn the_run_slice_starts_with_the_pinned_call() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/isolation/systemd/scope/argv_snapshot/run-slice.txt");
-    crate::snapshot::check(path, &run_slice_snapshot(), "the run slice start call");
+    crate::snapshot::check(path, &run_slice_snapshot(None), "the run slice start call");
 }
 
 #[test]
 fn bound_run_slice_includes_binds_to_and_after_properties() {
-    let run = fixed_run();
-    let deadline = Instant::now() + std::time::Duration::from_secs(30);
-    let cmd = super::start::transient_command(&run.claim, Some("lfixture.scope"), deadline);
-    let words: Vec<String> = cmd
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    assert!(
-        words
-            .windows(4)
-            .any(|w| w == ["BindsTo", "as", "1", "lfixture.scope"]),
-        "{words:?}"
-    );
-    assert!(
-        words
-            .windows(4)
-            .any(|w| w == ["After", "as", "1", "lfixture.scope"]),
-        "{words:?}"
-    );
+    let call = run_slice_snapshot(Some("lfixture.scope"));
+    for relation in ["BindsTo", "After"] {
+        let property = format!("(\"{relation}\", <[\"lfixture.scope\"]>)");
+        assert!(call.contains(&property), "{call}");
+    }
 }
 
 #[test]

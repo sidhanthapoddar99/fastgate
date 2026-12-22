@@ -1,5 +1,6 @@
-use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready};
+use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready, scope_reads};
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule, Value};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -8,34 +9,30 @@ fn guard_and_queue_manager_calls_receive_the_target_start_budget() {
         return;
     }
     let s = Sample::new();
-    crate::common::write_project(
-        s.dir.path().join("fastgate.toml"),
-        "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"30s\"\n",
-    )
-    .expect("config");
+    let config = |timeout: &str| {
+        crate::common::write_project(
+            s.dir.path().join("fastgate.toml"),
+            format!(
+                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\ntimeout = \"{timeout}\"\n"
+            ),
+        )
+        .expect("config");
+    };
+    config("30s");
     let dir = s.dir.path().join("bin");
     std::fs::create_dir(&dir).expect("shims");
-    for tool in ["systemctl", "busctl"] {
-        let file = dir.join(tool);
-        write_script(
-            &file,
-            r#"#!/bin/sh
+    write_script(
+        &dir.join("busctl"),
+        r#"#!/bin/sh
 case "$*" in
-  '--user show -p ControlGroupId -- -.slice')
-    budget=$SYSTEMD_BUS_TIMEOUT ;;
   *' StartTransientUnit '*)
-    budget=${2#--timeout=} ;;
-  *) PATH="$FG_REAL_PATH" exec "${0##*/}" "$@" ;;
+    budget=${2#--timeout=}
+    micros=${budget%us}
+    [ "$micros" -gt 15000000 ] && [ "$micros" -le 30000000 ] || exit 83 ;;
 esac
-case "$budget" in
-  *us) micros=${budget%us} ;;
-  *) exit 82 ;;
-esac
-[ "$micros" -gt 15000000 ] && [ "$micros" -le 30000000 ] || exit 83
-PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
+PATH="$FG_REAL_PATH" exec busctl "$@"
 "#,
-        );
-    }
+    );
     let real_path = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real_path}", dir.display());
     let out = s.run_env(
@@ -43,6 +40,26 @@ PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
         &[("PATH", &path), ("FG_REAL_PATH", &real_path)],
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
+
+    // The guard's first question, about the root slice, ends with the target's budget.
+    config("4s");
+    let root = "/org/freedesktop/systemd1/unit/_2d_2eslice";
+    let silent = Rule::on("GetAll").and(move |call| call.path == root);
+    let silent = silent.answer(Answer::Hang);
+    let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
+    let began = Instant::now();
+    let out = s.run_env(&["run", "t", "--json"], &bus.env());
+    let wall = began.elapsed();
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    let reads = bus.calls_to("GetAll");
+    assert!(
+        reads.iter().any(|call| call.path == root),
+        "the guard asked"
+    );
+    assert!(
+        (Duration::from_secs(2)..Duration::from_secs(16)).contains(&wall),
+        "{wall:?}"
+    );
 }
 
 #[test]
@@ -60,63 +77,26 @@ junit = true
 timeout = "30s"
 "#,
     ).expect("config");
-    let shim = s.dir.path().join("systemctl");
-    write_script(
-        &shim,
-        r#"#!/bin/sh
-case " $* " in
-    *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
-        for unit do :; done
-        owner=$("$FG_SYSTEMCTL" --user show --value -p Description -- "$unit") || exit "$?"
-        case "$owner" in
-            'fastgate '*'/0')
-                touch "$FG_COMMAND_PROBE"
-                exit 91 ;;
-            'fast-gate launch '*)
-                reply=$("$FG_SYSTEMCTL" "$@") || exit "$?"
-                invocation=$(printf '%s\n' "$reply" | sed -n 's/^InvocationID=//p')
-                case "$invocation" in
-                    ''|00000000000000000000000000000000) ;;
-                    *)
-                        if [ ! -f "$FG_FIRST_PROBE" ]; then
-                            touch "$FG_FIRST_PROBE"
-                            printf '%s\n' "$reply" | sed 's/^InvocationID=.*/InvocationID=/'
-                            exit "$?"
-                        fi
-                        touch "$FG_SCOPE_VERIFIED" ;;
-                esac
-                printf '%s\n' "$reply"
-                exit "$?" ;;
-        esac ;;
-esac
-exec "$FG_SYSTEMCTL" "$@"
-"#,
-    );
-    let real_path = std::env::var("PATH").expect("PATH");
-    let systemctl = std::env::split_paths(&real_path)
-        .map(|dir| dir.join("systemctl"))
-        .find(|program| program.is_file())
-        .expect("systemctl");
-    let path = format!("{}:{real_path}", s.dir.path().display());
     let first = s.dir.path().join("first-scope-probe");
     let verified = s.dir.path().join("scope-verified");
     let command = s.dir.path().join("command-probe");
-    let out = s.run_env(
-        &["run", "t", "--json"],
-        &[
-            ("PATH", &path),
-            ("FG_SYSTEMCTL", systemctl.to_str().expect("systemctl path")),
-            ("FG_FIRST_PROBE", first.to_str().expect("first marker")),
-            (
-                "FG_COMMAND_PROBE",
-                command.to_str().expect("command marker"),
-            ),
-            (
-                "FG_SCOPE_VERIFIED",
-                verified.to_str().expect("verified marker"),
-            ),
-        ],
-    );
+    let [hidden, shown, gated] = [&first, &verified, &command].map(Clone::clone);
+    let touch = |path: &std::path::Path| std::fs::write(path, "").expect("mark the probe");
+    let bus = FakeSystemd::start(vec![scope_reads().edit(move |_, scope| {
+        let owner = scope.text("Description").unwrap_or_default();
+        if owner.starts_with("fastgate ") && owner.ends_with("/0") {
+            touch(&gated);
+        } else if owner.starts_with("fast-gate launch ") && scope.invoked() {
+            if hidden.exists() {
+                touch(&shown);
+            } else {
+                touch(&hidden);
+                scope.set("InvocationID", &Value::Invocation(String::new()));
+            }
+        }
+    })])
+    .expect("fake systemd bus");
+    let out = s.run_env(&["run", "t", "--json"], &bus.env());
     assert!(
         first.exists(),
         "the fixture suppressed the first invocation"
@@ -137,35 +117,9 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
         "[target.t]\nrunner = \"command\"\ncommand = [\"touch\", \"ran\"]\ntimeout = \"8s\"\n",
     )
     .expect("config");
-    let shim = s.dir.path().join("systemctl");
-    write_script(
-        &shim,
-        r#"#!/bin/sh
-case " $* " in
-  *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
-    for unit do :; done
-    owner=$(PATH="$FG_REAL_PATH" systemctl --user show --value -p Description -- "$unit") || exit "$?"
-    case "$owner" in
-        'fast-gate launch '*)
-            echo "$$" >> "$FG_PROBES"
-            exec /bin/sleep 60 ;;
-    esac ;;
-esac
-PATH="$FG_REAL_PATH" exec systemctl "$@"
-"#,
-    );
-    let real = std::env::var("PATH").expect("PATH");
-    let path = format!("{}:{real}", s.dir.path().display());
-    let probes = s.dir.path().join("probes");
+    let bus = FakeSystemd::start(vec![scope_reads().answer(Answer::Hang)]).expect("fake bus");
     let began = Instant::now();
-    let out = s.run_env(
-        &["run", "t", "--json"],
-        &[
-            ("PATH", &path),
-            ("FG_REAL_PATH", &real),
-            ("FG_PROBES", probes.to_str().unwrap()),
-        ],
-    );
+    let out = s.run_env(&["run", "t", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
     assert!(
@@ -173,9 +127,9 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
         "settlement renewed the budget: {wall:?}"
     );
     assert_eq!(
-        std::fs::read_to_string(probes)
-            .expect("launcher probed ownership")
-            .lines()
+        bus.calls_to("GetAll")
+            .iter()
+            .filter(|call| call.path.ends_with("_2escope"))
             .count(),
         1
     );

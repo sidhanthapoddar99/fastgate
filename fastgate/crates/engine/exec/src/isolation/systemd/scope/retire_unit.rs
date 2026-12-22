@@ -1,19 +1,15 @@
 //! Retirement calls address a systemd activation, even if its unit name is reused.
 
-use super::{invocation_path, manager_command};
+use super::invocation_path;
 use crate::isolation::outcome::{RetirementError, RetirementStage};
-use crate::isolation::systemd::client::{self, Capture, RunError, valid_invocation};
+use crate::isolation::systemd::bus::{self, CallError, Method};
+use crate::isolation::systemd::client::{self, valid_invocation};
 use crate::isolation::systemd::{cgroup, scope_kills};
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
-use serde::Deserialize;
-use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
+use zbus::ObjectPath;
 
-const SERVICE: &str = "org.freedesktop.systemd1";
-const ROOT: &str = "/org/freedesktop/systemd1";
-const MANAGER: &str = "org.freedesktop.systemd1.Manager";
-const UNIT: &str = "org.freedesktop.systemd1.Unit";
 const STOP_RETRY: Duration = Duration::from_millis(50);
 const STOP_RETRY_WINDOW: Duration = Duration::from_secs(2);
 const MIN_STOP_CALL: Duration = Duration::from_millis(100);
@@ -24,7 +20,7 @@ pub struct StopSubmitted {
     pub kill_error: Option<RetirementError>,
 }
 
-/// Whether `fields`, from `systemctl show` with `Job`, `LoadState`, `ActiveState`, `InvocationID`
+/// Whether `fields`, the unit's properties `Job`, `LoadState`, `ActiveState`, `InvocationID`
 /// and `ControlGroupId`, prove the unit has no activation, no queued job and no cgroup in systemd's
 /// view: it is not loaded, or it is an inactive placeholder. A slice unit loads without a file,
 /// so an inactive slice that never ran reads `loaded`. Its cgroup folder must still be checked,
@@ -42,19 +38,22 @@ pub(super) fn object(invocation: &str, deadline: Instant) -> Result<String, Stri
     if !valid_invocation(invocation) {
         return Err("invalid systemd invocation ID".into());
     }
-    let mut args = vec!["ay".to_owned(), "16".to_owned()];
-    for index in (0..invocation.len()).step_by(2) {
-        let byte =
-            u8::from_str_radix(&invocation[index..index + 2], 16).map_err(|e| e.to_string())?;
-        args.push(byte.to_string());
-    }
-    let stdout = call(ROOT, MANAGER, "GetUnitByInvocationID", &args, deadline)?;
-    let reply: ObjectReply = serde_json::from_slice(&stdout).map_err(|e| e.to_string())?;
-    if reply.signature != "o" {
-        return Err("invalid systemd invocation object reply".into());
-    }
-    let [path] = reply.data;
-    Ok(path)
+    let id: Vec<u8> = (0..invocation.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&invocation[index..index + 2], 16))
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let method = Method {
+        object: bus::ROOT,
+        interface: bus::MANAGER,
+        name: "GetUnitByInvocationID",
+    };
+    let reply = bus::call(method, &(id,), deadline).map_err(|e| failure(method.name, &e))?;
+    let body = reply.body();
+    let path: ObjectPath<'_> = body
+        .deserialize()
+        .map_err(|e| format!("invalid systemd invocation object reply: {e}"))?;
+    Ok(path.to_string())
 }
 
 /// Clear a failed activation without addressing any later activation of the same unit name.
@@ -63,54 +62,23 @@ pub fn reset_failed_invocation(invocation: &str, deadline: Instant) -> Result<()
     if path != invocation_path::for_invocation(invocation)? {
         return Err("systemd did not return the requested invocation object".into());
     }
-    call(&path, UNIT, "ResetFailed", &[] as &[&str], deadline).map(drop)
+    let method = unit_method(&path, "ResetFailed");
+    bus::call(method, &(), deadline)
+        .map(drop)
+        .map_err(|e| failure(method.name, &e))
 }
 
-#[derive(Deserialize)]
-struct ObjectReply {
-    #[serde(rename = "type")]
-    signature: String,
-    data: [String; 1],
-}
-
-fn call(
-    object: &str,
-    interface: &str,
-    method: &str,
-    arguments: &[impl AsRef<std::ffi::OsStr>],
-    deadline: Instant,
-) -> Result<Vec<u8>, String> {
-    let mut command = command(object, interface, method, arguments, deadline);
-    let (status, stdout) = client::run_until(&mut command, Capture::Stdout, deadline)
-        .map_err(|e| format!("busctl {method}: {e}"))?;
-    if status.success() {
-        Ok(stdout)
-    } else {
-        Err(format!("busctl {method} for {object}: {status}"))
+/// The method `name` of the unit at `object`.
+fn unit_method<'a>(object: &'a str, name: &'a str) -> Method<'a> {
+    Method {
+        object,
+        interface: bus::UNIT,
+        name,
     }
 }
 
-fn command(
-    object: &str,
-    interface: &str,
-    method: &str,
-    arguments: &[impl AsRef<std::ffi::OsStr>],
-    deadline: Instant,
-) -> Command {
-    let mut command = manager_command("busctl");
-    command
-        .args([
-            "--user",
-            &client::busctl_timeout(deadline),
-            "--json=short",
-            "call",
-            SERVICE,
-            object,
-            interface,
-            method,
-        ])
-        .args(arguments);
-    command
+fn failure(method: &str, error: &CallError) -> String {
+    format!("systemd {method}: {error}")
 }
 
 /// Only a live runner has kept the original pin since activation. A recovered claim
@@ -261,62 +229,37 @@ fn retry_stop(
 fn request_kill(object: &str, deadline: Instant) -> KillAttempt {
     // A restarted unit can keep the same cgroup inode. The manager checks the invocation
     // when dispatching Kill, and the caller's pin proves whether the cgroup was unlinked.
-    let mut command = command(object, UNIT, "Kill", &["si", "all", "9"], deadline);
-    client::plain_busctl_stderr(&mut command);
-    match client::run_until(&mut command, Capture::Stderr, deadline) {
-        Ok((status, stderr)) if !status.success() && unknown_kill_method(&stderr) => {
-            KillAttempt::Unavailable
-        }
-        Ok((status, _)) if status.success() => KillAttempt::Addressed,
-        Ok((status, stderr)) => KillAttempt::Failed(method_failure("Kill", status, &stderr)),
-        Err(error) => KillAttempt::Failed(format!("busctl Kill: {error}")),
+    let method = unit_method(object, "Kill");
+    match bus::call(method, &("all", 9_i32), deadline) {
+        Ok(_) => KillAttempt::Addressed,
+        Err(CallError::Refused(why)) if unknown_kill_method(&why) => KillAttempt::Unavailable,
+        Err(error) => KillAttempt::Failed(failure(method.name, &error)),
     }
 }
 
-fn unknown_kill_method(stderr: &[u8]) -> bool {
-    std::str::from_utf8(stderr).is_ok_and(|text| {
-        text.trim()
-            == "Call failed: Unknown method Kill or interface org.freedesktop.systemd1.Unit."
-    })
+fn unknown_kill_method(message: &str) -> bool {
+    message == "Unknown method Kill or interface org.freedesktop.systemd1.Unit."
 }
 
 pub(super) fn request_stop(object: &str, deadline: Instant) -> Result<(), RetirementError> {
-    let mut command = command(object, UNIT, "Stop", &["s", "fail"], deadline);
-    client::plain_busctl_stderr(&mut command);
-    stop_outcome(client::run_tracked_until(
-        &mut command,
-        Capture::Stderr,
-        deadline,
-    ))
+    stop_outcome(bus::call(unit_method(object, "Stop"), &("fail",), deadline).map(drop))
 }
 
 /// Only the manager's own refusal, or a request that never left, rules out a queued Stop job.
-/// Every other failure may follow an accepted Stop, even one with no report: busctl prints the
-/// reply only after the call returned, and exits 1 when printing fails.
-pub fn stop_outcome(
-    result: Result<(ExitStatus, Vec<u8>), RunError>,
-) -> Result<(), RetirementError> {
-    let (stage, why) = match result {
-        Ok((status, _)) if status.success() => return Ok(()),
-        Ok((status, stderr)) => {
-            let stage = match client::manager_refusal(status, &stderr) {
-                Some(message) if child_start_conflict(message) => {
-                    RetirementStage::StopChildStarting
-                }
-                Some(message) if refusal_before_job(message) => RetirementStage::Stop,
-                _ => RetirementStage::StopUnconfirmed,
-            };
-            (stage, method_failure("Stop", status, &stderr))
-        }
-        Err(RunError::NotSpawned(error) | RunError::Refused(error)) => {
-            (RetirementStage::Stop, format!("busctl Stop: {error}"))
-        }
-        Err(RunError::Unconfirmed(error)) => (
-            RetirementStage::StopUnconfirmed,
-            format!("busctl Stop: {error}"),
-        ),
+/// Every other failure may follow an accepted Stop, even one with no report.
+pub fn stop_outcome(result: Result<(), CallError>) -> Result<(), RetirementError> {
+    let Err(error) = result else {
+        return Ok(());
     };
-    Err(RetirementError::new(stage, why))
+    let stage = match &error {
+        CallError::Unsent(_) => RetirementStage::Stop,
+        CallError::Refused(message) if child_start_conflict(message) => {
+            RetirementStage::StopChildStarting
+        }
+        CallError::Refused(message) if refusal_before_job(message) => RetirementStage::Stop,
+        CallError::Refused(_) | CallError::Unanswered(_) => RetirementStage::StopUnconfirmed,
+    };
+    Err(RetirementError::new(stage, failure("Stop", &error)))
 }
 
 fn child_start_conflict(message: &str) -> bool {
@@ -366,16 +309,6 @@ fn unit_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b":-_.\\@".contains(&b))
-}
-
-fn method_failure(method: &str, status: ExitStatus, stderr: &[u8]) -> String {
-    let stderr = String::from_utf8_lossy(stderr);
-    let detail = stderr.trim();
-    if detail.is_empty() {
-        format!("busctl {method}: {status}")
-    } else {
-        format!("busctl {method}: {status}: {detail}")
-    }
 }
 
 #[cfg(test)]
