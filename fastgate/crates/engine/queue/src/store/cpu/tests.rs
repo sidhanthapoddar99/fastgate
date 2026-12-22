@@ -35,30 +35,36 @@ fn the_newest_reading_a_window_old_is_the_reference() {
 /// for, unless no later one can begin a window. A run in its first second sets none aside.
 #[test]
 fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
-    let aged = |age_ms: u64| Live {
+    let live = |age_ms: u64, grown_ms: Option<u64>| Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
         cpu_threads: None,
         remaining_threads: None,
         age_ms,
-        grown_ms: None,
+        grown_ms,
         promised: None,
         slice: None,
     };
-    let kept = |ages: &[u64], readings: &[u64]| {
+    let kept_beside = |leases: &[Live], readings: &[u64]| {
         let mut ring = Ring {
             readings: readings.iter().map(|ms| at(*ms, 0, 0)).collect(),
             ..Ring::default()
         };
-        let leases: Vec<Live> = ages.iter().copied().map(aged).collect();
-        let early = ring.take_early(10_000, &leases);
+        let early = ring.take_early(10_000, leases);
         assert_eq!(early.len() + ring.readings.len(), readings.len());
         let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
         kept
     };
+    let kept = |ages: &[u64], readings: &[u64]| {
+        let leases: Vec<Live> = ages.iter().map(|age_ms| live(*age_ms, None)).collect();
+        kept_beside(&leases, readings)
+    };
     assert_eq!(kept(&[60_000, 4_900], &[5_000, 9_500]), [9_500]);
     assert_eq!(kept(&[60_000, 900], &[5_000, 9_500]), [5_000, 9_500]);
     assert_eq!(kept(&[4_900], &[5_000, 9_900]), [5_000, 9_900]);
+    // A run that has just taken more threads used none of them before.
+    let grown = [live(60_000, Some(4_900))];
+    assert_eq!(kept_beside(&grown, &[5_000, 9_500]), [9_500]);
 }
 
 pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {

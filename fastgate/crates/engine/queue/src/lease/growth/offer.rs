@@ -62,13 +62,14 @@ impl CapacityEvents {
     ///
     /// The runs that wait for one slot or lock start one after another, so only the first of them
     /// counts. If all did, a queue at one lock would keep every running run narrow for as long as it
-    /// lasts. A run that waits for the full share of another project gets nothing from this one.
+    /// lasts. A run that waits for the full share of another project gets nothing from this one. One
+    /// that waits for a lock of this run starts only once this run has ended, and so it finds the
+    /// room of this run too. A run that holds a slot does not grow.
     fn goes_first(&self, machine: &Machine, scan: &mut Scan) -> Option<Vec<Ticket>> {
         if scan.tickets.is_empty() {
             return Some(Vec::new());
         }
-        let own = &scan.registered(&self.registration)?.lease.ticket;
-        let project = own.who.project.clone();
+        let own = scan.registered(&self.registration)?.lease.ticket.clone();
         // Its disk is not looked at under the lock, so a run that waits for that goes first too.
         let mut tickets = scan.tickets.clone();
         tickets.iter_mut().for_each(|ticket| ticket.disk = None);
@@ -86,10 +87,12 @@ impl CapacityEvents {
             let charged = schedule::machine_charge(waiter, &scan.leases);
             let first = match reason {
                 Reason::Slot { name, .. } => charged && slots.insert(name),
-                Reason::Lock { name } => charged && locks.insert(name),
+                Reason::Lock { name } => {
+                    charged && !own.ask.locks.contains_key(name) && locks.insert(name)
+                }
                 Reason::BehindLock { .. } => false,
                 Reason::ShareThreads { .. } | Reason::ShareMemory { .. }
-                    if waiter.who.project != project =>
+                    if waiter.who.project != own.who.project =>
                 {
                     false
                 }

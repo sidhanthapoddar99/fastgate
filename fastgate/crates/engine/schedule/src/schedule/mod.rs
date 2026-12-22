@@ -58,11 +58,15 @@ pub struct Live {
 }
 
 impl Live {
+    /// How long it has had the threads it has now.
+    pub fn had_ms(&self) -> u64 {
+        self.grown_ms.unwrap_or(u64::MAX).min(self.age_ms)
+    }
+
     /// Only a lease that had its threads for a whole window can lend idle CPU. Give
     /// freshly launched work at least one second to start its workers.
     pub fn can_share_cpu(&self, window_ms: u64) -> bool {
-        let had_ms = self.grown_ms.unwrap_or(u64::MAX).min(self.age_ms);
-        had_ms >= window_ms.max(1_000) && self.charged_threads() > 0
+        self.had_ms() >= window_ms.max(1_000) && self.charged_threads() > 0
     }
 
     pub fn charged_threads(&self) -> u32 {

@@ -91,6 +91,22 @@ fn a_grown_run_leaves_the_next_run_at_a_lock_the_room_to_start() {
     }
 }
 
+/// A run that waits for the lock of this run starts only once this one has ended, and then it finds
+/// the room of this one too. So this run leaves it nothing meanwhile.
+#[test]
+fn a_waiter_at_the_lock_of_this_run_keeps_nothing_free() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let locks = wants_a_lock("waiter", 100).ask.locks;
+    let (lease, q) = running_with(&store, 24, 24, |ask| ask.locks = locks);
+    let admission = store.admission().unwrap();
+    let waiter = wants_a_lock("waiter", 100);
+    let _waits = store.write_ticket(&admission, &waiter).unwrap();
+    admission.release().unwrap();
+    let events = lease.subscribe(q, 24, || {}).unwrap();
+    assert_eq!(events.grow(&lease, 1, 24), 24);
+}
+
 /// A long run that waits for more threads than are free now, first in the queue, gets every thread
 /// that comes free: a run that grows takes none of them.
 #[test]
