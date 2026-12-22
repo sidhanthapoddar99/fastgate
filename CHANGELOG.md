@@ -26,6 +26,9 @@ Reuse
 - **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
 - A green run stores no pass when another run over the same files was red while it ran.
 - A lint or type check that was drawn to test its stored pass and gave no verdict ends that pass, as a target does.
+- **Changed: `reads = ["**"]` no longer counts Git-ignored files that `.fastignore` names.** A read or a `rewrites` line takes such a path back only when it names it, as `logs/**` and `**/logs/*.txt` do for a folder `logs`. Before, a folder of logs could go over the limit of 50,000 ignored files, and the target ran in every gate although the report's own advice, a line in `.fastignore`, was followed. If a target needs such files, name their folder in its `reads`. Files that Git lists count as before.
+- A `.fastignore` line such as `!/vendor/kept/` keeps that folder also when Git ignores it. Before, the folder stayed out unless the line had no `/` at its end or a target's `reads` named it.
+- **A gate says which unit kept the others from their results of the last 24 hours.** Targets with `cache-inputs = "never"` reuse a result only when nothing else has to run. When one of them always has to, the gate now names it (`always_run_again` in `--json`). Before, the others said "there is no matching verified pass", which was wrong.
 
 ## 0.6.1
 

@@ -261,6 +261,41 @@ fn a_gate_with_work_left_runs_the_units_that_always_run() {
     always.runs_again("an edit of the code");
 }
 
+/// One unit that no pass can answer for makes the others run too, although nothing moved. The gate
+/// says which one it was, and the others do not claim that they have no pass.
+#[test]
+fn a_gate_names_the_unit_that_keeps_the_others_from_their_day_old_passes() {
+    let other = "\n[target.other]\nboundary = 'lane-style'\nrunner = 'command'\nrung = 'check'\ncommand = ['/bin/sh', '-c', 'sh ask.sh; true']\ncache-inputs = 'never'\n";
+    let lines = "if test -e nowhere; then pytest --lf; fi\n";
+    let always = Always::needing("", other, ("", lines));
+    let before = always.runs();
+    let doc = always.gate(0);
+    assert_eq!(always.runs(), before.map(|ran| ran + 1), "{doc:#}");
+    conforms(&always.sample, &["gate"], &doc);
+    let again = &doc["always_run_again"];
+    assert_eq!(again["because"], serde_json::json!(["other"]), "{doc:#}");
+    let mut named = again["targets"].as_array().unwrap().clone();
+    named.sort_by_key(Value::to_string);
+    assert_eq!(named, ["probe", "scan"], "{doc:#}");
+    let line = again["line"].as_str().unwrap();
+    assert!(line.contains("Here other had to"), "{line}");
+    let rungs = doc["rungs"].as_array().unwrap();
+    let check = rungs.iter().find(|rung| rung["name"] == "check").unwrap();
+    let units = check["details"]["commands"]["targets"].as_array().unwrap();
+    let scan = units.iter().find(|unit| unit["name"] == "scan");
+    let scan = scan.unwrap_or_else(|| panic!("{check:#}"));
+    let why = scan["cache"]["why"].as_str().unwrap();
+    assert!(
+        why.contains("only a gate with nothing else to run"),
+        "{why}"
+    );
+
+    // After an edit no pass matches, so nothing kept these two from one.
+    always.sample.write("unread.txt", "text\n");
+    let doc = always.gate(0);
+    assert!(doc["always_run_again"].is_null(), "{doc:#}");
+}
+
 /// What a script asks Git is in the pass's key, and what it asks a container engine is what the
 /// pass's day is for. Words that only name a command that shows the last failure choose no test.
 const ASKS: &str = r#"row() { :; }

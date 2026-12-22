@@ -121,6 +121,9 @@ impl Report {
         if let Some(day_old) = &self.day_old {
             document["always_run_reused"] = day_old.document();
         }
+        if let Some(again) = &self.again {
+            document["always_run_again"] = again.document();
+        }
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {
             document["rungs_without_unit"] = json!(without_unit);
@@ -152,6 +155,9 @@ impl Report {
         }
         if let Some(day_old) = &self.day_old {
             let _ = writeln!(text, "{}", day_old.text());
+        }
+        if let Some(again) = &self.again {
+            let _ = writeln!(text, "{}", again.text());
         }
         let verdict = match exit {
             0 => "passed",

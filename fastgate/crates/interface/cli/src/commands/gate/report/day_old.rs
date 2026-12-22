@@ -45,6 +45,51 @@ impl DayOld {
     }
 }
 
+/// The targets that ran although a pass no older than a day would answer for them, because others
+/// beside them had to run.
+pub(in crate::commands::gate) struct Again {
+    targets: Vec<String>,
+    because: Vec<String>,
+}
+
+impl Again {
+    /// The targets among the passes of `looks` that always run, when `left` has to run. `None`
+    /// when there are none.
+    pub(in crate::commands::gate) fn of(
+        loaded: &Loaded,
+        looks: [&Answered; 2],
+        left: Vec<String>,
+    ) -> Option<Self> {
+        let passes = looks.into_iter().flat_map(|answered| &answered.passes);
+        let always = passes.map(|(name, _)| name);
+        let always = always.filter(|name| always_runs(loaded, name));
+        let targets: Vec<_> = always.cloned().collect();
+        (!targets.is_empty()).then_some(Self {
+            targets,
+            because: left,
+        })
+    }
+
+    pub(super) fn text(&self) -> String {
+        let verb = if self.targets.len() == 1 {
+            "has"
+        } else {
+            "have"
+        };
+        let line = format!(
+            "{} {verb} a green result of the last 24 hours, but a gate uses it only when nothing \
+             else has to run. Here {} had to: see its `cache.why` in --json, or `fastgate why`.",
+            self.targets.join(", "),
+            self.because.join(", ")
+        );
+        verdict::single_line(&line)
+    }
+
+    pub(super) fn document(&self) -> Value {
+        json!({"targets": self.targets, "because": self.because, "line": self.text()})
+    }
+}
+
 /// When the run with this ID began: the ID opens with that time in hex.
 fn began(id: &str) -> Option<i64> {
     i64::from_str_radix(id.split('-').next()?, 16).ok()

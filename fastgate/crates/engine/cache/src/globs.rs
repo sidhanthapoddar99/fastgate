@@ -84,6 +84,44 @@ pub(crate) fn start(glob: &str) -> &str {
         .map_or("", |(prefix, _)| prefix)
 }
 
+/// The beginnings of a glob that end in a name it spells out, such as `**/logs` and
+/// `**/logs/a.json` for `**/logs/a.json`, and none for `**/*.json`. A name may have alternatives in
+/// braces. Where a slash inside braces leaves no beginning that stands alone, every path is one.
+pub(crate) fn named(pattern: &Pattern) -> Vec<String> {
+    let glob = &pattern.glob;
+    let ends = glob.match_indices('/').map(|(end, _)| end);
+    let mut names = Vec::new();
+    for end in ends.chain([glob.len()]) {
+        let beginning = Pattern {
+            glob: glob[..end].into(),
+            source: pattern.source.clone(),
+        };
+        if compile(std::slice::from_ref(&beginning)).is_err() {
+            return vec!["**".into()];
+        }
+        let name = beginning.glob.rsplit('/').next().unwrap_or_default();
+        if !name.is_empty() && !wild(name) {
+            names.push(beginning.glob);
+        }
+    }
+    names
+}
+
+/// Whether a part of a glob holds a wildcard outside braces, so it spells out no name.
+fn wild(part: &str) -> bool {
+    let (mut depth, mut chars) = (0_usize, part.chars());
+    while let Some(char) = chars.next() {
+        match char {
+            '\\' => _ = chars.next(),
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '*' | '?' | '[' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(crate) fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
     PatternSet::new(patterns, "ignored input", &mut Vec::new())
         .ok_or_else(|| Unkeyable::new("an ignored input glob could not be compiled".into()))
@@ -92,6 +130,23 @@ pub(crate) fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_glob_spells_out_the_names_that_hold_no_wildcard() {
+        for (glob, names) in [
+            ("**", &[][..]),
+            ("**/*.{json,md}", &[]),
+            ("logs/**", &["logs"]),
+            ("logs/a.txt", &["logs", "logs/a.txt"]),
+            ("**/logs/*.txt", &["**/logs"]),
+            ("a/log?/b", &["a", "a/log?/b"]),
+            ("{logs,tmp*}/*", &["{logs,tmp*}"]),
+            (r"app/\[id\]/*", &["app", r"app/\[id\]"]),
+            ("{logs/a,b}/x", &["**"]),
+        ] {
+            assert_eq!(named(&globs(&[glob])[0]), names, "{glob}");
+        }
+    }
 
     /// Globs as a config names them.
     pub(crate) fn globs(globs: &[&str]) -> Vec<Pattern> {

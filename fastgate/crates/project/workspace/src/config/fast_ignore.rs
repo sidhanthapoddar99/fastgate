@@ -139,6 +139,12 @@ impl FastIgnore {
         self.has_exceptions() && self.decide(path, dir) == IgnoreDecision::Kept
     }
 
+    /// Whether the rules leave out whatever `folder` may hold, as `/logs/*` does for `logs`: a name
+    /// that no one gives a file is skipped there too.
+    pub fn skips_all_in(&self, folder: &Path) -> bool {
+        self.skips(&folder.join("\u{1}"), false)
+    }
+
     /// What the rules say of `path`, asked once for a caller that needs both [`Self::skips`] and
     /// [`Self::keeps`].
     pub fn decide(&self, path: &Path, dir: bool) -> IgnoreDecision {

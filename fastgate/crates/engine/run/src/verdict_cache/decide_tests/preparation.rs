@@ -176,9 +176,9 @@ fn a_new_name_beside_the_reads_that_no_read_counts_stops_no_consumer() {
 }
 
 /// Every change a read counts still stops the consumer: a new file a read matches, one deleted
-/// under a `**` read, a missing literal read that appears, a matching file below a tree the
-/// project leaves out but a `**` read reaches, a new empty folder below a `**` read, and a folder
-/// of the reads swapped for a link to the same files.
+/// under a `**` read, a missing literal read that appears, a matching file and a new empty folder
+/// below a tree the project leaves out but a read names, and a folder of the reads swapped for a
+/// link to the same files. A `**` read around that tree does not name it.
 #[test]
 fn a_change_a_read_counts_still_stops_its_consumer() {
     let new = "web/data/new.json";
@@ -198,15 +198,14 @@ fn a_change_a_read_counts_still_stops_its_consumer() {
         Some(appears),
     );
     let below = "web/data/target/x.json";
-    keyed(
-        with_read_folders(TREE),
-        |c| put(c, below, "{}"),
-        Some(below),
-    );
+    let inside = "'web/data/target/**'";
+    let made = |c: &Checkout| put(c, below, "{}");
+    keyed(with_read_folders(TREE), made, None);
+    keyed(with_read_folders(inside), made, Some(below));
     let empty =
         |c: &Checkout| fs::create_dir_all(c.loaded.root.join("web/data/target/debug")).unwrap();
     keyed(
-        with_read_folders(TREE),
+        with_read_folders(inside),
         empty,
         Some("web/data/target/debug"),
     );

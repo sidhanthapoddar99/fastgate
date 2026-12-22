@@ -152,13 +152,15 @@ impl Outputs {
         if self.exclude.keeps(path, false) {
             return None;
         }
-        self.ignored_by(path, path)
+        self.ignored_by((path, false), path)
     }
 
     /// [`Outputs::ignored`] for a walk that entered every folder above `path`: only its own name
-    /// can make it a cache, because a folder above it that was a cache was never entered.
-    pub fn ignored_last(&self, path: &Path) -> Option<Proof> {
-        self.ignored_by(path, Path::new(path.file_name().unwrap_or_default()))
+    /// can make it a cache, because a folder above it that was a cache was never entered. The walk
+    /// knows whether it is a folder, so a line for folders alone, such as `!/vendor/kept/`, holds.
+    pub fn ignored_last(&self, path: &Path, dir: bool) -> Option<Proof> {
+        let name = Path::new(path.file_name().unwrap_or_default());
+        self.ignored_by((path, dir), name)
     }
 
     /// The proof that the file `path`, relative to the checkout's top, which Git would add, is an
@@ -176,7 +178,7 @@ impl Outputs {
         if self.exclude.keeps(path, false) {
             return None;
         }
-        self.named(path)
+        self.named(path, false)
             .or_else(|| tagged().then_some(Proof::Tagged))
     }
 
@@ -185,7 +187,9 @@ impl Outputs {
     /// it holds for a folder that may hold a file Git lists. A caller that lists the folder and
     /// sees [`TAG`] in it asks [`tagged`].
     pub fn prune(&self, folder: &Path) -> bool {
-        self.prune_by(folder, |own| self.folder(own).or_else(|| self.named(own)))
+        self.prune_by(folder, |own| {
+            self.folder(own).or_else(|| self.named(own, false))
+        })
     }
 
     /// [`Outputs::prune`] for a folder that the caller knows Git ignores, where a name on the list
@@ -220,8 +224,8 @@ impl Outputs {
         self.exclude.skips(path, true).then_some(Proof::Excluded)
     }
 
-    fn named(&self, path: &Path) -> Option<Proof> {
-        let decision = self.exclude.decide(path, false);
+    fn named(&self, path: &Path, dir: bool) -> Option<Proof> {
+        let decision = self.exclude.decide(path, dir);
         if decision == IgnoreDecision::Kept {
             return None;
         }
@@ -232,8 +236,8 @@ impl Outputs {
     }
 
     /// The proof for the ignored `path`, where `names` are the names of it that may be a cache's.
-    fn ignored_by(&self, path: &Path, names: &Path) -> Option<Proof> {
-        if let Some(proof) = self.named(path) {
+    fn ignored_by(&self, (path, dir): (&Path, bool), names: &Path) -> Option<Proof> {
+        if let Some(proof) = self.named(path, dir) {
             return Some(proof);
         }
         let names = names.components().filter_map(|part| match part {

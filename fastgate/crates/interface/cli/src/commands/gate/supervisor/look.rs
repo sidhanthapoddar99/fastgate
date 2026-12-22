@@ -11,7 +11,7 @@ use super::{Coordinator, fault};
 use crate::commands::gate::{
     limits,
     plan::{Inputs, Mode},
-    report::{DayOld, RUNGS, Report, Row, TESTS},
+    report::{Again, DayOld, RUNGS, Report, Row, TESTS},
     run_selected_tests,
 };
 use crate::commands::native_check::pick::{self, Pick};
@@ -128,7 +128,7 @@ impl Work<'_, '_> {
                     None => Row::outcome("check", self.inputs.check(), start.elapsed()),
                 };
                 if !own.status.passes() {
-                    return Err(Left(BTreeSet::new()));
+                    return Err(Left::default());
                 }
                 let commands = commands.as_ref().map(|picked| self.answers(picked));
                 Ok(Found {
@@ -145,10 +145,14 @@ impl Work<'_, '_> {
         let tests = self.tests(self.inputs, picked);
         self.offer_look();
         let answered = tests.look_at_all(self.queue, self.drawn);
-        if tests.left(&answered).targets.is_empty() {
+        let left = tests.left(&answered).targets;
+        if left.is_empty() {
             Ok((picked, answered))
         } else {
-            Err(Left(answered.sampled))
+            Err(Left {
+                drawn: answered.sampled.clone(),
+                commands: Some(Box::new((left, answered))),
+            })
         }
     }
 
@@ -251,7 +255,13 @@ impl Coordinator<'_, '_> {
             moved: std::cell::Cell::new(false),
         };
         let found = match selected.as_ref().map(|selected| work.found(selected)) {
-            Some(Err(Left(drawn))) => return Ok(Err(drawn)),
+            Some(Err(Left { drawn, commands })) => {
+                report.again = commands.and_then(|commands| {
+                    let (left, beside) = *commands;
+                    Again::of(&self.inputs.loaded, [answered, &beside], left)
+                });
+                return Ok(Err(drawn));
+            }
             Some(Ok(found)) => found,
             None => Vec::new(),
         };
