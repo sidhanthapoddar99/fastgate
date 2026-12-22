@@ -41,15 +41,21 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
     );
     assert_eq!(code(&out), 0, "{}", stdout(&out));
 
-    // A read that is never answered ends with the target's budget.
+    // The guard's first question, about the root slice, ends with the target's budget.
     config("4s");
-    let silent = Rule::on("GetAll").answer(Answer::Hang);
+    let root = "/org/freedesktop/systemd1/unit/_2d_2eslice";
+    let silent = Rule::on("GetAll").and(move |call| call.path == root);
+    let silent = silent.answer(Answer::Hang);
     let bus = FakeSystemd::start(vec![silent]).expect("fake systemd bus");
     let began = Instant::now();
     let out = s.run_env(&["run", "t", "--json"], &bus.env());
     let wall = began.elapsed();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
-    assert!(!bus.calls_to("GetAll").is_empty());
+    let reads = bus.calls_to("GetAll");
+    assert!(
+        reads.iter().any(|call| call.path == root),
+        "the guard asked"
+    );
     assert!(
         (Duration::from_secs(2)..Duration::from_secs(16)).contains(&wall),
         "{wall:?}"

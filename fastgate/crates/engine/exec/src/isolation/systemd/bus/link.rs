@@ -6,6 +6,7 @@ use super::CallError;
 use crate::isolation::systemd::client::elapsed;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
+use rustix::net::sockopt::{Timeout, set_socket_timeout};
 use rustix::net::{
     AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, connect, recv,
     send, socket_with,
@@ -14,7 +15,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zbus::Message;
 use zbus::message::{PrimaryHeader, Type};
 
@@ -33,9 +34,7 @@ pub(super) struct Link {
 impl Link {
     /// Connects to the bus at `path` and greets it.
     pub(super) fn open(path: &Path, end: Instant) -> io::Result<Self> {
-        let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
-        let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-        connect(&socket, &SocketAddrUnix::new(path)?)?;
+        let socket = connected(&SocketAddrUnix::new(path)?, end)?;
         let mut link = Self {
             socket,
             received: Vec::new(),
@@ -68,16 +67,6 @@ impl Link {
         Ok(link)
     }
 
-    /// Whether the bus still holds the other end.
-    pub(super) fn is_open(&self) -> bool {
-        let mut byte = [0; 1];
-        let flags = RecvFlags::PEEK | RecvFlags::DONTWAIT;
-        match recv(&self.socket, &mut byte, flags) {
-            Ok((read, _)) => read > 0,
-            Err(why) => matches!(why, Errno::AGAIN | Errno::INTR),
-        }
-    }
-
     /// Sends `request` and waits for its reply, which can be an error reply. After a failure the
     /// link must not be used again, because the reply can still come.
     pub(super) fn call(&mut self, request: &Message, end: Instant) -> Result<Message, CallError> {
@@ -86,8 +75,15 @@ impl Link {
         self.reply(request, end).map_err(CallError::Unanswered)
     }
 
+    /// Makes every later send on this link fail, as one to a closed bus does.
+    #[cfg(test)]
+    pub(super) fn break_off(&self) {
+        rustix::net::shutdown(&self.socket, rustix::net::Shutdown::Write).expect("shut down");
+    }
+
     fn write(&mut self, mut bytes: &[u8], end: Instant) -> io::Result<()> {
         while !bytes.is_empty() {
+            left(end)?;
             match send(&self.socket, bytes, SendFlags::NOSIGNAL) {
                 Ok(sent) => bytes = &bytes[sent..],
                 Err(Errno::AGAIN) => self.wait(PollFlags::OUT, end)?,
@@ -135,6 +131,7 @@ impl Link {
     fn fill(&mut self, length: usize, end: Instant) -> io::Result<()> {
         let mut chunk = [0; 16 * 1024];
         while self.received.len() < length {
+            left(end)?;
             match recv(&self.socket, &mut chunk, RecvFlags::empty()) {
                 Ok((0, _)) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok((read, _)) => self.received.extend_from_slice(&chunk[..read]),
@@ -147,14 +144,40 @@ impl Link {
     }
 
     fn wait(&self, ready: PollFlags, end: Instant) -> io::Result<()> {
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(elapsed());
-        }
-        let left = Timespec::try_from(left).map_err(io::Error::other)?;
+        let left = Timespec::try_from(left(end)?).map_err(io::Error::other)?;
         match poll(&mut [PollFd::new(&self.socket, ready)], Some(&left)) {
             Ok(_) | Err(Errno::INTR) => Ok(()),
             Err(why) => Err(why.into()),
         }
     }
 }
+
+/// A socket connected to `address`. The kernel itself waits while the listener's queue is full, and
+/// a send timeout limits that wait. A socket that does not block would fail at once instead.
+fn connected(address: &SocketAddrUnix, end: Instant) -> io::Result<OwnedFd> {
+    let flags = SocketFlags::CLOEXEC;
+    let socket = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    loop {
+        set_socket_timeout(&socket, Timeout::Send, Some(left(end)?))?;
+        match connect(&socket, address) {
+            Ok(()) => break,
+            Err(Errno::AGAIN | Errno::INTR) => {}
+            Err(why) => return Err(why.into()),
+        }
+    }
+    rustix::io::ioctl_fionbio(&socket, true)?;
+    Ok(socket)
+}
+
+/// The time until `end`, or an error at or past it. Each read and write asks, because a busy
+/// socket never waits.
+fn left(end: Instant) -> io::Result<Duration> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(elapsed());
+    }
+    Ok(left)
+}
+
+#[cfg(test)]
+mod tests;

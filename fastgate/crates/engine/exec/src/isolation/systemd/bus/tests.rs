@@ -54,6 +54,7 @@ fn child() {
     match mode.as_str() {
         "kept" => reads_without_threads(),
         "closed" => a_lost_call_then_a_read(),
+        "gone" => a_read_after_the_bus_went_away(),
         "silent" => a_silent_call_then_a_read(),
         "refused" => a_refused_then_an_expired_call(),
         "missing" => a_call_without_a_bus(),
@@ -85,6 +86,13 @@ fn a_lost_call_then_a_read() {
     assert_eq!(read().as_deref(), Ok(READ), "a new connection serves it");
 }
 
+fn a_read_after_the_bus_went_away() {
+    assert_eq!(read().as_deref(), Ok(READ));
+    idle().first().expect("a kept connection").break_off();
+    assert_eq!(read().as_deref(), Ok(READ), "a new connection serves it");
+    assert_eq!(idle().len(), 1);
+}
+
 fn a_silent_call_then_a_read() {
     let began = Instant::now();
     let lost = reset(began + Duration::from_millis(100));
@@ -114,7 +122,10 @@ fn a_call_without_a_bus() {
 
 fn a_read_then_two_questions() {
     assert_eq!(read().as_deref(), Ok(READ));
-    assert_eq!(holds("a.slice", soon()), Ok(false));
+    for _ in 0..4 {
+        assert_eq!(holds("a.slice", soon()), Ok(false));
+    }
+    assert_eq!(idle().len(), 1, "a question leaves no connection behind");
     assert!(holds("b.slice", soon()).is_err(), "another unit's refusal");
 }
 
@@ -138,6 +149,13 @@ fn a_closed_connection_leaves_its_call_unanswered_and_is_replaced() {
     let lost = Rule::on("ResetFailed").answer(Answer::Drop);
     let bus = against(vec![answers(), lost], "closed");
     assert_eq!(bus.connections(), 2);
+}
+
+#[test]
+fn a_call_that_a_kept_connection_cannot_send_goes_out_once_on_a_new_one() {
+    let bus = against(vec![answers()], "gone");
+    assert_eq!(bus.connections(), 2);
+    assert_eq!(bus.calls_to("GetAll").len(), 2);
 }
 
 #[test]
@@ -183,7 +201,7 @@ fn the_question_who_holds_a_name_goes_on_a_connection_of_its_own() {
         vec![answers(), Rule::on("GetUnit").answer(absent())],
         "held",
     );
-    assert_eq!(bus.connections(), 3);
+    assert_eq!(bus.connections(), 6);
 }
 
 #[test]
@@ -212,7 +230,14 @@ fn a_property_becomes_one_line_or_none() {
             Some("0102030405060708090a0b0c0d0e0f10"),
         ),
         ("InvocationID", Variant::from(vec![0_u8; 16]), Some("")),
+        ("InvocationID", Variant::from(Vec::<u8>::new()), Some("")),
+        ("InvocationID", Variant::from(vec![0_u8; 3]), None),
         ("InvocationID", Variant::from(vec![7_u8; 3]), None),
+        ("InvocationID", Variant::from(""), None),
+        ("ControlGroupId", Variant::from("0"), None),
+        ("ControlGroupId", Variant::from(0_u32), None),
+        ("Description", Variant::from(7_u32), None),
+        ("Job", Variant::from(0_u32), None),
         ("Job", job(0), Some("")),
         ("Job", job(813), Some("813")),
         ("Other", Variant::from(1.5_f64), None),

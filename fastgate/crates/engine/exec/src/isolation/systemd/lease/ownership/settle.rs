@@ -1,7 +1,8 @@
 //! Settles a submission whose answer was lost, by asking systemd whether it holds the claimed name.
 //! An accepted launch holds its name until nothing of it is left, and the manager holds one unit per
-//! name. The question follows the launch on one bus, so a free name, or another owner's unit, proves
-//! that the launch left nothing, as long as its client can send no more. The caller proves that.
+//! name. So a free name, or another owner's unit, means that the launch left nothing, as long as its
+//! client can send no more, which the caller proves, and the manager got what it had sent before
+//! this question. The second is an assumption: D-Bus promises no order between two clients.
 
 use super::{Slice, SliceOwnership, client};
 use crate::isolation::systemd::bus;

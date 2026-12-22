@@ -51,7 +51,7 @@ pub(crate) struct Method<'a> {
 }
 
 /// The connections no call uses now. A call takes one or makes one, and puts it back after its
-/// reply, so a process makes as many as it has calls at one time, and no call waits for another.
+/// reply, so a process keeps as many as it had calls at one time, and no call waits for another.
 static IDLE: Mutex<Vec<Link>> = Mutex::new(Vec::new());
 
 fn idle() -> MutexGuard<'static, Vec<Link>> {
@@ -64,23 +64,23 @@ pub(crate) fn call(
     body: &(impl Serialize + DynamicType),
     end: Instant,
 ) -> Result<Message, CallError> {
-    let mut kept = idle().pop();
-    // The bus may have gone away since the last call, and another may serve its place now.
-    while kept.as_ref().is_some_and(|link| !link.is_open()) {
-        kept = idle().pop();
+    let kept = idle().pop();
+    if let Some(mut link) = kept {
+        match exchange(&mut link, method, body, end) {
+            // The bus went away since the last call, and another may serve its place now. Nothing
+            // was sent, so the call can go out again.
+            Err(CallError::Unsent(_)) => idle().clear(),
+            reply => return kept_open(link, reply?),
+        }
     }
-    let link = kept.map_or_else(|| connect(end), Ok)?;
-    call_on(link, method, body, end)
+    let mut link = connect(end)?;
+    let reply = exchange(&mut link, method, body, end)?;
+    kept_open(link, reply)
 }
 
-/// As [`call`], on a new connection. The bus greets a new client only after it took in what
-/// earlier clients had sent, so the answer counts every request a client that is now gone sent.
-fn call_after_others(
-    method: Method<'_>,
-    body: &(impl Serialize + DynamicType),
-    end: Instant,
-) -> Result<Message, CallError> {
-    call_on(connect(end)?, method, body, end)
+fn kept_open(link: Link, reply: Message) -> Result<Message, CallError> {
+    idle().push(link);
+    accepted(reply)
 }
 
 fn connect(end: Instant) -> Result<Link, CallError> {
@@ -90,8 +90,9 @@ fn connect(end: Instant) -> Result<Link, CallError> {
     Link::open(&manager_runtime().join("bus"), end).map_err(CallError::Unsent)
 }
 
-fn call_on(
-    mut link: Link,
+/// Sends the call on `link` and takes its reply, which can be an error reply.
+fn exchange(
+    link: &mut Link,
     method: Method<'_>,
     body: &(impl Serialize + DynamicType),
     end: Instant,
@@ -104,8 +105,10 @@ fn call_on(
         .interface(method.interface)
         .build(body)
         .map_err(|why| CallError::Unsent(io::Error::other(why)))?;
-    let reply = link.call(&request, end)?;
-    idle().push(link);
+    link.call(&request, end)
+}
+
+fn accepted(reply: Message) -> Result<Message, CallError> {
     match reply.message_type() {
         Type::Error => Err(CallError::Refused(error_message(&reply))),
         _ => Ok(reply),
@@ -126,15 +129,20 @@ fn error_message(reply: &Message) -> String {
     )
 }
 
-/// Whether the manager holds a unit named `name`, in any state. The answer counts every start that
-/// a client which is now gone had sent.
+/// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
+/// of its own, which closes with the answer, as one from a new client process does. That the
+/// answer counts what a client that is now gone had sent rests on the bus serving the older client
+/// first, which D-Bus does not promise.
 pub(crate) fn holds(name: &str, end: Instant) -> Result<bool, String> {
     let method = Method {
         object: ROOT,
         interface: MANAGER,
         name: "GetUnit",
     };
-    match call_after_others(method, &(name,), end) {
+    let asked = connect(end)
+        .and_then(|mut link| exchange(&mut link, method, &(name,), end))
+        .and_then(accepted);
+    match asked {
         Ok(_) => Ok(true),
         Err(CallError::Refused(why)) if why == format!("Unit {name} not loaded.") => Ok(false),
         Err(why) => Err(format!(
@@ -169,7 +177,7 @@ pub(crate) fn properties(unit: &str, names: &[&str], end: Instant) -> Result<Str
     Ok(text)
 }
 
-/// A property's value as one line of text, or `None` for a type that no caller reads.
+/// A property's value as one line of text, or `None` when it has not the type systemd gives it.
 fn plain(name: &str, value: &Variant<'_>) -> Option<String> {
     Some(match (name, value) {
         ("InvocationID", Variant::Array(bytes)) => {
@@ -179,25 +187,26 @@ fn plain(name: &str, value: &Variant<'_>) -> Option<String> {
             };
             let id = bytes.iter().map(hex).collect::<Option<String>>()?;
             // A unit that never ran has an empty ID, or one of zeros.
-            if valid_invocation(&id) {
-                id
-            } else if id.bytes().all(|digit| digit == b'0') {
-                String::new()
-            } else {
-                return None;
+            match bytes.len() {
+                16 if valid_invocation(&id) => id,
+                0 | 16 if id.bytes().all(|digit| digit == b'0') => String::new(),
+                _ => return None,
             }
         }
         // The queued job's number and object. Number 0 means that no job is queued.
-        ("Job", Variant::Structure(job)) => match job.fields().first()? {
-            Variant::U32(0) => String::new(),
-            Variant::U32(id) => id.to_string(),
+        ("Job", Variant::Structure(job)) => match job.fields() {
+            [Variant::U32(0), Variant::ObjectPath(_)] => String::new(),
+            [Variant::U32(id), Variant::ObjectPath(_)] => id.to_string(),
             _ => return None,
         },
+        ("ControlGroupId", Variant::U64(number)) => number.to_string(),
+        ("ManagedOOMMemoryPressureLimit", Variant::U32(number)) => number.to_string(),
+        ("InvocationID" | "Job" | "ControlGroupId" | "ManagedOOMMemoryPressureLimit", _) => {
+            return None;
+        }
         // A line break would let one value pass for another property.
         (_, Variant::Str(text)) if text.contains('\n') => "[unprintable]".to_owned(),
         (_, Variant::Str(text)) => text.to_string(),
-        (_, Variant::U32(number)) => number.to_string(),
-        (_, Variant::U64(number)) => number.to_string(),
         _ => return None,
     })
 }
