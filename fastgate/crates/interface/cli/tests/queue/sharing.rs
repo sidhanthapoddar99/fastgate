@@ -248,9 +248,13 @@ fn a_rust_target_uses_the_threads_its_run_gains_while_it_runs() {
     while !marks.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
+    let began = marks.exists();
     drop(peer);
     let output = run.wait_with_output().unwrap();
     let doc = crate::common::stdout(&output);
     let errors = crate::common::stderr(&output);
-    assert!(output.status.success(), "{doc}\n{errors}");
+    assert!(began && output.status.success(), "{doc}\n{errors}");
+    for mark in ["c0", "c1", "c2", "d0", "d1"] {
+        assert!(marks.join(mark).exists(), "{mark} did not run: {doc}");
+    }
 }
