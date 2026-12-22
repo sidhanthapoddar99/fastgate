@@ -64,19 +64,34 @@ fn waiting() -> String {
 }
 
 fn spawned(sample: &Sample, args: &[&str]) -> (std::process::Child, tempfile::TempDir) {
+    spawned_with(sample, args, &[])
+}
+
+/// [`spawned`], with `extra` set in the run's environment as well.
+fn spawned_with(
+    sample: &Sample,
+    args: &[&str],
+    extra: &[(&str, &str)],
+) -> (std::process::Child, tempfile::TempDir) {
     let home = sample.home.path().join("fastgate");
     let (mut command, runtime) = fixture::command(sample.dir.path(), &home);
     command
         .envs([crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY])
+        .envs(extra.iter().copied())
         .args(args)
         .stdout(Stdio::piped());
     (command.spawn().expect("fastgate"), runtime)
 }
 
 fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
+    run_with(sample, targets, &[])
+}
+
+/// [`run`], with `extra` set in the run's environment as well.
+fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> (Value, i32) {
     let mut args = vec!["run", "--json", "--no-fail-fast"];
     args.extend(targets);
-    let (child, _runtime) = spawned(sample, &args);
+    let (child, _runtime) = spawned_with(sample, &args, extra);
     judged(child)
 }
 
@@ -211,6 +226,11 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
 /// `first`'s worker is killed while `later` runs a case. Once its processes are gone, its three
 /// threads are `later`'s, whose first four cases need the whole share at once. `later` builds until
 /// `first` runs a case on each of them, so none of `later`'s cases starts on one before.
+///
+/// `first`'s three cases run beside `later`'s build at its full width of four compiler jobs, so the
+/// run asks for that memory from its start, 4 × 2 GiB and 3 × 1.5 GiB, and waits for it rather
+/// than start with less: with less, the build leaves room for one case and the two wait on each
+/// other.
 #[test]
 fn a_target_takes_the_slots_of_one_whose_worker_was_killed() {
     let first = r#"
@@ -257,7 +277,13 @@ fn kills_its_worker() {
 }
 "#,
     );
-    let (doc, exit) = run(&sample, &["first", "later"]);
+    let room = ("FG_TEST_COLD_MEMORY_MIB", "12800");
+    let (doc, exit) = run_with(&sample, &["first", "later"], &[room]);
+    let memory = doc["admission"]["memory_bytes"].as_u64();
+    assert!(
+        memory >= Some(12_800 << 20),
+        "the run started with less: {doc}"
+    );
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(target(&doc, "first")["status"], "not_run", "{doc}");
     assert_eq!(target(&doc, "later")["status"], "passed", "{doc}");
