@@ -1184,8 +1184,10 @@ fn inherited_start(limit: &str, blocked: bool) {
     let mut doc: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("lease")).expect("JSON");
     doc["kept"][limit] = Value::from(u64::MAX);
-    std::fs::write(path, serde_json::to_vec(&doc).expect("encoded lease"))
-        .expect("change fixture limit");
+    // The outer run reads its lease all the time, so the file is replaced and never cut short.
+    let _ =
+        fastgate_base::fs::atomic::write(&path, &serde_json::to_vec(&doc).expect("encoded lease"))
+            .expect("change fixture limit");
     a.release().expect("release admission");
     let (why, out) = s.json(&["queue", "why", "parent-reserve"]);
     assert_eq!(code(&out), 0, "{why}");
