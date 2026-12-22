@@ -114,6 +114,19 @@ mod tests;
 /// then wait for memory long before they wait for a thread.
 const ANY_WIDTH: u64 = 32 << 30;
 
+impl super::Ask {
+    /// The ask as the record of a granted run keeps it. The most it could grow to has done its work
+    /// by then, and in a record it only says from which memory on the run may borrow any width.
+    /// Programs of every version read that number, so the limit is written there: a rule that only
+    /// newer ones know would make the record look damaged to the others.
+    pub fn granted(mut self) -> Self {
+        if let Some(growth) = &mut self.grow {
+            growth.most = growth.most.min(ANY_WIDTH);
+        }
+        self
+    }
+}
+
 impl super::Lease {
     /// An existing hard limit cannot be raised by lending CPU. A run borrows threads only as far
     /// as its memory reaches, until it has the most it can get or enough for any width.
@@ -127,7 +140,7 @@ impl super::Lease {
         }
         let mut limit = ask.threads_max;
         if let Some(growth) = ask.grow
-            && runner_memory < growth.most.min(ANY_WIDTH)
+            && runner_memory < growth.most
             && let Some(funded) = runner_memory.checked_div(growth.per_thread)
         {
             limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));

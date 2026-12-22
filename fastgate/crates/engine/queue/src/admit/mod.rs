@@ -121,6 +121,16 @@ enum Application {
 }
 
 impl Queue {
+    /// A queue that admits as `fastgate run` does, outside any other run.
+    #[cfg(test)]
+    pub(crate) fn of_a_run(store: Store, limits: Limits) -> Self {
+        let mut queue = Self::new(store, limits);
+        queue.application = Application::Run;
+        queue.scopes = false;
+        queue.cgroups.clear();
+        queue
+    }
+
     pub fn new(store: Store, limits: Limits) -> Self {
         let probe = Probe::configured();
         // Private CLI fixtures normally account for the caller's cgroup limits. A fixture
