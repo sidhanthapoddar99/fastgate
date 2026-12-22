@@ -14,7 +14,6 @@ Runs
 
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
-- A command that needs the room of a killed run now waits while that run's services are cleaned up. In a rare moment it ended with FG8003, "could not retire the service worker's empty slice", and ran nothing.
 
 ## 0.5.3
 
@@ -32,6 +31,7 @@ Busy machines
 Runs
 
 - Stopping a run no longer sometimes waits its whole 10 seconds. A process whose parent had just ended is now asked to stop too.
+- A command that needs the room of a killed run now waits while that run's services are cleaned up. In a rare moment it ended with FG8003, "could not retire the service worker's empty slice", and ran nothing.
 
 Databases
 
