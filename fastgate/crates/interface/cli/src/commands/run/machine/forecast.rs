@@ -81,6 +81,17 @@ pub(super) fn record(
     }
 }
 
+/// Why `request` asks for as much memory as it does, when an earlier run was stopped at its cap.
+pub(super) fn earlier_stop(history: Option<&WorkloadHistory>, request: &Request) -> Option<String> {
+    let cap = history?.stopped_at()?;
+    (request.ask.memory >= cap).then(|| {
+        format!(
+            "an earlier run was stopped at its limit of {}, so this one asks for that much or more",
+            bytes(cap)
+        )
+    })
+}
+
 /// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
 /// `None` when the run was not stopped there, or nothing would make the next run ask for more.
 pub(super) fn after_stop(
@@ -93,22 +104,30 @@ pub(super) fn after_stop(
     if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
         return None;
     }
+    // Services beside the runner take their part of what the run may get.
     let most = queue.most_memory(asked).ok()?;
+    let most = most.saturating_sub(lease.external_memory());
     let cap = lease.runner_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
     // A run starts with a little less than the most when other programs hold the rest.
     if cap >= most - most / 8 {
+        let again = if recorded.is_some() && cap < most {
+            ". The next run waits until that much is free again"
+        } else {
+            ""
+        };
         return Some(format!(
             "the run already had {}, about the most its limits allow. Run it on fewer threads \
              (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
-             `[share] memory`",
+             `[share] memory`{again}",
             bytes(cap)
         ));
     }
     recorded.map(|()| {
         let next = cap.saturating_mul(2).min(most);
         format!(
-            "the next run gets {}, or less when that much is not free",
+            "the next run waits for at least {}, and gets {} when that much is free",
+            bytes(cap),
             bytes(next)
         )
     })

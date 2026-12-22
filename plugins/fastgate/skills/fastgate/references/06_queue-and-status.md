@@ -31,13 +31,16 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one waits for that much again and gets twice as much when that is free.
+3. After a run was stopped at its limit, the next one waits until at least that much is free and gets twice as much when that is free. Only a run that already had all it may ever get starts on less.
+4. A run with containers waits until they fit beside what earlier runs used, or beside one compiler job (2 GiB) in a Rust or pytest run.
+
+A run waits for memory until the target's `timeout` at most. Each line of the wait names the amount as `job <size>`, and the limit an earlier run was stopped at.
 
 So when a run stops for memory (FG8024, FG8027), read the message and do what it says:
 
 | The message says | Do this |
 |---|---|
-| the next run gets `<size>`, or less when that much is not free | run the same command again. If it stops again at less than `<size>`, wait until `fastgate queue` shows that much free memory |
+| the next run waits for at least `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
 | the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 

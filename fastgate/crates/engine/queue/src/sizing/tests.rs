@@ -84,6 +84,109 @@ fn a_stopped_run_starts_where_twice_its_cap_can_never_be_free() {
     assert_eq!(lease.memory(), cap);
 }
 
+/// The machine with `free` GiB above the floor, which other programs leave.
+fn leaving(queue: &mut Queue, total: u64, free: u64) {
+    let floor = 3 * GIB / 2;
+    queue.probe = Probe::Fixed(Machine::fixed(8, total * GIB, free * GIB + floor));
+}
+
+/// What admission does with `request` now: the memory it grants, or the memory it waits for.
+fn offered(queue: &Queue, request: Request) -> Result<u64, u64> {
+    use fastgate_schedule::schedule::{Reason, Verdict};
+    use std::time::{Duration, Instant};
+    let mut waits = None;
+    let short = Wait::Until(Instant::now() + Duration::from_millis(150));
+    let lease = queue.admit(request, short, &mut |verdict| {
+        if let Verdict::Waits {
+            reason: Reason::Floor { need, .. },
+            ..
+        } = verdict
+        {
+            waits = Some(*need);
+        }
+    });
+    lease.map(|lease| lease.memory()).map_err(|end| {
+        let need = waits.expect("it waits for memory");
+        let named = format!("(job {}", fastgate_base::format::bytes(need));
+        assert!(end.cause.contains(&named), "{end}");
+        assert!(end.cause.contains("admission deadline expired"), "{end}");
+        need
+    })
+}
+
+/// Three quarters of the ask would be free each time, which is less than what was too little.
+#[test]
+fn a_stopped_run_never_starts_with_less_than_the_cap_that_stopped_it() {
+    for (cap, free, answer) in [
+        (4, 3, Err(4 * GIB)),
+        (12, 9, Err(12 * GIB)),
+        (12, 11, Err(12 * GIB)),
+        (12, 12, Ok(12 * GIB)),
+        (24, 20, Err(24 * GIB)),
+        (24, 24, Ok(24 * GIB)),
+    ] {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), 32);
+        leaving(&mut queue, 32, free);
+        let request = after_stop_at(&queue, dir.path(), cap * GIB);
+        assert_eq!(offered(&queue, request), answer, "{cap} {free}");
+    }
+}
+
+/// The run had all it may ever get. Waiting for the whole of that again could last for ever, and
+/// would bring it no more.
+#[test]
+fn a_run_stopped_with_all_it_may_get_does_not_wait_for_all_of_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut queue = queue(dir.path(), 32);
+    let most = queue.most_memory(&sized(&queue, dir.path())).unwrap();
+    leaving(&mut queue, 32, 20);
+    for cap in [most, 2 * most] {
+        let request = after_stop_at(&queue, dir.path(), cap);
+        assert_eq!(offered(&queue, request), Ok(20 * GIB));
+    }
+}
+
+/// A run that used 8 GiB asks for 10, and three quarters of that are less than 8.
+#[test]
+fn a_run_never_starts_with_less_than_an_earlier_one_used() {
+    use crate::launch::{Ended, Finished};
+    let dir = tempfile::tempdir().expect("temp");
+    let mut queue = queue(dir.path(), 32);
+    let used = crate::history::Measured {
+        at_ms: 1,
+        peak: 8 * GIB,
+        cpu_usec: None,
+        wall_ms: 1,
+    };
+    let finished = Finished {
+        ended: Ended::Exited(crate::machine::procs::status_from_code(0)),
+        wall_ms: 1,
+        measured: Some(used),
+        left: 0,
+        cap_at_peak: None,
+        hard_memory_limit: false,
+        memory_max_events: 0,
+        kernel_memory_peak: None,
+        write_cap: None,
+        handoff_wait: None,
+        temp: None,
+        unmeasured: None,
+    };
+    let run = crate::history::MeasuredRun::judged(&finished, 0).expect("measured");
+    let mut request = sized(&queue, dir.path());
+    let history = queue.size_from_history(&mut request, "work").unwrap();
+    history.record_whole(run).unwrap();
+    for (free, answer) in [(31, Err(8 * GIB)), (32, Ok(8 * GIB)), (36, Ok(9 * GIB))] {
+        let floor = 3 * GIB / 2;
+        queue.probe = Probe::Fixed(Machine::fixed(8, 32 * GIB, free * GIB / 4 + floor));
+        let mut request = sized(&queue, dir.path());
+        queue.size_from_history(&mut request, "work").unwrap();
+        assert_eq!(request.ask.memory, 10 * GIB);
+        assert_eq!(offered(&queue, request), answer, "{free} quarters of a GiB");
+    }
+}
+
 /// Only the machine and its budget limit one run, not a number of its own.
 #[test]
 fn a_run_alone_gets_memory_for_every_thread_it_is_granted() {

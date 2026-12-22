@@ -378,7 +378,15 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         .unwrap();
     history("old").record_stop(10 * PROCESS).unwrap();
     history("retry").record_stop(4 * PROCESS).unwrap();
+    history("large").record_stop(10 * PROCESS).unwrap();
+    // The two copies take six, and a stop counted them only where they share the run's own cap.
+    let copies = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
+        0
+    } else {
+        6 * PROCESS
+    };
     for (key, ceiling, free, expected) in [
+        ("large", 40, 16 * PROCESS, 16 * PROCESS),
         ("pass", 10, 39 * PROCESS / 4, 39 * PROCESS / 4),
         ("old", 16, 15 * PROCESS, 15 * PROCESS),
         ("retry", 16, 16 * PROCESS, 14 * PROCESS),
@@ -398,13 +406,16 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         ask.grow = Some(fastgate_schedule::model::Growth {
             most: ceiling * PROCESS,
             wanted: record.wants().unwrap(),
+            min_memory: record.least(ceiling * PROCESS),
             ..Default::default()
         });
         pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
-        let hard = if key == "pass" {
-            19 * PROCESS / 2
-        } else {
-            8 * PROCESS
+        let hard = match key {
+            "pass" => 19 * PROCESS / 2,
+            "retry" => (4 * PROCESS + copies).max(8 * PROCESS),
+            "large" => 10 * PROCESS + copies,
+            // The copies on top would be all that the run may ever get.
+            _ => 8 * PROCESS,
         };
         assert_eq!(ask.grow.unwrap().min_memory, hard);
         let granted = admitted(ask, ceiling * PROCESS, free);

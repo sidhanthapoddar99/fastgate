@@ -173,6 +173,7 @@ fn backtrack_after_a_required_first_consumer() {
 }
 
 mod room;
+mod start;
 // A server kept between runs needs `release`, which only Linux takes.
 #[cfg(all(test, target_os = "linux"))]
 mod warm;

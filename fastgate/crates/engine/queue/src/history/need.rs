@@ -14,6 +14,24 @@ impl WorkloadHistory {
         self.peaks.stopped_at.max(peak)
     }
 
+    /// What the next run never starts below, when it may get `most`: the cap a stopped run hit, and
+    /// what a complete run used. The queue may start an ask it sized itself on less than the ask, and
+    /// less than these were too little already. A number that is all of `most` is left out, because
+    /// other programs may hold some of that for good, and waiting for it could bring no more.
+    pub fn least(&self, most: u64) -> u64 {
+        [self.peaks.stopped_at, self.observed()]
+            .into_iter()
+            .flatten()
+            .filter(|known| *known < most)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The largest cap a run was stopped at, until a complete run shows what the workload needs.
+    pub fn stopped_at(&self) -> Option<u64> {
+        self.peaks.stopped_at
+    }
+
     /// What the next run is worth giving when it is free. A stopped run needed more than its cap,
     /// but nothing measured how much, so twice that cap is a guess, and no run waits for it.
     pub fn wants(&self) -> Option<u64> {

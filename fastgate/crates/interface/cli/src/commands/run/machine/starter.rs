@@ -112,6 +112,9 @@ impl Starter<'_> {
             .fit_default_memory(&mut request)
             .map_err(queue_fault)?;
         warnings.extend(fitted);
+        if let Some(why) = forecast::earlier_stop(history.as_ref(), &request) {
+            self.ctx.admission.asks_memory_because(&request.run, why);
+        }
         Ok((request, role, history))
     }
 

@@ -65,8 +65,9 @@ impl crate::Queue {
     }
 
     /// Sizes `request` from the recent runs of its workload `key`: it asks for at least what they
-    /// show it needs, may get what they show it wants, and forecasts its live use from their peaks. The caller records how the run
-    /// ended in the history it gets back.
+    /// show it needs, starts with no less than was too little or was used, may get what they show it
+    /// wants, and forecasts its live use from their peaks. All of it is the runner's own. The caller
+    /// adds the services beside it, and records how the run ended in the history it gets back.
     pub fn size_from_history(
         &self,
         request: &mut Request,
@@ -87,6 +88,7 @@ impl crate::Queue {
                 ..Default::default()
             });
             growth.wanted = history.wants().unwrap_or(0).min(most);
+            growth.min_memory = history.least(most);
         }
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, least);

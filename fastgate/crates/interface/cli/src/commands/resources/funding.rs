@@ -47,6 +47,24 @@ fn step(claims: &[(JobId, Claim)]) -> u64 {
     sizes.fold(0, common).max(1)
 }
 
+/// What a run starts with at least when earlier runs show that its runner needs `runner`, beside
+/// `services`. 0 when nothing shows it, or when it is all of `ceiling` or more, which the run may
+/// never get.
+pub(in crate::commands) fn known_least(runner: u64, services: u64, ceiling: u64) -> u64 {
+    // Where services share the run's own cap, the cap that stopped a run counted them already.
+    let services = if fastgate_exec::isolation::host::COPIES_SHARE_GRANT {
+        0
+    } else {
+        services
+    };
+    let least = runner.saturating_add(services);
+    if runner > 0 && least < ceiling {
+        least
+    } else {
+        0
+    }
+}
+
 /// What the runner of `jobs` needs to be of use: one compiler job, which holds a test process
 /// too, or one process where that is larger. None where no process has a known size.
 fn useful(loaded: &Loaded, jobs: &[JobId]) -> u64 {
@@ -62,7 +80,8 @@ pub(in crate::commands) struct Budget {
     pub(in crate::commands) bytes: u64,
     /// The order, and the size that every charge in it is a multiple of.
     order: Option<(Order, u64)>,
-    /// What the services leave to the runner when they can run one after another for it.
+    /// What the runner needs to be of use. The run waits until that is free beside its services, and
+    /// the services leave it when they can run one after another.
     useful: u64,
     /// Each kept service: its charge and the places for its copies, when they are limited.
     pools: BTreeMap<String, (u64, Option<Slot>)>,
@@ -101,7 +120,6 @@ impl Budget {
             Self {
                 bytes: order.parallel,
                 order: Some((order, step)),
-                useful,
                 ..Default::default()
             }
         } else {
@@ -110,6 +128,7 @@ impl Budget {
         if !pools.is_empty() {
             budget.root = loaded.root.clone();
         }
+        budget.useful = useful;
         budget.pools = pools;
         Ok(budget)
     }
@@ -255,15 +274,28 @@ impl Budget {
             self.runner(ceiling)?;
         }
         request.ask.add_memory(self.bytes, ceiling);
-        // The queue may start an ask it sized itself on less, but no container shrinks with it.
-        // An ask with a kept service gets no less in any case.
-        if self.pools.is_empty()
-            && let Some(growth) = &mut request.ask.grow
-        {
-            let least = self.minimum().saturating_add(Self::least_runner(minimum));
-            growth.min_memory = growth.min_memory.max(least.min(request.ask.memory));
+        if let Some(growth) = &mut request.ask.grow {
+            // Worker pools counted these services in their own least already.
+            if minimum == 0 {
+                growth.min_memory = self.least(growth.min_memory, ceiling);
+            }
+            growth.min_memory = growth.min_memory.min(request.ask.memory);
         }
         Ok(())
+    }
+
+    /// What the run starts with at least when its history says that its runner needs `known`. The
+    /// queue may start an ask it sized itself on less than the ask, but no container shrinks with it.
+    fn least(&self, known: u64, ceiling: u64) -> u64 {
+        // An ask with a kept service and no least of its own gets no less than it asks for.
+        if !self.pools.is_empty() {
+            return 0;
+        }
+        let beside = |runner: u64| self.minimum().saturating_add(runner);
+        let useful = Some(beside(self.useful)).filter(|least| *least < ceiling);
+        beside(Self::least_runner(0))
+            .max(useful.unwrap_or(0))
+            .max(known_least(known, self.bytes, ceiling))
     }
 }
 
