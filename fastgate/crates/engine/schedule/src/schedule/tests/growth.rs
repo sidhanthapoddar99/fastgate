@@ -174,6 +174,7 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     // Also where one run could be given more, but not with less than that.
     if let Some(growth) = &mut own.lease.ticket.ask.grow {
         growth.most = 100 * GIB;
+        growth.base = 4 * GIB;
     }
     assert_eq!(limit(&own, &[]), 24);
     own.lease.grant.memory = 30 * GIB;

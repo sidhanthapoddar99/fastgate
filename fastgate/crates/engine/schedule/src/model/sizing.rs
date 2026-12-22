@@ -118,7 +118,7 @@ impl super::Lease {
         }
         let mut limit = ask.threads_max;
         if let Some(growth) = ask.grow
-            && runner_memory < growth.most.min(ANY_WIDTH.saturating_add(growth.base))
+            && runner_memory < growth.most.min(ANY_WIDTH)
             && let Some(funded) = runner_memory.checked_div(growth.per_thread)
         {
             limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));

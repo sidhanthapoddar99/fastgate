@@ -18,7 +18,7 @@ Runs
 - A run that was stopped for memory on such a machine asks for twice as much the next time, also past 32 GiB. Before, the message was that it "already had about the most its limits allow".
 - A run's own temporary folder may hold a quarter of the run's memory, also past 2 GiB.
 - `fastgate db session` gets more than 8 GiB when it is granted more than 4 threads. It still waits for no more than 8.
-- `fastgate doctor` and `fastgate setup` propose a quarter of the memory for Rust builds in RAM on every machine from 32 GB up, with no fixed most.
+- For Rust builds in RAM, `fastgate doctor` proposes a quarter of the machine's memory from 32 GB up, and `fastgate setup` a quarter of the memory disk's free room. Neither has a fixed most any more.
 
 Reuse
 
