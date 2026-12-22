@@ -60,8 +60,16 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
 }
 
 /// The files mypy and ty open: sources, the marker of a typed package, the module list of a
-/// typeshed, an environment's own config, and the files that say what Git ignores.
+/// typeshed, an environment's own config, and the files that say what Git ignores. Ruff checks one
+/// file at a time and is quick, so an edit of any file may run it again.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
+    if tool == Tool::Ruff {
+        return Some(PassReads {
+            every: true,
+            git_ignores: true,
+            ..PassReads::default()
+        });
+    }
     matches!(tool, Tool::Mypy | Tool::Ty).then_some(PassReads {
         endings: &["py", "pyi", "pyw", "ipynb", "pth"],
         names: &[
@@ -71,10 +79,9 @@ pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
             ".gitignore",
             ".ignore",
         ],
-        node: false,
         python: true,
-        own_files: false,
-        builds: false,
+        git_ignores: tool == Tool::Ty,
+        ..PassReads::default()
     })
 }
 
