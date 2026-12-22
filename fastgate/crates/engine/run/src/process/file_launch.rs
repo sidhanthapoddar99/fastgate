@@ -111,6 +111,8 @@ impl Launcher {
     pub fn native_case(&self, case: NativeCase<'_>) -> NativeRan {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
+        // No other case has the variables of this one's own copy or resources.
+        let own = case.own_values || case.copy.is_some();
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
         let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
         if self.isolated_environment && self.queue_controls_tmpdir() {
@@ -132,6 +134,7 @@ impl Launcher {
         self.work.case_started(Instant::now());
         let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
+            wrap: if own { 0 } else { self.wrap.len() },
             environment: &env,
             cwd: case.cwd,
             evidence: case.folder.path(),
@@ -262,6 +265,8 @@ pub struct NativeCase<'a> {
     pub folder: &'a Folder,
     pub argv: &'a [String],
     pub extra_env: &'a [(String, String)],
+    /// Some of `extra_env` are for this case alone, such as the address of its own server.
+    pub own_values: bool,
     /// The database copy the case runs on: it gets the copy's variables and none of the target's
     /// others that lead to a database.
     pub copy: Option<&'a Copy>,
