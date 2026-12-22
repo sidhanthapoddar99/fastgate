@@ -466,6 +466,112 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("third"), "threads", "{doc}");
 }
 
+/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
+/// the workspace has every file of `files`, which cases of the run write.
+fn builds_until(root: &Path, package: &str, files: &[&str]) {
+    let script = format!(
+        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
+         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
+         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ return; }}\n        \
+         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+         panic!(\"the cases it waits for never started\");\n}}\n"
+    );
+    write(root, &format!("{package}/build.rs"), &script);
+}
+
+/// A Rust target with a build folder of its own, whose build runs `jobs` compiler jobs, so the run's
+/// memory has room for the cases beside it.
+fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
+    format!(
+        "[target.{name}]\nrunner = 'rust'\npackages = [{packages}]\nlib = true\n\
+         target-dir = 'target-{name}'\nenv = {{ CARGO_BUILD_JOBS = '{jobs}' }}\n{more}"
+    )
+}
+
+/// The step ends once `late` builds, so a target that needs it asks for its turn to build only
+/// while another has it. It holds half the run's threads, which that target then starts on.
+const LATE_BUILDS: &str = "[step.late]\n\
+     command = ['sh', '-c', 'until [ -e late-builds ]; do sleep 0.05; done']\n";
+
+/// `borrower` lends both its slots while it waits for its turn to build, and the two slow cases of
+/// `atail` start there while the other package of `atail` still builds. They end only once both
+/// cases of `borrower` ran at once. So `borrower` must list and run on the two slots `atail` has
+/// free, or they all wait until their bound.
+#[test]
+fn a_target_whose_own_slots_are_in_use_goes_on_on_the_free_slots_of_another() {
+    let config = format!(
+        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}",
+        apart("atail", "'atail', 'late'", 2, "threads = 2\n"),
+        apart("borrower", "'borrower'", 1, "needs = ['late']\n"),
+    );
+    let slow = |name: &str| {
+        format!(
+            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
+             marks::wait_for(2);\n}}\n"
+        )
+    };
+    let slow = slow("slow0") + &slow("slow1");
+    let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
+                    #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
+    let crates = [
+        ("atail", slow.as_str()),
+        ("borrower", borrower),
+        ("late", "#[test] fn done() {}\n"),
+    ];
+    let sample = workspace(&config, &crates);
+    builds_until(sample.dir.path(), "late", &["slow0", "slow1"]);
+    let (doc, exit) = run(&sample, &["atail", "borrower"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+    let ran = log(target(&doc, "borrower"));
+    assert!(
+        ran.contains("cases with 0 workers") && ran.contains("2 of the cases ran on slots"),
+        "no slot of its own was back: {ran}"
+    );
+}
+
+/// Four threads: both cases of `first` run on the slots that `second` and `waiter` lend while they
+/// wait for their turn to build, and both cases of `second`, which builds next, run on the slots of
+/// `first`. All four go on for longer after `waiter` began to build than it may take in all. So
+/// `waiter` has built and no slot is free, and that wait is not a part of its own time.
+#[test]
+fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
+    let config = format!(
+        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}{}",
+        apart("first", "'first', 'late'", 2, "threads = 2\n"),
+        apart("second", "'second'", 1, "needs = ['late']\n"),
+        apart(
+            "waiter",
+            "'waiter'",
+            1,
+            "needs = ['late']\ntimeout = '10s'\n"
+        ),
+    );
+    let long = |name: &str| {
+        format!(
+            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
+             while !std::path::Path::new(\"../waiter-builds\").exists() {{\n        \
+             std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+             std::thread::sleep(std::time::Duration::from_secs(12));\n}}\n"
+        )
+    };
+    let (first, second) = (long("c0") + &long("c1"), long("o0") + &long("o1"));
+    let crates = [
+        ("first", first.as_str()),
+        ("late", ""),
+        ("second", second.as_str()),
+        ("waiter", "#[test] fn quick() {}\n"),
+    ];
+    let sample = workspace(&config, &crates);
+    builds_until(sample.dir.path(), "late", &["c0", "c1"]);
+    builds_until(sample.dir.path(), "waiter", &["o0", "o1"]);
+    let (doc, exit) = run(&sample, &["first", "second", "waiter"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+    let wall = target(&doc, "waiter")["wall_ms"].as_f64();
+    assert!(wall > Some(12_000.0), "it waited past its limit: {doc}");
+}
+
 /// Four threads held, two free, and a ready command that needs three to
 /// start. `a4` ends at once and leaves its two threads to the run while `borrower` runs on one
 /// and each `hold` on one. No ready target can start on two, so the run lends them: `borrower`

@@ -20,27 +20,19 @@ use std::time::Duration;
 /// How often a target with a case waiting and no free slot looks for a lent one.
 const BORROW_TICK: Duration = Duration::from_millis(10);
 
-/// Starts the worker of own slot `slot`: once the slot is back, it runs the target's cases on it
+/// Starts the worker of own slot `slot`, which the target holds: it runs the target's cases on it
 /// until none is left, then lends the slot. With `doctests` it first runs the target's doctest call, which a
 /// stop of the cases ends too.
 pub(super) fn home<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     pool: &'e Pool<'e, 'e>,
     (queue, counts): (&'e Queue<'e, Arc<Case>>, &'e Counts),
-    (slot, doctests): (usize, bool),
+    (slot, working, doctests): (usize, Working<'e>, bool),
     send: mpsc::SyncSender<Msg>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(format!("rust-case-{slot}"))
         .spawn_scoped(scope, move || {
-            // Taken before the first claim, so no case waits for this slot while another is free.
-            if !pool.member.take_unless(slot, &|| queue.finished()) {
-                if !queue.finished() {
-                    lock(&counts.faults).push(not_back(pool));
-                    queue.stop();
-                }
-                return;
-            }
             if let Some(doctests) = pool.doctests.filter(|_| doctests) {
                 // Without its memory the call does not run here, and runs after the cases.
                 let stop = || queue.stopped();
@@ -57,35 +49,16 @@ pub(super) fn home<'s, 'e: 's>(
                     queue.stop();
                 }
             }
-            // Counted before the first claim, so a claimed case is never missed.
-            counts.working.fetch_add(1, Ordering::AcqRel);
-            let working = Working(Some(&counts.working));
-            let mut held = true;
-            while has_room(pool, queue, counts)
-                && let Some(case) = queue.claim_wait(pool.deadline)
-            {
-                if !held && !pool.member.take(slot) {
-                    stopped(queue, &send, not_back(pool), &case);
-                    break;
-                }
-                held = true;
-                let Some(memory) = room(pool, queue, &case, &send) else {
-                    break;
-                };
-                if !one(pool, (queue, counts), &case, memory, &send) {
-                    break;
-                }
-                if !queue.has_waiting() && !queue.finished() {
-                    // No case for this slot now: lend it until one arrives.
-                    pool.member.give(slot);
-                    held = false;
-                }
-            }
-            // No case is left to claim. While another case of the target still runs, the target
-            // cannot leave, so its slot is lent. The last case's slot is lent only while no target
-            // of the run waits for threads; else it stays, to go back to the run as the target
-            // leaves, not to a borrower whose case it would then wait for. One count down decides
-            // which worker is the last, so two that end at once never both lend.
+            while let Some(case) = queue.claim()
+                && let Some(memory) = room(pool, queue, &case, &send)
+                && one(pool, (queue, counts), &case, memory, &send)
+            {}
+            // No case is left to claim. While another worker of the target still runs, on its own
+            // slot or a lent one, the target cannot leave, so its slot is lent. The last worker's
+            // slot is lent only while no target of the run waits for threads; else it stays, to go
+            // back to the run as the target leaves, not to a borrower whose case it would then
+            // wait for. One count down decides which worker is the last, so two that end at once
+            // never both lend.
             if working.leave() > 1 || !pool.member.run_waits() {
                 pool.member.give(slot);
             }
@@ -93,23 +66,19 @@ pub(super) fn home<'s, 'e: 's>(
         .map(drop)
 }
 
-/// Why a worker's own slot did not come back: the target's time is up, or the slot's file failed.
-fn not_back(pool: &Pool<'_, '_>) -> Diagnostic {
-    crate::runner::remaining(pool.ctx, pool.deadline)
-        .err()
-        .map_or_else(
-            || {
-                Diagnostic::error(
-                    &code::INTERRUPTED,
-                    "a Rust case worker could not take back its own test slot",
-                )
-            },
-            |why| *why,
-        )
+impl Counts {
+    /// Counts one more worker, or `None` while the target runs as many as `cap` allows.
+    pub(super) fn enter(&self, cap: usize) -> Option<Working<'_>> {
+        let one_more = |now: usize| (now < cap).then_some(now + 1);
+        self.working
+            .try_update(Ordering::AcqRel, Ordering::Acquire, one_more)
+            .ok()?;
+        Some(Working(Some(&self.working)))
+    }
 }
 
-/// One own slot's worker that may run a case, counted until it leaves or this is dropped.
-struct Working<'c>(Option<&'c AtomicUsize>);
+/// One worker that may run a case, counted until it leaves or this is dropped.
+pub(super) struct Working<'c>(Option<&'c AtomicUsize>);
 
 impl Working<'_> {
     /// Stops counting this worker, and returns how many were counted just before, itself included.
@@ -128,27 +97,11 @@ impl Drop for Working<'_> {
     }
 }
 
-/// Waits while the target runs as many cases as its cap allows, as it may just after its own
-/// workers start while cases it began on lent slots still run. `false` once the queue is done or
-/// the target's deadline passed.
-fn has_room(pool: &Pool<'_, '_>, queue: &Queue<'_, Arc<Case>>, counts: &Counts) -> bool {
-    loop {
-        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
-        if busy <= pool.cap {
-            return true;
-        }
-        if queue.finished() || clock::now() >= pool.deadline {
-            return false;
-        }
-        fastgate_base::trace::record_poll_wakeup();
-        std::thread::sleep(BORROW_TICK);
-    }
-}
-
-/// While the target has a case waiting and room under its cap, takes a slot another target of
-/// the run lends and runs the target's cases on it, until the queue is done. It tells the run's
-/// other targets whether the target wants a slot each time it looks, so a target that could not
-/// use one, at its cap or behind its closed gate, keeps nobody waiting to lend it one.
+/// While the target has a case waiting and room under its cap, takes a slot that lies in the run's
+/// pool, another target's or one of its own, and runs the target's cases on it, until the queue is
+/// done or the target's time is up. It tells the run's other targets whether the target wants a
+/// slot each time it looks, so a target that could not use one, at its cap or behind its closed
+/// gate, keeps nobody waiting to lend it one.
 pub(super) fn borrow<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     pool: &'e Pool<'e, 'e>,
@@ -157,26 +110,37 @@ pub(super) fn borrow<'s, 'e: 's>(
     send: mpsc::SyncSender<Msg>,
 ) {
     while !queue.finished() {
-        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
-        let wants = busy < pool.cap && queue.has_waiting() && !pool.quiet.paused();
+        if let Err(why) = crate::runner::remaining(pool.ctx, pool.deadline) {
+            if queue.stop() {
+                lock(&counts.faults).push(*why);
+            }
+            break;
+        }
+        let room = counts.working.load(Ordering::Acquire) < pool.cap;
+        let wants = room && queue.has_waiting() && !pool.quiet.paused();
         pool.member.wants(wants);
         let slot = wants.then(|| pool.member.borrow()).flatten();
-        let Some(slot) = slot else {
+        let taken = slot.and_then(|slot| Some((slot, counts.enter(pool.cap)?)));
+        let Some((slot, working)) = taken else {
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(BORROW_TICK);
+            // Others hold what it waits for, so the wait is no part of the target's own time.
+            let sleep = if wants {
+                clock::wait
+            } else {
+                std::thread::sleep
+            };
+            sleep(BORROW_TICK);
             continue;
         };
-        counts.running.fetch_add(1, Ordering::AcqRel);
         let send = send.clone();
         let started = std::thread::Builder::new()
             .name("rust-case-lent".into())
             .spawn_scoped(scope, move || {
                 run_lent(pool, queue, &slot, counts, &send);
+                drop(working);
                 drop(slot);
-                counts.running.fetch_sub(1, Ordering::AcqRel);
             });
         if started.is_err() {
-            counts.running.fetch_sub(1, Ordering::AcqRel);
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(BORROW_TICK);
         }
@@ -192,15 +156,10 @@ fn run_lent(
     counts: &Counts,
     send: &mpsc::SyncSender<Msg>,
 ) {
-    while slot.usable() {
-        // Home workers that started after this one leave room for fewer lent ones.
-        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
-        if busy > pool.cap {
-            break;
-        }
+    while pool.member.usable(slot) {
         // The memory comes before the gate and the case, so whoever waits behind the gate waits
         // only for cases that run, and no case waits here while another slot is free for it.
-        let over = || !slot.usable() || !queue.has_waiting() || pool.quiet.paused();
+        let over = || !pool.member.usable(slot) || !queue.has_waiting() || pool.quiet.paused();
         let memory = match pool.member.memory(CASE_BYTES, &over) {
             Ok(Some(memory)) => memory,
             Ok(None) => break,
