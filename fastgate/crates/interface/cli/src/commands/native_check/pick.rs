@@ -5,6 +5,7 @@ use crate::frame::spec::{self, Failure};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::check::Tool;
+use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
 use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
 use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
@@ -374,6 +375,17 @@ impl Pick {
                     .jobs(loaded)
                     .iter()
                     .all(|job| matches!(job.scope, Scope::Changed(_))))
+    }
+
+    /// Whether stored passes could answer every unit: each runs whole and may keep a pass.
+    pub(in crate::commands) fn may_be_answered(&self, loaded: &Loaded) -> bool {
+        let keeps = |job: &Job<'_>| {
+            let unit = loaded.project.target.get(&job.unit.name);
+            matches!(job.scope, Scope::Full)
+                && fastgate_lint::tools::keeps_pass(job.unit.tool)
+                && unit.is_none_or(|unit| unit.value.cache_inputs != CacheInputs::Never)
+        };
+        self.no_work(loaded) || self.jobs(loaded).iter().all(keeps)
     }
 
     /// Whether a whole run picked no unit of this rung, so only a pass another rung of the gate

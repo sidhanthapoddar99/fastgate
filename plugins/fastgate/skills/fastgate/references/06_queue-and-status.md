@@ -6,6 +6,8 @@ Run `fastgate queue` or `fastgate status --machine` from any folder. Project sta
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
 
+A command whose stored passes answer everything never joins the queue, so it ends at once on a full machine. `run` does this, and so does a gate of the tests alone, such as `gate --test-all`. From 0.6.0 `lint`, `typecheck` and the whole `gate` do it too. It needs every unit to keep a pass: a gate asks the queue as before when it selects a unit with `cache-inputs = "never"`, or a tool that keeps no pass, such as Ruff (`04_reuse.md`).
+
 The queue shares CPU across runs. Once a run has started and the machine has a full sample, the queue can give idle CPU to another run. Until then it counts the whole grant. It keeps the full memory charge even when the run uses less. A run can also give back threads permanently as targets finish.
 
 A suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.

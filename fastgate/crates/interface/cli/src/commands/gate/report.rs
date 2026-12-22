@@ -45,7 +45,7 @@ pub(super) enum Status {
 /// that had nothing to check.
 pub(in crate::commands) fn passing_status(name: &str) -> bool {
     serde_json::from_value::<Status>(serde_json::Value::String(name.to_owned()))
-        .is_ok_and(|status| status.exit() == Some(0))
+        .is_ok_and(Status::passes)
 }
 
 impl Status {
@@ -57,6 +57,11 @@ impl Status {
             Self::Interrupted => Some(130),
             Self::NotRun => None,
         }
+    }
+
+    /// Whether it lets the gate pass: a rung that passed, or one that had nothing to check.
+    pub(super) fn passes(self) -> bool {
+        self.exit() == Some(0)
     }
 
     pub(super) fn stops(self) -> bool {

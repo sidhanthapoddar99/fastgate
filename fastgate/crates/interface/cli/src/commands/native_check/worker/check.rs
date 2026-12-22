@@ -1,10 +1,11 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
 use super::retained::Retained;
-use super::reuse::{Ground, Settled};
+use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{check_context, outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_cache::ordinary::Results;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::receipt::LeftOut;
@@ -48,6 +49,16 @@ pub(in crate::commands::native_check) struct Checked {
     pub ran: bool,
 }
 
+/// What a check came to.
+pub(in crate::commands::native_check) enum Looked {
+    Done(Box<Checked>),
+    /// Something is left to run, and there is no grant to run it under. Holds the units that were
+    /// drawn for a verification sample, which must run although a pass matches.
+    Left(BTreeSet<String>),
+}
+
+/// Checks `pick` under the grant of `scope`. Without a grant it starts nothing: it reports the
+/// check only when stored passes answer every unit.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::commands::native_check) fn check(
     json: bool,
@@ -56,11 +67,10 @@ pub(in crate::commands::native_check) fn check(
     repo: &Repo,
     pick: &Pick,
     observed: &Observation,
-    lease: &Lease,
-    home: &fastgate_store::Home,
-    project: &fastgate_store::ProjectId,
+    scope: Scoped<'_>,
     borrowed: &Borrowed<'_>,
-) -> Result<Checked, Failure> {
+) -> Result<Looked, Failure> {
+    let Scoped { home, project, .. } = scope;
     // Every result the run keeps is charged before it is kept, copies included.
     let mut retained = Retained::new();
     let shared: Vec<_> = borrowed
@@ -72,9 +82,19 @@ pub(in crate::commands::native_check) fn check(
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
     jobs.retain(|job| !given(&shared, job));
-    let scope = (lease, home, project);
+    // Another rung's passes may have answered every unit already. A look that cannot answer every
+    // unit would only be made again under the grant.
+    let looks = scope.lease.is_none() && !jobs.is_empty();
+    let may = || pick.may_be_answered(loaded) && Results::holds_a_pass(home, project);
+    if looks && !may() {
+        return Ok(Looked::Left(BTreeSet::new()));
+    }
     let ground = Ground::of(loaded, &jobs, observed, scope, repo);
-    let mut answers = ground.as_ref().and_then(Ground::look);
+    let holds = |ground: &Ground<'_>| ground.holds_all(&jobs);
+    if looks && !ground.as_ref().is_some_and(holds) {
+        return Ok(Looked::Left(BTreeSet::new()));
+    }
+    let mut answers = ground.as_ref().and_then(|ground| ground.look());
     let mut answered = answers
         .as_mut()
         .map(|answers| std::mem::take(&mut answers.units))
@@ -105,7 +125,7 @@ pub(in crate::commands::native_check) fn check(
             skipped,
             &borrowed.credit,
         );
-        let report = lease_report(judged.outcome, lease).diagnostics(settled.warnings);
+        let report = lease_report(judged.outcome, scope.lease).diagnostics(settled.warnings);
         (report, judged.credited)
     };
     let settle = |answers, ran: Vec<(String, Proved)>| {
@@ -117,15 +137,19 @@ pub(in crate::commands::native_check) fn check(
         let carried = passes(&mut retained, &answered);
         let stored = names(&carried);
         let (outcome, credited) = report(joined([shared, answered]), &[], settled);
-        return Ok(Checked {
+        return Ok(Looked::Done(Box::new(Checked {
             outcome,
             credited,
             fresh: Vec::new(),
             answered: carried,
             stored,
             ran: false,
-        });
+        })));
     }
+    let Some(lease) = scope.lease else {
+        let sampled = answers.map(|answers| answers.sampled);
+        return Ok(Looked::Left(sampled.unwrap_or_default()));
+    };
     let serial = pick.short_capture_batch(&jobs);
     if serial {
         lease.verify_capture_scope()?;
@@ -245,14 +269,14 @@ pub(in crate::commands::native_check) fn check(
     if !twins.is_empty() {
         outcome = outcome.field("shared_units", twins);
     }
-    Ok(Checked {
+    Ok(Looked::Done(Box::new(Checked {
         outcome,
         credited,
         fresh: kept,
         answered: carried,
         stored,
         ran: true,
-    })
+    })))
 }
 
 fn names(units: &[UnitResult]) -> BTreeSet<String> {
@@ -289,9 +313,10 @@ fn twins<'a>(jobs: &[Job<'a>]) -> BTreeMap<&'a str, &'a str> {
         .collect()
 }
 
-fn lease_report(report: Outcome, lease: &Lease) -> Outcome {
+/// Adds the grant to `report`: null for a check that stored passes answered before it asked for one.
+fn lease_report(report: Outcome, lease: Option<&Lease>) -> Outcome {
     report
-        .field("lease", lease.run().to_string())
-        .field("threads", lease.threads())
-        .field("memory_bytes", lease.memory())
+        .field("lease", lease.map(|lease| lease.run().to_string()))
+        .field("threads", lease.map(Lease::threads))
+        .field("memory_bytes", lease.map(Lease::memory))
 }

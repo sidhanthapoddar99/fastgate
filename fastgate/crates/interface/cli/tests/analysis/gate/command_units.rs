@@ -14,7 +14,7 @@ pub(super) fn unit(name: &str, rung: &str, file: &str) -> String {
 
 /// A command unit on `rung`, in a boundary of its own that holds `path`, that passes while that
 /// file says `ok`.
-pub(super) fn unit_at(name: &str, rung: &str, path: &str) -> String {
+pub(crate) fn unit_at(name: &str, rung: &str, path: &str) -> String {
     format!(
         "\n[boundary.lane-{name}]\npaths = [\"{path}\"]\n[target.{name}]\nboundary = 'lane-{name}'\nrunner = \"command\"\nrung = \"{rung}\"\ncommand = [\"/bin/sh\", \"-c\", \"test \\\"$(cat {path})\\\" = ok\"]\ncache-inputs = \"declared\"\nreads = [\"{path}\"]\n"
     )

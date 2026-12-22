@@ -71,6 +71,26 @@ mod tests {
         run(&command, 1, limit, Control::default())
     }
 
+    /// A stored pass holds none of these, so no tool may see one, on any system.
+    #[test]
+    fn a_tool_never_sees_what_a_shell_sets_for_each_process() {
+        let argv = ["/usr/bin/env".to_owned()];
+        let command = command(&argv, Path::new("."), |_| {}).expect("a command");
+        for name in fastgate_base::env::LAUNCHER_STRIPPED_NAMES {
+            let removed =
+                |(key, value): (&std::ffi::OsStr, Option<_>)| key == name && value.is_none();
+            assert!(command.get_envs().any(removed), "{name}");
+        }
+        let shown = run(&command, 1, Duration::from_secs(20), Control::default());
+        let shown = shown.expect("the variables").stdout;
+        assert!(shown.contains("NO_COLOR=1"), "{shown}");
+        let names = shown.lines().filter_map(|line| line.split_once('='));
+        for (name, _) in names {
+            let stripped = fastgate_base::env::LAUNCHER_STRIPPED_NAMES.contains(&name);
+            assert!(!stripped, "{name}: {shown}");
+        }
+    }
+
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
         launch(&argv, limit, |_| {})

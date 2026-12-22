@@ -21,9 +21,11 @@ use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
+use std::collections::BTreeSet;
 
-pub(super) use check::{Borrowed, Checked, SharedCheck, check};
-pub(super) use reuse::{Scoped, stand};
+pub(super) use check::{Borrowed, Checked, Looked, SharedCheck, check};
+pub(in crate::commands) use reuse::Scoped;
+pub(super) use reuse::stand;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -39,9 +41,10 @@ pub(super) fn run(
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let mut queue = queue::open_for(&home, &loaded.reserve)?;
     let mut warnings = home.warnings().to_vec();
+    let mut records = Vec::new();
     if ctx.run_worker.is_none() {
         crate::commands::cache::old_builds::AfterAnswer::leave(ctx, loaded, &[], (&home, &project));
-        warnings.extend(crate::commands::cache::record_limit(
+        records.extend(crate::commands::cache::record_limit(
             &home, &project, loaded,
         ));
     }
@@ -49,27 +52,57 @@ pub(super) fn run(
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
-            Ok(check(
+            let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
+            let scope = Scoped {
+                run: lease.run(),
+                lease: Some(&lease),
+                home: &home,
+                project: &project,
+                drawn: &drawn.unwrap_or_default(),
+            };
+            let looked = check(
                 ctx.json,
                 reference,
                 loaded,
                 repo,
                 pick,
                 observed,
-                &lease,
-                &home,
-                &project,
+                scope,
                 &check::Borrowed::default(),
-            )?
-            .outcome
-            .diagnostics(loaded.warnings.iter().cloned())
-            .diagnostics(warnings))
+            )?;
+            let Looked::Done(checked) = looked else {
+                return Err(fault("a check under a grant left units to run"));
+            };
+            Ok(checked
+                .outcome
+                .diagnostics(loaded.warnings.iter().cloned())
+                .diagnostics(warnings))
         }
         None if ctx.run_worker.is_some() => Err(fault(format!(
             "the {} worker has no verified lease",
             pick.kind.name()
         ))),
         None => {
+            let run = RunId::generate();
+            let scope = Scoped {
+                run: &run,
+                lease: None,
+                home: &home,
+                project: &project,
+                drawn: &BTreeSet::new(),
+            };
+            let mut drawn = BTreeSet::new();
+            if queue.child_memory_budget().is_none() {
+                match look(ctx, reference, (loaded, repo, pick), observed, scope)? {
+                    Ok(outcome) => {
+                        return Ok(outcome
+                            .diagnostics(loaded.warnings.iter().cloned())
+                            .diagnostics(warnings)
+                            .diagnostics(records));
+                    }
+                    Err(sampled) => drawn = sampled,
+                }
+            }
             let budget = queue.limits.budget(&queue.machine()?)?;
             let limit = cap.strictest(checkout_cap).resolved(&budget);
             let jobs = pick.jobs(loaded);
@@ -93,7 +126,7 @@ pub(super) fn run(
                 |share| nested_threads_max(units(), share),
             );
             let mut request = Request {
-                run: RunId::generate(),
+                run,
                 project: project.as_str().to_owned(),
                 worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
@@ -120,16 +153,38 @@ pub(super) fn run(
                 report,
                 receipt,
                 measured,
-            } = start(ctx, reference, pick, &queue, resources, binding)?;
+            } = start(ctx, reference, pick, &queue, resources, (binding, drawn))?;
             observed
                 .receipts
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
             observed.fresh_work.set(receipt.fresh_work);
             observed.history.replace(measured);
-            Ok(report)
+            // The worker names the others itself.
+            Ok(report.diagnostics(records))
         }
     }
+}
+
+/// The check's report when stored passes answer every unit and nothing is wrong, before it asks the
+/// queue for anything. Every other outcome is left to the worker: this look can say that the check
+/// passed or nothing at all. It then returns the units it drew for a verification sample.
+fn look(
+    ctx: &Ctx<'_>,
+    reference: &str,
+    (loaded, repo, pick): (&Loaded, &Repo, &Pick),
+    observed: &Observation,
+    scope: Scoped<'_>,
+) -> Result<Result<Outcome, BTreeSet<String>>, Failure> {
+    let borrowed = check::Borrowed::default();
+    let looked = check(
+        ctx.json, reference, loaded, repo, pick, observed, scope, &borrowed,
+    )?;
+    Ok(match looked {
+        Looked::Done(checked) if checked.outcome.exit_code(ctx.json) == 0 => Ok(checked.outcome),
+        Looked::Done(_) => Err(BTreeSet::new()),
+        Looked::Left(sampled) => Err(sampled),
+    })
 }
 
 fn standalone_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>) -> u32 {
@@ -178,7 +233,7 @@ fn start(
     pick: &Pick,
     queue: &Queue,
     resources: Resources,
-    binding: &str,
+    (binding, drawn): (&str, BTreeSet<String>),
 ) -> Result<Settled, Failure> {
     let Resources {
         mut request,
@@ -206,6 +261,7 @@ fn start(
     let err = stderr.writer()?;
     let plan = crate::frame::WorkerPlan::Native {
         binding: binding.to_owned(),
+        drawn,
     };
     let worker = crate::frame::worker_args(&lease, &plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
