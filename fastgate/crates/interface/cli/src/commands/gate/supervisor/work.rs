@@ -155,12 +155,16 @@ impl Work<'_, '_> {
     }
 
     /// The row of the check rung, selected from the tree as this rung finds it, not as the tests
-    /// found it.
+    /// found it. Without a grant nothing ran, and the look asks at its end whether the tree moved.
     fn check_row(&self, start: Instant) -> Result<Row, Left> {
-        let current = match self.inputs.current(self.args, self.mode) {
-            Ok(current) => current,
-            Err(failure) => return Ok(Row::outcome("check", Err(failure), start.elapsed())),
+        let found = match self.lease {
+            Some(_) => match self.inputs.current(self.args, self.mode) {
+                Ok(found) => Some(found),
+                Err(failure) => return Ok(Row::outcome("check", Err(failure), start.elapsed())),
+            },
+            None => None,
         };
+        let current = found.as_ref().unwrap_or(self.inputs);
         let row = Row::outcome("check", current.check(), start.elapsed());
         let commands = current.commands(self.mode, &[Rung::Check], None);
         let commands = self.commands_row((&current.loaded, commands.transpose()), start)?;
