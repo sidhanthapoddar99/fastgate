@@ -273,18 +273,14 @@ pub fn release() {
 /// Stops the recorded children and slice, then proves all direct and adopted children retired.
 /// A native case shares the enclosing queue allocation and can sit outside this run's slice.
 pub(super) fn stop_everything() -> Result<(), String> {
-    let o = {
+    let (slice, unguarded) = {
         let o = lock(&OWNED);
         (o.slice.clone(), o.unguarded)
     };
-    let (slice, unguarded) = match o {
-        (Some(slice), _) => (Some(slice), false),
-        (None, true) => (None, true),
-        (None, false) => {
-            kill_children();
-            return Ok(());
-        }
-    };
+    if slice.is_none() && !unguarded {
+        kill_children();
+        return Ok(());
+    }
     if !super::polite::stop_tree(slice.as_ref(), crate::process::retirement_grace()) {
         kill_children();
     }
