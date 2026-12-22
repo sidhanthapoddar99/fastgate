@@ -52,6 +52,7 @@ paths = ["notes.md"]
 runner = "command"
 command = ["true"]
 boundary = "lane-tests"
+cache-inputs = "declared"
 "#;
 
 struct Project(Sample);
@@ -261,4 +262,48 @@ fn a_finding_leaves_no_pass_and_takes_the_one_of_the_whole_unit() {
     write(root, "app/b.py", "b = 1\n");
     let (units, _) = project.gate(0);
     assert!(units.iter().all(|unit| unit["status"] == "passed"));
+}
+
+/// A `git` in front of the real one, which logs each call to `log`.
+fn logged_git(log: &std::path::Path, bin: &std::path::Path) -> String {
+    let path = std::env::var("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|folder| folder.join("git"))
+        .find(|git| git.is_file())
+        .expect("a real Git");
+    let body = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    crate::common::write_script(&bin.join("git"), &body);
+    format!("{}:{path}", bin.display())
+}
+
+/// The linters' look before the queue starts from the looks at the tests, so it lists nothing. An
+/// edit that the linters must read ends it there, and their worker looks once before the tools run
+/// and once after.
+#[test]
+fn a_gate_after_an_edit_shares_one_listing_between_the_looks_before_the_queue() {
+    let project = Project::new();
+    let outside = tempfile::tempdir().unwrap();
+    let log = outside.path().join("calls");
+    let path = logged_git(&log, outside.path());
+    let calls = |text: &str| {
+        write(project.0.dir.path(), "web/src/a.ts", text);
+        fs::write(&log, "").unwrap();
+        let (doc, out) = project.0.json_env(&["gate", "--all"], &[("PATH", &path)]);
+        assert_eq!(code(&out), 0, "{doc:#}");
+        (doc, fs::read_to_string(&log).unwrap())
+    };
+    calls("export {}\n");
+    calls("export {}\n");
+    let (doc, calls) = calls("export const a = 1\n");
+    let tests = &doc["rungs"][2]["details"]["targets"][0];
+    assert!(!tests["reused"].is_null(), "{doc:#}");
+    let ignored = |call: &&str| call.contains("--directory --ignored");
+    // The first look at the tests and the one that confirms it, then in the worker the linters'
+    // look before and after they ran and the two at the tests.
+    let listed = calls.lines().filter(ignored).count();
+    assert!(listed <= 6, "{listed} times:\n{calls}");
 }

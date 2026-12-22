@@ -24,7 +24,7 @@ pub(super) use entries::Entry;
 use fastgate_base::fs::file::is_absent;
 use fastgate_workspace::git::{LsFiles, Repo};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Instant;
 use std::{fs, io};
 
@@ -37,8 +37,8 @@ const LARGEST_RECORD: usize = 1 << 20;
 /// How many bytes one observation keeps in all. Past it, each read is the caller's alone.
 const MOST_KEPT: usize = 128 << 20;
 
-/// The last observation of this process, and the listing it was made beside.
-static LAST: Mutex<Option<(Arc<LsFiles>, Arc<Observation>)>> = Mutex::new(None);
+/// The last observation made beside each listing that this process still keeps.
+static BESIDE: Mutex<Vec<(Weak<LsFiles>, Arc<Observation>)>> = Mutex::new(Vec::new());
 
 /// What a moment's ignored walks share.
 pub struct Observation {
@@ -148,17 +148,20 @@ impl Observation {
     /// and the later look that confirms every answer of this one observes the checkout anew. Any
     /// other look gets a new one.
     pub(crate) fn of_look(repo: &Repo, first: bool) -> Arc<Self> {
-        let listed = repo.kept_listing();
-        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-        if first
-            && let (Some(listed), Some((beside, observed))) = (&listed, &*last)
-            && Arc::ptr_eq(listed, beside)
-            && !matches!(observed.entries.get(), Some(Err(_)))
-        {
-            return Arc::clone(observed);
+        let Some(listed) = repo.kept_listing() else {
+            return Arc::default();
+        };
+        let mut beside = BESIDE.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = |(of, _): &(Weak<LsFiles>, _)| of.as_ptr() == Arc::as_ptr(&listed);
+        if first && let Some((_, observed)) = beside.iter().find(|kept| own(kept)) {
+            // An answer that came too late once is asked for again.
+            if !matches!(observed.entries.get(), Some(Err(_))) {
+                return Arc::clone(observed);
+            }
         }
+        beside.retain(|kept| kept.0.strong_count() > 0 && !own(kept));
         let observed = Arc::<Self>::default();
-        *last = listed.map(|listed| (listed, Arc::clone(&observed)));
+        beside.push((Arc::downgrade(&listed), Arc::clone(&observed)));
         observed
     }
 

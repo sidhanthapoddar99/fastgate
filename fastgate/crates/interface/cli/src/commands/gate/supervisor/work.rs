@@ -156,6 +156,13 @@ impl Work<'_, '_> {
         }
     }
 
+    /// Lets the next look start from what the look before it read, while no process ran.
+    pub(super) fn offer_look(&self) {
+        if !self.moved.get() {
+            self.inputs.repo.offer_listing();
+        }
+    }
+
     /// Notes that a process ran which may have changed a file, a tool or its settings, so nothing
     /// that was read before it is used again.
     fn process_ran(&self) {
@@ -217,9 +224,7 @@ impl Work<'_, '_> {
         start: Instant,
     ) -> Option<(Row, bool)> {
         let picked = commands?;
-        if !self.moved.get() {
-            inputs.repo.offer_listing();
-        }
+        self.offer_look();
         let mut ran = false;
         let outcome = picked.and_then(|picked| {
             let tests = self.tests(inputs, &picked);
@@ -297,9 +302,7 @@ impl Work<'_, '_> {
             Ok(chosen) => chosen,
             Err(failure) => return Ok((Err(failure), None)),
         };
-        if !self.moved.get() {
-            self.inputs.repo.offer_listing();
-        }
+        self.offer_look();
         let outcome = native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &checked,

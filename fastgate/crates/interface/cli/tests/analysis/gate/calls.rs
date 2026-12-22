@@ -142,6 +142,8 @@ fn an_unchanged_gate_asks_git_and_mise_once_for_each_answer() {
         // The gate and its worker each select once, and each first look starts from a listing
         // made before it.
         ("--stage --cached --others", 2 + looks),
+        // A look that starts from the look before it takes what that one read as well.
+        ("--directory --ignored", 2 * looks),
         ("--verify --quiet HEAD", 2),
         ("diff --raw", 4),
         // Each process opens the checkout once, and each look checks twice that it did not move.

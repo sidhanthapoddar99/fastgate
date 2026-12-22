@@ -143,6 +143,7 @@ impl Work<'_, '_> {
 
     fn answers<'s>(&self, picked: &'s Picked) -> Result<(&'s Picked, Answered), Left> {
         let tests = self.tests(self.inputs, picked);
+        self.offer_look();
         let answered = tests.look_at_all(self.queue, self.drawn);
         if tests.left(&answered).targets.is_empty() {
             Ok((picked, answered))
