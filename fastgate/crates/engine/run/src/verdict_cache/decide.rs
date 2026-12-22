@@ -569,6 +569,9 @@ impl<'a> Run<'a> {
             Err(why) => return Err((target, why)),
         };
         let mut note = fresh("there is no matching verified pass");
+        if let Some(why) = decision.refused() {
+            note.why = format!("the matching pass was not used: {why}");
+        }
         if let Some(part) = self.part(&target) {
             note.why = format!("{} of {part}", note.why);
         }

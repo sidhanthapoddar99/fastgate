@@ -18,6 +18,19 @@ pub enum Lookup<T = String> {
     Disabled,
 }
 
+/// Why a lookup that found no stored pass at all missed.
+const NONE_STORED: &str = "no previous pass for this command, tools and environment";
+
+impl<T> Lookup<T> {
+    /// Why a stored pass that was found does not count, or `None` when none was found or it does.
+    pub fn refused(&self) -> Option<&str> {
+        match self {
+            Self::Miss(why) if why != NONE_STORED => Some(why),
+            _ => None,
+        }
+    }
+}
+
 /// The reuse decision and the attempt it binds while the target is enabled.
 pub struct BoundLookup<T = String> {
     decision: Lookup<T>,
@@ -83,7 +96,7 @@ pub(super) fn verified_receipt(
     root: &Path,
     stamps: &Stamps,
 ) -> Result<Receipt, String> {
-    let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
+    let mut receipt = receipt.ok_or(NONE_STORED)?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
         fastgate_base::path::canonical(root)
             .ok()
