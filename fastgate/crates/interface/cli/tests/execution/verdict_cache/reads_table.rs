@@ -98,6 +98,15 @@ fn ran(sample: &Sample) -> Value {
     report
 }
 
+/// The key names every file that the tests read. The watch on a run also counts an ignored file
+/// that nothing names, and says so, which would hide that a name was lost.
+#[track_caller]
+fn names_every_read(report: &Value) {
+    let found = report["diagnostics"].as_array().unwrap();
+    let watched = found.iter().any(|it| it["code"] == "FG2048");
+    assert!(!watched, "only the watch counts a file: {report}");
+}
+
 fn kept(sample: &Sample) {
     let (exit, report, counts) = run(sample);
     assert_eq!(exit, 0, "{report}");
@@ -115,17 +124,19 @@ fn said(report: &Value) -> String {
 }
 
 /// A run after an edit that the tests read: the target keeps no pass and fails, for `because`
-/// alone: an assertion's or a compiler's own words.
+/// alone: an assertion's or a compiler's own words. Gives the exit code.
 #[track_caller]
-fn fails_with(sample: &Sample, because: &str) {
+fn fails_with(sample: &Sample, because: &str) -> i32 {
     let (exit, report, _) = run(sample);
-    assert_ne!(report["targets"][0]["cache"]["state"], "reused", "{report}");
+    let state = &report["targets"][0]["cache"]["state"];
+    assert_ne!(state, "reused", "no failure with `{because}`: {report}");
     assert!(matches!(exit, 1 | 3), "{report}");
     let said = said(&report);
     assert!(
         said.contains(because),
         "the run did not fail because of `{because}`: {said}"
     );
+    exit
 }
 
 #[test]

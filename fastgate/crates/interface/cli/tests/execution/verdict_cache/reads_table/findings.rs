@@ -2,7 +2,9 @@
 //! that names the test inputs. A link counts by its text, and the files Git lists behind it count
 //! for the target that reaches it.
 
-use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
+use super::{
+    READS_DATA, TABLE, fails_with, kept, names_every_read, package, project_with, ran, run,
+};
 use crate::common::Sample;
 use std::fs;
 use std::path::Path;
@@ -41,39 +43,25 @@ fn breaks_a(sample: &Sample) {
 
 #[test]
 fn a_git_ignored_file_the_table_names_counts_by_content() {
+    // Git ignores a whole folder, and a file beside a tracked one.
+    let ignored = ["fixtures/gen.json", "data/local.json"];
     let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
     let sample = project_with(Some(table), |dir| {
         ignore(dir, "/fixtures/");
-        write(dir, "fixtures/gen.json", "ok\n");
-        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
-        package(dir, "a", "", &body);
+        ignore(dir, "/data/local.json");
+        for path in ignored {
+            write(dir, path, "ok\n");
+        }
+        let body = ignored.map(reads_ok).join("\n    ");
+        package(dir, "a", "", &format!("{READS_DATA}\n    {body}"));
     });
-    ran(&sample);
+    names_every_read(&ran(&sample));
     kept(&sample);
-    sample.write("fixtures/gen.json", "bad\n");
-    breaks_a(&sample);
-}
-
-#[test]
-fn a_git_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
-    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
-    let sample = project_with(Some(table), |dir| {
-        ignore(dir, "/fixtures/gen.json");
-        write(dir, "fixtures/gen.json", "ok\n");
-        write(dir, "fixtures/anchor.json", "{}\n");
-        write(dir, "docs/example.txt", "ok\n");
-        // The doctests run, which leaves them unlisted.
-        let config =
-            "include = ['docs/example.txt']\n[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
-        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-        let block = "/// ```\n/// assert_eq!(std::fs::read_to_string(\"../../docs/example.txt\").unwrap().trim(), \"ok\");\n/// ```\npub fn shared() {}";
-        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
-        package(dir, "a", block, &body);
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("fixtures/gen.json", "bad\n");
-    breaks_a(&sample);
+    for path in ignored {
+        sample.write(path, &format!("bad {path}\n"));
+        fails_with(&sample, &format!("left: \"bad {path}\""));
+        sample.write(path, "ok\n");
+    }
 }
 
 #[test]
@@ -87,7 +75,7 @@ fn a_git_ignored_file_the_target_includes_counts_by_content() {
         let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
         package(dir, "a", "", &body);
     });
-    ran(&sample);
+    names_every_read(&ran(&sample));
     kept(&sample);
     sample.write("generated/schema.json", "bad\n");
     breaks_a(&sample);
@@ -140,30 +128,45 @@ fn a_tracked_link_counts_the_contents_of_its_in_scope_destination() {
     kept(&sample);
 }
 
-/// The target's boundary holds its packages, and another one holds `seeds`. Package `a` reads
-/// `seeds/value.txt` through a link to its folder, one Git tracks or one in a folder Git ignores.
+/// Package `a` reads a file through links to folders of another boundary. The target's own boundary
+/// leaves those folders out, so only the links bring their files into its key: one that Git tracks,
+/// and four that Git ignores, by name or with the folder they lie in, two of them named like a cache
+/// and one like a log.
 #[cfg(unix)]
 #[test]
-fn a_link_to_a_folder_of_another_boundary_counts_what_it_leads_to() {
+fn a_link_to_a_folder_of_another_boundary_counts_what_it_leads_to_whatever_its_name() {
     let config = "include = ['docs/version.txt']\n[boundary.code]\n\
                   paths = ['crates/**', 'data/**', 'Cargo.toml', 'Cargo.lock']\n\
                   [boundary.seeds]\npaths = ['seeds/**']\n\
                   [target.rust]\nboundary = 'code'\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
-    for at in ["crates/a/shared", "crates/a/gen/shared"] {
-        let sample = project_with(Some(TABLE), |dir| {
-            crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
-            ignore(dir, "/crates/a/gen/");
-            write(dir, "seeds/value.txt", "ok\n");
-            fs::create_dir_all(dir.join(at).parent().unwrap()).unwrap();
-            let up = "../".repeat(at.matches('/').count());
-            link(dir, at, &format!("{up}seeds"));
-            let body = format!("{READS_DATA}\n    {}", reads_ok(&format!("{at}/value.txt")));
-            package(dir, "a", "", &body);
-        });
-        ran(&sample);
-        kept(&sample);
-        sample.write("seeds/value.txt", "bad\n");
-        breaks_a(&sample);
+    // Each link leads to a folder of its own, so no other link counts its file.
+    let links = [
+        ("shared", "seeds/tracked"),
+        (".cache", "seeds/cache"),
+        ("gen/shared", "seeds/gen"),
+        ("gen/in.log", "seeds/gen_log"),
+        ("gen/.cache", "seeds/gen_cache"),
+    ];
+    let sample = project_with(Some(TABLE), |dir| {
+        crate::common::write_project(dir.join("fastgate.toml"), config).unwrap();
+        ignore(dir, "/crates/a/gen/");
+        ignore(dir, "/crates/a/.cache");
+        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
+        let mut body = READS_DATA.to_owned();
+        for (at, seeds) in links {
+            write(dir, &format!("{seeds}/value.txt"), "ok\n");
+            let up = "../".repeat(2 + at.matches('/').count());
+            link(dir, &format!("crates/a/{at}"), &format!("{up}{seeds}"));
+            body += &reads_ok(&format!("crates/a/{at}/value.txt"));
+        }
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    for (at, seeds) in links {
+        sample.write(&format!("{seeds}/value.txt"), &format!("bad {at}\n"));
+        fails_with(&sample, &format!("left: \"bad {at}\""));
+        sample.write(&format!("{seeds}/value.txt"), "ok\n");
     }
 }
 
@@ -188,68 +191,21 @@ fn a_git_ignored_link_to_a_folder_inside_a_package_counts_what_it_leads_to() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
-    // The link sits in a folder of the package that Git ignores, and leads to tracked files.
-    let sample = project_with(Some(TABLE), |dir| {
-        ignore(dir, "/crates/a/gen/");
-        write(dir, "seeds/value.txt", "ok\n");
-        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
-        link(dir, "crates/a/gen/in.log", "../../../seeds");
-        let body = format!(
-            "{READS_DATA}\n    {}",
-            reads_ok("crates/a/gen/in.log/value.txt")
-        );
-        package(dir, "a", "", &body);
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("seeds/value.txt", "bad\n");
-    fails_with(&sample, "left: \"bad\"");
-}
-
-/// Package `a` reads the tracked `seeds/value.txt` through the link at `link`, which Git ignores
-/// as `ignored`, and which leads to `to`. The tracked `other/value.txt` beside it says `bad`.
-#[cfg(unix)]
-fn reads_through_a_link(ignored: &str, (link, to): (&str, &str)) -> Sample {
-    project_with(Some(TABLE), |dir| {
-        ignore(dir, ignored);
-        write(dir, "seeds/value.txt", "ok\n");
-        write(dir, "other/value.txt", "bad\n");
-        fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
-        self::link(dir, link, to);
-        let body = format!(
-            "{READS_DATA}\n    {}",
-            reads_ok(&format!("{link}/value.txt"))
-        );
-        package(dir, "a", "", &body);
-    })
-}
-
-#[cfg(unix)]
-#[test]
-fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
-    // Inside a folder Git ignores, and where Git lists the link itself.
-    for (ignored, link) in [
-        ("/crates/a/gen/", ("crates/a/gen/.cache", "../../../seeds")),
-        ("/crates/a/.cache", ("crates/a/.cache", "../../seeds")),
-    ] {
-        let sample = reads_through_a_link(ignored, link);
-        ran(&sample);
-        kept(&sample);
-        sample.write("seeds/value.txt", "bad\n");
-        fails_with(&sample, "left: \"bad\"");
-    }
-}
-
-#[cfg(unix)]
-#[test]
 fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() {
     // Neither folder changes, only the link's text.
     for (ignored, (at, to)) in [
         ("/crates/a/gen/", ("crates/a/gen/.cache", "../../../")),
         ("/crates/a/.cache", ("crates/a/.cache", "../../")),
     ] {
-        let sample = reads_through_a_link(ignored, (at, &format!("{to}seeds")));
+        let sample = project_with(Some(TABLE), |dir| {
+            ignore(dir, ignored);
+            write(dir, "seeds/value.txt", "ok\n");
+            write(dir, "other/value.txt", "bad\n");
+            fs::create_dir_all(dir.join(at).parent().unwrap()).unwrap();
+            link(dir, at, &format!("{to}seeds"));
+            let body = format!("{READS_DATA}\n    {}", reads_ok(&format!("{at}/value.txt")));
+            package(dir, "a", "", &body);
+        });
         ran(&sample);
         kept(&sample);
         let dir = sample.dir.path();
