@@ -191,8 +191,11 @@ fn a_run_names_a_compiler_that_the_pin_cannot_replace() {
 #[test]
 fn a_gate_names_the_compiler_it_set_aside_on_its_verdict_line() {
     let (sample, rustup) = (workspace(true, RUST, &[""]), two_toolchains());
-    let gate = ["gate", "--test-all"];
+    // A busy machine could otherwise leave the gate too little memory for one Rust case.
+    let limits = ["--max-threads", "2", "--max-memory", "6GiB"];
+    let gate = [&["gate", "--test-all"][..], &limits].concat();
     let mut env = shell(rustup.path(), "other").to_vec();
+    env.push(common::FIXED_QUEUE);
     for _ in 0..2 {
         set_aside(&run(&sample, &gate, &env), "`RUSTUP_TOOLCHAIN=other`");
     }
