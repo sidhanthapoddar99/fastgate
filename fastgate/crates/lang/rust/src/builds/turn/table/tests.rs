@@ -7,6 +7,10 @@ use std::collections::BTreeSet;
 mod order;
 
 const MIB: u64 = 1 << 20;
+const ANY: Next = Next::Case {
+    failed: false,
+    takes: Takes::Unknown,
+};
 const JOB: u64 = 2048 * MIB;
 const CASE: u64 = 1536 * MIB;
 
@@ -55,6 +59,7 @@ fn long(place: u32, work: Long) -> Ask<'static> {
 
 fn case(place: u32) -> Ask<'static> {
     Ask::Case {
+        next: ANY,
         place,
         each: CASE,
         job: None,
@@ -357,6 +362,7 @@ fn no_order_of_a_wide_suite_and_cases_breaks_a_rule() {
 #[test]
 fn no_order_of_doctests_beside_cases_breaks_a_rule() {
     let beside = Ask::Case {
+        next: ANY,
         place: 0,
         each: CASE,
         job: Some(JOB),

@@ -185,6 +185,7 @@ fn a_target_that_can_start_nothing_holds_nobody_back() {
 #[test]
 fn a_launch_that_only_a_suite_keeps_waiting_holds_back_no_smaller_one() {
     let doctest = Ask::Case {
+        next: ANY,
         place: 0,
         each: JOB,
         job: None,
@@ -271,6 +272,7 @@ fn a_place_belongs_to_one_piece_of_work_and_a_build_has_a_job() {
 #[test]
 fn a_compiler_job_goes_first_where_it_fits() {
     let either = Ask::Case {
+        next: ANY,
         place: 0,
         each: CASE,
         job: Some(JOB),
@@ -284,7 +286,9 @@ fn a_compiler_job_goes_first_where_it_fits() {
     let again = table.next("a", either).expect("an answer").0;
     assert_eq!(again, table, "a second look changes nothing");
     granted(&mut table, "a", CASE_ENDED);
-    assert!(!starts(&mut table, "b", case(1)), "a waited first");
+    let short = next_case(1, false, Takes::Millis(1));
+    assert!(!starts(&mut table, "b", short), "the case of a is first");
+    assert!(starts(&mut table, "a", either));
 }
 
 /// A call that runs doctests starts on what is free, however long the rest stays in use, so the
@@ -316,4 +320,67 @@ fn doctests_start_on_the_slots_and_the_memory_that_are_free() {
     assert_eq!(jobs(&mut table, "d", doctests(1, 8, 8)), Some(1));
     granted(&mut table, "a", CASE_ENDED);
     assert!(starts(&mut table, "a", case(0)), "cases go on beside it");
+}
+
+fn next_case(place: u32, failed: bool, takes: Takes) -> Ask<'static> {
+    Ask::Case {
+        place,
+        next: Next::Case { failed, takes },
+        each: CASE,
+        job: None,
+    }
+}
+
+/// The run has one order for the cases of all its targets, whatever the targets' own places are.
+#[test]
+fn a_free_slot_goes_to_the_case_that_comes_first_in_the_run() {
+    let listing = |place| Ask::Case {
+        place,
+        next: Next::Listing,
+        each: CASE,
+        job: None,
+    };
+    // From the last to the first. The first target of the run asks for the last of them.
+    let order = [
+        next_case(0, false, Takes::Millis(20)),
+        next_case(1, false, Takes::Millis(85_000)),
+        next_case(2, false, Takes::Unknown),
+        next_case(3, true, Takes::Millis(5)),
+        listing(4),
+    ];
+    let names = ["short", "long", "untimed", "failed", "listing"];
+    let mut table = table(64 * GIB, 1);
+    assert!(starts(&mut table, "runs", case(9)));
+    for (name, ask) in names.iter().zip(order) {
+        assert!(!starts(&mut table, name, ask), "{name}: the slot is used");
+    }
+    let mut holder = "runs";
+    for at in (0..order.len()).rev() {
+        granted(&mut table, holder, CASE_ENDED);
+        for behind in 0..at {
+            assert!(!starts(&mut table, names[behind], order[behind]), "{at}");
+        }
+        holder = names[at];
+        assert!(starts(&mut table, holder, order[at]), "{holder} is next");
+    }
+}
+
+/// Without recorded times no target waits until another has started all its cases: the slots that
+/// come free go to the target with the fewest, until both have as many.
+#[test]
+fn targets_without_recorded_times_share_the_slots() {
+    let mut table = table(64 * GIB, 8);
+    for _ in 0..8 {
+        assert!(starts(&mut table, "many", case(0)));
+    }
+    let mut few = 0;
+    for _ in 0..8 {
+        assert!(!starts(&mut table, "few", case(1)), "all slots are used");
+        granted(&mut table, "many", CASE_ENDED);
+        if !starts(&mut table, "many", case(0)) {
+            assert!(starts(&mut table, "few", case(1)));
+            few += 1;
+        }
+    }
+    assert_eq!(few, 4);
 }

@@ -131,10 +131,15 @@ pub(in crate::runner) fn fund(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builds::turn::{Next, Takes};
     use fastgate_base::fs::claimed::Claimed;
     use fastgate_run::machine::Allowance;
 
     const GIB: u64 = 1 << 30;
+    const ANY: Next = Next::Case {
+        failed: false,
+        takes: Takes::Unknown,
+    };
 
     /// A call that never started gives its memory back. One dropped after its launch, here in a
     /// panic of its exit hook, keeps it and stops the run, because nothing shows its processes
@@ -149,14 +154,14 @@ mod tests {
         };
         let turns = Turns::open(&run, allowance, 8).expect("the table");
         drop(Funded::one_job(
-            turns.launch(("a", 0), (GIB, None)).unwrap(),
+            turns.launch(("a", 0), ANY, (GIB, None)).unwrap(),
         ));
         let all = turns
-            .launch(("b", 1), (4 * GIB, None))
+            .launch(("b", 1), ANY, (4 * GIB, None))
             .unwrap()
             .expect("all of it came back");
         all.end().unwrap();
-        let mut call = Funded::one_job(turns.launch(("a", 0), (GIB, None)).unwrap());
+        let mut call = Funded::one_job(turns.launch(("a", 0), ANY, (GIB, None)).unwrap());
         call.launching();
         let hook = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _call = call;
@@ -164,7 +169,7 @@ mod tests {
         }));
         assert!(hook.is_err());
         let why = turns
-            .launch(("b", 1), (GIB, None))
+            .launch(("b", 1), ANY, (GIB, None))
             .expect_err("nothing of the run starts");
         assert!(why.contains("dropped without proof"), "{why}");
     }

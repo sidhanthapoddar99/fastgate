@@ -38,6 +38,27 @@ pub(crate) enum Long {
     },
 }
 
+/// What a target would start next. A free slot goes to the target with the greatest: a long test
+/// that starts last keeps the whole run waiting for it alone, whichever target it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum Next {
+    Case {
+        /// Whether it failed the last time.
+        failed: bool,
+        takes: Takes,
+    },
+    /// The list of a program's cases. It is short, and its cases are unknown until it ends.
+    Listing,
+}
+
+/// How long a case takes. One that no run has timed may be the longest of all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub(crate) enum Takes {
+    Millis(u64),
+    Unknown,
+}
+
 /// What a member of the run asks. A member asks again after [`Answer::Wait`]. `place` is the place
 /// of its target in the run's order: the lower goes first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +79,7 @@ pub(crate) enum Ask<'a> {
     /// doctest call does. The target stands in line for the case alone.
     Case {
         place: u32,
+        next: Next,
         each: u64,
         job: Option<u64>,
     },

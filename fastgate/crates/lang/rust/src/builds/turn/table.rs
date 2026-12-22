@@ -7,7 +7,9 @@
 //! - Long work stands in line by its place. The first of it that the end of the running cases alone
 //!   would let start keeps the room that comes free: no case and no other long work starts before
 //!   it. While something longer holds what it needs, the cases go on in the slots that are left.
-//! - Among the cases a free slot goes to the first target in line that could use it.
+//! - Among the cases a free slot goes to the target whose next case comes first in the one order of
+//!   the run ([`Next`]). Between equals, such as cases that no run has timed, it goes to the target
+//!   with the fewest running, so no target waits until another has started all of its own.
 //!
 //! Room belongs to a row and never to a process. A worker gives back what it holds once it has
 //! shown its processes gone. When a worker dies its rows stay, and only the run's coordinator
@@ -15,10 +17,11 @@
 
 mod ask;
 
-pub(crate) use ask::{Answer, Ask, Long, Room};
+pub(crate) use ask::{Answer, Ask, Long, Next, Room, Takes};
 
 use fastgate_run::machine::Allowance;
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 /// Another version's table is a fault, never an empty one.
@@ -42,8 +45,8 @@ pub(super) struct Table {
     turn: Option<(String, Room)>,
     /// The long work that waits, by its place.
     line: BTreeMap<u32, (String, Long)>,
-    /// The targets that have a launch waiting, by their place, with the bytes of it.
-    waiting: BTreeMap<u32, (String, u64)>,
+    /// The targets that have a launch waiting, by their place, with what it is and its bytes.
+    waiting: BTreeMap<u32, (String, Next, u64)>,
     /// Why nothing of the run may start any more. It never changes back.
     refused: Option<String>,
 }
@@ -105,7 +108,12 @@ impl Table {
                 work,
                 passes,
             } => next.long(member, (place, work), passes)?,
-            Ask::Case { place, each, job } => next.case(member, place, (each, job))?,
+            Ask::Case {
+                place,
+                next: first,
+                each,
+                job,
+            } => next.case(member, (place, first), (each, job))?,
         };
         Ok((next, answer))
     }
@@ -279,7 +287,7 @@ impl Table {
     fn case(
         &mut self,
         member: &str,
-        place: u32,
+        (place, next): (u32, Next),
         (each, job): (u64, Option<u64>),
     ) -> Result<Answer, String> {
         let bytes = self.allowance.charge(each);
@@ -293,11 +301,13 @@ impl Table {
         self.waits_no_more(member, place);
         let fits = |free: Room, bytes: u64| free.slots > 0 && free.bytes >= bytes;
         let later = self.free(false);
-        let mut before = self.waiting.range(..place);
-        let first = !before.any(|(_, (_, bytes))| fits(later, *bytes));
+        let turn = self.turn_of(member, place, next);
+        let first = !self.waiting.iter().any(|(place, (member, next, bytes))| {
+            self.turn_of(member, *place, *next) > turn && fits(later, *bytes)
+        });
         let now = self.free(true);
         if self.keeper().is_some() || !first || !fits(now, bytes) {
-            self.waiting.insert(place, (member.to_owned(), bytes));
+            self.waiting.insert(place, (member.to_owned(), next, bytes));
             return Ok(Answer::Wait);
         }
         let job = job.map(|each| self.allowance.charge(each));
@@ -311,6 +321,12 @@ impl Table {
             bytes,
             jobs: job.is_some().into(),
         }))
+    }
+
+    /// Where a target stands among those that wait for a slot. The greatest is first.
+    fn turn_of(&self, member: &str, place: u32, next: Next) -> impl Ord + use<> {
+        let runs = self.cases.get(member).map_or(0, |room| room.slots);
+        (next, Reverse(runs), Reverse(place))
     }
 
     fn case_ended(&mut self, member: &str, bytes: u64) -> Result<(), String> {
@@ -346,7 +362,7 @@ impl Table {
         if self
             .waiting
             .get(&place)
-            .is_some_and(|(who, _)| who == member)
+            .is_some_and(|(who, ..)| who == member)
         {
             self.waiting.remove(&place);
         }
@@ -361,7 +377,7 @@ impl Table {
     fn gone(&mut self, member: &str) {
         self.long_ended(member);
         self.cases.remove(member);
-        self.waiting.retain(|_, (who, _)| who != member);
+        self.waiting.retain(|_, (who, ..)| who != member);
     }
 }
 

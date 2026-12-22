@@ -1,6 +1,10 @@
 use super::*;
 
 const GIB: u64 = 1 << 30;
+const ANY: Next = Next::Case {
+    failed: false,
+    takes: Takes::Unknown,
+};
 
 fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
     let dir = tempfile::tempdir().expect("a folder");
@@ -12,7 +16,7 @@ fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
 /// Whether a launch of 3 GiB, more than a build leaves beside it, must wait.
 fn full(turns: &Turns) -> bool {
     let grant = turns
-        .launch(("other", 3), (3 * GIB, None))
+        .launch(("other", 3), ANY, (3 * GIB, None))
         .expect("an answer");
     let full = grant.is_none();
     grant
@@ -45,7 +49,7 @@ fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
     };
     let other = Turns::open(&run, unlike, 1).expect("another worker's view");
     let refused = other
-        .launch(("b", 1), (GIB, None))
+        .launch(("b", 1), ANY, (GIB, None))
         .expect_err("nothing of the run starts");
     assert_eq!(refused, why, "the table says whose memory and why");
 }
@@ -54,7 +58,10 @@ fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
 #[test]
 fn a_dropped_grant_stops_the_run() {
     let (_dir, _run, turns) = turns(4 * GIB);
-    let case = turns.launch(("a", 0), (GIB, None)).unwrap().expect("free");
+    let case = turns
+        .launch(("a", 0), ANY, (GIB, None))
+        .unwrap()
+        .expect("free");
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(case)));
     assert_eq!(
         dropped.is_err(),
@@ -62,7 +69,7 @@ fn a_dropped_grant_stops_the_run() {
         "a debug build stops there"
     );
     let why = turns
-        .launch(("b", 1), (GIB, None))
+        .launch(("b", 1), ANY, (GIB, None))
         .expect_err("nothing starts");
     assert!(why.contains("dropped without proof"), "{why}");
 }
@@ -79,7 +86,7 @@ fn a_wait_under_way_ends_when_a_grant_is_kept() {
             let mut first = true;
             loop {
                 turns.waits("memory")?;
-                if turns.launch(("b", 1), (2 * GIB, None))?.is_some() {
+                if turns.launch(("b", 1), ANY, (2 * GIB, None))?.is_some() {
                     return Ok(());
                 }
                 if std::mem::take(&mut first) {
@@ -102,7 +109,10 @@ fn a_wait_under_way_ends_when_a_grant_is_kept() {
 fn a_return_that_cannot_be_written_stops_this_process() {
     use std::os::unix::fs::PermissionsExt;
     let (_dir, _run, turns) = turns(4 * GIB);
-    let case = turns.launch(("a", 0), (GIB, None)).unwrap().expect("free");
+    let case = turns
+        .launch(("a", 0), ANY, (GIB, None))
+        .unwrap()
+        .expect("free");
     let folder = turns.folder.path().to_owned();
     let set = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
     set(0o500).expect("read only");
@@ -126,7 +136,7 @@ fn a_return_that_cannot_be_written_stops_this_process() {
 fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let case = turns
-        .launch(("b", 1), (3 * GIB, None))
+        .launch(("b", 1), ANY, (3 * GIB, None))
         .unwrap()
         .expect("free");
     let mut first = turns.line("a", 0);
@@ -159,7 +169,7 @@ fn a_loss_is_final_for_everyone() {
         .unwrap();
     turns.settle("a", None).unwrap();
     let refused = other
-        .launch(("b", 1), (GIB, None))
+        .launch(("b", 1), ANY, (GIB, None))
         .expect_err("nothing starts");
     assert_eq!(refused, "its processes may still run");
 }
@@ -171,11 +181,11 @@ fn a_table_that_cannot_be_trusted_is_an_error() {
     let good = String::from_utf8(text(&turns)).expect("text");
     for bad in ["", "{", &good.replacen("\"version\":2", "\"version\":3", 1)] {
         turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
-        assert!(turns.launch(("a", 0), (GIB, None)).is_err(), "{bad}");
+        assert!(turns.launch(("a", 0), ANY, (GIB, None)).is_err(), "{bad}");
         assert!(turns.line("a", 0).ready(1, 0).is_err(), "{bad}");
     }
     turns.folder.remove(TABLE).unwrap();
-    assert!(turns.launch(("a", 0), (GIB, None)).is_err());
+    assert!(turns.launch(("a", 0), ANY, (GIB, None)).is_err());
 }
 
 /// Threads of two workers take and give back at once, and never more than there is.
@@ -191,7 +201,9 @@ fn many_at_once_never_hold_more_than_the_memory() {
                 let member = if n % 2 == 0 { "a" } else { "b" };
                 for _ in 0..25 {
                     let grant = loop {
-                        if let Some(grant) = turns.launch((member, n / 2), (GIB, None)).unwrap() {
+                        if let Some(grant) =
+                            turns.launch((member, n / 2), ANY, (GIB, None)).unwrap()
+                        {
                             break grant;
                         }
                         std::thread::yield_now();
@@ -205,7 +217,7 @@ fn many_at_once_never_hold_more_than_the_memory() {
     });
     assert!(most.load(SeqCst) <= 4);
     let all = turns
-        .launch(("c", 2), (4 * GIB, None))
+        .launch(("c", 2), ANY, (4 * GIB, None))
         .unwrap()
         .expect("all is back");
     all.end().unwrap();
@@ -216,7 +228,10 @@ fn many_at_once_never_hold_more_than_the_memory() {
 fn whoever_holds_a_grant_may_not_wait() {
     let (_dir, _run, turns) = turns(4 * GIB);
     let panics = || std::panic::catch_unwind(|| turns.waits("a slot")).is_err();
-    let case = turns.launch(("a", 0), (GIB, None)).unwrap().expect("free");
+    let case = turns
+        .launch(("a", 0), ANY, (GIB, None))
+        .unwrap()
+        .expect("free");
     let build = turns.line("a", 0).ready(1, 0).unwrap().expect("free");
     assert!(panics());
     case.end().unwrap();
@@ -273,7 +288,10 @@ fn a_refusal_is_read_while_a_writer_holds_the_lock() {
 #[test]
 fn a_grant_belongs_to_the_thread_that_uses_it() {
     let (_dir, _run, turns) = turns(4 * GIB);
-    let mut case = turns.launch(("a", 0), (GIB, None)).unwrap().expect("free");
+    let mut case = turns
+        .launch(("a", 0), ANY, (GIB, None))
+        .unwrap()
+        .expect("free");
     case.pass();
     assert_eq!(turns.waits("a slot"), Ok(()), "it handed the grant on");
     std::thread::scope(|scope| {

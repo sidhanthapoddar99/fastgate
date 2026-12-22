@@ -109,13 +109,16 @@ impl<'e> Desk<'e> {
             Some(job) if !self.queue.has_waiting() => job,
             _ => CASE_BYTES,
         };
-        Ok(self.asker.launch(each, job)?.map(|launch| {
-            if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {
-                Work::Doctests(launch)
-            } else {
-                Work::Case(launch)
-            }
-        }))
+        Ok(self
+            .asker
+            .launch(self.queue.next(), each, job)?
+            .map(|launch| {
+                if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {
+                    Work::Doctests(launch)
+                } else {
+                    Work::Case(launch)
+                }
+            }))
     }
 
     fn rest(&self) {

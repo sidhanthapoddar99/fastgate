@@ -1,6 +1,7 @@
 //! Retry failures first, longest first within each group. Cases can arrive
 //! while others run, until the queue closes.
 
+use crate::builds::turn::{Next, Takes};
 use fastgate_base::sync::lock;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::CasePriority;
@@ -220,6 +221,17 @@ impl<'q, T: Named> Queue<'q, T> {
         !state.stopped && !state.waiting.is_empty()
     }
 
+    /// What the next claim gives, for the order among the run's targets.
+    pub(in crate::runner) fn next(&self) -> Next {
+        let state = self.state();
+        let (failed, takes, _) = state.waiting.peek().map_or_else(Rank::default, |w| w.rank);
+        let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+        Next::Case {
+            failed,
+            takes: takes.map_or(Takes::Unknown, |time| Takes::Millis(millis(time))),
+        }
+    }
+
     /// Whether no case can be claimed again: stopped, or closed with none waiting.
     pub(in crate::runner) fn finished(&self) -> bool {
         let state = self.state();
@@ -382,6 +394,26 @@ mod tests {
         queue.add(far.iter().chain(&near).chain(&failed));
         let got = drained(&queue);
         assert_eq!(got, [&failed[0], &far[1], &near[0], &near[1], &far[0]]);
+    }
+
+    /// The run orders its targets by the case that each would start next.
+    #[test]
+    fn the_queue_names_the_case_it_gives_next() {
+        let cases = bin_cases("a", 2);
+        let priors = [CasePriority {
+            case: cases[1].clone(),
+            last_failed: false,
+            p95: Some(Duration::from_secs(30)),
+        }];
+        let queue = Queue::open(&priors, 1);
+        queue.add(cases.iter());
+        let passed = |takes| Next::Case {
+            failed: false,
+            takes,
+        };
+        assert_eq!(queue.next(), passed(Takes::Millis(30_000)));
+        assert_eq!(queue.claim(), Some(&cases[1]));
+        assert_eq!(queue.next(), passed(Takes::Unknown));
     }
 
     #[test]

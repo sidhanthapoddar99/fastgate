@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use table::{Answer, Ask, Long, Room, Table};
+pub(crate) use table::{Next, Takes};
 
 const FOLDER: &str = ".rust-build-turn";
 const TABLE: &str = "table.json";
@@ -253,15 +254,23 @@ impl Turns {
     }
 
     /// The slot and the memory of one launch of `member`, the target at `place` in the run's order,
-    /// that takes at most `each` bytes, or `None` while it is not free. A launch of a compiler job,
+    /// that takes at most `each` bytes, or `None` while it is not free or a target with a greater
+    /// `next` waits for it. A launch of a compiler job,
     /// of `job` bytes, gets the slot instead when it fits. A target that no longer waits says so
     /// with [`Turns::no_launch`].
     pub(crate) fn launch(
         &self,
         (member, place): (&str, u32),
+        next: Next,
         (each, job): (u64, Option<u64>),
     ) -> Result<Option<Grant>, String> {
-        Ok(match self.ask(member, Ask::Case { place, each, job })? {
+        let ask = Ask::Case {
+            place,
+            next,
+            each,
+            job,
+        };
+        Ok(match self.ask(member, ask)? {
             Answer::Granted(room) => Some(self.grant(member, Held::Launch(room))),
             Answer::Wait => None,
         })

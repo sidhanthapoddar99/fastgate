@@ -10,6 +10,14 @@ Settings
 - `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.
 - Taking the recommended option now removes the key from the home's `fastgate.toml`, so a better default of a later release still arrives. Before, setup wrote the value.
 
+Runs
+
+- Every test case of a run now takes its thread and its memory from one pool of the whole run, whatever target it belongs to. Before, each Rust target held some of the run's threads and lent those it did not use. A Rust target now starts at once, also while other targets use every thread, and a suite or a command that waits for threads gets them once the running cases end.
+- **A free thread now goes to the longest test that waits in the whole run**, by its recorded time, after those that failed the last time. Before, each target started its own longest test first, but a target could wait until another one had started all of its tests, and one long test then ran alone at the end. Tests that no run has timed count as long, and the targets share the threads between them.
+- A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
+- **Doctests that run after a target's cases start on the threads that are free then.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
+- A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
+
 ## 0.6.1
 
 Gate
@@ -28,10 +36,6 @@ Updates
 
 Runs
 
-- Every test case of a run now takes its thread and its memory from one pool of the whole run, whatever target it belongs to. Before, each Rust target held some of the run's threads and lent those it did not use. A Rust target now starts at once, also while other targets use every thread, and a suite or a command that waits for threads gets them once the running cases end.
-- A pytest pool on `[database]` takes one thread for each worker that the run's memory funds, and leaves the others to the cases of other targets. Before, a pool of two workers held every thread of the run.
-- **Doctests that run after a target's cases start on the threads that are free then.** Before, they waited for the target's whole width, and no other test of the run could start meanwhile.
-- A target's log no longer says how many of its cases ran on lent threads, or for how long it lent its own.
 - **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
 - What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
 

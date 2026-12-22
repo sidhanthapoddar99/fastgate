@@ -1,8 +1,13 @@
 use super::*;
+use crate::builds::turn::Takes;
 use fastgate_base::fs::claimed::Claimed;
 use fastgate_run::machine::Allowance;
 
 const GIB: u64 = 1 << 30;
+const ANY: Next = Next::Case {
+    failed: false,
+    takes: Takes::Unknown,
+};
 
 /// Targets of one run of `slots` threads with 16 GiB, each at its place and with its cap.
 fn members<const N: usize>(slots: u32, caps: [u32; N]) -> (tempfile::TempDir, [Member; N]) {
@@ -29,7 +34,7 @@ fn later() -> Instant {
 /// for another.
 fn got(asker: &Asker<'_>) -> Option<Launch> {
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| asker.launch(GIB, None).expect("an answer"));
+        let worker = scope.spawn(|| asker.launch(ANY, GIB, None).expect("an answer"));
         worker.join().expect("a worker")
     })
 }
@@ -198,7 +203,7 @@ fn a_launch_not_shown_gone_stops_the_run() {
         .end(Ended::Unknown("it may still run".into()))
         .expect_err("it stays held");
     assert!(why.contains("it may still run"), "{why}");
-    assert!(b.launch(GIB, None).is_err());
+    assert!(b.launch(ANY, GIB, None).is_err());
 }
 
 #[test]

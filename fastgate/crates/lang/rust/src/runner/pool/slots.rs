@@ -1,10 +1,10 @@
 //! A target's launches: each case, listing and doctest call takes one test slot of the run and its
 //! memory, both at once, from the run's table, and gives both back once it is shown gone.
 //!
-//! No target owns a slot. It says how many launches it may have at once, and the table gives a free
-//! slot to the first target in the run's order that can use it.
+//! No target owns a slot. It says how many launches it may have at once and what it would start
+//! next, and the table gives a free slot to the target whose next launch comes first.
 
-use crate::builds::turn::{Grant, Turns};
+use crate::builds::turn::{Grant, Next, Turns};
 use crate::runner::clock;
 use fastgate_base::sync::lock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -210,16 +210,17 @@ impl Asker<'_> {
     /// use a slot. While a listing of the target waits, the next slot is the listing's.
     pub(in crate::runner) fn launch(
         &self,
+        next: Next,
         each: u64,
         job: Option<u64>,
     ) -> Result<Option<Launch>, String> {
         if self.member.listings.load(Ordering::Acquire) > 0 {
             return Ok(None);
         }
-        self.ask(each, job)
+        self.ask(next, each, job)
     }
 
-    fn ask(&self, each: u64, job: Option<u64>) -> Result<Option<Launch>, String> {
+    fn ask(&self, next: Next, each: u64, job: Option<u64>) -> Result<Option<Launch>, String> {
         let target = self.member;
         let mut line = lock(&target.line);
         if target.launches.load(Ordering::Acquire) >= target.cap {
@@ -230,7 +231,7 @@ impl Asker<'_> {
         let mut grant = None;
         if let Some((turns, (member, place))) = &target.run {
             turns.waits("a test slot")?;
-            grant = turns.launch((member, *place), (each, job))?;
+            grant = turns.launch((member, *place), next, (each, job))?;
             line.stands = grant.is_none();
             self.waits(&mut line, grant.is_none());
             if grant.is_none() {
@@ -282,7 +283,7 @@ impl Asker<'_> {
                 self.rest()?;
                 return Ok(None);
             }
-            if let Some(launch) = self.ask(each, None)? {
+            if let Some(launch) = self.ask(Next::Listing, each, None)? {
                 return Ok(Some(launch));
             }
             fastgate_base::trace::record_poll_wakeup();
