@@ -11,6 +11,9 @@ use fastgate_workspace::git::Repo;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+/// The most threads one look at the units' inputs takes.
+const LOOK_THREADS: usize = 8;
+
 pub(super) struct Observation {
     before: CommandBaseline,
     pub(super) receipts: FileReceipts,
@@ -32,9 +35,18 @@ impl Observation {
             names.extend(pick.outside_paths(repo));
             let exclude = repo.common_dir()?.join("info/exclude");
             names.insert(exclude.display().to_string());
-            let mut publication = PublicationInputs::new(&loaded.root, &pick.files);
-            for job in pick.jobs(loaded) {
-                let (watch, read) = publication.watch(job.unit)?;
+            // The units' looks are independent, so they share the threads of the machine.
+            let publication = PublicationInputs::new(&loaded.root, &pick.files);
+            let jobs = pick.jobs(loaded);
+            let width = std::thread::available_parallelism().map_or(1, usize::from);
+            let watched = fastgate_base::parallel::ordered(&jobs, width.min(LOOK_THREADS), |job| {
+                publication.watch(job.unit)
+            });
+            for (job, watched) in jobs.iter().zip(watched) {
+                let (watch, read) = watched.ok_or_else(|| -> Failure {
+                    let why = format!("the look at the inputs of {} panicked", job.unit.name);
+                    Diagnostic::error(&fastgate_diag::codes::cli::INTERNAL, why).into()
+                })??;
                 names.extend(watch.iter().cloned());
                 units.insert(job.unit.name.clone(), watch);
                 configs.insert(job.unit.name.clone(), read);

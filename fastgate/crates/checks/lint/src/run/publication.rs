@@ -5,13 +5,15 @@ use crate::inputs;
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::OnceLock;
 
 /// One observation of the checkout. A walk of the whole checkout is shared by the units whose
-/// tool takes it for its candidates, and what it saw of each file by every unit.
+/// tool takes it for its candidates, and what it saw of each file by every unit. Its units may
+/// look on several threads at once.
 pub struct PublicationInputs<'a> {
     root: &'a Path,
     files: &'a [String],
-    project_walk: Option<BTreeSet<String>>,
+    project_walk: OnceLock<Result<BTreeSet<String>, String>>,
     seen: inputs::Seen,
 }
 
@@ -20,16 +22,16 @@ impl<'a> PublicationInputs<'a> {
         Self {
             root,
             files,
-            project_walk: None,
+            project_walk: OnceLock::new(),
             seen: inputs::Seen::default(),
         }
     }
 
     /// The names that `unit` rests on, and those among them that are its configs.
-    pub fn watch(&mut self, unit: &Unit) -> invoke::Result<(BTreeSet<String>, BTreeSet<String>)> {
+    pub fn watch(&self, unit: &Unit) -> invoke::Result<(BTreeSet<String>, BTreeSet<String>)> {
         let root = self.root;
         let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
-        let paths = inputs::paths_seen(&unit, root, self.files, &mut self.seen)
+        let paths = inputs::paths_seen(&unit, root, self.files, &self.seen)
             .map_err(|why| invoke::unreadable(&unit, &why))?;
         let watch = if crate::tools::shares_project_walk(unit.tool) {
             let candidates = self.project_walk(&unit)?.clone();
@@ -40,17 +42,11 @@ impl<'a> PublicationInputs<'a> {
         Ok((watch.names, watch.configs))
     }
 
-    fn project_walk(&mut self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
-        if self.project_walk.is_none() {
-            self.project_walk = Some(
-                inputs::baseline::project_candidates(self.root)
-                    .map_err(|why| invoke::unreadable(unit, &why))?,
-            );
-        }
-        Ok(self
-            .project_walk
+    fn project_walk(&self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
+        self.project_walk
+            .get_or_init(|| inputs::baseline::project_candidates(self.root))
             .as_ref()
-            .expect("the candidate walk succeeded"))
+            .map_err(|why| invoke::unreadable(unit, why))
     }
 }
 
@@ -67,7 +63,7 @@ mod tests {
             std::fs::create_dir(root.join(folder)).unwrap();
             std::fs::write(root.join(folder).join("source.ts"), "export {}\n").unwrap();
         }
-        let mut before = PublicationInputs::new(root, &[]);
+        let before = PublicationInputs::new(root, &[]);
         let (watched, _) = before.watch(&typescript("a")).unwrap();
         assert!(watched.contains("a/source.ts"));
         assert!(watched.contains("b/source.ts"));
@@ -77,7 +73,7 @@ mod tests {
         assert!(stable.contains("b/source.ts"));
         assert!(!stable.contains("b/extra.ts"));
 
-        let mut after = PublicationInputs::new(root, &[]);
+        let after = PublicationInputs::new(root, &[]);
         let (updated, _) = after.watch(&typescript("b")).unwrap();
         assert!(updated.contains("b/extra.ts"));
     }

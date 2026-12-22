@@ -25,6 +25,7 @@ pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records};
 pub(crate) use recent::{Roots, nearest_package};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// A unit's paths, resolved against the project's files.
 #[derive(Debug, Default)]
@@ -123,36 +124,39 @@ fn leaf_link(root: &Path, path: &str) -> bool {
 }
 
 /// What one look saw of each project file it asked about, so the units of that look, which share
-/// most of their files, ask the file system once per file and agree on what they saw.
+/// most of their files, ask the file system once per file and agree on what they saw, also when
+/// they look on several threads: the first answer kept is the one every unit takes.
 #[derive(Default)]
 pub struct Seen {
-    links: HashMap<String, bool>,
-    present: HashMap<String, bool>,
+    links: Mutex<HashMap<String, bool>>,
+    present: Mutex<HashMap<String, bool>>,
 }
 
 impl Seen {
-    fn leaf_link(&mut self, root: &Path, path: &str) -> bool {
-        if let Some(&link) = self.links.get(path) {
+    fn leaf_link(&self, root: &Path, path: &str) -> bool {
+        if let Some(&link) = fastgate_base::sync::lock(&self.links).get(path) {
             return link;
         }
         let link = leaf_link(root, path);
-        self.links.insert(path.to_owned(), link);
-        link
+        *fastgate_base::sync::lock(&self.links)
+            .entry(path.to_owned())
+            .or_insert(link)
     }
 
-    fn present(&mut self, root: &Path, path: &str) -> Result<bool, String> {
-        if let Some(&present) = self.present.get(path) {
+    fn present(&self, root: &Path, path: &str) -> Result<bool, String> {
+        if let Some(&present) = fastgate_base::sync::lock(&self.present).get(path) {
             return Ok(present);
         }
         let found = present(root, path)?;
-        self.present.insert(path.to_owned(), found);
-        Ok(found)
+        Ok(*fastgate_base::sync::lock(&self.present)
+            .entry(path.to_owned())
+            .or_insert(found))
     }
 }
 
 /// The configured paths against the project's files. Native listers check the eligible set later.
 pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths, String> {
-    paths_seen(unit, root, project_files, &mut Seen::default())
+    paths_seen(unit, root, project_files, &Seen::default())
 }
 
 /// [`paths`] within a look whose answers about each file `seen` keeps.
@@ -160,7 +164,7 @@ pub fn paths_seen(
     unit: &Unit,
     root: &Path,
     project_files: &[String],
-    seen: &mut Seen,
+    seen: &Seen,
 ) -> Result<Paths, String> {
     let discovery = unit.tool.discovery();
     let entries = entries(unit)?;
@@ -315,11 +319,11 @@ mod tests {
     fn units_of_one_look_share_what_it_saw_of_each_file() {
         let (dir, files) = project(&["w/src/a.ts", "w/src/b.ts"]);
         let formatter = unit(Tool::Oxfmt, "w", &["src"]);
-        let mut seen = Seen::default();
-        let first = paths_seen(&formatter, dir.path(), &files, &mut seen).expect("first");
+        let seen = Seen::default();
+        let first = paths_seen(&formatter, dir.path(), &files, &seen).expect("first");
         assert_eq!(first.given, ["src/a.ts", "src/b.ts"]);
         std::fs::remove_file(dir.path().join("w/src/b.ts")).expect("remove");
-        let same = paths_seen(&formatter, dir.path(), &files, &mut seen).expect("same look");
+        let same = paths_seen(&formatter, dir.path(), &files, &seen).expect("same look");
         assert_eq!(same.given, first.given);
         let next = paths(&formatter, dir.path(), &files).expect("next look");
         assert_eq!(next.given, ["src/a.ts"]);
