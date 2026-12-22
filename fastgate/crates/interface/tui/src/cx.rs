@@ -67,6 +67,11 @@ impl Cx<'_> {
         usize::from((self.tiles_row().saturating_sub(count - 1) / count).saturating_sub(SIDES))
     }
 
+    /// The `Tile` width of each of `count` tiles that share the row alike.
+    pub(crate) fn even_tile(&self, count: u16) -> u16 {
+        u16::try_from(self.tile_room(count)).unwrap_or(u16::MAX) + 2
+    }
+
     /// Whether the row holds tiles of these widths, each told in two cells less, as `Tile`
     /// widths are, and drawn with its inner space, a cell between two.
     pub(crate) fn tiles_hold(&self, widths: &[u16]) -> bool {
@@ -80,7 +85,6 @@ impl Cx<'_> {
     /// what is left alike. Where even the titles do not fit, an even share.
     pub(crate) fn tile_rooms(&self, titles: &[&str]) -> Vec<u16> {
         let count = u16::try_from(titles.len()).unwrap_or(u16::MAX).max(1);
-        let even = u16::try_from(self.tile_room(count)).unwrap_or(u16::MAX) + 2;
         let row = self.tiles_row().saturating_sub(count - 1);
         let mut drawn: Vec<u16> = titles
             .iter()
@@ -92,7 +96,7 @@ impl Cx<'_> {
             .collect();
         let least: u16 = drawn.iter().fold(0, |a, w| a.saturating_add(*w));
         if least > row {
-            return vec![even; titles.len()];
+            return vec![self.even_tile(count); titles.len()];
         }
         for _ in 0..row - least {
             if let Some(narrowest) = drawn.iter_mut().min() {

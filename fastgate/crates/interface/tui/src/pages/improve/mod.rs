@@ -11,7 +11,7 @@ mod tiles;
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{
     Column, Copied, Detail, Drawn, Enter, Fixed, Item, Mark, Page, PageModel, Room, RowKey,
-    Section, Sort, Tile, Val, tiles,
+    Section, Sort, Tile, Val, fitted,
 };
 use crate::say;
 use crate::theme::Role;
@@ -56,7 +56,7 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         about: explain::ABOUT,
     };
     let improve = Improve {
-        tiles: tiles(cx, &rows, &week, &tiles::parts(cx)),
+        tiles: fitted(cx, &rows, &week, tiles::parts()),
         empty: match &week {
             Ok(week) => nothing(cx, week),
             Err(gap) => say::unread(cx, gap),

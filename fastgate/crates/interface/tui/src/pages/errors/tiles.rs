@@ -55,15 +55,15 @@ pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
     }
 }
 
-type Tell = pages::Tell<Row, Sums>;
+type Part = pages::Part<Row, Sums>;
 
-const SMALL: &[(&str, u16, Tell)] = &[
+const SMALL: &[Part] = &[
     ("Failing now", 20, failing),
     ("New today", 20, new),
     ("Failed runs", 21, failed),
     ("Could not run", 18, not_run),
 ];
-const WIDE: &[(&str, u16, Tell)] = &[
+const WIDE: &[Part] = &[
     ("Failing now", 25, failing),
     ("New today", 25, new),
     ("Failed runs", 26, failed),
@@ -71,22 +71,9 @@ const WIDE: &[(&str, u16, Tell)] = &[
     ("Could not run", 19, not_run),
 ];
 
-/// Five tiles where the row holds them at their own widths, else four. Four that it does not
-/// hold each take an even share of the row, which is what the frame then draws.
+/// Five tiles, or four in a smaller row.
 pub(super) fn tiles(cx: &Cx<'_>, page: &Errors) -> Vec<Tile> {
-    let widths = |parts: &[(&str, u16, Tell)]| parts.iter().map(|part| part.1).collect::<Vec<_>>();
-    let parts = match () {
-        () if cx.tiles_hold(&widths(WIDE)) => WIDE.to_vec(),
-        () if cx.tiles_hold(&widths(SMALL)) => SMALL.to_vec(),
-        () => {
-            let room = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
-            SMALL
-                .iter()
-                .map(|&(label, _, tell)| (label, room, tell))
-                .collect()
-        }
-    };
-    pages::tiles(cx, &page.rows, &page.sums, &parts)
+    pages::fitted(cx, &page.rows, &page.sums, [WIDE, SMALL])
 }
 
 fn none(cx: &Cx<'_>, sums: &Sums) -> Told {

@@ -57,7 +57,7 @@ pub(super) fn all(setup: &Setup, cx: &Cx<'_>) -> Vec<Tile> {
             let fewest: [u16; 4] = std::array::from_fn(fewest);
             match cx.tiles_hold(&fewest) {
                 true => fewest,
-                false => [u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2; 4],
+                false => [cx.even_tile(4); 4],
             }
         }
     };

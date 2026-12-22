@@ -4,7 +4,7 @@
 use super::rows::{Counts, high};
 use crate::cx::{Cx, Gap};
 use crate::fmt;
-use crate::pages::{Tell, Tile, tiles};
+use crate::pages::{Part, Tile, fitted};
 use crate::say;
 use crate::theme::Role;
 use fastgate_status::{ProjectVulnerabilities, Vulnerabilities};
@@ -16,8 +16,6 @@ struct Seen<'a> {
     all: &'a Vulnerabilities,
 }
 
-const WIDE: [u16; 4] = [30, 24, 26, 28];
-
 pub(super) fn of(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Tile> {
     let seen = all.as_ref().map_err(Clone::clone).map(|all| Seen {
         projects: (all.projects.iter())
@@ -25,18 +23,15 @@ pub(super) fn of(cx: &Cx<'_>, all: &Result<&Vulnerabilities, Gap>) -> Vec<Tile> 
             .collect(),
         all,
     });
-    let even = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
-    let [a, b, c, d] = match cx.tiles_hold(&WIDE) {
-        true => WIDE,
-        false => [even; 4],
-    };
-    let parts: [(&str, u16, Tell<(), Seen<'_>>); 4] = [
-        ("Open findings", a, |cx, _, seen, room| open(cx, seen, room)),
-        ("High or worse", b, |cx, _, seen, room| bad(cx, seen, room)),
-        ("Not known", c, |cx, _, seen, room| unknown(cx, seen, room)),
-        ("Lists", d, |cx, _, seen, room| lists(cx, seen, room)),
+    let parts: [Part<(), Seen<'_>>; 4] = [
+        ("Open findings", 30, |cx, _, seen, room| {
+            open(cx, seen, room)
+        }),
+        ("High or worse", 24, |cx, _, seen, room| bad(cx, seen, room)),
+        ("Not known", 26, |cx, _, seen, room| unknown(cx, seen, room)),
+        ("Lists", 28, |cx, _, seen, room| lists(cx, seen, room)),
     ];
-    tiles(cx, &[], &seen, &parts)
+    fitted(cx, &[], &seen, [&parts, &parts])
 }
 
 /// The tiles of a project that was never checked, which has no numbers.
