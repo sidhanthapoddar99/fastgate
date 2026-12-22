@@ -47,7 +47,7 @@ impl ConfigPins {
                 Ok((root.join(name), stamp.clone()))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        patiently(deadline, move || {
+        patiently(&READER, deadline, &stopping, move || {
             let expected = expected.clone();
             #[cfg(unix)]
             let mut dirs = BTreeMap::new();
@@ -63,15 +63,26 @@ impl ConfigPins {
 
     /// Checks the pins outside any gate: it may take its time, as a read does.
     pub(crate) fn verify(&self, deadline: Instant) -> io::Result<()> {
+        self.verify_on(&READER, deadline, &stopping)
+    }
+
+    fn verify_on(
+        &self,
+        pool: &IoPool,
+        deadline: Instant,
+        stopped: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
         let pins = Arc::clone(&self.0);
-        patiently(deadline, move || pins.iter().try_for_each(Pin::verify))
+        patiently(pool, deadline, stopped, move || {
+            pins.iter().try_for_each(Pin::verify)
+        })
     }
 
     /// Runs `gate` with the pins' quick check, which runs inside it. The gate is held by every
     /// start on the machine, so the check there may take only a moment. An answer that comes too
     /// late there is no change: `gate` has let go by the time it returns, the pins are checked
-    /// again outside it, and `gate` runs again, while `deadline` lasts. `changed` gives the gate's
-    /// error for pins that no longer match.
+    /// again outside it, and `gate` runs again, while `deadline` lasts and the program does not
+    /// stop. `changed` gives the gate's error for pins that no longer match.
     pub(crate) fn within_gate<E>(
         &self,
         deadline: Instant,
@@ -79,17 +90,19 @@ impl ConfigPins {
         changed: impl Fn() -> E,
     ) -> Result<(), E> {
         self.within_gate_with(
-            deadline,
             |pins| pins.verify_with(deadline, |pins| pins.iter().try_for_each(Pin::verify)),
+            |pins| pins.verify(deadline),
             gate,
             changed,
         )
     }
 
+    /// `held` is the quick check inside the gate, and `outside` the patient one between two
+    /// entries, which ends at the deadline or when the program stops.
     fn within_gate_with<E>(
         &self,
-        deadline: Instant,
         held: impl Fn(&Self) -> io::Result<()>,
+        outside: impl Fn(&Self) -> io::Result<()>,
         mut gate: impl FnMut(&mut dyn FnMut() -> io::Result<()>) -> Result<(), E>,
         changed: impl Fn() -> E,
     ) -> Result<(), E> {
@@ -98,12 +111,11 @@ impl ConfigPins {
             let result = gate(&mut || {
                 held(self).inspect_err(|e| late.set(e.kind() == io::ErrorKind::TimedOut))
             });
-            if !late.get() {
+            if result.is_ok() || !late.get() {
                 return result;
             }
-            // Outside the gate a slow disk keeps no other start waiting. Past the deadline this
-            // check ends the start.
-            self.verify(deadline).map_err(|_| changed())?;
+            // Outside the gate a slow disk keeps no other start waiting.
+            outside(self).map_err(|_| changed())?;
         }
     }
 
@@ -212,11 +224,19 @@ impl Pin {
     }
 }
 
-/// Runs `work` on the config reader. Each ask may take what a read gets with the time left until
-/// `deadline`, and an answer that comes too late is asked again while the time lasts, because a
-/// busy machine can hold a read of a small file for seconds.
+/// Whether the program stops or may start nothing more. A start holds the program's launch lock
+/// while it checks its pins, and a stop waits for that lock, so no wait for a pin may outlast it.
+fn stopping() -> bool {
+    fastgate_exec::process::owned::stopping() || fastgate_exec::process::owned::launches_blocked()
+}
+
+/// Runs `work` on `pool`. Each ask may take what a read gets with the time left until `deadline`,
+/// and an answer that comes too late is asked again while the time lasts, because a busy machine
+/// can hold a read of a small file for seconds. It ends with `Interrupted` once `stopped` says so.
 fn patiently<T: Send + 'static>(
+    pool: &IoPool,
     deadline: Instant,
+    stopped: &dyn Fn() -> bool,
     work: impl Fn() -> io::Result<T> + Send + Sync + 'static,
 ) -> io::Result<T> {
     let work = Arc::new(work);
@@ -225,7 +245,7 @@ fn patiently<T: Send + 'static>(
         let left = deadline.saturating_duration_since(now);
         let ask = Arc::clone(&work);
         let end = deadline.min(now + fastgate_base::bounded_io::read_limit(Some(left)));
-        match READER.run(end, move || ask()) {
+        match pool.run_unless(end, stopped, move || ask()) {
             Err(e) if e.kind() == io::ErrorKind::TimedOut && Instant::now() < deadline => {}
             answer => return answer,
         }
@@ -253,9 +273,11 @@ mod tests {
     }
 
     /// A read that a busy machine holds past two seconds still gives its answer, because it may
-    /// take the time that is left.
+    /// take the time that is left. Each test that holds a read has a pool of its own, so it never
+    /// takes the workers of another test.
     #[test]
     fn a_config_read_held_past_two_seconds_still_answers() {
+        static POOL: IoPool = IoPool::new("fastgate-test-held");
         let (release, held) = mpsc::channel::<()>();
         let releaser = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(2500));
@@ -263,7 +285,7 @@ mod tests {
         });
         let held = Mutex::new(held);
         let deadline = Instant::now() + Duration::from_secs(30);
-        let answer = patiently(deadline, move || {
+        let answer = patiently(&POOL, deadline, &|| false, move || {
             lock(&held).recv().unwrap();
             Ok(7)
         });
@@ -274,12 +296,13 @@ mod tests {
     /// A read that comes too late is asked again, and the answer of the second ask counts.
     #[test]
     fn a_late_config_read_is_asked_again() {
+        static POOL: IoPool = IoPool::new("fastgate-test-late");
         let (release, held) = mpsc::channel::<()>();
         let held = Mutex::new(held);
         let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let count = Arc::clone(&asked);
         let deadline = Instant::now() + Duration::from_secs(5);
-        let answer = patiently(deadline, move || {
+        let answer = patiently(&POOL, deadline, &|| false, move || {
             if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 // The first ask never answers before the test lets it go.
                 lock(&held).recv().unwrap();
@@ -312,14 +335,47 @@ mod tests {
             entered.set(entered.get() + 1);
             check().map_err(|_| "changed")
         };
-        pins.within_gate_with(deadline, late_once, enter, || "changed")
+        let outside = |pins: &ConfigPins| pins.verify(deadline);
+        pins.within_gate_with(late_once, outside, enter, || "changed")
             .expect("the second check answers");
         assert_eq!((entered.get(), held.get()), (2, 2));
 
         entered.set(0);
         let differs = |_: &ConfigPins| Err(changed());
-        let result = pins.within_gate_with(deadline, differs, enter, || "changed");
+        let result = pins.within_gate_with(differs, outside, enter, || "changed");
         assert_eq!((result, entered.get()), (Err("changed"), 1));
+
+        // A stop between two entries ends the start; the gate is not entered again.
+        entered.set(0);
+        held.set(0);
+        let stopped = |_: &ConfigPins| Err(io::ErrorKind::Interrupted.into());
+        let result = pins.within_gate_with(late_once, stopped, enter, || "changed");
+        assert_eq!((result, entered.get()), (Err("changed"), 1));
+    }
+
+    /// A stop of the program ends a wait for a pin read that does not answer.
+    #[test]
+    fn a_stop_ends_a_held_config_read() {
+        static POOL: IoPool = IoPool::new("fastgate-test-stopped");
+        let (entered, inside) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let stopper = std::thread::spawn(move || {
+            inside.recv().unwrap();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let stopped = || stop.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = patiently(&POOL, deadline, &stopped, move || {
+            entered.send(()).unwrap();
+            lock(&held).recv().unwrap();
+            Ok(())
+        });
+        assert_eq!(answer.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        release.send(()).unwrap();
+        stopper.join().unwrap();
     }
 
     /// Once the deadline passed, a late answer inside the gate ends the start.
@@ -334,7 +390,8 @@ mod tests {
             check().map_err(|_| "changed")
         };
         let passed = Instant::now();
-        let result = pins.within_gate_with(passed, late, enter, || "changed");
+        let outside = |pins: &ConfigPins| pins.verify(passed);
+        let result = pins.within_gate_with(late, outside, enter, || "changed");
         assert_eq!((result, entered.get()), (Err("changed"), 1));
     }
 
