@@ -242,7 +242,10 @@ fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
                     .or_else(|| Some(format!("see {}", log?)))
                     .unwrap_or_else(|| "see the run's log".to_owned())
             },
-            headline,
+            |f| {
+                let left = f.left_running.as_ref().map(|left| format!("\n{left}"));
+                headline(f) + left.as_deref().unwrap_or_default()
+            },
         )
     });
     Ended {

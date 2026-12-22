@@ -96,13 +96,17 @@ impl Ready {
         let output = [&ended.stdout, &ended.stderr]
             .map(|text| String::from_utf8_lossy(text))
             .join("\n");
+        let mut said = end_of(&output).to_owned();
+        if let Some(left) = &ended.left {
+            said.push_str(&format!("\n{left}"));
+        }
         let end = Ended {
             exit: ended.exit,
             signal: ended.signal,
             killed: ended.timed_out,
             left: ended.leaked || ended.survivors,
             wall: ended.wall,
-            said: end_of(&output).to_owned(),
+            said,
         };
         Ok((end, output))
     }

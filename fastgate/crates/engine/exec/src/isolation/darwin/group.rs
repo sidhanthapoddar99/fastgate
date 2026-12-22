@@ -194,6 +194,13 @@ impl Group {
         Ok(result)
     }
 
+    /// The processes now in the group beside its leader.
+    pub fn others(&self) -> Vec<u32> {
+        let members = self.watch.source().group(self.leader.pid);
+        let beside = |pid: &u32| *pid != self.leader.pid;
+        members.into_iter().flatten().filter(beside).collect()
+    }
+
     /// Whether `who` is a live member of the group by its group number and birth.
     pub fn holds(&self, who: &Identity) -> bool {
         matches!(self.watch.source().read(who.pid),
