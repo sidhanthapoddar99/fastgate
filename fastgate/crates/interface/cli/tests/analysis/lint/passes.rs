@@ -37,6 +37,15 @@ paths = ["src"]
 launcher = ["sh"]
 executable = "./oxlint"
 reads = ["web/src/**"]
+[target.format]
+runner = "oxfmt"
+rung = "format"
+version = "0.80.0"
+root = "web"
+paths = ["src"]
+launcher = ["sh"]
+executable = "./oxfmt"
+reads = ["web/src/**"]
 [boundary.lane-tests]
 paths = ["notes.md"]
 [target.tests]
@@ -52,19 +61,23 @@ impl Project {
         let sample = Sample::new();
         let root = sample.dir.path();
         crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
+        let oxfmt = include_str!("../../../../../checks/lint/tests/fakes/oxfmt.sh");
+        // The log of its calls would be one more file of the checkout that moves.
+        let oxfmt = oxfmt.replace(">> calls.log", "> /dev/null");
         for (file, text) in [
             ("app/ruff", RUFF),
             ("app/ruff.toml", ""),
             ("app/a.py", "a = 1\n"),
             ("app/b.py", "b = 1\n"),
             ("web/oxlint", OXLINT),
+            ("web/oxfmt", &oxfmt),
             ("web/src/a.ts", "export {}\n"),
             ("notes.md", "one\n"),
             (".gitignore", "node_modules/\ngen/\n"),
         ] {
             write(root, file, text);
         }
-        commit(root, "two linters");
+        commit(root, "three fast tools");
         Self(sample)
     }
 
@@ -78,12 +91,12 @@ impl Project {
         (units, doc["lease"].is_string())
     }
 
-    /// A gate that runs both linters, and one that the passes of the first answer.
+    /// A gate that runs all three, and one that the passes of the first answer.
     #[track_caller]
     fn settled(&self, why: &str) {
         for reused in [false, true] {
             let (units, leased) = self.gate(0);
-            assert_eq!(units.len(), 2, "{why}: {units:#?}");
+            assert_eq!(units.len(), 3, "{why}: {units:#?}");
             for unit in &units {
                 assert_eq!(!unit["reused"].is_null(), reused, "{why}: {unit:#}");
             }
@@ -121,7 +134,7 @@ fn an_unchanged_gate_with_fast_linters_ends_before_the_queue_until_any_file_chan
     let package = "node_modules/plugin/package.json";
     write(root, package, "{\"version\":\"1.0.0\"}\n");
     let (units, _) = project.gate(0);
-    for (name, reused) in [("python", true), ("script", false)] {
+    for (name, reused) in [("python", true), ("script", false), ("format", false)] {
         let unit = units.iter().find(|unit| unit["name"] == name).unwrap();
         assert_eq!(!unit["reused"].is_null(), reused, "{unit:#}");
     }
@@ -211,7 +224,7 @@ fn a_finding_leaves_no_pass_and_takes_the_one_of_the_whole_unit() {
     let project = Project::new();
     let root = project.0.dir.path();
     project.settled("the first gate");
-    write(root, "web/src/a.ts", "bad\n");
+    write(root, "web/src/a.ts", "bad and ugly\n");
     write(root, "app/b.py", "bad\n");
     for _ in 0..2 {
         let (units, _) = project.gate(1);
