@@ -10,7 +10,7 @@ use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
 use fastgate_run::{
     language::Languages,
-    verdict_cache::{self, Always},
+    verdict_cache::{self, Always, Mark},
 };
 use fastgate_workspace::config::{Config, Loaded, Run};
 use std::{borrow::Cow, collections::BTreeMap};
@@ -146,21 +146,50 @@ impl<'a> Keyed<'a> {
 
     /// Remembers `mark` of `targets`, which the run did not look up. The start of one says
     /// nothing against its pass, unless it always runs, so such a run opens the passes only for a
-    /// red end. A read audit leaves the store as it is.
-    pub(super) fn mark(&self, run: &Started<'_>, targets: &[&str], mark: verdict_cache::Mark) {
-        let marked = |target: &&&str| {
-            mark != verdict_cache::Mark::Start || verdict_cache::always_runs(&self.planned, target)
-        };
-        let targets: Vec<&str> = targets.iter().filter(marked).copied().collect();
-        if targets.is_empty() || audit(run.args).is_some() {
+    /// red end. Until then a note says how far each came. A read audit leaves the store as it is.
+    pub(super) fn mark(&self, run: &Started<'_>, targets: &[&str], mark: Mark) {
+        if audit(run.args).is_some() {
+            return;
+        }
+        let always = |target: &str| verdict_cache::always_runs(&self.planned, target);
+        let ends = run.open_ends();
+        // Two targets can run one part at once.
+        let what = |leaf: &str| format!("{}-{leaf}", run.work.run_id);
+        match mark {
+            Mark::Start | Mark::Failing => {
+                let (always, noted): (Vec<&str>, Vec<&str>) =
+                    targets.iter().copied().partition(|leaf| always(leaf));
+                for leaf in noted {
+                    ends.note(
+                        &what(leaf),
+                        &BTreeMap::from([(leaf, mark == Mark::Failing)]),
+                    );
+                }
+                if mark == Mark::Start {
+                    self.mark_passes(run, &always, mark);
+                }
+            }
+            Mark::Kept | Mark::Red { .. } => {
+                if mark != Mark::Kept {
+                    self.mark_passes(run, targets, mark);
+                }
+                for leaf in targets {
+                    ends.close(&what(leaf));
+                }
+            }
+        }
+    }
+
+    fn mark_passes(&self, run: &Started<'_>, targets: &[&str], mark: Mark) {
+        if targets.is_empty() {
             return;
         }
         let Some(mut verdicts) = self.verdicts(run.args) else {
             return;
         };
-        let unknown = targets.into_iter();
+        let unknown = targets.iter().copied();
         let unknown: Vec<&str> = unknown.filter(|name| !verdicts.mark(name, mark)).collect();
-        if let verdict_cache::Mark::Red { since } = mark
+        if let Mark::Red { since } = mark
             && !unknown.is_empty()
         {
             let root = self.planned.root.as_path();

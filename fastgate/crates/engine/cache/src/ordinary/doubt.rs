@@ -2,9 +2,11 @@
 //! has, and the second time within a month its reuse, because one red run can be a flaky test and
 //! two say that something decides the result that no key holds.
 
+use super::lookup::verify_artifacts;
 use super::verdict::purge;
-use super::{Attempt, Results, VerdictKey, publish, read, unavailable};
+use super::{Attempt, Receipt, Results, VerdictKey, publish, read, unavailable};
 use crate::Unkeyable;
+use crate::declared::Stamps;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
 use std::path::{Path, PathBuf};
@@ -104,9 +106,10 @@ impl Results {
 
     /// Remembers a failure of a run that looked its passes up at the time `looked`. The pass of each
     /// of `moved` rests on a file beside its key that was another one by then, such as a system's
-    /// header, so the failure says nothing of it and it stays: it is right again when that file is
-    /// put back. One that another failure or start has ended since stays ended, and so does one
-    /// that a run stored since the look, because it is over the files of this failure.
+    /// header, and while it still is, the failure says nothing of that pass and it stays: it is
+    /// right again when that file is put back. One whose file is back already is over the files of
+    /// this failure. One that another failure or start has ended since stays ended, and so does one
+    /// that a run stored since the look.
     pub fn remember_failure_beside(
         &self,
         moved: &[VerdictKey],
@@ -114,17 +117,22 @@ impl Results {
         (root, looked): (&Path, SystemTime),
         id: &str,
     ) {
-        if moved.is_empty() {
+        // A file can be long to read, so nobody waits for the lock meanwhile.
+        let apart: Vec<_> = moved
+            .iter()
+            .filter_map(|key| Some((key, self.receipt(&key.selector)?)))
+            .filter(|(_, pass)| pass.saved < looked && rests_on_others(root, pass))
+            .collect();
+        if apart.is_empty() {
             return self.remember_failure(failed, id);
         }
         let id = unique(id);
         // No other mark comes between the look at the last one and this one.
         let _ = with_ordinary(&self.failure(failed), LockMode::Exclusive, |path| {
-            let standing = moved
-                .iter()
-                .filter(|key| self.same_failure(key, failed, root))
-                .filter_map(|key| Some((key, self.receipt(&key.selector)?)));
-            let kept: Vec<_> = standing.filter(|(_, pass)| pass.saved < looked).collect();
+            let standing = apart.into_iter();
+            let kept: Vec<_> = standing
+                .filter(|(key, _)| self.same_failure(key, failed, root))
+                .collect();
             if write_mark(path, &id).is_err() {
                 return;
             }
@@ -232,6 +240,12 @@ const WORDS: [&str; 3] = [ENDED, SINCE, STARTED];
 const ENDED: &str = " ended ";
 const SINCE: &str = " since ";
 const STARTED: &str = " started ";
+
+/// Whether a file beside the key of `pass` was read just now and is another one than it had.
+fn rests_on_others(root: &Path, pass: &Receipt) -> bool {
+    verify_artifacts(root, &Stamps::default(), pass.artifacts.clone())
+        .is_err_and(|refusal| refusal.differs)
+}
 
 /// Writes the mark `id` at `path`, whose folder the caller has locked.
 fn write_mark(path: &Path, id: &str) -> io::Result<()> {

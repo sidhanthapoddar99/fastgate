@@ -1,5 +1,6 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
+use super::open::Open;
 use super::retained::Retained;
 use super::reuse::{Ground, Scoped, Settled};
 use super::{fault, schedule};
@@ -204,9 +205,16 @@ pub(in crate::commands::native_check) fn check(
         .and_then(start);
     started.map_err(|why| super::super::scan_failed(&why, loaded))?;
     let began = SystemTime::now();
+    let keeps = selected.iter().map(|job| job.unit);
+    let keeps = keeps.filter(|unit| fastgate_lint::tools::keeps_pass(unit.tool));
+    let mut unlooked: Vec<&str> = keeps.map(|unit| unit.name.as_str()).collect();
     if let Some(answers) = &mut answers {
-        answers.start(selected.iter().map(|job| job.unit.name.as_str()));
+        let looked: BTreeSet<_> = (selected.iter().map(|job| job.unit.name.as_str()))
+            .filter(|name| answers.start(name))
+            .collect();
+        unlooked.retain(|name| !looked.contains(name));
     }
+    let open = Open::start(scope, pick.kind.name(), unlooked.into_iter());
     // The first lane's compiler jobs have their memory. A second one gets what is left, and only
     // cores the first leaves free: its tools yield to the others.
     let front = fastgate_exec::producer::yielding();
@@ -235,7 +243,11 @@ pub(in crate::commands::native_check) fn check(
                 .and_then(|check| check.threads)
                 .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
             job_ctx.threads = capped;
-            run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
+            let ended = run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0);
+            if let Some(unit) = &ended {
+                open.ended(unit, &twins);
+            }
+            ended
         },
     );
     // A run that some passes answered says nothing of what the whole selection takes.
@@ -263,6 +275,7 @@ pub(in crate::commands::native_check) fn check(
     };
     // One of the changed files alone looked up no pass, and contradicts that of the whole unit.
     Ground::failed(loaded, &selected, observed, scope, repo, (&unknown, began));
+    open.close();
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
     let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);

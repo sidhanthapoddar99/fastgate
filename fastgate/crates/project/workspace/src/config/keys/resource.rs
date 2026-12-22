@@ -301,6 +301,12 @@ impl crate::config::Loaded {
         Ok(())
     }
 
+    /// Whether `run` uses a service that other targets of a run use too.
+    pub fn borrows_shared(&self, run: &crate::config::Run) -> bool {
+        let shared = |name: &String| self.project.resource[name].value.share == Share::Run;
+        run.resources.iter().any(shared)
+    }
+
     /// Bounds include the controller. Only one private pool may be bound.
     pub fn copy_range(&self, run: &crate::config::Run) -> Option<(u32, u32)> {
         self.ranged(run).map(|(_, range)| range)

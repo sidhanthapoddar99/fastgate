@@ -482,9 +482,9 @@ fn an_end_of_all_passes_reaches_a_pass_that_is_stored_after_it() {
     assert!(store.same_failure(&later, &failed, &v.root));
 }
 
-/// The pass that was there at the look rests on a file beside the key that moved. One that came
-/// after the look is over the files that the failure was over, and one that another failure or
-/// start ended meanwhile does not come back.
+/// The pass that was there at the look rests on a file beside the key that moved. One whose file is
+/// back when the failure ends, or that came after the look, is over the files that the failure was
+/// over, and one that another failure or start ended meanwhile does not come back.
 #[test]
 fn a_failure_keeps_the_pass_of_a_moved_file_and_brings_no_ended_one_back() {
     let v = Verdict::new();
@@ -506,14 +506,25 @@ fn a_failure_keeps_the_pass_of_a_moved_file_and_brings_no_ended_one_back() {
         store.remember_failure_beside(std::slice::from_ref(key), &failed, at, "red");
         assert!(!store.same_failure(key, &failed, &v.root));
     };
+    let beside = v.root.join(v.report.key().0);
+    let text = fs::read(&beside).unwrap();
+    let away = || fs::write(&beside, "another text").unwrap();
+    let back = || fs::write(&beside, &text).unwrap();
     let tick = Duration::from_nanos(1);
     let (saved, _) = pass();
     for round in ["once", "twice"] {
+        away();
         fail(&look(), saved + tick);
+        back();
         assert!(matches!(v.lookup(&look(), 0), Lookup::Hit(_)), "{round}");
     }
+    fail(&look(), saved + tick);
+    let found = v.lookup(&look(), 0);
+    assert!(matches!(found, Lookup::Miss(_)), "the file was back");
     let (saved, key) = pass();
+    away();
     fail(&key, saved);
+    back();
     assert!(
         matches!(v.lookup(&look(), 0), Lookup::Miss(_)),
         "stored later"
@@ -524,7 +535,9 @@ fn a_failure_keeps_the_pass_of_a_moved_file_and_brings_no_ended_one_back() {
     for meanwhile in [&again as &dyn Fn(), &start, &all] {
         let (saved, key) = pass();
         meanwhile();
+        away();
         fail(&key, saved + tick);
+        back();
         assert!(matches!(v.lookup(&look(), 0), Lookup::Miss(_)), "ended");
     }
 }

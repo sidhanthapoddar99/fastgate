@@ -575,6 +575,19 @@ struct Started<'a> {
     fresh: bool,
 }
 
+impl Started<'_> {
+    /// The notes of the whole run that this process works for.
+    fn open_ends(&self) -> super::open_ends::OpenEnds<'_> {
+        let whole = self.job.map(|job| job.coordinator.run.as_str());
+        super::open_ends::OpenEnds {
+            home: self.home,
+            project: self.work.project,
+            lease: self.machine.lease().run().as_str(),
+            run: whole.unwrap_or(self.work.run_id),
+        }
+    }
+}
+
 type TargetResults = (
     Report,
     Option<record::Pending>,
