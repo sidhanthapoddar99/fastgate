@@ -498,6 +498,19 @@ fn stopped_while_the_template_builds() -> bool {
     bin.path().join("bin/docker.once").is_dir()
 }
 
+/// The build ignores the polite stop, so the worker is still waiting for it when the launcher
+/// kills the worker, and the worker's own cleanup never runs.
+#[test]
+fn a_worker_killed_before_its_cleanup_leaves_no_session() {
+    let project = Project::new();
+    let building = project.seen.join("building");
+    let script = format!("trap '' TERM\ntouch '{}'\nsleep 30\n", building.display());
+    project.write("build.sh", &script);
+    let out = interrupt_when(&mut project.command(&["run", "db"]), || building.exists());
+    assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
+    project.assert_nothing_left();
+}
+
 #[test]
 fn a_small_server_makes_cases_wait_and_fails_none() {
     let project = Project::new();

@@ -24,11 +24,13 @@ use std::path::Path;
 use std::time::Duration;
 
 mod degraded;
+mod ended;
 mod stop;
 use stop::{retire_ended, stop_if_idle};
 pub(crate) use stop::{shards_empty, stop_workers};
 mod workers;
 pub(crate) use degraded::recover_degraded;
+pub use ended::finish_sessions;
 pub use workers::finish_workers;
 pub(crate) use workers::worker_handle;
 #[cfg(test)]

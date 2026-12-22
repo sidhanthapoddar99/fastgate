@@ -298,10 +298,7 @@ fn unchanged_inputs(db: &Database, server: &Server, name: &str) -> fastgate_diag
 /// The per-template advisory lock, tried every 100 ms until `wait` passes, so a long build by
 /// another run never trips a socket's read timeout, and a waiting run says once that it waits.
 pub fn wait_build_lock(mgmt: &mut Conn, name: &str, wait: Duration) -> fastgate_diag::Result<()> {
-    let sql = format!(
-        "SELECT pg_try_advisory_lock(hashtextextended({}, 0))",
-        literal(&format!("fastgate-template:{name}"))
-    );
+    let sql = format!("SELECT pg_try_advisory_lock({})", build_lock_key(name));
     let deadline = Instant::now() + wait;
     let mut said = false;
     loop {
@@ -371,6 +368,44 @@ fn drop_stale_builds(mgmt: &mut Conn, name: &str, password: &str) -> fastgate_di
         drop_database(mgmt, stale, password)?;
     }
     Ok(())
+}
+
+/// How long the build lock of a builder that was killed may take to come free.
+const ENDED_BUILD_WAIT: Duration = Duration::from_secs(3);
+
+/// Drop the builds of the template `name` that an ended builder left. The server frees that
+/// builder's lock when it sees its connection closed. A lock still held after the wait is a live
+/// builder's, and that one dropped every older build when it took the lock.
+pub(crate) fn drop_ended_builds(
+    mgmt: &mut Conn,
+    name: &str,
+    password: &str,
+) -> fastgate_diag::Result<()> {
+    const LOCK_NOT_AVAILABLE: &str = "55P03";
+    let taken = mgmt
+        .execute(&format!(
+            "SET lock_timeout = {}",
+            ENDED_BUILD_WAIT.as_millis()
+        ))
+        .and_then(|()| {
+            mgmt.query(&format!(
+                "SELECT pg_advisory_lock({})",
+                build_lock_key(name)
+            ))
+        });
+    match taken {
+        Ok(_) => drop_stale_builds(mgmt, name, password),
+        Err(crate::wire::PgError::Server { code, .. }) if code == LOCK_NOT_AVAILABLE => Ok(()),
+        Err(e) => Err(sql_error("take the template's build lock", &e)),
+    }
+}
+
+/// The SQL of the advisory lock key that every builder of the template `name` takes.
+fn build_lock_key(name: &str) -> String {
+    format!(
+        "hashtextextended({}, 0)",
+        literal(&format!("fastgate-template:{name}"))
+    )
 }
 
 /// Drop a template, a build or a trial copy, unmarking it first when it is a template.
