@@ -1,5 +1,7 @@
 //! A gate over a Git delta requires a ref Git knows and a merge base with it.
 
+mod chain;
+
 use super::{Sample, code, fixture, gate, statuses};
 use crate::common::{LIGHT_JOBS, git, git_command};
 use serde_json::Value;

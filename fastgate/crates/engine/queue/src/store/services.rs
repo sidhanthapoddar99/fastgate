@@ -109,15 +109,29 @@ impl Lease {
         let store = self.store();
         let _lock = store.admission()?;
         let launch = store.registered_launch(&self.registration())?;
-        if !launch.external_services.is_empty()
-            && store.launch_presence(&launch) != Presence::Absent
-        {
-            return Err(unknown(
-                self.run(),
+        if !launch.external_services.is_empty() {
+            self.absent(
+                &launch,
                 "external services retained until the worker tree exits",
-            ));
+            )?;
         }
         Ok(launch.external_services)
+    }
+
+    /// Fails unless every process of the run's worker is proved gone, for a starter that cleans up
+    /// what the worker left while it still holds the grant.
+    pub fn prove_worker_ended(&self) -> Result<()> {
+        let store = self.store();
+        let _lock = store.admission()?;
+        let launch = store.registered_launch(&self.registration())?;
+        self.absent(&launch, "its worker's processes are not proved gone")
+    }
+
+    fn absent(&self, launch: &LaunchRecord, why: &str) -> Result<()> {
+        match self.store().launch_presence(launch) {
+            Presence::Absent => Ok(()),
+            _ => Err(unknown(self.run(), why)),
+        }
     }
 }
 

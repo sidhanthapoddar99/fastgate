@@ -182,6 +182,26 @@ impl Store {
 
     /// Reads every ticket, lease and cancel.
     pub fn scan(&self) -> fastgate_diag::Result<Scan> {
+        let mut scan = self.scan_leases()?;
+        let tick =
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::clock::boot_ms());
+        for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
+            let age = tick
+                .duration_since(touched)
+                .map_or(0, fastgate_base::time::millis);
+            if age > STALL_MS {
+                scan.stalled.push(ticket);
+            } else {
+                scan.tickets.push(ticket);
+            }
+        }
+        scan.cancels = self.cancels()?;
+        Ok(scan)
+    }
+
+    /// Reads every lease, and neither the tickets nor the cancels, for a decision about running
+    /// work only.
+    pub(crate) fn scan_leases(&self) -> fastgate_diag::Result<Scan> {
         self.check_pinned()?;
         let now = now_ms();
         let mut scan = Scan::default();
@@ -249,19 +269,6 @@ impl Store {
                 }
             }
         }
-        let tick =
-            SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::clock::boot_ms());
-        for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
-            let age = tick
-                .duration_since(touched)
-                .map_or(0, fastgate_base::time::millis);
-            if age > STALL_MS {
-                scan.stalled.push(ticket);
-            } else {
-                scan.tickets.push(ticket);
-            }
-        }
-        scan.cancels = self.cancels()?;
         Ok(scan)
     }
 

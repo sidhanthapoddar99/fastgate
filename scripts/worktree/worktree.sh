@@ -50,10 +50,15 @@ Never move, delete or git-worktree-remove a slot: its fixed path keeps its build
 slot's branch only through ctl worktree, so the slot stays free or taken as the pool expects." \
 "Every command reads the whole pool first, and changes nothing when the pool is not in a state it knows."; }
 
-# wt_refuse_busy <n> [<name>] — stop, changing nothing, while anything ctl started in slot-<n> runs
-wt_refuse_busy() {
-  local reasons line
-  reasons=$(slot_busy "$WT_DIR/slot-$1") || return 0
+# wt_claim <n> [<name>] — hold slot-<n>, so no run starts in it before slot_release, or stop,
+# changing nothing, while anything ctl started there runs
+wt_claim() {
+  local reasons line held=1
+  slot_hold "$WT_DIR/slot-$1" || held=0
+  if ! reasons=$(slot_busy "$WT_DIR/slot-$1"); then
+    (( ! held )) || return 0
+    reasons="its locks in the slot's git folder could not be taken; a run that just ended there may have held them"
+  fi
   err "slot-$1${2:+ (branch $2)} is in use, so ctl worktree changed nothing:"
   while IFS= read -r line; do printf '  - %s\n' "$line" >&2; done <<< "$reasons"
   die "stop it there first, or let the gate finish; then run the command again"
@@ -91,7 +96,7 @@ wt_create() {
   if [[ -n $n ]]; then
     [[ -z $(wt_dirty "$WT_DIR/slot-$n") ]] \
       || die "slot-$n is free, but it holds uncommitted changes or untracked files; ctl worktree does not guess whose they are, so it changed nothing"
-    wt_refuse_busy "$n"
+    wt_claim "$n"
   elif (( ${#WT_SLOTS[@]} < WT_MAX )); then
     n=1; while [[ -v WT_SLOT_BRANCH[$n] ]]; do n=$(( n + 1 )); done; new=1
   else
@@ -110,6 +115,7 @@ wt_create() {
     || die "git could not put slot-$n on branch $name; the slot stays free"
   [[ $(wt_current_branch "$slot") == "$name" ]] || die "slot-$n is not on branch $name after the switch; check it by hand"
   wt_env_install "$n"
+  slot_release
   wt_drop_old_links
   ok "worktree $name is in slot-$n$origin" >&2
   (( ! new )) || say "· a new slot builds from cold once: run ctl setup in .worktrees/slot-$n to install its dependencies" >&2
@@ -138,9 +144,10 @@ wt_remove() {
     1) die "branch $name is not merged into the main tree ($label at $(wt_short "$WT_MAIN" "$head")); merge it there first" ;;
     *) die "git could not tell whether branch $name is merged into the main tree (merge-tree --write-tree needs git 2.38 or later), so ctl worktree changed nothing" ;;
   esac
-  wt_refuse_busy "$n" "$name"
+  wt_claim "$n" "$name"
   wt_detach "$slot" || die "git could not detach slot-$n; nothing else changed"
   [[ -z $(wt_current_branch "$slot") ]] || die "slot-$n is still on a branch after detaching; check it by hand"
+  slot_release
   wt_drop_old_links
   ok "freed slot-$n: it keeps its builds, and branch $name is kept"
   wt_auto_trim

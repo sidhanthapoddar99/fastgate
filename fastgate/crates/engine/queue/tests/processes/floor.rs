@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Hold a live payload on a channel until the floor retires it.
-fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Finished {
+fn run_then(dir: &Path, change: impl FnOnce(&Path, &Queue)) -> Finished {
     use fastgate_queue::machine::procs::exited_within;
     let meminfo = dir.join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("32 GiB free");
@@ -31,7 +31,7 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Finished {
     }));
     let mut run = helper::HeldLaunch::new(started, gate);
     let proof = run.gate.ready();
-    change(&meminfo);
+    change(&meminfo, &q);
     // The watchdog cannot make a retirement pass. If the launcher stays live, unwind
     // closes the fixture channel and reaps the launcher.
     assert_eq!(
@@ -51,23 +51,49 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Finished {
 fn a_drop_below_the_floor_after_admission_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let finished = run_then(dir.path(), |m| {
-        let next = m.with_extension("next");
-        std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
-        std::fs::rename(next, m).expect("replace the reading");
-    });
+    let finished = run_then(dir.path(), |m, _| drop_below_the_floor(m));
+    assert_below_the_floor(&finished);
+}
+
+fn drop_below_the_floor(meminfo: &Path) {
+    let next = meminfo.with_extension("next");
+    std::fs::write(&next, "MemAvailable: 524288 kB\n").expect("512 MiB free, below 1 GiB");
+    std::fs::rename(next, meminfo).expect("replace the reading");
+}
+
+fn assert_below_the_floor(finished: &Finished) {
     assert!(!finished.hard_memory_limit);
-    let Ended::Retired(why) = finished.ended else {
+    let Ended::Retired(why) = &finished.ended else {
         panic!("{finished:?}");
     };
     assert!(why.contains("below the floor of 1.0 GiB"), "{why}");
+}
+
+/// The queue's folder takes no new file, as on a full disk, so the decision to stop the run cannot
+/// be written down. The run still ends for the floor, and says so.
+#[test]
+fn a_run_stopped_for_the_floor_says_so_when_the_decision_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let mode = |root: &Path, bits| {
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(bits)).expect("mode")
+    };
+    let mut root = None;
+    let finished = run_then(dir.path(), |m, q| {
+        mode(q.store.root(), 0o500);
+        root = Some(q.store.root().to_path_buf());
+        drop_below_the_floor(m);
+    });
+    mode(&root.expect("the queue's folder"), 0o700);
+    assert_below_the_floor(&finished);
 }
 
 #[test]
 fn an_unreadable_reading_stops_the_run() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
-    let finished = run_then(dir.path(), |m| std::fs::remove_file(m).expect("rm"));
+    let finished = run_then(dir.path(), |m, _| std::fs::remove_file(m).expect("rm"));
     assert!(!finished.hard_memory_limit);
     let Ended::Retired(why) = finished.ended else {
         panic!("{finished:?}");
