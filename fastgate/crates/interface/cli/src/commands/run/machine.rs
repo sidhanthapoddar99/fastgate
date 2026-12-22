@@ -10,7 +10,7 @@ use fastgate_run::placement::Placement;
 pub(super) mod again;
 mod allowance;
 pub(super) mod builds;
-mod forecast;
+pub(super) mod forecast;
 mod jobs;
 pub(super) mod look;
 #[cfg(test)]

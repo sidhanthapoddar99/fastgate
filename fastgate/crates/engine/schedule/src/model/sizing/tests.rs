@@ -106,3 +106,26 @@ fn the_memory_ceiling_takes_the_strictest_cap() {
     };
     assert_eq!(machine.memory_ceiling(half, Cap::default()), 8 * GIB);
 }
+
+/// Only the width a lease may reach changes. A plan smaller than the measure stays, and without a
+/// measure the plan holds.
+#[test]
+fn a_measured_run_may_borrow_on_the_memory_it_has() {
+    let lease = |planned, measured| {
+        let mut ticket = crate::model::Ticket::fixture("a", 16, 24 * GIB);
+        ticket.ask.grow = Some(Growth {
+            per_thread: planned,
+            most: 48 * GIB,
+            measured,
+            ..Default::default()
+        });
+        ticket.ask.borrow_by_measure();
+        crate::model::Lease::fixture(ticket, 6)
+    };
+    let width = |planned, measured| lease(planned, measured).width_limit(24 * GIB);
+    assert_eq!(width(4 * GIB, 0), 6);
+    assert_eq!(width(4 * GIB, 2 * GIB), 12);
+    assert_eq!(width(4 * GIB, GIB / 2), 16, "never more than it asked for");
+    assert_eq!(width(2 * GIB, 8 * GIB), 12);
+    assert_eq!(lease(4 * GIB, GIB).ticket.ask.memory, 24 * GIB);
+}

@@ -87,11 +87,28 @@ impl crate::Queue {
                 ..Default::default()
             });
             growth.wanted = history.wants().unwrap_or(0).min(most);
+            growth.measured = history.each_thread().unwrap_or(0);
         }
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, least);
         }
         request.pace = history.pace();
+        Ok(history)
+    }
+
+    /// Tells `request` what each thread of its workload `key` used before, and nothing else: it
+    /// asks for and gets the same memory. The caller records the run in the history it gets back.
+    pub fn borrow_from_history(
+        &self,
+        request: &mut Request,
+        key: &str,
+    ) -> fastgate_diag::Result<WorkloadHistory> {
+        let history = self
+            .store
+            .workload_history(&request.project, key, request.class)?;
+        if let Some(growth) = &mut request.ask.grow {
+            growth.measured = history.each_thread().unwrap_or(0);
+        }
         Ok(history)
     }
 }

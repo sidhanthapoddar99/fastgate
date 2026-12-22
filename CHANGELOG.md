@@ -17,7 +17,7 @@ Runs
 
 Settings
 
-- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. The default stays `keep`.
+- **A run that is alone can use every core.** `[reserve] idle-cores = "lend"` in the home's `fastgate.toml` lets `fastgate run` and the tests of a gate use the cores the reserve keeps free, less what other programs use. When a second run comes, the first goes down to its even part as its targets end, and then takes longer. Its memory does not grow, so on a machine with little memory for each core the first run of the same targets only measures, and the next one borrows. The default stays `keep`.
 - **Builds, tests and checks can give way to your other programs**: `[reserve] priority = "low"`. The default stays `normal`. On a desktop, take `lend` only together with `low`. Containers keep the priority Docker gives them.
 - The live view's Global page shows the recommended option on every row, or says that the project decides. `d` takes it for the row. `D` lists every option not taken and then takes them all in one write.
 - `fastgate setup` and the Global page ask for the two new settings, one after the other, with what each option means in cores on this machine.

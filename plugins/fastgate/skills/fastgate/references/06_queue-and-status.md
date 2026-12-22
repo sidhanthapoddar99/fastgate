@@ -70,7 +70,7 @@ idle-cores = "lend"  # a run that is alone may also use the threads the reserve 
 priority = "low"     # builds, tests and checks give way to every other program
 ```
 
-- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. The memory grant does not grow, so it can bound the borrowed threads.
+- `idle-cores` is `keep` by default. With `lend`, `fastgate run` and the test rung of a gate use every thread that other programs leave, as long as no other run holds or waits for threads. Lint and typecheck keep the usual width. The memory grant does not grow. A run borrows only as many threads as that memory holds: by the 2 to 4 GiB planned for each thread until a green run or gate of the same targets ran them all itself, and by what each thread used there from then on. So the first run of a selection may stay at its usual width, and so does the next one after a stop for memory.
 - When a second run comes, the first starts nothing above its even part of the usual budget and gives threads back as its running targets end. The second run starts then, not at the end of the first, but it can wait for one long target. The first run gets slower.
 - `priority` is `normal` by default. With `low`, everything a run starts has a lower priority: `nice` 10 on Linux and macOS, "below normal" on Windows. Rust builds are a step lower still. A container keeps the priority Docker gives it. A test with a tight time limit can run over it while other programs work.
 - Do not set `lend` without `low` on a machine someone works at: a run then takes every core at the same priority as the desktop.

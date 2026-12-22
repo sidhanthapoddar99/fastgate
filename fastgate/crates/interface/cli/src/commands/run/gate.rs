@@ -7,6 +7,7 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
+use fastgate_queue::history::WorkloadHistory;
 use fastgate_queue::{Lease, Queue};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::Request;
@@ -46,6 +47,20 @@ pub(in crate::commands) fn gate_request(
     }
     warnings.extend(queue.fit_shared_default_memory(&mut request)?);
     Ok(request)
+}
+
+/// What gates of the same tests used before, told to `request` when this one may borrow threads.
+pub(in crate::commands) fn gate_history(
+    queue: &Queue,
+    loaded: &Loaded,
+    project: &ProjectId,
+    picked: &Picked,
+    request: &mut Request,
+) -> Result<Option<WorkloadHistory>, Failure> {
+    let opened = Checkout::new(&loaded.root);
+    let run = request.run.clone();
+    let work = work(loaded, project, picked, &run, &opened);
+    machine::forecast::gate(queue, &work, request)
 }
 
 fn size_suite(

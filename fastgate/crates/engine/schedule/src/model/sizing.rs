@@ -37,6 +37,15 @@ impl Ask {
         }
     }
 
+    /// Lets the granted run borrow threads on what each one used in earlier runs, where its plan
+    /// has more for each. Its memory stays as it was granted. The plan's own number changes,
+    /// because every reader of the lease, one of an older version too, checks its width with that.
+    pub fn borrow_by_measure(&mut self) {
+        if let Some(growth) = self.grow.as_mut().filter(|growth| growth.measured > 0) {
+            growth.per_thread = growth.per_thread.min(growth.measured);
+        }
+    }
+
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
     /// asked now, plus 256 MiB, and never more than `room`. An ask that may grow still waits only
     /// for what one leaf needs, because the whole of `room` is rarely free at once.

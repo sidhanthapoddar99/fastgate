@@ -65,7 +65,10 @@ fn asks(fixture: &Fixture) -> (u64, u64) {
 #[test]
 fn a_stopped_run_wants_twice_its_cap_and_leaves_the_estimate_alone() {
     let fixture = Fixture::new();
-    fixture.history().record_whole(whole(0, GIB, GIB)).unwrap();
+    fixture
+        .history()
+        .record_whole(whole(0, GIB, GIB), 4)
+        .unwrap();
     let before = fixture.history().estimate();
     fixture.history().record_stop(4 * GIB).unwrap();
     assert_eq!(asks(&fixture), (4 * GIB, 8 * GIB));
@@ -80,7 +83,7 @@ fn a_run_with_failed_tests_counts_as_any_other() {
     let fixture = Fixture::new();
     fixture
         .history()
-        .record_whole(whole(1, 6 * GIB, 7 * GIB))
+        .record_whole(whole(1, 6 * GIB, 7 * GIB), 4)
         .unwrap();
     assert_eq!(fixture.history().needs(), Some(15 * GIB / 2));
     assert!(MeasuredRun::judged(&exited(3, GIB, GIB), 1).is_none());
@@ -92,7 +95,7 @@ fn file_cache_never_raises_the_ask() {
     let fixture = Fixture::new();
     fixture
         .history()
-        .record_whole(whole(0, GIB, 20 * GIB))
+        .record_whole(whole(0, GIB, 20 * GIB), 4)
         .unwrap();
     assert_eq!(fixture.history().needs(), Some(5 * GIB / 4));
 }
@@ -109,7 +112,7 @@ fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
         fixture.history().record_stop(4 * GIB).unwrap();
         fixture
             .history()
-            .record_whole(whole(0, used, peak))
+            .record_whole(whole(0, used, peak), 4)
             .unwrap();
         assert_eq!(asks(&fixture), (needs, wants), "{used} {peak}");
     }
@@ -161,4 +164,26 @@ fn the_pace_is_that_of_the_busiest_recent_run() {
     }
     let pace = fixture.history().pace().expect("measured");
     assert_eq!((pace.wall_ms, pace.millithreads), (20_000, 4_000));
+}
+
+/// What a run may borrow threads on: the use of each thread of a fresh run, the largest of the
+/// recent ones, and nothing after a stop until a complete run shows what the workload needs.
+#[test]
+fn only_fresh_runs_that_fitted_say_what_a_thread_uses() {
+    let fixture = Fixture::new();
+    let each = || fixture.history().each_thread();
+    assert_eq!(each(), None, "nothing ran");
+    let reused = whole(0, GIB, GIB);
+    fixture.history().record_pass(reused).unwrap();
+    assert_eq!(each(), None, "it did not do all of its work");
+    for (threads, used) in [(2, GIB), (4, GIB)] {
+        let fresh = whole(0, used, 3 * GIB);
+        fixture.history().record_whole(fresh, threads).unwrap();
+    }
+    assert_eq!(each(), Some(with_headroom(GIB) / 2));
+    fixture.history().record_stop(4 * GIB).unwrap();
+    assert_eq!(each(), None, "it needed more than it had");
+    let fits = whole(0, 2 * GIB, 3 * GIB);
+    fixture.history().record_whole(fits, 4).unwrap();
+    assert_eq!(each(), Some(with_headroom(GIB) / 2));
 }

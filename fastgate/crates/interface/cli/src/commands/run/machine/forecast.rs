@@ -20,6 +20,20 @@ pub(super) fn load(
     Ok(Some(queue.size_from_history(request, &key)?))
 }
 
+/// The history of a gate's tests, for a gate that may borrow threads. It sizes no memory: a gate
+/// gets what it got before anything was measured.
+pub(in crate::commands::run) fn gate(
+    queue: &Queue,
+    work: &Work<'_>,
+    request: &mut Request,
+) -> Result<Option<WorkloadHistory>, Failure> {
+    let Some(workload) = workload(work).filter(|_| queue.limits.lends) else {
+        return Ok(None);
+    };
+    let key = format!("{}:{workload}", request.target);
+    Ok(Some(queue.borrow_from_history(request, &key)?))
+}
+
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Judged {
@@ -69,12 +83,13 @@ pub(super) fn record(
     history: Option<WorkloadHistory>,
     finished: &Finished,
     judged: Option<Judged>,
+    threads: u32,
 ) {
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
         let _ = if judged.fresh {
-            history.record_whole(sample)
+            history.record_whole(sample, threads)
         } else {
             history.record_pass(sample)
         };

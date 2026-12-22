@@ -21,6 +21,19 @@ impl WorkloadHistory {
         stopped.max(self.needs())
     }
 
+    /// The memory that each thread of a complete run used at most, with headroom, or `None` while
+    /// nothing says: no fresh run was measured, or one was stopped at its cap since.
+    pub fn each_thread(&self) -> Option<u64> {
+        if self.peaks.stopped_at.is_some() {
+            return None;
+        }
+        let each = |sample: &Sample| {
+            let threads = u64::from(sample.threads.filter(|threads| *threads > 0)?);
+            Some(with_headroom(sample.used?).div_ceil(threads))
+        };
+        self.peaks.runs.iter().filter_map(each).max()
+    }
+
     /// Highest measured process use, before forecast padding and stop estimates.
     pub fn observed(&self) -> Option<u64> {
         self.peaks
@@ -44,9 +57,14 @@ impl WorkloadHistory {
         })
     }
 
-    /// Records a complete run that did all of its work fresh. It ends an earlier stop when its own
-    /// peak shows what the workload needs.
-    pub fn record_whole(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
+    /// Records a complete run that did all of its work fresh on a grant of `threads`. It ends an
+    /// earlier stop when its own peak shows what the workload needs.
+    pub fn record_whole(
+        &self,
+        mut measured: MeasuredRun,
+        threads: u32,
+    ) -> fastgate_diag::Result<()> {
+        measured.0.threads = Some(threads);
         update_peaks(&self.path, |peaks| {
             peaks.settle_stop(&measured.0);
             push_sample(peaks, measured.0);

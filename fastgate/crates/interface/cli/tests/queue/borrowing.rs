@@ -14,6 +14,8 @@ struct Machine {
     sample: Sample,
     /// The files the targets write and wait for, outside the checkout.
     signs: tempfile::TempDir,
+    /// The MiB planned for each thread, which are otherwise not limited.
+    thread_memory: Option<&'static str>,
 }
 
 impl Machine {
@@ -24,7 +26,11 @@ impl Machine {
         let text = std::fs::read_to_string(&global).unwrap();
         std::fs::write(&global, text.replace("cpu = \"0\"", &machine)).unwrap();
         let signs = tempfile::tempdir().unwrap();
-        Self { sample, signs }
+        Self {
+            sample,
+            signs,
+            thread_memory: None,
+        }
     }
 
     fn sign(&self, name: &str) -> PathBuf {
@@ -53,6 +59,9 @@ impl Machine {
     fn start(&self, args: &[&str]) -> Child {
         let mut command = self.sample.command();
         command.env(FIXED.0, FIXED.1).args(args);
+        if let Some(mib) = self.thread_memory {
+            command.env("FG_TEST_THREAD_MEMORY_MIB", mib);
+        }
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         command.spawn().unwrap()
     }
@@ -126,6 +135,48 @@ fn a_lone_run_borrows_the_reserve_and_lets_another_run_in_before_it_ends() {
         }
         machine.end(&tests);
         passed(run);
+    }
+}
+
+/// The memory of a run is planned for the threads of its grant and no more. Nothing says yet that
+/// more threads fit into it, so a first run stays at twelve. It measures what they used, and the
+/// next one borrows, with the same memory as before.
+#[test]
+fn a_run_borrows_once_it_measured_that_its_memory_holds_more_threads() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let tests = names('t');
+    let mut machine = Machine::new("lend");
+    machine.thread_memory = Some("512");
+    let granted = machine.sign("granted");
+    machine.project(&machine.targets(&tests, "").replace(
+        "touch ",
+        &format!(
+            "echo $FASTGATE_LEASE_MEMORY >> {}; touch ",
+            granted.display()
+        ),
+    ));
+    commit(machine.sample.dir.path(), "a project");
+    let mut run = vec!["run", "--no-cache", "--json"];
+    run.extend(tests.iter().map(String::as_str));
+    for args in [&run[..], &["gate", "--test-all", "--no-cache", "--json"]] {
+        let mut memory = Vec::new();
+        for width in [12, 14] {
+            let started = machine.start(args);
+            let on = machine.at_once(&tests, width);
+            machine.end(&tests);
+            passed(started);
+            assert_eq!(on, width, "{} {memory:?}", args[0]);
+            let given = std::fs::read_to_string(&granted).unwrap();
+            memory.push(given.lines().last().unwrap().to_owned());
+            for name in &tests {
+                for sign in ["on", "end"] {
+                    std::fs::remove_file(machine.sign(&format!("{name}.{sign}"))).unwrap();
+                }
+            }
+        }
+        assert_eq!(memory[0], memory[1], "it borrows threads, never memory");
     }
 }
 

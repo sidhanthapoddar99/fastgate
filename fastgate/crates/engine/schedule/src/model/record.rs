@@ -219,6 +219,10 @@ pub struct Growth {
     pub base: u64,
     pub per_thread: u64,
     pub most: u64,
+    /// The memory each thread used in earlier runs, with headroom; 0 while nothing measured it. It
+    /// says how many threads a run may borrow on the memory it has, never what memory it gets.
+    #[serde(default)]
+    pub measured: u64,
     /// What the run is worth giving on any number of threads, once that much is free: more than a
     /// thread's part. The run never waits for it. 0 when nothing says so.
     #[serde(default)]

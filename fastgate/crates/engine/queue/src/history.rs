@@ -104,6 +104,7 @@ impl MeasuredRun {
             measured: measured.filter(|sample| sample.peak != 0)?,
             used: finished.measured.map(|sample| sample.peak),
             temp_peaks: finished.temp.as_ref().map(TempUsage::peaks),
+            threads: None,
             rest: Map::new(),
         }))
     }
@@ -164,6 +165,10 @@ struct Sample {
     used: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temp_peaks: Option<TempLimits>,
+    /// The threads the run was granted, when it did all of its work fresh. It may have used more
+    /// for a time, which only makes the memory for each of them look larger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    threads: Option<u32>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
@@ -378,6 +383,7 @@ mod tests {
                 measured,
                 used: None,
                 temp_peaks: None,
+                threads: None,
                 rest: Map::new(),
             }))
         }
@@ -450,6 +456,7 @@ mod tests {
             measured: m(120 << 20, 100),
             used: None,
             temp_peaks: Some(temp),
+            threads: None,
             rest: Map::new(),
         };
         let dir = tempfile::tempdir().unwrap();
