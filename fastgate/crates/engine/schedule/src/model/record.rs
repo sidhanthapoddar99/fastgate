@@ -308,6 +308,10 @@ pub struct Who {
     pub pid_start: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_id: Option<String>,
+    /// The fastgate home of the run, whose commands alone can end the services it leaves. Only for a
+    /// person to read. A record of an older fastgate has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
     /// Who started the command. Only for a person to read: no limit and no order looks at it.
     #[serde(default)]
     pub started_by: Starter,

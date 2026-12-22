@@ -126,10 +126,13 @@ impl Scan {
         leases.count() + self.tickets.len() + self.stalled.len() + self.damaged.len()
     }
 
-    /// How many services are kept for later runs. The queue holds the only record of each.
+    /// How many services are kept for later runs. The queue holds the only record of each. One whose
+    /// home is gone does not count, because its commands went with the home.
     pub fn kept_services(&self) -> usize {
-        let leases = self.leases.iter();
-        leases.filter(|l| l.lease.kept_service()).count()
+        let kept = self.leases.iter().filter(|l| l.lease.kept_service());
+        let gone = |home: &String| !Path::new(home).is_dir();
+        kept.filter(|l| !l.lease.ticket.who.home.as_ref().is_some_and(gone))
+            .count()
     }
 
     pub(crate) fn registered(&self, id: &fastgate_schedule::model::Registration) -> Option<&Live> {

@@ -270,6 +270,14 @@ impl Entry {
         )
     }
 
+    /// The name and the memory that a receipt of any home states, for a person to read. Only
+    /// [`Self::decode`] checks a receipt.
+    pub fn stated(key: &str) -> Option<(String, u64)> {
+        let data = key.strip_prefix(Self::PREFIX)?;
+        let data = serde_json::from_str::<serde_json::Value>(&data[data.find('{')?..]).ok()?;
+        Some((data["name"].as_str()?.to_owned(), data["memory"].as_u64()?))
+    }
+
     pub fn home_prefix(home: &str) -> String {
         format!("{}{}/", Self::PREFIX, tag(home.as_bytes()))
     }
