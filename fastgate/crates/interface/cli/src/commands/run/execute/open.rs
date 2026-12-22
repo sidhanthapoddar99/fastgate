@@ -143,7 +143,13 @@ impl<'a> Plan<'a> {
             work.loaded.config.runs[target].kind.command_width()
         });
         let lease = queue.retain_outputs(lease, checkout)?;
-        let mut reserved = machine::Reserved::new(lease, self.guard, self.role.is_worker(), width)?;
+        let mut reserved = machine::Reserved::new(
+            lease,
+            self.guard,
+            self.role.is_worker(),
+            width,
+            queue.limits,
+        )?;
         reserved.place_builds(
             (job, self.role.plan()),
             self.home.root(),

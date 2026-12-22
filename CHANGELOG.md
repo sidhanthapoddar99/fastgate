@@ -10,6 +10,7 @@ Gate
 Speed
 
 - **Lint and typecheck run Clippy for several Cargo workspaces side by side.** A workspace that builds in its own folder now starts while another one still runs, with the threads and memory that are left. In a project with four Rust workspaces, the lint rung of a cold gate went from 158 to 138 s on an 8-core server.
+- **A run of one Rust target now takes the threads that other runs free.** A focused run that started on one thread beside a full machine kept that one thread to its end, also when everything else was done. Its cases now spread over the free threads as soon as the other run ends, as they already did in a run of several targets.
 - **A cold run always starts with the build that has the longest tests behind it.** Before, the first build to ask got the turn, and on one project that cost 12 s in about every second cold gate.
 
 Rust
