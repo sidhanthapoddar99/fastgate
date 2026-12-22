@@ -86,12 +86,23 @@ pub(in crate::commands::run) fn failed<'v>(
     });
     let leaves = leaves.filter(|(name, _)| !asked(name));
     let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec(), None));
-    let failed: Vec<_> = leaves
-        .filter_map(|leaf| keyed(leaf, lease, place))
-        .collect();
-    if !failed.is_empty()
-        && let Some(verdicts) = verdicts()
-    {
+    let leaves: Vec<Leaf> = leaves.collect();
+    if leaves.is_empty() {
+        return;
+    }
+    let Some(verdicts) = verdicts() else { return };
+    // The mark of one that always runs needs its name alone, so nothing can stand in its way.
+    let (always, leaves): (Vec<_>, Vec<_>) = leaves
+        .into_iter()
+        .partition(|(name, ..)| verdicts.always_runs(name));
+    for (name, ..) in always {
+        verdicts.remember_always_failed(&name);
+    }
+    let failed = leaves
+        .into_iter()
+        .filter_map(|leaf| keyed(leaf, lease, place));
+    let failed: Vec<_> = failed.collect();
+    if !failed.is_empty() {
         verdicts.failed(failed);
     }
 }

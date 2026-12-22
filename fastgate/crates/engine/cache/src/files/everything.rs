@@ -106,6 +106,12 @@ impl Files {
         if meta.is_symlink() {
             let leads = fs::read_link(&full).map_err(|why| unread(&why))?;
             feed(hash, b"link", leads.as_os_str().as_encoded_bytes());
+            // A read through the link gets the file it leads to, which can lie outside the
+            // checkout. The stamp of a folder moves with each name in it, so it says too much.
+            let behind = Stamp::behind(&full).map_err(|why| unread(&why))?;
+            if let Some((meta, stamp)) = behind.filter(|(meta, _)| meta.is_file()) {
+                stamped(hash, &meta, &stamp);
+            }
         }
         stamped(hash, &meta, &stamp);
         Ok(())

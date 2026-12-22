@@ -18,8 +18,8 @@ use std::{env, fs, io};
 /// by its stamp.
 const READ: u64 = 64 << 10;
 
-/// The folders of a Git folder that hold objects, which their names vouch for, and the logs of
-/// past refs.
+/// The folders at the top of a Git folder that hold objects, which their names vouch for, and the
+/// logs of past refs. Deeper down, such a name is a part of a branch's name.
 const LEFT_OUT: [&str; 2] = ["objects", "logs"];
 
 /// The digest of everything of `repo` that decides what Git answers beside the files: each small
@@ -40,7 +40,9 @@ pub(crate) fn state(repo: &Repo, until: Instant) -> Result<[u8; 32], Unkeyable> 
         feed(&mut hash, b"named", file.as_os_str().as_encoded_bytes());
         followed(&file, &mut hash)?;
     }
-    feed(&mut hash, b"version", version(repo));
+    feed(&mut hash, b"version", version(repo)?);
+    // Another repository whose objects Git reads here too.
+    followed(&common.join("objects/info/alternates"), &mut hash)?;
     small_files(&common, Some("worktrees"), until, &mut hash)?;
     // A linked worktree has a folder of its own inside the shared one.
     if repo.git_dir != common {
@@ -76,33 +78,36 @@ fn small_files(
             if own && (named("index") || beside.is_some_and(named)) {
                 continue;
             }
-            let is_dir = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir());
-            if is_dir && LEFT_OUT.into_iter().any(named) {
+            // Some tools share a repository by links to its folders.
+            let is_dir = path.is_dir();
+            if own && is_dir && LEFT_OUT.into_iter().any(named) {
                 continue;
             }
             let inside = path.strip_prefix(top).unwrap_or(&path);
             feed(hash, b"path", inside.as_os_str().as_encoded_bytes());
+            linked(&path, hash)?;
             if is_dir {
                 folders.push(path);
             } else {
-                counted(&path, hash, Stamp::at)?;
+                followed(&path, hash)?;
             }
         }
     }
     Ok(())
 }
 
-/// Adds the file that `path` leads to, or that nothing is there.
-fn followed(path: &Path, hash: &mut Sha256) -> Result<(), Stop> {
-    counted(path, hash, Stamp::behind)
+/// Adds the text of a link at `path`.
+fn linked(path: &Path, hash: &mut Sha256) -> Result<(), Stop> {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()) {
+        let leads = fs::read_link(path).map_err(|why| unread(&why))?;
+        feed(hash, b"link", leads.as_os_str().as_encoded_bytes());
+    }
+    Ok(())
 }
 
-fn counted(
-    path: &Path,
-    hash: &mut Sha256,
-    look: impl Fn(&Path) -> io::Result<Option<(fs::Metadata, Stamp)>>,
-) -> Result<(), Stop> {
-    let Some((meta, stamp)) = look(path).map_err(|why| unread(&why))? else {
+/// Adds the file that `path` leads to, or that nothing is there.
+fn followed(path: &Path, hash: &mut Sha256) -> Result<(), Stop> {
+    let Some((meta, stamp)) = Stamp::behind(path).map_err(|why| unread(&why))? else {
         feed(hash, b"absent", b"");
         return Ok(());
     };
@@ -156,12 +161,11 @@ fn defaults(repo: &Repo) -> impl Iterator<Item = PathBuf> {
 }
 
 /// Git's own version, asked once by a process.
-fn version(repo: &Repo) -> &'static [u8] {
-    static VERSION: OnceLock<Vec<u8>> = OnceLock::new();
-    VERSION.get_or_init(|| {
-        repo.read(&["version", "--build-options"])
-            .unwrap_or_default()
-    })
+fn version(repo: &Repo) -> Result<&'static [u8], Stop> {
+    static VERSION: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let version = VERSION.get_or_init(|| repo.read(&["version", "--build-options"]).ok());
+    let failed = || Stop::Refused("Git could not say its own version".into());
+    version.as_deref().ok_or_else(failed)
 }
 
 fn unread(why: &io::Error) -> Stop {

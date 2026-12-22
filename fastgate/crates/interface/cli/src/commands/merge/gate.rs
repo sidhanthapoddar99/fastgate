@@ -146,6 +146,11 @@ pub(super) fn packages(document: &Value) -> Option<&str> {
     document["vulnerabilities"]["line"].as_str()
 }
 
+/// The gate's line about the targets that always run and that an earlier pass answered.
+pub(super) fn day_old(document: &Value) -> Option<&str> {
+    document["always_run_reused"]["line"].as_str()
+}
+
 /// Refuses a receipt unless it is a passing `gate --all` of `commit` in the project at `root`.
 fn receipt(document: Option<&Value>, root: &Path, commit: &str) -> Result<(), String> {
     let doc = document.ok_or("the gate printed no report")?;
@@ -245,6 +250,14 @@ mod tests {
         for (index, edit) in refused.into_iter().enumerate() {
             assert!(check(edit).is_err(), "receipt {index} counted");
         }
+    }
+
+    #[test]
+    fn a_pass_that_answered_for_a_target_that_always_runs_is_told() {
+        let mut doc = passing(Path::new("/p"));
+        assert_eq!(day_old(&doc), None);
+        doc["always_run_reused"] = json!({"targets": [], "line": "reused: scan (2h ago)"});
+        assert_eq!(day_old(&doc), Some("reused: scan (2h ago)"));
     }
 
     #[test]
