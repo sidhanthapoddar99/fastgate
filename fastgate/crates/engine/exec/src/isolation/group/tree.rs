@@ -181,20 +181,31 @@ pub(crate) struct Look {
     pub whole: bool,
 }
 
-/// Looks until `end`. A look that ran out of time gives what it saw, and is not whole.
-pub(crate) fn look_until(end: Instant) -> Look {
-    let look = move || Ok(scan_until(Some(end)));
-    let Ok(scan) = fastgate_base::bounded_io::with_deadline(look) else {
-        return Look::default();
-    };
-    Look {
-        live: scan.live().into_iter().map(|process| process.pid).collect(),
-        ended: (scan.procs.iter())
-            .filter(|(_, task)| task.parent == scan.own && !task.runs())
-            .map(|(&pid, _)| pid)
-            .collect(),
-        whole: scan.errors.is_empty(),
+impl Look {
+    /// What `scan` shows, until it is `late`. A look cut short is not whole.
+    fn at(scan: &Scan, late: impl Fn() -> bool) -> Self {
+        let (found, walked) = walk(scan.own, &scan.procs, late);
+        let runs = |pid: &u32| scan.procs.get(pid).is_some_and(Task::runs);
+        let own = |pid: &u32| {
+            scan.procs
+                .get(pid)
+                .is_some_and(|task| task.parent == scan.own)
+        };
+        let (live, ended): (BTreeSet<u32>, BTreeSet<u32>) = found.into_iter().partition(runs);
+        Self {
+            live,
+            ended: ended.into_iter().filter(own).collect(),
+            whole: walked && scan.errors.is_empty(),
+        }
     }
+}
+
+/// Looks until `end`, off this thread. A look that ran out of time is not whole.
+pub(crate) fn look_until(end: Instant) -> Look {
+    fastgate_base::bounded_io::with_deadline(move || {
+        Ok(Look::at(&scan_until(Some(end)), || Instant::now() >= end))
+    })
+    .unwrap_or_default()
 }
 
 /// Once known groups are signalled or seen to have ended, reap adopted children and
@@ -395,21 +406,32 @@ fn read_stat(pid: i32) -> Result<Option<Task>, String> {
 }
 
 fn descendants(root: u32, procs: &BTreeMap<u32, Task>) -> BTreeSet<u32> {
+    walk(root, procs, || false).0
+}
+
+/// Every process below `root`, and whether the walk ended before it was `late`.
+fn walk(root: u32, procs: &BTreeMap<u32, Task>, late: impl Fn() -> bool) -> (BTreeSet<u32>, bool) {
     let mut found = BTreeSet::new();
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
+    for (&pid, task) in procs {
+        if late() {
+            return (found, false);
+        }
+        children.entry(task.parent).or_default().push(pid);
+    }
     let mut frontier = vec![root];
     while let Some(parent) = frontier.pop() {
-        for (pid, p) in procs {
-            if p.parent == parent
-                && procs
-                    .get(&parent)
-                    .is_none_or(|parent| parent.started <= p.started)
-                && found.insert(*pid)
-            {
-                frontier.push(*pid);
+        let born = procs.get(&parent).map(|parent| parent.started);
+        for &pid in children.get(&parent).into_iter().flatten() {
+            if late() {
+                return (found, false);
+            }
+            if born.is_none_or(|born| born <= procs[&pid].started) && found.insert(pid) {
+                frontier.push(pid);
             }
         }
     }
-    found
+    (found, true)
 }
 
 #[cfg(test)]

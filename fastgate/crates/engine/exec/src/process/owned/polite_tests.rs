@@ -1,5 +1,5 @@
 use super::super::linux::{own, stop_everything};
-use super::{Left, Looks, ask_all};
+use super::{Left, Looks, Tree, ask_all, stop_until};
 use crate::isolation::group::tree::Look;
 use crate::rerun;
 use std::cell::RefCell;
@@ -52,6 +52,73 @@ fn a_look_that_is_partial_or_shows_no_child_settles_nothing() {
         assert_eq!(looks.settle(unsure), Left::Unsure);
     }
     assert_eq!(looks.settle(look(&[], &[10])), Left::Unsure);
+}
+
+enum Seen {
+    Look(Look),
+    /// The slice, or a registered child, still runs.
+    Busy,
+}
+
+/// A tree that shows `before` ahead of the signal and `after` behind it, one at a time.
+struct Scripted {
+    before: Option<Seen>,
+    after: std::vec::IntoIter<Seen>,
+}
+
+impl Tree for Scripted {
+    fn left(&mut self, looks: &mut Looks) -> Left {
+        let seen = self.before.take().or_else(|| self.after.next());
+        match seen.expect("a look after the tree was settled") {
+            Seen::Look(look) => looks.settle(look),
+            Seen::Busy => looks.running(),
+        }
+    }
+
+    fn ask(&mut self) {
+        assert!(self.before.is_none(), "asked before the first look");
+    }
+
+    fn wait(&mut self, _: Duration) -> bool {
+        true
+    }
+}
+
+/// Runs the stop loop over the script, and gives how many looks it left unused.
+fn unused(before: Seen, after: Vec<Seen>) -> usize {
+    let mut tree = Scripted {
+        before: Some(before),
+        after: after.into_iter(),
+    };
+    assert!(stop_until(
+        &mut tree,
+        Instant::now() + Duration::from_secs(60)
+    ));
+    tree.after.len()
+}
+
+/// The first look missed 11, which the signal then reached. It forked 12 during the next look and
+/// was collected, so that look shows only 10 again, and 12 still runs.
+#[test]
+fn a_look_from_before_the_signal_settles_nothing_after_it() {
+    let after = vec![
+        Seen::Look(look(&[], &[10])),
+        Seen::Look(look(&[12], &[10])),
+        Seen::Look(look(&[], &[10])),
+        Seen::Look(look(&[], &[10])),
+    ];
+    assert_eq!(unused(Seen::Look(look(&[], &[10])), after), 0);
+}
+
+#[test]
+fn a_look_from_before_the_slice_was_busy_settles_nothing_after_it() {
+    let after = vec![
+        Seen::Look(look(&[], &[10])),
+        Seen::Busy,
+        Seen::Look(look(&[], &[10])),
+        Seen::Look(look(&[], &[10])),
+    ];
+    assert_eq!(unused(Seen::Busy, after), 0);
 }
 
 #[test]
@@ -114,6 +181,8 @@ fn alone(name: &str, case: impl FnOnce(&Path)) {
 /// Stops a run without a slice whose one child is in no register of the run. Its owner collects
 /// the exit `late` after the child ended. The whole stop must prove the child gone.
 fn stops(dir: &Path, script: &str, late: Duration) -> Duration {
+    // As a worker does, so a child whose parent ends first stays below this process.
+    crate::isolation::group::tree::become_subreaper().expect("a subreaper");
     own(None);
     let mut command = Command::new("sh");
     command.args(["-c", script]).current_dir(dir);

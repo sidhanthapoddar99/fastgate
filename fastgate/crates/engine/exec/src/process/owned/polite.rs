@@ -54,28 +54,72 @@ pub(super) fn stop_tree(slice: Option<&scope::RunSlice>, grace: Duration) -> boo
     let Ok(sigchld) = SigchldPipe::open() else {
         return false;
     };
-    fastgate_base::bounded_io::within(Some(deadline), || stop_until(slice, deadline, &sigchld))
+    let mut tree = RunTree {
+        slice,
+        deadline,
+        sigchld,
+        events: slice.and_then(open_events),
+    };
+    fastgate_base::bounded_io::within(Some(deadline), || stop_until(&mut tree, deadline))
 }
 
-fn stop_until(slice: Option<&scope::RunSlice>, deadline: Instant, sigchld: &SigchldPipe) -> bool {
-    let mut events = slice.and_then(open_events);
-    let mut looks = Looks::default();
-    if tree_left(&mut events, &mut looks, deadline) == Left::Nothing {
+/// What the stop loop does to a tree.
+trait Tree {
+    /// Looks once at what is left, and keeps what it saw in `looks`.
+    fn left(&mut self, looks: &mut Looks) -> Left;
+    /// Asks every process of the tree to end.
+    fn ask(&mut self);
+    /// Waits for an event, up to `limit`. False when it could not wait.
+    fn wait(&mut self, limit: Duration) -> bool;
+}
+
+fn stop_until(tree: &mut impl Tree, deadline: Instant) -> bool {
+    if tree.left(&mut Looks::default()) == Left::Nothing {
         return true;
     }
-    signal_all(slice, deadline);
+    tree.ask();
+    // Fresh, because asking can have found a process that the look before it missed.
+    let mut looks = Looks::default();
     loop {
-        sigchld.drain();
-        let left = tree_left(&mut events, &mut looks, deadline);
+        let left = tree.left(&mut looks);
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let wait = match left {
+        let limit = match left {
             Left::Nothing => return true,
             Left::Unsure => remaining.min(LOOK_AGAIN),
             Left::Running => remaining,
         };
-        if remaining.is_zero() || !wait_event(sigchld, events.as_ref(), wait) {
+        if remaining.is_zero() || !tree.wait(limit) {
             return false;
         }
+    }
+}
+
+struct RunTree<'a> {
+    slice: Option<&'a scope::RunSlice>,
+    deadline: Instant,
+    sigchld: SigchldPipe,
+    events: Option<File>,
+}
+
+impl Tree for RunTree<'_> {
+    fn left(&mut self, looks: &mut Looks) -> Left {
+        self.sigchld.drain();
+        super::linux::reap_exited_children();
+        if !cgroup_empty(&mut self.events) || !super::children().is_empty() {
+            return looks.running();
+        }
+        if tree::no_children() == Ok(true) {
+            return Left::Nothing;
+        }
+        looks.settle(tree::look_until(self.deadline))
+    }
+
+    fn ask(&mut self) {
+        signal_all(self.slice, self.deadline);
+    }
+
+    fn wait(&mut self, limit: Duration) -> bool {
+        wait_event(&self.sigchld, self.events.as_ref(), limit)
     }
 }
 
@@ -123,17 +167,6 @@ enum Left {
     Running,
 }
 
-fn tree_left(events: &mut Option<File>, looks: &mut Looks, deadline: Instant) -> Left {
-    super::linux::reap_exited_children();
-    if !cgroup_empty(events) || !super::children().is_empty() {
-        return Left::Running;
-    }
-    if tree::no_children() == Ok(true) {
-        return Left::Nothing;
-    }
-    looks.settle(tree::look_until(deadline))
-}
-
 /// The looks at a tree whose last children may have ended while the threads that own them have not
 /// collected their exits. The kernel sends nothing when that happens, so only a look can tell.
 #[derive(Default)]
@@ -148,8 +181,7 @@ impl Looks {
     /// it, because an ended process forks nothing and every orphan becomes a child of this one.
     fn settle(&mut self, look: tree::Look) -> Left {
         if !look.live.is_empty() {
-            self.ended = None;
-            return Left::Running;
+            return self.running();
         }
         if !look.whole || look.ended.is_empty() {
             self.ended = None;
@@ -160,6 +192,12 @@ impl Looks {
             (Some(before), Some(now)) if now.is_subset(&before) => Left::Nothing,
             _ => Left::Unsure,
         }
+    }
+
+    /// Something still runs and may fork, so no look before this one counts.
+    fn running(&mut self) -> Left {
+        self.ended = None;
+        Left::Running
     }
 }
 
