@@ -329,7 +329,7 @@ impl std::fmt::Display for Hidden {
 impl std::error::Error for Hidden {}
 
 /// The words of [`Hidden`] when `why` is one, else `otherwise`.
-fn told(why: &io::Error, otherwise: &str) -> String {
+pub(crate) fn told(why: &io::Error, otherwise: &str) -> String {
     let hidden = why.get_ref().is_some_and(|inner| inner.is::<Hidden>());
     if hidden {
         why.to_string()
