@@ -2,6 +2,12 @@
 
 ## 0.6.1
 
+Gate
+
+- **A repo without Go no longer ends as "could not run" (FG6024, "`go env GOFLAGS` did not succeed")** when a script only names `go` and a version manager left a `go` that answers nothing. It happened to a gate that got one thread. Now only a command that is `go` itself stops there. A script runs with its `GOFLAGS` as they were, and a warning says so.
+- **Lint and typecheck units keep their pass when `PATH` starts with a folder fastgate never opens**, such as the one an agent session adds under `.cswap`. Before, tools that start with `env node` ran in every gate, and with them every target with `cache-inputs = "never"`: one unchanged gate took 8.4 s instead of 1.7 s. fastgate asks such a folder only whether the program is there. When it is, the unit keeps no pass, as before.
+- The FG4024 warning, which offers `cache-inputs = "never"`, no longer appears for targets that already set it.
+
 Updates
 
 - **`fastgate update` no longer waits for a prepared service that no test uses.** A resource with `prepare` keeps its service up for later runs. The update counted it as a run (FG1030), although `fastgate queue` showed none, so it could wait for ever.

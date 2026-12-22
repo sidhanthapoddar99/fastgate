@@ -7,6 +7,7 @@ mod first_look;
 mod keys;
 mod links;
 mod outside;
+mod search_path;
 mod top;
 mod window;
 
