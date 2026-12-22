@@ -5,11 +5,14 @@ pub mod report;
 use crate::inputs as configs;
 use crate::metadata::lint::{Metadata as Workspace, Package};
 use fastgate_diag::findings::result::{Evidence, Invocation, UnitResult};
+use fastgate_exec::process::capture::Session;
 use fastgate_lint::inputs::{self, Paths};
+use fastgate_lint::pool;
 use fastgate_lint::run::{Ctx, Scope, Watch, by_file, invoke};
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One Rust source in scope and where its edition comes from.
 #[derive(Debug, PartialEq, Eq)]
@@ -29,7 +32,8 @@ enum RustfmtEdition {
     Manifest(PathBuf),
 }
 
-/// Checks the unit's Rust sources with rustfmt, one call per edition group.
+/// Checks the unit's Rust sources with rustfmt. The files of one edition go to as many calls as the
+/// unit has threads, because rustfmt uses one thread for all its files.
 pub fn run(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -65,9 +69,31 @@ pub fn run(
     }
     watch.require(unit, ctx, &files)?;
     let mut evidence = Evidence::files(result.clone(), &files);
-    for (edition, group) in groups {
-        for batch in by_file::chunks(&group) {
-            observe(unit, ctx, edition.as_deref(), batch, &mut evidence)?;
+    // Calls can only run side by side in a session that tells their processes apart.
+    let overlap = ctx.control.session.is_some_and(Session::can_overlap);
+    let lanes = if overlap { ctx.threads } else { 1 };
+    let batches: Vec<_> = groups
+        .iter()
+        .flat_map(|(edition, group)| {
+            let batches = by_file::batches(group, lanes).into_iter();
+            batches.map(|batch| (edition.as_deref(), batch))
+        })
+        .collect();
+    let failed = AtomicBool::new(false);
+    let checked = pool::each(&batches, lanes, |(edition, batch)| {
+        // Nothing starts after a fault.
+        (!failed.load(Ordering::Relaxed)).then(|| {
+            let checked = call(unit, ctx, *edition, batch);
+            failed.fetch_or(checked.is_err(), Ordering::Relaxed);
+            checked
+        })
+    });
+    // A batch without an answer only stands beside a fault, which ends the unit here.
+    let checked = checked.into_iter().map(Option::transpose);
+    let checked: Vec<_> = checked.collect::<invoke::Result<_>>()?;
+    for ((_, batch), checked) in batches.iter().zip(checked) {
+        if let Some(checked) = checked {
+            record(unit, batch, checked, &mut evidence)?;
         }
     }
     Ok(Some(evidence))
@@ -107,13 +133,13 @@ fn selected(
     }))
 }
 
-fn observe(
+/// One rustfmt over the files of `batch`.
+fn call(
     unit: &Unit,
     ctx: &Ctx<'_>,
     edition: Option<&str>,
     batch: &[String],
-    evidence: &mut Evidence,
-) -> invoke::Result<()> {
+) -> invoke::Result<invoke::Checked> {
     let argv = crate::lint::argv(Tool::Rustfmt, ctx.threads);
     let options: Vec<_> = edition
         .map(|value| format!("--edition={value}"))
@@ -124,7 +150,15 @@ fn observe(
         .filter_map(|file| unit.from_root(file))
         .map(fastgate_workspace::check::paths::word)
         .collect();
-    let checked = invoke::check_words(unit, ctx, &argv.words(&options, &operands))?;
+    invoke::check_words(unit, ctx, &argv.words(&options, &operands))
+}
+
+fn record(
+    unit: &Unit,
+    batch: &[String],
+    checked: invoke::Checked,
+    evidence: &mut Evidence,
+) -> invoke::Result<()> {
     evidence
         .record_invocation(Invocation {
             unit: (&unit.name, unit.tool.name()),

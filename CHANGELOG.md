@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2
+
+Changed
+
+- **rustfmt checks a large project on all its cores.** rustfmt itself uses one thread, so one call over 2,900 files kept the rest of the machine idle. A `rustfmt` unit now splits its files into batches of 50 or more and runs one for each thread it has. The report stays the same.
+- `threads` in `[format]` or `[rust]` now also limits a `rustfmt` unit. Before, it had no effect there.
+
 ## 0.7.1
 
 Added
