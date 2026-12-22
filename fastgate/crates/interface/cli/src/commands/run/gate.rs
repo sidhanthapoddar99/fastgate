@@ -205,6 +205,7 @@ impl Tests<'_> {
             answered,
             commit: self.commit,
             worker_command: Some(&command),
+            args: Some(self.args),
             reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)
         })
@@ -269,6 +270,7 @@ pub(super) fn work<'a>(
         worker_command: None,
         write_cap: None,
         checkout,
+        args: None,
         reuse: None,
         answers_always: false,
         audit: false,

@@ -42,6 +42,70 @@ touch "$LOG"
     }
 }
 
+/// Two clients share the server, and each can kill it. The run could not hold what they relied on, so
+/// it ends the pass of each one that started, also of one that ended well. A write cap keeps all
+/// targets in one worker.
+#[test]
+fn a_shared_server_that_died_ends_the_pass_of_each_target_that_used_it() {
+    let shared = format!("share: run\n{SERVER}");
+    with_fixture(&shared, |p, log, env| {
+        boundary(p, |s| {
+            let (a, b) = s.split_once("[target.b]").unwrap();
+            format!("{a}[target.b]{}", b.replace("LOG='", "LOG='/tmp/../"))
+        });
+        let kills = log.with_file_name("kills");
+        const ONE_WORKER: &[&str] = &["--write-cap", "1073741824"];
+        for (targets, end, more) in [
+            (&["a"][..], "exit 0", &[][..]),
+            (&["a", "b"], "exit 0", &[]),
+            (&["a", "b"], "sleep 60", &[]),
+            (&["a"], "exit 0", ONE_WORKER),
+            (&["a", "b"], "exit 0", ONE_WORKER),
+        ] {
+            let client = r#"set -eu
+if test -f KILLS; then
+    echo "$LOG" >> KILLS
+    python3 -c 'import os, select, signal
+try:
+    fd=os.pidfd_open(int(os.environ["SERVICE_PID"]))
+    signal.pidfd_send_signal(fd,signal.SIGKILL)
+    assert select.select([fd],[],[],5)[0]
+except ProcessLookupError: pass'
+    END
+fi
+"#;
+            let client = client
+                .replace("KILLS", kills.to_str().unwrap())
+                .replace("END", &format!("{end} # {targets:?} {more:?}"));
+            fs::write(p.dir.path().join("client.sh"), client).unwrap();
+            common::commit(p.dir.path(), end);
+            let plain = [&["run", "--json"], targets].concat();
+            let (first, out) = p.json(&plain, env);
+            assert!(out.status.success(), "{first}");
+            fs::write(&kills, "").unwrap();
+            let (red, out) = p.json(&[&plain[..], &["--no-cache"], more].concat(), env);
+            assert_eq!(
+                out.status.code(),
+                Some(3),
+                "{targets:?}, {end}, {more:?}: {red}"
+            );
+            let began = fs::read_to_string(&kills).unwrap();
+            fs::remove_file(&kills).unwrap();
+            let (again, out) = p.json(&plain, env);
+            assert!(out.status.success(), "{again}");
+            let started = |name: &str| began.lines().any(|at| at.contains("/../") == (name == "b"));
+            assert!(started("a") || started("b"), "{red}");
+            for name in targets.iter().filter(|name| started(name)) {
+                let reused = &common::target(&again, name)["reused"];
+                assert!(
+                    reused.is_null(),
+                    "{targets:?}, {end}, {more:?}: {name}: {red} {again}"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn a_plain_part_still_owns_the_run_scratch_after_a_resource_part() {
     with_fixture(PRIVATE, |p, log, env| {

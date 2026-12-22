@@ -51,10 +51,11 @@ pub use resources::{DeferredPass, check_resource_inputs, resource_changes};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use suites::check_suite_reads;
 pub(crate) use tools::Probes;
+pub(crate) use tools::{NO_ANSWER, ask_managers_within};
 pub use tools::{SharedMetadata, ask_managers, run as ask_tool, toolset};
 
 use crate::language::Languages;
-use crate::session::{Report, TargetReport, run_redactor};
+use crate::session::{Report, TargetReport, ended_red, run_redactor};
 use crate::verdict::TargetStatus;
 use check::Checks;
 use fastgate_cache::{
@@ -552,6 +553,11 @@ impl<'a> Run<'a> {
             return self.finish_audit(report);
         }
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
+        let refused: Option<Cow<'static, str>> = if retired {
+            cap.err().map(Cow::Owned)
+        } else {
+            Some(Cow::Borrowed("the run did not retire cleanly"))
+        };
         let leaves = std::mem::take(&mut self.leaves);
         let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
         // The tools answered before the commands ran. Asking again after them is what lets a
@@ -580,12 +586,12 @@ impl<'a> Run<'a> {
                 skipped.insert(index, Cow::Owned(reason));
             } else if let Some(reason) = self.recheck_learned(target, &mut pending) {
                 skipped.insert(index, Cow::Owned(reason));
-            } else if !retired {
-                skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
-            } else if let Err(why) = &cap {
-                skipped.insert(index, Cow::Owned(why.clone()));
             } else {
-                jobs.push((index, pending));
+                // A red end counts for the files as they are now, whatever else went wrong.
+                if refused.is_none() || ended_red(target) {
+                    jobs.push((index, pending));
+                }
+                skipped.extend(refused.clone().map(|why| (index, why)));
             }
         }
         let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
@@ -605,6 +611,11 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
+        self.mark_red_ends(
+            ready
+                .iter()
+                .map(|(index, end)| (ended_targets[*index], end)),
+        );
         // One config check after every after-snapshot covers each target's run.
         let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {

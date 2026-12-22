@@ -226,7 +226,7 @@ fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>, launch: &Launch) -> crate::toolch
     let cwd = unit.cwd(ctx.root);
     // Clippy's toolchain launcher explicitly clears `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`.
     crate::toolchain::CompilerStamp {
-        version: crate::toolchain::query_rustc_version(&cwd, program.as_os_str(), &[]),
+        version: crate::toolchain::ask(&cwd, program.as_os_str(), &[]).version(),
         wrappers: Some(String::new()),
     }
 }

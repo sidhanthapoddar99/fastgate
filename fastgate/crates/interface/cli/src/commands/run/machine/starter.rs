@@ -269,7 +269,7 @@ impl Starter<'_> {
         let (plan, output) = self.plan(grant)?;
         let mut peaks = vec![None; work.picked.targets.len()];
         fastgate_base::trace::record_worker_process();
-        let finished = match supervised(
+        let ended = supervised(
             ctx,
             &mut grant.lease,
             &output,
@@ -277,7 +277,11 @@ impl Starter<'_> {
             (&plan, role),
             &grant.interrupt,
             &mut peaks,
-        )? {
+        );
+        if !ended.as_ref().is_ok_and(Supervised::green) {
+            work.settle_open_ends(self.home, &grant.lease, grant.interrupt.requested());
+        }
+        let finished = match ended? {
             Supervised::Ended(finished, interrupted, cleanup) => (finished, interrupted, cleanup),
             Supervised::Interrupted(fault) => {
                 warnings.push(*fault);

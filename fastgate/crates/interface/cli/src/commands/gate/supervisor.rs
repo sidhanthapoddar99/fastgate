@@ -6,7 +6,7 @@ use super::{
     report::{Kept, Report},
 };
 use crate::commands::cache::old_builds::AfterAnswer;
-use crate::commands::{queue, run};
+use crate::commands::{open_ends, queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
@@ -367,9 +367,14 @@ impl Coordinator<'_, '_> {
             history,
             targets: left.targets,
         });
-        launch_worker(
+        let ran = launch_worker(
             &mut lease, &plan, timeout, interrupt, report, warnings, learns,
-        )
+        );
+        if ran.is_err() || report.exit() != 0 {
+            let place = (self.home, self.project);
+            open_ends::end_lost(place, id.as_str(), interrupt.requested());
+        }
+        ran
     }
 }
 

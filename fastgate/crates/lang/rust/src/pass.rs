@@ -48,6 +48,12 @@ pub fn inputs(
         .get("RUSTC")
         .or_else(|| env.get("CARGO_BUILD_RUSTC"))
         .map_or("rustc", String::as_str);
+    let get = |name: &str| env.get(name).map(std::ffi::OsString::from);
+    for program in ["cargo", compiler] {
+        if crate::toolchain::would_install(&cwd, program, &get) {
+            return Err(format!("rustup has no toolchain installed for `{program}`"));
+        }
+    }
     // Each answer takes a tool's start, so the three are asked at the same moment.
     let (text, cargo, rustc) = std::thread::scope(|threads| {
         let cargo = threads.spawn(|| version(ask, "cargo", &cwd));

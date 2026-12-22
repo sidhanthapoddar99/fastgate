@@ -1,12 +1,13 @@
 //! Run the selected checks inside the queue's owned process tree.
 
 mod check;
+mod open;
 pub(super) mod report;
 mod retained;
 mod reuse;
 pub(super) mod schedule;
 
-use super::super::queue;
+use super::super::{open_ends, queue};
 use super::probe::Observation;
 use super::{Kind, header, history, pick::Pick};
 use crate::commands::run::{fault, queue_fault};
@@ -14,6 +15,7 @@ use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::process::owned;
 use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
 use fastgate_queue::{Ended, Finished, Queue};
 use fastgate_schedule::{Class, Request, Wait};
@@ -22,8 +24,10 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
 use std::collections::BTreeSet;
+use std::time::SystemTime;
 
 pub(super) use check::{Borrowed, Checked, Looked, SharedCheck, check};
+use reuse::Ground;
 pub(in crate::commands) use reuse::Scoped;
 pub(super) use reuse::stand;
 
@@ -52,6 +56,14 @@ pub(super) fn run(
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {
         Some(lease) => {
             lease.verify_share(project.as_str(), &repo.top, cap, checkout_cap)?;
+            if ctx.run_worker.is_none() {
+                // Under the lease of another command, no process of this one outlives a stop.
+                let (home, project) = (home.clone(), project.clone());
+                let granted = lease.run().clone();
+                owned::at_stop(move || {
+                    open_ends::end_lost((&home, &project), granted.as_str(), true);
+                });
+            }
             let drawn = ctx.run_worker.as_ref().map(crate::frame::WorkerPlan::drawn);
             let scope = Scoped {
                 run: lease.run(),
@@ -126,7 +138,7 @@ pub(super) fn run(
                 |share| nested_threads_max(units(), share),
             );
             let mut request = Request {
-                run,
+                run: run.clone(),
                 project: project.as_str().to_owned(),
                 worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
@@ -149,11 +161,19 @@ pub(super) fn run(
                 forecast,
                 wait,
             };
+            let began = SystemTime::now();
+            let settled = start(ctx, reference, pick, &queue, resources, (binding, drawn));
+            let exit = settled.as_ref().map(|done| done.report.exit_code(ctx.json));
+            if !matches!(exit, Ok(0)) {
+                let lost = scope.open_ends().take(matches!(exit, Ok(130)));
+                let lost = lost.iter().map(String::as_str).collect();
+                Ground::failed(loaded, &jobs, observed, scope, repo, (&lost, began));
+            }
             let Settled {
                 report,
                 receipt,
                 measured,
-            } = start(ctx, reference, pick, &queue, resources, (binding, drawn))?;
+            } = settled?;
             observed
                 .receipts
                 .add(receipt.live)

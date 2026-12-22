@@ -334,6 +334,53 @@ fn a_failure_over_another_ignored_file_leaves_the_pass_of_the_first_one() {
     project.fresh_once("the first text itself was red");
 }
 
+/// A step that the run needs after its look puts the ignored file back, so the test is red over the
+/// very files of the older pass.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failure_after_an_ignored_file_was_put_back_ends_the_pass_over_it() {
+    let project = project(&format!(
+        "[boundary.code]\npaths = ['note', 'data/**']\n[target.t]\nboundary = 'code'\n\
+         runner = 'command'\ncommand = ['sh', 'note']\n{}",
+        puts_back("good", "data/fixture.log")
+    ));
+    let log = "data/fixture.log";
+    project.write(".gitignore", &format!("/{log}\n"));
+    let reads = format!("read -r line < {log}\n");
+    project.write("note", &format!("{NOTE}{reads}{ENDS}"));
+    commit(project.root(), "a test that opens an ignored file");
+    project.write(log, "good\n");
+    project.fresh_once("the first text");
+    project.write(log, "bad\n");
+    run(&project, &["t"], &["back", "fail"], 1);
+    project.fresh_once("the test was red over the first text");
+}
+
+/// The same for a file that the key holds. The run looked for a pass over the text that its step then
+/// replaced.
+#[test]
+fn a_failure_after_an_input_was_put_back_ends_the_pass_over_it() {
+    let step = puts_back("one", "data/input.txt");
+    let project = project(&format!("{COMMAND}{step}"));
+    project.write("data/input.txt", "one\n");
+    project.fresh_once("the first text");
+    project.write("data/input.txt", "two\n");
+    project.fresh_once("the second text");
+    project.write("data/input.txt", "three\n");
+    run(&project, &["t"], &["back", "fail"], 1);
+    project.fresh_once("the test was red over the first text");
+    project.write("data/input.txt", "two\n");
+    project.reused("no run was red over the second text");
+}
+
+/// A step of `t` that writes the line `text` to `file` while `.git` holds `back`.
+fn puts_back(text: &str, file: &str) -> String {
+    format!(
+        "needs = ['made']\n[step.made]\ninputs = []\n\
+         command = ['sh', '-c', 'test ! -e .git/back || echo {text} > {file}']\n"
+    )
+}
+
 /// Both runs found no pass and started. The red one ended while the green one still ran, so the
 /// green one began before the failure and does not take it back.
 #[test]

@@ -10,7 +10,6 @@ use crate::{Probe, Queue, Store};
 use fastgate_schedule::{Request, Wait};
 use model::{Machine, Ticket};
 use std::sync::mpsc;
-use std::time::Duration;
 
 const GIB: u64 = 1 << 30;
 
@@ -134,6 +133,28 @@ fn width_after_a_release(no_loan: bool) -> u32 {
 fn a_run_that_may_not_borrow_grows_by_its_plan_alone() {
     assert_eq!(width_after_a_release(false), 6);
     assert_eq!(width_after_a_release(true), 3);
+}
+
+/// The run's result waits for the thread that looks, so a look must not wait for the lock when the
+/// work has ended.
+#[test]
+fn a_look_stops_waiting_for_the_lock_when_the_work_ends() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::at(temp.path()).unwrap();
+    let (lease, q) = running(&store);
+    let events = lease.subscribe(q, 8, || {}).unwrap();
+    let held = store.admission().unwrap();
+    let ended = AtomicBool::new(false);
+    let began = Instant::now();
+    let runs = || !ended.load(Ordering::Acquire);
+    std::thread::scope(|scope| {
+        let look = scope.spawn(|| events.grow_while(&lease, 1, 6, &runs));
+        std::thread::sleep(Duration::from_millis(50));
+        ended.store(true, Ordering::Release);
+        assert_eq!(look.join().unwrap(), 1);
+    });
+    assert!(began.elapsed() < Duration::from_secs(8), "it waited on");
+    drop(held);
 }
 
 #[test]

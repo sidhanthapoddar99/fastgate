@@ -14,14 +14,19 @@ use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN, Use};
 use fastgate_run::machine::Allowance;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 /// How often a run looks whether a case has ended that still runs on a thread it took back.
 const GIVES_BACK: Duration = Duration::from_millis(50);
 
-/// Ends the thread that grows the run, however its targets end.
-struct Ends(mpsc::Sender<Told>);
+/// Ends the thread that grows the run, however its targets end. The run's result waits for that
+/// thread, so the flag ends a look that is under way, and the word wakes a thread that waits.
+struct Ends<'a> {
+    told: mpsc::Sender<Told>,
+    ended: &'a AtomicBool,
+}
 
 enum Told {
     /// Another run started, ended or changed what it holds.
@@ -30,9 +35,10 @@ enum Told {
     Ended,
 }
 
-impl Drop for Ends {
+impl Drop for Ends<'_> {
     fn drop(&mut self) {
-        let _ = self.0.send(Told::Ended);
+        self.ended.store(true, Ordering::Release);
+        let _ = self.told.send(Told::Ended);
     }
 }
 
@@ -69,13 +75,14 @@ impl Reserved {
             own: self.width,
             wanted,
         };
+        let ended = &AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let ends = Ends(send);
+            let ends = Ends { told: send, ended };
             // Without a thread for it the run only keeps the width it has.
             let _ = std::thread::Builder::new()
                 .name("fastgate growth".into())
                 .spawn_scoped(scope, move || {
-                    grows.until_ended(&receive, Spare::new(run.clone()));
+                    grows.until_ended(&receive, ended, Spare::new(run.clone()));
                 });
             let out = targets();
             drop(ends);
@@ -110,15 +117,18 @@ struct Grows<'a> {
 impl Grows<'_> {
     /// Takes what is free at each word of `told` and lends it to the target, until the run ends.
     /// The target gives back what `spare` lent it once that is dropped, so it lives as long.
-    fn until_ended(self, told: &mpsc::Receiver<Told>, mut spare: Spare) {
+    fn until_ended(self, told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut spare: Spare) {
         let (mut width, mut allowance) = (self.own, self.allowance);
         let most = self.wanted.min(self.events.ceiling());
         let lends = self.events.lends();
-        while next(told, lends || width < most, lends.then_some(&spare)) {
+        let runs = || !ended.load(Ordering::Acquire);
+        while next(told, ended, lends || width < most, lends.then_some(&spare)) {
             let before = self.lease.runner_memory();
             width = match lends {
                 true => self.borrow_or_return(width, &mut spare),
-                false => self.events.grow(self.lease, width, self.wanted),
+                false => self
+                    .events
+                    .grow_while(self.lease, width, self.wanted, &runs),
             };
             let more = self.lease.runner_memory().saturating_sub(before);
             let raised = allowance.raised(more, width);
@@ -147,9 +157,15 @@ impl Grows<'_> {
     }
 }
 
-/// Waits until it is worth another look, or gives `false` once the run ended. A run that `looks`
-/// does so without a word too, and one that `gives` threads back does as soon as a case on one ended.
-fn next(told: &mpsc::Receiver<Told>, looks: bool, gives: Option<&Spare>) -> bool {
+/// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
+/// that was told before their end and not looked at yet gets no look. A run that `looks` does so
+/// without a word too, and one that `gives` threads back does as soon as a case on one ended.
+fn next(
+    told: &mpsc::Receiver<Told>,
+    ended: &AtomicBool,
+    looks: bool,
+    gives: Option<&Spare>,
+) -> bool {
     let busy = || gives.map_or(0, Spare::orphaned);
     let before = busy();
     loop {
@@ -158,6 +174,9 @@ fn next(told: &mpsc::Receiver<Told>, looks: bool, gives: Option<&Spare>) -> bool
             true if before > 0 => told.recv_timeout(GIVES_BACK),
             true => told.recv_timeout(LOOKS_AGAIN),
         };
+        if ended.load(Ordering::Acquire) {
+            return false;
+        }
         match word {
             Ok(Told::Capacity) => return true,
             // The same cases still run on the threads that were taken back.
@@ -165,5 +184,25 @@ fn next(told: &mpsc::Receiver<Told>, looks: bool, gives: Option<&Spare>) -> bool
             Err(RecvTimeoutError::Timeout) => return true,
             _ => return false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_told_before_the_end_and_not_looked_at_yet_gets_no_look() {
+        let (told, receive) = mpsc::channel();
+        let ended = &AtomicBool::new(false);
+        let ends = Ends {
+            told: told.clone(),
+            ended,
+        };
+        told.send(Told::Capacity).unwrap();
+        assert!(next(&receive, ended, true, None));
+        told.send(Told::Capacity).unwrap();
+        drop(ends);
+        assert!(!next(&receive, ended, true, None));
     }
 }

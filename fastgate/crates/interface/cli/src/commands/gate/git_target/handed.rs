@@ -9,6 +9,7 @@ use crate::frame::spec::Failure;
 use fastgate_base::os_str::{Unit, ascii, ascii_units, from_units, to_units};
 use fastgate_base::starter::Starter;
 use fastgate_lang_rust::pinned::Pinned;
+use fastgate_lang_rust::toolchain;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -87,8 +88,16 @@ static RUST: OnceLock<Option<Pinned>> = OnceLock::new();
 /// process or the one that started or restarted it found it, else as `find` does. Asked once for a
 /// whole run.
 pub(crate) fn pinned_rust(find: impl FnOnce() -> Option<Pinned>) -> Option<&'static Pinned> {
-    let handed = || serde_json::from_str(invocation().0.rust?.to_str()?).ok();
+    let handed = || take_rust(&invocation().0.rust?);
     RUST.get_or_init(|| handed().unwrap_or_else(find)).as_ref()
+}
+
+/// The handed answer, or `None` for a value [`rust_handoff_args`] did not write. The compilers that
+/// did not answer in time come with it, so this process does not wait for them again.
+fn take_rust(value: &OsStr) -> Option<Option<Pinned>> {
+    let (pinned, late) = serde_json::from_str(value.to_str()?).ok()?;
+    toolchain::know_late(late);
+    Some(pinned)
 }
 
 /// Hidden arguments that carry the answer of [`pinned_rust`]. A restart sets the variables that make
@@ -97,8 +106,8 @@ pub(crate) fn rust_handoff_args() -> Vec<OsString> {
     let Some(pinned) = RUST.get() else {
         return Vec::new();
     };
-    let pinned = serde_json::to_string(pinned).expect("it serializes");
-    vec![RUST_HANDOFF.into(), pinned.into()]
+    let known = serde_json::to_string(&(pinned, toolchain::late())).expect("it serializes");
+    vec![RUST_HANDOFF.into(), known.into()]
 }
 
 fn invocation() -> (Handed, impl Iterator<Item = OsString>) {
@@ -174,7 +183,9 @@ pub(super) fn current_dir() -> Result<PathBuf, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_handoff_args, parse, parse_invocation, starter_handoff_args, take, value};
+    use super::{
+        display_handoff_args, parse, parse_invocation, starter_handoff_args, take, take_rust, value,
+    };
     use fastgate_base::os_str::{NEVER_UNICODE, from_units, to_units};
     use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
@@ -204,6 +215,14 @@ mod tests {
         let mut wrong_pid = OsString::from("-1:");
         wrong_pid.push(absolute("/a"));
         assert_eq!(parse(&wrong_pid), None);
+    }
+
+    #[test]
+    fn a_process_knows_the_compilers_another_one_waited_for_in_vain() {
+        let taken = take_rust(OsStr::new(r#"[null,["a question"]]"#));
+        assert_eq!(taken, Some(None));
+        assert!(fastgate_lang_rust::toolchain::late().contains("a question"));
+        assert_eq!(take_rust(OsStr::new("null")), None);
     }
 
     #[test]

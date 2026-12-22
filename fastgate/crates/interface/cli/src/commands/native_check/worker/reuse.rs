@@ -3,6 +3,7 @@
 //! pass, because a person should read a warning again.
 
 use crate::commands::native_check::probe::Observation;
+use crate::commands::open_ends::OpenEnds;
 use crate::commands::run::{cap_clear, refusal};
 use fastgate_base::RunId;
 use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
@@ -39,6 +40,17 @@ pub(in crate::commands) struct Scoped<'a> {
     pub project: &'a ProjectId,
     /// The units that an earlier look drew for a verification sample: each runs fresh.
     pub drawn: &'a BTreeSet<String>,
+}
+
+impl<'a> Scoped<'a> {
+    pub(super) fn open_ends(self) -> OpenEnds<'a> {
+        OpenEnds {
+            home: self.home,
+            project: self.project,
+            lease: self.run.as_str(),
+            run: self.run.as_str(),
+        }
+    }
 }
 
 /// A check always runs in full.
@@ -117,12 +129,10 @@ pub(in crate::commands::native_check) fn stand(
 }
 
 impl Answers<'_> {
-    /// Remembers that the checks `names` start now, so a stored pass that one of them was drawn to
-    /// check answers no more, whatever becomes of this command.
-    pub(super) fn start<'n>(&mut self, names: impl Iterator<Item = &'n str>) {
-        for name in names {
-            self.verdicts.mark(name, verdict_cache::Mark::Start);
-        }
+    /// Remembers that the check `name` starts now, so a stored pass that it was drawn to check
+    /// answers no more, whatever becomes of this command. `false` when nobody looked it up.
+    pub(super) fn start(&mut self, name: &str) -> bool {
+        self.verdicts.mark(name, verdict_cache::Mark::Start)
     }
 
     /// Remembers that the checks `red` did not end clean, and gives those that nobody looked up.

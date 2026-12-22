@@ -205,6 +205,31 @@ fn rust(packages: &[&str]) -> Run {
     }
 }
 
+/// An old rustup installs a toolchain it does not have for any question, so none is asked.
+#[cfg(unix)]
+#[test]
+fn a_toolchain_that_is_not_installed_is_asked_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = Workspace::new();
+    let (root, bin) = (workspace.root(), workspace.root().join("bin"));
+    fs::create_dir(&bin).unwrap();
+    for name in ["rustup", "cargo", "rustc"] {
+        fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let home = root.join("home").display().to_string();
+    let bin = bin.display().to_string();
+    let env = [
+        ("HOME", home.as_str()),
+        ("PATH", &bin),
+        ("RUSTUP_TOOLCHAIN", "9.9.9"),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let ask = |query: &ToolQuery| panic!("asked `{} {}`", query.program, query.args.join(" "));
+    let why = inputs(&root, &rust(&["a"]), &env.into(), &ask).unwrap_err();
+    assert!(why.contains("no toolchain installed"), "{why}");
+}
+
 #[test]
 fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
     let workspace = Workspace::new();
