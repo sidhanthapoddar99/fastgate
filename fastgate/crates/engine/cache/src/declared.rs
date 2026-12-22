@@ -73,7 +73,7 @@ pub(crate) use owned::Owned;
 pub use programs::{program, search};
 pub use stamps::Stamps;
 pub use verdict_tools::{interpreter, interpreter_chain};
-pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole};
+pub use whole::{Created, FoundFiles, IgnoredChange, Outputs, Whole, read_of};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

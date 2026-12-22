@@ -23,6 +23,7 @@ pub use found::FoundFiles;
 pub(crate) use handoff::WholeHandoff;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
+pub use made::read_of;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

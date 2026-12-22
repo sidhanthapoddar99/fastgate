@@ -96,6 +96,15 @@ impl Reader<'_> {
         if let argv::Action::Script(path) = argv::action(&line.words) {
             scripts.push(path);
         }
+        // Only a script that a command starts with was there before it: a later part of its line may
+        // run what an earlier one wrote. The program itself counts with the tools.
+        if (line.origin, line.depth, line.inline) == (Origin::Call, 0, 0) {
+            let found = scripts[1..]
+                .iter()
+                .flat_map(|word| self.unlisted(line, word));
+            let found: Vec<_> = found.map(|path| (line.entry, path)).collect();
+            self.found.unlisted.extend(found);
+        }
         for folder in &folders {
             for word in &scripts {
                 self.script_in(folder, word, line);
@@ -121,6 +130,13 @@ impl Reader<'_> {
         if PACKAGES.into_iter().any(runs) || runs("node") && words.contains("--run") {
             self.packages(line, &folders);
         }
+    }
+
+    /// The file that `word` names from the line's own folder, when Git does not list it.
+    fn unlisted(&self, line: &Line, word: &str) -> Option<PathBuf> {
+        let path = joined(line.folders.first()?, word)?;
+        let here = || self.files.root().join(&path).is_file();
+        (!self.lists(&path) && !fastgate_base::forbidden(&path) && here()).then_some(path)
     }
 
     fn script_in(&mut self, folder: &Path, word: &str, line: &Line) {
