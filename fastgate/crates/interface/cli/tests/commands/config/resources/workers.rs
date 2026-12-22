@@ -147,4 +147,7 @@ mod copies;
 mod warm;
 
 #[cfg(target_os = "linux")]
+mod killed;
+
+#[cfg(target_os = "linux")]
 mod said;

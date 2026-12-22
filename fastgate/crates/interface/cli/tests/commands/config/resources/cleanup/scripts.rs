@@ -25,6 +25,34 @@ fn expanded_cleanup_operand_is_pinned_for_pass_and_recovery() {
     });
 }
 
+/// A file that a command names through `{memory}` counts, with no `identity` in the resource. The
+/// resource leaves it out of `inputs`, so only the command names it.
+#[test]
+fn an_operand_with_the_memory_in_its_name_is_part_of_the_pass() {
+    fixture(|p, _, env| {
+        let named = p.dir.path().join("start-1048576.sh");
+        fs::rename(p.dir.path().join("start.sh"), &named).unwrap();
+        change(p, |s| {
+            let s = s.replace("start.sh, stop.sh", "stop.sh");
+            let s = s.replace("[sh, start.sh]", "[sh, 'start-{memory}.sh']");
+            format!("memory: 1MiB\n{s}")
+        });
+        let status = |doc: &Value| doc["targets"][0]["cache"]["state"].clone();
+        let (doc, out) = p.json(RUN, env);
+        assert!(out.status.success(), "{doc}");
+        let (doc, _) = p.json(RUN, env);
+        assert_eq!(status(&doc), "reused", "{doc}");
+        let text = fs::read_to_string(&named).unwrap();
+        fs::write(&named, format!("{text}\n# change\n")).unwrap();
+        let (doc, out) = p.json(RUN, env);
+        assert!(out.status.success(), "{doc}");
+        assert_eq!(status(&doc), "fresh", "{doc}");
+        let (check, _) = p.json(&["check", "--json"], env);
+        let said = check["diagnostics"].to_string();
+        assert!(said.contains("FG2062"), "{said}");
+    });
+}
+
 #[test]
 fn an_external_cleanup_script_cannot_be_substituted() {
     fixture(|p, path, env| {

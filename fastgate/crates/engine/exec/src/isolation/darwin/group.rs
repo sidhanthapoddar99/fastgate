@@ -32,6 +32,19 @@ pub struct Group {
     ended: Option<ExitStatus>,
 }
 
+/// A start whose group began but whose leader could not be read: its group was killed, but nothing
+/// shows that every process of it is gone.
+#[derive(Debug)]
+pub(crate) struct Unread(pub(crate) String);
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unread {}
+
 impl Group {
     /// Starts `command` as the leader of a new process group, under the spawn lock and in the
     /// register of direct children, so no sweep for orphans reaps the leader before its group does.
@@ -69,7 +82,7 @@ impl Group {
                     nix::sys::signal::Signal::SIGKILL,
                 );
                 let _ = child.wait();
-                return Err(why);
+                return Err(io::Error::other(Unread(why.to_string())));
             }
         };
         Ok(Self {

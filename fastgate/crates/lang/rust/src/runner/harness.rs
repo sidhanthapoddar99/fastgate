@@ -6,6 +6,7 @@ mod mimic;
 mod parallel;
 mod prefixes;
 
+use super::pool::slots::{Ended, Member};
 use super::{
     cargo::{Binary, path_text},
     incomplete, pretty, remaining,
@@ -57,12 +58,12 @@ pub(super) fn discover(
     ctx: &RunCtx<'_>,
     binaries: &[Arc<Binary>],
     choice: Choice<'_>,
-    width: u32,
+    (width, member): (u32, &Member),
     deadline: Instant,
 ) -> fastgate_diag::Result<Inventory> {
     let mut inventory = Inventory::default();
     let mut modules = prefixes::Modules::new(choice.prefixes);
-    let mut listed = listed(ctx, binaries, width, deadline).into_iter();
+    let mut listed = listed(ctx, binaries, (width, member), deadline).into_iter();
     for binary in binaries {
         let mut next = || judged(ctx, binary, listed.next().flatten());
         let all = next()?;
@@ -91,15 +92,13 @@ pub(super) fn discover(
 pub(super) fn discover_one(
     ctx: &RunCtx<'_>,
     binary: &Arc<Binary>,
-    choice: Choice<'_>,
-    deadline: Instant,
+    (choice, deadline): (Choice<'_>, Instant),
+    ended: &mut Ended,
 ) -> fastgate_diag::Result<Inventory> {
     let never = || false;
-    let names = || {
-        list(ctx, binary, false, deadline, &never)
-            .and_then(|all| Ok((all.names, list(ctx, binary, true, deadline, &never)?.names)))
-    };
-    let (all, ignored) = names()?;
+    let all = list(ctx, binary, (false, deadline), &never, ended)?;
+    let ignored = list(ctx, binary, (true, deadline), &never, ended)?;
+    let (all, ignored) = (all.names, ignored.names);
     let (all, ignored) = (
         all.map_err(|why| incomplete(ctx, why))?,
         ignored.map_err(|why| incomplete(ctx, why))?,
@@ -179,14 +178,14 @@ struct Listed {
 }
 
 /// Lists every binary twice, all cases and then the ignored ones, with up to `width` calls at
-/// once. The result keeps that order: two slots per binary. A call that failed stops every later
+/// once, each with the memory of one case of `member`. The result keeps that order: two slots per binary. A call that failed stops every later
 /// call: one not yet started never starts, so its slot stays empty, and one already running is
 /// stopped and gives an error. Only slots after a failure can be empty or stopped, and judging
 /// ends at that failure, so neither is ever read.
 fn listed(
     ctx: &RunCtx<'_>,
     binaries: &[Arc<Binary>],
-    width: u32,
+    (width, member): (u32, &Member),
     deadline: Instant,
 ) -> Vec<Option<fastgate_diag::Result<Listed>>> {
     let calls: Vec<_> = binaries
@@ -195,7 +194,20 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = list(ctx, binary, ignored, deadline, stop);
+        let result = match member.memory(crate::jobs::CASE_BYTES, stop) {
+            Ok(Some(memory)) => {
+                let mut ended = Ended::NotStarted;
+                let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);
+                match memory.end(ended) {
+                    Ok(()) => result,
+                    Err(why) => Err(incomplete(ctx, why)),
+                }
+            }
+            Ok(None) => Err(remaining(ctx, deadline)
+                .err()
+                .unwrap_or_else(|| incomplete(ctx, "a listing was stopped before it started"))),
+            Err(why) => Err(incomplete(ctx, why)),
+        };
         let failed = !matches!(result, Ok(Listed { names: Ok(_), .. }));
         (result, failed)
     });
@@ -224,12 +236,14 @@ fn judged(
     listed.names.map_err(|why| incomplete(ctx, why))
 }
 
+/// One listing of `binary`, the ignored cases when asked. `ended` learns what became of its
+/// process once it started.
 fn list(
     ctx: &RunCtx<'_>,
     binary: &Binary,
-    ignored: bool,
-    deadline: Instant,
+    (ignored, deadline): (bool, Instant),
     stop: &dyn Fn() -> bool,
+    ended: &mut Ended,
 ) -> fastgate_diag::Result<Listed> {
     fastgate_base::trace::record_list_call();
     let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
@@ -257,7 +271,9 @@ fn list(
         bytes: MAX_OUTPUT,
         stop: Some(stop),
         pooled: false,
-    })?;
+    });
+    ended.add(Ended::of(&output));
+    let output = output.finished?;
     let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         Err(format!("{} did not finish listing its tests", binary.id))
     } else {
@@ -326,19 +342,20 @@ impl Case {
     /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
     /// could not be made or dropped is a fault of the target, whatever the case said. One whose
     /// case could not be seen to end is left to the session's end. A failed case is noted on the
-    /// target's database with its copy and its time.
+    /// target's database with its copy and its time. It also says what became of its process.
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
         deadline: Instant,
         (case_wrap, database): (&[String], Option<(&dyn Session, &TargetDatabase<'_>)>),
-    ) -> Completed {
+    ) -> (Completed, Ended) {
         let session = database.map(|(session, _)| session);
-        let run = || {
+        let mut ended = Ended::NotStarted;
+        let mut run = || {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
             let from = std::time::SystemTime::now();
-            let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()))?;
+            let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()), &mut ended)?;
             let failed = matches!(row.reported, Reported::Failed | Reported::TimedOut);
             if let (Some((_, target)), Some(copy), true) = (database, &copy, failed) {
                 target.failed(Launched {
@@ -361,7 +378,8 @@ impl Case {
             }
             Ok(done)
         };
-        run().unwrap_or_else(|why: Box<Diagnostic>| Completed::fault(*why))
+        let done = run().unwrap_or_else(|why: Box<Diagnostic>| Completed::fault(*why));
+        (done, ended)
     }
 
     fn execute(
@@ -369,6 +387,7 @@ impl Case {
         ctx: &RunCtx<'_>,
         deadline: Instant,
         (case_wrap, copy): (&[String], Option<&Copy>),
+        ended: &mut Ended,
     ) -> fastgate_diag::Result<CaseResult> {
         let launcher = ctx.launcher;
         let folder = launcher.native_case_folder(ctx.folder, "rust")?;
@@ -404,6 +423,7 @@ impl Case {
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
         let output = ctx.run_native(
             &self.name,
+            super::clock::real(deadline),
             NativeCase {
                 cwd: &self.binary.cwd,
                 folder: &folder,
@@ -415,7 +435,9 @@ impl Case {
                 stop: None,
                 pooled: true,
             },
-        )?;
+        );
+        ended.add(Ended::of(&output));
+        let output = output.finished?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
             end: fastgate_run::process::Ended {

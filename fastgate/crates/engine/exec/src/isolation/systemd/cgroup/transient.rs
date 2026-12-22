@@ -82,8 +82,6 @@ pub fn holds(mut cmd: Command, deadline: Instant, name: &str) -> Result<bool, St
 
 fn run(mut cmd: Command, deadline: Instant) -> Result<(ExitStatus, Vec<u8>), RunError> {
     plain_busctl_stderr(&mut cmd);
-    // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
-    cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
     run_tracked_until(&mut cmd, Capture::Stderr, deadline)
 }
 

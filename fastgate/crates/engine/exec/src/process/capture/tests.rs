@@ -4,6 +4,7 @@ use crate::isolation::systemd::scope;
 use crate::process::guard;
 use crate::rerun;
 use crate::scratch::Scratch;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -193,7 +194,6 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
 
     let fixture = tempfile::tempdir().expect("older user manager fixture");
     let root = fixture.path();
-    std::fs::write(root.join("bus"), "").expect("reachable manager");
     rerun::client(
         root,
         "systemctl",
@@ -202,24 +202,22 @@ printf 'probe\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/probes"
 # An older manager has no ControlGroupId property in the reply.
 exit 0"#,
     );
-    rerun::client(
-        root,
-        "busctl",
-        r#"case "$*" in
-  *StartTransientUnit*)
-    printf 'accepted\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/submissions" ;;
-  *) exit 1 ;;
-esac"#,
-    );
+    rerun::host_client(root, "busctl");
+    let bus = FakeSystemd::start(vec![Rule::any().answer(Answer::error(
+        "org.freedesktop.DBus.Error.AccessDenied",
+        "an older manager gets no call",
+    ))])
+    .expect("fake systemd bus");
 
     let name = "an_older_manager_leaves_no_runner_slice_or_claim";
     let mut fixture = rerun::again(module_path!(), name);
-    fixture
-        .env("PATH", root)
-        .env("XDG_RUNTIME_DIR", root)
-        .env(FIXTURE, root);
+    bus.point(&mut fixture).env("PATH", root).env(FIXTURE, root);
     let out = leased_output(&mut fixture).expect("run the fixture with its own manager clients");
-    assert!(!root.join("submissions").exists(), "zero slice submissions");
+    assert!(
+        bus.calls().is_empty(),
+        "no call reaches the bus: {:?}",
+        bus.calls()
+    );
     rerun::passed(&out, "an older manager");
     let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
     assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");

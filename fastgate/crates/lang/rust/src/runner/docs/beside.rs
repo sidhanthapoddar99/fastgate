@@ -7,14 +7,17 @@
 //! stale, counts for nothing: the doctests then run after the cases, as they do in every other
 //! target.
 
-use super::{Begun, Call, RustTest, Step, stand_in, step, whole};
+use super::{Begun, RustTest, stand_in, step, whole};
 use crate::builds::notes::Notes;
 use crate::runner::Planned;
+use crate::runner::pool::slots::Memory;
 use crate::runner::pretty;
+use crate::runner::shared::turn::Funded;
 use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
+use fastgate_exec::process::owned;
 use fastgate_run::contract::{Filter, RunCtx};
-use fastgate_run::process::Beside;
+use fastgate_run::process::Stop;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,13 +29,7 @@ pub(in crate::runner) struct Doctests<'p, 'c> {
     stand_in: [(String, String); 2],
     /// How long the call takes on one thread.
     pub alone: Duration,
-    state: Mutex<State>,
-}
-
-#[derive(Default)]
-struct State {
-    started: bool,
-    begun: Option<Begun>,
+    begun: Mutex<Option<Begun>>,
 }
 
 impl<'p, 'c> Doctests<'p, 'c> {
@@ -44,7 +41,9 @@ impl<'p, 'c> Doctests<'p, 'c> {
         planned: &'p Planned<'p>,
         filter: Option<&Filter>,
     ) -> Option<Self> {
-        if !planned.automatic_docs || filter.is_some() || settings.filter.is_some() {
+        // A call that cannot be stopped alone would take the cases with it.
+        let apart = ctx.launcher.holds_apart();
+        if !apart || !planned.automatic_docs || filter.is_some() || settings.filter.is_some() {
             return None;
         }
         let packages = planned.doc_packages;
@@ -58,22 +57,33 @@ impl<'p, 'c> Doctests<'p, 'c> {
             planned,
             stand_in: stand_in::environment(ctx, packages).filter(|_| in_budget)?,
             alone: cost.alone,
-            state: Mutex::default(),
+            begun: Mutex::default(),
         })
     }
 
-    /// Runs the call, beside what `beside` says, and keeps its answer when that is whole.
-    pub(in crate::runner) fn run(&self, beside: Beside<'_>) {
-        lock(&self.state).started = true;
+    /// Runs the call on `memory` until `stop` says so, and keeps its answer when that is whole. By
+    /// the end its processes are gone, or the fault it gives says that this could not be shown.
+    pub(in crate::runner) fn run(&self, memory: Memory, stop: Stop<'_>) -> Option<Diagnostic> {
         let _docs = fastgate_base::trace::target_span("doctest", self.ctx.target);
         let call = whole(self.settings, self.planned, &self.stand_in);
-        let one = super::Width {
-            own: 1,
-            funded: Some(1),
+        let one = super::Turns {
+            tests: 1,
+            take: &|| Ok(Funded::one_job(None)),
         };
         let step = step(self.settings, self.planned, &[], one);
-        let begun = self.begin(&call, &step, beside);
-        if begun.is_none() && !(beside.stop)() {
+        let grant = memory.into_grant();
+        let turns = grant.as_ref().map(|grant| grant.turns.clone());
+        let turn = Funded::one_job(grant);
+        let begun = Begun::first(self.settings, self.ctx, &call, &step, (turn, Some(stop)));
+        // Processes that may live on, or memory this process left charged, stop the target now.
+        let faulted =
+            || owned::launches_blocked() || turns.as_ref().is_some_and(|t| t.kept().is_some());
+        let begun = match begun {
+            Ok(begun) => self.whole(begun, stop),
+            Err(why) if faulted() => return Some(*why),
+            Err(_) => None,
+        };
+        if begun.is_none() && !stop() {
             // The next run would meet the same trouble, so it waits for a new record.
             if let Some(notes) = Cost::notes(self.ctx, self.settings, self.planned, false) {
                 notes.forget(Cost::KIND, self.ctx.target);
@@ -83,11 +93,12 @@ impl<'p, 'c> Doctests<'p, 'c> {
                  could not be used",
             );
         }
-        lock(&self.state).begun = begun;
+        *lock(&self.begun) = begun;
+        None
     }
 
-    fn begin(&self, call: &Call<'_>, step: &Step<'_>, beside: Beside<'_>) -> Option<Begun> {
-        let mut begun = Begun::first(self.settings, self.ctx, call, step, Some(beside)).ok()?;
+    /// The call `begun`, when its answer is whole or its time was up.
+    fn whole(&self, mut begun: Begun, stop: Stop<'_>) -> Option<Begun> {
         if begun.captured.end.killed {
             return Some(begun);
         }
@@ -98,27 +109,12 @@ impl<'p, 'c> Doctests<'p, 'c> {
             budget.is_some_and(|budget| suite.elapsed_upper > budget)
         };
         let whole = text.contains(stand_in::OPENS) && !suites(&text).any(late);
-        (verified && whole && !(beside.stop)()).then_some(begun)
-    }
-
-    /// Reaps the call and proves its processes gone, once the cases ended too. Gives a fault that
-    /// no answer of the call can carry.
-    pub(in crate::runner) fn retire(&self) -> Option<Diagnostic> {
-        let mut state = lock(&self.state);
-        if !state.started {
-            return None;
-        }
-        let frozen = self.ctx.launcher.freeze();
-        match &mut state.begun {
-            Some(begun) => begun.frozen = Some(frozen),
-            None => return frozen.err().map(|why| *why),
-        }
-        None
+        (verified && whole && !stop()).then_some(begun)
     }
 
     pub(in crate::runner) fn into_begun(self) -> Option<Begun> {
-        let state = self.state.into_inner();
-        state.unwrap_or_else(|e| e.into_inner()).begun
+        let begun = self.begun.into_inner();
+        begun.unwrap_or_else(|e| e.into_inner())
     }
 }
 

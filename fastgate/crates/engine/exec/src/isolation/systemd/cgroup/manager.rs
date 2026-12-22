@@ -2,13 +2,12 @@
 //! its runtime folder lie, how a command reaches it, and whether it can be reached and delegates
 //! what the slices need.
 //!
-//! Two callers find the runtime folder differently, and each keeps its own way: the runner slices
-//! use the effective user's `/run/user/<euid>` and its bus, and the queue's slices use
-//! `XDG_RUNTIME_DIR` when the manager's socket is there and the real user's `/run/user/<uid>`
-//! otherwise. They agree unless the process runs with another effective user.
+//! Every client reaches the account's own manager, in `/run/user/<uid>` of the effective user, and
+//! never the one the caller's `XDG_RUNTIME_DIR` names. A unit that one login started is then looked
+//! up and stopped through the same manager from every other login. Another manager would truthfully
+//! say that it holds no such unit, and a live unit would count as gone.
 
 use crate::isolation::systemd::client::{self, properties, property};
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -16,29 +15,29 @@ use std::time::Instant;
 /// The cgroup folder of this user's systemd manager.
 pub(crate) fn manager_dir() -> Result<PathBuf, String> {
     let own = std::fs::read_to_string("/proc/self/cgroup").ok();
-    find_manager(Path::new(super::ROOT), own.as_deref(), uid())
+    find_manager(Path::new(super::ROOT), own.as_deref(), account()?)
 }
 
-/// The manager's folder under `root`. A process the manager started lies below it, so its own
-/// cgroup path, from `own`, names it. A process in a login session, such as an SSH or a terminal
-/// shell, lies in a sibling `session-<n>.scope`, so the folder is then found from the user's ID,
-/// and must exist.
-pub(crate) fn find_manager(
-    root: &Path,
-    own: Option<&str>,
-    uid: Option<u32>,
-) -> Result<PathBuf, String> {
+/// The folder of user `uid`'s manager under `root`. A process the manager started lies below it, so
+/// its own cgroup path, from `own`, names it. A process in a login session, such as an SSH or a
+/// terminal shell, lies in a sibling `session-<n>.scope`, and one that `sudo` started lies under
+/// the manager of the user who called it. The folder is then found from the user's ID, and must
+/// exist.
+pub(crate) fn find_manager(root: &Path, own: Option<&str>, uid: u32) -> Result<PathBuf, String> {
+    let unit = format!("user@{uid}.service");
     if let Some(path) = own.and_then(fastgate_base::kernel_files::cgroup_path) {
         let mut base = root.to_path_buf();
         for part in path.split('/').filter(|p| !p.is_empty()) {
             base.push(part);
-            if part.starts_with("user@") && part.ends_with(".service") {
+            if part == unit {
                 return Ok(base);
+            }
+            if part.starts_with("user@") && part.ends_with(".service") {
+                break;
             }
         }
     }
-    let uid = uid.ok_or("this process's user ID could not be read from /proc/self/status")?;
-    let dir = root.join(format!("user.slice/user-{uid}.slice/user@{uid}.service"));
+    let dir = root.join(format!("user.slice/user-{uid}.slice/{unit}"));
     if dir.is_dir() {
         Ok(dir)
     } else {
@@ -49,30 +48,24 @@ pub(crate) fn find_manager(
     }
 }
 
-/// The real user ID, from `/proc/self/status`.
-pub(crate) fn uid() -> Option<u32> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find_map(|l| l.strip_prefix("Uid:"))?;
-    line.split_whitespace().next()?.parse().ok()
+/// The user whose manager this process uses. A process with two user IDs has no single manager:
+/// the kernel checks its files as one user, and it was started by the other.
+pub(crate) fn account() -> Result<u32, String> {
+    let (real, effective) = (rustix::process::getuid(), rustix::process::geteuid());
+    if real == effective {
+        Ok(effective.as_raw())
+    } else {
+        Err(format!(
+            "this process runs as user {} for user {}, so its systemd manager is not known",
+            effective.as_raw(),
+            real.as_raw()
+        ))
+    }
 }
 
 /// The stable runtime directory of this user on the host, for the effective user.
 pub(crate) fn runtime_dir() -> PathBuf {
     Path::new("/run/user").join(rustix::process::geteuid().as_raw().to_string())
-}
-
-pub(crate) fn command(program: &str) -> Command {
-    let mut cmd = Command::new(fastgate_base::executable::program(program));
-    let runtime = runtime_dir();
-    let bus = runtime.join("bus");
-    if bus.exists() {
-        // Recovery can run from a login with a different environment from the creator.
-        cmd.env("XDG_RUNTIME_DIR", runtime).env(
-            "DBUS_SESSION_BUS_ADDRESS",
-            format!("unix:path={}", bus.display()),
-        );
-    }
-    cmd
 }
 
 /// A user manager that can supply the cgroup identity used to retire a runner slice.
@@ -87,13 +80,12 @@ pub(crate) fn guarded() -> Result<GuardedManager, String> {
 
 pub(crate) fn guarded_until(deadline: Instant) -> Result<GuardedManager, String> {
     let dir = manager_dir()?;
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    reachable(&dir, runtime.as_deref())?;
+    reachable(&dir, &manager_runtime())?;
     // The existing root slice exposes the same property as the transient slices.
     // Query the running manager before any claim is recorded or any unit is submitted.
     let required = "the memory guard requires systemd 251 or newer with ControlGroupId";
     let reply = properties(
-        &mut command("systemctl"),
+        &mut user_command("systemctl"),
         "-.slice",
         &["ControlGroupId"],
         deadline,
@@ -107,9 +99,7 @@ pub(crate) fn guarded_until(deadline: Instant) -> Result<GuardedManager, String>
 
 /// Whether the manager at `dir` can be reached through the bus in `runtime` and delegates the
 /// controllers the slices need.
-fn reachable(dir: &Path, runtime: Option<&Path>) -> Result<(), String> {
-    let runtime =
-        runtime.ok_or("XDG_RUNTIME_DIR is not set, so the user manager's bus cannot be found")?;
+fn reachable(dir: &Path, runtime: &Path) -> Result<(), String> {
     let bus = runtime.join("bus");
     if !bus.exists() {
         return Err(format!(
@@ -130,22 +120,23 @@ fn reachable(dir: &Path, runtime: Option<&Path>) -> Result<(), String> {
     Ok(())
 }
 
-/// The cgroup of this user's systemd manager, below the cgroup root, for the real user: under it
-/// lives every slice the queue makes.
+/// The cgroup of this user's systemd manager, below the cgroup root: under it lives every slice
+/// the queue makes.
 pub fn manager_cgroup_path() -> String {
-    let uid = rustix::process::getuid().as_raw();
+    let uid = rustix::process::geteuid().as_raw();
     format!("/user.slice/user-{uid}.slice/user@{uid}.service")
 }
 
 /// Whether this user has a systemd user manager that can make scopes: `systemd-run` is on the
 /// path, and the manager's private socket exists.
 pub fn available() -> bool {
-    manager_runtime().join("systemd/private").exists() && on_path("systemd-run")
+    state().unwrap_or(false)
 }
 
 /// As [`available`], or why the manager's socket could not be checked, for a reader that must
 /// not take an unread answer for "no".
 pub fn state() -> Result<bool, String> {
+    account()?;
     let socket = manager_runtime().join("systemd/private");
     let present = socket
         .try_exists()
@@ -153,38 +144,50 @@ pub fn state() -> Result<bool, String> {
     Ok(present && on_path("systemd-run"))
 }
 
-/// `program`, able to reach the user manager. systemd's tools find the manager only through
-/// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
+/// `program`, a client such as `systemctl` or `busctl` that asks the user manager and starts no
+/// payload. It looks only in the folder [`manager_runtime`] gives, because it loses the variables
+/// that lead it elsewhere: an inherited bus address, and the switch that makes `systemctl` use that
+/// address instead of the manager's own socket. All clients of one proof then ask one manager.
 pub fn user_command(program: &str) -> Command {
     let mut cmd = Command::new(fastgate_base::executable::program(program));
-    cmd.env("XDG_RUNTIME_DIR", manager_runtime());
+    cmd.env(RUNTIME, manager_runtime())
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
+        .env_remove("SYSTEMCTL_FORCE_BUS");
     cmd
 }
 
-/// Gives a scope's command the caller's own `XDG_RUNTIME_DIR` when [`user_command`] replaced it
-/// for systemd.
-pub fn keep_runtime(cmd: &mut Command) {
-    if let Some(own) = std::env::var_os("XDG_RUNTIME_DIR")
-        && Path::new(&own) != manager_runtime()
-    {
-        let mut set = OsString::from("--setenv=XDG_RUNTIME_DIR=");
-        set.push(own);
-        cmd.arg(set);
-    }
+const RUNTIME: &str = "XDG_RUNTIME_DIR";
+
+/// Carries the payload's own `XDG_RUNTIME_DIR` past `systemd-run`, which needs the manager's.
+const CARRIED_RUNTIME: &str = "FASTGATE_GUARD_RUNTIME";
+
+/// The bash line that gives a payload back the `XDG_RUNTIME_DIR` that [`start_scope`] carried, or
+/// none when it had none.
+pub(crate) const RESTORE_RUNTIME: &str = "if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME";
+
+/// Points `cmd`, a `systemd-run --scope` with its environment already set, at the user manager. The
+/// payload inherits that environment, so its startup shell must run [`RESTORE_RUNTIME`].
+pub(crate) fn start_scope(cmd: &mut Command) {
+    let set = cmd.get_envs().find(|(name, _)| *name == RUNTIME);
+    let own = match set {
+        Some((_, value)) => value.map(ToOwned::to_owned),
+        None => std::env::var_os(RUNTIME),
+    };
+    match own {
+        Some(own) => cmd.env(CARRIED_RUNTIME, own),
+        None => cmd.env_remove(CARRIED_RUNTIME),
+    };
+    cmd.env(RUNTIME, manager_runtime());
 }
 
-/// The runtime folder of this user's systemd manager: `XDG_RUNTIME_DIR` when the manager's socket
-/// is there, and systemd's own place for the real user otherwise.
+/// The runtime folder of this user's systemd manager. In a test build `FG_TEST_MANAGER` can name
+/// another one, such as a fake bus's. No other build reads that variable.
 pub fn manager_runtime() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        Some(dir) if dir.join("systemd/private").exists() => dir,
-        _ => real_runtime_dir(),
+    #[cfg(any(test, feature = "test-scratch"))]
+    if let Some(dir) = std::env::var_os("FG_TEST_MANAGER") {
+        return dir.into();
     }
-}
-
-/// Where systemd keeps the real user's runtime files when `XDG_RUNTIME_DIR` is unset.
-pub fn real_runtime_dir() -> PathBuf {
-    PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
+    runtime_dir()
 }
 
 fn on_path(program: &str) -> bool {
@@ -197,12 +200,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_manager_clients_use_the_resolved_program_and_keep_explicit_paths() {
+    fn a_manager_client_uses_the_resolved_program_and_keeps_explicit_paths() {
         for name in ["systemctl", "busctl", "systemd-run", "/fixture/busctl"] {
             let expected = fastgate_base::executable::program(name);
-            assert_eq!(command(name).get_program(), expected.as_os_str());
             assert_eq!(user_command(name).get_program(), expected.as_os_str());
         }
+    }
+
+    #[test]
+    fn a_manager_client_drops_every_variable_that_leads_to_another_manager() {
+        let cmd = user_command("systemctl");
+        let env: Vec<_> = cmd.get_envs().collect();
+        for name in ["DBUS_SESSION_BUS_ADDRESS", "SYSTEMCTL_FORCE_BUS"] {
+            assert!(env.contains(&(name.as_ref(), None)), "{name}: {env:?}");
+        }
+        let runtime = manager_runtime();
+        assert!(env.contains(&(RUNTIME.as_ref(), Some(runtime.as_os_str()))));
     }
 
     /// A cgroup tree with user 1000's manager delegating `controllers`.
@@ -226,33 +239,42 @@ mod tests {
         let (root, manager) = tree("cpu memory pids");
         let session = "0::/user.slice/user-1000.slice/session-3.scope\n";
         assert_eq!(
-            find_manager(root.path(), Some(session), Some(1000)),
+            find_manager(root.path(), Some(session), 1000),
             Ok(manager.clone())
         );
         let started = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n";
-        assert_eq!(find_manager(root.path(), Some(started), None), Ok(manager));
+        assert_eq!(find_manager(root.path(), Some(started), 1000), Ok(manager));
         assert!(
-            find_manager(root.path(), Some(session), None).is_err(),
-            "no user ID"
-        );
-        assert!(
-            find_manager(root.path(), Some(session), Some(1001)).is_err(),
+            find_manager(root.path(), Some(session), 1001).is_err(),
             "another user's manager is not there"
         );
+    }
+
+    /// `sudo` keeps the caller's cgroup, so user 1001 runs below user 1000's manager. A unit of
+    /// 1001 that is missing there proves nothing.
+    #[test]
+    fn a_process_below_another_users_manager_finds_its_own_or_none() {
+        let (root, _) = tree("cpu memory pids");
+        let below = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n";
+        assert!(find_manager(root.path(), Some(below), 1001).is_err());
+        let own = root
+            .path()
+            .join("user.slice/user-1001.slice/user@1001.service");
+        std::fs::create_dir_all(&own).expect("mkdir");
+        assert_eq!(find_manager(root.path(), Some(below), 1001), Ok(own));
     }
 
     #[test]
     fn a_manager_is_reachable_only_through_its_bus_and_with_both_controllers() {
         let (_root, manager) = tree("cpu memory pids");
         let runtime = tempfile::tempdir().expect("temp");
-        let no_bus = reachable(&manager, Some(runtime.path())).expect_err("no bus");
+        let no_bus = reachable(&manager, runtime.path()).expect_err("no bus");
         assert!(no_bus.contains("cannot be reached"), "{no_bus}");
-        assert!(reachable(&manager, None).is_err(), "no runtime folder");
         std::fs::write(runtime.path().join("bus"), "").expect("bus");
-        assert_eq!(reachable(&manager, Some(runtime.path())), Ok(()));
+        assert_eq!(reachable(&manager, runtime.path()), Ok(()));
         let (_r, partial) = tree("cpu memory");
         assert!(
-            reachable(&partial, Some(runtime.path())).is_err(),
+            reachable(&partial, runtime.path()).is_err(),
             "no pids controller"
         );
     }

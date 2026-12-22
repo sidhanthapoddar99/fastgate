@@ -4,6 +4,7 @@ pub(super) mod compile_error;
 mod loader;
 
 use super::ids::rust_binary_id;
+use super::shared::turn::Funded;
 use super::{DocPackage, incomplete, remaining};
 use crate::jobs::Funding;
 use crate::metadata::Query;
@@ -16,7 +17,7 @@ use fastgate_reuse::compiled::CompiledInputs;
 use fastgate_run::contract::{Executed, RunCtx, SharedBuild};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
-use fastgate_run::process::Captured;
+use fastgate_run::process::{Apart, Captured, Launcher};
 use fastgate_workspace::config::RustBuild;
 use serde::Deserialize;
 use serde_json::Value;
@@ -307,11 +308,11 @@ pub(super) fn build(
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
-    let funding = funding.and_then(Funding::outside_group);
     alone(ctx, settings, planned, (member, stream, funding))
 }
 
-/// A build of the target's own packages, as wide as the run funds it when its output folder does.
+/// A build of the target's own packages, in its turn among the run's builds and as wide as the run's
+/// memory allows.
 fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
@@ -333,7 +334,7 @@ fn alone(
         ctx,
         &placed,
         &extra_env,
-        (funding, None),
+        funding,
         (Some(member), stream),
         (metadata, (&target_dir, &build_dir)),
         planned.compiler,
@@ -422,7 +423,7 @@ pub(super) fn guarded_build(
     ctx: &RunCtx<'_>,
     argv: &[String],
     extra_env: &[(String, String)],
-    funding: (Option<&Funding>, Option<&str>),
+    funding: Option<&Funding>,
     (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
     (metadata, folders): (&Metadata, (&Path, &Path)),
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
@@ -432,13 +433,9 @@ pub(super) fn guarded_build(
     use crate::stale_guard::{MAX_CALLS, Session};
     use std::sync::{Arc, Mutex, PoisonError};
 
-    // Acquire Call 1's funding lock BEFORE probing `rustc -vV` or taking Step 1's snapshot so a
-    // group member that already marked itself in the folder ledger never stalls before acquiring
-    // the build lock and Step 1 always observes the prior funded build's settled records.
-    let first_funded = match member {
-        Some(member) => super::shared::funding::fund(ctx, funding, member, deadline)?,
-        None => super::shared::funding::Funded::own(),
-    };
+    // Call 1 takes the run's turn before it probes `rustc -vV` and takes Step 1's snapshot, so
+    // Step 1 always observes the settled records of the build before it.
+    let first = funded(ctx, funding, member, deadline)?;
     let collect_observed = !matches!(
         ctx.builder_compiler,
         fastgate_run::contract::BuilderCompiler::Skip
@@ -497,15 +494,13 @@ pub(super) fn guarded_build(
         guard.observe_output(rest);
         guard.record_after_cargo_exit();
     };
-    let mut captured = run_with_funded(
-        ctx,
-        argv,
-        extra_env,
-        first_funded,
-        filtered.as_ref(),
-        Some(&on_exit),
-        deadline,
-    )?;
+    let compiled = |funded, stream: Option<&Stream<'_>>, on_exit: &dyn Fn(&Captured)| {
+        let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
+        let on_exit = Some(on_exit);
+        ctx.launcher
+            .building(|| run_build(ctx, argv, extra_env, funded, deadline, stream, on_exit))
+    };
+    let mut captured = compiled(first, filtered.as_ref(), &on_exit)?;
 
     // During retries, keep the quiet gate if early cases from earlier trusted units may be
     // running, but forward no output lines so no untrusted unit can start early cases.
@@ -532,23 +527,19 @@ pub(super) fn guarded_build(
         let again = guard().next_call(
             call_num,
             &mut retry_lock,
-            |session| super::shared::hold(ctx, &session.retry_lock_path(), member, None, deadline),
-            || deadline,
+            |session| {
+                let limit = (deadline, std::thread::sleep as fn(std::time::Duration));
+                super::shared::wait_for(ctx, &session.retry_lock_path(), member, None, limit)
+            },
+            || super::clock::real(deadline),
             |why| incomplete(ctx, why),
             |note| ctx.launcher.note(note),
         )?;
         if !again {
             break;
         }
-        captured = run_funded_build(
-            ctx,
-            argv,
-            extra_env,
-            funding,
-            (member, retry_stream.as_ref()),
-            Some(&on_retry_exit),
-            deadline,
-        )?;
+        let again = funded(ctx, funding, member, deadline)?;
+        captured = compiled(again, retry_stream.as_ref(), &on_retry_exit)?;
     }
 
     let mut guard = guard();
@@ -562,53 +553,19 @@ pub(super) fn guarded_build(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_funded_build(
+/// Waits for the turn and the memory of a build that lends `member`'s slots meanwhile. A build with
+/// no member is the only one of its run.
+fn funded(
     ctx: &RunCtx<'_>,
-    argv: &[String],
-    extra_env: &[(String, String)],
-    funding: (Option<&Funding>, Option<&str>),
-    (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
-    on_cargo_exit: Option<&dyn Fn(&Captured)>,
+    funding: Option<&Funding>,
+    member: Option<&super::pool::slots::Member>,
     deadline: Instant,
-) -> fastgate_diag::Result<Captured> {
-    let funded = match member {
-        Some(member) => super::shared::funding::fund(ctx, funding, member, deadline)?,
-        None => super::shared::funding::Funded::own(),
-    };
-    run_with_funded(
-        ctx,
-        argv,
-        extra_env,
-        funded,
-        stream,
-        on_cargo_exit,
-        deadline,
-    )
-}
-
-fn run_with_funded(
-    ctx: &RunCtx<'_>,
-    argv: &[String],
-    extra_env: &[(String, String)],
-    funded: super::shared::funding::Funded,
-    stream: Option<&Stream<'_>>,
-    on_cargo_exit: Option<&dyn Fn(&Captured)>,
-    deadline: Instant,
-) -> fastgate_diag::Result<Captured> {
-    let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
-    ctx.launcher.building(|| {
-        capture_streamed_with_hook(
-            ctx,
-            argv,
-            extra_env,
-            funded,
-            deadline,
-            MAX_OUTPUT,
-            stream,
-            on_cargo_exit,
-        )
-    })
+) -> fastgate_diag::Result<Funded> {
+    use super::shared::turn::{fund, whole_run};
+    match member {
+        Some(member) => fund(ctx, funding, whole_run(ctx), Some(member), deadline),
+        None => Ok(Funded::own()),
+    }
 }
 
 impl BuildMessages {
@@ -981,7 +938,7 @@ pub(super) fn asking_only(env: &[(String, String)]) -> Vec<(String, String)> {
     env.iter().cloned().chain(kept).collect()
 }
 
-/// Runs a Cargo command with `env` added to the target's variables and waits for its whole tree.
+/// Asks a tool with `env` added to the target's variables, and waits for the target's whole tree.
 pub(super) fn capture(
     ctx: &RunCtx<'_>,
     args: &[String],
@@ -991,111 +948,72 @@ pub(super) fn capture(
 ) -> fastgate_diag::Result<Captured> {
     let env = asking_only(env);
     let result = super::lock_wait::watched(ctx, |watch| {
+        let left = remaining(ctx, deadline)?;
         ctx.launcher
-            .run_bounded(args, &env, remaining(ctx, deadline)?, bytes, None, watch)
+            .run_bounded(args, &env, left, bytes, None, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
-        return Err(incomplete(ctx, "a Cargo command left a process running"));
+        return Err(incomplete(ctx, LEFT));
     }
     Ok(result)
 }
 
+const LEFT: &str = "a Cargo command left a process running";
+
 /// Cargo's stdout as it arrives, for a target that starts cases while Cargo still builds, with
-/// the gate that keeps those cases apart from Cargo's retirement.
+/// the gate that holds those cases back where Cargo cannot be shown gone apart from them.
 pub(super) struct Stream<'q> {
     pub watch: Watch,
     pub quiet: &'q super::pool::quiet::Quiet,
 }
 
-/// [`capture`] as `funded` funds it, with each piece of Cargo's stdout also shown to `stream` as
-/// it arrives. Once Cargo exits, no case or listing starts and the cases that run are waited for,
-/// until the deadline, because the proof that Cargo's processes retired covers the target's whole
-/// process tree.
-pub(super) fn capture_streamed(
+/// Runs one Cargo build as `funded` funds it, at a lower priority than the run's cases. Each piece
+/// of its stdout is also shown to `stream` as it arrives, and `on_exit` sees a Cargo that ended by
+/// itself. What it was funded with goes back once its processes are gone, and only then.
+pub(super) fn run_build(
     ctx: &RunCtx<'_>,
     args: &[String],
     extra_env: &[(String, String)],
-    funded: super::shared::funding::Funded,
+    mut funded: Funded,
     deadline: Instant,
-    bytes: usize,
     stream: Option<&Stream<'_>>,
+    on_exit: Option<&dyn Fn(&Captured)>,
 ) -> fastgate_diag::Result<Captured> {
-    capture_streamed_with_hook(ctx, args, extra_env, funded, deadline, bytes, stream, None)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn capture_streamed_with_hook(
-    ctx: &RunCtx<'_>,
-    args: &[String],
-    extra_env: &[(String, String)],
-    funded: super::shared::funding::Funded,
-    deadline: Instant,
-    bytes: usize,
-    stream: Option<&Stream<'_>>,
-    on_cargo_exit: Option<&dyn Fn(&Captured)>,
-) -> fastgate_diag::Result<Captured> {
+    let _runs = super::clock::running();
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
-    let began = Instant::now();
-    let ended = |captured: &fastgate_diag::Result<Captured>| {
-        if let (Some(Placement::Lane(lane)), Some(_)) = (ctx.placement, on_cargo_exit) {
-            let passed = |done: &Captured| done.end.exit == Some(0) && !done.end.killed;
-            let passed = captured.as_ref().is_ok_and(passed);
-            crate::builds::lane::built(lane, began.elapsed(), passed);
-        }
-    };
-    let Some(stream) = stream else {
-        // `capture` ends in an error whenever Cargo's tree is not shown retired.
-        let captured = capture(ctx, args, &env, deadline, bytes);
-        ended(&captured);
-        match &captured {
-            Ok(result) if !result.end.killed => {
-                if let Some(hook) = on_cargo_exit {
-                    hook(result);
-                }
-            }
-            Err(_) => funded.keep(),
-            _ => {}
-        }
-        return captured;
-    };
     let env = asking_only(&env);
-    let result = super::lock_wait::watched(ctx, |watch| {
-        ctx.launcher.run_bounded(
-            args,
-            &env,
-            remaining(ctx, deadline)?,
-            bytes,
-            Some(std::sync::Arc::clone(&stream.watch)),
-            watch,
-        )
-    });
-    ended(&result);
-    let result = match result {
-        Ok(result) => result,
-        Err(why) => {
-            funded.keep();
-            return Err(why);
+    let run = |launcher: &Launcher| {
+        let began = Instant::now();
+        let ran = super::lock_wait::watched(ctx, |watch| {
+            let shown = stream.map(|stream| std::sync::Arc::clone(&stream.watch));
+            let left = remaining(ctx, deadline)?;
+            launcher.run_build(args, &env, left, MAX_OUTPUT, shown, watch)
+        });
+        let ended = ran.as_ref().ok().filter(|ran| !ran.end.killed);
+        if let Some(on_exit) = on_exit {
+            if let Some(Placement::Lane(lane)) = ctx.placement {
+                let passed = ended.is_some_and(|ran| ran.end.exit == Some(0));
+                crate::builds::lane::built(lane, began.elapsed(), passed);
+            }
+            ended.into_iter().for_each(on_exit);
         }
+        ran
     };
-    if !result.end.killed
-        && let Some(hook) = on_cargo_exit
-    {
-        hook(&result);
-    }
-    let funded = funded.after(&result.end);
-    let (closed, _) = stream.quiet.close(deadline);
-    let retired = ctx.launcher.freeze();
+    let mut closed = None;
+    let alone = || closed = stream.map(|stream| stream.quiet.close(deadline));
+    let until = super::clock::real(deadline);
+    funded.launching();
+    let Apart { ran, retired } = ctx.launcher.apart(until, run, alone);
     drop(closed);
-    if let Some(funded) = funded
-        && !matches!(retired, Ok(Retire::Clean))
-    {
-        funded.keep();
+    if let Err(why) = funded.settle(&retired) {
+        return Err(incomplete(ctx, why));
     }
+    let ran = ran?;
     if retired? != Retire::Clean {
-        return Err(incomplete(ctx, "a Cargo command left a process running"));
+        return Err(incomplete(ctx, LEFT));
     }
-    Ok(result)
+    Ok(ran)
 }
 
 pub(super) fn log_lines(ctx: &RunCtx<'_>, bytes: &[u8]) {

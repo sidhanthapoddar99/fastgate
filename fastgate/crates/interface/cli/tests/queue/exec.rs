@@ -4,6 +4,7 @@ use super::*;
 use crate::common::interrupt::RefusedStop;
 use crate::common::{assert_json_exit, code, conforms, stderr, stdout, write, write_script};
 use fastgate_base::RunId;
+use fastgate_fake_systemd::{FakeSystemd, Gate, Rule};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -58,44 +59,33 @@ fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
     }
     let s = sample();
     let root = s.dir.path();
-    let shim = root.join("busctl");
-    write_script(
-        &shim,
-        r#"#!/bin/sh
-case " $* " in
-  *' StartTransientUnit '*)
-    PATH="$FG_REAL_PATH" busctl "$@" || exit $?
-    touch created
-    for attempt in $(seq 1 300); do
-      if [ -f release-create ]; then exit 0; fi
-      sleep 0.02
-    done
-    exit 42 ;;
-esac
-PATH="$FG_REAL_PATH" exec busctl "$@"
-"#,
-    );
-    let real = std::env::var("PATH").expect("PATH");
-    let path = format!("{}:{real}", root.display());
+    // The manager carries out the create, and its reply waits for the test.
+    let (created, release) = (root.join("created"), Gate::new());
+    let held = release.clone();
+    let bus = FakeSystemd::start_in(
+        &s.runtime(),
+        vec![Rule::on("StartTransientUnit").after(move |_| {
+            std::fs::write(&created, "").expect("mark the create");
+            held.wait_for(Duration::from_secs(6));
+        })],
+    )
+    .expect("fake systemd bus");
     let out = interrupt_at_barrier(
-        s.command()
-            .args([
-                "queue",
-                "exec",
-                "--json",
-                "--edit",
-                "--run",
-                "setup-interrupt",
-                "--memory",
-                "64MiB",
-                "--",
-                "touch",
-                "payload-ran",
-            ])
-            .env("PATH", path)
-            .env("FG_REAL_PATH", real),
+        bus.point(s.command().args([
+            "queue",
+            "exec",
+            "--json",
+            "--edit",
+            "--run",
+            "setup-interrupt",
+            "--memory",
+            "64MiB",
+            "--",
+            "touch",
+            "payload-ran",
+        ])),
         &root.join("created"),
-        || std::fs::write(root.join("release-create"), "").expect("release the manager response"),
+        || release.open(),
     );
     assert_eq!(code(&out), 130, "{}{}", stdout(&out), stderr(&out));
     let doc: Value = serde_json::from_slice(&out.stdout).expect("one report");
@@ -711,6 +701,54 @@ fn a_repository_with_no_config_is_a_project_too() {
             .is_empty(),
         "{doc}"
     );
+}
+
+/// fastgate names the manager's own runtime folder to systemd's clients. The payload of `queue exec`
+/// and a run's target must still see exactly what the caller had, a missing variable included.
+#[test]
+fn a_payload_gets_the_callers_runtime_folder_and_bus_unchanged() {
+    if crate::common::guard_off() {
+        return;
+    }
+    const SHOW: &str = r#"printf '%s|%s|%s' "${XDG_RUNTIME_DIR-unset}" "${DBUS_SESSION_BUS_ADDRESS-unset}" "${FASTGATE_GUARD_RUNTIME-gone}""#;
+    let s = sample();
+    let shown = s.home.path().join("shown");
+    s.write("show.sh", &format!("{SHOW} > '{}'\n", shown.display()));
+    s.write(
+        "fastgate.toml",
+        &crate::common::bounded("[target.t]\nrunner = 'command'\ncommand = ['sh', 'show.sh']\n"),
+    );
+    let bus = "unix:path=/payload/bus";
+    for (own, address) in [
+        (None, Some(bus)),
+        (Some(""), None),
+        (Some("/payload/runtime"), Some(bus)),
+    ] {
+        let runtime = own.unwrap_or("unset");
+        let run = |args: &[&str]| {
+            let mut cmd = s.command();
+            cmd.args(args);
+            for (name, value) in [
+                ("XDG_RUNTIME_DIR", own),
+                ("DBUS_SESSION_BUS_ADDRESS", address),
+            ] {
+                match value {
+                    Some(value) => cmd.env(name, value),
+                    None => cmd.env_remove(name),
+                };
+            }
+            assert_json_exit(&cmd.output().expect("fastgate runs"), 0)
+        };
+        let doc = run(&[
+            "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", SHOW,
+        ]);
+        let want = format!("{runtime}|{}|gone", address.unwrap_or("unset"));
+        assert_eq!(read_log(&doc, &doc["exec"]["output"]).trim(), want, "exec");
+        let doc = run(&["run", "--json", "--no-cache"]);
+        let seen = std::fs::read_to_string(&shown).unwrap_or_else(|e| panic!("{e}\n{doc}"));
+        // A run keeps the login session's variables, such as its bus, from every target.
+        assert_eq!(seen, format!("{runtime}|unset|gone"), "a target");
+    }
 }
 
 #[test]

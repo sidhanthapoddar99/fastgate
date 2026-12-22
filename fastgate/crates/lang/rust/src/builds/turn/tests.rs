@@ -1,0 +1,248 @@
+use super::*;
+
+const GIB: u64 = 1 << 30;
+
+fn turns(memory: u64) -> (tempfile::TempDir, Folder, Turns) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let run = Folder::claim(&dir.path().join("run")).expect("claimed");
+    let turns = Turns::open(&run, Allowance { memory, most: None }).expect("made");
+    (dir, run, turns)
+}
+
+/// Whether a launch of 3 GiB, more than a build leaves beside it, must wait.
+fn full(turns: &Turns) -> bool {
+    let grant = turns.launch("other", 3 * GIB).expect("an answer");
+    let full = grant.is_none();
+    grant
+        .into_iter()
+        .for_each(|grant| grant.end().expect("given back"));
+    full
+}
+
+#[test]
+fn a_grant_goes_back_by_its_end_and_a_kept_one_stops_the_run() {
+    let (_dir, run, turns) = turns(4 * GIB);
+    let build = turns.line("a", 0).ready(8).unwrap().expect("all is free");
+    assert_eq!(build.jobs(), Some(1), "it leaves room for one case");
+    assert!(full(&turns));
+    build.end().unwrap();
+    assert!(!full(&turns));
+    let build = turns.line("a", 0).ready(8).unwrap().expect("free again");
+    let why = build.keep("its call's processes could not be shown gone");
+    assert_eq!(
+        why,
+        "the memory of `a` stays charged: its call's processes could not be shown gone"
+    );
+    let unlike = Allowance {
+        memory: 0,
+        most: None,
+    };
+    let other = Turns::open(&run, unlike).expect("another worker's view");
+    let refused = other
+        .launch("b", GIB)
+        .expect_err("nothing of the run starts");
+    assert_eq!(refused, why, "the table says whose memory and why");
+}
+
+/// A grant that a path drops gave no proof that its processes are gone.
+#[test]
+fn a_dropped_grant_stops_the_run() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let case = turns.launch("a", GIB).unwrap().expect("free");
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(case)));
+    assert_eq!(
+        dropped.is_err(),
+        cfg!(debug_assertions),
+        "a debug build stops there"
+    );
+    let why = turns.launch("b", GIB).expect_err("nothing starts");
+    assert!(why.contains("dropped without proof"), "{why}");
+}
+
+/// A case that already waits for memory when another holder's processes cannot be shown gone ends
+/// at its next look, not at its time limit.
+#[test]
+fn a_wait_under_way_ends_when_a_grant_is_kept() {
+    let (_dir, _run, turns) = turns(3 * GIB);
+    let build = turns.line("a", 0).ready(1).unwrap().expect("free");
+    let (asked, ask) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| {
+            let mut first = true;
+            loop {
+                turns.waits("memory")?;
+                if turns.launch("b", 2 * GIB)?.is_some() {
+                    return Ok(());
+                }
+                if std::mem::take(&mut first) {
+                    asked.send(()).expect("the test listens");
+                }
+                std::thread::yield_now();
+            }
+        });
+        ask.recv().expect("it waits");
+        let why = build.keep("a doctest call could not be shown gone");
+        let ended: Result<(), String> = waiter.join().expect("no panic");
+        assert_eq!(ended, Err(why));
+    });
+}
+
+/// A return that cannot be written leaves the memory charged with no one to free it, so this
+/// process stops, even once the table can be written again.
+#[cfg(unix)]
+#[test]
+fn a_return_that_cannot_be_written_stops_this_process() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let case = turns.launch("a", GIB).unwrap().expect("free");
+    let folder = turns.folder.path().to_owned();
+    let set = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+    set(0o500).expect("read only");
+    let writable = std::fs::write(folder.join("probe"), b"").is_ok();
+    let ended = case.end();
+    set(0o700).expect("writable again");
+    if writable {
+        // An account that ignores permissions cannot stage this failure.
+        return;
+    }
+    let why = ended.expect_err("the return was not written");
+    assert!(why.contains("could not be given back"), "{why}");
+    assert_eq!(
+        turns.waits("a slot"),
+        Err(why),
+        "every later wait of it ends"
+    );
+}
+
+#[test]
+fn a_build_that_gives_up_leaves_the_line_and_the_turn() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let case = turns.launch("b", 3 * GIB).unwrap().expect("free");
+    let mut first = turns.line("a", 0);
+    assert!(first.ready(8).unwrap().is_none(), "it waits for the case");
+    let mut second = turns.line("c", 1);
+    assert!(second.ready(1).unwrap().is_none(), "a has the turn");
+    drop(first);
+    case.end().unwrap();
+    assert!(
+        second.ready(1).unwrap().expect("its turn").end().is_ok(),
+        "the turn went on to c"
+    );
+}
+
+/// A second process of the run opens the same table, and a loss ends it for both.
+#[test]
+fn a_loss_is_final_for_everyone() {
+    let (_dir, run, turns) = turns(4 * GIB);
+    let unlike = Allowance {
+        memory: 0,
+        most: None,
+    };
+    let other = Turns::open(&run, unlike).expect("the same table");
+    assert!(!full(&other));
+    turns
+        .settle("a", Some("its processes may still run"))
+        .unwrap();
+    turns.settle("a", None).unwrap();
+    let refused = other.launch("b", GIB).expect_err("nothing starts");
+    assert_eq!(refused, "its processes may still run");
+}
+
+#[test]
+fn a_table_that_cannot_be_trusted_is_an_error() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let text = |turns: &Turns| turns.folder.read(TABLE).unwrap().expect("a table");
+    let good = String::from_utf8(text(&turns)).expect("text");
+    for bad in ["", "{", &good.replacen("\"version\":1", "\"version\":2", 1)] {
+        turns.folder.replace(TABLE, bad.as_bytes()).unwrap();
+        assert!(turns.launch("a", GIB).is_err(), "{bad}");
+        assert!(turns.line("a", 0).ready(1).is_err(), "{bad}");
+    }
+    turns.folder.remove(TABLE).unwrap();
+    assert!(turns.launch("a", GIB).is_err());
+}
+
+/// Threads of two workers take and give back at once, and never more than there is.
+#[test]
+fn many_at_once_never_hold_more_than_the_memory() {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let (now, most) = (AtomicU64::new(0), AtomicU64::new(0));
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let (turns, now, most) = (&turns, &now, &most);
+            scope.spawn(move || {
+                let member = if n % 2 == 0 { "a" } else { "b" };
+                for _ in 0..25 {
+                    let grant = loop {
+                        if let Some(grant) = turns.launch(member, GIB).unwrap() {
+                            break grant;
+                        }
+                        std::thread::yield_now();
+                    };
+                    most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+                    now.fetch_sub(1, SeqCst);
+                    grant.end().unwrap();
+                }
+            });
+        }
+    });
+    assert!(most.load(SeqCst) <= 4);
+    let all = turns.launch("c", 4 * GIB).unwrap().expect("all is back");
+    all.end().unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn whoever_holds_a_grant_may_not_wait() {
+    let (_dir, _run, turns) = turns(4 * GIB);
+    let panics = || std::panic::catch_unwind(|| turns.waits("a slot")).is_err();
+    let case = turns.launch("a", GIB).unwrap().expect("free");
+    let build = turns.line("a", 0).ready(1).unwrap().expect("free");
+    assert!(panics());
+    case.end().unwrap();
+    assert!(panics(), "it still holds the build");
+    std::thread::scope(|scope| {
+        let other = scope.spawn(|| turns.waits("a slot"));
+        assert_eq!(other.join().expect("no panic"), Ok(()));
+    });
+    build.end().unwrap();
+    assert!(!panics());
+}
+
+/// It would wait for what its own processes hold.
+#[test]
+fn a_worker_that_kept_a_grant_waits_for_nothing_more() {
+    let (_dir, _run, first) = turns(4 * GIB);
+    let (_dir, _run, other) = turns(4 * GIB);
+    let build = first.line("a", 0).ready(1).unwrap().expect("free");
+    let kept = build.keep("its processes may still run");
+    assert_eq!(first.waits("a slot"), Err(kept), "it ends");
+    assert_eq!(other.waits("a slot"), Ok(()), "another run goes on");
+}
+
+/// A refusal is read without the table's lock, so a stuck writer that holds it delays no look.
+#[test]
+fn a_refusal_is_read_while_a_writer_holds_the_lock() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let run = Folder::claim(&dir.path().join("run")).expect("the run's folder");
+    let turns = Turns::open(
+        &run,
+        Allowance {
+            memory: 4 << 30,
+            most: None,
+        },
+    )
+    .expect("the table");
+    assert_eq!(turns.refusal(), Ok(None));
+    turns
+        .settle("a", Some("its processes were not shown gone"))
+        .unwrap();
+    let _writer = turns.lock().expect("the lock");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        turns.refusal(),
+        Ok(Some("its processes were not shown gone".into()))
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}

@@ -21,7 +21,7 @@ fn a_new_member_holds_its_slots_so_nobody_borrows_them() {
     assert!(b.borrow().is_none(), "a builds or lists on its own slots");
     a.give(1);
     let lent = b.borrow().expect("a lends slot 1");
-    assert!(lent.usable());
+    assert!(b.usable(&lent));
     assert!(
         b.borrow().is_none(),
         "slot 0 is still a's and slot 1 is taken"
@@ -76,7 +76,7 @@ fn a_member_that_wants_a_slot_lends_nothing() {
     let lent = b.borrow().expect("an idle member lends");
     a.wants(true);
     assert!(
-        !lent.usable(),
+        !b.usable(&lent),
         "no case starts on it once a has one waiting"
     );
     drop(lent);
@@ -95,12 +95,12 @@ fn a_member_taking_its_slot_back_lets_no_new_case_start_on_it() {
     );
     a.give_all();
     let lent = b.borrow().expect("lent");
-    assert!(lent.usable());
+    assert!(b.usable(&lent));
     std::thread::scope(|scope| {
         let taking = scope.spawn(|| a.take_all());
         std::thread::sleep(Duration::from_millis(50));
         assert!(
-            !lent.usable(),
+            !b.usable(&lent),
             "the borrower starts no further case on a slot its owner takes back"
         );
         assert_eq!(
@@ -138,13 +138,70 @@ fn a_member_takes_its_slot_back_once_the_lent_case_ends() {
 }
 
 #[test]
-fn taking_a_slot_back_stops_at_the_deadline() {
+fn a_member_goes_on_with_the_first_slot_that_is_back() {
     let dir = pool();
-    let a = member_until(dir.path(), 1, Instant::now() + Duration::from_millis(60));
-    let b = member(dir.path(), 1);
-    a.give(0);
-    let _lent = b.borrow().expect("lent");
-    assert!(!a.take(0));
+    let owner = member(dir.path(), 2);
+    let other = member(dir.path(), 1);
+    owner.give_all();
+    let borrowed = other.borrow().expect("a lent slot");
+    let ready = owner.take_any().expect("a slot");
+    assert_eq!(ready.width, 1, "one of the two still runs a case");
+    assert!(ready._lent.is_none(), "it is the owner's");
+    drop(borrowed);
+    assert!(
+        owner.borrow().is_some(),
+        "the other is free for its owner like any slot of the pool"
+    );
+    assert_eq!(owner.take_any().map(|ready| ready.width), Some(2));
+}
+
+/// Its only slot runs a long case of another member, which has a slot free meanwhile.
+#[test]
+fn a_member_whose_slots_are_all_in_use_goes_on_on_the_free_slot_of_another() {
+    let dir = pool();
+    let (owner, other) = (member(dir.path(), 1), member(dir.path(), 1));
+    owner.give_all();
+    let _long = other.borrow().expect("a lent slot");
+    other.give_all();
+    let ready = owner.take_any().expect("a slot");
+    assert_eq!(ready.width, 1);
+    assert!(ready._lent.is_some_and(|slot| owner.usable(&slot)));
+}
+
+/// A member's own case on its own lent slot makes room as soon as the member takes a slot back.
+#[test]
+fn a_member_that_takes_a_slot_back_starts_no_case_of_its_own_on_its_lent_slots() {
+    let dir = pool();
+    let owner = member(dir.path(), 1);
+    owner.give_all();
+    let early = owner.borrow().expect("its own lent slot");
+    assert!(owner.usable(&early));
+    std::thread::scope(|scope| {
+        let taking = scope.spawn(|| owner.take(0));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!owner.usable(&early));
+        assert!(owner.borrow().is_none());
+        drop(early);
+        assert!(taking.join().expect("taker"));
+    });
+}
+
+/// The case on the lent slot takes longer than the owner may take in all. That time is the
+/// borrower's, and the borrower's own limit ends it.
+#[test]
+fn a_wait_for_a_slot_is_no_part_of_the_members_own_time() {
+    let dir = pool();
+    let owner = member_until(dir.path(), 1, Instant::now() + Duration::from_millis(700));
+    let other = member(dir.path(), 1);
+    owner.give(0);
+    let lent = other.borrow().expect("lent");
+    std::thread::scope(|scope| {
+        let taking = scope.spawn(|| owner.take(0));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!taking.is_finished(), "it still waits");
+        drop(lent);
+        assert!(taking.join().expect("taker"));
+    });
 }
 
 #[test]
@@ -158,7 +215,7 @@ fn a_leaving_member_waits_for_its_lent_slots_and_lends_no_more() {
         std::thread::sleep(Duration::from_millis(50));
         assert!(!leaving.is_finished(), "a waits for the case on its slot");
         assert!(
-            !lent.usable(),
+            !b.usable(&lent),
             "no new case starts on a leaving member's slot"
         );
         assert!(b.borrow().is_none(), "nor on its other slot");
@@ -183,7 +240,10 @@ fn the_runs_spare_slots_are_free_for_a_member_that_joins_later() {
     drop(first);
     assert!(late.borrow().is_some(), "a slot is free once its case ends");
     drop(spare);
-    assert!(!second.usable() && late.borrow().is_none(), "the run ended");
+    assert!(
+        !late.usable(&second) && late.borrow().is_none(),
+        "the run ended"
+    );
 }
 
 #[test]
@@ -254,7 +314,7 @@ fn a_member_lingers_while_a_borrower_that_wants_no_more_runs_on_its_slot() {
         let lingering = scope.spawn(|| a.linger(|| false));
         std::thread::sleep(Duration::from_millis(80));
         let stayed = !lingering.is_finished();
-        let next = lent.usable();
+        let next = b.usable(&lent);
         drop(lent);
         lingering.join().expect("linger");
         assert!(stayed, "a leaves only once b's case is off its slot");
@@ -280,29 +340,6 @@ fn slot_files_name_their_member_and_slot() {
     assert_eq!(slot_name("12-34-0.slot-3"), Some(("12-34-0", 3)));
     assert_eq!(slot_name("12-34-0.member"), None);
     assert_eq!(slot_name("12-34-0.slot-x"), None);
-}
-
-/// A member's mark that its own work runs on its threads is taken once and dropped only when it
-/// leaves, once every slot it lent is back.
-#[test]
-fn a_member_holds_its_mark_until_it_leaves() {
-    let dir = pool();
-    let marks = tempfile::tempdir().expect("marks");
-    let path = marks.path().join("using");
-    let held = || {
-        FileLock::try_exclusive(open_lock_file(&path).expect("file"))
-            .map(drop)
-            .is_err()
-    };
-    let a = member(dir.path(), 1);
-    let take =
-        || FileLock::try_exclusive(open_lock_file(&path).unwrap()).map_err(|e| e.to_string());
-    a.mark(take).expect("marked");
-    assert!(held());
-    a.mark(|| Err("a second mark is never taken".into()))
-        .expect("the first mark stays");
-    assert!(a.leave());
-    assert!(!held(), "the mark goes with the member");
 }
 
 /// A finished member stops lending the moment the run has a target that waits for threads, so its

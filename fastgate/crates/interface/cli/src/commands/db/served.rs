@@ -41,14 +41,13 @@ pub(super) fn shard(loaded: &fastgate_workspace::config::Loaded) -> fastgate_dia
 
 /// The starter still holds the queue grant even if the worker died.
 pub(super) fn finish_workers(lease: &fastgate_queue::Lease) -> Result<(), Failure> {
-    if lease.external_memory() == 0 {
-        return Ok(());
-    }
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
-    fastgate_db::gc::finish_workers(
-        &home.path(fastgate_store::Area::Db),
-        lease,
-        maintain_borrower,
-    )?;
-    Ok(())
+    let db = home.path(fastgate_store::Area::Db);
+    if lease.external_memory() != 0 {
+        fastgate_db::gc::finish_workers(&db, lease, maintain_borrower)?;
+    }
+    match fastgate_db::gc::finish_sessions(&db, lease, maintain_borrower) {
+        failures if failures.is_empty() => Ok(()),
+        failures => Err(failures.into()),
+    }
 }

@@ -3,10 +3,12 @@
 //! the case's own stdout and stderr pipes, then NUL-terminated fields (the cap and the grace in
 //! nanoseconds, the working folder, the argument count and the arguments, the variable count and
 //! each name and value, then where to write what the case opens and the folders that this is
-//! about). The supervisor answers each case with one line: `ok ` and the outcome
-//! line, or `error ` and why it could not supervise the case, after which it ends.
+//! about). The supervisor answers each case with one line: `ok ` and the outcome line, or why it
+//! could not supervise the case, after which it ends: `retired ` when every process the case
+//! started is still shown gone, `error ` when that is not known.
 
 use super::report::{self, Outcome};
+use super::unix::Failed;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, send, sendmsg,
@@ -244,22 +246,37 @@ impl<'a, I: Iterator<Item = &'a [u8]>> Fields<'a, I> {
 }
 
 /// The supervisor's answer for one case.
-pub(super) fn answer(control: &UnixStream, outcome: &io::Result<Outcome>) -> io::Result<()> {
+pub(super) fn answer(control: &UnixStream, outcome: &Result<Outcome, Failed>) -> io::Result<()> {
     let line = match outcome {
         Ok(outcome) => format!("ok {}", outcome.line()),
-        Err(error) => format!("error {}\n", error.to_string().replace(['\n', '\r'], " ")),
+        Err(failed) => {
+            let kind = if failed.retired { "retired" } else { "error" };
+            let why = failed.error.to_string().replace(['\n', '\r'], " ");
+            format!("{kind} {why}\n")
+        }
     };
     send_all(control, line.as_bytes())
 }
 
+/// Why a supervisor gave no outcome, and whether it still showed its case's processes gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Refusal {
+    pub(super) why: String,
+    pub(super) retired: bool,
+}
+
 /// Reads a whole answer line: the case's outcome, or why the supervisor could not give one.
-pub(super) fn read_answer(line: &[u8]) -> io::Result<Result<Outcome, String>> {
+pub(super) fn read_answer(line: &[u8]) -> io::Result<Result<Outcome, Refusal>> {
     if let Some(outcome) = line.strip_prefix(b"ok ") {
         return report::Outcome::parse(outcome).map(Ok);
     }
-    line.strip_prefix(b"error ")
-        .and_then(|why| why.strip_suffix(b"\n"))
-        .map(|why| Err(String::from_utf8_lossy(why).into_owned()))
+    let refusal = |prefix: &[u8], retired| {
+        let why = line.strip_prefix(prefix)?.strip_suffix(b"\n")?;
+        let why = String::from_utf8_lossy(why).into_owned();
+        Some(Err(Refusal { why, retired }))
+    };
+    refusal(b"retired ", true)
+        .or_else(|| refusal(b"error ", false))
         .ok_or_else(|| io::Error::other("invalid case supervisor answer"))
 }
 
@@ -319,14 +336,24 @@ mod tests {
             leaked: false,
             survivors: false,
         };
+        let failed = |retired| Failed {
+            error: io::Error::other("no\nprogram"),
+            retired,
+        };
         answer(&supervisor, &Ok(outcome)).unwrap();
-        answer(&supervisor, &Err(io::Error::other("no\nprogram"))).unwrap();
+        answer(&supervisor, &Err(failed(false))).unwrap();
+        answer(&supervisor, &Err(failed(true))).unwrap();
         drop(supervisor);
         let mut text = Vec::new();
         (&parent).read_to_end(&mut text).unwrap();
         let lines: Vec<_> = text.split_inclusive(|byte| *byte == b'\n').collect();
         assert_eq!(read_answer(lines[0]).unwrap(), Ok(outcome));
-        assert_eq!(read_answer(lines[1]).unwrap(), Err("no program".into()));
+        let refusal = |retired| Refusal {
+            why: "no program".into(),
+            retired,
+        };
+        assert_eq!(read_answer(lines[1]).unwrap(), Err(refusal(false)));
+        assert_eq!(read_answer(lines[2]).unwrap(), Err(refusal(true)));
         assert!(read_answer(b"maybe\n").is_err());
     }
 }

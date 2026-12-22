@@ -20,18 +20,22 @@
 //! A member holds all its own slots while it builds, lists or runs doctests, because those use its
 //! own width, and lends them only while it waits for another target's build, while it has no case
 //! for a slot, and once its cases are done and before it leaves. It leaves only after every slot
-//! it lent is back, so its width returns to the run only when nothing runs on it. While it waits
-//! for another target's build it may run its own early cases on its own lent slots, like any
-//! borrower, until it reclaims them.
+//! it lent is back, so its width returns to the run only when nothing runs on it. It runs its own
+//! cases on its own lent slots like any borrower, but starts none there while it takes a slot back.
+//!
+//! No target waits for one slot while another is free: once its build ended it goes on on the first
+//! slot it gets, its own or a lent one. Only the whole width, for doctests and to leave, is its own.
 
-use crate::builds::funded::child;
+use crate::builds::child;
+use crate::builds::turn::{Grant, Turns};
+use crate::runner::clock;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_base::sync::lock;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The run folder's child that holds the slots. A target name cannot start with a dot.
@@ -176,11 +180,68 @@ pub(in crate::runner) struct Member {
     signals: Mutex<Signals>,
     member: Mutex<Option<FileLock>>,
     deadline: Instant,
-    /// Set once the member stops running its own cases on its own lent slots.
-    reclaimed: Arc<AtomicBool>,
-    /// A mark that the member's own work runs on its threads, which others read, held until the
-    /// member leaves.
-    mark: Mutex<Option<FileLock>>,
+    /// The memory the run's cases and builds share, and this target's name in it.
+    turns: Option<(Turns, String)>,
+}
+
+/// The memory of one launch, or none where the run shares none. It goes back only through
+/// [`Memory::end`], with what became of the launch.
+#[derive(Debug, Default)]
+pub(in crate::runner) struct Memory(Option<Grant>);
+
+/// What became of the processes of one launch.
+#[derive(Debug)]
+pub(in crate::runner) enum Ended {
+    /// None started.
+    NotStarted,
+    /// Each one was shown gone.
+    Gone,
+    /// They were not shown gone, for this reason.
+    Unknown(String),
+}
+
+impl Ended {
+    /// Adds the end of a later launch for the same memory: one not shown gone outweighs all.
+    pub(in crate::runner) fn add(&mut self, next: Self) {
+        match (&*self, next) {
+            (Self::Unknown(_), _) | (_, Self::NotStarted) => {}
+            (_, next) => *self = next,
+        }
+    }
+
+    /// The end of a native launch `ran`, as its supervisor showed it. An error of a launch whose
+    /// processes are shown gone is the reason of a case that ended.
+    pub(in crate::runner) fn of(ran: &fastgate_run::process::NativeRan) -> Self {
+        if ran.retired {
+            return Self::Gone;
+        }
+        let why = match &ran.finished {
+            Ok(_) => "its supervisor did not show its processes gone".to_owned(),
+            Err(why) => format!(
+                "its supervisor did not show its processes gone: {}",
+                why.cause
+            ),
+        };
+        Self::Unknown(why)
+    }
+}
+
+impl Memory {
+    /// Gives it back as `ended` allows, or leaves it charged and stops the run. An error says why.
+    pub(in crate::runner) fn end(self, ended: Ended) -> Result<(), String> {
+        let Some(grant) = self.0 else {
+            return Ok(());
+        };
+        match ended {
+            Ended::NotStarted | Ended::Gone => grant.end(),
+            Ended::Unknown(why) => Err(grant.keep(&why)),
+        }
+    }
+
+    /// The grant, for a call that takes it over and settles it.
+    pub(in crate::runner) fn into_grant(self) -> Option<Grant> {
+        self.0
+    }
 }
 
 /// What this member tells the others through its `wants` and `busy` files.
@@ -227,8 +288,7 @@ impl Member {
             signals: Mutex::new(Signals::new(None, None)),
             member: Mutex::new(None),
             deadline,
-            reclaimed: Arc::new(AtomicBool::new(true)),
-            mark: Mutex::new(None),
+            turns: None,
         }
     }
 
@@ -254,8 +314,7 @@ impl Member {
             signals: Mutex::new(Signals::new(Some(wants), Some(busy))),
             member: Mutex::new(Some(member)),
             deadline,
-            reclaimed: Arc::new(AtomicBool::new(false)),
-            mark: Mutex::new(None),
+            turns: None,
         })
     }
 
@@ -273,33 +332,76 @@ impl Member {
     /// target's deadline. `false` when the deadline came first. The member is busy meanwhile, so
     /// the borrower starts no further case on the slot and it comes back once the case ends.
     pub(in crate::runner) fn take(&self, slot: usize) -> bool {
-        let mut own = lock(&self.own[slot]);
-        let _taking = matches!(*own, Own::Lent(_)).then(|| Taking::start(self));
-        loop {
-            let state = std::mem::replace(&mut *own, Own::Alone);
-            *own = match state {
-                Own::Lent(file) => match FileLock::try_exclusive(file) {
-                    Ok(held) => Own::Held(held),
-                    Err(TryLockError::WouldBlock) => {
-                        // `try_exclusive` consumed the file; open it again for the next try.
-                        match self.reopen(slot) {
-                            Some(file) => Own::Lent(file),
-                            None => return false,
-                        }
-                    }
-                    Err(TryLockError::Error(_)) => return false,
-                },
-                held => held,
-            };
-            if !matches!(*own, Own::Lent(_)) {
-                return true;
+        self.until(|| self.look(slot).map(|held| held.then_some(())))
+            .is_some()
+    }
+
+    /// Waits for the first slot the target can go on on: the own ones that are back, or else one
+    /// that another target lends. `None` when the target's deadline came first.
+    pub(in crate::runner) fn take_any(&self) -> Option<Ready> {
+        self.until(|| {
+            let width = self.held_slots()?.len();
+            if width > 0 {
+                return Some(Some(Ready { width, _lent: None }));
             }
-            if Instant::now() >= self.deadline {
-                return false;
+            let lent = |slot| Ready {
+                width: 1,
+                _lent: Some(slot),
+            };
+            Some(self.borrow().map(lent))
+        })
+    }
+
+    /// The own slots that are back now, each taken if nobody runs a case on it. `None` when a slot
+    /// cannot be looked at.
+    pub(in crate::runner) fn held_slots(&self) -> Option<Vec<usize>> {
+        let mut held = Vec::new();
+        for slot in 0..self.own.len() {
+            if self.look(slot)? {
+                held.push(slot);
+            }
+        }
+        Some(held)
+    }
+
+    /// Asks `look` until it has an answer. `None` when `look` cannot go on or the target's deadline
+    /// came. The member is busy while it waits, and the wait is no part of the target's own time.
+    fn until<T>(&self, look: impl Fn() -> Option<Option<T>>) -> Option<T> {
+        let mut taking = None;
+        loop {
+            if let Some(answer) = look()? {
+                return Some(answer);
+            }
+            if taking.is_none() {
+                if !self.may_wait("a test slot") {
+                    return None;
+                }
+                taking = Some(Taking::start(self));
+                continue;
+            }
+            if clock::now() >= self.deadline {
+                return None;
             }
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(TICK);
+            clock::wait(TICK);
         }
+    }
+
+    /// Takes own slot `slot` if nobody runs a case on it: whether the member holds it now, or
+    /// `None` when its file cannot be locked.
+    fn look(&self, slot: usize) -> Option<bool> {
+        let mut own = lock(&self.own[slot]);
+        let state = std::mem::replace(&mut *own, Own::Alone);
+        *own = match state {
+            Own::Lent(file) => match FileLock::try_exclusive(file) {
+                Ok(held) => Own::Held(held),
+                // `try_exclusive` consumed the file; open it again for the next try.
+                Err(TryLockError::WouldBlock) => Own::Lent(self.reopen(slot)?),
+                Err(TryLockError::Error(_)) => return None,
+            },
+            held => held,
+        };
+        Some(!matches!(*own, Own::Lent(_)))
     }
 
     /// Lends own slot `slot` to the run's other targets.
@@ -318,6 +420,8 @@ impl Member {
 
     /// Takes every own slot back. `false` when the deadline came first.
     pub(in crate::runner) fn take_all(&self) -> bool {
+        // Busy until it has them all, so nobody starts a case on one between two takes.
+        let _taking = Taking::start(self);
         (0..self.own.len()).all(|slot| self.take(slot))
     }
 
@@ -361,31 +465,47 @@ impl Member {
         }
     }
 
-    /// Holds the mark `take` makes, once, until the member leaves: that its own work runs on its
-    /// threads from now on. A member that already holds one keeps it and takes no other.
-    pub(in crate::runner) fn mark(
+    /// This thread is about to wait for `what`, which another part of the run may hold. `false`
+    /// when it may not, because the target could not show a build of its own gone: it ends then.
+    #[track_caller]
+    fn may_wait(&self, what: &str) -> bool {
+        self.turns
+            .as_ref()
+            .is_none_or(|(turns, _)| turns.waits(what).is_ok())
+    }
+
+    /// The member, whose cases take their memory from `turns`.
+    pub(in crate::runner) fn sharing(mut self, turns: Option<(Turns, String)>) -> Self {
+        self.turns = turns;
+        self
+    }
+
+    /// Waits for the memory of one launch that takes at most `each` bytes, which the caller holds
+    /// until the launch is gone. `None` when the target's deadline came first or `stop` says so.
+    /// Whatever holds the memory is the run's other work, or work of this target that runs.
+    pub(in crate::runner) fn memory(
         &self,
-        take: impl FnOnce() -> Result<FileLock, String>,
-    ) -> Result<(), String> {
-        let mut mark = lock(&self.mark);
-        if mark.is_none() {
-            *mark = Some(take()?);
+        each: u64,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Memory>, String> {
+        let Some((turns, member)) = &self.turns else {
+            return Ok(Some(Memory::default()));
+        };
+        loop {
+            turns.waits("memory")?;
+            if let Some(grant) = turns.launch(member, each)? {
+                return Ok(Some(Memory(Some(grant))));
+            }
+            if stop() || clock::now() >= self.deadline {
+                return Ok(None);
+            }
+            fastgate_base::trace::record_poll_wakeup();
+            clock::wait(TICK);
         }
-        Ok(())
-    }
-
-    /// Whether the member holds its mark.
-    pub(in crate::runner) fn marked(&self) -> bool {
-        lock(&self.mark).is_some()
-    }
-
-    /// Stops running this member's own cases on its own lent slots, so it can take them back.
-    pub(in crate::runner) fn reclaim(&self) {
-        self.reclaimed.store(true, Ordering::Release);
     }
 
     /// One free slot of another member that has no case waiting, or one of this member's own lent
-    /// slots before it reclaims them, or `None` when there is none now.
+    /// slots while it takes none back, or `None` when there is none now.
     pub(in crate::runner) fn borrow(&self) -> Option<Borrowed> {
         let dir = self.dir.as_ref()?;
         for entry in std::fs::read_dir(dir).ok()?.flatten() {
@@ -393,8 +513,7 @@ impl Member {
             let Some((owner, _)) = file_name.to_str().and_then(slot_name) else {
                 continue;
             };
-            let own = owner == self.name;
-            if own && self.reclaimed.load(Ordering::Acquire) || !own && !lends(dir, owner) {
+            if !self.may_use(dir, owner) {
                 continue;
             }
             let Ok(file) = open_lock_file(&entry.path()) else {
@@ -405,16 +524,31 @@ impl Member {
             };
             let borrowed = Borrowed {
                 _lock: lock,
-                dir: dir.clone(),
                 owner: owner.to_owned(),
-                reclaimed: own.then(|| Arc::clone(&self.reclaimed)),
             };
             // The owner may have started to leave, or got a case, after the first look.
-            if borrowed.usable() {
+            if self.usable(&borrowed) {
                 return Some(borrowed);
             }
         }
         None
+    }
+
+    /// Whether a case may start now on the slot this member borrowed.
+    pub(in crate::runner) fn usable(&self, slot: &Borrowed) -> bool {
+        self.dir
+            .as_ref()
+            .is_some_and(|dir| self.may_use(dir, &slot.owner))
+    }
+
+    /// Whether this member may start a case on a lent slot of `owner`: another one still in the
+    /// pool, not leaving and with no case of its own waiting, or itself while it takes none back.
+    fn may_use(&self, dir: &Path, owner: &str) -> bool {
+        if owner == self.name {
+            lock(&self.signals).taking == 0
+        } else {
+            lends(dir, owner)
+        }
     }
 
     /// Stays in the pool while another member wants a slot or runs on one of this member's, so its
@@ -437,7 +571,7 @@ impl Member {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;
         };
-        if lock(&self.member).is_none() || self.run_waits() {
+        if lock(&self.member).is_none() || !self.may_wait("other targets") || self.run_waits() {
             return Duration::ZERO;
         }
         let woken = match waiter(dir, spawn) {
@@ -449,7 +583,7 @@ impl Member {
         let mut started = None;
         // The wants come first: a borrower takes a slot before it stops wanting one, so a slot
         // taken between the two looks is seen by the second.
-        while Instant::now() < self.deadline
+        while clock::now() < self.deadline
             && !stop()
             && (another_waits(dir, &self.name) || self.lent_in_use(dir))
         {
@@ -493,7 +627,6 @@ impl Member {
         if lock(&self.member).is_none() {
             return true;
         }
-        self.reclaim();
         let marked = open_lock_file(&dir.join(format!("{}.left", self.name))).is_ok();
         let back = marked && self.take_all();
         for own in &self.own {
@@ -504,8 +637,6 @@ impl Member {
         signals.busy_file.held = None;
         drop(signals);
         *lock(&self.member) = None;
-        // Its threads run nothing of its own once every lent slot is back.
-        *lock(&self.mark) = None;
         back
     }
 
@@ -556,24 +687,18 @@ impl Drop for Taking<'_> {
     }
 }
 
-/// A slot another member lent, held until this is dropped.
+/// A lent slot, held until this is dropped.
 pub(in crate::runner) struct Borrowed {
     _lock: FileLock,
-    dir: PathBuf,
     owner: String,
-    /// For one of the borrower's own slots, whether the borrower took its slots back.
-    reclaimed: Option<Arc<AtomicBool>>,
 }
 
-impl Borrowed {
-    /// Whether a case may start on the slot now: another owner is still in the pool, not leaving
-    /// and has no case of its own waiting; the borrower's own slot, until it reclaims its slots.
-    pub(in crate::runner) fn usable(&self) -> bool {
-        match &self.reclaimed {
-            Some(reclaimed) => !reclaimed.load(Ordering::Acquire),
-            None => lends(&self.dir, &self.owner),
-        }
-    }
+/// What a target goes on on once its build ended: its own slots that are back, or one lent slot,
+/// held until this is dropped.
+pub(in crate::runner) struct Ready {
+    /// How many processes may run on it.
+    pub width: usize,
+    _lent: Option<Borrowed>,
 }
 
 /// Whether `owner` lends its slots now: in the pool, not leaving, and not busy.

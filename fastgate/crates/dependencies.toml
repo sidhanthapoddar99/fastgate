@@ -16,6 +16,7 @@
 # why in the change: each line widens what the crate can reach.
 
 fastgate-diag = []
+fastgate-fake-systemd = []
 fastgate-base = ["fastgate-diag"]
 fastgate-link = ["fastgate-base"]
 fastgate-workspace = ["fastgate-diag", "fastgate-base"]
@@ -24,7 +25,7 @@ fastgate-merge = ["fastgate-diag", "fastgate-base", "fastgate-workspace", "fastg
 fastgate-update = ["fastgate-diag", "fastgate-base", "fastgate-store"]
 fastgate-analytics = ["fastgate-diag", "fastgate-base", "fastgate-store"]
 fastgate-schedule = ["fastgate-diag", "fastgate-base"]
-fastgate-exec = ["fastgate-diag", "fastgate-base"]
+fastgate-exec = ["fastgate-diag", "fastgate-base", "fastgate-fake-systemd"]
 fastgate-queue = ["fastgate-diag", "fastgate-base", "fastgate-exec", "fastgate-store", "fastgate-schedule"]
 fastgate-reuse = ["fastgate-diag", "fastgate-base"]
 fastgate-cache = ["fastgate-base", "fastgate-workspace", "fastgate-store"]

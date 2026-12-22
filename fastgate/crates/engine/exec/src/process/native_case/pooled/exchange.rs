@@ -34,7 +34,7 @@ impl From<io::Error> for Trouble {
 /// What the supervisor said about its case, once it said all of it or ended.
 enum Reply {
     Done(Outcome),
-    Refused(String),
+    Refused(wire::Refusal),
     Gone,
 }
 
@@ -112,7 +112,12 @@ impl Exchange {
     /// answers, why it gave the case up. Then it reaps the supervisor and tells the failure in the
     /// words a supervisor started for this case alone gives: its exit status, then its standard
     /// error, which is the case's own followed by the supervisor's reason.
-    pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> io::Error {
+    ///
+    /// It stops the case, then waits for the supervisor's answer and its exit within one cleanup
+    /// time. Apart from the error, whether the case's processes are shown gone: only the
+    /// supervisor's answer shows it, an outcome with no survivors as on the normal path, or its word
+    /// that it retired them.
+    pub(super) fn unproved(&mut self, supervisor: &mut Supervisor) -> (io::Error, bool) {
         supervisor.stop();
         let end = Instant::now() + CLEANUP;
         while self.reply.is_none() || !self.closed() {
@@ -121,22 +126,30 @@ impl Exchange {
                 break;
             }
         }
-        let status = match supervisor.retire() {
+        let status = match supervisor.retire_by(end) {
             Ok(Some(status)) => status,
-            Ok(None) => return io::Error::other("the case supervisor was already retired"),
+            Ok(None) => {
+                let why = "the case supervisor was already retired";
+                return (io::Error::other(why), false);
+            }
             Err(why) => {
                 owned::block_launches();
-                return io::Error::other(why);
+                return (io::Error::other(why), false);
             }
         };
         if self.lost[1] {
             self.captured[1].clear();
         }
-        if let Some(Reply::Refused(why)) = &self.reply {
-            let line = format!("{SUPERVISION_FAILED}{why}\n");
-            self.captured[1].extend_from_slice(line.as_bytes());
-        }
-        supervisor_failed(status, &self.captured[1])
+        let retired = match &self.reply {
+            Some(Reply::Done(outcome)) => !outcome.survivors,
+            Some(Reply::Refused(refusal)) => {
+                let line = format!("{SUPERVISION_FAILED}{}\n", refusal.why);
+                self.captured[1].extend_from_slice(line.as_bytes());
+                refusal.retired
+            }
+            Some(Reply::Gone) | None => false,
+        };
+        (supervisor_failed(status, &self.captured[1]), retired)
     }
 
     /// Waits up to `wait` and reads whatever became ready. False when a pipe's output broke its

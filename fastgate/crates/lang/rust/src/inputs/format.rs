@@ -2,7 +2,7 @@
 
 use super::{document, packages, regular};
 use fastgate_workspace::check::Unit;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn format_sources<'a>(
@@ -16,7 +16,7 @@ pub(crate) fn format_sources<'a>(
 }
 
 /// Config discovery starts at the source directory. The watch needs each such
-/// directory once and can share workspace discovery between files in the same package.
+/// directory once and shares every answer of one walk between the folders below it.
 pub(super) fn watch(
     unit: &Unit,
     root: &Path,
@@ -26,9 +26,9 @@ pub(super) fn watch(
     let folders: BTreeSet<_> = format_sources(unit, files)?
         .filter_map(|file| root.join(file).parent().map(Path::to_path_buf))
         .collect();
-    let mut manifests = BTreeSet::new();
+    let mut walk = Walk::new(root);
     for folder in folders {
-        watch_folder(root, &folder, watched, &mut manifests)?;
+        walk.folder(&folder, watched)?;
     }
     Ok(())
 }
@@ -41,69 +41,145 @@ pub(crate) fn format_configs(
     let Some(folder) = source.parent() else {
         return Ok((watched, None));
     };
-    let effective = watch_folder(root, folder, &mut watched, &mut BTreeSet::new())?;
+    let effective = Walk::new(root).folder(folder, &mut watched)?;
     Ok((watched, effective))
 }
 
-fn watch_folder(
-    root: &Path,
-    folder: &Path,
-    watched: &mut BTreeSet<PathBuf>,
-    manifests: &mut BTreeSet<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
-    let effective = rustfmt_config(folder, watched)?;
-    let nearest = find_manifest(root, folder, |path| {
-        watched.insert(path.to_owned());
-    })?;
-    if let Some(path) = nearest
-        && manifests.insert(path.clone())
-        && let Some(workspace) = packages::workspace(&path, watched)?
-    {
-        watched.insert(workspace);
-    }
-    Ok(effective)
-}
-
 pub(crate) fn manifest(root: &Path, source: &Path) -> Result<Option<PathBuf>, String> {
-    source
-        .parent()
-        .map_or(Ok(None), |dir| find_manifest(root, dir, |_| {}))
+    let Some(folder) = source.parent() else {
+        return Ok(None);
+    };
+    Walk::new(root).manifest(folder, &mut BTreeSet::new())
 }
 
-fn find_manifest(
-    root: &Path,
-    folder: &Path,
-    mut consulted: impl FnMut(&Path),
-) -> Result<Option<PathBuf>, String> {
-    for dir in folder.ancestors().take_while(|dir| dir.starts_with(root)) {
-        let candidate = dir.join("Cargo.toml");
-        consulted(&candidate);
-        if regular(&candidate)? {
-            return Ok(Some(candidate));
+/// rustfmt's config and Cargo's manifest, as each tool finds them: in the folder, else in the
+/// folder above it. A folder's answer therefore serves every folder below it, and one walk keeps
+/// each answer, so each candidate is checked once and the watch holds what each folder alone
+/// would add: its own candidates, and its parent's only when it has none.
+struct Walk<'a> {
+    root: &'a Path,
+    configs: BTreeMap<PathBuf, Option<PathBuf>>,
+    manifests: BTreeMap<PathBuf, Option<PathBuf>>,
+    /// The person's own folders, which rustfmt reads after every folder above the source.
+    beyond: Option<Option<PathBuf>>,
+    workspaces: BTreeSet<PathBuf>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            configs: BTreeMap::new(),
+            manifests: BTreeMap::new(),
+            beyond: None,
+            workspaces: BTreeSet::new(),
         }
     }
-    Ok(None)
+
+    /// The config rustfmt takes for a source in `folder`, with every file it consults and the
+    /// manifests that give its edition put in `watched`.
+    fn folder(
+        &mut self,
+        folder: &Path,
+        watched: &mut BTreeSet<PathBuf>,
+    ) -> Result<Option<PathBuf>, String> {
+        let effective = self.config(folder, watched)?;
+        if let Some(path) = self.manifest(folder, watched)?
+            && self.workspaces.insert(path.clone())
+            && let Some(workspace) = packages::workspace(&path, watched)?
+        {
+            watched.insert(workspace);
+        }
+        Ok(effective)
+    }
+
+    fn config(
+        &mut self,
+        folder: &Path,
+        watched: &mut BTreeSet<PathBuf>,
+    ) -> Result<Option<PathBuf>, String> {
+        let mut climbed = Vec::new();
+        let mut answer = None;
+        for dir in folder.ancestors() {
+            if let Some(known) = self.configs.get(dir) {
+                answer = Some(known.clone());
+                break;
+            }
+            climbed.push(dir.to_path_buf());
+            if let Some(found) = first_regular(dir, &[".rustfmt.toml", "rustfmt.toml"], watched)? {
+                answer = Some(Some(found));
+                break;
+            }
+        }
+        let answer = match answer {
+            Some(answer) => answer,
+            None => self.beyond(watched)?,
+        };
+        for dir in climbed {
+            self.configs.insert(dir, answer.clone());
+        }
+        Ok(answer)
+    }
+
+    fn beyond(&mut self, watched: &mut BTreeSet<PathBuf>) -> Result<Option<PathBuf>, String> {
+        if let Some(known) = &self.beyond {
+            return Ok(known.clone());
+        }
+        let home = std::env::home_dir().filter(|path| path.is_absolute());
+        let own = own_config(std::env::consts::OS, home.as_deref(), &|name| {
+            std::env::var_os(name)
+        });
+        let mut found = None;
+        for dir in home.iter().chain(own.iter()) {
+            found = first_regular(dir, &[".rustfmt.toml", "rustfmt.toml"], watched)?;
+            if found.is_some() {
+                break;
+            }
+        }
+        self.beyond = Some(found.clone());
+        Ok(found)
+    }
+
+    /// The nearest `Cargo.toml` at or above `folder` inside the root.
+    fn manifest(
+        &mut self,
+        folder: &Path,
+        watched: &mut BTreeSet<PathBuf>,
+    ) -> Result<Option<PathBuf>, String> {
+        let mut climbed = Vec::new();
+        let mut answer = None;
+        for dir in folder
+            .ancestors()
+            .take_while(|dir| dir.starts_with(self.root))
+        {
+            if let Some(known) = self.manifests.get(dir) {
+                answer = known.clone();
+                break;
+            }
+            climbed.push(dir.to_path_buf());
+            answer = first_regular(dir, &["Cargo.toml"], watched)?;
+            if answer.is_some() {
+                break;
+            }
+        }
+        for dir in climbed {
+            self.manifests.insert(dir, answer.clone());
+        }
+        Ok(answer)
+    }
 }
 
-fn rustfmt_config(
-    folder: &Path,
+/// The first of `names` in `dir` that is a regular file, with each one consulted put in `watched`.
+fn first_regular(
+    dir: &Path,
+    names: &[&str],
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
-    let home = std::env::home_dir().filter(|path| path.is_absolute());
-    let config = own_config(std::env::consts::OS, home.as_deref(), &|name| {
-        std::env::var_os(name)
-    });
-    let directories = folder
-        .ancestors()
-        .chain(home.as_deref())
-        .chain(config.as_deref());
-    for folder in directories {
-        for name in [".rustfmt.toml", "rustfmt.toml"] {
-            let config = folder.join(name);
-            watched.insert(config.clone());
-            if regular(&config)? {
-                return Ok(Some(config));
-            }
+    for name in names {
+        let candidate = dir.join(name);
+        watched.insert(candidate.clone());
+        if regular(&candidate)? {
+            return Ok(Some(candidate));
         }
     }
     Ok(None)
@@ -136,9 +212,60 @@ pub(crate) fn has_edition(config: &Path) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::own_config;
+    use super::{Walk, own_config};
+    use std::collections::BTreeSet;
     use std::ffi::OsString;
+    use std::fs;
     use std::path::{Path, PathBuf};
+
+    /// One walk shares each folder's answer with the folders below it, so it must watch what a
+    /// walk of each folder alone watches and find the config each would find, in any order.
+    #[test]
+    fn a_shared_walk_watches_what_each_folder_alone_would() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (path, body) in [
+            ("Cargo.toml", "[workspace]\nmembers = ['a', 'x/y']\n"),
+            ("a/Cargo.toml", "[package]\nname = 'a'\n"),
+            ("a/rustfmt.toml", "max_width = 80\n"),
+            ("a/b/c/.rustfmt.toml", "max_width = 70\n"),
+            ("x/y/Cargo.toml", "[package]\nname = 'y'\n"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        }
+        let folders = [
+            "a/b/c/d",
+            "a/b/c",
+            "a/b",
+            "a",
+            "x/y/src/deep",
+            "x/y/src",
+            "x",
+        ];
+        let folders: Vec<_> = folders.iter().map(|folder| root.join(folder)).collect();
+        for folder in &folders {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let mut alone = BTreeSet::new();
+        let found: Vec<_> = folders
+            .iter()
+            .map(|folder| Walk::new(root).folder(folder, &mut alone).unwrap())
+            .collect();
+        assert_eq!(found[1], Some(root.join("a/b/c/.rustfmt.toml")));
+        assert_eq!(found[2], Some(root.join("a/rustfmt.toml")));
+        for order in [folders.clone(), folders.iter().rev().cloned().collect()] {
+            let mut walk = Walk::new(root);
+            let mut shared = BTreeSet::new();
+            for folder in &order {
+                let config = walk.folder(folder, &mut shared).unwrap();
+                let index = folders.iter().position(|each| each == folder).unwrap();
+                assert_eq!(config, found[index], "{}", folder.display());
+            }
+            assert_eq!(shared, alone);
+        }
+    }
 
     /// rustfmt takes a person's config from `dirs::config_dir()`, which differs on each system.
     #[test]

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::{cell::RefCell, collections::BTreeMap, path::Path, time::Instant};
 
 pub(super) struct Worker<'a> {
+    pub(super) name: &'a str,
     pub(super) root: &'a Path,
     pub(super) file: &'a Path,
     pub(super) dir: &'a Claimed,
@@ -78,6 +79,7 @@ impl Worker<'_> {
             port: Some(&port),
             output: None,
             identity: answer,
+            memory: spec.memory(),
         };
         copies.begin(&mut env);
         let mut entry = None;
@@ -103,7 +105,7 @@ impl Worker<'_> {
             (None, None) => return Ok(None),
             (None, Some(probe)) => probe,
         };
-        let vars = Bindings::default();
+        let vars = spec.bindings();
         let said = match program(self.root, probe, env, &vars) {
             Ok(tool) => {
                 let cmd = command(self.root, probe, &tool, env, &vars)?;
@@ -152,7 +154,7 @@ impl Worker<'_> {
                     self.server_until,
                     self.uncertain.clone(),
                     spec.share == fastgate_workspace::config::keys::resource::Share::Run,
-                    cmd.run.source.to_string(),
+                    (self.name, cmd.run.source.to_string()),
                 )?);
                 continue;
             }
@@ -239,8 +241,9 @@ impl Worker<'_> {
         }
         if !matches!(out.exit, Ok(ObservedExit::Exited(Some(0)))) {
             self.served()?;
+            let said = fault::kill(self.name, child, output.last(&fault::secrets(child)))?;
             let why = format!("resource command failed at {}", cmd.run.source);
-            return Err(ResourceFault::new(why, output.last(&fault::secrets(child))));
+            return Err(ResourceFault::new(why, said));
         }
         Ok(())
     }

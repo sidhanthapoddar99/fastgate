@@ -73,7 +73,7 @@ impl<'a, 'r> Group<'a, 'r> {
                 .map(str::to_owned)
                 .collect(),
         };
-        let database = TargetDatabase::named((t.name, t.run, launch), by, deadline);
+        let database = TargetDatabase::named((t.name, t.run, launch), by, move || deadline);
         Ok(Self {
             req,
             t,

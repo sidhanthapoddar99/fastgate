@@ -3,6 +3,7 @@
 //! starts before its maker lets it, and a process that could not be placed is killed before it
 //! ran anything.
 
+use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client::signal_child;
 use fastgate_base::process::Identity;
 use std::ffi::OsString;
@@ -62,6 +63,15 @@ fn abandon(mut child: Child) {
     let _ = child.wait();
 }
 
+/// Where a held command starts: through `systemd-run` in a scope of its own, in a process group of
+/// its own, or in this process's.
+pub(crate) enum Place {
+    Scope,
+    #[cfg(any(test, feature = "test-isolation"))]
+    OwnGroup,
+    Beside,
+}
+
 /// The command a backend starts: `prefix`, then `command`'s program and arguments, with
 /// `command`'s variables, folder and the `extra` variables. Its output goes nowhere and its
 /// errors to this process's, and it waits on a pipe for its start.
@@ -69,7 +79,7 @@ pub(crate) fn launch(
     prefix: Vec<String>,
     command: &Command,
     extra: &[(String, String)],
-    own_group: bool,
+    place: Place,
 ) -> io::Result<Child> {
     use std::os::unix::process::CommandExt;
     let mut argv: Vec<OsString> = prefix.into_iter().map(OsString::from).collect();
@@ -87,8 +97,13 @@ pub(crate) fn launch(
     if let Some(dir) = command.get_current_dir() {
         start.current_dir(dir);
     }
-    if own_group {
-        start.process_group(0);
+    match place {
+        Place::Scope => manager::start_scope(&mut start),
+        #[cfg(any(test, feature = "test-isolation"))]
+        Place::OwnGroup => {
+            start.process_group(0);
+        }
+        Place::Beside => {}
     }
     start
         .stdin(Stdio::piped())

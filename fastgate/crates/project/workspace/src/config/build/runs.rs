@@ -176,19 +176,6 @@ impl RunKind {
             && (self.thread_cap().is_some() || self.command_width().is_some())
     }
 
-    /// Whether a declared thread cap sets the leaf's least width when no other leaf funds its
-    /// builds: a Rust target builds on its own width, which its build cannot grow past, so a capped
-    /// one alone starts on no less than half its cap.
-    pub fn starts_at_cap(&self) -> bool {
-        matches!(
-            self,
-            Self::Rust(RustTest {
-                threads: Some(_),
-                ..
-            })
-        )
-    }
-
     /// The words the config gives the runner, which can hold credentials: a command's argv, the
     /// Rust runner's filter and case wrapper, or a suite's launcher and tool arguments.
     pub fn arguments(&self) -> impl Iterator<Item = &String> {

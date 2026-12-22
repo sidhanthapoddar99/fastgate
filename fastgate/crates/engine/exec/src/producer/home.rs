@@ -42,6 +42,8 @@ pub struct Composed {
     pub removed: Vec<String>,
     /// The producer gets only `environment`, nothing of this process's own.
     pub isolated: bool,
+    /// As [`Spec::low`] says.
+    pub low: bool,
 }
 
 /// Why a producer's start could not be composed.
@@ -164,18 +166,6 @@ impl Home {
     /// Ends every process of this home: at the cap, or when leftovers hold output past the grace.
     pub fn kill(&self) -> Result<(), String> {
         each_arm!(&self.os, arm => arm.kill())
-    }
-
-    /// [`Home::kill`], for a producer that is stopped while its target goes on: the home's unit
-    /// stays where its backend would end it too. A unit that is being stopped takes no new process,
-    /// so the target's next one could not start in it.
-    pub fn empty(&self) -> Result<(), String> {
-        match &self.os {
-            #[cfg(target_os = "linux")]
-            HomeOs::Linux(home) => home.empty(),
-            #[allow(unreachable_patterns)]
-            _ => self.kill(),
-        }
     }
 
     /// Asks every process of this home to end without waiting, returning `true` when the platform

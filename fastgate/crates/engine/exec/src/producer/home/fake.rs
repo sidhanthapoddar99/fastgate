@@ -170,6 +170,7 @@ impl FakeHome {
             unexported: spec.unexported,
             removed: spec.removed,
             isolated: spec.isolated,
+            low: spec.low,
             cwd: spec.cwd,
             marker,
         })

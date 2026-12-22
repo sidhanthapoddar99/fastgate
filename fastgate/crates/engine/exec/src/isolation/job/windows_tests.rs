@@ -37,6 +37,7 @@ fn start(jobs: &[&Job], role: &str, arg: &str) -> JobChild {
         env: &env,
         cwd: None,
         shares_output: false,
+        low: false,
     };
     spawn_in(jobs, &plan).expect("started in its Jobs")
 }
@@ -102,6 +103,7 @@ fn a_tool_that_shares_output_writes_to_this_process_s_own() {
         env: &env,
         cwd: None,
         shares_output: true,
+        low: false,
     };
     let mut child = spawn_in(&[&job], &plan).expect("started in its Job");
     assert!(child.stdout.is_none() && child.stderr.is_none());
@@ -253,6 +255,7 @@ fn run_target_and_case_jobs_nest_and_cargo_runs_inside() {
         env: &[],
         cwd: None,
         shares_output: false,
+        low: false,
     };
     let (case, _) = Job::create(None, Asked::default()).expect("a second case");
     let mut cargo = spawn_in(&[&run, &target, &case], &plan).expect("cargo started");
@@ -548,6 +551,7 @@ fn the_backend_makes_a_lease_unit_and_a_target_inside_it_and_retires_them() {
         env: &env,
         cwd: None,
         shares_output: false,
+        low: false,
     };
     let held = backend.spawn(&target, &plan).expect("held");
     let running = held.release().expect("running");

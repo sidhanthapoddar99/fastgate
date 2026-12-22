@@ -106,6 +106,7 @@ impl Fixture {
             unexported: &[],
             removed: &[],
             isolated: false,
+            low: false,
             cwd: self.folder.path(),
             marker: self.marker(),
         };

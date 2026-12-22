@@ -108,17 +108,16 @@ impl Launcher {
     }
 
     /// Runs one native case in its own folder.
-    pub fn native_case(
-        &self,
-        case: NativeCase<'_>,
-    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
+    pub fn native_case(&self, case: NativeCase<'_>) -> NativeRan {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
         let (mut env, removed) = self.bound_env(case.extra_env, case.copy);
         if self.isolated_environment && self.queue_controls_tmpdir() {
-            let tmpdir = std::env::var("TMPDIR")
-                .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
+            let Ok(tmpdir) = std::env::var("TMPDIR") else {
+                let why = Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR);
+                return NativeRan::unstarted(why.into());
+            };
             env.push(("TMPDIR".to_owned(), tmpdir));
         }
         env.retain(|(key, _)| key != SLICE_ENV);
@@ -131,7 +130,7 @@ impl Launcher {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
         self.work.case_started(Instant::now());
-        let finished = native_case::run_beside_siblings(native_case::Request {
+        let ran = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             environment: &env,
             cwd: case.cwd,
@@ -146,9 +145,14 @@ impl Launcher {
             removed: &removed,
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
-        let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
+        let cpu = ran.finished.as_ref().ok().and_then(|done| done.cpu);
         self.work.case_ended(Instant::now(), cpu);
-        finished.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
+        let redacted =
+            |why: String| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into();
+        NativeRan {
+            finished: ran.finished.map_err(redacted),
+            retired: ran.retired,
+        }
     }
 
     /// Hides the secrets among `vars` in the log and the output from now on.
@@ -232,6 +236,23 @@ impl Launcher {
             insert(name.clone(), value.into());
         }
         values
+    }
+}
+
+/// How a native case ended and, apart from that, whether every process it started is shown gone.
+/// A case that failed may have retired, and one that passed may not have.
+pub struct NativeRan {
+    pub finished: fastgate_diag::Result<fastgate_exec::process::native_case::Finished>,
+    pub retired: bool,
+}
+
+impl NativeRan {
+    /// A case that stopped before anything of it started.
+    pub fn unstarted(why: Box<Diagnostic>) -> Self {
+        Self {
+            finished: Err(why),
+            retired: true,
+        }
     }
 }
 

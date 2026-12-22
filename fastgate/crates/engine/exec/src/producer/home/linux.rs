@@ -7,6 +7,7 @@ use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, start_fault};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
+use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
@@ -131,6 +132,7 @@ impl LinuxHome {
             environment: env,
             removed: spec.removed.iter().map(|&name| name.to_owned()).collect(),
             isolated: spec.isolated,
+            low: spec.low,
         })
     }
 
@@ -156,6 +158,9 @@ impl LinuxHome {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        if self.slice.is_some() {
+            manager::start_scope(&mut cmd);
+        }
         let Gate {
             deadline,
             check,
@@ -224,20 +229,12 @@ impl LinuxHome {
     }
 
     pub(super) fn kill(&self) -> Result<(), String> {
-        self.kill_with(Slice::kill)
-    }
-
-    pub(super) fn empty(&self) -> Result<(), String> {
-        self.kill_with(Slice::empty)
-    }
-
-    fn kill_with(&self, kill: impl Fn(&Slice) -> bool) -> Result<(), String> {
         if let Some(slice) = &self.slice {
             // The manager removes a stopped slice with its counts, so they are read before. A
             // kill for memory that made the tree hang until its cap is counted by then.
             let said = self.unread_checks();
             lock(&self.stopped).extend(said);
-            return if kill(slice) {
+            return if slice.kill() {
                 Ok(())
             } else {
                 Err(SLICE_NOT_RETIRED.to_owned())
@@ -324,6 +321,9 @@ impl LinuxHome {
             retired = confirm_reaped(retired, owned::children().is_empty());
         } else if let Some(clean) = servers {
             retired = confirm_reaped(retired, clean && reaped);
+        } else {
+            // A separate case's slice is gone, but a leader whose end was not read is no proof.
+            retired = confirm_reaped(retired, reaped);
         }
         Settled {
             retire: retired,

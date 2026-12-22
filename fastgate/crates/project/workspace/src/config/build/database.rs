@@ -216,7 +216,7 @@ pub(super) fn paths(def: &DatabaseDef, root: &Path) -> crate::select::DatabasePa
 
 /// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,
 /// and an idle limit of at least a minute.
-pub(super) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
+pub(in crate::config) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
     let quiet = Sink::default();
     let mut faults = Vec::new();
     let at = |f: &str| node.at(&[f]).map(|n| (n, join_key("db", f)));
@@ -227,15 +227,9 @@ pub(super) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
     for size in ["memory", "tmpfs"] {
         if let Some((n, k)) = at(size)
             && let Some(v) = read::<Sourced<String>>(n, &k, &quiet)
-            && !docker_size(&v.value)
+            && let Err(why) = docker_size(&v.value)
         {
-            faults.push(v.diagnostic(
-                &BAD_VALUE,
-                format!(
-                    "`{}` is not a size; use a number and a unit, such as `3g` or `512m`",
-                    v.value
-                ),
-            ));
+            faults.push(v.diagnostic(&BAD_VALUE, why));
         }
     }
     if let Some((n, k)) = at("idle-stop-minutes")
@@ -247,13 +241,18 @@ pub(super) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
     faults
 }
 
-/// A size as Docker reads it: digits, then one of `b`, `k`, `m` or `g`.
-fn docker_size(text: &str) -> bool {
-    let digits = text.trim_end_matches(['b', 'k', 'm', 'g']);
-    text.len() == digits.len() + 1
-        && !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-        && digits != "0"
+/// A size as Docker reads it, digits and then one of `b`, `k`, `m` or `g`: its count and its unit.
+pub(in crate::config) fn docker_size(text: &str) -> Result<(u64, char), String> {
+    let unit = text.chars().next_back().filter(|c| "bkmg".contains(*c));
+    unit.and_then(|unit| {
+        let digits = &text[..text.len() - 1];
+        let plain = digits.bytes().all(|b| b.is_ascii_digit());
+        let count = digits.parse().ok().filter(|count| plain && *count > 0)?;
+        Some((count, unit))
+    })
+    .ok_or_else(|| {
+        format!("`{text}` is not a size; use a number and a unit, such as `3g` or `512m`")
+    })
 }
 
 #[cfg(test)]
@@ -305,9 +304,10 @@ mod tests {
         assert!(shards_fault(&sourced(17)).is_some());
         assert!(globs_fault(&sourced(strings(&["canvas::*"]))).is_none());
         assert!(globs_fault(&sourced(strings(&["a[b"]))).is_some());
-        assert!(docker_size("3g") && docker_size("512m"));
-        for bad in ["3", "g", "3gb", "0g", "-1g", "3G"] {
-            assert!(!docker_size(bad), "{bad}");
+        assert_eq!(docker_size("3g"), Ok((3, 'g')));
+        assert_eq!(docker_size("0512m"), Ok((512, 'm')));
+        for bad in ["", "3", "g", "3gb", "0g", "00g", "-1g", "+1g", "3G", "3é"] {
+            assert!(docker_size(bad).is_err(), "{bad}");
         }
     }
 

@@ -68,7 +68,7 @@ impl Launch<'_> {
     pub(crate) fn execute(mut self) -> Completed {
         let mut instance = match self
             .cases
-            .map(|c| c.open(self.file, &self.launcher))
+            .map(|c| c.open(self.file, &self.launcher, self.deadline))
             .transpose()
         {
             Ok(copy) => copy,

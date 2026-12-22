@@ -70,8 +70,28 @@ impl Outcome {
     }
 }
 
-/// Reads and removes the receipt a one-shot supervisor left.
+/// What a one-shot supervisor left: the case's outcome, or that the case gave none but every process
+/// it started is shown gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Receipt {
+    Outcome(Outcome),
+    Retired,
+}
+
+/// The line of a receipt that holds no outcome.
+const RETIRED: &[u8] = b"retired\n";
+
+/// Reads and removes the receipt a one-shot supervisor left. One that holds no outcome is an error.
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn read(path: &Path) -> io::Result<Outcome> {
+    match receipt(path)? {
+        Receipt::Outcome(outcome) => Ok(outcome),
+        Receipt::Retired => Err(io::Error::other("the case supervisor gave no outcome")),
+    }
+}
+
+/// Reads and removes the receipt a one-shot supervisor left.
+pub(super) fn receipt(path: &Path) -> io::Result<Receipt> {
     use rustix::fs::{Mode, OFlags, open};
     use std::io::Read;
     let file = std::fs::File::from(open(
@@ -85,11 +105,25 @@ pub(super) fn read(path: &Path) -> io::Result<Outcome> {
     let mut bytes = Vec::new();
     file.take(LIMIT + 1).read_to_end(&mut bytes)?;
     std::fs::remove_file(path)?;
-    Outcome::parse(&bytes)
+    if bytes == RETIRED {
+        return Ok(Receipt::Retired);
+    }
+    Outcome::parse(&bytes).map(Receipt::Outcome)
 }
 
 /// Leaves the receipt of a one-shot supervisor, in a file only its owner reads.
 pub(super) fn write(path: &Path, outcome: &Outcome) -> io::Result<()> {
+    leave(path, outcome.line().as_bytes())
+}
+
+/// Leaves the receipt of a supervisor whose case gave no outcome, once its processes are shown
+/// gone.
+#[cfg(target_os = "linux")]
+pub(super) fn write_retired(path: &Path) -> io::Result<()> {
+    leave(path, RETIRED)
+}
+
+fn leave(path: &Path, line: &[u8]) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
@@ -97,7 +131,7 @@ pub(super) fn write(path: &Path, outcome: &Outcome) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(path)?
-        .write_all(outcome.line().as_bytes())
+        .write_all(line)
 }
 
 #[cfg(test)]

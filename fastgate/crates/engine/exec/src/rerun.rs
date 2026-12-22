@@ -29,6 +29,12 @@ pub(crate) fn client(dir: &Path, name: &str, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("executable");
 }
 
+/// Links the host's own client `name` into `dir`, for a child that finds programs only there.
+pub(crate) fn host_client(dir: &Path, name: &str) {
+    let host = fastgate_base::executable::program(name);
+    std::os::unix::fs::symlink(host, dir.join(name)).expect("host client");
+}
+
 /// Fails unless the one test ran and passed, because a wrong name runs no test and still exits 0.
 /// Returns what it wrote to stderr.
 #[track_caller]

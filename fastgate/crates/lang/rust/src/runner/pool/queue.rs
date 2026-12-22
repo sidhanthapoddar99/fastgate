@@ -7,8 +7,8 @@ use fastgate_run::contract::CasePriority;
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 /// The last outcome and the long passing time of one case.
 type Recorded = (bool, Option<Duration>);
@@ -40,7 +40,6 @@ impl Named for std::sync::Arc<crate::runner::harness::Case> {
 
 pub(in crate::runner) struct Queue<'q, T> {
     state: Mutex<State<T>>,
-    changed: Condvar,
     history: BTreeMap<&'q CaseId, Recorded>,
     /// The folders of the packages the change edits.
     edited: Option<&'q BTreeSet<PathBuf>>,
@@ -99,7 +98,6 @@ impl<'q, T: Named> Queue<'q, T> {
                 stopped: false,
                 added: 0,
             }),
-            changed: Condvar::new(),
             history: history
                 .iter()
                 .map(|entry| (&entry.case, (entry.last_failed, entry.p95)))
@@ -150,51 +148,23 @@ impl<'q, T: Named> Queue<'q, T> {
                 case,
             });
         }
-        self.changed.notify_all();
     }
 
     /// No case is added after this.
     pub(in crate::runner) fn close(&self) {
         let mut state = self.state();
         state.open = false;
-        self.changed.notify_all();
     }
 
     /// No case is claimed after this. `true` for the first stop.
     pub(in crate::runner) fn stop(&self) -> bool {
-        let mut state = self.state();
-        let first = !std::mem::replace(&mut state.stopped, true);
-        self.changed.notify_all();
-        first
+        !std::mem::replace(&mut self.state().stopped, true)
     }
 
     /// The next case, when one waits now.
     pub(in crate::runner) fn claim(&self) -> Option<T> {
         let mut state = self.state();
-        let case = self.take(&mut state);
-        self.changed.notify_all();
-        case
-    }
-
-    /// The next case, waiting while the queue is open and empty, until `deadline`. `None` once it
-    /// is closed and empty, stopped, or the deadline came.
-    pub(in crate::runner) fn claim_wait(&self, deadline: Instant) -> Option<T> {
-        let mut state = self.state();
-        loop {
-            if let Some(case) = self.take(&mut state) {
-                self.changed.notify_all();
-                return Some(case);
-            }
-            if state.stopped || !state.open {
-                return None;
-            }
-            let left = deadline.checked_duration_since(Instant::now())?;
-            state = self
-                .changed
-                .wait_timeout(state, left)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
-        }
+        self.take(&mut state)
     }
 
     /// Drops the waiting cases `keep` refuses and resets round counters for any `reset_binaries`
@@ -207,7 +177,6 @@ impl<'q, T: Named> Queue<'q, T> {
                 .seen
                 .retain(|(bin, _), _| !reset_binaries.contains(&bin.as_str()));
         }
-        self.changed.notify_all();
     }
 
     /// Whether the queue was stopped.
@@ -303,24 +272,16 @@ mod tests {
     }
 
     #[test]
-    fn an_open_queue_waits_and_a_closed_or_stopped_one_ends() {
+    fn an_open_queue_may_get_cases_and_a_closed_or_stopped_one_ends() {
         let a = CaseId("a".into());
         let queue = Queue::open(&[], 1);
-        let soon = Instant::now() + Duration::from_millis(30);
-        assert_eq!(queue.claim_wait(soon), None, "the deadline ends the wait");
+        assert_eq!(queue.claim(), None);
         assert!(!queue.finished());
-        std::thread::scope(|scope| {
-            let waiter = scope.spawn(|| queue.claim_wait(Instant::now() + Duration::from_secs(30)));
-            std::thread::sleep(Duration::from_millis(20));
-            queue.add([&a]);
-            assert_eq!(waiter.join().expect("waiter"), Some(&a));
-        });
+        queue.add([&a]);
         queue.close();
+        assert!(!queue.finished());
+        assert_eq!(queue.claim(), Some(&a));
         assert!(queue.finished());
-        assert_eq!(
-            queue.claim_wait(Instant::now() + Duration::from_secs(30)),
-            None
-        );
         let stopped = Queue::open(&[], 1);
         stopped.add([&a]);
         assert!(stopped.has_waiting());

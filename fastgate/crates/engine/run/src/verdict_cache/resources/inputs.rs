@@ -36,7 +36,7 @@ impl Inputs {
             named: BTreeMap::new(),
             moving: false,
         };
-        this.scan(root, spec.commands(), &Default::default(), scripts);
+        this.scan(root, spec.commands(), &spec.bindings(), scripts);
         this
     }
 

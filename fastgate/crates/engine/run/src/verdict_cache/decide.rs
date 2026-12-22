@@ -23,10 +23,7 @@ use fastgate_cache::ordinary::{
 use fastgate_workspace::config::{Run as TargetRun, Step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::Builder;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// Maximum scoped worker threads used for parallel target snapshots.
@@ -79,55 +76,17 @@ pub(super) fn snapshot_width(limit: Option<usize>) -> usize {
     limit.map_or(default, |cap| cap.min(default))
 }
 
-/// Runs `work` over `items` on the calling thread and up to `max_threads - 1` scoped helpers,
-/// preserving `items` order. A helper the OS refuses to start is done without, because the calling
-/// thread finishes whatever is left. A panic becomes an `Err` for its own item, never a silent
-/// reuse.
+/// [`fastgate_base::parallel::ordered`] for snapshot work. A panic becomes an `Err` for its own
+/// item, never a silent reuse.
 pub(super) fn run_parallel<T: Sync, R: Send>(
     items: &[T],
     max_threads: usize,
     work: impl Fn(&T) -> Result<R, Unkeyable> + Sync,
 ) -> Vec<Result<R, Unkeyable>> {
-    let helpers = max_threads.min(items.len()).saturating_sub(1);
-    run_with_helpers(items, work, (0..helpers).map(|_| Ok(Builder::new())))
-}
-
-fn run_with_helpers<T: Sync, R: Send>(
-    items: &[T],
-    work: impl Fn(&T) -> Result<R, Unkeyable> + Sync,
-    helpers: impl Iterator<Item = std::io::Result<Builder>>,
-) -> Vec<Result<R, Unkeyable>> {
-    let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<Result<R, Unkeyable>>>> =
-        items.iter().map(|_| Mutex::new(None)).collect();
-    let drain = || {
-        while let Some((item, slot)) = {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            items.get(index).zip(slots.get(index))
-        } {
-            // An item whose work panicked stays `None` and becomes `Err` below.
-            if let Ok(outcome) = catch_unwind(AssertUnwindSafe(|| work(item))) {
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
-            }
-        }
-    };
-    std::thread::scope(|scope| {
-        for helper in helpers {
-            if helper
-                .and_then(|thread| thread.spawn_scoped(scope, drain))
-                .is_err()
-            {
-                break;
-            }
-        }
-        drain();
-    });
-    slots
+    fastgate_base::parallel::ordered(items, max_threads, work)
         .into_iter()
-        .map(|slot| {
-            slot.into_inner()
-                .unwrap_or_else(PoisonError::into_inner)
-                .unwrap_or_else(|| Err(Unkeyable::new("a snapshot worker panicked".into())))
+        .map(|outcome| {
+            outcome.unwrap_or_else(|| Err(Unkeyable::new("a snapshot worker panicked".into())))
         })
         .collect()
 }
@@ -762,23 +721,6 @@ impl<'a> Run<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_refused_helper_leaves_its_items_to_the_threads_that_run() {
-        let items: Vec<usize> = (0..12).collect();
-        for started in [0, 2] {
-            let helpers = (0..7).map(|lane| {
-                if lane < started {
-                    Ok(Builder::new())
-                } else {
-                    Err(std::io::Error::other("thread limit"))
-                }
-            });
-            let out = run_with_helpers(&items, |item| Ok(item * 2), helpers);
-            let out: Vec<usize> = out.into_iter().map(|r| r.unwrap()).collect();
-            assert_eq!(out, items.iter().map(|item| item * 2).collect::<Vec<_>>());
-        }
-    }
 
     #[test]
     fn a_panic_fails_its_own_item_only() {

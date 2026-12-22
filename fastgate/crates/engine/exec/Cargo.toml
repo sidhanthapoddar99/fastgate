@@ -43,6 +43,10 @@ firehazard.workspace = true
 getrandom.workspace = true
 winsafe.workspace = true
 
+# A stand-in for the user's systemd bus, for the tests that change one call to the manager.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+fastgate-fake-systemd.workspace = true
+
 [dev-dependencies]
 # The bounded readers' test hooks, so a test that holds a short deadline reads on its own thread.
 fastgate-base = { workspace = true, features = ["test-pool"] }

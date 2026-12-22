@@ -55,6 +55,7 @@ fn external_memory_is_carved_once_before_worker_handoff() {
     let finished = started.wait().unwrap();
     assert!(matches!(finished.ended, super::Ended::Exited(status) if status.success()));
     assert!(root.path().join("verified").exists());
+    lease.prove_worker_ended().unwrap();
     assert_eq!(
         lease.services_to_retire().unwrap(),
         ["fixture".into()].into()
@@ -90,6 +91,21 @@ fn application(root: &Path) -> (crate::Store, crate::Lease) {
     let request = super::fixture_request(root, fastgate_base::RunId::generate(), 1);
     let lease = queue.admit(request, super::Wait::No, &mut |_| {}).unwrap();
     (store, lease)
+}
+
+/// Two large handles would pass a count of two. A large and a small one fit.
+fn verify_sized_services(lease: &crate::Lease) {
+    let size = |handle: &str| handle.rsplit('-').next()?.parse().ok();
+    let change = |old, new| lease.change_service_bytes("sized/", 2560, &size, old, new);
+    change(None, Some("sized/a-2048")).unwrap();
+    assert!(change(None, Some("sized/b-2048")).is_err());
+    assert!(change(None, Some("sized/unreadable")).is_err());
+    change(None, Some("sized/c-512")).unwrap();
+    assert!(change(None, Some("sized/d-1")).is_err());
+    change(Some("sized/a-2048"), None).unwrap();
+    change(None, Some("sized/b-2048")).unwrap();
+    change(Some("sized/b-2048"), None).unwrap();
+    change(Some("sized/c-512"), None).unwrap();
 }
 
 fn verify_worker_split(root: &Path) {
@@ -133,6 +149,7 @@ fn verify_worker_split(root: &Path) {
             .change_service("test/", 1, Some("test/intent"), None)
             .is_err()
     );
+    verify_sized_services(&lease);
     assert!(store.abandoned_services().unwrap().is_empty());
     let services = store.registered_services().unwrap();
     assert!(
@@ -144,6 +161,7 @@ fn verify_worker_split(root: &Path) {
         .change_service("test/", 1, Some("test/id"), None)
         .unwrap();
     assert!(lease.services_to_retire().is_err());
+    assert!(lease.prove_worker_ended().is_err());
     std::fs::write(root.join("verified"), "ok").unwrap();
 }
 

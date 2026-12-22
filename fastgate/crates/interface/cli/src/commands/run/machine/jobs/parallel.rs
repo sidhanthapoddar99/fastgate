@@ -20,7 +20,7 @@ use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::locks;
-use fastgate_lang_rust::builds::group::{BuildPool, together};
+use fastgate_run::machine::Allowance;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
@@ -111,12 +111,8 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
-    /// Every leaf still ready after reuse has an entry, including those that join no pool.
-    build_pools: BTreeMap<JobId, Option<BuildPool>>,
-    /// The members started together that fund their group's one build, until all are retired.
-    pools: super::build_width::Pools,
-    /// The output folders whose builds the targets that write them fund.
-    folders: super::folders::Folders,
+    /// The memory of the run's suites beside its Rust builds.
+    suites: super::suites::Suites,
     /// The threads no target holds, for its Rust targets.
     spare: super::spare::Spare,
     /// The lock that lets finished Rust targets stay to lend their slots, held while no leaf that
@@ -146,6 +142,8 @@ struct Batch {
     start_folders: BTreeMap<String, BTreeMap<String, String>>,
     /// Where every worker's Cargo builds go.
     builds: BuildFolder,
+    /// The memory that the run's builds and test processes share, once it is known.
+    allowance: Option<Allowance>,
     /// What the run warns about its RAM build folder.
     warnings: Vec<Diagnostic>,
     /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
@@ -189,9 +187,7 @@ impl Driver<'_, '_> {
             after_steps: false,
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
-            build_pools: BTreeMap::new(),
-            pools: Default::default(),
-            folders: super::folders::Folders::new(dir.clone()),
+            suites: Default::default(),
             spare: super::spare::Spare::new(dir.clone()),
             lending: None,
             results: BTreeMap::new(),
@@ -208,6 +204,7 @@ impl Driver<'_, '_> {
             snapshots: BTreeMap::new(),
             start_folders: BTreeMap::new(),
             builds: BuildFolder::Disk("no workload started".into()),
+            allowance: None,
             warnings: Vec::new(),
             started_at,
             times: BTreeMap::new(),
@@ -232,6 +229,11 @@ impl Driver<'_, '_> {
         }
         let (folder, claimed) = self.place_builds(&mut batch);
         batch.builds = folder;
+        let (plan, selection) = (self.ctx.run_worker.as_ref(), self.work.selection);
+        let copies = super::super::shared_copies(self.lease, plan, self.work.loaded, selection);
+        let allowance = super::super::allowance(self.lease, &batch.builds, copies);
+        batch.allowance = Some(allowance);
+        batch.suites.open(&dir, allowance).map_err(fault)?;
         let driven = self.drive(&mut batch, &dir, steps);
         let safe = batch.active.is_empty() && batch.stranded().is_none();
         let retired = if batch.services.active() {
@@ -274,30 +276,10 @@ impl Driver<'_, '_> {
 
     /// Place the builds left after reuse.
     fn place_builds(&self, batch: &mut Batch) -> builds::Placed {
-        let left = self.pool_ready(batch);
+        let left = ready_targets(batch);
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         let checkout = (self.work.loaded, self.work.checkout);
         builds::place(self.lease, plan, home, checkout, &left)
-    }
-
-    /// Gives every ready leaf its build pool and returns their targets. Group membership depends
-    /// on the full selection, but only leaves still ready need a pool, and it stays the same while
-    /// they wait, until the shared steps end.
-    fn pool_ready(&self, batch: &mut Batch) -> Vec<String> {
-        let config = &self.work.loaded.config;
-        let groups = together(config, self.work.selection);
-        let prepared = batch.prepared.as_ref().is_some_and(|p| p.failed.is_none());
-        let mut left = Vec::new();
-        for id in batch.graph.nodes() {
-            if batch.graph.state(id) == Some(State::Ready) {
-                let (target, part) = id.names();
-                let pool =
-                    crate::frame::worker::build_pool(config, &groups, target, part, prepared);
-                batch.build_pools.insert(id.clone(), pool);
-                left.push(target.to_owned());
-            }
-        }
-        left
     }
 
     fn drive(
@@ -317,7 +299,7 @@ impl Driver<'_, '_> {
             let result = (|| {
                 if let Some(steps) = steps {
                     let width = self.steps_width(batch);
-                    let job = self.steps_job(&steps, width, (logs, &batch.builds))?;
+                    let job = self.steps_job(&steps, width, (logs, batch))?;
                     let check = self.check_steps(batch);
                     let (send, abort) = (send.clone(), &abort);
                     thread::Builder::new()
@@ -328,6 +310,8 @@ impl Driver<'_, '_> {
                                 send: &send,
                                 abort,
                                 unretired: &unretired,
+                                // The steps start before any leaf, so nothing can have refused yet.
+                                table: None,
                             };
                             // A panic still ends the steps with a fault, which stops the run and its
                             // workers: whether the steps' processes retired is not known.
@@ -354,7 +338,6 @@ impl Driver<'_, '_> {
                     for event in receive.try_iter() {
                         self.observe(batch, event)?;
                     }
-                    batch.release_folders()?;
                     if batch.services.lost() {
                         return Err(fault("a shared service exited while still in use"));
                     }
@@ -368,7 +351,7 @@ impl Driver<'_, '_> {
                     {
                         charge.update(self, batch)?;
                         self.recall_spare(batch);
-                        self.start_ready(batch, logs, &mut evidence, |id, job, demand| {
+                        self.start_ready(batch, logs, &mut evidence, |id, job, demand, table| {
                             let send = send.clone();
                             let abort = &abort;
                             thread::Builder::new()
@@ -387,6 +370,7 @@ impl Driver<'_, '_> {
                                         send: &send,
                                         abort,
                                         unretired: &unretired,
+                                        table,
                                     };
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
@@ -474,29 +458,52 @@ impl Driver<'_, '_> {
         batch: &mut Batch,
         logs: LogDirectory,
         evidence: &mut fastgate_run::verdict_cache::preparation::Evidence<'_>,
-        mut launch: impl FnMut(JobId, TargetJob, Option<services::Demand>) -> Result<(), Failure>,
+        mut launch: impl FnMut(
+            JobId,
+            TargetJob,
+            Option<services::Demand>,
+            Option<fastgate_lang_rust::builds::turn::Turns>,
+        ) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        let ready = self.widths(batch);
-        let pools =
-            super::build_width::pools(&ready, |id| match batch.build_pools[id].as_ref()? {
-                BuildPool::Group(group) => Some(*group),
-                BuildPool::Folder(_) => None,
-            });
+        let config = &self.work.loaded.config;
+        let allowance = batch.allowance;
+        let allowance = allowance.ok_or_else(|| fault("the run's memory is not known yet"))?;
+        // Memory that may still be in use is never given out again, so no target starts, a Rust
+        // one included; the run ends once its last worker did, and the rest count as not run.
+        if batch.suites.closed().map_err(fault)? {
+            return Ok(());
+        }
+        let mut ready = self.widths(batch);
         let runs: BTreeMap<JobId, RunId> = ready
             .keys()
             .map(|id| (id.clone(), RunId::generate()))
             .collect();
-        // Every leaf joins its output folder's ledger before any of them starts, so the first build
-        // already counts the threads of those that wait for it.
+        let mut waits = Vec::new();
         for (id, threads) in &ready {
-            if let Some(BuildPool::Folder(key)) = &batch.build_pools[id] {
-                batch.folders.join(id, key, runs[id].as_str(), *threads);
+            let run = &config.runs[id.run_name()];
+            // A Rust target takes the memory of its build and of each case itself.
+            if borrows_slots(&run.kind) {
+                continue;
             }
+            let processes = self.processes(id.run_name(), *threads);
+            let each = crate::languages::case_bytes(run);
+            let begun = batch.suites.begin(runs[id].as_str(), processes, each);
+            if !begun.map_err(fault)? {
+                waits.push(id.clone());
+            }
+        }
+        ready.retain(|id, _| !waits.contains(id));
+        // A refusal written while the wave took its memory stops the whole wave, and what it took
+        // goes back: no leaf of it starts, a Rust one included.
+        if batch.suites.closed().map_err(fault)? {
+            for id in ready.keys() {
+                batch.suites.end(runs[id].as_str(), None).map_err(fault)?;
+            }
+            return Ok(());
         }
         // All pending leaves compete in the first plan, and those that need the shared steps in
         // the first plan after them. Later waves waited for width or for the single supervisor on
         // a host without parallel retirement.
-        let config = &self.work.loaded.config;
         let first = batch.spans.is_empty();
         let after_steps = std::mem::take(&mut batch.after_steps);
         batch.after_steps = after_steps && !ready.keys().any(|id| prepare::needs_steps(config, id));
@@ -567,9 +574,14 @@ impl Driver<'_, '_> {
                     )?)?,
                     run: runs[id].clone(),
                     threads,
-                    build_threads: super::build_width::build_threads(&pools, id)
-                        .or_else(|| batch.folders.build_threads(id)),
+                    build: borrows_slots(&config.runs[id.run_name()].kind).then_some(
+                        crate::frame::worker::BuildShare {
+                            threads: batch.width,
+                            place: u32::try_from(batch.spans.len()).unwrap_or(u32::MAX),
+                        },
+                    ),
                     builds: batch.builds.clone(),
+                    allowance,
                     logs,
                     sample: batch.sampled.contains(id.run_name()),
                     shared_metadata: handoff.then(|| batch.shared_metadata.clone()).flatten(),
@@ -584,13 +596,11 @@ impl Driver<'_, '_> {
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
                 batch.shares.insert(id.clone(), funded.clone());
-                let launched = launch(id.clone(), job, demand);
+                let launched = launch(id.clone(), job, demand, batch.suites.table());
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
                     Err(_) => {
-                        // Nothing ran on its width, which goes back now, so no build may count it.
-                        batch.folders.leave_now(id).map_err(fault)?;
-                        batch.folders.returned(id);
+                        batch.suites.end(run.as_str(), None).map_err(fault)?;
                         ShareMove::Unlaunched
                     }
                 };
@@ -616,22 +626,37 @@ impl Driver<'_, '_> {
                 .map_err(|_| fault("the refused submission was not ready"))?;
             return Err(failure);
         }
-        batch.pools.open(pools);
         Ok(())
     }
 
     /// Lends the spare threads to the Rust targets that run while no ready target could start on
-    /// the run's free width, as one that needs more threads than are free cannot. A gate lends no
-    /// more slots than the cases its memory funds.
+    /// the run's free width, as one that needs more threads than are free cannot. It lends no
+    /// more slots than the cases the run's memory funds.
     fn lend_spare(&self, batch: &mut Batch) {
         let can_borrow =
             |id: &JobId| borrows_slots(&self.work.loaded.config.runs[id.run_name()].kind);
         if !batch.active.keys().any(can_borrow) || self.startable(batch) {
             return;
         }
-        let memory = super::super::gate_memory(self.lease, &batch.builds);
-        let cases = fastgate_lang_rust::jobs::cases(batch.width, memory);
+        let case = fastgate_lang_rust::jobs::CASE_BYTES;
+        let cases = batch
+            .allowance
+            .map_or(0, |all| all.width(batch.width, case));
         batch.lend_unclaimed(cases);
+    }
+
+    /// How many processes the suite `name` starts on `threads` threads.
+    fn processes(&self, name: &str, threads: u32) -> u32 {
+        let loaded = self.work.loaded;
+        let plan = self.ctx.run_worker.as_ref().and_then(|p| p.databases());
+        let planned = plan.and_then(|work| work.copies.get(name)).copied();
+        let run = &loaded.config.runs[name];
+        let fixed = loaded.copy_width(run) > 1;
+        let controller = run
+            .kind
+            .suite()
+            .is_some_and(|suite| suite.runs_controller());
+        super::suites::processes(threads, planned, fixed, controller)
     }
 
     /// Takes the lent spare threads back once a ready target could start on the run's free width.
@@ -708,19 +733,8 @@ impl Driver<'_, '_> {
                     ),
             )
         });
-        let folder = |id: &JobId| match &batch.build_pools[id] {
-            Some(BuildPool::Folder(key)) => Some(key),
-            _ => None,
-        };
-        // A leaf's output folder funds its builds when another leaf of the folder starts with it
-        // or still holds threads in the run.
-        let pooled = |id: &JobId, others: &[&JobId]| {
-            folder(id).is_some_and(|key| {
-                batch.folders.running(key) || others.iter().any(|other| folder(other) == Some(key))
-            })
-        };
         let parallel = self.parallel_for(batch);
-        fastgate_run::width::split(batch.width, active, parallel, ready, pooled, backfill)
+        fastgate_run::width::split(batch.width, active, parallel, ready, backfill)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
@@ -753,8 +767,6 @@ impl Driver<'_, '_> {
                 batch.steps_said = said;
                 batch.prepared = Some(prepared);
                 batch.after_steps = true;
-                // A leaf after the steps pools its builds by its output folder.
-                self.pool_ready(batch);
             }
             WorkerEvent::Stopping(id) => {
                 batch.stopping.insert(id);
@@ -778,7 +790,9 @@ impl Driver<'_, '_> {
                     return Err(fault("the report did not name an active worker"));
                 }
                 let gone = unretired.is_none();
+                let settled = batch.suites.end(run.as_str(), unretired.as_deref());
                 batch.settle_share(&id, unretired)?;
+                settled.map_err(fault)?;
                 let mut completion = result.completion();
                 if matches!(result, Settled::Expired(_)) && batch.services.includes(&id) {
                     completion = Completion::Unjudged;
@@ -831,6 +845,13 @@ fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
         .map_err(|illegal| fault(illegal.to_string()))
 }
 
+/// The targets whose leaves are still ready.
+fn ready_targets(batch: &Batch) -> Vec<String> {
+    let ready = |id: &&JobId| batch.graph.state(id) == Some(State::Ready);
+    let left = batch.graph.nodes().filter(ready);
+    left.map(|id| id.names().0.to_owned()).collect()
+}
+
 impl Batch {
     /// The threads no target may start on: those that targets hold, and those on which a case still
     /// runs though the worker that held them was killed.
@@ -854,10 +875,7 @@ impl Batch {
     }
 
     /// Moves a finished leaf's share to exited, then returns its width when its processes are
-    /// shown retired, or keeps it stranded when they are not. A retired member of a group's pool
-    /// keeps its width until every member of its pool is retired, then the whole pool's goes back;
-    /// one whose output folder funds builds keeps it until its folder's builds can no longer count
-    /// it.
+    /// shown retired, or keeps it stranded when they are not.
     fn settle_share(&mut self, id: &JobId, unretired: Option<String>) -> Result<(), Failure> {
         let started = self
             .shares
@@ -865,35 +883,10 @@ impl Batch {
             .ok_or_else(|| fault("the report named a leaf that holds no share"))?;
         let exited = share(started, ShareMove::Exit)?;
         let settled = match unretired {
-            Some(why) => {
-                // Its processes may still run, so no build may count its width.
-                self.folders.leave_now(id).map_err(fault)?;
-                share(exited, ShareMove::Strand(why))?
-            }
-            None if self.pools.holds(id) || self.folders.holds(id) => {
-                share(share(exited, ShareMove::Retire)?, ShareMove::Pool)?
-            }
+            Some(why) => share(exited, ShareMove::Strand(why))?,
             None => share(share(exited, ShareMove::Retire)?, ShareMove::Return)?,
         };
         self.shares.insert(id.clone(), settled);
-        for member in self.pools.drain(id, &self.shares) {
-            if let Some(pooled) = self.shares.remove(&member) {
-                self.shares
-                    .insert(member, share(pooled, ShareMove::Return)?);
-            }
-        }
-        self.release_folders()
-    }
-
-    /// Returns the width of each retired target whose output folder's builds can no longer count
-    /// it.
-    fn release_folders(&mut self) -> Result<(), Failure> {
-        for member in self.folders.release(&self.shares) {
-            if let Some(pooled) = self.shares.remove(&member) {
-                self.shares
-                    .insert(member, share(pooled, ShareMove::Return)?);
-            }
-        }
         Ok(())
     }
 
@@ -999,6 +992,9 @@ impl Batch {
             Some(State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
                 "not started, because the run was interrupted".into(),
             ))),
+            Some(State::Ready) if let Some(why) = self.suites.refusal() => Ok(Some(
+                Settled::NotRun(format!("not started, because the run stopped: {why}")),
+            )),
             Some(State::Ready) if let Some(why) = self.stranded() => {
                 Ok(Some(Settled::NotRun(format!(
                     "a started target's processes could not be shown retired, so its width was \

@@ -1,7 +1,9 @@
 //! Only a native test, never a listing or build, may borrow a private case.
 use super::Cases;
-use crate::{contract::RunCtx, process::NativeCase};
-use fastgate_exec::process::native_case::Finished;
+use crate::{
+    contract::RunCtx,
+    process::{NativeCase, NativeRan},
+};
 use std::{sync::atomic::Ordering, time::Instant};
 
 impl RunCtx<'_> {
@@ -21,12 +23,16 @@ impl RunCtx<'_> {
     }
 
     /// Only the final case process receives the endpoints. Its launcher and
-    /// siblings remain unchanged, including during a second look at a failure.
-    pub fn run_native(&self, label: &str, case: NativeCase<'_>) -> fastgate_diag::Result<Finished> {
+    /// siblings remain unchanged, including during a second look at a failure. The case's own
+    /// copies end at `until`, when the target's time is over.
+    pub fn run_native(&self, label: &str, until: Instant, case: NativeCase<'_>) -> NativeRan {
         let Some(cases) = self.cases else {
             return self.launcher.native_case(case);
         };
-        let mut instance = cases.open(label, self.launcher)?;
+        let mut instance = match cases.open(label, self.launcher, until) {
+            Ok(instance) => instance,
+            Err(why) => return NativeRan::unstarted(why),
+        };
         let workers = instance.active();
         let exports = std::mem::take(&mut workers.exports);
         let (outputs, connections) = self.launcher.resource_env(exports);
@@ -38,8 +44,8 @@ impl RunCtx<'_> {
         };
         let cap = case
             .cap
-            .min(workers.until.saturating_duration_since(Instant::now()));
-        let result = self.launcher.native_case(NativeCase {
+            .min(until.saturating_duration_since(Instant::now()));
+        let ran = self.launcher.native_case(NativeCase {
             extra_env: &extra,
             copy: case.copy.or(connections.as_ref()),
             cap,
@@ -47,7 +53,8 @@ impl RunCtx<'_> {
             pooled: case.pooled && !self.exclusive_case_setup(),
             ..case
         });
-        instance.close(result.as_ref().is_ok_and(|done| !done.survivors));
-        result
+        let clean = ran.retired && ran.finished.as_ref().is_ok_and(|done| !done.survivors);
+        instance.close(clean);
+        ran
     }
 }

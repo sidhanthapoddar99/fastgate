@@ -719,11 +719,7 @@ mod tests {
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
-            build_pools: BTreeMap::new(),
-            pools: Default::default(),
-            folders: super::super::super::folders::Folders::new(
-                Folder::claim(&root.path().join("run")).unwrap(),
-            ),
+            suites: Default::default(),
             spare: super::super::super::spare::Spare::new(
                 Folder::claim(&root.path().join("pool")).unwrap(),
             ),
@@ -736,6 +732,7 @@ mod tests {
             snapshots: Default::default(),
             start_folders: Default::default(),
             builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
+            allowance: None,
             warnings: Vec::new(),
             started_at: None,
             times: BTreeMap::new(),
@@ -900,37 +897,6 @@ mod tests {
             batch.spare.lends(),
             "the steps' threads are lent once they end"
         );
-    }
-
-    /// A pool member that ends first, such as one whose pass was reused, keeps funding the group
-    /// build another member may still run; the pool's width goes back only with its last member.
-    #[test]
-    fn a_pool_member_that_ends_first_keeps_its_width_until_the_pool_ends() {
-        use super::super::super::share::TargetShare;
-        let mut batch = report_batch();
-        let ready = BTreeMap::from([
-            (JobId::Target("alpha".into()), 1),
-            (JobId::Target("beta".into()), 1),
-        ]);
-        batch
-            .pools
-            .open(super::super::super::build_width::pools(&ready, |_| Some(0)));
-        for id in ready.keys() {
-            batch
-                .shares
-                .insert(id.clone(), TargetShare::Started { width: 1 });
-        }
-        let (alpha, beta) = (JobId::Target("alpha".into()), JobId::Target("beta".into()));
-        batch.settle_share(&beta, None).unwrap();
-        assert_eq!(batch.shares[&beta], TargetShare::Pooled { width: 1 });
-        assert_eq!(
-            batch.shares[&beta].held(),
-            Some(1),
-            "alpha may still build on it"
-        );
-        batch.settle_share(&alpha, None).unwrap();
-        assert_eq!(batch.shares[&alpha], TargetShare::Returned);
-        assert_eq!(batch.shares[&beta], TargetShare::Returned);
     }
 
     /// Only a capture that returned before its retirement proof strands its leaf's width; a fault

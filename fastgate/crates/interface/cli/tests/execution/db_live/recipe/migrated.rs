@@ -137,6 +137,8 @@ fn a_migrated_database_runs_the_same_hooks_as_the_broker() {
     let host = docker_host();
     let fastgate = |args: &[&str]| {
         let mut command = sample.kept_command();
+        // Beside its servers the run still needs the memory of one compiler job.
+        command.env("FG_TEST_COLD_MEMORY_MIB", "2048");
         let ran = command.env("DOCKER_HOST", &host).args(args).output();
         let ran = ran.unwrap();
         let errors = String::from_utf8_lossy(&ran.stderr);
@@ -165,7 +167,9 @@ fn a_migrated_database_runs_the_same_hooks_as_the_broker() {
     // The release that reads these files for the first time is not this build's version yet.
     let patch = patch
         .replace("'0.5.0'", "'0.4.2'")
-        .replace("\"0.5.0\"", "\"0.4.2\"");
+        .replace("\"0.5.0\"", "\"0.4.2\"")
+        .replace("\"0.5.2\"", "\"0.4.2\"")
+        .replace("'0.5.2'", "'0.4.2'");
     let saved = sample.home.path().join("patch");
     std::fs::write(&saved, patch).unwrap();
     git(root, &["apply", saved.to_str().unwrap()]);

@@ -8,7 +8,7 @@
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::cgroup::manager::{self, command as manager_command};
+use crate::isolation::systemd::cgroup::manager::{self, user_command as manager_command};
 use crate::isolation::systemd::client;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -274,7 +274,8 @@ pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// The guarded startup in `slice`, or the startup shell alone without one, with the environment
-/// and descriptor policy of `environment`.
+/// and descriptor policy of `environment`. A command that starts in a slice also takes
+/// [`manager::start_scope`], once its environment is set.
 pub(crate) fn startup_prefix(
     slice: Option<&Slice>,
     marker: &Path,

@@ -1,6 +1,7 @@
 //! Fixtures that interrupt only a child this integration test spawned.
 
 use super::Sample;
+use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
@@ -102,16 +103,17 @@ pub(crate) fn active_store(path: &Path) -> fastgate_queue::Store {
 /// Every Stop fails, so the slice stays linked until the test's own cleanup stops it.
 pub(crate) struct RefusedStop {
     pub sample: Sample,
+    bus: FakeSystemd,
     path: String,
     real_path: String,
 }
 
 impl RefusedStop {
-    /// Stop exits 42 with no report. fastgate cannot tell that from an accepted Stop whose reply
-    /// was lost, so a caller that waits for the slice to unlink stops only when it is interrupted
-    /// or cancelled.
+    /// Stop gets no reply: the bus closes the call. fastgate cannot tell that from an accepted Stop
+    /// whose reply was lost, so a caller that waits for the slice to unlink stops only when it is
+    /// interrupted or cancelled.
     pub(crate) fn new(sample: Sample) -> Self {
-        Self::with_stop(sample, "exit 42")
+        Self::with_stop(sample, Answer::Drop)
     }
 
     /// Stop fails as systemd refuses it, before it adds a job, so a caller waits only for the
@@ -119,35 +121,44 @@ impl RefusedStop {
     pub(crate) fn by_manager(sample: Sample) -> Self {
         Self::with_stop(
             sample,
-            "echo 'Call failed: Operation refused, unit fixture.slice may be requested by \
-             dependency only (it is configured to refuse manual start/stop).' >&2; exit 1",
+            Answer::error(
+                "org.freedesktop.systemd1.OnlyByDependency",
+                "Operation refused, unit fixture.slice may be requested by dependency only (it \
+                 is configured to refuse manual start/stop).",
+            ),
         )
     }
 
-    fn with_stop(sample: Sample, stop: &str) -> Self {
-        let shim = sample.dir.path().join("busctl");
-        super::write_script(
-            &shim,
-            &format!(
-                r#"#!/bin/sh
-case " $* " in
-  *' org.freedesktop.systemd1.Unit Stop '*) {stop} ;;
-esac
-PATH="$FG_REAL_PATH" exec busctl "$@"
-"#
-            ),
-        );
+    fn with_stop(sample: Sample, stop: Answer) -> Self {
+        let bus = FakeSystemd::start_in(
+            &sample.runtime(),
+            vec![
+                Rule::on("Stop")
+                    .and(|call| call.interface == "org.freedesktop.systemd1.Unit")
+                    .answer(stop),
+            ],
+        )
+        .expect("fake systemd bus");
         let real_path = std::env::var("PATH").expect("PATH");
         let path = format!("{}:{real_path}", sample.dir.path().display());
         Self {
             sample,
+            bus,
             path,
             real_path,
         }
     }
 
-    pub(crate) fn env(&self) -> [(&str, &str); 2] {
-        [("PATH", &self.path), ("FG_REAL_PATH", &self.real_path)]
+    /// The fake bus, and the sample's folder first on `PATH` for a test's own shims.
+    pub(crate) fn env(&self) -> [(&str, &str); 5] {
+        let [bus, runtime, manager] = self.bus.env();
+        [
+            bus,
+            runtime,
+            manager,
+            ("PATH", &self.path),
+            ("FG_REAL_PATH", &self.real_path),
+        ]
     }
 
     pub(crate) fn store(&self) -> fastgate_queue::Store {

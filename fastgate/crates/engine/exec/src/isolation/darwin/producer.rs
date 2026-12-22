@@ -4,7 +4,7 @@
 //! kept unreaped while anything of its group may still run, so the group's number stays its own;
 //! it is reaped only once a census shows the group empty.
 
-use super::group::Group;
+use super::group::{Group, Unread};
 use super::watch::ForkEvents;
 use crate::isolation::stop::StopStep;
 use crate::process::Retire;
@@ -34,6 +34,9 @@ pub(crate) struct Groups {
     budget: Option<u64>,
     grace: Duration,
     held: Mutex<Vec<Arc<Mutex<Group>>>>,
+    /// Why a group this home started and let go of was not shown empty. Its freeze then reports
+    /// the home's processes unknown.
+    unproven: Mutex<Option<String>>,
 }
 
 /// A started producer's group leader, shared with the home that holds its group.
@@ -57,6 +60,7 @@ impl Groups {
             budget,
             grace,
             held: Mutex::new(Vec::new()),
+            unproven: Mutex::new(None),
         }
     }
 
@@ -78,8 +82,12 @@ impl Groups {
         let deadline = gate.deadline;
         let mut spawn = || -> fastgate_diag::Result<()> {
             refuse_if_stopped(deadline)?;
-            let group = Group::spawn(&mut command, budget)
-                .map_err(|e| crate::producer::texts::start_fault(&spec.argv[0], &e))?;
+            let group = Group::spawn(&mut command, budget).map_err(|e| {
+                if let Some(unread) = e.get_ref().and_then(|e| e.downcast_ref::<Unread>()) {
+                    self.unprove(&unread.0);
+                }
+                crate::producer::texts::start_fault(&spec.argv[0], &e)
+            })?;
             started = Some(group);
             Ok(())
         };
@@ -138,8 +146,14 @@ impl Groups {
     fn abandon(&self, mut group: Group) {
         let _ = group.stop(StopStep::Hard);
         if !matches!(group.retire(Instant::now() + AFTER_KILL), Ok(Ok(()))) {
-            owned::block_launches();
+            self.unprove("a group that was not allowed to run could not be shown empty");
         }
+    }
+
+    /// Records that a group this home let go of was not shown empty, and blocks later starts.
+    fn unprove(&self, why: &str) {
+        owned::block_launches();
+        lock(&self.unproven).get_or_insert_with(|| why.to_owned());
     }
 
     /// Freezes, then kills, every group this home started and every member each one tracked.
@@ -195,8 +209,12 @@ impl Groups {
         exited: Vec<crate::producer::Exited>,
         grace: Duration,
     ) -> Retired {
-        let mut retire = Retire::Clean;
-        let mut fault = None;
+        let mut fault = lock(&self.unproven).clone();
+        let mut retire = if fault.is_some() {
+            Retire::Unknown
+        } else {
+            Retire::Clean
+        };
         let held = std::mem::take(&mut *lock(&self.held));
         for group in held {
             let (one, why) = retire_group(&mut lock(&group), grace);

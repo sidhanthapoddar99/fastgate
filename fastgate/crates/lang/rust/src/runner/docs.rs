@@ -8,6 +8,7 @@ pub(super) mod stand_in;
 
 use super::cargo::compile_error;
 use super::ids::RUSTDOC_PREFIX;
+use super::shared::turn::Funded;
 use super::{DocPackage, Planned};
 use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -18,7 +19,7 @@ use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
-use fastgate_run::process::{Beside, Captured};
+use fastgate_run::process::{Apart, Captured, Launcher, Stop};
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -28,18 +29,14 @@ pub(super) fn is_doc(id: &CaseId) -> bool {
         .is_some_and(|group| group.starts_with(RUSTDOC_PREFIX))
 }
 
-/// How wide a doctest pass runs: the target's own width, unless the run funds its Cargo calls
-/// with more compiler jobs, which then set the pass's width too.
+/// How a doctest pass runs beside the run's other work.
 #[derive(Clone, Copy)]
-pub(super) struct Width {
-    pub own: u32,
-    pub funded: Option<u32>,
-}
-
-impl Width {
-    fn tests(self) -> u32 {
-        self.funded.map_or(self.own, |jobs| jobs.max(self.own))
-    }
+pub(super) struct Turns<'a> {
+    /// The most doctests that run at once, before the target's own cap.
+    pub tests: u32,
+    /// Waits for the turn of one Cargo call, which rustdoc compiles in as well as runs tests. Each
+    /// call takes its own, so none is held while a retry waits for another build's lock.
+    pub take: &'a dyn Fn() -> fastgate_diag::Result<Funded>,
 }
 
 pub(super) fn run(
@@ -48,7 +45,7 @@ pub(super) fn run(
     planned: &Planned<'_>,
     filter: Option<&Filter>,
     sink: &mut dyn ResultSink,
-    width: Width,
+    turns: Turns<'_>,
     begun: Option<Begun>,
 ) -> Executed {
     let packages = planned.doc_packages;
@@ -75,7 +72,7 @@ pub(super) fn run(
     if packages.is_empty() {
         return result;
     }
-    let step = step(settings, planned, selection, width);
+    let step = step(settings, planned, selection, turns);
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
         let whole = whole(settings, planned, &stand_in);
         let mut whole_cost = |stdout: &str, took| {
@@ -166,8 +163,7 @@ struct Step<'a> {
     /// The folders of packages that the calls build for other targets only.
     others: &'a BTreeSet<std::path::PathBuf>,
     width: u32,
-    /// The compiler jobs the run funds, when more than the target's own share.
-    jobs: Option<u32>,
+    turn: &'a dyn Fn() -> fastgate_diag::Result<Funded>,
     deadline: Instant,
     profile_config: Option<&'a str>,
     incremental_env: Option<&'static str>,
@@ -179,14 +175,14 @@ fn step<'a>(
     settings: &RustTest,
     planned: &'a Planned<'_>,
     selection: &'a [String],
-    width: Width,
+    turns: Turns<'a>,
 ) -> Step<'a> {
     static NONE: BTreeSet<std::path::PathBuf> = BTreeSet::new();
     Step {
         selection,
         others: planned.asked.get().map_or(&NONE, |asked| &asked.others),
-        width: fastgate_run::width::test_width(settings.threads, width.tests()),
-        jobs: width.funded,
+        width: fastgate_run::width::test_width(settings.threads, turns.tests),
+        turn: turns.take,
         deadline: planned.deadline,
         profile_config: planned.profile_config,
         incremental_env: planned.incremental_env,
@@ -202,8 +198,8 @@ pub(super) struct Begun {
     took: Duration,
     /// Whether the guard already found every library of the call good.
     verified: bool,
-    /// Whether its processes are gone, once that was asked.
-    frozen: Option<fastgate_diag::Result<Retire>>,
+    /// Whether its processes are gone.
+    retired: fastgate_diag::Result<Retire>,
 }
 
 impl Begun {
@@ -212,9 +208,8 @@ impl Begun {
         ctx: &RunCtx<'_>,
         call: &Call<'_>,
         step: &Step<'_>,
-        beside: Option<Beside<'_>>,
+        (turn, stop): (Funded, Option<Stop<'_>>),
     ) -> fastgate_diag::Result<Self> {
-        let (argv, environment) = invocation(settings, ctx, call, step);
         let (target_dir, build_dir) =
             crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
         let compiler = step
@@ -225,13 +220,13 @@ impl Begun {
         let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
         guard.compiler = compiler;
         let began = Instant::now();
-        let captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, beside)?;
+        let (captured, retired) = run_doc_once(settings, ctx, call, step, turn, stop)?;
         Ok(Self {
             captured,
             guard,
             took: began.elapsed(),
             verified: false,
-            frozen: None,
+            retired,
         })
     }
 
@@ -253,20 +248,23 @@ fn invocation(
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
     step: &Step<'_>,
+    turn: &Funded,
 ) -> (Vec<String>, Vec<(String, String)>) {
     let argv = super::args::test_command(
         ctx,
         command(
             &call.build,
             settings.run_ignored,
-            step.width,
+            // Each doctest compiles too, so no more run than the memory of the jobs allows.
+            turn.jobs().map_or(step.width, |jobs| jobs.min(step.width)),
             step.selection,
         ),
         step.profile_config,
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
     environment.extend_from_slice(call.stand_in);
-    environment.extend(step.jobs.map(crate::jobs::variable));
+    let jobs = |jobs| crate::jobs::variable(crate::jobs::within(jobs, &ctx.run.env));
+    environment.extend(turn.jobs().map(jobs));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
     (argv, environment)
 }
@@ -285,18 +283,18 @@ fn run_call(
 ) -> fastgate_diag::Result<Option<Executed>> {
     let begun = match begun {
         Some(begun) => begun,
-        None => Begun::first(settings, ctx, call, step, None)?,
+        // Before the compiler is asked and the folder is read, so both follow the build before.
+        None => Begun::first(settings, ctx, call, step, ((step.turn)()?, None))?,
     };
     let Begun {
         mut captured,
         mut guard,
         mut took,
         verified,
-        frozen,
+        retired: gone,
     } = begun;
     let not_run = |why: String| call.problem(&code::NOT_RUN, ctx.target, None, &why);
-    let frozen = frozen.unwrap_or_else(|| ctx.launcher.freeze());
-    let mut retirement = retired(ctx, call, captured.end.killed, frozen);
+    let mut retirement = retired(ctx, call, captured.end.killed, gone);
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         if verified || captured.end.killed || retirement.is_some() {
@@ -307,20 +305,21 @@ fn run_call(
             call_num,
             &mut retry_lock,
             |session| {
-                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, step.deadline)
+                let limit = (step.deadline, std::thread::sleep as fn(Duration));
+                super::shared::wait_for(ctx, &session.retry_lock_path(), None, None, limit)
             },
-            || step.deadline,
+            || super::clock::real(step.deadline),
             not_run,
             |note| ctx.launcher.note(note),
         )? {
             break;
         }
-        let (argv, environment) = invocation(settings, ctx, call, step);
+        let turn = (step.turn)()?;
         let began = Instant::now();
-        captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
+        let gone;
+        (captured, gone) = run_doc_once(settings, ctx, call, step, turn, None)?;
         took = began.elapsed();
-        let frozen = ctx.launcher.freeze();
-        retirement = retired(ctx, call, captured.end.killed, frozen);
+        retirement = retired(ctx, call, captured.end.killed, gone);
     }
     guard.record();
     drop(retry_lock);
@@ -389,17 +388,22 @@ fn run_call(
     Ok(Some(executed))
 }
 
+/// Runs the call once on what `turn` holds, until `stop` says so, and says how it ended and whether
+/// its processes are gone.
 fn run_doc_once(
+    settings: &RustTest,
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
-    argv: &[String],
-    environment: &[(String, String)],
-    deadline: Instant,
-    beside: Option<Beside<'_>>,
-) -> fastgate_diag::Result<Captured> {
-    let environment = &super::cargo::asking_only(environment);
-    let cap = deadline
-        .checked_duration_since(Instant::now())
+    step: &Step<'_>,
+    mut turn: Funded,
+    stop: Option<Stop<'_>>,
+) -> fastgate_diag::Result<(Captured, fastgate_diag::Result<Retire>)> {
+    let _runs = super::clock::running();
+    let (argv, environment) = invocation(settings, ctx, call, step, &turn);
+    let environment = &super::cargo::asking_only(&environment);
+    let cap = step
+        .deadline
+        .checked_duration_since(super::clock::now())
         .filter(|cap| !cap.is_zero())
         .ok_or_else(|| {
             call.problem(
@@ -409,17 +413,24 @@ fn run_doc_once(
                 "the target deadline elapsed before doctests started",
             )
         })?;
-    ctx.launcher.testing(|| {
-        super::lock_wait::watched(ctx, |watch| match beside {
-            Some(beside) => {
-                ctx.launcher
-                    .run_beside(argv, environment, cap, MAX_OUTPUT, watch, beside)
-            }
-            None => ctx
-                .launcher
-                .run_bounded(argv, environment, cap, MAX_OUTPUT, None, watch),
+    let run = |launcher: &Launcher| {
+        super::lock_wait::watched(ctx, |watch| match stop {
+            Some(stop) => launcher.run_until(&argv, environment, cap, MAX_OUTPUT, watch, stop),
+            None => launcher.run_bounded(&argv, environment, cap, MAX_OUTPUT, None, watch),
         })
-    })
+    };
+    let until = super::clock::real(step.deadline);
+    // Nothing else of the target runs beside a call that could not be shown gone apart.
+    turn.launching();
+    let apart = || ctx.launcher.apart(until, run, || {});
+    let Apart { ran, retired } = ctx.launcher.testing(apart);
+    if let Err(why) = turn.settle(&retired) {
+        return Err(super::incomplete(ctx, why));
+    }
+    match (ran, retired) {
+        (Ok(captured), retired) => Ok((captured, retired)),
+        (Err(_), Err(why)) | (Err(why), Ok(_)) => Err(why),
+    }
 }
 
 fn retired(

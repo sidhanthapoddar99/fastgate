@@ -53,6 +53,7 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
+| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
 | acknowledge() {
 |   local reply
 |   IFS= read -r reply
@@ -138,6 +139,7 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
+| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
 | acknowledge() {
 |   local reply
 |   IFS= read -r reply
@@ -227,6 +229,7 @@
 | }
 | check_scope "$2" "$3" || exit 125
 | set -- "$1" "${@:4}"
+| if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME
 | acknowledge() {
 |   local reply
 |   IFS= read -r reply

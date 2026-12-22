@@ -190,7 +190,7 @@ word: --
 word: /bin/bash
 word: -p
 word: -c
-word: unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
+word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
 word: fastgate-launch
 word: /fixture/fastgate
 word: __launch
@@ -220,7 +220,7 @@ word: --
 word: /bin/bash
 word: -p
 word: -c
-word: unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
+word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
 word: fastgate-launch
 word: /fixture/fastgate
 word: __launch
@@ -246,7 +246,7 @@ word: --
 word: /bin/bash
 word: -p
 word: -c
-word: unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
+word: if [[ -v FASTGATE_GUARD_RUNTIME ]]; then XDG_RUNTIME_DIR=$FASTGATE_GUARD_RUNTIME; else unset -v XDG_RUNTIME_DIR; fi; unset -v FASTGATE_GUARD_RUNTIME; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- "$@"
 word: fastgate-launch
 word: /fixture/fastgate
 word: __launch

@@ -157,3 +157,101 @@ fn the_docker_helper_fails_when_any_of_its_queries_fails() {
         }
     }
 }
+
+/// What the PostgreSQL helper answers for `verb` when Docker holds a server that `$KILLED` says was
+/// killed for memory. Every other question to Docker fails when `$GONE` is set, as it does once the
+/// server is dead. The calls are in `calls`.
+struct Postgres {
+    dir: tempfile::TempDir,
+}
+
+impl Postgres {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = "#!/bin/sh\necho \"$*\" >> \"$CALLS\"\ncase $1 in\n\
+            inspect) echo \"$KILLED\" ;;\n\
+            create) echo box ;;\n\
+            ps) case $2 in -aq) echo box ;; esac ;;\n\
+            port) echo 127.0.0.1:5 ;;\n\
+            exec) exit 1 ;;\nesac\n";
+        common::write_script(&dir.path().join("docker"), fake);
+        // Found before the machine's own client, and as dead as the server.
+        common::write_script(&dir.path().join("psql"), "#!/bin/sh\nexit 2\n");
+        Self { dir }
+    }
+
+    /// The whole answer, and what Docker was asked.
+    fn answer(&self, verb: &[&str], killed: bool, env: &[(&str, &str)]) -> (bool, String, String) {
+        let root = self.dir.path();
+        let calls = root.join("calls");
+        fs::write(&calls, "").unwrap();
+        fs::write(root.join("server"), "box\n5\nsecret\n\n").unwrap();
+        let mut command = Command::new("/bin/sh");
+        command.arg(recipes().join("postgres.sh")).args(verb);
+        command
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("CALLS", &calls)
+            .env("KILLED", killed.to_string())
+            .env("FASTGATE_ID", "one")
+            .env("FASTGATE_DIR", root)
+            .env("FASTGATE_PREPARED", root)
+            .env("FASTGATE_ENV", root.join("env"))
+            .env_remove("FASTGATE_MEMORY")
+            .env_remove("MEMORY")
+            .envs(env.iter().copied());
+        let out = command.output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), stderr(&out));
+        (
+            out.status.success(),
+            said,
+            fs::read_to_string(calls).unwrap(),
+        )
+    }
+}
+
+#[test]
+fn the_postgres_helper_says_when_its_server_was_killed_for_memory() {
+    let postgres = Postgres::new();
+    for killed in [true, false] {
+        // A step that needs the server fails. One that gives something back does not.
+        for (verb, passes) in [
+            (&["server", "image"][..], false),
+            (&["seal"], false),
+            (&["ready"], false),
+            (&["copy"], false),
+            (&["drop"], true),
+            (&["release"], true),
+        ] {
+            let (passed, said, calls) = postgres.answer(verb, killed, &[]);
+            assert_eq!(passed, passes, "{verb:?}: {said}");
+            assert_eq!(
+                said.contains("killed for memory"),
+                killed,
+                "{verb:?}: {said}"
+            );
+            if verb == ["release"] {
+                assert!(calls.contains("rm -f -v box"), "{calls}");
+                assert!(killed || said.is_empty(), "{said}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_postgres_helper_holds_its_server_to_the_memory_of_the_resource() {
+    let postgres = Postgres::new();
+    for (env, limit) in [
+        (&[("FASTGATE_MEMORY", "805306368")][..], "805306368"),
+        (&[("MEMORY", "512m")], "512m"),
+        (&[], "3g"),
+    ] {
+        let (_, _, calls) = postgres.answer(&["server", "image"], false, env);
+        let wanted = format!("--memory {limit} --memory-swap {limit} ");
+        assert!(calls.contains(&wanted), "{calls}");
+        assert!(!calls.contains("--rm"), "{calls}");
+    }
+    let both = [("FASTGATE_MEMORY", "805306368"), ("MEMORY", "512m")];
+    let (passed, said, calls) = postgres.answer(&["server", "image"], false, &both);
+    assert!(!passed && said.contains("Remove MEMORY"), "{said}");
+    assert_eq!(calls, "", "nothing was started");
+}

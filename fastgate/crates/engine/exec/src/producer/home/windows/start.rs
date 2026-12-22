@@ -58,6 +58,7 @@ pub(super) fn start(
         env: &spec.env,
         cwd: Some(spec.cwd),
         shares_output: false,
+        low: spec.low,
     };
     let mut child = unit
         .start_job(outer, &plan, !spec.isolated, spec.removed)

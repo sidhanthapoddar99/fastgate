@@ -23,6 +23,8 @@ pub struct Plan<'a> {
     /// Whether the tool writes to this process's own standard output and error, as a process this
     /// one would replace itself with does, rather than to two pipes this process reads.
     pub shares_output: bool,
+    /// Whether the tool and every process it starts run below the normal priority.
+    pub low: bool,
 }
 
 /// A tool started in its Job, suspended until [`JobChild::resume`].
@@ -234,6 +236,12 @@ pub(crate) fn spawn_env(
     .map_err(os_error)?;
     drop(startup);
     let pid = started.process_id;
+    if plan.low {
+        // It is suspended, so everything it starts inherits the class. A refusal costs only speed.
+        use winsafe::{HPROCESS, co};
+        let process = HPROCESS::OpenProcess(co::PROCESS::SET_INFORMATION, false, pid);
+        let _ = process.and_then(|p| p.SetPriorityClass(co::PRIORITY_CLASS::BELOW_NORMAL));
+    }
     let identity = match Identity::of(pid) {
         Ok(Some(identity)) => identity,
         Ok(None) => Err(io::Error::other("the started tool could not be named"))?,

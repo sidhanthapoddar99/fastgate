@@ -60,6 +60,12 @@ fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| (*name).to_owned()).collect()
 }
 
+/// The selected members of each group that builds at once.
+fn together(config: &Config, selection: &[String]) -> Vec<Vec<String>> {
+    let chosen = chosen(config, selection).into_iter();
+    chosen.map(|(members, _)| members).collect()
+}
+
 #[test]
 fn targets_that_agree_form_one_declared_group_with_every_package_once() {
     let groups = declared(&config(""));
@@ -311,113 +317,6 @@ packages = ["path+file:///w/somewhere#0.1.0"]
     let groups = declared(&loaded("", by_path).config);
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert_eq!(groups[0].members, names(&["h", "somewhere"]));
-}
-
-#[test]
-fn targets_that_write_one_output_folder_share_its_key_whatever_their_packages_and_features() {
-    let config = config("");
-    let folder = |name: &str| output_folder(&config.runs[name]).expect("a Rust target");
-    for name in ["beta", "gamma", "featured", "unnamed"] {
-        assert_eq!(folder(name), folder("alpha"), "{name}");
-    }
-    assert_ne!(folder("elsewhere"), folder("alpha"), "another profile");
-    assert_ne!(folder("solo"), folder("elsewhere"), "another folder");
-}
-
-#[test]
-fn a_target_with_its_own_output_settings_gets_its_own_key() {
-    let changed = config(
-        r#"
-[target.dir]
-boundary = "workspace"
-packages = ["alpha"]
-target-dir = "elsewhere"
-[target.env]
-boundary = "workspace"
-packages = ["alpha"]
-env = { CARGO_TARGET_DIR = "other" }
-[target.docs]
-boundary = "workspace"
-packages = ["alpha"]
-doc = true
-"#,
-    );
-    let alpha = output_folder(&changed.runs["alpha"]);
-    assert!(alpha.is_some());
-    assert_ne!(output_folder(&changed.runs["dir"]), alpha);
-    assert_ne!(output_folder(&changed.runs["env"]), alpha);
-    assert_eq!(
-        output_folder(&changed.runs["docs"]),
-        None,
-        "a doctest-only target builds no tests of its own"
-    );
-}
-
-/// A build script may read any variable, so two targets that differ in one never share a build.
-/// Only a variable that can choose the output folder keeps their builds from funding each other.
-#[test]
-fn only_a_variable_that_can_choose_the_output_folder_is_in_its_key() {
-    let with = |name: &str| {
-        config(&format!(
-            "[target.env]\nboundary = \"workspace\"\npackages = [\"beta\"]\nenv = {{ {name} = \"other\" }}\n"
-        ))
-    };
-    let alike = |config: &Config| {
-        output_folder(&config.runs["env"]) == output_folder(&config.runs["alpha"])
-    };
-    // Cargo locks a folder whatever profile, terminal or job settings each build uses, so those
-    // never split the key: two targets that differ in an optimisation level wait for each other.
-    for name in [
-        "TEST_BIND",
-        "CARGO_PROFILE_DEV_OPT_LEVEL",
-        "CARGO_PROFILE_TEST_DEBUG",
-        "CARGO_TERM_COLOR",
-        "CARGO_INCREMENTAL",
-        "CARGO_BUILD_RUSTFLAGS",
-    ] {
-        let unrelated = with(name);
-        assert!(alike(&unrelated), "{name}");
-        assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
-    }
-    for name in [
-        "CARGO_HOME",
-        "CARGO_TARGET_DIR",
-        "CARGO_BUILD_TARGET_DIR",
-        "CARGO_BUILD_BUILD_DIR",
-        "CARGO_BUILD_TARGET",
-        "CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT",
-        "cargo_target_dir",
-        "RUSTUP_TOOLCHAIN",
-        "HOME",
-        "USERPROFILE",
-    ] {
-        assert!(!alike(&with(name)), "{name}");
-    }
-}
-
-#[test]
-fn a_target_that_meets_the_run_pools_by_folder_and_one_apart_only_by_its_group() {
-    let config = config("");
-    let groups = together(&config, &names(&["alpha", "beta", "featured"]));
-    let folder = output_folder(&config.runs["alpha"]).expect("a Rust target");
-    for name in ["alpha", "featured"] {
-        assert_eq!(
-            pool(&config, &groups, name, true),
-            Some(BuildPool::Folder(folder.clone())),
-            "{name}"
-        );
-    }
-    assert_eq!(
-        pool(&config, &groups, "beta", false),
-        Some(BuildPool::Group(0))
-    );
-    assert_eq!(
-        pool(&config, &groups, "featured", false),
-        Some(BuildPool::Group(0)),
-        "a featured target builds with its group"
-    );
-    assert_eq!(pool(&config, &groups, "elsewhere", false), None);
-    assert_eq!(pool(&config, &groups, "missing", true), None);
 }
 
 /// A part waits for its parent's steps as well as its own, so it builds only with runs that wait

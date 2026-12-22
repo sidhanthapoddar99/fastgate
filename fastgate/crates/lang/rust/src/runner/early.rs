@@ -14,6 +14,7 @@
 
 use super::cargo::{Artifact, Binary, BuildMessages};
 use super::harness::{self, Choice, Inventory};
+use super::pool::slots::Ended;
 use crate::metadata::runner::{Metadata, Package};
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::sync::lock;
@@ -109,7 +110,7 @@ impl Early<'_, '_> {
                 if !*authorized.get_or_insert_with(|| {
                     self.ctx
                         .launcher
-                        .authorize_native_cases(self.deadline)
+                        .authorize_native_cases(super::clock::real(self.deadline))
                         .is_ok()
                 }) {
                     return started;
@@ -206,20 +207,30 @@ impl Early<'_, '_> {
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
-        let slot = loop {
-            if done.load(Ordering::Acquire) || Instant::now() >= self.deadline {
+        let (slot, memory) = loop {
+            if done.load(Ordering::Acquire) || super::clock::now() >= self.deadline {
                 return None;
             }
-            if let Some(slot) = self.member.borrow() {
-                break slot;
+            // It holds neither while it waits for the other.
+            if let Some(slot) = self.member.borrow()
+                && let Some(memory) = self.member.memory(crate::jobs::CASE_BYTES, &|| true).ok()?
+            {
+                break (slot, memory);
             }
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(SLOT_TICK);
         };
-        let _active = self.quiet.enter()?;
+        let Some(_active) = self.quiet.enter() else {
+            // A failed return stops the run inside `end`, and an early start only steps aside.
+            let _ = memory.end(Ended::NotStarted);
+            return None;
+        };
         let binary = Arc::new(binary);
-        let listed = harness::discover_one(self.ctx, &binary, self.choice, self.deadline);
+        let mut ended = Ended::NotStarted;
+        let choice = (self.choice, self.deadline);
+        let listed = harness::discover_one(self.ctx, &binary, choice, &mut ended);
         drop(slot);
+        memory.end(ended).ok()?;
         let Inventory { cases, .. } = listed.ok()?;
         let cases: Vec<_> = cases
             .into_iter()

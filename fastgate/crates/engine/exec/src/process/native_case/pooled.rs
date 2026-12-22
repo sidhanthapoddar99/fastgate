@@ -73,11 +73,16 @@ impl Supervisor {
     /// Waits the cleanup time for it to exit, then reaps it, killing it first if it is still
     /// there, and gives the status it ended with. Only reaping proves it gone.
     fn retire(&mut self) -> Result<Option<ExitStatus>, String> {
+        self.retire_by(Instant::now() + CLEANUP)
+    }
+
+    /// [`Supervisor::retire`], waiting for its exit only until `end`.
+    fn retire_by(&mut self, end: Instant) -> Result<Option<ExitStatus>, String> {
         let Some(child) = self.child.take() else {
             return Ok(None);
         };
         self.close();
-        wait_exit(&child, CLEANUP);
+        wait_exit(&child, end.saturating_duration_since(Instant::now()));
         owned::reap_status(child).map(Some)
     }
 }
@@ -132,51 +137,69 @@ fn take() -> io::Result<Supervisor> {
     }
 }
 
-pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
+/// Runs one case on a supervisor of the pool. Apart from the result, whether every process the
+/// case started is shown gone: before the case was sent, or by the supervisor's own answer.
+pub(super) fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
     let limit = Instant::now()
         .checked_add(request.cap)
         .and_then(|end| end.checked_add(request.grace))
-        .and_then(|end| end.checked_add(CLEANUP))
-        .ok_or_else(|| io::Error::other("case timeout overflow"))?;
-    let (mut supervisor, stdout, stderr) = {
-        let _start = fastgate_base::trace::agg_span("case_start");
-        let supervisor = take()?;
-        let (stdout, stdout_write) = std::io::pipe()?;
-        let (stderr, stderr_write) = std::io::pipe()?;
-        let order = Order {
-            cap: request.cap,
-            grace: request.grace,
-            isolated: request.isolated,
-            removed: request.removed,
-            cwd: request.cwd,
-            argv: request.argv,
-            environment: request.environment,
-        };
-        fastgate_base::trace::record_child_process();
-        // On any error the supervisor is dropped, which stops its case and retires it.
-        owned::launching(|| {
-            wire::send_case(
-                &supervisor.control,
-                &order,
-                stdout_write.into(),
-                stderr_write.into(),
-            )
-        })?;
-        (supervisor, stdout, stderr)
+        .and_then(|end| end.checked_add(CLEANUP));
+    let Some(limit) = limit else {
+        return (Err(io::Error::other("case timeout overflow")), true);
+    };
+    let (mut supervisor, stdout, stderr) = match send(&request) {
+        Ok(sent) => sent,
+        Err((why, retired)) => return (Err(why), retired),
     };
     let mut exchange = Exchange::new([stdout, stderr], ByteBudget::new(request.max_output));
     let outcome = {
         let _run = fastgate_base::trace::agg_span("case_run");
         exchange.run(&supervisor.control, limit, request.stop)
     };
-    match outcome {
+    let error = match outcome {
         Ok(outcome) => {
             lock(&IDLE).push(supervisor);
             let [stdout, stderr] = exchange.captured;
-            Ok(finished(outcome, stdout, stderr))
+            return (Ok(finished(outcome, stdout, stderr)), true);
         }
-        Err(Trouble::Stopped) => Err(stopped()),
-        Err(Trouble::Failed(error)) => Err(error),
-        Err(Trouble::Unproved) => Err(exchange.unproved(&mut supervisor)),
-    }
+        Err(Trouble::Stopped) => Some(stopped()),
+        Err(Trouble::Failed(error)) => Some(error),
+        Err(Trouble::Unproved) => None,
+    };
+    let (unproved, retired) = exchange.unproved(&mut supervisor);
+    (Err(error.unwrap_or(unproved)), retired)
+}
+
+type Sent = (Supervisor, std::io::PipeReader, std::io::PipeReader);
+
+/// Takes a supervisor and sends it the case. An error says whether the case was not yet sent, so
+/// that nothing of it can run.
+fn send(request: &Request<'_>) -> Result<Sent, (io::Error, bool)> {
+    let _start = fastgate_base::trace::agg_span("case_start");
+    let unsent = |why| (why, true);
+    let supervisor = take().map_err(unsent)?;
+    let (stdout, stdout_write) = std::io::pipe().map_err(unsent)?;
+    let (stderr, stderr_write) = std::io::pipe().map_err(unsent)?;
+    let order = Order {
+        cap: request.cap,
+        grace: request.grace,
+        isolated: request.isolated,
+        removed: request.removed,
+        cwd: request.cwd,
+        argv: request.argv,
+        environment: request.environment,
+    };
+    fastgate_base::trace::record_child_process();
+    // On an error the supervisor is dropped, which stops its case and retires it, but a case it
+    // may have received is not shown gone.
+    owned::launching(|| {
+        wire::send_case(
+            &supervisor.control,
+            &order,
+            stdout_write.into(),
+            stderr_write.into(),
+        )
+    })
+    .map_err(|why| (why, false))?;
+    Ok((supervisor, stdout, stderr))
 }

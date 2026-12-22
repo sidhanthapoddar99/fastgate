@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 const BESIDE: &str = "fastgate: the doctests ran beside the cases";
 const AGAIN: &str = "fastgate: the doctests run again after the cases";
-const GUARDS: [(&str, &str); 2] = [("FASTGATE_GUARD", "required"), ("FASTGATE_GUARD", "off")];
+/// Only a call that can be stopped and shown gone alone runs beside the cases, so without the guard
+/// the doctests run after them.
+const GUARDS: [(&str, &str); 1] = [("FASTGATE_GUARD", "required")];
+const OFF: (&str, &str) = ("FASTGATE_GUARD", "off");
 
 /// Six cases and two doctests. What each does comes from the run's variables: how long it sleeps,
 /// and whether the first case and the first doctest wait for each other.
@@ -188,6 +191,11 @@ fn doctests_run_beside_the_cases_within_the_targets_threads_and_report_the_same(
         assert_eq!(exit, 0, "{doc}\n{log}");
         assert!(log.contains(BESIDE), "{log}");
     }
+    project.remember(1);
+    let (doc, exit, log) = project.run(&[], &[OFF]);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(doc["cases"], after, "{doc}");
+    assert!(!log.contains(BESIDE) && log.contains("Doc-tests"), "{log}");
     project.remember(1);
     // A failing doctest fails the run, and stops no case.
     let (doc, exit, log) = project.run(&[], &[("FIXTURE_DOC_FAIL", "1")]);

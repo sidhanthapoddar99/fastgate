@@ -47,7 +47,7 @@ impl Quiet {
         let mut state = self.state();
         state.paused = true;
         while state.active > 0 {
-            let Some(wait) = deadline.checked_duration_since(Instant::now()) else {
+            let Some(wait) = deadline.checked_duration_since(crate::runner::clock::now()) else {
                 break;
             };
             state = self

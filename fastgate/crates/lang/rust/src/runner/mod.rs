@@ -2,6 +2,7 @@
 
 pub(crate) mod args;
 mod cargo;
+mod clock;
 mod docs;
 mod early;
 mod group;
@@ -174,7 +175,7 @@ impl RustRunner<'_> {
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
-        let deadline = Instant::now()
+        let deadline = clock::now()
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
         let width = fastgate_run::width::test_width(self.settings.threads, ctx.width)
@@ -225,21 +226,7 @@ impl RustRunner<'_> {
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))
         {
             let mut executed = result(Vec::new(), Vec::new(), Vec::new());
-            let docs = {
-                let _doctest = fastgate_base::trace::target_span("doctest", ctx.target);
-                docs::run(
-                    self.settings,
-                    ctx,
-                    &planned,
-                    filter,
-                    sink,
-                    docs::Width {
-                        own: width,
-                        funded: None,
-                    },
-                    None,
-                )
-            };
+            let docs = self.doctest_pass(ctx, filter, sink, &planned, width, None);
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
@@ -247,14 +234,15 @@ impl RustRunner<'_> {
         // target never holds two widths of slots.
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
-        // Threads that fund a group's build until the whole group ends are never lent, so such a
-        // target keeps a pool of its own.
-        let folder = match self.funding {
-            Some(crate::jobs::Funding::Group(_)) => ctx.folder,
-            _ => ctx.invocation_folder,
-        };
-        let member = pool::slots::Member::join(ctx.width, folder, deadline);
-        let database = TargetDatabase::of(ctx, self.databases, deadline);
+        let allowance = self.funding.as_ref().and_then(|funding| funding.allowance);
+        let member_name = self.funding.as_ref().map(|funding| funding.member.clone());
+        let turns = allowance
+            .map(|allowance| crate::builds::turn::Turns::open(ctx.invocation_folder, allowance))
+            .transpose()
+            .map_err(|why| incomplete(ctx, why))?;
+        let member = pool::slots::Member::join(ctx.width, ctx.invocation_folder, deadline)
+            .sharing(turns.zip(member_name));
+        let database = TargetDatabase::of(ctx, self.databases, move || clock::real(deadline));
         let mut executed = self.native(
             ctx,
             filter,
@@ -432,7 +420,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
 
 fn remaining(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<Duration> {
     deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since(clock::now())
         .filter(|duration| !duration.is_zero())
         .ok_or_else(|| {
             Diagnostic::error(

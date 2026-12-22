@@ -37,8 +37,10 @@ pub(super) fn service_share(
 ) -> Option<NonZeroU32> {
     let JobId::Target(name) = id else { return None };
     let share = times.get(name)?.cpu_share?;
-    // Any runner's database, a pytest controller's included, is a service beside the target.
-    let database = loaded.config.runs[name].database.is_some();
+    // Any runner's database, a pytest controller's included, is a service beside the target, and
+    // so are the servers of its resources.
+    let run = &loaded.config.runs[name];
+    let services = run.database.is_some() || !run.resources.is_empty();
     let containers = || {
         loaded
             .project
@@ -46,7 +48,7 @@ pub(super) fn service_share(
             .get(name)
             .is_some_and(|def| !def.value.container_images.is_empty())
     };
-    (database || containers()).then_some(share)
+    (services || containers()).then_some(share)
 }
 
 /// A job passing a blocked job must fit beside both an active job and
@@ -109,6 +111,9 @@ fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("fastgate.toml");
     migrate::write_test_project(&file, SERVICES).unwrap();
+    let resource = root.path().join(".fastgate/resources/server.yaml");
+    std::fs::create_dir_all(resource.parent().unwrap()).unwrap();
+    std::fs::write(resource, "inputs: []\nstart:\n- run: ['true']\nstop: []\n").unwrap();
     let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
     let cpu_share = NonZeroU32::new(2);
     let hint = || Dispatch {
@@ -116,7 +121,7 @@ fn service_share_needs_a_service_and_a_measurement_of_that_leaf() {
         cpu_share,
     };
     let mut times = BTreeMap::new();
-    for name in ["db", "external", "py", "plain"] {
+    for name in ["db", "external", "py", "served", "plain"] {
         let id = JobId::Target(name.into());
         assert_eq!(service_share(&loaded, &times, &id), None);
         times.insert(name.into(), hint());
@@ -153,6 +158,11 @@ boundary = "fixture"
 runner = "command"
 command = ["true"]
 container-images = ["cache:1"]
+[target.served]
+boundary = "fixture"
+runner = "command"
+command = ["true"]
+resources = ["server"]
 [target.plain]
 boundary = "fixture"
 runner = "command"

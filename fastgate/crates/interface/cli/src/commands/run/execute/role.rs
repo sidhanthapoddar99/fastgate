@@ -106,9 +106,8 @@ fn verify_job(job: &TargetJob, loaded: &Loaded, lease: &Lease) -> Result<(), Fai
         || lease.registration() != job.registration
         || !(1..=lease.threads()).contains(&job.threads)
         || job
-            .build_threads
-            .is_some_and(|wide| !(job.threads..=lease.threads()).contains(&wide))
-        || job.build_threads.is_some() && job.funding(&loaded.config, None).is_none()
+            .build
+            .is_some_and(|build| !(job.threads..=lease.threads()).contains(&build.threads))
     {
         return Err(machine::unleased());
     }

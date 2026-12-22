@@ -143,6 +143,7 @@ fn work(
         lease: &lease,
         // The binding holds, so what the supervisor settled is for this very content.
         answered: &answered,
+        moved: std::cell::Cell::new(false),
     };
     work.run(tests, &binding, report)?;
     Ok(machine.warnings)

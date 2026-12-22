@@ -13,6 +13,9 @@ pub(super) fn write(recipe: &Recipe) -> String {
     comments(&mut out, "", &recipe.identity.above);
     out.push_str("identity:\n");
     command(&mut out, "  ", "  ", &recipe.identity);
+    if let Some(memory) = &recipe.memory {
+        out.push_str(&format!("memory: {memory}\n"));
+    }
     out.push('\n');
     steps(&mut out, "prepare", &recipe.prepare);
     steps(&mut out, "release", &recipe.release);

@@ -14,13 +14,13 @@
 //! every source edit. Only a metadata answer reaches later runs, through [`kept`], which proves it anew.
 //!
 //! The run can also fund a target's builds with the threads of the targets that wait for them, as
-//! [`funding`] says.
+//! [`turn`] says.
 
-pub(super) mod funding;
 mod kept;
+pub(super) mod turn;
 
-use super::cargo::{GuardedBuild, Stream, capture_streamed, guarded_build};
-use super::pool::slots::Member;
+use super::cargo::{GuardedBuild, Stream, capture, guarded_build, run_build};
+use super::pool::slots::{Member, Ready};
 use crate::jobs::Funding;
 use crate::metadata::{proof, runner::Metadata};
 use crate::stale_guard::ObservedInputs;
@@ -153,16 +153,7 @@ pub(super) fn metadata(
 /// own folder, which holds every target's own folder.
 fn this_run(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_diag::Result<Built> {
     let Some(run) = ctx.folder.path().parent() else {
-        let made = fresh(
-            ctx,
-            argv,
-            &[],
-            (None, None),
-            (None, None),
-            None,
-            false,
-            deadline,
-        )?;
+        let made = fresh(ctx, argv, &[], None, (None, None), None, false, deadline)?;
         return Ok(Built {
             made,
             shared_build: None,
@@ -194,12 +185,11 @@ fn shared(
     let is_build = call.guard.is_some();
     // A call no record can hold runs Cargo for this target alone.
     let unshared = || {
-        let funding = (call.funding, None);
         fresh(
             ctx,
             argv,
             call.extra_env,
-            funding,
+            call.funding,
             (member, stream),
             call.guard,
             false,
@@ -239,12 +229,14 @@ fn shared(
     let live = folder.join(format!("{name}.live"));
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
-    // A target follows its group's one build while it waits for it and while it builds it.
-    let _following = match member {
-        Some(member) => funding::follow(ctx, call.funding, member, &name, deadline)?,
-        None => None,
-    };
-    let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
+    let Some(_held) = wait_for(
+        ctx,
+        &lock,
+        member,
+        tail.as_mut(),
+        (deadline, super::clock::wait),
+    )?
+    else {
         return unshared();
     };
     let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);
@@ -271,12 +263,11 @@ fn shared(
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
-    let funding = (call.funding, Some(name.as_str()));
     let made = fresh(
         ctx,
         argv,
         call.extra_env,
-        funding,
+        call.funding,
         (member, shown.as_ref()),
         call.guard,
         followed_live,
@@ -372,7 +363,7 @@ fn fresh(
     ctx: &RunCtx<'_>,
     argv: &[String],
     extra_env: &[(String, String)],
-    funding: (Option<&Funding>, Option<&str>),
+    funding: Option<&Funding>,
     (member, stream): (Option<&Member>, Option<&Stream<'_>>),
     guard: Option<(
         &Metadata,
@@ -396,11 +387,13 @@ fn fresh(
             deadline,
         );
     }
-    let funded = match member {
-        Some(member) => funding::fund(ctx, funding, member, deadline)?,
-        None => funding::Funded::own(),
+    let captured = if let Some(member) = member {
+        let funded = turn::fund(ctx, funding, turn::whole_run(ctx), Some(member), deadline)?;
+        run_build(ctx, argv, extra_env, funded, deadline, stream, None)?
+    } else {
+        // A question compiles nothing, so it waits for no build and has the run's own priority.
+        capture(ctx, argv, extra_env, deadline, MAX_OUTPUT)?
     };
-    let captured = capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?;
     Ok(GuardedBuild {
         captured,
         compiler: None,
@@ -409,41 +402,36 @@ fn fresh(
     })
 }
 
-/// Waits for the lock of a record or of a build folder's retries until the target's own deadline;
-/// `None` when the lock file cannot be opened, so the target builds without it. While another
-/// target holds it, a pool member's test slots are lent to the run, and they are taken back before
-/// it goes on, because its cases run on them without another look.
-pub(super) fn hold(
+/// Waits for the first slot a target whose build ended can go on on.
+pub(super) fn take_back(
     ctx: &RunCtx<'_>,
-    path: &Path,
-    member: Option<&Member>,
-    tail: Option<&mut Tail<'_>>,
+    member: &Member,
     deadline: Instant,
-) -> fastgate_diag::Result<Option<FileLock>> {
-    let held = wait_for(ctx, path, member, tail, deadline);
-    if let Some(member) = member {
-        member.reclaim();
-        if !member.take_all() {
-            super::remaining(ctx, deadline)?;
-            return Err(super::incomplete(
-                ctx,
-                "could not take back the target's own test slots",
-            ));
-        }
+) -> fastgate_diag::Result<Ready> {
+    if let Some(ready) = member.take_any() {
+        return Ok(ready);
     }
-    held
+    super::remaining(ctx, deadline)?;
+    Err(super::incomplete(
+        ctx,
+        "no test slot came free for the target",
+    ))
 }
 
-/// Waits for the lock at `path` until the target's own deadline, lending `member`'s slots and
-/// following `tail` meanwhile; `None` when the lock file cannot be opened.
+/// Waits for the lock at `path`, of a record or of a build folder's retries, until the target's own
+/// deadline; `None` when the lock file cannot be opened, so the target builds without it. While
+/// another target holds it, it lends `member`'s slots, which stay lent, and follows `tail`. `sleep`
+/// says whose time the wait is: a wait for another target of this run leaves the target's own clock
+/// alone.
 pub(super) fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,
     member: Option<&Member>,
     mut tail: Option<&mut Tail<'_>>,
-    deadline: Instant,
+    (deadline, sleep): (Instant, fn(Duration)),
 ) -> fastgate_diag::Result<Option<FileLock>> {
     use fastgate_base::fs::flock::open_lock_file;
+    crate::builds::turn::holds_none("a lock");
     loop {
         let Ok(file) = open_lock_file(path) else {
             return Ok(None);
@@ -461,7 +449,7 @@ pub(super) fn wait_for(
             tail.follow();
         }
         fastgate_base::trace::record_poll_wakeup();
-        std::thread::sleep(POLL.min(wait));
+        sleep(POLL.min(wait));
     }
 }
 

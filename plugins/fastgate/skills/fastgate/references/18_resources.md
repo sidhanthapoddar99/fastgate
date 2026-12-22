@@ -21,7 +21,7 @@ Copy the files of the nearest recipe from this skill's `recipes/` folder into th
 | a server program without Docker | the example below | | § A resource file |
 | a prepared file, such as a SQLite database | the example below | | § Prepare once |
 
-Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is stored before that. Set `[general] min-version = "0.5.0"`, so an older fastgate names the version it lacks.
+Then name the resource in the boundary or the target, run `fastgate check`, and commit the files, because no pass is stored before that. Set `[general] min-version = "0.5.2"`, because the PostgreSQL recipes set `memory`, or `"0.5.0"` for a file without it. An older fastgate then names the version it lacks.
 
 ## A resource file
 
@@ -73,6 +73,7 @@ resources = [] # this one needs none
 | `share` | `per-worker`, the default: each test gets a copy of its own. `run`: one copy for the whole run |
 | `copies` | how many copies one test command gets at once, for a runner that starts its own workers |
 | `max-copies` | the most copies of one warm service, over every run on the machine |
+| `memory` | what each copy, or a warm service with all its copies, may use, such as `768MiB`. fastgate reserves it (§ Memory). From 0.5.2 |
 | `cache: never` | always prepare again and store no pass |
 
 Each command is `run`, a list with the program first, and may have an `env` map. The program's name is fixed text, with no placeholder in it. `background: true` goes only on the last `start` command and needs a `ready` command.
@@ -103,12 +104,13 @@ Commands run from the project's root. Write a value as `{name}` in an argument o
 | `{identity}` | `FASTGATE_IDENTITY` | what `identity` printed |
 | `{prepared}` | `FASTGATE_PREPARED` | the folder that `prepare` filled |
 | `{generation}` | `FASTGATE_GENERATION` | the kept service's ID, when there is a `release` |
+| `{memory}` | `FASTGATE_MEMORY` | the file's `memory` in bytes, only when it sets the key. Hold the service to it |
 | | `FASTGATE_COPY`, `FASTGATE_COPIES` | this copy's number from 0, and how many there are |
 | | `FASTGATE_CASE` | in a private copy's `start`, `ready` and `stop`, the Rust test name, checkout-relative file or whole target name. Recovery uses the saved name |
 | | `FASTGATE_OWNER_PID`, `FASTGATE_OWNER_BIRTH` | the process that owns the copy, and when it started |
 
 - Write `{{` and `}}` for a brace of your own. So Docker's `{{.Id}}` is `"{{{{.Id}}}}"`.
-- In `prepare` and `release` of a warm service, `{id}`, `{dir}` and `{port}` are the service's. In `start`, `ready` and `stop` they are the copy's. In a `prepare` with no `release` only `{prepared}` and `{identity}` exist.
+- In `prepare` and `release` of a warm service, `{id}`, `{dir}` and `{port}` are the service's. In `start`, `ready` and `stop` they are the copy's. In a `prepare` with no `release` only `{prepared}`, `{identity}` and `{memory}` exist.
 - To pass a value on, write `NAME=value` lines to the file in `$FASTGATE_ENV`, at most 64 KiB. Later `start` and `ready` commands of the copy see them, and so does the test. Lines from a warm `prepare` reach only later `prepare` commands, so an administrator's password stays away from the tests.
 - A name that is given twice, or starts with `FASTGATE_`, stops the test. Give a secret a name that says so, such as `MAIL_TOKEN`, so fastgate hides its value in the logs.
 - `stop` sees no exported values. Save what it needs in `$FASTGATE_DIR`.
@@ -242,7 +244,7 @@ threads = 8
 
 Both `min` and `max` include the controller. Set `min` to at least 2 and `max` to the same number or higher. Here `threads` caps the workers alone. Omit `-n` and `--numprocesses` everywhere, including pytest addopts. Use one private resource with a `ready` step. It cannot set `release` or `max-copies`. Other resources on this target must use `share: run`.
 
-Before startup, fastgate chooses the count once from the granted threads and memory. Each copy needs the global `container-memory` allowance plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
+Before startup, fastgate chooses the count once from the granted threads and memory. Each copy needs the file's `memory`, else the global `container-memory`, plus 1 GiB for Python. With 12 GiB available to the pool, 3 GiB per copy for the service and two worker threads, `FASTGATE_COPIES` is 3. The controller uses row zero and the two workers use rows one and two. Read the actual rows in `FASTGATE_MANIFEST` in the last ready step. Stop uses the same count even after a crash.
 
 A change to either bound runs the suite again. A different grant alone can reuse a pass without starting copies.
 
@@ -305,17 +307,35 @@ stop:
 
 ## Memory
 
-Each private copy, and each warm service with all its copies, reserves the global `container-memory`, 1 GiB unless the user changed it. Give the service a limit of its own at or below that, such as `--memory 256m`, because fastgate cannot limit what Docker runs. "container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Ask the user before you change the machine's setting:
+Say in the resource's file how much memory its service may use. fastgate reserves that for each private copy, and once for a warm service with all its copies:
+
+```yaml
+memory: 768MiB # a size in KiB, MiB, GiB or TiB, from fastgate 0.5.2
+start:
+  - run: [docker, run, --detach, --name, "fg-{id}", --memory, "{memory}", --memory-swap, "{memory}", "{identity}"]
+```
+
+- **Hold the service to it.** fastgate cannot limit what Docker runs, so pass the size on: `{memory}` in a command, or `FASTGATE_MEMORY` in its environment, both in bytes. Every command of the resource gets them, and only in a file that sets the key.
+- **Take the size from a measured peak**, with some room: `docker stats`, or `memory.peak` of the container after a whole run. A `tmpfs` counts too. Too small gets the service killed. Too large takes memory from the tests, so fewer pytest workers and fewer runs fit beside it.
+- **The file needs `min-version = "0.5.2"`** under `[general]`, because an older fastgate stops on the key.
+- A changed size starts a new warm service and reruns the targets that use it.
+- Without the key, the resource reserves the global `container-memory`, 1 GiB unless the user changed it. A service that may use more than that can fill the machine. Ask the user before you change the machine's setting, which changes the pass of every target with a resource that sets no `memory`:
 
 ```toml
 # the global config
 [resources]
-container-memory = "512MiB" # a size in KiB, MiB, GiB or TiB, never a percentage
+container-memory = "512MiB"
 ```
 
-A change to it changes the pass of every target with a resource.
+"container resources leave no room for the runner" means that the copies' reserve takes the run's whole memory. Lower `memory` in the largest file to what its service needs, or its `copies`.
 
-On macOS no copy has a limit of its own. The queue still holds `container-memory` for each copy, but the copies and the test share the run's memory, so a server that grows takes it from the test. A run killed with SIGKILL leaves its private folders behind on macOS, and no later run removes them.
+**A service killed for memory** fails the target it served, with "was killed for memory" and the key to raise, and no pass is stored, even when the tests passed. fastgate sees this by itself for a `background` server. It cannot see into Docker, so a script says it: when `docker inspect --format '{{.State.OOMKilled}}'` answers `true`, print a line with the words `killed for memory`. `postgres.sh` does. Three rules for a script of your own:
+
+- Start the container without `--rm`, or nothing is left to ask.
+- A `prepare`, `start` or `ready` that failed because of it prints the line and exits with an error.
+- A `stop` or `release` prints the line, still removes the container, and exits 0. An error there means "not removed", and fastgate would keep the resource reserved.
+
+On macOS no copy has a limit of its own. The queue still holds each copy's memory, but the copies and the test share the run's memory, so a server that grows takes it from the test. A run killed with SIGKILL leaves its private folders behind on macOS, and no later run removes them.
 
 ## Docker
 
@@ -362,10 +382,10 @@ A machine without the image then stops with FG6024, at the `identity` command fo
 
 `recipes/postgres.yaml` keeps one server warm. It runs the project's migrations once, into a template, and gives each test target a private copy with a login of its own in `DATABASE_URL`. `recipes/postgres-workers.yaml` gives a runner that starts its own workers, such as pytest-xdist, a server for itself and one for each worker. For a fixed count, set the target's `threads` to its `copies`. For a whole pytest suite, write a range instead (§ Let the worker count fit the grant), because each server needs memory of its own and a small machine has room for fewer. With `CREATEDB` the script gives a test its address in `DATABASE_URL` and leaves out `PGDATABASE`, because some clients, such as Bun's, follow that variable even when their URL names a database the test created.
 
-1. Copy `postgres.sh` to `.fastgate/resources/scripts/`. The comment at its top explains its commands and settings, such as `SCHEMAS`, `CONNECTIONS` and `MEMORY`.
+1. Copy `postgres.sh` to `.fastgate/resources/scripts/`. The comment at its top explains its commands and settings, such as `SCHEMAS` and `CONNECTIONS`.
 2. Replace the `sqlx migrate run` step with the project's own migration command, called directly, and list every file it reads in `inputs`.
 3. Pull the image that `identity` names.
-4. Check the memory. Each server may use `MEMORY`, 3 GiB by default, and the queue holds only the global `container-memory` for it (§ Memory), so set the two to the same size. With `postgres-workers.yaml` that is one server for the runner and one for each worker.
+4. Set `memory` in the file to what the server needs (§ Memory). It is the server's limit and what the queue reserves, with its data folder, `DATA`, counted in. With `postgres-workers.yaml` that is one server for the runner and one for each worker. A file without `memory` lets each server use 3 GiB while the queue reserves only the global `container-memory`. Such a file may set the limit with `MEMORY` in the `server` step; both together stop with an error.
 5. Install `psql` on the machine for speed. A copy and its drop then took 80 ms together on an 8-core server, against 164 ms through `docker exec`, which the script uses otherwise.
 
 ## When a resource fails

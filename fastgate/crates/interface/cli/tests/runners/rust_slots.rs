@@ -64,19 +64,34 @@ fn waiting() -> String {
 }
 
 fn spawned(sample: &Sample, args: &[&str]) -> (std::process::Child, tempfile::TempDir) {
+    spawned_with(sample, args, &[])
+}
+
+/// [`spawned`], with `extra` set in the run's environment as well.
+fn spawned_with(
+    sample: &Sample,
+    args: &[&str],
+    extra: &[(&str, &str)],
+) -> (std::process::Child, tempfile::TempDir) {
     let home = sample.home.path().join("fastgate");
     let (mut command, runtime) = fixture::command(sample.dir.path(), &home);
     command
-        .envs([crate::common::FIXED_QUEUE])
+        .envs([crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY])
+        .envs(extra.iter().copied())
         .args(args)
         .stdout(Stdio::piped());
     (command.spawn().expect("fastgate"), runtime)
 }
 
 fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
+    run_with(sample, targets, &[])
+}
+
+/// [`run`], with `extra` set in the run's environment as well.
+fn run_with(sample: &Sample, targets: &[&str], extra: &[(&str, &str)]) -> (Value, i32) {
     let mut args = vec!["run", "--json", "--no-fail-fast"];
     args.extend(targets);
-    let (child, _runtime) = spawned(sample, &args);
+    let (child, _runtime) = spawned_with(sample, &args, extra);
     judged(child)
 }
 
@@ -125,6 +140,20 @@ fn main() {
 }
 "##;
 
+/// Gives the crate `name` a program that its target's build leaves out, so its cases start only once
+/// Cargo ended, on its own slots, and never early on another target's. `more` ends its manifest.
+fn starts_after_its_build(root: &Path, name: &str, more: &str) {
+    let manifest = root.join(name).join("Cargo.toml");
+    let mut text = fs::read_to_string(&manifest).expect("the manifest");
+    text.push_str(
+        "[features]\nprogram = []\n\
+         [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n",
+    );
+    text.push_str(more);
+    fs::write(&manifest, text).expect("the manifest");
+    write(root, &format!("{name}/src/program.rs"), "fn main() {}\n");
+}
+
 /// `first` runs a case on each of three threads until `late` is asked for its cases, and has left
 /// the run before `late` answers. So nobody asked for its slots while it was there, and `late`,
 /// with one thread of its own, still runs its four cases at once. `late` has a program that this
@@ -141,15 +170,7 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
         &[("first", first.as_str()), ("late", "")],
     );
     let root = sample.dir.path();
-    let manifest = root.join("late/Cargo.toml");
-    let mut late = fs::read_to_string(&manifest).expect("the manifest");
-    late.push_str(
-        "[features]\nprogram = []\n\
-         [[bin]]\nname = 'program'\npath = 'src/program.rs'\nrequired-features = ['program']\n\
-         [[test]]\nname = 'cases'\nharness = false\n",
-    );
-    fs::write(&manifest, late).expect("the manifest");
-    write(root, "late/src/program.rs", "fn main() {}\n");
+    starts_after_its_build(root, "late", "[[test]]\nname = 'cases'\nharness = false\n");
     write(root, "late/tests/cases.rs", LISTS_LATE);
 
     let (child, _runtime) = spawned(&sample, &["run", "first", "late", "--json"]);
@@ -167,7 +188,8 @@ fn a_target_takes_the_slots_of_one_that_ended_before_it_asked() {
 /// `first` runs a case on each of three threads, and they end only once `later` runs one, so
 /// `later` has its cases listed by then. `later`'s first four cases then need the whole share at
 /// once. So it is for two parts of one target, and for two targets that each run a step of their
-/// own first.
+/// own first. `first` runs its cases on its own threads alone, because one of them on the only
+/// thread of `later` would wait for a target that cannot start.
 #[test]
 fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let first = waiting();
@@ -179,12 +201,12 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
     let own_folder = "target-dir = 'target-later'\n";
     let parts = format!(
         "[target.suite]\nrunner = 'parts'\nparts = ['first', 'later']\n{}{}",
-        rust("first", part),
+        rust("first", &format!("{part}threads = 3\n")),
         rust("later", &format!("{part}{own_folder}"))
     );
     let after_steps = format!(
         "[step.one]\ncommand = ['true']\n[step.two]\ncommand = ['true']\n{}{}",
-        rust("first", "needs = ['one']\n"),
+        rust("first", "needs = ['one']\nthreads = 3\n"),
         rust("later", &format!("needs = ['two']\n{own_folder}"))
     );
     for (config, targets) in [
@@ -195,6 +217,7 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
             &format!("[share]\ncpu = '4'\n{config}"),
             &[("first", first.as_str()), ("later", later.as_str())],
         );
+        starts_after_its_build(sample.dir.path(), "first", "");
         let (doc, exit) = run(&sample, targets);
         assert_eq!(exit, 0, "{targets:?}: {doc}");
     }
@@ -203,6 +226,11 @@ fn a_part_and_a_target_after_a_step_take_the_slots_another_leaves() {
 /// `first`'s worker is killed while `later` runs a case. Once its processes are gone, its three
 /// threads are `later`'s, whose first four cases need the whole share at once. `later` builds until
 /// `first` runs a case on each of them, so none of `later`'s cases starts on one before.
+///
+/// `first`'s three cases run beside `later`'s build at its full width of four compiler jobs, so the
+/// run asks for that memory from its start, 4 × 2 GiB and 3 × 1.5 GiB, and waits for it rather
+/// than start with less: with less, the build leaves room for one case and the two wait on each
+/// other.
 #[test]
 fn a_target_takes_the_slots_of_one_whose_worker_was_killed() {
     let first = r#"
@@ -249,7 +277,13 @@ fn kills_its_worker() {
 }
 "#,
     );
-    let (doc, exit) = run(&sample, &["first", "later"]);
+    let room = ("FG_TEST_COLD_MEMORY_MIB", "12800");
+    let (doc, exit) = run_with(&sample, &["first", "later"], &[room]);
+    let memory = doc["admission"]["memory_bytes"].as_u64();
+    assert!(
+        memory >= Some(12_800 << 20),
+        "the run started with less: {doc}"
+    );
     assert_eq!(exit, 3, "{doc}");
     assert_eq!(target(&doc, "first")["status"], "not_run", "{doc}");
     assert_eq!(target(&doc, "later")["status"], "passed", "{doc}");
@@ -369,37 +403,40 @@ fn a_target_that_waits_for_threads_gets_them_before_the_run_lends_them() {
     );
 }
 
-/// `long` has two cases that end only once `third` runs one, so it wants a second slot all along.
-/// `quick` ends at once, and `third` can start only on a thread that comes back to the run. So
-/// `quick` must give its thread back to the run, not lend it to `long`, or `third` never starts and
-/// `long` waits for it until its cases fail. Each target has a build folder of its own, so no
-/// build lends a slot.
+/// `long` has cases that end only once `third` ran, more than its one slot, so it wants a second
+/// slot all along. It starts once `quick` built, so it holds none of `quick`'s slot then, and
+/// `quick`'s case ends well after `long` runs its first, when `third` waits. `third` can start only
+/// on a thread that comes back to the run, and as a command it lends none of its own. So `quick` must give its thread back to the run, not lend it
+/// to `long`, or `third` never starts and `long` waits for it until its cases fail.
 #[test]
 fn a_finished_target_gives_its_thread_to_a_waiting_target_not_to_a_borrower() {
     let rust = |name: &str, more: &str| {
         format!("[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n{more}")
     };
     let config = format!(
-        "[share]\ncpu = '2'\n{}{}{}",
-        rust("long", "threads = 2\n"),
+        "[share]\ncpu = '2'\n\
+         [step.built]\ncommand = ['sh', '-c', 'until [ -e case-marks/quick ]; do sleep 0.05; done']\n\
+         [step.wanted]\ncommand = ['sh', '-c', 'until [ -e case-marks/long ]; do sleep 0.05; done']\n\
+         {}{}[target.third]\nrunner = 'command'\nneeds = ['wanted']\n\
+         command = ['sh', '-c', 'touch case-marks/third']\n",
+        rust("long", "threads = 2\nneeds = ['built']\n"),
         rust("quick", "threads = 1\ntarget-dir = 'target-quick'\n"),
-        rust("third", "threads = 1\ntarget-dir = 'target-third'\n"),
     );
-    let long = "#[test] fn wait_0() { marks::wait_for(1); }\n\
-                #[test] fn wait_1() { marks::wait_for(1); }\n";
-    let quick = "#[test] fn done() {}\n";
-    let third = "#[test] fn mark() { marks::mark_and_wait(\"third\", 1); }\n";
-    let sample = workspace(
-        &config,
-        &[("long", long), ("quick", quick), ("third", third)],
-    );
+    let long: String = (0..4)
+        .map(|n| format!("#[test] fn waits_{n}() {{ marks::mark_and_wait(\"long\", 3); }}\n"))
+        .collect();
+    let quick = "#[test] fn done() {\n\
+                 marks::mark_and_wait(\"quick\", 2);\n\
+                 std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
+    let sample = workspace(&config, &[("long", long.as_str()), ("quick", quick)]);
     let (doc, exit) = run(&sample, &["long", "quick", "third"]);
     assert_eq!(exit, 0, "{doc}");
-    assert_eq!(doc["cases"]["passed"], 4, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
 }
 
 /// `atail` has every case claimed while its slow case still runs, and `third` waits for threads all
-/// along: on three threads `atail` starts on two, `borrower` on one, and `third` waits. `atail`'s quick case ends
+/// along: on three threads `atail` starts on two, `borrower` on one, and `third`, which
+/// needs two, waits. `atail`'s quick case ends
 /// first, and its slot is lent while the slow case runs: `borrower` runs its two cases at once only
 /// on it, and the slow case ends only once both of them ran. A slot kept for the waiting target
 /// would sit idle until the slow case ended, which here is never.
@@ -411,19 +448,15 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
         )
     };
     let config = format!(
-        "[share]\ncpu = '3'\n{}{}{}",
+        "[share]\ncpu = '3'\n{}{}\
+         [target.third]\nrunner = 'command'\nthreads = 4\ncommand = ['true']\n",
         rust("atail", "threads = 4\n"),
         rust("borrower", ""),
-        rust("third", "threads = 1\n"),
     );
     let tail = "#[test] fn quick() {}\n#[test] fn slow() { marks::wait_for(2); }\n";
     let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                     #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
-    let third = "#[test] fn third() {}\n";
-    let sample = workspace(
-        &config,
-        &[("atail", tail), ("borrower", borrower), ("third", third)],
-    );
+    let sample = workspace(&config, &[("atail", tail), ("borrower", borrower)]);
     let (doc, exit) = run(&sample, &["atail", "borrower", "third"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 5, "{doc}");
@@ -433,7 +466,113 @@ fn a_drained_target_lends_its_free_slot_while_its_slow_case_runs() {
     assert_eq!(started("third"), "threads", "{doc}");
 }
 
-/// Four threads held, two free, and a ready Rust target that needs three to
+/// Gives `package` a `build.rs` that writes `<package>-builds` in the workspace, then waits until
+/// the workspace has every file of `files`, which cases of the run write.
+fn builds_until(root: &Path, package: &str, files: &[&str]) {
+    let script = format!(
+        "fn main() {{\n    std::fs::write(\"../{package}-builds\", \"\").unwrap();\n    \
+         let there = |name: &&str| std::path::Path::new(\"..\").join(name).exists();\n    \
+         for _ in 0..3000 {{\n        if {files:?}.iter().all(there) {{ return; }}\n        \
+         std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+         panic!(\"the cases it waits for never started\");\n}}\n"
+    );
+    write(root, &format!("{package}/build.rs"), &script);
+}
+
+/// A Rust target with a build folder of its own, whose build runs `jobs` compiler jobs, so the run's
+/// memory has room for the cases beside it.
+fn apart(name: &str, packages: &str, jobs: u32, more: &str) -> String {
+    format!(
+        "[target.{name}]\nrunner = 'rust'\npackages = [{packages}]\nlib = true\n\
+         target-dir = 'target-{name}'\nenv = {{ CARGO_BUILD_JOBS = '{jobs}' }}\n{more}"
+    )
+}
+
+/// The step ends once `late` builds, so a target that needs it asks for its turn to build only
+/// while another has it. It holds half the run's threads, which that target then starts on.
+const LATE_BUILDS: &str = "[step.late]\n\
+     command = ['sh', '-c', 'until [ -e late-builds ]; do sleep 0.05; done']\n";
+
+/// `borrower` lends both its slots while it waits for its turn to build, and the two slow cases of
+/// `atail` start there while the other package of `atail` still builds. They end only once both
+/// cases of `borrower` ran at once. So `borrower` must list and run on the two slots `atail` has
+/// free, or they all wait until their bound.
+#[test]
+fn a_target_whose_own_slots_are_in_use_goes_on_on_the_free_slots_of_another() {
+    let config = format!(
+        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}",
+        apart("atail", "'atail', 'late'", 2, "threads = 2\n"),
+        apart("borrower", "'borrower'", 1, "needs = ['late']\n"),
+    );
+    let slow = |name: &str| {
+        format!(
+            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
+             marks::wait_for(2);\n}}\n"
+        )
+    };
+    let slow = slow("slow0") + &slow("slow1");
+    let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
+                    #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
+    let crates = [
+        ("atail", slow.as_str()),
+        ("borrower", borrower),
+        ("late", "#[test] fn done() {}\n"),
+    ];
+    let sample = workspace(&config, &crates);
+    builds_until(sample.dir.path(), "late", &["slow0", "slow1"]);
+    let (doc, exit) = run(&sample, &["atail", "borrower"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+    let ran = log(target(&doc, "borrower"));
+    assert!(
+        ran.contains("cases with 0 workers") && ran.contains("2 of the cases ran on slots"),
+        "no slot of its own was back: {ran}"
+    );
+}
+
+/// Four threads: both cases of `first` run on the slots that `second` and `waiter` lend while they
+/// wait for their turn to build, and both cases of `second`, which builds next, run on the slots of
+/// `first`. All four go on for longer after `waiter` began to build than it may take in all. So
+/// `waiter` has built and no slot is free, and that wait is not a part of its own time.
+#[test]
+fn a_target_that_waits_for_a_slot_keeps_its_time_limit() {
+    let config = format!(
+        "[share]\ncpu = '4'\n{LATE_BUILDS}{}{}{}",
+        apart("first", "'first', 'late'", 2, "threads = 2\n"),
+        apart("second", "'second'", 1, "needs = ['late']\n"),
+        apart(
+            "waiter",
+            "'waiter'",
+            1,
+            "needs = ['late']\ntimeout = '10s'\n"
+        ),
+    );
+    let long = |name: &str| {
+        format!(
+            "#[test] fn {name}() {{\n    std::fs::write(\"../{name}\", \"\").unwrap();\n    \
+             while !std::path::Path::new(\"../waiter-builds\").exists() {{\n        \
+             std::thread::sleep(std::time::Duration::from_millis(20));\n    }}\n    \
+             std::thread::sleep(std::time::Duration::from_secs(12));\n}}\n"
+        )
+    };
+    let (first, second) = (long("c0") + &long("c1"), long("o0") + &long("o1"));
+    let crates = [
+        ("first", first.as_str()),
+        ("late", ""),
+        ("second", second.as_str()),
+        ("waiter", "#[test] fn quick() {}\n"),
+    ];
+    let sample = workspace(&config, &crates);
+    builds_until(sample.dir.path(), "late", &["c0", "c1"]);
+    builds_until(sample.dir.path(), "waiter", &["o0", "o1"]);
+    let (doc, exit) = run(&sample, &["first", "second", "waiter"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 5, "{doc}");
+    let wall = target(&doc, "waiter")["wall_ms"].as_f64();
+    assert!(wall > Some(12_000.0), "it waited past its limit: {doc}");
+}
+
+/// Four threads held, two free, and a ready command that needs three to
 /// start. `a4` ends at once and leaves its two threads to the run while `borrower` runs on one
 /// and each `hold` on one. No ready target can start on two, so the run lends them: `borrower`
 /// runs its two cases at once only on a lent slot, and each `hold` ends only once both ran, so
@@ -452,16 +591,14 @@ fn free_threads_are_lent_while_the_ready_target_needs_more_than_are_free() {
         "[share]\ncpu = '6'\n{}{}{}\
          [target.a4]\nrunner = 'command'\nthreads = 2\ncommand = ['true']\n\
          [target.borrower]\nrunner = 'rust'\npackages = ['borrower']\nlib = true\n\
-         [target.wide]\nrunner = 'rust'\npackages = ['wide']\nlib = true\nthreads = 6\n\
-         target-dir = 'target-wide'\n",
+         [target.wide]\nrunner = 'command'\nthreads = 6\ncommand = ['true']\n",
         hold("a1"),
         hold("a2"),
         hold("a3"),
     );
     let borrower = "#[test] fn b0() { marks::mark_and_wait(\"b0\", 2); }\n\
                     #[test] fn b1() { marks::mark_and_wait(\"b1\", 2); }\n";
-    let wide = "#[test] fn wide() {}\n";
-    let sample = workspace(&config, &[("borrower", borrower), ("wide", wide)]);
+    let sample = workspace(&config, &[("borrower", borrower)]);
     let (doc, exit) = run(&sample, &["a1", "a2", "a3", "a4", "borrower", "wide"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 7, "{doc}");

@@ -72,7 +72,8 @@ pub trait ResourceGrant: Journal + Sync {
     fn pool_copies(&self, _: &str) -> Option<u32> {
         None
     }
-    fn slots(&self) -> usize {
+    /// The bytes that the run's services and private copies may hold together, its pools aside.
+    fn memory(&self) -> u64 {
         0
     }
     fn borrowed(&self, _: &str) -> Option<&SharedTicket> {
@@ -105,6 +106,21 @@ pub(super) struct Workers {
     pub(super) exports: std::collections::BTreeMap<String, String>,
     pub(super) until: Instant,
     capture: Arc<Session>,
+}
+
+/// How the workers of a launch ended.
+pub(super) struct Ended {
+    /// What was not proved gone, or ended wrongly. It stays charged where it was charged.
+    faults: Vec<ResourceFault>,
+    /// The services that were killed for memory, and given back like any other.
+    kills: Vec<ResourceFault>,
+}
+
+impl Ended {
+    fn all(mut self) -> Vec<ResourceFault> {
+        fault::add_kills(&mut self.faults, self.kills);
+        self.faults
+    }
 }
 
 fn remove_private(folder: &Claimed) -> Result<(), String> {
@@ -147,13 +163,13 @@ impl Workers {
         req: &Request<'_>,
         grant: Option<&dyn ResourceGrant>,
         gone: bool,
-    ) -> Vec<ResourceFault> {
+    ) -> Ended {
         let uncertain = self.uncertain.clone();
-        let faults = self.retire(grant, gone);
+        let (_, ended) = self.finish_proved(grant, gone, true);
         if !gone || uncertain.load(std::sync::atomic::Ordering::Acquire) {
             req.scratch.retain_for_recovery();
         }
-        faults
+        ended
     }
 
     /// Hides the secrets among `values` from now on.
@@ -176,17 +192,13 @@ impl Workers {
         Some(self.protect(ended.fault()))
     }
 
-    fn retire(self, grant: Option<&dyn ResourceGrant>, borrower_gone: bool) -> Vec<ResourceFault> {
-        self.finish(grant, borrower_gone, true)
-    }
-
     fn finish(
         self,
         grant: Option<&dyn ResourceGrant>,
         borrower_gone: bool,
         case: bool,
     ) -> Vec<ResourceFault> {
-        self.finish_proved(grant, borrower_gone, case).1
+        self.finish_proved(grant, borrower_gone, case).1.all()
     }
 
     fn finish_proved(
@@ -194,7 +206,7 @@ impl Workers {
         grant: Option<&dyn ResourceGrant>,
         borrower_gone: bool,
         case: bool,
-    ) -> (bool, Vec<ResourceFault>) {
+    ) -> (bool, Ended) {
         let mut state = std::mem::take(&mut *fastgate_base::sync::lock(&self.retirement));
         self.folders.append(&mut state.folders);
         if state.setup_uncertain {
@@ -202,6 +214,7 @@ impl Workers {
                 .store(true, std::sync::atomic::Ordering::Release);
         }
         let mut faults = state.faults;
+        let mut kills = Vec::new();
         // A server can exit early and still prove its tree gone.
         let server_faults = self.stop_servers();
         let (retired, why) = if case {
@@ -217,8 +230,10 @@ impl Workers {
             && let Some(grant) = grant
         {
             for entry in self.held.iter().rev() {
-                if let Err(why) = cleanup::retire(grant, entry, &self.capture) {
-                    faults.push(why.within(|why| format!("{} remains charged: {why}", entry.name)));
+                match cleanup::retire(grant, entry, &self.capture) {
+                    Ok(kill) => kills.extend(kill),
+                    Err(why) => faults
+                        .push(why.within(|why| format!("{} remains charged: {why}", entry.name))),
                 }
             }
         } else if !self.held.is_empty() {
@@ -246,14 +261,18 @@ impl Workers {
         let proved = borrower_gone
             && !self.uncertain.load(std::sync::atomic::Ordering::Acquire)
             && faults.is_empty();
-        (
-            proved,
-            server_faults
+        let hidden = |faults: Vec<_>| {
+            faults
                 .into_iter()
-                .chain(faults)
                 .map(|fault| self.protect(fault))
-                .collect(),
-        )
+                .collect()
+        };
+        let faults = server_faults.into_iter().chain(faults).collect();
+        let ended = Ended {
+            faults: hidden(faults),
+            kills: hidden(kills),
+        };
+        (proved, ended)
     }
 }
 
@@ -300,14 +319,14 @@ pub(super) fn prepare(
     };
     grant.request(t.run.timeout)?;
     let tickets = serial.acquire(req, t)?;
-    let batch = Batch::new(req, t, loaded, grant, until);
+    let batch = Batch::new(req, t, loaded, grant);
     if let Err(why) = batch.launch(t, &tickets, cache, &mut workers, stage.as_ref()) {
         let why = workers.protect(why);
         let cleanup = workers.retire_for_run(req, Some(grant), true);
-        if !cleanup.is_empty() {
+        if !cleanup.faults.is_empty() {
             serial.block_admission();
         }
-        return Err(why.then(cleanup));
+        return Err(why.then(cleanup.all()));
     }
     workers
         .loss
@@ -321,7 +340,6 @@ struct Batch<'a> {
     slice: fastgate_exec::process::capture::Parent<'a>,
     loaded: &'a fastgate_workspace::config::Loaded,
     grant: &'a dyn ResourceGrant,
-    until: Instant,
     scratch: &'a fastgate_exec::scratch::Scratch,
 }
 
@@ -331,7 +349,6 @@ impl<'a> Batch<'a> {
         t: &In<'a>,
         loaded: &'a fastgate_workspace::config::Loaded,
         grant: &'a dyn ResourceGrant,
-        until: Instant,
     ) -> Self {
         Self {
             check: t.share.work_check(),
@@ -339,7 +356,6 @@ impl<'a> Batch<'a> {
             checked: Default::default(),
             loaded,
             grant,
-            until,
             scratch: req.scratch,
         }
     }
@@ -379,7 +395,7 @@ impl<'a> Batch<'a> {
 
     fn check_ready(&self, workers: &Workers) -> Result<(), ResourceFault> {
         // The deadline ends the servers too, so it is looked at before them.
-        if Instant::now() >= self.until {
+        if Instant::now() >= workers.until {
             return Err("resource setup exceeded the test deadline".into());
         }
         if let Some(fault) = workers.lost() {
@@ -414,7 +430,7 @@ impl<'a> Batch<'a> {
             self.grant,
             name,
             verified,
-            self.until,
+            workers.until,
             None,
             warm::Scope {
                 parent: self.slice,
@@ -427,13 +443,14 @@ impl<'a> Batch<'a> {
             .or_else(|| self.grant.pool_copies(label))
             .ok_or("missing resource pool grant")?;
         let mut copies = copies::Copies::new(count, stage, &mut workers.exports)?;
+        let until = workers.until;
         // A failed stop on another worker can still hold a slot.
         // Secure the entire batch before the first external effect.
         let claims = (0..count)
             .map(|index| {
                 self.claim(
                     name,
-                    workers.held.len() + index as usize,
+                    (workers.held.len() + index as usize, until),
                     &mut workers.folders,
                     &workers.capture,
                     warm.as_ref(),
@@ -444,6 +461,7 @@ impl<'a> Batch<'a> {
         copies.attach(warm);
         for (intent, dir) in claims {
             let mut worker = Worker {
+                name,
                 published: &workers.published,
                 uncertain: &workers.uncertain,
                 servers: &mut workers.servers,
@@ -452,8 +470,8 @@ impl<'a> Batch<'a> {
                 file: self.loaded.resource_path(name),
                 grant: self.grant,
                 capture: &workers.capture,
-                until: self.until,
-                server_until: self.until,
+                until,
+                server_until: until,
                 cancelled: None,
                 dir: &dir,
             };
@@ -466,12 +484,12 @@ impl<'a> Batch<'a> {
     fn claim(
         &self,
         name: &str,
-        held: usize,
+        (held, until): (usize, Instant),
         folders: &mut Vec<(tempfile::TempDir, Claimed)>,
         capture: &Session,
         warm: Option<&warm::Locked<'_>>,
     ) -> Result<(Option<cleanup::Intent<'_>>, Claimed), String> {
-        if self.grant.cancelled() || Instant::now() >= self.until {
+        if self.grant.cancelled() || Instant::now() >= until {
             return Err("resource reservation interrupted".into());
         }
         let intent = (warm.is_some() || !self.loaded.project.resource[name].value.supervised())

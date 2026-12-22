@@ -32,15 +32,71 @@ pub fn clippy_inputs(
 ) -> Result<(BTreeSet<String>, Vec<String>), String> {
     let mut configs = shared_configs(unit, root)?;
     let packages = packages::watch(unit, root, project_files, &mut configs)?;
-    let files = project_files
+    Ok((
+        shown(root, &configs),
+        package_files(root, &packages, project_files),
+    ))
+}
+
+/// The project files under the package folders, in their order. A package outside the checkout
+/// holds none. A sorted list keeps each folder's files together, so each folder is one range found
+/// by search; any other order looks up each file's few folders.
+fn package_files(
+    root: &Path,
+    packages: &BTreeSet<PathBuf>,
+    project_files: &[String],
+) -> Vec<String> {
+    let folders = folder_prefixes(root, packages);
+    if project_files.is_sorted() {
+        return in_ranges(&folders, project_files);
+    }
+    project_files
         .iter()
         .filter(|file| {
-            let path = root.join(file);
-            packages.iter().any(|folder| path.starts_with(folder))
+            let mut prefixes = file.match_indices('/').map(|(end, _)| &file[..=end]);
+            folders.contains("") || prefixes.any(|prefix| folders.contains(prefix))
         })
         .cloned()
-        .collect();
-    Ok((shown(root, &configs), files))
+        .collect()
+}
+
+/// Each package folder inside the checkout as the start its project files' names share, such as
+/// `a/b/`, and `` for the checkout's own folder.
+fn folder_prefixes(root: &Path, packages: &BTreeSet<PathBuf>) -> BTreeSet<String> {
+    packages
+        .iter()
+        .filter_map(|folder| folder.strip_prefix(root).ok())
+        .filter_map(|folder| {
+            let parts = folder
+                .components()
+                .map(|part| part.as_os_str().to_str())
+                .collect::<Option<Vec<_>>>()?;
+            Some(parts.iter().map(|part| format!("{part}/")).collect())
+        })
+        .collect()
+}
+
+/// The files of a sorted list whose names start with one of `prefixes`, each once, in order.
+fn in_ranges(prefixes: &BTreeSet<String>, sorted: &[String]) -> Vec<String> {
+    let mut ranges = prefixes
+        .iter()
+        .map(|prefix| {
+            let start = sorted.partition_point(|file| file.as_str() < prefix.as_str());
+            let len = sorted[start..].partition_point(|file| file.starts_with(prefix.as_str()));
+            (start, start + len)
+        })
+        .collect::<Vec<_>>();
+    ranges.sort_unstable();
+    let mut files = Vec::new();
+    let mut end = 0;
+    for (start, stop) in ranges {
+        let start = start.max(end);
+        if start < stop {
+            files.extend_from_slice(&sorted[start..stop]);
+            end = stop;
+        }
+    }
+    files
 }
 
 fn shown(root: &Path, paths: &BTreeSet<PathBuf>) -> BTreeSet<String> {
@@ -301,6 +357,55 @@ mod tests {
         assert!(watched.contains("shared/clippy.toml"));
         assert!(!watched.contains("b/Cargo.toml"));
         assert!(!watched.contains("b/clippy.toml"));
+    }
+
+    #[test]
+    fn clippy_builds_the_files_of_its_packages_alone() {
+        let workspace = Workspace::new();
+        let unit = Unit {
+            name: "clippy".into(),
+            tool: Tool::Clippy,
+            root: String::new(),
+            paths: Vec::new(),
+            args: vec!["--package=a".into()],
+            version: "1.0".into(),
+            launcher: Vec::new(),
+            executable: None,
+            project_file: None,
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let mut files = [
+            "Cargo.toml",
+            "a/src/lib.rs",
+            "ab/x.rs",
+            "b/src/lib.rs",
+            "shared/Cargo.toml",
+        ]
+        .map(str::to_owned);
+        let (_, built) = clippy_inputs(&unit, workspace.0.path(), &files).unwrap();
+        assert_eq!(built, ["a/src/lib.rs", "shared/Cargo.toml"]);
+        // In any other order the same files come, in that order.
+        files.reverse();
+        let (_, built) = clippy_inputs(&unit, workspace.0.path(), &files).unwrap();
+        assert_eq!(built, ["shared/Cargo.toml", "a/src/lib.rs"]);
+    }
+
+    #[test]
+    fn a_package_at_the_root_and_one_inside_it_give_each_file_once() {
+        let root = Path::new("/w");
+        let packages = BTreeSet::from([
+            PathBuf::from("/w/"),
+            PathBuf::from("/w/a/"),
+            PathBuf::from("/x/"),
+        ]);
+        let files = ["Cargo.toml", "a/lib.rs", "a/z/m.rs", "b.rs"].map(str::to_owned);
+        assert_eq!(package_files(root, &packages, &files), files);
+        let inner = BTreeSet::from([PathBuf::from("/w/a/")]);
+        assert_eq!(
+            package_files(root, &inner, &files),
+            ["a/lib.rs", "a/z/m.rs"]
+        );
     }
 
     #[test]

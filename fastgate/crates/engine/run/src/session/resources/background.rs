@@ -3,11 +3,12 @@ use super::fault::{self, ResourceFault, Stream};
 use crate::machine::WorkCheck;
 use crate::process::redact::Redactor;
 use fastgate_base::process::{ExitWaiter, Identity};
-use fastgate_exec::process::capture::{ObservedExit, ObservedRun, Retired, Session};
+use fastgate_exec::isolation::killed_for_memory;
+use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired, Session};
 use std::{
     process::Command,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -24,6 +25,8 @@ pub(super) struct Server {
     thread: Option<JoinHandle<ObservedRun>>,
     /// Where its command stands, what it prints, and the secrets among that.
     source: String,
+    /// The reason when the kernel killed it for memory.
+    kill: Arc<OnceLock<String>>,
     output: Stream,
     secrets: Redactor,
 }
@@ -36,7 +39,7 @@ impl Server {
         until: Instant,
         uncertain: Arc<AtomicBool>,
         shared: bool,
-        source: String,
+        (name, source): (&str, String),
     ) -> Result<Self, ResourceFault> {
         let secrets = fault::secrets(&command);
         let (output, sink) = Stream::open()?;
@@ -44,6 +47,8 @@ impl Server {
         let requested = stopping.clone();
         let ended = Arc::new(AtomicBool::new(false));
         let done = ended.clone();
+        let kill = Arc::new(OnceLock::new());
+        let (found, reason) = (kill.clone(), fault::killed(name, &command));
         let (notify, started) = mpsc::sync_channel(1);
         let thread = thread::Builder::new()
             .name("resource-server".into())
@@ -70,6 +75,11 @@ impl Server {
                         requested.load(Ordering::Acquire) || Instant::now() >= until
                     },
                 );
+                if let Err(Failed::Incomplete(why)) = &result.exit
+                    && killed_for_memory(why)
+                {
+                    let _ = found.set(reason);
+                }
                 done.store(true, Ordering::Release);
                 result
             })
@@ -82,6 +92,7 @@ impl Server {
             until,
             thread: Some(thread),
             source,
+            kill,
             output,
             secrets,
         };
@@ -99,7 +110,8 @@ impl Server {
     /// Why nothing is served any more: the server ended by itself. Its supervisor holds the output
     /// open until the whole tree is gone, so ask only once that has ended.
     pub(super) fn fault(&self) -> ResourceFault {
-        let why = format!("the background resource at {} exited early", self.source);
+        let early = || format!("the background resource at {} exited early", self.source);
+        let why = self.kill.get().cloned().unwrap_or_else(early);
         ResourceFault::new(why, self.output.last(&self.secrets))
     }
 
@@ -188,7 +200,7 @@ mod tests {
             until,
             Default::default(),
             false,
-            "web.yaml:1:1".into(),
+            ("web", "web.yaml:1:1".into()),
         )
         .unwrap();
         let (_send, wait) = mpsc::channel::<()>();
@@ -214,12 +226,13 @@ mod tests {
             exit: None,
             until,
             thread: Some(thread::spawn(|| panic!("supervisor lost"))),
+            kill: Default::default(),
             source: String::new(),
             output: Stream::open().unwrap().0,
             secrets: Redactor::default(),
         });
         let uncertain = workers.uncertain.clone();
-        let _ = workers.retire(None, true);
+        let _ = workers.finish(None, true, true);
         assert!(uncertain.load(Ordering::Acquire));
     }
 
@@ -248,6 +261,7 @@ mod tests {
                     wall: None,
                 }
             })),
+            kill: Default::default(),
             source: "web.yaml:3:5".into(),
             output,
             secrets: Redactor::default(),
@@ -265,7 +279,7 @@ mod tests {
             "the background resource at web.yaml:3:5 exited early",
             vec!["the cause".into()],
         );
-        assert_eq!(workers.retire(None, true), [expected]);
+        assert_eq!(workers.finish(None, true, true), [expected]);
     }
 
     #[test]
@@ -299,6 +313,7 @@ mod tests {
                 uncertain: Default::default(),
                 exit: Some(ExitWaiter::new(&Identity::this().unwrap()).unwrap()),
                 until,
+                kill: Default::default(),
                 source: String::new(),
                 output: Stream::open().unwrap().0,
                 secrets: Redactor::default(),
@@ -331,6 +346,6 @@ mod tests {
             until,
             capture,
         };
-        assert!(workers.retire(None, true).is_empty());
+        assert!(workers.finish(None, true, true).is_empty());
     }
 }

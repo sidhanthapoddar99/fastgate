@@ -151,16 +151,24 @@ pub(super) fn guard<'a>(
         } else {
             None
         };
-        let mut authorized = || {
-            if let Some((pins, limit, config_changed)) = &configs {
-                pins.verify(*limit).map_err(|_| config_changed(unit))?;
+        let mut gate = |pinned: &mut dyn FnMut() -> io::Result<()>| {
+            let mut authorized = || {
+                if let Some((_, _, config_changed)) = &configs {
+                    pinned().map_err(|_| config_changed(unit))?;
+                }
+                allow()
+            };
+            if let Some(check) = ctx.control.before_child {
+                check(phase, deadline, &mut authorized)
+            } else {
+                authorized()
             }
-            allow()
         };
-        if let Some(check) = ctx.control.before_child {
-            check(phase, deadline, &mut authorized)
-        } else {
-            authorized()
+        match &configs {
+            Some((pins, limit, config_changed)) => {
+                pins.within_gate(*limit, gate, || config_changed(unit))
+            }
+            None => gate(&mut || Ok(())),
         }
     }
 }

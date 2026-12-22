@@ -8,6 +8,7 @@ use super::{
 };
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::Sink;
+use fastgate_lang_rust::builds::turn::Turns;
 use fastgate_workspace::config::{JobId, RunKind};
 use std::fs::File;
 use std::sync::{
@@ -35,6 +36,9 @@ pub(super) struct Watch<'a> {
     pub(super) send: &'a mpsc::Sender<WorkerEvent>,
     pub(super) abort: &'a AtomicBool,
     pub(super) unretired: &'a std::cell::Cell<Option<String>>,
+    /// The run's memory table, once it is open. A refusal written there stops every start that has
+    /// not begun, up to the last look under admission.
+    pub(super) table: Option<Turns>,
 }
 
 impl Driver<'_, '_> {
@@ -98,12 +102,13 @@ impl Driver<'_, '_> {
         command.args(&worker.words[1..]);
         // A start that waits for resources ends as soon as the run stops, and the start is
         // asked once more under admission, just before the worker begins.
+        let (abort, table) = (watch.abort, watch.table.as_ref());
         let check = self
             .lease
-            .work_check_until(|| self.refuses_start(job, watch.abort));
+            .work_check_until(|| self.refuses_start(job, abort, table));
         let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             check(phase, deadline, &mut || {
-                if self.refuses_start(job, watch.abort) {
+                if self.refuses_start(job, abort, table) {
                     return Err(Diagnostic::error(
                         &code::CANCELLED,
                         "the worker was stopped before starting",
@@ -202,13 +207,18 @@ impl Driver<'_, '_> {
         .map_err(output_fault)
     }
 
-    /// Whether `job`'s worker may not start: the run was interrupted or aborted, or another job
-    /// stopped it.
-    fn refuses_start(&self, job: &TargetJob, abort: &AtomicBool) -> bool {
-        let stop = fastgate_base::sync::lock(&self.stop);
-        self.interrupt.requested()
-            || abort.load(Ordering::Acquire)
-            || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
+    /// Whether `job`'s worker may not start: the run was interrupted or aborted, another job
+    /// stopped it, or the run's table refused further work. A table that cannot be read refuses
+    /// too, because memory it may hold for live processes is not known.
+    fn refuses_start(&self, job: &TargetJob, abort: &AtomicBool, table: Option<&Turns>) -> bool {
+        let stopped = || {
+            let stop = fastgate_base::sync::lock(&self.stop);
+            self.interrupt.requested()
+                || abort.load(Ordering::Acquire)
+                || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
+        };
+        // The table is read with the stop's lock released, so a stop never waits for the read.
+        stopped() || table.is_some_and(|table| !matches!(table.refusal(), Ok(None))) || stopped()
     }
 
     /// Sends the lock probe of a command leaf's worker, born at `birth` as `pid`.

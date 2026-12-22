@@ -1,6 +1,6 @@
 mod check_tree;
 mod evidence;
-pub(super) mod gate;
+pub(crate) mod gate;
 mod lint;
 mod mypy_cache;
 mod native_inputs;

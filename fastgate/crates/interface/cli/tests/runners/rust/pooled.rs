@@ -108,6 +108,33 @@ fn a_case_over_its_output_bound_fails_with_the_supervisors_status_and_reason() {
     );
 }
 
+/// A case that writes past its output bound and ends at once may answer before the cleanup asks
+/// for it. Either answer shows its processes gone, so the case fails alone and no memory stays
+/// charged.
+#[test]
+fn a_case_that_ends_over_its_output_bound_fails_alone() {
+    let sample = project(
+        r#"
+        #[test] fn big() {
+            use std::io::Write;
+            let line = "x".repeat(1 << 20);
+            for _ in 0..6 { let _ = writeln!(std::io::stdout(), "{line}"); }
+        }
+        "#,
+    );
+    one_worker(&sample);
+    let out = super::run_output(&sample, &[]);
+    let text = format!(
+        "{}{}",
+        crate::common::stdout(&out),
+        crate::common::stderr(&out)
+    );
+    assert_ne!(crate::common::code(&out), 0, "{text}");
+    assert!(!text.contains("stays charged"), "{text}");
+}
+
+/// The case outlives the supervisor it killed, so nothing shows its processes gone: its memory
+/// stays charged and the run stops, with the supervisor's signal as the proof that failed.
 #[test]
 fn a_supervisor_its_case_killed_fails_with_its_signal() {
     let sample = project(
@@ -124,7 +151,11 @@ fn a_supervisor_its_case_killed_fails_with_its_signal() {
     let report = run_with(&sample, 3, &[]);
     let reason = reason(&report);
     assert!(
-        reason.starts_with("the case supervisor did not prove retirement (signal: 9 (SIGKILL)): "),
+        reason.contains("stays charged: its supervisor did not show its processes gone: "),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("the case supervisor did not prove retirement (signal: 9 (SIGKILL)): "),
         "{reason}"
     );
 }

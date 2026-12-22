@@ -35,7 +35,7 @@ pub(super) fn serve() -> io::Result<()> {
             Some(before),
         );
         wire::answer(&control, &outcome)?;
-        outcome?;
+        outcome.map_err(|failed| failed.error)?;
     }
 }
 

@@ -99,9 +99,10 @@ pub fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
 }
 
 /// Runs the case under a supervisor in the caller's allocation. A supervisor error provides no
-/// verdict.
+/// verdict. Apart from that, whether every process the case started is shown gone: only its
+/// supervisor's own answer shows it, after which that supervisor has no child left.
 #[cfg(target_os = "linux")]
-pub fn run(request: Request<'_>) -> io::Result<Finished> {
+pub fn run(request: Request<'_>) -> (io::Result<Finished>, bool) {
     if request.pooled {
         pooled::run(request)
     } else {
@@ -111,22 +112,54 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
 
 /// Starts a case supervisor for this case alone.
 #[cfg(target_os = "linux")]
-fn run_alone(request: Request<'_>) -> io::Result<Finished> {
-    let started = Instant::now();
+fn run_alone(request: Request<'_>) -> (io::Result<Finished>, bool) {
+    let report = request.evidence.join(REPORT);
     let limits = drain::Limits {
-        cap: Some(
-            request
-                .cap
-                .checked_add(request.grace + CLEANUP)
-                .ok_or_else(|| io::Error::other("case timeout overflow"))?,
-        ),
+        cap: request.cap.checked_add(request.grace + CLEANUP),
         grace: Duration::ZERO,
     };
-    limits.check().map_err(io::Error::other)?;
-    let report = request.evidence.join(REPORT);
-    let mut supervisor = supervisor_command(&request, &report)?;
+    let started = limits
+        .cap
+        .ok_or_else(|| "case timeout overflow".to_owned())
+        .and_then(|_| limits.check())
+        .map_err(io::Error::other)
+        .and_then(|()| start_alone(&request, &report));
+    let child = match started {
+        Ok(child) => child,
+        // Nothing was started.
+        Err(why) => return (Err(why), true),
+    };
+    let (drained, reaped) = drain_alone(&request, child, &limits);
+    // Read once the supervisor is reaped, so it can add nothing after.
+    let receipt = reaped.then(|| report::receipt(&report).ok()).flatten();
+    let finished = match (drained, receipt) {
+        (Ok([stdout, stderr]), Some(report::Receipt::Outcome(outcome))) => {
+            Ok(finished(outcome, stdout, stderr))
+        }
+        (Ok(_), _) => Err(io::Error::other(
+            "the case supervisor ended without its receipt",
+        )),
+        (Err(why), _) => Err(why),
+    };
+    (finished, receipt.is_some())
+}
+
+#[cfg(target_os = "linux")]
+fn start_alone(request: &Request<'_>, report: &Path) -> io::Result<std::process::Child> {
+    let mut supervisor = supervisor_command(request, report)?;
     fastgate_base::trace::record_child_process();
-    let mut child = super::owned::launching(|| reaper::spawn(&mut supervisor))?;
+    super::owned::launching(|| reaper::spawn(&mut supervisor))
+}
+
+/// Drains the supervisor's output and reaps it: its captured stdout and stderr once it ended well,
+/// and apart from that whether it was reaped.
+#[cfg(target_os = "linux")]
+fn drain_alone(
+    request: &Request<'_>,
+    mut child: std::process::Child,
+    limits: &drain::Limits,
+) -> (io::Result<[Vec<u8>; 2]>, bool) {
+    let started = Instant::now();
     // Child::wait closes its stdin. Keep the parent-lifetime pipe through retirement.
     let _control = child
         .stdin
@@ -134,32 +167,37 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
         .expect("the supervisor has a control pipe");
     let pid = child.id();
     let mut watch = request.stop.map(watch);
-    let mut observed = drain::capture(
+    let observed = drain::capture(
         crate::producer::Producer::from_child(child),
-        &limits,
+        limits,
         started,
         ByteBudget::new(request.max_output),
         &mut || unix::cancel(pid),
         watch
             .as_mut()
             .map(|watch| watch as &mut dyn FnMut() -> drain::Observation),
-    )
-    .map_err(|failure| {
-        let _ = super::owned::reap(failure.child.into_child());
-        io::Error::other(failure.why)
-    })?;
+    );
+    let mut observed = match observed {
+        Ok(observed) => observed,
+        Err(failure) => {
+            let reaped = super::owned::reap(failure.child.into_child()).is_ok();
+            return (Err(io::Error::other(failure.why)), reaped);
+        }
+    };
     let Some(mut child) = observed
         .child
         .take()
         .map(crate::producer::Exited::into_child)
     else {
-        return Err(io::Error::other(
-            "the case supervisor did not supply an owned exit",
-        ));
+        let why = "the case supervisor did not supply an owned exit";
+        return (Err(io::Error::other(why)), false);
     };
-    let status = child.wait()?;
+    let status = match child.wait() {
+        Ok(status) => status,
+        Err(why) => return (Err(why), false),
+    };
     if observed.termination == drain::Termination::Stopped {
-        return Err(stopped());
+        return (Err(stopped()), true);
     }
     if !status.success()
         || observed.abandoned
@@ -167,11 +205,9 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
         || observed.unseen.is_some()
     {
         let [_, stderr] = observed.take_captured();
-        return Err(supervisor_failed(status, &stderr));
+        return (Err(supervisor_failed(status, &stderr)), true);
     }
-    let outcome = report::read(&report)?;
-    let [stdout, stderr] = observed.take_captured();
-    Ok(finished(outcome, stdout, stderr))
+    (Ok(observed.take_captured()), true)
 }
 
 #[cfg(unix)]
@@ -302,8 +338,13 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
     transport::receive(&mut command, isolated);
-    let outcome = unix::supervise(&mut command, cap, grace)?;
-    report::write(&report, &outcome)
+    #[cfg(target_os = "linux")]
+    return unix::supervise_into(&report, &mut command, (cap, grace));
+    #[cfg(target_os = "macos")]
+    {
+        let outcome = unix::supervise(&mut command, cap, grace)?;
+        report::write(&report, &outcome)
+    }
 }
 
 #[cfg(windows)]
@@ -364,14 +405,34 @@ fn parent_present_on(control: std::os::fd::BorrowedFd<'_>) -> io::Result<bool> {
     }
 }
 
+/// How a case ended and, apart from that, whether every process it started is shown gone. A case
+/// that failed may have retired, and one that passed may not have.
+pub struct Ran {
+    pub finished: Result<Finished, String>,
+    pub retired: bool,
+}
+
 /// Runs one case beside its siblings. On Linux the run's own process groups stay shared while it
-/// runs, so no exclusive capture reaps a sibling's tree under it.
-pub fn run_beside_siblings(request: Request<'_>) -> Result<Finished, String> {
+/// runs, so no exclusive capture reaps a sibling's tree under it. A case not shown gone blocks
+/// every later launch of this process, and a blocked launch means it is not shown gone, wherever
+/// it was blocked.
+pub fn run_beside_siblings(request: Request<'_>) -> Ran {
     #[cfg(target_os = "linux")]
-    return crate::isolation::group::tree::with_parallel_children(|| run(request))
-        .and_then(|result| result.map_err(|e| e.to_string()));
+    let (finished, retired) =
+        match crate::isolation::group::tree::with_parallel_children(|| run(request)) {
+            Ok((finished, retired)) => (finished.map_err(|e| e.to_string()), retired),
+            // Before the case started.
+            Err(why) => (Err(why), true),
+        };
     #[cfg(not(target_os = "linux"))]
-    return run(request).map_err(|why| why.to_string());
+    let (finished, retired) = (run(request).map_err(|why| why.to_string()), true);
+    if !retired {
+        super::owned::block_launches();
+    }
+    Ran {
+        finished,
+        retired: !super::owned::launches_blocked(),
+    }
 }
 
 /// Ends this process's case supervisors that hold no case: each exits on its own and is reaped,

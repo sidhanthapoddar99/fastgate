@@ -38,13 +38,12 @@ pub(super) fn build(
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let (call, funding, words, target_dir, build_dir) = {
+    let (call, words, target_dir, build_dir) = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
         let call = call::of(ctx, metadata, group)?;
-        let funding = funded(&call, group, funding);
         let words = command(settings, &call);
         let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
-        (call, funding, words, target_dir, build_dir)
+        (call, words, target_dir, build_dir)
     };
     // Asked before the build only when the answer decides it, because it can ask the compiler.
     let held = || Held::of(ctx, &words, planned, &build_dir);
@@ -62,7 +61,7 @@ pub(super) fn build(
             ctx,
             &argv,
             &extra_env,
-            (funding, None),
+            funding,
             (Some(stream.0), stream.1),
             (metadata, (&target_dir, &build_dir)),
             planned.compiler,
@@ -136,23 +135,6 @@ pub(super) fn build(
             compiled_inputs,
         },
     }))
-}
-
-/// What funds the target's call beyond its own share. The run funds a group's one build with every
-/// member's threads, and a split group makes no such build: each of its calls takes a lock of its
-/// own, so they could run side by side, each as wide as the whole group. Only what funds a build
-/// outside the group stays, an output folder's, whose ledger keeps its builds one at a time. So
-/// does it for a target that takes the build alone in its run.
-fn funded<'f>(
-    call: &call::Call<'_>,
-    group: &RustGroup,
-    funding: Option<&'f Funding>,
-) -> Option<&'f Funding> {
-    if call.split || group.only_held {
-        funding.and_then(Funding::outside_group)
-    } else {
-        funding
-    }
 }
 
 /// What the group's build gives the target.

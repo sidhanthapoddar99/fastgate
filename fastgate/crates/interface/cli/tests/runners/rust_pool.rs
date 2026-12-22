@@ -59,7 +59,7 @@ fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
         sample.dir.path(),
         &home,
         &args,
-        &[crate::common::FIXED_QUEUE],
+        &[crate::common::FIXED_QUEUE, crate::common::RUN_MEMORY],
     )
 }
 
@@ -348,13 +348,15 @@ fn a_target_takes_its_lent_slots_back_for_its_doctests_while_another_still_has_c
 }
 
 /// `capped` runs one case at a time, so it can never use a slot `quick` lends. `quick` must
-/// leave once its own case is done, not stay to lend while `capped` works through its queue.
+/// leave once its own case is done, not stay to lend while `capped` works through its queue. It
+/// starts once `capped` runs a case, so it never runs its own on the one slot `capped` has.
 #[test]
 fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
     let capped = sleepers(4, 2);
     let sample = workspace(
         "[rust]\nbuild-once = false\n[share]\ncpu = '4'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\n\
+         [step.wait]\ncommand = ['sh', '-c', 'until [ -e case-marks/sleep-0 ]; do sleep 0.05; done']\n\
+         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nneeds = ['wait']\n\
          [target.capped]\nrunner = 'rust'\npackages = ['capped']\nthreads = 1\n",
         &[("quick", AFTER_ONE), ("capped", capped.as_str())],
     );
@@ -411,7 +413,7 @@ fn a_target_at_its_thread_cap_keeps_the_lent_slot_it_runs_on() {
 }
 
 /// `quick` ends long before `busy` and lends its slot while `busy` still has cases waiting. That
-/// time is the run's, not `quick`'s, so `quick`'s report leaves it out.
+/// time is the run's, not `quick`'s, so `quick`'s report leaves it out: the two together fit the run.
 #[test]
 fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
     let busy = sleepers(16, 2);
@@ -421,7 +423,9 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
          [target.busy]\nrunner = 'rust'\npackages = ['busy']\n",
         &[("quick", AFTER_ONE), ("busy", busy.as_str())],
     );
+    let began = std::time::Instant::now();
     let (doc, exit) = run(&sample, &["quick", "busy"]);
+    let whole = began.elapsed().as_secs_f64() * 1000.0;
     let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(busy["cases"]["passed"], 16, "{doc}");
@@ -432,8 +436,8 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
         .as_f64()
         .unwrap_or_else(|| panic!("no wall: {doc}"));
     assert!(
-        wall < lent * 1000.0,
-        "wall {wall} ms holds the {lent} s lent: {doc}"
+        wall + lent * 1000.0 <= whole,
+        "wall {wall} ms of {whole} ms holds the {lent} s lent: {doc}"
     );
 }
 

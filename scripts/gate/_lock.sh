@@ -22,7 +22,7 @@
 #              without it the run goes bare and says so once.
 #
 # OTHER READERS. scripts/worktree/_busy.sh tests the checkout's ctl-gate.lock with an exclusive flock
-# that never waits. For a branch whose scripts predate that file, it tests this lock with a shared
+# that never waits, and keeps it while it switches the slot's branch. For a branch whose scripts predate that file, it tests this lock with a shared
 # flock that never waits and never writes, and reads the `checkout=` line to learn which checkout
 # holds it. Keep both file names, the path variable GATE_LOCK_FILE, a holder's exclusive flock and
 # the `checkout=` line stable, because that reader relies on them.

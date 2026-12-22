@@ -83,12 +83,58 @@ impl Watch {
 /// The usage of every child this process has reaped so far, before a case starts.
 pub(super) type Usage = (Option<Duration>, Option<u64>);
 
-pub(super) fn supervise(
+/// Supervises one case and leaves its receipt at `report`: the outcome, or, when the case gave
+/// none but every process it started is shown gone, that it retired. No receipt proves nothing.
+pub(super) fn supervise_into(
+    report: &std::path::Path,
     command: &mut Command,
-    cap: Duration,
-    grace: Duration,
-) -> io::Result<Outcome> {
-    let mut watch = Watch::install()?;
+    (cap, grace): (Duration, Duration),
+) -> io::Result<()> {
+    match supervise(command, cap, grace) {
+        Ok(outcome) => super::report::write(report, &outcome),
+        Err(failed) => {
+            if failed.retired {
+                super::report::write_retired(report)?;
+            }
+            Err(failed.error)
+        }
+    }
+}
+
+/// Why a case gave no outcome, and whether this supervisor still showed every process it started
+/// gone, so that it has no child left, as after an outcome.
+#[derive(Debug)]
+pub(super) struct Failed {
+    pub(super) error: io::Error,
+    pub(super) retired: bool,
+}
+
+impl Failed {
+    /// Before the case was started, so nothing of it can live on.
+    fn unstarted(error: io::Error) -> Self {
+        Self {
+            error,
+            retired: true,
+        }
+    }
+}
+
+/// Ends the case at once after `error`. It retired once `finish` showed it, else it is unproven.
+fn ended_after(pid: Pid, error: io::Error) -> Failed {
+    match finish(pid, true) {
+        Ok(_) => Failed {
+            error,
+            retired: true,
+        },
+        Err(why) => Failed {
+            error: why,
+            retired: false,
+        },
+    }
+}
+
+fn supervise(command: &mut Command, cap: Duration, grace: Duration) -> Result<Outcome, Failed> {
+    let mut watch = Watch::install().map_err(Failed::unstarted)?;
     let control = std::io::stdin();
     let case = Limits { cap, grace };
     run_case(
@@ -116,16 +162,17 @@ pub(super) fn run_case(
     spawn: impl FnOnce() -> io::Result<std::process::Child>,
     limits: Limits,
     before: Option<Usage>,
-) -> io::Result<Outcome> {
+) -> Result<Outcome, Failed> {
     let Limits { cap, grace } = limits;
     let started = Instant::now();
     let deadline = started
         .checked_add(cap)
-        .ok_or_else(|| io::Error::other("case time limit overflow"))?;
-    if !super::parent_present_on(control)? {
-        return Err(io::ErrorKind::Interrupted.into());
+        .ok_or_else(|| io::Error::other("case time limit overflow"))
+        .map_err(Failed::unstarted)?;
+    if !super::parent_present_on(control).map_err(Failed::unstarted)? {
+        return Err(Failed::unstarted(io::ErrorKind::Interrupted.into()));
     }
-    let child = spawn()?;
+    let child = spawn().map_err(Failed::unstarted)?;
     let pid = Pid::from_raw(child.id() as i32);
     let ended = wait(
         pid,
@@ -137,28 +184,29 @@ pub(super) fn run_case(
     let wall = started.elapsed();
     let (timed_out, interrupted) = match ended {
         Ok(ended) => ended,
-        Err(error) => {
-            finish(pid, true)?;
-            return Err(error);
-        }
+        Err(error) => return Err(ended_after(pid, error)),
     };
     let escaped = if timed_out || interrupted {
         false
     } else {
         match retire(pid, control, &mut watch.cancelled, grace) {
             Ok(escaped) => escaped,
-            Err(error) => {
-                finish(pid, true)?;
-                return Err(error);
-            }
+            Err(error) => return Err(ended_after(pid, error)),
         }
     };
-    let (raw_status, remaining) = finish(pid, timed_out || interrupted || escaped)?;
+    let (raw_status, remaining) =
+        finish(pid, timed_out || interrupted || escaped).map_err(|error| Failed {
+            error,
+            retired: false,
+        })?;
     if interrupted {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "the case supervisor was cancelled",
-        ));
+        return Err(Failed {
+            error: io::Error::new(
+                io::ErrorKind::Interrupted,
+                "the case supervisor was cancelled",
+            ),
+            retired: true,
+        });
     }
     let (cpu, peak_bytes) = usage_since(before);
     Ok(Outcome {

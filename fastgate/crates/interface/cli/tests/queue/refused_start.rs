@@ -1,7 +1,8 @@
 //! A refused or lost systemd slice launch must not hold the machine's threads.
 
 use super::*;
-use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout, write_script};
+use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout};
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Gate, Rule};
 
 /// `fastgate queue exec` of `run` on every thread the machine has.
 fn exec(s: &Sample, run: &str) -> Command {
@@ -13,23 +14,38 @@ fn exec(s: &Sample, run: &str) -> Command {
     cmd
 }
 
-const LOST_ANSWER: &str = "echo 'Call failed: Connection timed out' >&2; exit 1";
-
-/// A `PATH` with a `busctl` in front that runs `script` instead of reaching systemd.
-fn busctl_path(s: &Sample, script: &str) -> std::ffi::OsString {
-    let shim = s.home.path().join("bin/busctl");
-    std::fs::create_dir_all(shim.parent().expect("shim folder")).expect("shim folder");
-    write_script(&shim, &format!("#!/bin/sh\n{script}\n"));
-    let mut path = shim.parent().expect("shim folder").as_os_str().to_owned();
-    path.push(":");
-    path.push(std::env::var_os("PATH").expect("PATH"));
-    path
+/// The answer busctl reports as `Call failed: Connection timed out`: the manager may have
+/// carried the call out, and its reply never came.
+fn lost_answer() -> Answer {
+    Answer::error("org.freedesktop.DBus.Error.NoReply", "Connection timed out")
 }
 
-fn exec_with_busctl(s: &Sample, run: &str, script: &str) -> Command {
+/// A bus in the sample's runtime folder on which every call gets `answer`.
+fn every_call(s: &Sample, answer: Answer) -> FakeSystemd {
+    bus(s, vec![Rule::any().answer(answer)])
+}
+
+fn bus(s: &Sample, rules: Vec<Rule>) -> FakeSystemd {
+    FakeSystemd::start_in(&s.runtime(), rules).expect("fake systemd bus")
+}
+
+/// Any call the fixture does not expect fails as no manager would refuse it.
+fn unexpected() -> Rule {
+    Rule::any().answer(Answer::error(
+        "org.freedesktop.DBus.Error.AccessDenied",
+        "the fixture does not expect this call",
+    ))
+}
+
+fn exec_on(s: &Sample, run: &str, bus: &FakeSystemd) -> Command {
     let mut cmd = exec(s, run);
-    cmd.env("PATH", busctl_path(s, script)).args(["--", "true"]);
+    bus.point(&mut cmd).args(["--", "true"]);
     cmd
+}
+
+/// The first call of `member` the bus saw.
+fn first_call(bus: &FakeSystemd, member: &str) -> Option<Call> {
+    bus.calls_to(member).into_iter().next()
 }
 
 /// Starts `cmd` with no streams of the test's own, so nothing it leaves behind holds them.
@@ -59,12 +75,49 @@ fn written(path: &std::path::Path) -> Option<String> {
     text.ends_with('\n').then(|| text.trim().to_owned())
 }
 
-fn active(unit: &str) -> bool {
-    let state = Command::new("systemctl")
-        .args(["--user", "is-active", "--", unit])
+/// The state the user manager gives `unit`. No answer is a failure, never a state.
+#[track_caller]
+fn state(unit: &str) -> String {
+    let shown = Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "--property=ActiveState",
+            "--value",
+            "--",
+            unit,
+        ])
         .output()
         .expect("ask systemd");
-    stdout(&state).trim() == "active"
+    assert!(shown.status.success(), "{unit}: {}", stderr(&shown));
+    stdout(&shown).trim().to_owned()
+}
+
+fn active(unit: &str) -> bool {
+    state(unit) == "active"
+}
+
+/// The cgroup of the slice `unit`, which nests in one folder for each prefix of its name.
+fn cgroup(unit: &str) -> std::path::PathBuf {
+    let mut dir = std::path::PathBuf::from(format!(
+        "/sys/fs/cgroup{}",
+        fastgate_exec::isolation::systemd::cgroup::manager::manager_cgroup_path()
+    ));
+    let name = unit.strip_suffix(".slice").expect("a slice");
+    for (end, _) in name.match_indices('-') {
+        dir.push(format!("{}.slice", &name[..end]));
+    }
+    dir.join(unit)
+}
+
+/// The slice `unit` has no cgroup left, and the manager says that it ended.
+#[track_caller]
+fn assert_retired(unit: &str) {
+    let dir = cgroup(unit);
+    assert!(!dir.exists(), "{} was left behind", dir.display());
+    eventually("the slice never became inactive", || {
+        (state(unit) == "inactive").then_some(())
+    });
 }
 
 /// Runs `next` on every thread. It either may not wait, or would wait until its admission ends.
@@ -80,8 +133,11 @@ fn a_refused_slice_launch_frees_threads_and_reports_systemds_reason() {
     }
     let s = sample();
     let reason = "Value specified in CPUWeight is out of range";
-    let script = format!("echo 'Call failed: {reason}' >&2; exit 1");
-    let refused = exec_with_busctl(&s, "refused", &script).output();
+    let bus = every_call(
+        &s,
+        Answer::error("org.freedesktop.DBus.Error.InvalidArgs", reason),
+    );
+    let refused = exec_on(&s, "refused", &bus).output();
     let doc = assert_json_exit(&refused.expect("refused run"), 3).to_string();
     assert!(doc.contains("FG8011") && doc.contains(reason), "{doc}");
 
@@ -96,7 +152,8 @@ fn a_lost_answer_is_explained_in_queue_status_and_settled_by_cancel() {
         return;
     }
     let s = sample();
-    let lost = exec_with_busctl(&s, "lost-answer", LOST_ANSWER).output();
+    let bus = every_call(&s, lost_answer());
+    let lost = exec_on(&s, "lost-answer", &bus).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
 
     let repair = "fastgate queue cancel lost-answer";
@@ -129,16 +186,16 @@ fn a_starter_killed_between_claim_and_request_frees_threads() {
         return;
     }
     let s = sample();
-    let pid_file = s.home.path().join("shim.pid");
-    let script = r#"echo "$$" > "$FG_SHIM_PID"; exec sleep 60"#;
-    let mut starter =
-        start(exec_with_busctl(&s, "killed-mid-submit", script).env("FG_SHIM_PID", &pid_file));
-    let shim = eventually("busctl shim was never reached", || written(&pid_file));
+    let bus = every_call(&s, Answer::Hang);
+    let mut starter = start(&mut exec_on(&s, "killed-mid-submit", &bus));
+    let client = eventually("busctl never asked", || {
+        bus.calls().first().and_then(|call| call.client)
+    });
 
-    // Kill the owner, and the blocked shim so no request is ever sent to systemd.
+    // Kill the owner, and the waiting busctl, so no request ever reaches systemd.
     let _ = starter.kill();
     let _ = starter.wait();
-    crate::common::tidy(shim.parse().expect("shim PID"));
+    crate::common::tidy(client);
 
     eventually("the lost launch is never named", || {
         stdout(&s.run(&["queue"]))
@@ -157,17 +214,14 @@ fn a_request_sent_after_its_starter_died_still_counts_and_leaves_no_slice() {
         return;
     }
     let s = sample();
-    let (asked, release) = (s.home.path().join("asked"), s.home.path().join("release"));
-    let script = r#"real=$(PATH=${PATH#*:} command -v busctl)
-for word do case $word in *.slice) echo "$word" > "$FG_ASKED";; esac; done
-until [ -e "$FG_RELEASE" ]; do sleep 0.02; done
-exec "$real" "$@""#;
-    let mut starter = start(
-        exec_with_busctl(&s, "late", script)
-            .env("FG_ASKED", &asked)
-            .env("FG_RELEASE", &release),
-    );
-    let unit = eventually("busctl shim was never reached", || written(&asked));
+    // Each request reaches the manager only once the test lets it go.
+    let release = Gate::new();
+    let held = release.clone();
+    let bus = bus(&s, vec![Rule::any().before(move |_| held.wait())]);
+    let mut starter = start(&mut exec_on(&s, "late", &bus));
+    let unit = eventually("busctl never asked", || {
+        first_call(&bus, "StartTransientUnit").and_then(|call| call.first)
+    });
     let _ = starter.kill();
 
     // The starter is not reaped yet, and its request can still be sent, so nothing is settled.
@@ -187,13 +241,13 @@ exec "$real" "$@""#;
     let mut next = start(exec(&s, "after-late").args(["--", "true"]));
     std::thread::sleep(Duration::from_secs(1));
     let early = next.try_wait().expect("next run");
-    std::fs::write(&release, "").expect("let the request go");
+    release.open();
     assert_eq!(early, None, "the request could still be sent");
     let ended = eventually("the next run never started", || {
         next.try_wait().expect("next run")
     });
     assert!(ended.success(), "{ended}");
-    assert!(!active(&unit), "{unit} was left behind");
+    assert_retired(&unit);
 }
 
 #[test]
@@ -202,13 +256,19 @@ fn a_run_that_does_not_wait_settles_a_lost_answer_for_the_next_one() {
         return;
     }
     let s = sample();
-    let submit = format!(
-        r#"test "$7" = StartTransientUnit || exit 2
-echo "$9" > "$HOME/submitted"
-{LOST_ANSWER}"#
+    let submit = bus(
+        &s,
+        vec![
+            Rule::on("StartTransientUnit").answer(lost_answer()),
+            unexpected(),
+        ],
     );
-    let lost = exec_with_busctl(&s, "lost-answer", &submit).output();
+    let lost = exec_on(&s, "lost-answer", &submit).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
+    let unit = first_call(&submit, "StartTransientUnit")
+        .and_then(|call| call.first)
+        .expect("the submitted unit");
+    drop(submit);
     let no_wait = |run| {
         let mut cmd = exec(&s, run);
         cmd.args(["--no-wait", "--", "true"]);
@@ -216,22 +276,28 @@ echo "$9" > "$HOME/submitted"
     };
     // A no-wait caller gives cleanup a bounded chance to ask the manager.
     // A lost reply keeps the charge. Only confirmed absence frees the next run.
-    let query = r#"
-test "$7" = GetUnit && read -r unit < "$HOME/submitted" && test "$9" = "$unit" || exit 2
-echo "$2" >> "$HOME/probes"
-"#;
-    let absent = r#"echo "Call failed: Unit $unit not loaded." >&2; exit 1"#;
-    let probes = s.home.path().join("probes");
-    for (run, answer, count) in [("unconfirmed", LOST_ANSWER, 1), ("refused", absent, 2)] {
-        let script = format!("{query}{answer}");
-        let refused = no_wait(run)
-            .env("PATH", busctl_path(&s, &script))
+    let absent = Answer::error(
+        "org.freedesktop.systemd1.NoSuchUnit",
+        format!("Unit {unit} not loaded."),
+    );
+    for (run, answer) in [("unconfirmed", lost_answer()), ("refused", absent)] {
+        let asked = unit.clone();
+        let query = bus(
+            &s,
+            vec![
+                Rule::on("GetUnit")
+                    .and(move |call| call.first.as_deref() == Some(asked.as_str()))
+                    .answer(answer),
+                unexpected(),
+            ],
+        );
+        let refused = query
+            .point(&mut no_wait(run))
             .output()
             .expect("refused run");
         let doc = assert_json_exit(&refused, 3).to_string();
         assert!(doc.contains("FG8004"), "{doc}");
-        let seen = std::fs::read_to_string(&probes).unwrap();
-        assert_eq!(seen.lines().count(), count, "one probe per refusal: {seen}");
+        assert_eq!(query.calls_to("GetUnit").len(), 1, "one probe per refusal");
     }
     threads_are_free(&mut no_wait("next"));
 }
@@ -242,7 +308,8 @@ fn a_project_cancel_settles_its_lost_answers() {
         return;
     }
     let s = sample();
-    let lost = exec_with_busctl(&s, "lost-answer", LOST_ANSWER).output();
+    let bus = every_call(&s, lost_answer());
+    let lost = exec_on(&s, "lost-answer", &bus).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
     let (doc, _) = s.json(&["queue"]);
     let project = doc["queue"]["running"][0]["project"]
@@ -256,6 +323,53 @@ fn a_project_cancel_settles_its_lost_answers() {
     threads_are_free(&mut next);
 }
 
+/// Another manager truthfully says that it holds no such unit. The start that the account's own
+/// manager accepted is live all the same, so a later login that names the other manager in its
+/// environment must still find the unit and stop it before the threads are free.
+#[test]
+fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_own() {
+    if guard_off() {
+        return;
+    }
+    let s = sample();
+    // The manager carries the start out, and the starter dies before the reply reaches it.
+    let (accepted, release) = (Gate::new(), Gate::new());
+    let (done, held) = (accepted.clone(), release.clone());
+    let own = FakeSystemd::start(vec![Rule::on("StartTransientUnit").after(move |_| {
+        done.open();
+        held.wait();
+    })])
+    .expect("the account's bus");
+    let mut starter = start(&mut exec_on(&s, "accepted", &own));
+    assert!(accepted.wait_for(Duration::from_secs(30)), "no start came");
+    let call = first_call(&own, "StartTransientUnit").expect("the start");
+    let unit = call.first.expect("the unit's name");
+    let _ = starter.kill();
+    let _ = starter.wait();
+    crate::common::tidy(call.client.expect("the start's client"));
+    release.open();
+    drop(own);
+    eventually("the accepted unit never ran", || {
+        active(&unit).then_some(())
+    });
+    assert!(cgroup(&unit).is_dir(), "{unit} has no cgroup to retire");
+
+    let other = FakeSystemd::start(vec![Rule::any().answer(Answer::error(
+        "org.freedesktop.systemd1.NoSuchUnit",
+        format!("Unit {unit} not loaded."),
+    ))])
+    .expect("another manager's bus");
+    // The switch sends `systemctl` to the inherited bus address instead of the manager's socket.
+    let mut next = exec(&s, "after-accepted");
+    next.args(["--", "true"])
+        .envs(other.env())
+        .env("SYSTEMCTL_FORCE_BUS", "1")
+        .env_remove(fastgate_fake_systemd::MANAGER_ENV);
+    threads_are_free(&mut next);
+    assert!(other.calls().is_empty(), "{:?}", other.calls());
+    assert_retired(&unit);
+}
+
 /// A nested run's slice lies in its parent's, so nothing that settles the nested launch may start
 /// the dead parent's slice again: its lease could then not be read, and no run would start.
 #[test]
@@ -267,18 +381,23 @@ fn a_nested_lost_answer_never_brings_its_dead_parents_slice_back() {
     let (placed, nested) = (s.home.path().join("placed"), s.home.path().join("nested"));
     let script = r#"cat /proc/self/cgroup > "$FG_PLACED"
 unset FASTGATE_LEASE
-PATH=$FG_SHIM "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
+FG_TEST_MANAGER=$FG_BUS_RUNTIME "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
 echo "$?" > "$FG_NESTED"
 exec sleep 60"#;
+    let lost = every_call(&s, lost_answer());
     let mut parent = exec(&s, "parent");
     parent
         .args(["--", "/bin/sh", "-c", script])
         .env("FG_PLACED", &placed)
         .env("FG_NESTED", &nested)
-        .env("FG_SHIM", busctl_path(&s, LOST_ANSWER))
+        .env("FG_BUS_RUNTIME", lost.runtime())
         .env("FG_BIN", s.command().get_program());
     let mut starter = start(&mut parent);
     assert_eq!(eventually("no nested run", || written(&nested)), "3");
+    assert!(
+        !lost.calls_to("StartTransientUnit").is_empty(),
+        "the nested run's start got the lost answer"
+    );
     let placed = written(&placed).expect("the parent's cgroup");
     // A run that starts these tests has a slice of its own above the parent's. The parent's slice
     // is the deepest one its shell sits in: its name nests in whatever slice holds the tests, or
@@ -299,5 +418,5 @@ exec sleep 60"#;
         next.args(["--", "true"]);
         threads_are_free(&mut next);
     }
-    assert!(!active(unit), "{unit} was left behind");
+    assert_retired(unit);
 }

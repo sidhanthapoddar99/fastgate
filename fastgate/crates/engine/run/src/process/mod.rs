@@ -3,12 +3,14 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
+mod apart;
+pub use apart::Apart;
 mod ask;
 pub mod busy;
 mod charges;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
-pub use file_launch::{NativeCase, finish_case_group};
+pub use file_launch::{NativeCase, NativeRan, finish_case_group};
 mod launch;
 mod on;
 use fastgate_base::sync::lock;
@@ -36,7 +38,7 @@ use scope::Slice;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -91,11 +93,20 @@ pub struct Launcher {
     charges: Mutex<Charges>,
     // Private to the borrower. Hooks and recovery see only the base launch environment.
     exports: BTreeMap<String, String>,
-    connections: Option<Copy>,
+    connections: Option<Arc<Copy>>,
     loss: Vec<Arc<AtomicBool>>,
     pub(crate) resource_deadline: Option<Instant>,
     /// What the target's children did, by kind of work, shared with its CPU sampler.
     work: Arc<work::Work>,
+    /// The most memory that a command in a home of its own held, where the target's own home does
+    /// not count it.
+    apart_peak: AtomicU64,
+    /// Set once a retirement could not be shown, and never cleared: a later look that finds
+    /// nothing left to check proves nothing about what the first one missed.
+    unproven: AtomicBool,
+    /// Set while [`Launcher::apart`] owns the retirement of what this launcher starts, so a failed
+    /// start leaves it to that one freeze.
+    deferred: AtomicBool,
 }
 
 /// What a launcher saw once the target's last child ended.
@@ -127,21 +138,16 @@ pub struct Captured {
     pub stderr: Vec<u8>,
 }
 
-/// What a child that runs beside other work of its target asks of that work.
-#[derive(Clone, Copy)]
-pub struct Beside<'a> {
-    /// Whether the child must end now.
-    pub stop: &'a dyn Fn() -> bool,
-    /// Returns once nothing else of the target runs. A kill waits for it, because it can reach the
-    /// target's whole tree.
-    pub alone: &'a dyn Fn(),
-}
+/// Whether a child must end now, before its time is up.
+pub type Stop<'a> = &'a dyn Fn() -> bool;
 
 /// A discovery command has no test binding. A consumer may also
 /// carry a private database copy supplied by the broker.
 enum Binding<'a> {
     Tool,
     Test(&'a [(String, String)], Option<&'a Copy>),
+    /// A build of the tests, which yields the CPU to the cases beside it.
+    Build(&'a [(String, String)]),
 }
 
 enum RunOutput<'a> {
@@ -149,7 +155,7 @@ enum RunOutput<'a> {
         stdout: &'a mut dyn FnMut(&str) -> bool,
         stderr: &'a mut dyn FnMut(&str),
     },
-    Bounded(drain::Bounded, Option<Beside<'a>>),
+    Bounded(drain::Bounded, Option<Stop<'a>>),
 }
 
 impl Launcher {
@@ -230,6 +236,9 @@ impl Launcher {
             loss: Vec::new(),
             resource_deadline: None,
             work: Arc::default(),
+            apart_peak: AtomicU64::new(0),
+            unproven: AtomicBool::new(false),
+            deferred: AtomicBool::new(false),
         }
     }
 
@@ -242,7 +251,8 @@ impl Launcher {
         loss: Vec<Arc<AtomicBool>>,
     ) -> Self {
         self.loss = loss;
-        (self.exports, self.connections) = self.resource_env(exports);
+        let (exports, connections) = self.resource_env(exports);
+        (self.exports, self.connections) = (exports, connections.map(Arc::new));
         self.resource_deadline = Some(until);
         self
     }
@@ -493,23 +503,42 @@ impl Launcher {
         self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
-    /// [`Launcher::run_bounded`] for a child beside native cases of its target. The caller freezes
-    /// the target once those ended too.
-    pub fn run_beside(
+    /// [`Launcher::run_bounded`] for a build of the tests, which yields the CPU to the cases that
+    /// run beside it.
+    pub fn run_build(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Duration,
+        bytes: usize,
+        out: Option<drain::Watch>,
+        err: drain::Watch,
+    ) -> fastgate_diag::Result<Captured> {
+        let output = drain::Bounded {
+            budget: ByteBudget::new(bytes),
+            out,
+            err: Some(err),
+        };
+        let output = RunOutput::Bounded(output, None);
+        self.run_producer(argv, Binding::Build(extra_env), Some(cap), output)
+    }
+
+    /// [`Launcher::run_bounded`] for a child that ends as soon as `stop` says so.
+    pub fn run_until(
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
         err: drain::Watch,
-        beside: Beside<'_>,
+        stop: Stop<'_>,
     ) -> fastgate_diag::Result<Captured> {
         let output = drain::Bounded {
             budget: ByteBudget::new(bytes),
             out: None,
             err: Some(err),
         };
-        let output = RunOutput::Bounded(output, Some(beside));
+        let output = RunOutput::Bounded(output, Some(stop));
         self.run_producer(argv, Binding::Test(extra_env, None), Some(cap), output)
     }
 
@@ -541,20 +570,14 @@ impl Launcher {
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, producer) = self.start_producer(argv, binding, deadline)?;
+        // Marked before the start: a start can fail after its process began, so the freeze checks
+        // the home rather than trusting that nothing ran.
         self.launched.store(true, Ordering::Relaxed);
+        let (args, producer) = self.start_producer(argv, binding, deadline)?;
         let pid = producer.id();
-        let beside = match &output {
-            RunOutput::Bounded(_, beside) => *beside,
-            RunOutput::Lines { .. } => None,
-        };
         let mut kill = || {
-            let stopped = beside.is_some_and(|beside| {
-                (beside.alone)();
-                (beside.stop)()
-            });
             let workload_exec = self.home.workload_observed(pid, &args.marker);
-            self.kill_tree(stopped);
+            self.kill_tree();
             workload_exec
         };
         let bounded = matches!(&output, RunOutput::Bounded(..));
@@ -583,15 +606,15 @@ impl Launcher {
                 (!self.loss.is_empty())
                     .then_some(&mut loss as &mut dyn FnMut() -> drain::Observation),
             ),
-            RunOutput::Bounded(output, beside) => {
+            RunOutput::Bounded(output, stop) => {
                 let mut watch = || {
-                    if beside.is_some_and(|b| (b.stop)()) {
+                    if stop.is_some_and(|stop| stop()) {
                         drain::Observation::Stop
                     } else {
                         loss()
                     }
                 };
-                let observe = (beside.is_some() || !self.loss.is_empty())
+                let observe = (stop.is_some() || !self.loss.is_empty())
                     .then_some(&mut watch as &mut dyn FnMut() -> drain::Observation);
                 drain::capture(producer, &limits, started, output, &mut kill, observe)
             }
@@ -601,16 +624,20 @@ impl Launcher {
             Ok(drained) => drained,
             Err(failed) => {
                 lock(&self.exited).push(failed.child);
-                if let Some(beside) = beside {
-                    (beside.alone)();
+                if !self.deferred.load(Ordering::Relaxed) {
+                    let _ = self.freeze();
                 }
-                let _ = self.freeze();
                 let _ = std::fs::remove_file(&args.marker);
                 return Err(Diagnostic::error(&code::CANNOT_START, failed.why).boxed());
             }
         };
-        if let Some(child) = drained.child.take() {
-            lock(&self.exited).push(child);
+        match drained.child.take() {
+            Some(child) => lock(&self.exited).push(child),
+            // Its leader was never handed back, so nothing can show that it ended.
+            None => {
+                self.unproven.store(true, Ordering::Relaxed);
+                self.note("fastgate: the command's leader process was not handed back");
+            }
         }
         if drained.abandoned || drained.unseen.is_some() {
             lock(&self.charges).retired(None, false);
@@ -638,11 +665,13 @@ impl Launcher {
         binding: Binding<'_>,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
+        let low = matches!(binding, Binding::Build(_));
         let (env, removed) = match binding {
             Binding::Tool => (self.child_env(&[]), self.removed_env.clone()),
             Binding::Test(extra_env, copy) => self.bound_env(extra_env, copy),
+            Binding::Build(extra_env) => self.bound_env(extra_env, None),
         };
-        let args = self.command_line(argv, env, &removed)?;
+        let args = self.command_line(argv, env, &removed, low)?;
         match self.spawn(&args, deadline) {
             Ok(producer) => Ok((args, producer)),
             Err(error) => {
@@ -673,11 +702,14 @@ impl Launcher {
     }
 
     /// Finishes a producer before anything can read its outputs or start a new producer. The
-    /// idle case supervisors this process keeps between cases end first, since the proof covers
+    /// idle case supervisors this process keeps between cases end first when the proof covers
     /// the whole tree they live in.
     pub fn freeze(&self) -> fastgate_diag::Result<Retire> {
-        if let Err(why) = fastgate_exec::process::native_case::retire_idle() {
+        if self.sharing() == Sharing::Exclusive
+            && let Err(why) = fastgate_exec::process::native_case::retire_idle()
+        {
             self.forced.store(true, Ordering::Relaxed);
+            self.unproven.store(true, Ordering::Relaxed);
             return Err(Box::new(Diagnostic::error(
                 &code::INTERRUPTED,
                 format!("{}: {why}", texts::not_retired(Retire::Unknown)),
@@ -700,20 +732,17 @@ impl Launcher {
     /// Reaps the exited children and proves their tree retired, charges what it wrote, then
     /// reads its units' kill evidence. Each fault is the target's, in the order it was met.
     fn retire_children(&self) -> Retire {
+        worst_so_far(&self.unproven, self.retire_launched())
+    }
+
+    fn retire_launched(&self) -> Retire {
         if !self.launched.load(Ordering::Relaxed) {
             return Retire::Clean;
         }
         let exited = std::mem::take(&mut *lock(&self.exited));
-        // A file launch's case shares the enclosing tree with its siblings; its coordinator
-        // proves the whole tree once every case joined.
-        let sharing = if self.file_markers.is_some() || self.resource_deadline.is_some() {
-            Sharing::SeparateCase
-        } else {
-            Sharing::Exclusive
-        };
         let settled = {
             let charges = lock(&self.charges);
-            self.home.settle(exited, sharing, charges.window())
+            self.home.settle(exited, self.sharing(), charges.window())
         };
         if let Some(note) = self.home.take_retirement_note() {
             self.note(&note);
@@ -731,6 +760,16 @@ impl Launcher {
         settled.retire
     }
 
+    /// A file launch's case, or a command in a home of its own, shares the enclosing tree with its
+    /// siblings; its coordinator proves the whole tree once every one of them joined.
+    fn sharing(&self) -> Sharing {
+        if self.file_markers.is_some() || self.resource_deadline.is_some() {
+            Sharing::SeparateCase
+        } else {
+            Sharing::Exclusive
+        }
+    }
+
     /// The target's latest complete write observation, after its producers have retired.
     pub fn writes(&self) -> Result<Usage, &'static str> {
         lock(&self.charges).usage()
@@ -738,7 +777,8 @@ impl Launcher {
 
     /// The slice's peak memory, retirement and faults, after the last producer.
     pub fn finish(&self) -> Finished {
-        let peak_bytes = self.home.sample().peak_bytes;
+        let apart = Some(self.apart_peak.load(Ordering::Relaxed)).filter(|peak| *peak > 0);
+        let peak_bytes = self.home.sample().peak_bytes.max(apart);
         let retire = match self.retire_children() {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
@@ -892,4 +932,30 @@ fn database_hooks_and_registration_do_not_inherit_resource_exports() {
     let registration = hooks.recorded([]);
     assert!(!registration.launch.set.contains_key("PRIVATE_FILE"));
     assert!(registration.withheld.is_empty());
+}
+
+/// `now`, unless a retirement before it could not be shown: then every later one is unknown too,
+/// because a look that finds nothing left proves nothing about what the first one missed.
+fn worst_so_far(unproven: &AtomicBool, now: Retire) -> Retire {
+    if now == Retire::Unknown {
+        unproven.store(true, Ordering::Relaxed);
+    }
+    if unproven.load(Ordering::Relaxed) {
+        Retire::Unknown
+    } else {
+        now
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_retirement_that_could_not_be_shown_stays_unknown() {
+    let unproven = AtomicBool::new(false);
+    assert_eq!(worst_so_far(&unproven, Retire::Killed), Retire::Killed);
+    assert_eq!(worst_so_far(&unproven, Retire::Unknown), Retire::Unknown);
+    assert_eq!(
+        worst_so_far(&unproven, Retire::Clean),
+        Retire::Unknown,
+        "the second look found nothing"
+    );
 }

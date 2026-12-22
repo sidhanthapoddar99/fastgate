@@ -45,6 +45,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         // The case's whole environment is named in the request, so there is nothing to remove.
         removed: &[],
         isolated: true,
+        low: false,
         cwd: request.cwd,
         marker: request.evidence.join("ready"),
     };

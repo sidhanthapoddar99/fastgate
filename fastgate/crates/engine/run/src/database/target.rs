@@ -17,7 +17,9 @@ pub struct TargetDatabase<'p> {
     target: &'p str,
     /// What the target's launches start from, which the copies' hooks start from too.
     env: LaunchEnv,
-    deadline: Instant,
+    /// When the target's time is up, asked when the session opens: a target's clock may stand
+    /// still until then.
+    until: Box<dyn Fn() -> Instant + Send + Sync + 'p>,
     session: OnceLock<fastgate_diag::Result<Arc<dyn Session>>>,
     /// The launches whose case failed.
     failed: Mutex<Vec<Launched>>,
@@ -25,10 +27,14 @@ pub struct TargetDatabase<'p> {
 
 impl<'p> TargetDatabase<'p> {
     /// The database of the target that `ctx` runs, when it names one, served by `by`. Its session
-    /// waits for room on the server until `deadline`.
-    pub fn of(ctx: &RunCtx<'p>, by: Option<&'p dyn Databases>, deadline: Instant) -> Option<Self> {
+    /// waits for room on the server until the moment `until` gives then.
+    pub fn of(
+        ctx: &RunCtx<'p>,
+        by: Option<&'p dyn Databases>,
+        until: impl Fn() -> Instant + Send + Sync + 'p,
+    ) -> Option<Self> {
         let env = ctx.launcher.launch_env();
-        Self::named((ctx.target, ctx.run, env), by, deadline)
+        Self::named((ctx.target, ctx.run, env), by, until)
     }
 
     /// The database of `target`, which `run` names, when it names one; its launches start from
@@ -36,7 +42,7 @@ impl<'p> TargetDatabase<'p> {
     pub fn named(
         (target, run, env): (&'p str, &'p Run, LaunchEnv),
         by: Option<&'p dyn Databases>,
-        deadline: Instant,
+        until: impl Fn() -> Instant + Send + Sync + 'p,
     ) -> Option<Self> {
         Some(Self {
             name: run.database.as_deref()?,
@@ -44,7 +50,7 @@ impl<'p> TargetDatabase<'p> {
             by,
             target,
             env,
-            deadline,
+            until: Box::new(until),
             session: OnceLock::new(),
             failed: Mutex::default(),
         })
@@ -65,7 +71,7 @@ impl<'p> TargetDatabase<'p> {
             let by = self.by.ok_or_else(|| {
                 Diagnostic::error(&codes::cli::INTERNAL, "this run serves no test database")
             })?;
-            by.open(self.name, &self.env, self.deadline)
+            by.open(self.name, &self.env, (self.until)())
         });
         opened.as_deref().map_err(|why| &**why)
     }
@@ -150,4 +156,45 @@ pub fn on_copy<T>(
     }
     let dropped = database.drop(&copy, retired());
     (ended, dropped)
+}
+
+/// A target's clock may stand still between its start and its first case, while it waits for its
+/// turn to build, so the session gets the time that is left when it opens.
+#[cfg(test)]
+#[test]
+fn a_session_gets_the_time_that_is_left_when_it_opens() {
+    use fastgate_base::sync::lock;
+    use fastgate_workspace::config::{Find, LoadOptions, load, migrate};
+    struct Asked(Mutex<Vec<Instant>>);
+    impl Databases for Asked {
+        fn state(&self, _: &str) -> Result<String, String> {
+            Err("no state".into())
+        }
+        fn open(
+            &self,
+            _: &str,
+            _: &LaunchEnv,
+            until: Instant,
+        ) -> fastgate_diag::Result<Arc<dyn Session>> {
+            lock(&self.0).push(until);
+            Err(Diagnostic::error(&codes::cli::INTERNAL, "no server here").boxed())
+        }
+    }
+    let dir = tempfile::tempdir().expect("a project");
+    let file = dir.path().join("fastgate.toml");
+    let text = "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n\
+                runner = 'command'\ncommand = ['true']\n";
+    migrate::write_test_project(&file, text).expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
+    let mut run = loaded.config.runs["t"].clone();
+    run.database = Some("main".into());
+    let asked = Asked(Mutex::default());
+    let started = Instant::now();
+    let clock = Mutex::new(started);
+    let target = ("t", &run, LaunchEnv::default());
+    let database = TargetDatabase::named(target, Some(&asked), || *lock(&clock)).expect("one");
+    let later = started + std::time::Duration::from_secs(60);
+    *lock(&clock) = later;
+    assert!(database.session().is_err());
+    assert_eq!(*lock(&asked.0), [later]);
 }

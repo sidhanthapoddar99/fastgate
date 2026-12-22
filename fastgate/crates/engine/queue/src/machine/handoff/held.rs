@@ -571,6 +571,7 @@ mod os {
             env: &env,
             cwd: cmd.get_current_dir(),
             shares_output: true,
+            low: false,
         };
         let held = Backend::host()
             .map_err(io::Error::other)?

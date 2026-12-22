@@ -61,10 +61,35 @@ fn an_unused_server_stops_itself_and_a_copy_keeps_it() {
     assert_ne!(server.containers(), "", "a copy keeps its server");
     run(&mut server.copy_command(1, &["drop"]));
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !server.containers().is_empty() {
+    let running = || {
+        let id = server.container();
+        let format = "{{.State.Running}}";
+        text(&run(
+            Command::new("docker").args(["inspect", "--format", format, &id])
+        ))
+    };
+    while running() == "true" {
         assert!(Instant::now() < deadline, "the idle server still runs");
         std::thread::sleep(Duration::from_millis(200));
     }
+    run(&mut server.shared(&["release"]));
+    assert_eq!(server.containers(), "");
+}
+
+/// The kernel kills in the server's own container, and the release that removes it says so.
+#[test]
+fn a_server_over_its_limit_is_reported_when_it_is_released() {
+    let server = Generation::started("", 1800);
+    let fill = "head -c 600000000 /dev/zero > /fastgate-data/more";
+    let filled = Command::new("docker")
+        .args(["exec", &server.container(), "sh", "-c", fill])
+        .output()
+        .unwrap();
+    assert!(!filled.status.success(), "512 MiB held 600 MB");
+    let out = run(&mut server.shared(&["release"]));
+    let said = text(&out);
+    assert!(said.contains("killed for memory"), "{said}");
+    assert_eq!(server.containers(), "");
 }
 
 /// A killed copy's SQL runs on inside the server. The drop ends it first, and one that connects only

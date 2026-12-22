@@ -2,14 +2,15 @@
 //! RAM directory the run was admitted to, or in a build lane the run holds.
 
 mod cargo_config;
-pub mod funded;
 pub mod group;
 pub mod lane;
 pub mod notes;
 pub mod old;
 pub mod outside;
+pub mod turn;
 mod workspace;
 
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,14 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 
 /// Makes one folder below the build cache, or says why it could not.
 pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
+
+/// The child folder `name` of `parent`, made when it is missing.
+pub(crate) fn child(parent: &Folder, name: &str) -> Result<Folder, String> {
+    let path = parent.path().join(name);
+    Folder::open_private(&path)
+        .or_else(|_| parent.claim_child(name))
+        .or_else(|_| Folder::open_private(&path))
+}
 
 /// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
 /// own arguments, so it affects this invocation without reaching the tests it runs.

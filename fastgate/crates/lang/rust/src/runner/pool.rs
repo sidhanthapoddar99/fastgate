@@ -87,12 +87,10 @@ pub(super) fn execute(
         return Run::default();
     }
     let fed = execute_fed(pool, sink, |feed| {
-        let doctests = feed.outlast_doctests(requested_width, &jobs);
-        // The home workers are counted before any case waits, so no lent slot is taken past the
-        // target's cap while they start.
-        feed.start_home(requested_width, jobs.len(), doctests);
+        let (count, doctests) = (jobs.len(), feed.outlast_doctests(requested_width, &jobs));
         feed.add(jobs);
         feed.close();
+        feed.start_home(requested_width, count, doctests);
         feed.release(Vec::new());
     });
     fed.run
@@ -110,12 +108,10 @@ pub(super) struct Feed<'s, 'e> {
 /// What the pool's workers count while they run.
 #[derive(Default)]
 struct Counts {
-    /// Own slots with a worker, set once the feeder starts them.
+    /// Own slots that got a worker, for the target's note.
     home: AtomicUsize,
-    /// Own slots whose worker may run a case now: the doctest call's joins once that ended.
+    /// Workers now, on own and on lent slots alike. It never passes the target's cap.
     working: AtomicUsize,
-    /// Lent slots with a worker now.
-    running: AtomicUsize,
     /// Cases run on lent slots.
     lent: AtomicUsize,
     /// Cases claimed before the own slots' workers started.
@@ -167,36 +163,43 @@ impl Feed<'_, '_> {
                 .is_some_and(|doctests| doctests.alone <= longest.max(sum / width))
     }
 
-    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. With
-    /// `doctests` one more slot runs the target's doctest call before any case. The target must
-    /// hold its own slots: its build and listing are done.
+    /// Starts one worker per own slot that is back, up to `requested`, `jobs` and the target's cap,
+    /// and lends the rest. A slot that is not back gets no worker: once the case on it ends, it is
+    /// borrowed like any other. With `doctests` one more slot runs the target's doctest call before
+    /// any case. The queue is closed: the target's build and listing are done.
     pub(super) fn start_home(&self, requested: u32, jobs: usize, doctests: bool) {
-        let member = self.pool.member;
-        // The target now runs on its own slots, so it borrows none of them back.
-        member.reclaim();
-        let jobs = jobs + usize::from(doctests);
-        let width = (requested as usize).min(jobs).min(member.width());
+        let width = (requested as usize).min(jobs + usize::from(doctests));
         *lock(&self.counts.started) = Some(Instant::now());
-        self.counts.home.store(width, Ordering::Release);
-        for slot in width..member.width() {
-            member.give(slot);
+        let Some(back) = self.pool.member.held_slots() else {
+            return self.fault("the target's own test slots could not be read");
+        };
+        let mut home = Vec::new();
+        for slot in back {
+            let free = home.len() < width;
+            match free.then(|| self.counts.enter(self.pool.cap)).flatten() {
+                Some(working) => home.push((slot, working)),
+                None => self.pool.member.give(slot),
+            }
         }
-        for slot in 0..width {
+        self.counts.home.store(home.len(), Ordering::Release);
+        for (nth, (slot, working)) in home.into_iter().enumerate() {
             if let Err(error) = workers::home(
                 self.scope,
                 self.pool,
                 (self.queue, self.counts),
-                (slot, doctests && slot == 0),
+                (slot, working, doctests && nth == 0),
                 self.send.clone(),
             ) {
-                lock(&self.counts.faults).push(Diagnostic::error(
-                    &code::CANNOT_START,
-                    format!("could not start a Rust case worker: {error}"),
-                ));
-                self.queue.stop();
-                break;
+                return self.fault(&format!("could not start a Rust case worker: {error}"));
             }
         }
+    }
+
+    /// Stops the pool because it cannot serve its cases.
+    fn fault(&self, why: &str) {
+        let fault = Diagnostic::error(&code::CANNOT_START, why.to_owned());
+        lock(&self.counts.faults).push(fault);
+        self.queue.stop();
     }
 
     /// Reports the cases held so far and every later one, except those of `stale` binaries.
@@ -226,7 +229,13 @@ pub(super) fn execute_fed<R: Send>(
     let mut test_run = None;
     std::thread::scope(|scope| {
         let (send, receive) = mpsc::sync_channel::<Msg>(pool.member.width().max(1));
-        start_dispatcher(scope, pool, (&queue, &counts), send.clone());
+        if let Err(error) = start_dispatcher(scope, pool, (&queue, &counts), send.clone()) {
+            run.faults.push(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("could not start the Rust case borrower: {error}"),
+            ));
+            queue.stop();
+        }
         let handle = Feed {
             scope,
             pool,
@@ -257,8 +266,6 @@ pub(super) fn execute_fed<R: Send>(
     let discarded = reader.unvouched(result.is_some());
     run.faults
         .extend(std::mem::take(&mut *lock(&counts.faults)));
-    // Before the group is proved retired, because the call's own child is reaped here.
-    run.faults.extend(pool.doctests.and_then(Doctests::retire));
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts);
     }
@@ -270,23 +277,23 @@ pub(super) fn execute_fed<R: Send>(
     }
 }
 
-/// Starts the dispatcher that runs the target's cases on slots the run lends, when the target
-/// shares the run's slots. Without it the target runs on its own slots alone, as a target always
-/// could.
+/// Starts the dispatcher that runs the target's cases on slots that lie in the run's pool, when the
+/// target shares them.
 fn start_dispatcher<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     pool: &'e Pool<'e, 'e>,
     (queue, counts): (&'e Queue<'e, Arc<Case>>, &'e Counts),
     send: mpsc::SyncSender<Msg>,
-) {
-    if pool.member.shares() && pool.cap > 0 {
-        let started = std::thread::Builder::new()
-            .name("rust-case-borrow".into())
-            .spawn_scoped(scope, move || {
-                workers::borrow(scope, pool, queue, counts, send);
-            });
-        drop(started);
+) -> std::io::Result<()> {
+    if !pool.member.shares() {
+        return Ok(());
     }
+    std::thread::Builder::new()
+        .name("rust-case-borrow".into())
+        .spawn_scoped(scope, move || {
+            workers::borrow(scope, pool, queue, counts, send);
+        })
+        .map(drop)
 }
 
 /// Starts the feeder's thread. Once it ends the queue takes no more cases. A feeder that panicked
