@@ -208,15 +208,15 @@ impl<'a> Ground<'a> {
         if let Some(mut verdicts) = ground.verdicts() {
             // The key holds the configs as they are now, and leaves out one that is gone. One that Git
             // ignores, or that lies outside the checkout, can go or come with its whole folder and
-            // keep its times, so each must still be the file that stood when the checks began.
+            // keep its times, so each must still be the file that stood when the checks began. So
+            // must the ignore rules that all worktrees share, which lie outside a linked one.
             let before = observed.baseline();
+            let exclude = ground.exclude.display().to_string();
             let loses = |name: &str| {
-                let now = before.configs.get(name);
-                let now = now.map(|configs| Snapshot::take(&loaded.root, configs));
-                now.is_some_and(|now| {
-                    now.map_or(true, |now| {
-                        !now.changed_since(&before.identities).is_empty()
-                    })
+                let configs = before.configs.get(name).into_iter().flatten();
+                let now = Snapshot::take(&loaded.root, configs.chain([&exclude]));
+                now.map_or(true, |now| {
+                    !now.changed_since(&before.identities).is_empty()
                 })
             };
             let names = whole.iter().map(|job| job.unit.name.clone());
