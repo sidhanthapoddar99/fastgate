@@ -305,8 +305,9 @@ fn an_unchanged_gate_takes_its_tests_from_one_look() {
         .iter()
         .filter(|call| call.contains("--ignored"))
         .count();
-    // The gate's own look answers every rung, so no worker chooses its work again.
-    assert_eq!(looks, 5, "{doc}");
+    // The gate's own look answers every rung, so no worker chooses its work again, and the lint
+    // rung's first look takes what the look at the tests read.
+    assert_eq!(looks, 4, "{doc}");
 }
 
 /// A lint command unit writes a file that the test target reads, after the supervisor chose and
