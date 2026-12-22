@@ -101,9 +101,13 @@ impl Budget {
 #[cfg(test)]
 mod tests;
 
+/// With this much memory for its own work a live run may borrow any number of threads. Its cases
+/// then wait for memory long before they wait for a thread.
+const ANY_WIDTH: u64 = 32 << 30;
+
 impl super::Lease {
-    /// An existing hard limit cannot be raised by lending CPU. Once the full
-    /// memory request is funded it covers every width, as at admission.
+    /// An existing hard limit cannot be raised by lending CPU. A run borrows threads only as far
+    /// as its memory reaches, until it has the most it can get or enough for any width.
     pub fn width_limit(&self, runner_memory: u64) -> u32 {
         let ticket = &self.ticket;
         let ask = &ticket.ask;
@@ -114,7 +118,7 @@ impl super::Lease {
         }
         let mut limit = ask.threads_max;
         if let Some(growth) = ask.grow
-            && runner_memory < growth.most
+            && runner_memory < growth.most.min(ANY_WIDTH.saturating_add(growth.base))
             && let Some(funded) = runner_memory.checked_div(growth.per_thread)
         {
             limit = limit.min(u32::try_from(funded).unwrap_or(u32::MAX));

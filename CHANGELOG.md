@@ -14,6 +14,11 @@ Runs
 - What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
 - **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.
 - fastgate needs `busctl` on `PATH` instead of `systemd-run`. Both come with systemd.
+- **A run on a large machine gets memory for all of its threads.** Each thread a run is granted brings 2 GiB, but no run got more than 32 GiB, however large the machine. Now only the machine's budget and the project's `[share] memory` limit it. A desktop with 32 threads and 123 GiB gives a run alone on it 24 threads, and now 48 GiB instead of 32. A server with 96 threads and 369 GiB gives it 144 GiB. A machine with 8 threads gives the same as before. A run beside others still gets no more than its threads' equal part of what is free.
+- A run that was stopped for memory on such a machine asks for twice as much the next time, also past 32 GiB. Before, the message was that it "already had about the most its limits allow".
+- A run's own temporary folder may hold a quarter of the run's memory, also past 2 GiB.
+- `fastgate db session` gets more than 8 GiB when it is granted more than 4 threads. It still waits for no more than 8.
+- `fastgate doctor` and `fastgate setup` propose a quarter of the memory for Rust builds in RAM on every machine from 32 GB up, with no fixed most.
 
 Reuse
 

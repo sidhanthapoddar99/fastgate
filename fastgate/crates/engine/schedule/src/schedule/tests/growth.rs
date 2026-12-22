@@ -171,6 +171,14 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
     assert_eq!(limit(&own, &[]), 2);
     own.lease.grant.memory = 32 * GIB;
     assert_eq!(limit(&own, &[]), 24);
+    // Also where one run could be given more, but not with less than that.
+    if let Some(growth) = &mut own.lease.ticket.ask.grow {
+        growth.most = 100 * GIB;
+    }
+    assert_eq!(limit(&own, &[]), 24);
+    own.lease.grant.memory = 30 * GIB;
+    assert_eq!(limit(&own, &[]), 15);
+    own.lease.grant.memory = 32 * GIB;
     let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
     assert_eq!(limit(&own, &[peer]), 4);
     own.lease.ticket.cap.threads = Some(3);

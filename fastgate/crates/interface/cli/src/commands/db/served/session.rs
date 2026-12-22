@@ -78,7 +78,7 @@ fn request(
         .filter(|n| *n > 0)
         .unwrap_or(u64::MAX)
         .min(8 << 30);
-    Ok(Request {
+    let mut request = Request {
         run: RunId::generate(),
         project: project_id.to_owned(),
         worktree: project::Checkout::new(&loaded.root).folder(loaded)?,
@@ -93,7 +93,11 @@ fn request(
         memory_estimate: None,
         pace: None,
         checkout_cap,
-    })
+    };
+    // It waits for no more than `memory`, and each thread it is granted can add to that.
+    queue.size_first(&mut request, memory)?;
+    request.ask.memory = memory;
+    Ok(request)
 }
 
 fn session_options(m: &ArgMatches) -> SessionOptions {

@@ -238,7 +238,7 @@ impl TempLimits {
     /// Explicit and older requests without learned temporary limits.
     pub fn for_memory(memory: u64) -> Self {
         Self {
-            tmpdir: (memory / 4).clamp(1, 2 << 30),
+            tmpdir: (memory / 4).max(1),
             scratch: (memory / 10).clamp(1, 256 << 20),
         }
     }

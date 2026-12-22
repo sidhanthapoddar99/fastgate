@@ -52,13 +52,30 @@ fn a_stopped_run_asks_for_twice_its_cap_up_to_what_the_machine_allows() {
     }
 }
 
+/// Only the machine and its budget limit one run, not a number of its own.
 #[test]
-fn no_run_asks_for_more_than_32_gib_because_it_was_stopped() {
+fn a_run_alone_gets_memory_for_every_thread_it_is_granted() {
+    for (threads, memory, granted) in [(8, 32, 12), (32, 123, 48), (96, 369, 144)] {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut queue = queue(dir.path(), memory);
+        queue.probe = Probe::Fixed(Machine::fixed(threads, memory * GIB, memory * GIB));
+        let request = sized(&queue, dir.path());
+        // It waits for no more than on a small machine.
+        assert_eq!(request.ask.memory, 4 * GIB);
+        let lease = queue.admit(request, Wait::No, &mut |_| {}).expect("starts");
+        assert_eq!(lease.memory(), granted * GIB, "{threads} threads");
+    }
+}
+
+#[test]
+fn a_stopped_run_on_a_large_machine_asks_for_twice_its_cap_too() {
     let dir = tempfile::tempdir().expect("temp");
     let queue = queue(dir.path(), 256);
-    let mut request = sized(&queue, dir.path());
-    let history = queue.size_from_history(&mut request, "work").unwrap();
-    history.record_stop(30 * GIB).unwrap();
-    queue.size_from_history(&mut request, "work").unwrap();
-    assert_eq!(request.ask.memory, 32 * GIB);
+    for (cap, asks) in [(30, 60 * GIB), (60, 120 * GIB)] {
+        let mut request = sized(&queue, dir.path());
+        let history = queue.size_from_history(&mut request, "work").unwrap();
+        history.record_stop(cap * GIB).unwrap();
+        queue.size_from_history(&mut request, "work").unwrap();
+        assert_eq!(request.ask.memory, asks);
+    }
 }
