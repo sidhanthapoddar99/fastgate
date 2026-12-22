@@ -28,6 +28,10 @@ Resources
 - A target with resources gets its measured share of the run's threads, as one with `[database]` does.
 - `fastgate config migrate --databases` writes `memory` for a database whose limit this machine sets under `[db]`.
 
+Gate
+
+- A gate with nothing changed looks at its inputs once and answers. Before, each rung looked again. On an eight-core server, an unchanged gate with 37 Clippy units went from 27 s to about 1 s, together with the stored Clippy and rustfmt passes below.
+
 Queue
 
 - A run whose waiting time ends while it reads the queue's files now says that its time ran out, with FG8011 and the reason it waited. Before, it could say that a queue file could not be read, FG8002. The exit is still 3.
@@ -35,6 +39,9 @@ Queue
 Runs
 
 - The command that a stopped run prints for the work left over is right for several `--filter` flags. Before, all of them stood inside one pair of quotes and matched nothing. A text that starts with `-` is printed as `--filter=-x`, which reads back too.
+- A run stopped with Ctrl-C while its test database opens no longer leaves a session and a half-built template on the test server. A stopped run also no longer waits up to 10 seconds for a process that has already ended.
+- A run without `XDG_RUNTIME_DIR`, such as one from cron, now gets its memory limit on Linux when the account's systemd user manager runs. Before, it ran without the limit, or failed inside a lease.
+- Every login of an account now asks the same systemd user manager. Before, a login whose environment named another one could count a live run as gone and give its threads away.
 
 Lint and type checks
 
@@ -45,6 +52,7 @@ Lint and type checks
 
 Busy machines
 
+- When memory runs low, fastgate stops one run to free some. One unreadable file in the queue's folder, or a full disk, could make every running command stop itself instead, with exit 3. Now an unreadable record is passed over, and a run that must stop does so even when that cannot be written down.
 - One slow read of a small file no longer costs a run its result with FG8011, "read deadline elapsed". A read may now take up to 10 seconds when its run has the time, and the launcher's note of how the command ended is asked for again.
 - FG6024 says "run mise install" only when a program is not there. Any other cause, such as systemd that did not answer in time, points at the log.
 - A mypy check no longer stops with FG9013, "mypy's verified config changed before launch or could not be rechecked", when its config files are read slowly. Such a read may now take the check's own time, and a late answer is asked again. A config that really changed still stops the check.
