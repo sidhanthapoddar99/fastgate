@@ -309,3 +309,18 @@ fn a_run_that_only_keeps_the_pass_does_not_look_for_one_before_the_queue() {
     assert_eq!(looks("starter"), 0, "{doc:#}");
     assert_eq!(looks("coordinator"), 2, "{doc:#}");
 }
+
+/// An ignored link can lead to a folder outside the checkout, whose files a command reads through it.
+#[test]
+fn a_file_behind_an_ignored_link_to_a_folder_makes_a_unit_that_always_runs_run_again() {
+    let always = Always::new();
+    let beside = always.outside.path().join("beside");
+    fs::create_dir(&beside).unwrap();
+    fs::write(beside.join("list.txt"), "one\n").unwrap();
+    let link = always.sample.dir.path().join("private/beside");
+    std::os::unix::fs::symlink(&beside, link).unwrap();
+    always.runs_again("the link");
+    always.at_once("the link");
+    fs::write(beside.join("list.txt"), "two\n").unwrap();
+    always.runs_again("a file behind the link");
+}
