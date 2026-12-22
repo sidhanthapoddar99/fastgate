@@ -7,9 +7,12 @@ use rustix::io::Errno;
 use std::io;
 use std::time::Duration;
 
+mod watch;
+pub use watch::Removal;
+
 const UNLINK_GRACE: Duration = Duration::from_millis(200);
 const COLLECTION_POLL: Duration = Duration::from_millis(1);
-const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
+pub const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
 
 /// Whether the pinned cgroup directory is gone. A zero link count proves it. Kernels whose kernfs
 /// can report a removed directory with a nonzero link count (fixed upstream by 507d8ce13f5b) get
@@ -165,7 +168,7 @@ pub fn await_unlinked<E>(
     }
 }
 
-pub fn retry_before(remaining: impl Fn() -> Duration, poll: Duration) -> bool {
+fn retry_before(remaining: impl Fn() -> Duration, poll: Duration) -> bool {
     let Some(delay) = retry_delay(remaining(), poll) else {
         return false;
     };
