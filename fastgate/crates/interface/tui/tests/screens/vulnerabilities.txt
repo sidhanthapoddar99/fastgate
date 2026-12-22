@@ -55,8 +55,8 @@
  │                    │ │                                                  │ │             default                    │
  │ Memory         65% │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │             es/slot-1                  │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ── In its folder ───── [copy] c copies │
- │                    │ │                                                  │ │ │ fastgate vulnerabilities             │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ── In its folder ───────────────── ⧉ c │
+ │                    │ │                                                  │ │ fastgate vulnerabilities               │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │
@@ -98,8 +98,8 @@
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ Folder      ~/projects/harbor/.worktrees/slot-1          │
  │ Machine            │ │                                                                        │ │                                                          │
- │ Processor      72% │ │                                                                        │ │ ── In its folder ─────────────────────── [copy] c copies │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ │ fastgate vulnerabilities                               │
+ │ Processor      72% │ │                                                                        │ │ ── In its folder ─────────────────────────────────── ⧉ c │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │ fastgate vulnerabilities                                 │
  │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Memory         65% │ │                                                                        │ │                                                          │
@@ -165,9 +165,9 @@
  │                    │ │                                                  │ │                                        │
  │ Machine            │ │                                                  │ │ Also        CVE-2026-90001             │
  │ Processor      72% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ── Advisory ────────── [copy] c copies │
- │ 18.8/23.1/32       │ │                                                  │ │ │ https://osv.dev/vulnerability/GHSA-a │
- │                    │ │                                                  │ │ │ aaa-2222-bbbb                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ── Advisory ────────────────────── ⧉ c │
+ │ 18.8/23.1/32       │ │                                                  │ │ https://osv.dev/vulnerability/GHSA-aaa │
+ │                    │ │                                                  │ │ a-2222-bbbb                            │
  │ Memory         65% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
@@ -205,8 +205,8 @@
  │ Help             ? │ │                                                                        │ │                                                          │
  │ Integrations     · │ │                                                                        │ │ Also        CVE-2026-90001                               │
  │                    │ │                                                                        │ │                                                          │
- │                    │ │                                                                        │ │ ── Advisory ──────────────────────────── [copy] c copies │
- │                    │ │                                                                        │ │ │ https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb      │
+ │                    │ │                                                                        │ │ ── Advisory ──────────────────────────────────────── ⧉ c │
+ │                    │ │                                                                        │ │ https://osv.dev/vulnerability/GHSA-aaaa-2222-bbbb        │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -247,8 +247,8 @@
  │ In force         8 │ │ accepted argsplit 1.2.5               1.2.6      │ │ To settle   Commit its lockfile, or    │
  │ Global        !1 9 │ │ notice   leftfill 1.3.0               no fix     │ │             leave it out with exclude. │
  │ Project          · │ │                                                  │ │                                        │
- │ Project local    · │ │                                                  │ │ ── Check again ─────── [copy] c copies │
- │ Export           · │ │                                                  │ │ │ fastgate vulnerabilities             │
+ │ Project local    · │ │                                                  │ │ ── Check again ─────────────────── ⧉ c │
+ │ Export           · │ │                                                  │ │ fastgate vulnerabilities               │
  │                    │ │                                                  │ │                                        │
  │ Help             ? │ │                                                  │ │                                        │
  │ Integrations     · │ │                                                  │ │                                        │
@@ -296,9 +296,9 @@
  │                    │ │                                                  │ │             reads it, with our own     │
  │ Machine            │ │                                                  │ │             arguments                  │
  │ Processor      72% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ── Advisory ────────── [copy] c copies │
- │ 18.8/23.1/32       │ │                                                  │ │ │ https://osv.dev/vulnerability/GHSA-j │
- │                    │ │                                                  │ │ │ jjj-6666-kkkk                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ ── Advisory ────────────────────── ⧉ c │
+ │ 18.8/23.1/32       │ │                                                  │ │ https://osv.dev/vulnerability/GHSA-jjj │
+ │                    │ │                                                  │ │ j-6666-kkkk                            │
  │ Memory         65% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
  │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
@@ -342,8 +342,8 @@
  │                    │ │                                                  │ │             default                    │
  │ Memory         65% │ │                                                  │ │ Folder      ~/projects/harbor/.worktre │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │             es/slot-1                  │
- │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ── In its folder ───── [copy] c copies │
- │                    │ │                                                  │ │ │ fastgate vulnerabilities             │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │ ── In its folder ───────────────── ⧉ c │
+ │                    │ │                                                  │ │ fastgate vulnerabilities               │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ fastgate slot-3    │ │                                                  │ │                                        │

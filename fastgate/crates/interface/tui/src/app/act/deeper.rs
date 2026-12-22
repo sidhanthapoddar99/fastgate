@@ -6,6 +6,7 @@ use crate::app::opened::{Opened, What};
 use crate::app::trail::{Choice, Place};
 use crate::app::{App, Effect, Need};
 use crate::pages::{Enter, Page, RowKey};
+use fastgate_status::CommandRun;
 
 impl App {
     /// To a page by its digit or by Tab. The person chose to leave, so nothing is left to go
@@ -62,15 +63,19 @@ impl App {
         }
     }
 
-    /// Opens a run the document lists, or one of the window of runs the Runs page read.
-    pub(super) fn open_run(&mut self, id: &str) -> Vec<Effect> {
+    /// A run the document lists, or one of the window of runs the Runs page read.
+    pub(in crate::app) fn run_of(&self, id: &str) -> Option<CommandRun> {
         let listed = self.commands().map(|c| c.runs.as_slice());
         let read = self
             .cx()
             .and_then(|cx| crate::pages::runs::window::current(&cx));
         let mut runs = listed.into_iter().chain(read.map(|w| w.runs.as_slice()));
-        let found = runs.find_map(|runs| runs.iter().find(|r| r.id == id));
-        let Some(run) = found.cloned() else {
+        runs.find_map(|runs| runs.iter().find(|r| r.id == id))
+            .cloned()
+    }
+
+    pub(super) fn open_run(&mut self, id: &str) -> Vec<Effect> {
+        let Some(run) = self.run_of(id) else {
             self.say("This run is no longer in the list.");
             return Vec::new();
         };
@@ -103,7 +108,7 @@ impl App {
         self.open(opened)
     }
 
-    pub(super) fn open(&mut self, mut opened: Opened) -> Vec<Effect> {
+    pub(in crate::app) fn open(&mut self, mut opened: Opened) -> Vec<Effect> {
         opened.from = self.page;
         self.step(Step::Open(Box::new(opened)));
         self.ask_log()

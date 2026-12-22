@@ -4,7 +4,8 @@ use crate::copy::same_worktree;
 use crate::cx::{Cx, Width};
 use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{
-    Silent, outcome, run_in_range, run_name, run_reused, run_usual, run_written, silent,
+    Silent, outcome, reuses_none, run_in_range, run_name, run_reused, run_usual, run_written,
+    silent,
 };
 use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
@@ -325,7 +326,7 @@ pub(super) fn told(
     }
     if set == Set::Core {
         lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
-        lines.extend(told_reused(cx, run));
+        lines.extend(told_reused(cx, run, width));
         return lines;
     }
     let bar = went(cx, run, width.saturating_sub(name));
@@ -338,18 +339,25 @@ pub(super) fn told(
         );
     }
     lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
-    lines.extend(told_reused(cx, run));
+    lines.extend(told_reused(cx, run, width));
     lines
 }
 
-/// How many passes the run reused, which only the full sets have a column for.
-pub(super) fn told_reused(cx: &Cx<'_>, run: &CommandRun) -> Vec<Line<'static>> {
-    vec![label(
-        cx.theme,
-        "Reused",
-        super::detail::NAME,
-        reused(cx, run).spans,
-    )]
+/// How many passes the run reused, which only the full sets have a column for, and what kept it
+/// from any.
+pub(super) fn told_reused(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
+    let name = super::detail::NAME;
+    let mut said = reused(cx, run);
+    if let Some(flag) = reuses_none(run).filter(|_| run_reused(run).is_some()) {
+        let room = usize::from(width.saturating_sub(name)).saturating_sub(said.width());
+        let why = [
+            format!(", a run with {flag} reuses no pass"),
+            format!(", {flag} reuses none"),
+        ];
+        let fits = why.into_iter().find(|why| fmt::cells(why) <= room);
+        said.extend(fits.map(|why| cx.theme.span(Role::Dim, why)));
+    }
+    vec![label(cx.theme, "Reused", name, said.spans)]
 }
 
 /// The signs of the bar and their words, in as many lines as `width` needs.

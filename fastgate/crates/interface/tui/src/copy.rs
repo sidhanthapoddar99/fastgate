@@ -34,7 +34,7 @@ impl Takes {
 
     pub(crate) fn of(term: &str, tmux: bool) -> Self {
         match term {
-            "linux" | "dumb" => Self::Never,
+            _ if crate::theme::is_console(term) => Self::Never,
             _ if tmux => Self::Tmux,
             _ => Self::Maybe,
         }

@@ -139,7 +139,10 @@ impl App {
         let asked = asked.filter(|a| runs_window::same_list(a, &list));
         let anchor = match (asked, &state.choice) {
             _ if self.runs_end => RunsAnchor::Bottom,
-            (None, _) | (_, Choice::Lead) => RunsAnchor::Top,
+            (None, _) | (_, Choice::Lead) => match self.awaited_run() {
+                Some(id) => RunsAnchor::Run(id),
+                None => RunsAnchor::Top,
+            },
             (Some(asked), Choice::Row { .. }) => self
                 .near_edge()
                 .map_or_else(|| asked.anchor.clone(), RunsAnchor::Run),

@@ -236,6 +236,21 @@ const RUN: &[(&str, &str)] = &[
         "Each target from its start to its end, on the scale of the whole run.",
     ),
     (
+        "The table",
+        "What the time of each target went into, in the colours of the bars, and the threads it \
+         kept busy on average. The mouse over a row says all that is known of it, a click chooses \
+         its target, and the wheel moves the rows.",
+    ),
+    (
+        "Others",
+        "Getting ready, finishing up, and time that was neither a wait, a build nor a test.",
+    ),
+    (
+        "aggregate",
+        "The run on its own clock, which counts each moment once. Targets run side by side, so \
+         the rows above do not add up to it.",
+    ),
+    (
         "The log",
         "The output of the marked target. It opens at the first failure.",
     ),

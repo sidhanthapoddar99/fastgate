@@ -117,8 +117,21 @@ impl Links {
         Ok((links, inbox))
     }
 
+    /// What the state asks for by itself, not at a message of a person.
+    pub(crate) fn perform_all(
+        &mut self,
+        effects: Vec<Effect>,
+        screen: &mut impl Screen,
+    ) -> std::io::Result<()> {
+        for effect in effects {
+            self.perform(effect, screen)?;
+        }
+        Ok(())
+    }
+
     /// `true`: the person quits.
     fn perform(&mut self, effect: Effect, screen: &mut impl Screen) -> std::io::Result<bool> {
+        self.saving += u32::from(effect.saves());
         // A thread that is gone says so by its own message.
         match effect {
             Effect::Quit => return Ok(true),
@@ -132,11 +145,9 @@ impl Links {
             Effect::About(key) => drop(self.work.send(Work::About(key))),
             Effect::ReadSetup => drop(self.work.send(Work::ReadSetup)),
             Effect::SaveSetup { key, picked } => {
-                self.saving += 1;
                 drop(self.work.send(Work::SaveSetup { key, picked }));
             }
             Effect::TakeAdvice(keys) => {
-                self.saving += 1;
                 drop(self.work.send(Work::TakeAdvice(keys)));
             }
             Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
@@ -144,7 +155,6 @@ impl Links {
             Effect::ReadLists => drop(self.work.send(Work::ReadLists)),
             Effect::ReadIntegrations => drop(self.work.send(Work::ReadIntegrations)),
             Effect::SaveSetting { layer, key, change } => {
-                self.saving += 1;
                 drop(self.work.send(Work::SaveSetting { layer, key, change }));
             }
             Effect::Mark {
@@ -152,7 +162,6 @@ impl Links {
                 key,
                 status,
             } => {
-                self.saving += 1;
                 drop(self.work.send(Work::Mark {
                     project,
                     key,
@@ -160,13 +169,12 @@ impl Links {
                 }));
             }
             Effect::SaveTheme(scheme) => {
-                self.saving += 1;
                 drop(self.work.send(Work::Save(scheme)));
             }
             Effect::Updates(errand) => self.run_errand(errand)?,
-            Effect::Restart => {
+            Effect::Restart(back) => {
                 let actions = Arc::clone(&self.actions);
-                let why = screen.hand_over(&|| actions.restart())?;
+                let why = screen.hand_over(&|| actions.restart(&back))?;
                 drop(self.mail.send(Mail::Said(Msg::NotRestarted(why))));
             }
             Effect::Export => self.run_export()?,
@@ -190,16 +198,7 @@ impl Links {
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {
-                if matches!(
-                    msg,
-                    Msg::ThemeSaved(_)
-                        | Msg::SetupSaved { .. }
-                        | Msg::SettingSaved { .. }
-                        | Msg::AdviceTaken { .. }
-                        | Msg::Marked { .. }
-                ) {
-                    self.saving = self.saving.saturating_sub(1);
-                }
+                self.saving = self.saving.saturating_sub(u32::from(msg.saved()));
                 if matches!(msg, Msg::Updates(UpgradeMove::Installed(_))) {
                     self.installing = false;
                 }
@@ -270,7 +269,7 @@ pub(crate) fn turn(
         if links.actions.stop_asked() {
             return Ok(());
         }
-        app.take(Msg::Tick(now));
+        links.perform_all(app.take(Msg::Tick(now)), screen)?;
         if app.take_dirty() {
             screen.draw(app)?;
         }
@@ -278,7 +277,7 @@ pub(crate) fn turn(
         let mail = inbox.recv_timeout(wait).ok();
         now = clock();
         // Every message meets the time it came at.
-        app.take(Msg::Tick(now));
+        links.perform_all(app.take(Msg::Tick(now)), screen)?;
         if act(app, screen, links, inbox, mail)? {
             return Ok(());
         }

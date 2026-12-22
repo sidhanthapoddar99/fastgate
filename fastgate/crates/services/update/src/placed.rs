@@ -2,9 +2,17 @@
 //! such as the live view, can outlive its file: another update may have put a newer program at
 //! its place since it started.
 
-use crate::install::{answer, not_placed};
+use crate::install::not_placed;
+use fastgate_base::launch;
 use fastgate_base::own_program::Own;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// How long a program may take to say its version, and how much it may say. The live view waits
+/// for the answer, so one that hangs must not hold it.
+const SAYS_WITHIN: Duration = Duration::from_secs(3);
+const SAYS_AT_MOST: u64 = 256;
 
 /// The program an update replaces, and the version it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,10 +51,15 @@ pub fn placed(own: Own, have: &str) -> fastgate_diag::Result<Placed> {
     })
 }
 
-/// The version the fastgate at `program` says it is; `None` when it is not one or does not start.
+/// The version the fastgate at `program` says it is; `None` when it is not one, does not start or
+/// does not answer in time.
 pub fn version_of(program: &Path) -> Option<String> {
-    let said = answer(program).ok()?;
-    let version = said.strip_prefix("fastgate ")?;
+    let mut asked = Command::new(program);
+    asked.arg("--version");
+    asked.stdin(Stdio::null()).stderr(Stdio::null());
+    let (status, said) = launch::bounded(&mut asked, SAYS_AT_MOST, SAYS_WITHIN).ok()?;
+    let said = String::from_utf8(said).ok().filter(|_| status.success())?;
+    let version = said.trim_end().strip_prefix("fastgate ")?;
     fastgate_base::version::parse_semver(version).map(|_| version.to_owned())
 }
 

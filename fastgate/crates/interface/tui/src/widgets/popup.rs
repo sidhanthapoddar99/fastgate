@@ -92,7 +92,8 @@ pub(crate) fn dim(t: &Theme, buf: &mut Buffer, keep: Rect) {
     }
 }
 
-pub(crate) fn draw(t: &Theme, buf: &mut Buffer, over: Rect, popup: &Popup) {
+/// `hovered`: the mouse is over the box's command, so all of it shows that a click takes it.
+pub(crate) fn draw(t: &Theme, buf: &mut Buffer, over: Rect, popup: &Popup, hovered: bool) {
     let area = area(over, popup.lines.len());
     dim(t, buf, area);
     let head = Head::new(popup.title.clone()).focused(true);
@@ -102,6 +103,9 @@ pub(crate) fn draw(t: &Theme, buf: &mut Buffer, over: Rect, popup: &Popup) {
         ..inner
     };
     panel::fill(buf, lines, popup.lines.clone());
+    if hovered {
+        super::details::highlight(t, buf, lines, (&popup.lines, 0));
+    }
     if inner.height > 0 {
         buf.set_line(inner.x, inner.bottom() - 1, &popup.keys, inner.width);
     }

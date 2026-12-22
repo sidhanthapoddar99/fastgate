@@ -93,8 +93,8 @@ Vulnerabilities, and Remote CI and Slop guard, which are coming soon, and the se
 Project local. Keys: 1 to 9 or Tab to change page, arrows or j and k to select a row, Enter to open \
 it, Esc to go back, / to find, s to sort, p to show one project, t to change the time range, n to \
 show or hide narrowed runs, those given --filter or --case, u on Vulnerabilities to read its lists again, c to copy the command that the \
-row stands for, r to read everything again, R to restart into a newer fastgate installed in this 
-one's place, ? to explain the page, q to quit.";
+row stands for, r to read everything again, R to restart at once into another fastgate installed in \
+this one's place, as the view does by itself once you pause for 10 seconds, ? to explain the page, q to quit.";
 
 fn command() -> Command {
     let names: Vec<&'static str> = Scheme::ALL.iter().map(|s| s.name()).collect();

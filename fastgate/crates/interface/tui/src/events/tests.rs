@@ -211,7 +211,7 @@ fn of_mouse_moves_in_a_row_only_the_last_is_answered() {
 }
 
 #[test]
-fn a_newer_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_with_why() {
+fn another_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_with_why() {
     let mut step = 0;
     let restarts = move |hands: Hands| -> Box<dyn FnMut(&str)> {
         Box::new(move |frame| match step {
@@ -219,7 +219,9 @@ fn a_newer_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_wi
                 *fastgate_base::sync::lock(&hands.does.in_place) = Some("0.1.231".into());
                 step = 1;
             }
-            1 if frame.contains("fastgate 0.1.231 is installed; press R to restart.") => {
+            1 if frame
+                .contains("fastgate 0.1.231 is installed, the view restarts when you pause") =>
+            {
                 hands.press('R');
                 step = 2;
             }
@@ -239,13 +241,41 @@ fn a_newer_program_in_place_is_offered_and_r_hands_the_terminal_over_and_back_wi
     assert_eq!(played.actions.restarts.load(Ordering::Relaxed), 1);
     let last = played.frames.last().expect("frames");
     assert!(
-        last.contains("press R to restart"),
+        last.contains("R restarts it"),
         "it is still offered:\n{last}"
     );
 }
 
+/// The clock goes ten times as fast, so a person's pause is over in a second.
 #[test]
-fn r_without_a_newer_program_in_place_says_why_and_hands_nothing_over() {
+fn in_a_pause_the_view_restarts_by_itself_and_tries_a_file_that_does_not_start_only_once() {
+    let mut frames_after = 0;
+    let waits = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        *fastgate_base::sync::lock(&hands.does.in_place) = Some("0.1.231".into());
+        Box::new(move |frame| {
+            if frame.contains("fastgate did not restart: the new program could not start") {
+                frames_after += 1;
+                if frames_after == 3 {
+                    hands.press('q');
+                }
+            }
+        })
+    };
+    let fast = |since: Duration| Clock {
+        wall_ms: crate::testing::NOW as u64 + since.as_millis() as u64,
+        steady_ms: since.as_millis() as u64 * 10,
+    };
+    let played = play(NEVER, waits, fast);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.actions.restarts.load(Ordering::Relaxed), 1);
+    assert_eq!(played.handed, 1);
+    let back = fastgate_base::sync::lock(&played.actions.back).clone();
+    assert!(back.contains("page=Now\n"), "{back}");
+    assert!(back.contains("before=0.1.230\n"), "{back}");
+}
+
+#[test]
+fn r_without_another_program_in_place_says_why_and_hands_nothing_over() {
     let mut pressed_r = false;
     let presses = move |hands: Hands| -> Box<dyn FnMut(&str)> {
         Box::new(move |frame| {

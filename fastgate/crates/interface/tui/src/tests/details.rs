@@ -6,7 +6,7 @@ use crate::model::look::Tab;
 use crate::pages::{Copied, Page};
 use crate::shell::layout::Body;
 use crate::testing::{Stage, story};
-use crate::widgets::details::{Button, TITLE, button};
+use crate::widgets::details::{Button, TITLE, button, copied};
 use crate::widgets::panel;
 use crate::widgets::plain;
 use ratatui::crossterm::event::{MouseButton, MouseEventKind};
@@ -88,7 +88,7 @@ fn every_row_of_a_setup_page_names_itself_in_its_pop_up() {
 }
 
 #[test]
-fn a_command_block_shows_what_c_copies() {
+fn a_command_under_its_button_is_what_c_copies() {
     for keys in every_page() {
         let mut s = Stage::new(story());
         s.press(&keys);
@@ -109,9 +109,8 @@ fn a_command_block_shows_what_c_copies() {
             };
             let block: Vec<String> = lines[head + 1..]
                 .iter()
+                .take_while(|l| copied(l).is_some())
                 .map(|l| plain(&l.spans))
-                .take_while(|l| l.starts_with('│'))
-                .map(|l| l.trim_start_matches("│ ").to_owned())
                 .collect();
             assert_eq!(block.join(" "), text, "{keys}: row {at}");
         }
@@ -137,7 +136,7 @@ fn a_click_on_the_copy_button_copies_as_c_does() {
             Some((inner.x + u16::try_from(x).ok()?, u16::try_from(y).ok()?))
         })
         .unwrap_or_else(|| panic!("the detail has a copy button\n{screen}"));
-    s.mouse(MouseEventKind::Down(MouseButton::Left), (x + 2, y));
+    s.mouse(MouseEventKind::Down(MouseButton::Left), (x, y));
     let clicked: Vec<Effect> = std::mem::take(&mut s.did);
     s.press("c");
     let keyed: Vec<Effect> = std::mem::take(&mut s.did);

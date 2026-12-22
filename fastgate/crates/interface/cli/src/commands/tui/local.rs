@@ -13,7 +13,7 @@ use std::time::Duration;
 pub(super) struct Local {
     located: Result<fastgate_store::Located, String>,
     stop: Arc<Interrupt>,
-    /// This program's place, for a newer fastgate put there while the view runs.
+    /// This program's place, for another fastgate put there while the view runs.
     watch: crate::commands::update::Watch,
 }
 
@@ -163,13 +163,11 @@ impl fastgate_tui::Actions for Local {
     }
 
     fn replaced(&self) -> Option<fastgate_tui::updates::InPlace> {
-        let version = self.watch.newer()?;
-        let have = crate::version::shown().to_owned();
-        Some(fastgate_tui::updates::InPlace { have, version })
+        self.watch.other()
     }
 
-    fn restart(&self) -> String {
-        crate::commands::update::restart()
+    fn restart(&self, back: &str) -> String {
+        crate::commands::update::restart(back)
     }
 
     fn export(

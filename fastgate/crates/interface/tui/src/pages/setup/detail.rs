@@ -21,10 +21,9 @@ pub(super) fn word(state: Switch) -> &'static str {
     }
 }
 
-/// What a row's command is called, and the command. Where it would be cut it wraps under its
-/// name, and the key that copies it takes a line of its own.
+/// What a row's command is called, and the command.
 fn command(cx: &Cx<'_>, name: &str, command: &str, width: u16) -> Vec<Line<'static>> {
-    widgets::commands(cx.theme, (name, NAME), command.to_owned(), width, false)
+    widgets::commands(cx.theme, (name, NAME), command, width)
 }
 
 pub(super) fn ability(cx: &Cx<'_>, a: &Ability, room: Room) -> Detail {

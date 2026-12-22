@@ -9,6 +9,7 @@ use crate::cx::Offered;
 use crate::pages::Page;
 use crate::setup::Choice;
 use crate::theme::Scheme;
+use crate::widgets::details::Button;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
@@ -90,7 +91,8 @@ impl App {
         save.into_iter().collect()
     }
 
-    /// Over the pop-up: a click on an option picks it, a click outside closes, the wheel moves.
+    /// Over the pop-up: a click on an option picks it, one on a command copies it, one outside
+    /// closes, and the wheel moves.
     pub(super) fn popup_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
         let by = match event.kind {
             MouseEventKind::ScrollDown => 1,
@@ -102,6 +104,9 @@ impl App {
             return self.act(Act::Move(By::Rows(by)));
         }
         let at = Position::new(event.column, event.row);
+        if self.button_at(at) == Some(Button::Copy) {
+            return self.act(Act::Copy);
+        }
         let hit = self.cx().and_then(|cx| {
             let (over, popup, _) = crate::shell::over::setting::popup(self, &cx)?;
             Some(crate::widgets::popup::at(over, &popup, at))

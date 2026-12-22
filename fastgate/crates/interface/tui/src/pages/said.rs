@@ -41,6 +41,16 @@ pub(crate) struct Hint {
     pub(crate) tip: Tip,
 }
 
+impl Hint {
+    /// It speaks for a whole line, as for the row of a target, and not for a part of a bar.
+    pub(crate) fn is_row(&self) -> bool {
+        self.cells == WHOLE
+    }
+}
+
+/// Every cell of a line.
+const WHOLE: Range<u16> = 0..u16::MAX;
+
 /// Lines in the making, each with its hints.
 #[derive(Default)]
 pub(crate) struct Said {
@@ -59,7 +69,7 @@ impl Said {
         self.lines.push(line);
         self.hints.push(Hint {
             lines: at..at + 1,
-            cells: 0..u16::MAX,
+            cells: WHOLE,
             tip,
         });
     }

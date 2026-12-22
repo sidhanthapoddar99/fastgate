@@ -58,8 +58,8 @@
  │ 18.6/41.3/64.0 GiB │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ Starts       in ~28s at the earliest, by  ▐
  │                    │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              the usual times of what runs │
  │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │              now                          │
- │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ ── Full reason ────────── [copy] c copies │
- │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ │ fastgate queue why 1a2417b5d8d-43a99    │
+ │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ ── Full reason ────────────────────── ⧉ c │
+ │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │ fastgate queue why 1a2417b5d8d-43a99      │
  │ ○ this project     │ │            10 minutes ago      now            │ │                                           │
  ╰────────────────────╯ ╰───────────────────────────────────────────────╯ ╰─────────────── ↓ 6 below, J or the wheel ─╯
 
@@ -97,8 +97,8 @@
  │                    │ │ ✓  ● harbor     gate            slot-3    ● Agy        14s   13:31 │ │              3.9 GiB  over its usual time                    │
  │                    │ │ ✗  ● harbor     api             slot-2    ● Claude  2m 31s   13:14 │ │ Starts       in ~28s at the earliest, by the usual times of  │
  │                    │ ╰────────────────────────────────────────────────────────────────────╯ │              what runs now                                   │
- │ Machine            │ ╭ Machine, last 10 minutes ─────────────────── █ fastgate  █ others ─╮ │ ── Full reason ───────────────────────────── [copy] c copies │
- │ Processor      72% │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ │ fastgate queue why 1a2417b5d8d-43a99                       │
+ │ Machine            │ ╭ Machine, last 10 minutes ─────────────────── █ fastgate  █ others ─╮ │ ── Full reason ───────────────────────────────────────── ⧉ c │
+ │ Processor      72% │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ fastgate queue why 1a2417b5d8d-43a99                         │
  │ ━━━━━━━━━━╸━━╸──── │ │ 72% now           ▃▄▂▄▃                     ▂▁▃▄▂▂▂                │ │                                                              │
  │ 18.8/23.1/32       │ │           ┈┈┈┈▂▆▇▄▅▆▆▆▆▄▃▆▂▁┈┈┈┈┈┈┈┈┈┈┈┈▂▄▄▂▄▅▆▆▆▅▄▇▅▄▅ 16 threads │ │ Last runs of web                                 │ usual 58s │
  │                    │ │            ▄▇▄▆███████████▆▄▂▄▂▃  ▁  ▃▅▆▄▆███████████▆▇            │ │ 14:24     ✗ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────│     52s  │
@@ -175,7 +175,7 @@
  │ ?     │ ╭ Details ────────────────────────────────────────────── ✗ failed ─╮
  │ ·     │ │ Cause        assertion: create returns 201, at                   │
  │       │ │              crates/api/tests/projects.rs:118                    │
- │       │ │ Run it again  fastgate run api  [copy] c copies                  │
+ │       │ │ Run it again  fastgate run api  ⧉ c                              │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project     ? explain  q quit
@@ -200,8 +200,8 @@
  │ Project          · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             ▐
  │ Project local    · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     ▐
  │ Export           · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          ▐
- │                    │ ╰───────────────────────────────────────────────╯ │ ── Run it again ───────── [copy] c copies ▐
- │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ │ fastgate run web                        ▐
+ │                    │ ╰───────────────────────────────────────────────╯ │ ── Run it again ───────────────────── ⧉ c ▐
+ │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ fastgate run web                          ▐
  │ Integrations     · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │ ID           harbor-3c1d2e4f5a6b          ▐
  │                    │ │ 72% now                                       │ │                                           ▐
  │ Machine            │ │               ▁▆▆▄▁         ▃▅▆▅              │ │ ── Where the time went ─────── 58s in all ▐
@@ -250,8 +250,8 @@
  │ ━━━━━━━━━━╸━━╸──── │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ Starts       nobody knows: a run that     ▐
  │ 18.8/23.1/32       │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              holds it has no usual time   ▐
  │                    │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │              yet                          ▐
- │ Memory         65% │ ╰───────────────────────────────────────────────╯ │ ── Full reason ────────── [copy] c copies ▐
- │ ━━━━━━━━━━━╸────── │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ │ fastgate queue why 1a2417b5d8d-43a99    ▐
+ │ Memory         65% │ ╰───────────────────────────────────────────────╯ │ ── Full reason ────────────────────── ⧉ c ▐
+ │ ━━━━━━━━━━━╸────── │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │ fastgate queue why 1a2417b5d8d-43a99      ▐
  │ 18.6/41.3/64.0 GiB │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │                                           ▐
  │                    │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │ Last runs of web              │ usual 58s ▐
  │ Writes    212 MB/s │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │ 14:24     ✗ ━━━━━━━━━━━━━━━━━━──     52s  ▐
@@ -281,7 +281,7 @@
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ Details ───────────────────────── ! the queue could not be read ─╮
  │ ·     │ │ Why          the store is locked                                 │
- │       │ │ Ask it  fastgate queue  [copy] c copies                          │
+ │       │ │ Ask it  fastgate queue  ⧉ c                                      │
  │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 

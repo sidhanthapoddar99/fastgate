@@ -24,6 +24,19 @@ pub(crate) enum Pane {
     LogOnly,
 }
 
+/// What a row of the table under the time line tells of, and the bars of the same thing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// The wait in line and getting ready, before the first target.
+    Startup,
+    /// A place in `targets()`.
+    Target(usize),
+    /// After the last target.
+    Finishing,
+    /// The run on its own clock.
+    Whole,
+}
+
 #[derive(Debug)]
 pub(crate) struct Opened {
     /// The page it was opened from, which the way back leads to.
@@ -31,14 +44,19 @@ pub(crate) struct Opened {
     pub(crate) what: What,
     /// A place in `targets()`.
     pub(crate) target: usize,
-    /// The target whose row of the time line the mouse is over. The time line marks it and tells
-    /// its facts as `Tab` would, but its log is not read, so a sweep of the mouse reads nothing.
-    pub(crate) hovered: Option<usize>,
+    /// What the bar or the row under the mouse tells of. Both are marked as `Tab` would mark a
+    /// target, but its log is not read, so a sweep of the mouse reads nothing.
+    pub(crate) hovered: Option<Spot>,
+    /// The first row in view of the table under the time line, while the mouse is over them.
+    /// `None`: the table follows the chosen target.
+    pub(crate) table_top: Option<usize>,
     pub(crate) pane: Pane,
     pub(crate) log: LogState,
     /// The first visible line of the log.
     pub(crate) top: usize,
     pub(crate) find: String,
+    /// The first line that was in view before a restart, once the log is read.
+    pub(crate) resumes: Option<usize>,
     /// The line of the current match.
     pub(crate) hit: Option<usize>,
     /// Which failure `f` is on.
@@ -80,10 +98,12 @@ impl Opened {
             what,
             target: 0,
             hovered: None,
+            table_top: None,
             pane: Pane::Whole,
             log: LogState::Missing("This target kept no log.".into()),
             top: 0,
             find: String::new(),
+            resumes: None,
             hit: None,
             failure: None,
             failures,
@@ -135,9 +155,9 @@ impl Opened {
         }
     }
 
-    /// The target the time line marks and tells of: the one under the mouse, else the chosen one.
-    pub(crate) fn shown(&self) -> usize {
-        self.hovered.unwrap_or(self.target)
+    /// What the time line and its table mark: what is under the mouse, else the chosen target.
+    pub(crate) fn shown(&self) -> Spot {
+        self.hovered.unwrap_or(Spot::Target(self.target))
     }
 
     /// The current target's failures.
@@ -194,12 +214,17 @@ impl Opened {
             .ok_or_else(|| self.no_log(true))
     }
 
-    /// The target this many places on, round the end. Its log is another one, so the place in
-    /// the old one and the match are gone.
+    /// The target this many places on, round the end.
     pub(crate) fn turn(&mut self, by: i8) {
         let count = self.targets().len().max(1);
-        self.target = step(self.target, by, count);
-        self.hovered = None;
+        self.choose(step(self.target, by, count));
+    }
+
+    /// Another target. Its log is another one, so the place in the old one and the match are
+    /// gone.
+    pub(crate) fn choose(&mut self, target: usize) {
+        self.target = target;
+        (self.hovered, self.table_top) = (None, None);
         self.top = 0;
         (self.hit, self.failure, self.unnamed) = (None, None, false);
         self.hits.clear();
@@ -230,6 +255,9 @@ impl Opened {
         if self.hit.is_none() && !self.failures().is_empty() {
             // Without a line for it the log stays at its top, and `f` says why.
             let _ = self.show(self.failure.unwrap_or(0));
+        }
+        if let Some(line) = self.resumes.take() {
+            self.top = line;
         }
     }
 

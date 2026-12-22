@@ -8,7 +8,8 @@ use crate::cx::Cx;
 use crate::pages::said::{self, Hint, Tip};
 use crate::pages::{PageModel, Room, RowKey};
 use crate::theme::{Role, Theme};
-use crate::widgets::details::TITLE;
+use crate::widgets::details::{self, Button, TITLE, on_button};
+use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, Head};
 use crate::widgets::{plain, wrapped};
 use ratatui::buffer::Buffer;
@@ -73,9 +74,8 @@ impl Laid {
     }
 
     /// The button of the lines in view under `at`.
-    pub(crate) fn button_at(&self, at: Position) -> Option<crate::widgets::details::Button> {
-        let inner = panel::inner(self.area);
-        crate::widgets::details::on_button(inner, &self.lines, self.top, at)
+    pub(crate) fn button_at(&self, at: Position) -> Option<Button> {
+        on_button(panel::inner(self.area), &self.lines, self.top, at)
     }
 
     /// What the line under the mouse says, and the place it says it of.
@@ -83,11 +83,27 @@ impl Laid {
         tip_in(self.area, (&self.hints, self.top), at)
     }
 
-    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer) {
+    /// The row under the mouse, when it is one that says something as a whole.
+    fn row_at(&self, at: Position) -> Option<Rect> {
+        let inner = panel::inner(self.area);
+        let hint = hint_in(self.area, (&self.hints, self.top), at)?;
+        // From the space before the text to the edge, as in a list.
+        let row = Rect::new(inner.x - 1, at.y, inner.width + 1, 1);
+        hint.is_row().then_some(row)
+    }
+
+    /// `over`: the mouse is over the command, so all of it shows that a click takes it.
+    pub(crate) fn draw(self, t: &Theme, buf: &mut Buffer, (mouse, over): (Option<Position>, bool)) {
         let (area, top, last) = (self.area, self.top, self.last_top());
         let (all, rows) = (self.lines.len(), self.rows());
+        let under = mouse.and_then(|at| self.row_at(at));
         let inner = panel::draw(t, buf, area, &self.head);
-        panel::fill(buf, inner, self.lines.into_iter().skip(top));
+        panel::fill(buf, inner, self.lines.iter().skip(top).cloned());
+        if over {
+            details::highlight(t, buf, inner, (&self.lines, top));
+        } else if let Some(row) = under {
+            highlight::row(t, buf, row, Why::Hovered);
+        }
         if last == 0 || inner.height == 0 {
             return;
         }
@@ -109,16 +125,19 @@ impl Laid {
 }
 
 /// The tip of a box's line at this place on the screen; `top` lines of the box are scrolled away.
-pub(crate) fn tip_in(area: Rect, (hints, top): (&[Hint], usize), at: Position) -> Option<&Tip> {
+pub(crate) fn tip_in(area: Rect, hints: (&[Hint], usize), at: Position) -> Option<&Tip> {
+    hint_in(area, hints, at).map(|hint| &hint.tip)
+}
+
+fn hint_in(area: Rect, (hints, top): (&[Hint], usize), at: Position) -> Option<&Hint> {
     let inner = panel::inner(area);
     if !inner.contains(at) {
         return None;
     }
     let (line, cell) = (usize::from(at.y - inner.y) + top, at.x - inner.x);
-    let found = hints
+    hints
         .iter()
-        .find(|h| h.lines.contains(&line) && h.cells.contains(&cell))?;
-    Some(&found.tip)
+        .find(|h| h.lines.contains(&line) && h.cells.contains(&cell))
 }
 
 /// The detail under its fixed title. A note longer than the top edge has room for stands inside,

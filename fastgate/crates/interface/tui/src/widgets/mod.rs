@@ -4,7 +4,10 @@
 
 pub(crate) mod bar;
 pub(crate) mod chart;
+mod command;
 pub(crate) mod details;
+pub(crate) mod highlight;
+pub(crate) mod legend;
 pub(crate) mod panel;
 pub(crate) mod popup;
 pub(crate) mod stacks;
@@ -74,52 +77,24 @@ pub(crate) fn told_in(
     lines
 }
 
-/// The key that copies what stands on the same line.
-pub(crate) const COPIES: &str = "c copies it";
-
-/// A command under its name, and the key that copies it.
-pub(crate) fn command(
-    t: &Theme,
-    (name, names): (&str, u16),
-    command: String,
-    width: u16,
-    short: bool,
-) -> Line<'static> {
-    let hint = if short { "c copies" } else { COPIES };
-    let left = label(t, name, names, vec![Span::styled(command, t.bold())]);
-    ends(left, Line::from(t.span(Role::Dim, hint)), width)
-}
-
-/// A command and the key that copies it, on one line where it fits. A longer one wraps at its
-/// words under its name, so no part of it is cut, and the key follows its end.
+/// A command beside its name, wrapped at its words under each other so no part of it is cut, with
+/// its copy button and key after its end.
 pub(crate) fn commands(
     t: &Theme,
     (name, names): (&str, u16),
-    command: String,
+    command: &str,
     width: u16,
-    short: bool,
 ) -> Vec<Line<'static>> {
-    let hint = if short { "c copies" } else { COPIES };
-    let whole = usize::from(names) + crate::fmt::cells(&command) + APART + crate::fmt::cells(hint);
-    if whole <= usize::from(width) {
-        return vec![self::command(t, (name, names), command, width, short)];
-    }
-    let mut lines: Vec<Line<'static>> = told(t, name, &command, width, names)
-        .into_iter()
-        .map(|mut line| {
-            // The name keeps its look; the command's words are bold.
-            for span in line.spans.iter_mut().skip(2) {
-                span.style = t.bold().patch(span.style);
-            }
-            line
-        })
-        .collect();
+    let text = details::text(t, command, width.saturating_sub(names));
+    let mut lines = under(t, (name, names), text);
+    let button = details::Button::Copy.spans(t, true);
+    let wide = APART + button.iter().map(Span::width).sum::<usize>();
     match lines.last_mut() {
-        Some(last) if last.width() + APART + crate::fmt::cells(hint) <= usize::from(width) => {
+        Some(last) if last.width() + wide <= usize::from(width) => {
             last.push_span(Span::raw(" ".repeat(APART)));
-            last.push_span(t.span(Role::Dim, hint));
+            last.spans.extend(button);
         }
-        _ => lines.push(label(t, "", names, vec![t.span(Role::Dim, hint)])),
+        _ => lines.push(label(t, "", names, button)),
     }
     lines
 }

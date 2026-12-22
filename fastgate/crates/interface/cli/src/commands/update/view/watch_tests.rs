@@ -18,12 +18,14 @@ impl Place {
 
     /// Puts a program that says this version in the place, as an install does: by a rename.
     fn put(&self, version: &str) {
+        self.put_that(&format!("echo 'fastgate {version}'"));
+    }
+
+    /// Puts a program there that does this when it is started.
+    fn put_that(&self, does: &str) {
         let new = self.dir.path().join("new");
         let log = self.dir.path().join("starts");
-        let script = format!(
-            "#!/bin/sh\necho . >> '{}'\necho 'fastgate {version}'\n",
-            log.display()
-        );
+        let script = format!("#!/bin/sh\necho . >> '{}'\n{does}\n", log.display());
         std::fs::write(&new, script).expect("a program");
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).expect("runs");
         std::fs::rename(&new, &self.path).expect("in place");
@@ -34,6 +36,12 @@ impl Place {
         log.map_or(0, |text| text.lines().count())
     }
 
+    /// What the watch says once it saw the file twice.
+    fn settled(watch: &Watch) -> Option<String> {
+        watch.other();
+        watch.other().map(|found| found.version)
+    }
+
     fn watch(&self) -> Watch {
         let stamp = own_program::stamp(&self.path).ok();
         Watch::at(Some(self.path.clone()), "0.3.1", stamp)
@@ -41,37 +49,80 @@ impl Place {
 }
 
 #[test]
-fn a_newer_fastgate_put_in_the_place_is_seen_once_and_asked_once() {
+fn another_fastgate_put_in_the_place_is_seen_once_and_asked_once() {
     let place = Place::new();
     let watch = place.watch();
-    assert_eq!(watch.newer(), None);
+    assert_eq!(watch.other(), None);
     assert_eq!(place.starts(), 0, "the file seen at the start is not asked");
-    place.put("0.3.2");
-    assert_eq!(watch.newer().as_deref(), Some("0.3.2"));
-    assert_eq!(watch.newer().as_deref(), Some("0.3.2"));
-    assert_eq!(
-        place.starts(),
-        1,
-        "an unchanged file costs a stat, not a start"
-    );
+    for (version, file) in [("0.3.2", 1), ("0.3.0", 2)] {
+        place.put(version);
+        let found = InPlace {
+            have: "0.3.1".into(),
+            version: version.into(),
+            file,
+        };
+        assert_eq!(watch.other(), None, "it may still be written");
+        assert_eq!(watch.other(), Some(found.clone()));
+        assert_eq!(watch.other(), Some(found));
+        assert_eq!(place.starts() as u64, file, "a look is a stat, not a start");
+    }
 }
 
 #[test]
-fn an_older_fastgate_or_none_in_the_place_is_not_newer() {
+fn a_file_that_still_changes_is_not_started() {
     let place = Place::new();
     let watch = place.watch();
-    place.put("0.3.0");
-    assert_eq!(watch.newer(), None);
-    std::fs::remove_file(&place.path).expect("gone");
-    assert_eq!(watch.newer(), None);
-    place.put("0.4.0");
-    assert_eq!(watch.newer().as_deref(), Some("0.4.0"));
+    for version in ["0.3.2", "0.3.3", "0.3.4"] {
+        place.put(version);
+        assert_eq!(watch.other(), None);
+    }
+    assert_eq!(place.starts(), 0);
+    let found = watch.other().expect("the same file twice");
+    assert_eq!(found.version, "0.3.4");
+    assert_eq!((found.file, place.starts()), (1, 1));
 }
 
 #[test]
-fn a_file_replaced_before_the_watch_began_is_asked_at_the_first_look() {
+fn no_file_or_the_same_version_again_says_nothing() {
+    let place = Place::new();
+    let watch = place.watch();
+    std::fs::remove_file(&place.path).expect("gone");
+    assert_eq!(Place::settled(&watch), None);
+    place.put("0.3.1");
+    assert_eq!(Place::settled(&watch), None);
+    assert_eq!(place.starts(), 1, "asked once, because the file changed");
+    place.put("0.4.0");
+    assert_eq!(Place::settled(&watch).as_deref(), Some("0.4.0"));
+}
+
+#[test]
+fn a_new_file_that_gives_no_version_says_nothing_until_the_next_one() {
+    let place = Place::new();
+    let watch = place.watch();
+    for broken in ["exit 1", "echo soon", "echo 'fastgate 0.3.2'; exit 1"] {
+        place.put_that(broken);
+        assert_eq!(Place::settled(&watch), None, "{broken}");
+    }
+    assert_eq!(watch.other(), None);
+    assert_eq!(place.starts(), 3, "the same file is not asked again");
+    place.put("0.3.2");
+    assert_eq!(Place::settled(&watch).as_deref(), Some("0.3.2"));
+}
+
+#[test]
+fn a_new_file_that_hangs_holds_the_look_for_seconds_only() {
+    let place = Place::new();
+    let watch = place.watch();
+    place.put_that("exec sleep 60");
+    let began = std::time::Instant::now();
+    assert_eq!(Place::settled(&watch), None);
+    assert!(began.elapsed() < std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn a_file_replaced_before_the_watch_began_is_asked_too() {
     let place = Place::new();
     place.put("0.3.2");
     let watch = Watch::at(Some(place.path.clone()), "0.3.1", None);
-    assert_eq!(watch.newer().as_deref(), Some("0.3.2"));
+    assert_eq!(Place::settled(&watch).as_deref(), Some("0.3.2"));
 }

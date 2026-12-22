@@ -164,38 +164,55 @@ fn an_install_says_each_step_and_starts_once() {
     let shown = screen(&stage);
     assert!(line(&shown, INSTALL).contains("0.1.231 installed"));
     assert!(
-        shown.contains("fastgate 0.1.231 is installed; press R to restart."),
+        shown.contains("fastgate 0.1.231 is installed, the view restarts when you pause · R now"),
         "{shown}"
     );
     assert!(!shown.contains("is out"), "{shown}");
     stage.press("R");
-    assert_eq!(
-        stage.did.last(),
-        Some(&Effect::Restart),
-        "the same restart follows"
+    let last = stage.did.last();
+    assert!(
+        matches!(last, Some(Effect::Restart(_))),
+        "the same restart follows: {last:?}"
     );
 }
 
 #[test]
-fn a_newer_program_put_in_place_from_elsewhere_offers_the_restart_on_every_page() {
+fn another_program_put_in_place_from_elsewhere_offers_the_restart_on_every_page() {
     let mut stage = at(current(), "update:install", SIZE);
     stage.send(Msg::Updates(UpgradeMove::Replaced(
         crate::updates::InPlace {
             have: "0.1.230".into(),
             version: "0.1.232".into(),
+            file: 1,
         },
     )));
-    let said = "fastgate 0.1.232 is installed; press R to restart.";
+    let said = "fastgate 0.1.232 is installed";
     let shown = screen(&stage);
     assert!(
         line(&shown, INSTALL).contains("0.1.232 installed"),
         "{shown}"
     );
-    stage.press("1");
-    let shown = screen(&stage);
-    assert!(shown.contains(said), "{shown}");
-    stage.press("R");
-    assert_eq!(stage.did.last(), Some(&Effect::Restart));
+    let foot = |shown: &str| {
+        shown
+            .lines()
+            .last()
+            .expect("a foot")
+            .contains("R restart now")
+    };
+    for keys in ["1", "2", "3", "2 enter", "?"] {
+        stage.press("esc esc");
+        stage.press(keys);
+        for (width, height) in [SIZE, (80, 24)] {
+            let shown = stage.screen(width, height);
+            assert!(shown.contains(said), "{keys}: {shown}");
+            assert!(foot(&shown), "{keys}: {shown}");
+        }
+    }
+    // In a text that is typed, `R` is a letter.
+    stage.press("esc esc 1 enter /");
+    assert!(!foot(&screen(&stage)));
+    stage.press("esc R");
+    assert!(matches!(stage.did.last(), Some(Effect::Restart(_))));
 }
 
 #[test]

@@ -26,8 +26,10 @@ pub(super) struct Palette {
     pub(super) info: Rgb,
     /// One-value bars and charts: never good or bad.
     pub(super) measure: Shade,
-    /// Waited, got ready, built, tested, finished up: one hue, far from the accent and the signs.
-    pub(super) phases: [Shade; 5],
+    /// Waited, built and tested: one hue, far from the accent and the signs. Then all else, got
+    /// ready and finished up: another hue and darker, so it is never taken for tested, also by
+    /// eyes that see no red or no green.
+    pub(super) parts: [Shade; 4],
 }
 
 pub(super) const VIOLET: Palette = Palette {
@@ -44,12 +46,11 @@ pub(super) const VIOLET: Palette = Palette {
     bad: (240, 113, 120),
     info: (97, 175, 239),
     measure: Shade((142, 133, 176), 103),
-    phases: [
+    parts: [
         Shade((134, 149, 156), 246),
-        Shade((191, 229, 245), 253),
         Shade((18, 174, 219), 38),
         Shade((140, 215, 244), 117),
-        Shade((156, 197, 214), 250),
+        Shade((146, 112, 58), 94),
     ],
 };
 
@@ -67,13 +68,11 @@ pub(super) const BLUE: Palette = Palette {
     bad: (240, 113, 120),
     info: (125, 211, 252),
     measure: Shade((113, 142, 179), 67),
-    phases: [
+    parts: [
         Shade((151, 143, 154), 246),
-        Shade((235, 213, 242), 189),
         Shade((192, 131, 211), 140),
         Shade((226, 186, 239), 182),
-        // The nearest entry is the one tested already has.
-        Shade((204, 180, 211), 250),
+        Shade((146, 112, 58), 94),
     ],
 };
 
@@ -91,12 +90,11 @@ pub(super) const GREEN: Palette = Palette {
     bad: (240, 113, 120),
     info: (103, 190, 232),
     measure: Shade((104, 153, 128), 66),
-    phases: [
+    parts: [
         Shade((143, 145, 159), 246),
-        Shade((215, 219, 252), 189),
         Shade((143, 148, 237), 104),
         Shade((191, 197, 255), 153),
-        Shade((183, 187, 222), 146),
+        Shade((146, 112, 58), 94),
     ],
 };
 
@@ -114,12 +112,11 @@ pub(super) const DARK: Palette = Palette {
     bad: (240, 113, 120),
     info: (97, 175, 239),
     measure: Shade((163, 135, 95), 137),
-    phases: [
+    parts: [
         Shade((136, 148, 158), 246),
-        Shade((198, 226, 251), 189),
         Shade((79, 166, 233), 39),
         Shade((156, 209, 255), 117),
-        Shade((164, 194, 220), 250),
+        Shade((106, 104, 178), 61),
     ],
 };
 
@@ -138,12 +135,11 @@ pub(super) const GREY: Palette = Palette {
     bad: (255, 255, 255),
     info: (176, 176, 176),
     measure: Shade((150, 150, 150), 246),
-    phases: [
+    parts: [
         Shade((146, 146, 146), 246),
-        Shade((230, 230, 230), 254),
         Shade((150, 150, 150), 246),
         Shade((228, 228, 228), 254),
-        Shade((160, 160, 160), 247),
+        Shade((104, 104, 104), 242),
     ],
 };
 
@@ -162,12 +158,11 @@ pub(super) const ONYX: Palette = Palette {
     bad: (240, 90, 80),
     info: (120, 176, 232),
     measure: Shade((150, 160, 176), 247),
-    phases: [
+    parts: [
         Shade((150, 146, 170), 247),
-        Shade((222, 214, 250), 189),
         Shade((150, 130, 240), 105),
         Shade((196, 184, 255), 183),
-        Shade((176, 170, 214), 146),
+        Shade((146, 112, 58), 94),
     ],
 };
 
@@ -186,12 +181,11 @@ pub(super) const ABYSS: Palette = Palette {
     bad: (255, 104, 120),
     info: (120, 150, 255),
     measure: Shade((96, 150, 200), 68),
-    phases: [
+    parts: [
         Shade((156, 146, 160), 247),
-        Shade((236, 214, 244), 225),
         Shade((196, 128, 224), 176),
         Shade((226, 184, 242), 183),
-        Shade((204, 180, 214), 182),
+        Shade((146, 112, 58), 94),
     ],
 };
 
@@ -210,11 +204,10 @@ pub(super) const EMBER: Palette = Palette {
     bad: (230, 80, 100),
     info: (120, 184, 236),
     measure: Shade((196, 150, 110), 173),
-    phases: [
+    parts: [
         Shade((140, 150, 162), 246),
-        Shade((204, 228, 252), 189),
         Shade((80, 164, 236), 75),
         Shade((160, 206, 255), 153),
-        Shade((166, 192, 218), 146),
+        Shade((106, 104, 178), 61),
     ],
 };

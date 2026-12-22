@@ -59,13 +59,13 @@ fn frame(app: &App, buf: &mut Buffer) {
             bars::title(app, buf, frame.title, "Help");
             help::draw(app, buf, frame.unfiltered(), *top);
         }
-        (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame),
+        (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame, app.over_command()),
         (Mode::Picking(picker), _, Some(_)) => {
             bars::title(app, buf, frame.title, title);
             let head = Head::new("Projects").focused(true);
             bars::filter::draw(app, buf, frame.filter);
             let inner = panel::draw(t, buf, frame.page, &head);
-            over::picker::draw(t, picker, buf, inner);
+            over::picker::draw(t, (picker, app.row_under()), buf, inner);
         }
         (_, _, Some(cx)) => {
             bars::title(app, buf, frame.title, title);
@@ -80,7 +80,7 @@ fn frame(app: &App, buf: &mut Buffer) {
     if let Some(cx) = app.cx()
         && let Some((over, popup, theme)) = over::setting::popup(app, &cx)
     {
-        widgets::popup::draw(&theme, buf, over, &popup);
+        widgets::popup::draw(&theme, buf, over, &popup, app.over_command());
     }
     foot::keys(app, buf, frame.keys);
     foot::notice(app, buf, frame.notice);
@@ -124,7 +124,8 @@ fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
     }
     table::draw(app, cx, body, buf);
     if let Some(laid) = detail::Laid::of(app, cx, body.detail) {
-        laid.draw(cx.theme, buf);
+        let mouse = app.pointed().filter(|_| body.sheet.is_none());
+        laid.draw(cx.theme, buf, (mouse, app.over_command()));
     }
     if body.below.height > 0
         && let Some(below) = shown.model.below(cx, inner_room(body.below))
@@ -135,13 +136,16 @@ fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
 
 /// A detail in its box: the title on the edge, what it says at the right, and its lines.
 pub(crate) fn boxed(t: &Theme, buf: &mut Buffer, area: Rect, detail: Detail) {
-    let head = Head {
-        title: detail.title,
-        note: detail.right,
-        focused: false,
-    };
-    let inner = panel::draw(t, buf, area, &head);
+    let inner = panel::draw(t, buf, area, &head_of(&detail));
     panel::fill(buf, inner, detail.lines);
+}
+
+fn head_of(detail: &Detail) -> Head {
+    Head {
+        title: detail.title.clone(),
+        note: detail.right.clone(),
+        focused: false,
+    }
 }
 
 /// Lines from the top of the area, one column free at its right edge when they are moved in.

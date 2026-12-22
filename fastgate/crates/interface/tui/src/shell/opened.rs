@@ -3,15 +3,18 @@
 //! [`Plan::of`], so they never disagree.
 
 use super::bars;
-use super::boxed;
+use super::head_of;
 use super::layout::{Frame, down, inner_room};
 use crate::app::log::LogState;
 use crate::app::opened::{Opened, Pane};
 use crate::cx::Cx;
+use crate::pages::opened::TimeBox;
 use crate::pages::{Room, opened};
+use crate::widgets::details::{self, Button, on_button};
+use crate::widgets::highlight::{self, Why};
 use crate::widgets::panel::{self, EDGES as EDGE_ROWS, Head, SIDES};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 /// The log keeps at least this many lines, or a third of a tall page, so the failure and its
 /// values are in sight.
@@ -50,7 +53,7 @@ impl Plan {
             };
             lines + EDGE_ROWS
         };
-        let wanted = u16::try_from(opened::timeline_rows(cx, opened)).unwrap_or(0);
+        let wanted = u16::try_from(TimeBox::wanted(opened)).unwrap_or(0);
         // On a page too short for the log, a line of what failed and the time line at its least,
         // the key numbers give way: the title row keeps the verdict and its time.
         let least = EDGE_ROWS + 1 + timeline_least(wanted);
@@ -70,10 +73,15 @@ impl Plan {
             let lines = opened::fault(cx, opened, (inner, short)).lines.len();
             u16::try_from(lines).unwrap_or(u16::MAX) + EDGE_ROWS
         };
-        let (_, timeline) = shares(free, fault_rows(short), wanted);
-        // The command takes lines of its own only where the time line keeps all of its rows.
-        let short = short || timeline < wanted;
-        let (fault, timeline) = shares(free, fault_rows(short), wanted);
+        // The table comes whole or with fewer rows, so the box may leave a line to the log.
+        let shared = |short: bool| {
+            let (fault, timeline) = shares(free, fault_rows(short), wanted);
+            (fault, filled(opened, timeline))
+        };
+        // The command takes lines of its own only where that costs the time line none of its rows.
+        let (own, one) = (shared(short), shared(true));
+        let short = short || own.1 < one.1;
+        let (fault, timeline) = if short { one } else { own };
         let after = down(rest, fault);
         Self {
             tiles,
@@ -96,8 +104,19 @@ impl Plan {
     }
 }
 
-/// The rows of the time line's box at its least: its head and the selected target. The facts of
-/// that target, which stand under them, wait for more room.
+/// The rows of the time line's box in at most `rows`, without a line that would stay empty.
+fn filled(opened: &Opened, rows: u16) -> u16 {
+    let time = TimeBox::of(opened, usize::from(rows.saturating_sub(EDGE_ROWS)));
+    let lines = time.map_or(0, |time| time.height());
+    rows.min(
+        u16::try_from(lines)
+            .unwrap_or(u16::MAX)
+            .saturating_add(EDGE_ROWS),
+    )
+}
+
+/// The rows of the time line's box at its least: its head and the selected target. The table under
+/// them waits for more room.
 fn timeline_least(wanted: u16) -> u16 {
     match wanted {
         0 => 0,
@@ -124,7 +143,22 @@ fn shares(free: u16, fault: u16, timeline: u16) -> (u16, u16) {
     (fault_least + fault_more, least + timeline_more)
 }
 
-pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame) {
+/// The button under `at` in the box of what failed: on its edge, or in its lines.
+pub(crate) fn button_at(cx: &Cx<'_>, opened: &Opened, plan: &Plan, at: Position) -> Option<Button> {
+    let area = plan.fault;
+    if !area.contains(at) {
+        return None;
+    }
+    let inner = panel::inner(area);
+    let detail = opened::fault(cx, opened, (inner.width, plan.short));
+    let head = head_of(&detail);
+    let edge = panel::note(area, &head)
+        .and_then(|note| on_button(note, std::slice::from_ref(&head.note), 0, at));
+    edge.or_else(|| on_button(inner, &detail.lines, 0, at))
+}
+
+/// `over`: the mouse is over the command, so all of it shows that a click takes it.
+pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame, over: bool) {
     let t = cx.theme;
     let title = frame.title;
     let inner = Rect::new(title.x + 1, title.y, title.width.saturating_sub(2), 1);
@@ -141,20 +175,14 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
     }
     if plan.fault.height > 0 {
         let width = inner_room(plan.fault).width;
-        boxed(
-            t,
-            buf,
-            plan.fault,
-            opened::fault(cx, opened, (width, plan.short)),
-        );
+        let detail = opened::fault(cx, opened, (width, plan.short));
+        let inside = panel::draw(t, buf, plan.fault, &head_of(&detail));
+        panel::fill(buf, inside, detail.lines.iter().cloned());
+        if over {
+            details::highlight(t, buf, inside, (&detail.lines, 0));
+        }
     }
-    if plan.timeline.height > 0 {
-        let room = inner_room(plan.timeline);
-        let head = Head::new("Time line");
-        let inside = panel::draw(t, buf, plan.timeline, &head);
-        let lines = opened::timeline(cx, opened, room.width, usize::from(room.rows));
-        panel::fill(buf, inside, lines);
-    }
+    timeline(cx, opened, buf, plan.timeline);
     let log = opened::log(cx, opened, plan.log_room());
     let head = Head {
         title: log.title,
@@ -163,4 +191,33 @@ pub(super) fn draw(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, frame: &Frame
     };
     let inside = panel::draw(t, buf, plan.log, &head);
     panel::fill(buf, inside, log.lines);
+}
+
+/// The bars with their table, and in both the line of what is under the mouse or chosen.
+fn timeline(cx: &Cx<'_>, opened: &Opened, buf: &mut Buffer, area: Rect) {
+    if area.height == 0 {
+        return;
+    }
+    let inside = panel::draw(cx.theme, buf, area, &Head::new("Time line"));
+    let Some(time) = TimeBox::of(opened, usize::from(inside.height)) else {
+        return;
+    };
+    panel::fill(buf, inside, time.lines(cx, inside.width));
+    for line in time.marked() {
+        let y = inside.y + u16::try_from(line).unwrap_or(u16::MAX);
+        let row = Rect::new(inside.x, y, inside.width, 1);
+        highlight::row(cx.theme, buf, row.intersection(inside), Why::Selected);
+    }
+}
+
+/// The time line's box and the line of it under the mouse. `None`: the mouse is elsewhere.
+pub(crate) fn time_at<'a>(
+    cx: &Cx<'_>,
+    opened: &'a Opened,
+    size: (u16, u16),
+    at: Position,
+) -> Option<(TimeBox<'a>, usize)> {
+    let inside = panel::inner(Plan::of(cx, opened, size).timeline);
+    let line = inside.contains(at).then(|| usize::from(at.y - inside.y))?;
+    Some((TimeBox::of(opened, usize::from(inside.height))?, line))
 }

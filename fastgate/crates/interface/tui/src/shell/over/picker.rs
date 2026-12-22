@@ -5,14 +5,20 @@ use crate::fmt;
 use crate::pages::Side;
 use crate::shell::layout::INDENT;
 use crate::shell::put;
-use crate::shell::table::select;
 use crate::theme::{Role, Theme};
 use crate::widgets::filled;
+use crate::widgets::highlight::{self, Why};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 
-pub(in crate::shell) fn draw(t: &Theme, picker: &Picker, buf: &mut Buffer, area: Rect) {
+/// `under`: the place of the row under the mouse.
+pub(in crate::shell) fn draw(
+    t: &Theme,
+    (picker, under): (&Picker, Option<usize>),
+    buf: &mut Buffer,
+    area: Rect,
+) {
     let width = area.width.saturating_sub(INDENT + 1);
     let title = Line::from(vec![
         Span::styled("Which project?   ", t.bold()),
@@ -27,7 +33,7 @@ pub(in crate::shell) fn draw(t: &Theme, picker: &Picker, buf: &mut Buffer, area:
         put(buf, list.x + INDENT, list.y, width, Line::from(none));
         return;
     }
-    list_of(t, &rows, picker.at, buf, list);
+    list_of(t, &rows, (picker.at, under), buf, list);
 }
 
 /// Where the list stands in the picker's `area`: under its title and an empty line.
@@ -65,14 +71,20 @@ pub(crate) fn row_at(picker: &Picker, area: Rect, at: Position) -> Option<usize>
 }
 
 /// The rows around the marked one.
-fn list_of(t: &Theme, rows: &[&ProjectRow], marked: usize, buf: &mut Buffer, list: Rect) {
+fn list_of(
+    t: &Theme,
+    rows: &[&ProjectRow],
+    (marked, under): (usize, Option<usize>),
+    buf: &mut Buffer,
+    list: Rect,
+) {
     let width = list.width.saturating_sub(INDENT + 1);
     let names = rows.iter().map(|r| fmt::cells(&r.name)).max().unwrap_or(0);
     let names = u16::try_from(names).unwrap_or(0).clamp(12, width / 2);
     let (top, fit) = window(rows.len(), marked, list.height);
     for (y, (at, row)) in (list.y..).zip(rows.iter().enumerate().skip(top).take(fit)) {
-        if at == marked {
-            select(t, buf, Rect::new(list.x, y, list.width, 1));
+        if let Some(why) = Why::of(at, Some(marked), under) {
+            highlight::row(t, buf, Rect::new(list.x, y, list.width, 1), why);
         }
         put(buf, list.x + INDENT, y, width, line(t, row, names));
     }

@@ -8,6 +8,7 @@ use crate::pages::said::Tip;
 use crate::shell::detail::{Laid, tip_in};
 use crate::shell::layout::{self, Body, inner_room};
 use crate::theme::Theme;
+use crate::widgets::details::Button;
 use crate::widgets::panel::{self, EDGES, Head, SIDES};
 use crate::widgets::told;
 use ratatui::buffer::Buffer;
@@ -19,9 +20,21 @@ const MOST: u16 = 58;
 /// Between the longest name of a fact and what it says.
 const APART: usize = 2;
 
-/// The tip of the place `at`, on a page that shows its rows.
+/// What a command and its button say.
+const COPIES: &str = "Click to copy";
+
+/// The tip of the place `at`: of a command, on an opened run, or on a page that shows its rows.
 pub(crate) fn at(app: &App, at: Position) -> Option<Tip> {
-    if !matches!(app.mode, Mode::Menu | Mode::Page) || !layout::fits(app.size) {
+    if !layout::fits(app.size) {
+        return None;
+    }
+    if app.button_at(at) == Some(Button::Copy) {
+        return Some(Tip::new(COPIES));
+    }
+    if let Some((time, line)) = app.time_at(at) {
+        return time.tip(line);
+    }
+    if !matches!(app.mode, Mode::Menu | Mode::Page) {
         return None;
     }
     let body = Body::of(app).filter(|body| body.sheet.is_none())?;
