@@ -50,7 +50,7 @@ fn wrapping(cases: &str, last: &str) -> Sample {
     fs::write(root.join(".git/info/exclude"), "/starts*\n").unwrap();
     let text = format!(
         "#!/bin/sh\nexport WRAPPED=yes\numask 077\n\
-         case \" $* \" in *' --exact '*|*'__fastgate-native-cases'*) echo start >> starts ;; \
+         case \" $* \" in *' --exact '*|*'__fastgate-native-cases'*) date +%s%N >> starts ;; \
          *) exec \"$@\" ;; esac\n{last}\n"
     );
     write_script(&root.join("wrap.sh"), &text);
@@ -64,6 +64,14 @@ fn wrapping(cases: &str, last: &str) -> Sample {
     .unwrap();
     commit(root, "a wrapped target");
     sample
+}
+
+/// How long after its first start the wrap started last.
+fn spread(sample: &Sample) -> std::time::Duration {
+    let starts = fs::read_to_string(sample.dir.path().join("starts")).unwrap();
+    let starts = starts.lines().map(|line| line.parse::<u64>().unwrap());
+    let (first, last) = (starts.clone().min(), starts.max());
+    std::time::Duration::from_nanos(last.unwrap() - first.unwrap())
 }
 
 fn starts(sample: &Sample) -> usize {
@@ -156,6 +164,9 @@ fn a_wrap_that_cannot_carry_a_supervisor_starts_for_each_case() {
         // Each slot may have tried once before the first refusal was known.
         let tried = CASES..=CASES + SLOTS;
         assert!(tried.contains(&starts), "{why}: {starts} starts");
+        // A supervisor that is not wanted goes at once, and is not waited for.
+        let spread = spread(&sample);
+        assert!(spread.as_millis() < 5500, "{why}: {spread:?}");
     }
 }
 

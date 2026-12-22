@@ -91,8 +91,14 @@ impl Setting {
                     setting: Some(self),
                 }));
             }
-            // Its socket is closed now, so the supervisor ends, and then a wrap that waited for it.
-            Ok(Answer::Supervisor(_) | Answer::Other) => {
+            Ok(Answer::Supervisor(control)) => {
+                // Without its socket the supervisor ends.
+                drop(control);
+                super::wait_exit(&child, super::CLEANUP);
+                Ok(true)
+            }
+            // The socket of what answered is closed, so that ends, and then the wrap that waits.
+            Ok(Answer::Other) => {
                 super::wait_exit(&child, super::CLEANUP);
                 Ok(true)
             }
@@ -240,16 +246,16 @@ pub(in crate::process::native_case) fn enter(
 /// one that fakes the time, would change the supervisor's own work, and what the wrap left running
 /// would look like a case's, so then it does not answer.
 pub(in crate::process::native_case) fn connect(name: &str) -> io::Result<UnixStream> {
+    if tree::no_children() != Ok(true) {
+        // Without this process they would be fastgate's own children.
+        let _ = retire::tree(Duration::ZERO, || {});
+        return Err(io::Error::other("the wrap left a process running"));
+    }
     let loads = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     if loads("LD_PRELOAD") || loads("LD_AUDIT") {
         return Err(io::Error::other(
             "the wrap loads a library into every program",
         ));
-    }
-    if tree::no_children() != Ok(true) {
-        // Without this process they would be fastgate's own children.
-        let _ = retire::tree(Duration::ZERO, || {});
-        return Err(io::Error::other("the wrap left a process running"));
     }
     UnixStream::connect_addr(&SocketAddr::from_abstract_name(name)?)
 }
