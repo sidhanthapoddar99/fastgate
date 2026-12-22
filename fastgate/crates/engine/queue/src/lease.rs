@@ -76,6 +76,13 @@ impl Lease {
             .map_or(self.threads(), |left| left.min(self.threads()))
     }
 
+    /// The threads of the grant, or `None` when the run went below them for another run or its
+    /// record cannot tell.
+    pub fn held_threads(&self) -> Option<u32> {
+        let record = self.store.registered_launch(&self.registration()).ok()?;
+        (!record.gave_way).then_some(self.threads())
+    }
+
     pub(crate) fn held(
         queue: &crate::Queue,
         record: model::Lease,

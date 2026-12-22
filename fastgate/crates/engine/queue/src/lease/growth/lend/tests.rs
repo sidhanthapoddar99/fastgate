@@ -266,3 +266,19 @@ fn an_entry_nobody_can_read_changes_nothing() {
     std::fs::write(bad, "{").expect("a damaged entry");
     assert_eq!(lone.adjust(12, 12), 12);
 }
+
+/// A run that borrowed held its grant. One that went below it for another run did not, also once it
+/// is wide again, so its memory is no measure for its grant.
+#[test]
+fn a_run_that_went_below_its_grant_no_longer_says_what_its_threads_use() {
+    let lone = Lone::new();
+    assert_eq!(lone.lease.held_threads(), Some(12));
+    assert_eq!(lone.adjust(12, 12), 16);
+    assert_eq!(lone.lease.held_threads(), Some(12));
+    let waits = lone.waits(&ticket("second", (1, 64), 2));
+    assert_eq!(lone.adjust(16, 16), 6);
+    assert_eq!(lone.lease.held_threads(), None, "the width went down");
+    drop(waits);
+    assert_eq!(lone.adjust(6, 6), 16);
+    assert_eq!(lone.lease.held_threads(), None);
+}

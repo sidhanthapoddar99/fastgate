@@ -59,11 +59,13 @@ impl CapacityEvents {
         let next = self.recorded(lease, |admission, record| -> std::result::Result<u32, E> {
             let fit = self.fitting(lease, admission, now);
             let next = fit.as_ref().map_or(now.width, |fit| fit.width);
+            let gave_way =
+                record.gave_way || fit.is_some() && next < now.width.min(lease.threads());
             let held = settle(next)?.min(record.charged_width(lease.threads()));
             if let Some(fit) = fit {
                 self.borrowed.store(fit.borrows(held), Ordering::Release);
             }
-            charge(lease, admission, record, next.max(held))?;
+            charge(lease, admission, record, (next.max(held), gave_way))?;
             Ok(next)
         })?;
         Ok(next.unwrap_or(now.width))
@@ -181,16 +183,18 @@ fn charge(
     lease: &Lease,
     admission: &Admission,
     record: &mut LaunchRecord,
-    threads: u32,
+    (threads, gave_way): (u32, bool),
 ) -> Result<()> {
     let (expanded, remaining) = match threads.cmp(&lease.threads()) {
         Than::Greater => (Some(threads), None),
         Than::Equal => (None, None),
         Than::Less => (None, Some(threads.max(1))),
     };
-    if (record.expanded_threads, record.remaining_threads) == (expanded, remaining) {
+    let held = (record.expanded_threads, record.remaining_threads);
+    if (held, record.gave_way) == ((expanded, remaining), gave_way) {
         return Ok(());
     }
+    record.gave_way = gave_way;
     (record.expanded_threads, record.remaining_threads) = (expanded, remaining);
     lease.store.write_launch(admission, lease.run(), record)
 }

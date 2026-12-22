@@ -336,7 +336,7 @@ impl Report {
             let found = tests.and_then(|details| {
                 rows(details, "targets").find(|target| target["name"] == name.as_str())
             });
-            found.is_some_and(|target| !target["reused"]["origin"].is_string())
+            found.is_some_and(crate::commands::run::used_all)
         };
         self.exit() == 0 && !targets.is_empty() && targets.iter().all(ran)
     }

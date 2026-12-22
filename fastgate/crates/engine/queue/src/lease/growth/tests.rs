@@ -219,6 +219,7 @@ fn populated_parent() -> LaunchRecord {
         reservation: Some(Reservation::Returned),
         expanded_threads: Some(8),
         remaining_threads: Some(4),
+        gave_way: true,
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
     }
@@ -243,6 +244,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         reservation: None,
         expanded_threads: None,
         remaining_threads: None,
+        gave_way: false,
         external_memory: None,
         external_services: Default::default(),
     };

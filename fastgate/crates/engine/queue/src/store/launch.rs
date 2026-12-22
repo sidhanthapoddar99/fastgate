@@ -87,6 +87,9 @@ pub struct LaunchRecord {
     /// The coordinator has permanently released the rest of its CPU grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remaining_threads: Option<u32>,
+    /// The run went below its grant for another run, so its memory says little about its grant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) gave_way: bool,
     /// Part of the original charge reserved for services outside the run's cgroup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) external_memory: Option<std::num::NonZeroU64>,
@@ -121,6 +124,7 @@ impl LaunchRecord {
             reservation: None,
             expanded_threads: None,
             remaining_threads: None,
+            gave_way: false,
             external_memory: None,
             external_services: Default::default(),
         }
@@ -153,6 +157,7 @@ impl LaunchRecord {
             reservation: _,
             expanded_threads: _,
             remaining_threads: _,
+            gave_way: _,
             external_memory: _,
             external_services: _,
         } = parent;
@@ -172,6 +177,7 @@ impl LaunchRecord {
             reservation: None,
             expanded_threads: None,
             remaining_threads: None,
+            gave_way: false,
             external_memory: None,
             external_services: Default::default(),
         }

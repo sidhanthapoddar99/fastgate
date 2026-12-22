@@ -333,7 +333,7 @@ impl Starter<'_> {
         let (ctx, home, work) = (self.ctx, self.home, self.work);
         let _report = fastgate_base::trace::span("report");
         if !work.audit {
-            forecast::record(history, &finished, judged, lease.threads());
+            forecast::record(history, &finished, judged, lease);
         }
         if let Some(timing) = &mut timings
             && let [target] = work.picked.targets.as_slice()

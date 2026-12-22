@@ -29,6 +29,7 @@ pub(crate) use machine::lease_unit;
 pub(super) use machine::{cap_clear, fault, queue_fault, sweep_after_worker};
 pub(crate) mod per_file;
 pub(super) use gate::{Tests, gate_history, gate_request};
+pub(super) use machine::forecast::used_all;
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};

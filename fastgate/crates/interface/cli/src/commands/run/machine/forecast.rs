@@ -27,7 +27,10 @@ pub(in crate::commands::run) fn gate(
     work: &Work<'_>,
     request: &mut Request,
 ) -> Result<Option<WorkloadHistory>, Failure> {
-    let Some(workload) = workload(work).filter(|_| queue.limits.lends) else {
+    if !queue.limits.lends || work.picked.targets.is_empty() {
+        return Ok(None);
+    }
+    let Some(workload) = workload(work) else {
         return Ok(None);
     };
     let key = format!("{}:{workload}", request.target);
@@ -40,6 +43,8 @@ pub(super) struct Judged {
     exit: u8,
     /// No target reused an earlier pass, so this run did all of the work itself.
     fresh: bool,
+    /// Go's own cache answered cases, which used no memory.
+    cached: bool,
 }
 
 impl Judged {
@@ -52,11 +57,31 @@ impl Judged {
             1 => nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran),
             _ => false,
         };
-        let fresh = !targets
-            .iter()
-            .any(|target| target["reused"]["origin"].is_string());
-        whole.then_some(Self { exit, fresh })
+        let fresh = targets.iter().all(ran_whole);
+        let cached = targets.iter().any(cached_by_go);
+        whole.then_some(Self {
+            exit,
+            fresh,
+            cached,
+        })
     }
+}
+
+/// Whether the target reused no pass, and none of its parts did. Its own row names a pass only when
+/// every part reused one.
+fn ran_whole(target: &serde_json::Value) -> bool {
+    let reused = |row: &serde_json::Value| row["reused"]["origin"].is_string();
+    let mut parts = target["parts"].as_array().into_iter().flatten();
+    !reused(target) && !parts.any(reused)
+}
+
+fn cached_by_go(target: &serde_json::Value) -> bool {
+    target["cached_by_go"]["cases"].as_u64() > Some(0)
+}
+
+/// Whether the target did all of its work, so the memory of the run is that of the whole target.
+pub(in crate::commands) fn used_all(target: &serde_json::Value) -> bool {
+    ran_whole(target) && !cached_by_go(target)
 }
 
 /// Whether a run that stopped at its first failure had no case, part or target left by then.
@@ -83,13 +108,13 @@ pub(super) fn record(
     history: Option<WorkloadHistory>,
     finished: &Finished,
     judged: Option<Judged>,
-    threads: u32,
+    lease: &fastgate_queue::Lease,
 ) {
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
         let _ = if judged.fresh {
-            history.record_whole(sample, threads)
+            history.record_whole(sample, lease.held_threads().filter(|_| !judged.cached))
         } else {
             history.record_pass(sample)
         };

@@ -67,7 +67,7 @@ fn a_stopped_run_wants_twice_its_cap_and_leaves_the_estimate_alone() {
     let fixture = Fixture::new();
     fixture
         .history()
-        .record_whole(whole(0, GIB, GIB), 4)
+        .record_whole(whole(0, GIB, GIB), Some(4))
         .unwrap();
     let before = fixture.history().estimate();
     fixture.history().record_stop(4 * GIB).unwrap();
@@ -83,7 +83,7 @@ fn a_run_with_failed_tests_counts_as_any_other() {
     let fixture = Fixture::new();
     fixture
         .history()
-        .record_whole(whole(1, 6 * GIB, 7 * GIB), 4)
+        .record_whole(whole(1, 6 * GIB, 7 * GIB), Some(4))
         .unwrap();
     assert_eq!(fixture.history().needs(), Some(15 * GIB / 2));
     assert!(MeasuredRun::judged(&exited(3, GIB, GIB), 1).is_none());
@@ -95,7 +95,7 @@ fn file_cache_never_raises_the_ask() {
     let fixture = Fixture::new();
     fixture
         .history()
-        .record_whole(whole(0, GIB, 20 * GIB), 4)
+        .record_whole(whole(0, GIB, 20 * GIB), Some(4))
         .unwrap();
     assert_eq!(fixture.history().needs(), Some(5 * GIB / 4));
 }
@@ -112,7 +112,7 @@ fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
         fixture.history().record_stop(4 * GIB).unwrap();
         fixture
             .history()
-            .record_whole(whole(0, used, peak), 4)
+            .record_whole(whole(0, used, peak), Some(4))
             .unwrap();
         assert_eq!(asks(&fixture), (needs, wants), "{used} {peak}");
     }
@@ -178,12 +178,22 @@ fn only_fresh_runs_that_fitted_say_what_a_thread_uses() {
     assert_eq!(each(), None, "it did not do all of its work");
     for (threads, used) in [(2, GIB), (4, GIB)] {
         let fresh = whole(0, used, 3 * GIB);
-        fixture.history().record_whole(fresh, threads).unwrap();
+        fixture
+            .history()
+            .record_whole(fresh, Some(threads))
+            .unwrap();
     }
     assert_eq!(each(), Some(with_headroom(GIB) / 2));
+    let narrower = whole(0, 8 * GIB, 8 * GIB);
+    fixture.history().record_whole(narrower, None).unwrap();
+    assert_eq!(
+        each(),
+        Some(with_headroom(GIB) / 2),
+        "its width is not known"
+    );
     fixture.history().record_stop(4 * GIB).unwrap();
     assert_eq!(each(), None, "it needed more than it had");
     let fits = whole(0, 2 * GIB, 3 * GIB);
-    fixture.history().record_whole(fits, 4).unwrap();
+    fixture.history().record_whole(fits, Some(4)).unwrap();
     assert_eq!(each(), Some(with_headroom(GIB) / 2));
 }

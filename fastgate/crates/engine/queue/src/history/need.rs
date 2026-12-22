@@ -57,14 +57,15 @@ impl WorkloadHistory {
         })
     }
 
-    /// Records a complete run that did all of its work fresh on a grant of `threads`. It ends an
-    /// earlier stop when its own peak shows what the workload needs.
+    /// Records a complete run that did all of its work fresh. It ends an earlier stop when its own
+    /// peak shows what the workload needs. `threads` are those it could use the whole time, when
+    /// that is known.
     pub fn record_whole(
         &self,
         mut measured: MeasuredRun,
-        threads: u32,
+        threads: Option<u32>,
     ) -> fastgate_diag::Result<()> {
-        measured.0.threads = Some(threads);
+        measured.0.threads = threads;
         update_peaks(&self.path, |peaks| {
             peaks.settle_stop(&measured.0);
             push_sample(peaks, measured.0);
