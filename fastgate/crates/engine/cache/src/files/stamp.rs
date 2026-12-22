@@ -3,30 +3,14 @@
 use super::Stop;
 use crate::key::feed;
 use fastgate_base::fs::file;
+pub(super) use fastgate_base::fs::file::{quiet_before, time_of as time};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// Two writes within one tick of the file system's clock leave the same times. So a path vouches
-/// for its content only once its times are older than this, as Git treats a file that is as new as
-/// its index. Two seconds cover the coarsest clock, which FAT has.
-const QUIET: Duration = Duration::from_secs(2);
 
 /// Whole seconds and nanoseconds since 1970.
 pub(super) type Time = (i64, i64);
-
-/// The moment `QUIET` before `now`. A clock before 1970 makes nothing quiet.
-pub(super) fn quiet_before(now: SystemTime) -> Time {
-    now.checked_sub(QUIET).map_or((i64::MIN, 0), time)
-}
-
-pub(super) fn time(at: SystemTime) -> Time {
-    at.duration_since(UNIX_EPOCH).map_or((i64::MIN, 0), |at| {
-        (at.as_secs().cast_signed(), at.subsec_nanos().into())
-    })
-}
 
 /// The revision of a path. On Unix `changed` is the inode's change time, which no program can set
 /// back, so an edit that was undone still shows. Windows has no such time for std to read, so

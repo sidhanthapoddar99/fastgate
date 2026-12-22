@@ -7,7 +7,7 @@ pub(super) mod walk;
 use super::discover::{PreCallEntry, Snapshot, probe_pre_call, real};
 use super::locate::{Kind, UnitLocation};
 use super::state::{InputRecord, Timestamp, now_timestamp};
-use fastgate_base::fs::inspect::Identity;
+use fastgate_base::fs::{file, inspect::Identity};
 use fastgate_base::hex;
 use fastgate_workspace::git::Repo;
 use serde_json::Value;
@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use walk::{Listed, Outputs, list_git_files, walk_dir_entries};
 
 /// A file's stat memo vouches for its bytes only once both its change and modification times are
-/// older than this window and not in the future (matching `fastgate-cache`).
-pub(super) const QUIET_WINDOW_SECS: i64 = 2;
+/// older than this window and not in the future.
+pub(super) const QUIET_WINDOW_SECS: i64 = file::QUIET.as_secs().cast_signed();
 
 pub(super) enum VerifyOutcome {
     Clean,
