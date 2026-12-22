@@ -22,7 +22,8 @@ pub(crate) enum State {
 
 /// Puts the state words in `argv` and holds the state for this run. mypy's is taken only for a
 /// unit that asks for it. Bun's is always taken, because every call names its own state file, and a
-/// unit that does not ask for state gets an empty one that is deleted after.
+/// unit that does not ask for state gets an empty one that is deleted after. A program that
+/// fastgate never opens keeps none, because nothing says which copy of it left the state.
 pub(crate) fn take(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -31,7 +32,7 @@ pub(crate) fn take(
     version: &str,
 ) -> invoke::Result<Option<State>> {
     Ok(match unit.tool {
-        Tool::Mypy if unit.incremental => {
+        Tool::Mypy if keeps(unit, ctx) => {
             Some(State::Mypy(mypy_cache::take(unit, ctx, watch, argv)?))
         }
         Tool::BunCheck => Some(State::Bun(bun_state::take(
@@ -39,6 +40,15 @@ pub(crate) fn take(
         )?)),
         _ => None,
     })
+}
+
+/// Whether `unit` keeps state between its runs.
+pub(crate) fn keeps(unit: &Unit, ctx: &Ctx<'_>) -> bool {
+    let unseen = ctx
+        .control
+        .bound
+        .is_some_and(|bound| bound.search.is_some());
+    unit.incremental && !unseen
 }
 
 impl State {
@@ -68,12 +78,6 @@ pub(crate) fn stamp(
 ) -> invoke::Result<String> {
     let mut all = Sha256::new();
     all.update(format!("{unit:?}\0{extra}"));
-    // Another copy of the tool must not build on what one that fastgate never opens has left.
-    let private = ctx
-        .control
-        .bound
-        .is_some_and(|bound| bound.search.is_some());
-    all.update(if private { "\0private" } else { "" });
     for config in &watch.configs {
         let text = regular::read(&ctx.root.join(config), crate::tools::chains::MAX_CONFIG)
             .map_err(|_| invoke::unreadable(unit, &format!("could not read `{config}`")))?;

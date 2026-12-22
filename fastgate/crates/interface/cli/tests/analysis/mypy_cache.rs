@@ -104,9 +104,9 @@ fn changes(root: &Path) -> String {
     stdout(&git_command(root, &status).output().expect("git runs"))
 }
 
-/// fastgate never opens a program in such a folder, so nothing says what its cache rests on.
+/// fastgate never opens a program in such a folder, so nothing says which copy left a cache.
 #[test]
-fn a_mypy_from_a_private_folder_leaves_no_cache_to_another_copy() {
+fn a_mypy_from_a_private_folder_neither_leaves_nor_takes_a_cache() {
     let sample = fixture(ON);
     let outside = tempfile::tempdir().unwrap();
     let private = outside.path().join(".env/bin");
@@ -114,18 +114,17 @@ fn a_mypy_from_a_private_folder_leaves_no_cache_to_another_copy() {
     crate::common::write_script(&private.join("sh"), "#!/bin/sh\nexec /bin/sh \"$@\"\n");
     let search = std::env::var("PATH").unwrap();
     let search = format!("{}:{search}", private.display());
-    assert_eq!(cached_on(&sample, &[], &search), Value::Null);
+    for _ in 0..2 {
+        assert_eq!(cached_on(&sample, &[], &search), Value::Null);
+    }
     assert_eq!(
         cached(&sample, &[]),
         Value::Null,
         "what the private one left"
     );
     assert_eq!(cached(&sample, &[]), json!(2));
-    assert_eq!(
-        cached_on(&sample, &[], &search),
-        Value::Null,
-        "what another one left"
-    );
+    assert_eq!(cached_on(&sample, &[], &search), Value::Null);
+    assert_eq!(cached(&sample, &[]), json!(2), "its own cache stands");
 }
 
 #[test]
