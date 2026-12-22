@@ -150,11 +150,12 @@ impl RefusedStop {
     }
 
     /// The fake bus, and the sample's folder first on `PATH` for a test's own shims.
-    pub(crate) fn env(&self) -> [(&str, &str); 4] {
-        let [bus, runtime] = self.bus.env();
+    pub(crate) fn env(&self) -> [(&str, &str); 5] {
+        let [bus, runtime, manager] = self.bus.env();
         [
             bus,
             runtime,
+            manager,
             ("PATH", &self.path),
             ("FG_REAL_PATH", &self.real_path),
         ]

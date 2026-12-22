@@ -286,6 +286,50 @@ fn a_project_cancel_settles_its_lost_answers() {
     threads_are_free(&mut next);
 }
 
+/// Another manager truthfully says that it holds no such unit. The start that the account's own
+/// manager accepted is live all the same, so a later login that names the other manager in its
+/// environment must still find the unit and stop it before the threads are free.
+#[test]
+fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_own() {
+    if guard_off() {
+        return;
+    }
+    let s = sample();
+    // The manager carries the start out, and the starter dies before the reply reaches it.
+    let (accepted, release) = (Gate::new(), Gate::new());
+    let (done, held) = (accepted.clone(), release.clone());
+    let own = FakeSystemd::start(vec![Rule::on("StartTransientUnit").after(move |_| {
+        done.open();
+        held.wait();
+    })])
+    .expect("the account's bus");
+    let mut starter = start(&mut exec_on(&s, "accepted", &own));
+    assert!(accepted.wait_for(Duration::from_secs(30)), "no start came");
+    let call = first_call(&own, "StartTransientUnit").expect("the start");
+    let unit = call.first.expect("the unit's name");
+    let _ = starter.kill();
+    let _ = starter.wait();
+    crate::common::tidy(call.client.expect("the start's client"));
+    release.open();
+    drop(own);
+    eventually("the accepted unit never ran", || {
+        active(&unit).then_some(())
+    });
+
+    let other = FakeSystemd::start(vec![Rule::any().answer(Answer::error(
+        "org.freedesktop.systemd1.NoSuchUnit",
+        format!("Unit {unit} not loaded."),
+    ))])
+    .expect("another manager's bus");
+    let mut next = exec(&s, "after-accepted");
+    next.args(["--", "true"])
+        .envs(other.env())
+        .env_remove(fastgate_fake_systemd::MANAGER_ENV);
+    threads_are_free(&mut next);
+    assert!(other.calls().is_empty(), "{:?}", other.calls());
+    assert!(!active(&unit), "{unit} still runs without a charge");
+}
+
 /// A nested run's slice lies in its parent's, so nothing that settles the nested launch may start
 /// the dead parent's slice again: its lease could then not be read, and no run would start.
 #[test]
@@ -297,7 +341,7 @@ fn a_nested_lost_answer_never_brings_its_dead_parents_slice_back() {
     let (placed, nested) = (s.home.path().join("placed"), s.home.path().join("nested"));
     let script = r#"cat /proc/self/cgroup > "$FG_PLACED"
 unset FASTGATE_LEASE
-XDG_RUNTIME_DIR=$FG_BUS_RUNTIME "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
+FG_TEST_MANAGER=$FG_BUS_RUNTIME "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
 echo "$?" > "$FG_NESTED"
 exec sleep 60"#;
     let lost = every_call(&s, lost_answer());

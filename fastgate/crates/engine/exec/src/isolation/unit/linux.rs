@@ -23,7 +23,7 @@ impl Unit {
             Os::Target { slice } => {
                 let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
                     .map_err(io::Error::other)?;
-                let child = held::launch(prefix, command, &[], false)?;
+                let child = held::launch(prefix, command, &[], held::Place::Scope)?;
                 if let Err(why) = slice.producer_scope(child.id(), None) {
                     return Err(held::refuse(child, why));
                 }
@@ -32,7 +32,10 @@ impl Unit {
             Os::Group => {
                 let prefix = startup_prefix(None, marker, &[], Environment::default())
                     .map_err(io::Error::other)?;
-                held::hold(held::launch(prefix, command, &[], false)?, None)
+                held::hold(
+                    held::launch(prefix, command, &[], held::Place::Beside)?,
+                    None,
+                )
             }
             Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => Err(io::Error::other(
                 "a systemd unit takes work only in a target's slice",

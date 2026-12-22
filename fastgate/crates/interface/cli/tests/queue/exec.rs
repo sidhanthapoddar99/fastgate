@@ -703,6 +703,54 @@ fn a_repository_with_no_config_is_a_project_too() {
     );
 }
 
+/// fastgate names the manager's own runtime folder to systemd's clients. The payload of `queue exec`
+/// and a run's target must still see exactly what the caller had, a missing variable included.
+#[test]
+fn a_payload_gets_the_callers_runtime_folder_and_bus_unchanged() {
+    if crate::common::guard_off() {
+        return;
+    }
+    const SHOW: &str = r#"printf '%s|%s|%s' "${XDG_RUNTIME_DIR-unset}" "${DBUS_SESSION_BUS_ADDRESS-unset}" "${FASTGATE_GUARD_RUNTIME-gone}""#;
+    let s = sample();
+    let shown = s.home.path().join("shown");
+    s.write("show.sh", &format!("{SHOW} > '{}'\n", shown.display()));
+    s.write(
+        "fastgate.toml",
+        &crate::common::bounded("[target.t]\nrunner = 'command'\ncommand = ['sh', 'show.sh']\n"),
+    );
+    let bus = "unix:path=/payload/bus";
+    for (own, address) in [
+        (None, Some(bus)),
+        (Some(""), None),
+        (Some("/payload/runtime"), Some(bus)),
+    ] {
+        let runtime = own.unwrap_or("unset");
+        let run = |args: &[&str]| {
+            let mut cmd = s.command();
+            cmd.args(args);
+            for (name, value) in [
+                ("XDG_RUNTIME_DIR", own),
+                ("DBUS_SESSION_BUS_ADDRESS", address),
+            ] {
+                match value {
+                    Some(value) => cmd.env(name, value),
+                    None => cmd.env_remove(name),
+                };
+            }
+            assert_json_exit(&cmd.output().expect("fastgate runs"), 0)
+        };
+        let doc = run(&[
+            "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", SHOW,
+        ]);
+        let want = format!("{runtime}|{}|gone", address.unwrap_or("unset"));
+        assert_eq!(read_log(&doc, &doc["exec"]["output"]).trim(), want, "exec");
+        let doc = run(&["run", "--json", "--no-cache"]);
+        let seen = std::fs::read_to_string(&shown).unwrap_or_else(|e| panic!("{e}\n{doc}"));
+        // A run keeps the login session's variables, such as its bus, from every target.
+        assert_eq!(seen, format!("{runtime}|unset|gone"), "a target");
+    }
+}
+
 #[test]
 fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
     let s = sample();

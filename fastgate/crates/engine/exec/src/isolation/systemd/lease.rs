@@ -4,7 +4,7 @@
 //! command until it is stopped, so its CPU time is read whole after the command exits.
 
 use super::cgroup;
-use super::cgroup::manager::{self, keep_runtime, user_command};
+use super::cgroup::manager;
 use super::scope::name as units;
 use super::scope_kills;
 use fastgate_base::RunId;
@@ -108,7 +108,7 @@ impl Slice {
         write_cap: bool,
     ) -> Command {
         use std::os::unix::process::CommandExt;
-        let mut cmd = user_command("systemd-run");
+        let mut cmd = Command::new(fastgate_base::executable::program("systemd-run"));
         // Keep the launcher in its own process group so a process-group SIGKILL of the caller's
         // shell hits the starter without killing the launcher before it can retire target scopes.
         cmd.process_group(0);
@@ -133,19 +133,17 @@ impl Slice {
         if let Some(description) = description {
             cmd.arg(format!("--description={description}"));
         }
-        keep_runtime(&mut cmd);
+        manager::start_scope(&mut cmd);
         // `systemd-run --scope` injects a fresh `INVOCATION_ID` after fastgate cleaned its
         // environment. Remove it through bash (`exec -- "$@"`) before the launcher starts so
         // binary paths containing `=` or spaces never get parsed as assignments and bash does not
         // re-export `SHLVL`.
+        let script = format!(
+            "{}; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- \"$@\"",
+            manager::RESTORE_RUNTIME
+        );
         cmd.arg("--")
-            .args([
-                "/bin/bash",
-                "-p",
-                "-c",
-                "unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- \"$@\"",
-                "fastgate-launch",
-            ])
+            .args(["/bin/bash", "-p", "-c", &script, "fastgate-launch"])
             .args(launcher);
         cmd
     }

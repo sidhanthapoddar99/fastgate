@@ -31,7 +31,8 @@ pub(super) fn in_fallback(name: &str, test: impl FnOnce(&Path)) {
         .args(["--exact", name, "--nocapture"])
         .env(CHILD, name)
         .env(FOLDER, folder.path())
-        .env_remove("XDG_RUNTIME_DIR")
+        // A folder with no bus, so no manager can be reached.
+        .env("FG_TEST_MANAGER", folder.path())
         .output()
         .expect("fallback fixture ran");
     if let Ok(text) = std::fs::read_to_string(folder.path().join("helper")) {

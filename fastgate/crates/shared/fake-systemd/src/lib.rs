@@ -1,5 +1,6 @@
 //! A stand-in for the user's systemd bus, for tests. A program started with
-//! `XDG_RUNTIME_DIR` set to [`FakeSystemd::runtime`] reaches it through the standard addresses:
+//! `XDG_RUNTIME_DIR` set to [`FakeSystemd::runtime`] reaches it through the standard addresses, and
+//! a test build of fastgate only through [`MANAGER_ENV`], because it ignores that variable:
 //! `busctl` through the folder's `bus`, where the fake serves the bus itself, and `systemctl` and
 //! `systemd-run` through `systemd/private`, which leads to the real user manager. The fake
 //! forwards every call to the real user manager, except the calls a test's [`Rule`] answers,
@@ -16,11 +17,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+/// Names the runtime folder of the manager a test build of fastgate uses.
+pub const MANAGER_ENV: &str = "FG_TEST_MANAGER";
+
 /// A fake bus in a runtime folder. Dropping it removes what it put there, so later clients find
 /// no bus.
 pub struct FakeSystemd {
     dir: Folder,
-    env: [(&'static str, String); 2],
+    env: [(&'static str, String); 3],
     shared: Arc<serve::Shared>,
     // Without a real manager, a socket nobody serves still makes the folder look like a
     // manager's, so a client that only needs the bus finds this one.
@@ -63,7 +67,8 @@ impl FakeSystemd {
                 "DBUS_SESSION_BUS_ADDRESS",
                 format!("unix:path={runtime}/bus"),
             ),
-            ("XDG_RUNTIME_DIR", runtime),
+            ("XDG_RUNTIME_DIR", runtime.clone()),
+            (MANAGER_ENV, runtime),
         ];
         Ok(Self {
             dir,
@@ -80,7 +85,7 @@ impl FakeSystemd {
 
     /// What points a client at the fake: its runtime folder, and its bus for a client that
     /// would otherwise take the bus address it inherited.
-    pub fn env(&self) -> [(&str, &str); 2] {
+    pub fn env(&self) -> [(&str, &str); 3] {
         self.env
             .each_ref()
             .map(|(name, value)| (*name, value.as_str()))

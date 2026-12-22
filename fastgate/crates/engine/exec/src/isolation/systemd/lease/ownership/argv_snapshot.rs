@@ -3,8 +3,7 @@
 //! launcher runs in. Each is pinned for a fixed set of inputs in `argv_snapshot/<io>.txt`, one
 //! file per answer of "does the manager delegate `io`", because that answer adds a property.
 //! Live values (the call's remaining timeout and the manager's runtime folder) are masked. The
-//! caller's own `XDG_RUNTIME_DIR`, which `keep_runtime` passes on only when it differs from the
-//! manager's, depends on the test's environment and is left out. `FASTGATE_WRITE_GOLDEN=1`
+//! caller's own `XDG_RUNTIME_DIR`, which a scope carries past `systemd-run`, depends on the test's environment and is left out. `FASTGATE_WRITE_GOLDEN=1`
 //! writes the file again after a deliberate change.
 
 use super::*;
@@ -125,16 +124,15 @@ fn scope_call(command: &Command) -> String {
         crate::snapshot::manager_program(command.get_program())
     );
     for word in command.get_args() {
-        let word = word.to_string_lossy();
-        if word.starts_with("--setenv=XDG_RUNTIME_DIR=") {
-            continue;
-        }
-        let _ = writeln!(text, "word: {}", mask(&word));
+        let _ = writeln!(text, "word: {}", mask(&word.to_string_lossy()));
     }
     let mut envs: Vec<_> = command.get_envs().collect();
     envs.sort();
     for (name, value) in envs {
         let name = name.to_string_lossy();
+        if name == "FASTGATE_GUARD_RUNTIME" {
+            continue;
+        }
         match value {
             Some(value) => {
                 let _ = writeln!(
