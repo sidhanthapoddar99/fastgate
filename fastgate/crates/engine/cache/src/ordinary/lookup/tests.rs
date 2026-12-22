@@ -37,3 +37,46 @@ fn unchanged_files_that_answer_slowly_keep_the_pass() {
     assert_eq!(verify_artifacts(&root, &stamps, recorded), Ok(()));
     slow.join().unwrap();
 }
+
+/// One compiled file on a disk that does not answer, in the passes of more targets than there are
+/// workers. Each lookup after the first ends at once, and a target without that file keeps its
+/// pass.
+#[test]
+fn a_shared_file_without_an_answer_takes_one_worker_and_not_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
+    let kind = InputKind::CompiledBytes;
+    let stamps = Arc::new(Stamps::default());
+    let stamp = |name: &str| {
+        std::fs::write(root.join(name), name).unwrap();
+        declared_input(&root, root.join(name), kind).unwrap()
+    };
+    let (hung, sound) = (stamp("hung"), stamp("sound"));
+    let cell = stamps.cell(&root, root.join(hung.key().0), kind);
+    let (started, held) = mpsc::channel();
+    let (release, blocked) = mpsc::channel::<()>();
+    let answer = hung.clone();
+    let disk = std::thread::spawn(move || {
+        cell.get_or_init(|| {
+            let _ = started.send(());
+            let _ = blocked.recv();
+            Ok(answer)
+        });
+    });
+    held.recv().unwrap();
+    let limit = Duration::from_secs(1);
+    let began = std::time::Instant::now();
+    for _ in 0..6 {
+        let why = verify_within(&root, &stamps, vec![hung.clone()], limit).unwrap_err();
+        assert!(
+            why.contains("hung\" (") && why.contains("no answer in 1 s"),
+            "{why}"
+        );
+    }
+    assert!(began.elapsed() < limit * 3, "{:?}", began.elapsed());
+    assert_eq!(verify_within(&root, &stamps, vec![sound], limit), Ok(()));
+    // The answer that came late counts for the lookups after it.
+    drop(release);
+    disk.join().unwrap();
+    assert_eq!(verify_within(&root, &stamps, vec![hung], limit), Ok(()));
+}

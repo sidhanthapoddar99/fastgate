@@ -84,9 +84,33 @@ fn a_list_behind_workers_that_all_hang_does_not_wait_for_ever() {
     for caller in hung {
         assert!(matches!(caller.join().unwrap(), Err(Ended::Silent(_))));
     }
-    let ended = pool.each(&list(1), LIMIT, |_, _| Ok(())).unwrap_err();
-    assert!(matches!(ended, Ended::Silent(None)), "{ended:?}");
+    // The next lists know it at once, and leave nothing behind for the workers.
+    let began = Instant::now();
+    for _ in 0..20 {
+        let items = list(1);
+        let ended = pool.each(&items, LIMIT, |_, _| Ok(())).unwrap_err();
+        assert!(matches!(ended, Ended::Silent(None)), "{ended:?}");
+        assert_eq!(Arc::strong_count(&items), 1, "the list was queued");
+    }
+    assert!(began.elapsed() < LIMIT * 5, "{:?}", began.elapsed());
+    // Once the workers have their answers, they serve again.
     drop(release);
+    while lock(&pool.workers).busy > 0 {
+        thread::yield_now();
+    }
+    assert!(pool.each(&list(1), LIMIT, |_, _| Ok(())).is_ok());
+}
+
+/// A list that comes while all workers wait has only the rest of their time to wait.
+#[test]
+fn a_new_list_waits_for_a_worker_only_while_one_can_still_come() {
+    let now = Instant::now();
+    let answered = now - LIMIT / 3;
+    let wait = |busy, now| Workers { busy, answered }.wait(LIMIT, now);
+    assert_eq!(wait(WORKERS - 1, now), Some(now + LIMIT));
+    assert_eq!(wait(WORKERS - 1, now + LIMIT), Some(now + LIMIT * 2));
+    assert_eq!(wait(WORKERS, now), Some(answered + LIMIT));
+    assert_eq!(wait(WORKERS, answered + LIMIT), None);
 }
 
 #[test]
