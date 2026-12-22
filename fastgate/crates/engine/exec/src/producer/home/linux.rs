@@ -197,10 +197,7 @@ impl LinuxHome {
             return Ok(());
         };
         let began = Instant::now();
-        let scope = slice
-            .prepare(None)
-            .and_then(|()| slice.start_scope(pid))
-            .map_err(std::io::Error::other)?;
+        let scope = slice.place(pid).map_err(std::io::Error::other)?;
         let deadline = deadline.map(|at| crate::process::drain::later(at, began.elapsed()));
         if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");

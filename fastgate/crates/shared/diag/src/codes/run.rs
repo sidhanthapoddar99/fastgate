@@ -337,7 +337,9 @@ warning names both. To choose another release on purpose, write it in the projec
 `env = { RUSTUP_TOOLCHAIN = \"1.99.1\" }` in a target, or `pass-env = [\"RUSTUP_TOOLCHAIN\"]` under \
 `[cache]`, which lets the shell choose for the whole project, as a CI matrix does. Where the pinned \
 release cannot take its place, such as with `RUSTC` set in the shell, the message says which release \
-the tests built with. The warning never changes the exit code.",
+the tests built with. It says that the Rust is not known when `rustc -vV` failed or gave no answer in \
+time, as a version manager's shim can, and no rustup was found to start the pinned one: the result can \
+then stand for another release. The warning never changes the exit code.",
     next: Some("rustup show active-toolchain"),
 };
 

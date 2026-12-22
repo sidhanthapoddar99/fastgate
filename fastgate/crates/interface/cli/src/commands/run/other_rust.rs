@@ -1,9 +1,9 @@
 //! What a result says of a Rust other than the one the project pins: the shell's, which the pinned
-//! one replaced, or one that still built the tests.
+//! one replaced, one that still built the tests, or one that did not say what it is.
 
 use fastgate_diag::{Diagnostic, codes::run::OTHER_COMPILER};
 use fastgate_lang_rust::pinned::{Aside, VARIABLE, can_differ, project_chooses};
-use fastgate_lang_rust::toolchain;
+use fastgate_lang_rust::toolchain::{self, Answer};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_workspace::config::{Loaded, Run, RunKind};
 use std::collections::BTreeMap;
@@ -23,8 +23,10 @@ pub(in crate::commands) fn find(
     answered: &Answered,
 ) -> Vec<Said> {
     let config = &loaded.config;
-    let runs = targets.iter().filter_map(|name| {
-        let run = config.runs.get(name)?;
+    // A target of `parts` starts nothing itself.
+    let leaves = super::machine::selected_leaves(config, targets);
+    let runs = leaves.filter_map(|(name, _)| {
+        let run = &config.runs[name];
         (starts_cargo(run) && !project_chooses(config, run)).then_some((name, run))
     });
     let runs: Vec<_> = runs.collect();
@@ -37,20 +39,30 @@ pub(in crate::commands) fn find(
     }
     let (mut asked, mut judged) = (BTreeMap::new(), BTreeMap::new());
     let mut found = BTreeMap::<(String, String), Vec<&str>>::new();
+    let mut unknown = BTreeMap::<String, Vec<&str>>::new();
     for (name, run) in runs {
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
-        let compiler = match answered.compilers.get(name) {
-            Some(said) => Some(said.as_str()),
-            None if can_differ(pinned, cwd, run) => ask(&mut asked, cwd, run),
-            None => None,
+        let said = match answered.compilers.get(name) {
+            Some(said) => said,
+            None if can_differ(pinned, cwd, run) => match ask(&mut asked, cwd, run) {
+                Some(Answer::Version(said)) => said,
+                Some(Answer::Unknown) => {
+                    let pinned = toolchain::pin(cwd).unwrap_or_default();
+                    unknown.entry(pinned).or_default().push(name);
+                    continue;
+                }
+                // The run stops on a toolchain that is not installed.
+                Some(Answer::Nothing) | None => continue,
+            },
+            None => continue,
         };
-        let Some(said) = compiler else { continue };
         let judged = judged.entry((cwd, said.to_owned()));
         if let Some(pair) = judged.or_insert_with(|| toolchain::off_pin(cwd, said)) {
             found.entry(pair.clone()).or_default().push(name);
         }
     }
-    found.iter().map(kept).collect()
+    let found = found.iter().map(kept);
+    found.chain(unknown.iter().map(not_known)).collect()
 }
 
 fn starts_cargo(run: &Run) -> bool {
@@ -61,17 +73,16 @@ fn starts_cargo(run: &Run) -> bool {
     }
 }
 
-type Asked<'a> = BTreeMap<(PathBuf, &'a BTreeMap<String, String>), Option<String>>;
+type Asked<'a> = BTreeMap<(PathBuf, &'a BTreeMap<String, String>), Answer>;
 
 /// What the compiler of `run` says, asked once for each folder and set of variables. A `wrap` can
 /// choose any compiler, and only the target's own start runs it.
-fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> Option<&'m str> {
+fn ask<'m, 'a>(asked: &'m mut Asked<'a>, cwd: &Path, run: &'a Run) -> Option<&'m Answer> {
     if !run.wrap.is_empty() {
         return None;
     }
     let said = asked.entry((cwd.to_owned(), &run.env));
-    said.or_insert_with(|| toolchain::compiler(cwd, &run.env))
-        .as_deref()
+    Some(said.or_insert_with(|| toolchain::ask_compiler(cwd, &run.env)))
 }
 
 /// The pinned Rust ran in place of the shell's.
@@ -97,9 +108,31 @@ fn replaced(aside: &Aside) -> Said {
     }
 }
 
+/// The names of `targets`, for a message.
+fn names(targets: &[&str]) -> String {
+    let named: Vec<_> = targets.iter().map(|name| format!("`{name}`")).collect();
+    named.join(", ")
+}
+
+/// Nobody can say which Rust builds `targets`, and the pinned one could not take its place.
+fn not_known((pinned, targets): (&String, &Vec<&str>)) -> Said {
+    let warning = Diagnostic::warning(
+        &OTHER_COMPILER,
+        format!(
+            "it is not known which Rust builds {}, because `rustc -vV` failed or gave no answer in \
+             time, as a version manager's shim can. The project's rust-toolchain.toml pins {pinned}, \
+             and this result can stand for another release",
+            names(targets)
+        ),
+    );
+    Said {
+        warning,
+        words: format!("unknown Rust, {pinned} is pinned"),
+    }
+}
+
 /// Another Rust built `targets`, because the pinned one could not take its place.
 fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
-    let named: Vec<_> = targets.iter().map(|name| format!("`{name}`")).collect();
     let set = |name: &&&str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     let chose = match ["RUSTC", "CARGO_BUILD_RUSTC", VARIABLE].iter().find(set) {
         Some(name) => {
@@ -113,7 +146,7 @@ fn kept(((pinned, used), targets): (&(String, String), &Vec<&str>)) -> Said {
         format!(
             "{} built with Rust {used}, and the project's rust-toolchain.toml pins {pinned}: \
              {chose}. This result says nothing about {pinned}, which Clippy and rustfmt use",
-            named.join(", ")
+            names(targets)
         ),
     );
     Said {

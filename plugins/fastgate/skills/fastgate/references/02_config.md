@@ -1020,7 +1020,7 @@ From 0.3.4, the test programs that the built-in Rust runner starts itself also g
 
 ### Which Rust a run uses
 
-From 0.6.2, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both. To test another release on purpose:
+From 0.6.2, the release that `rust-toolchain.toml` pins, for the tests, the steps and every other Cargo call, whatever the shell chose with `RUSTUP_TOOLCHAIN`, a `rustup override` or mise. When the shell chose another, one FG6045 names both, if a selected target or one of its `parts` is a Rust target or has a `command` that starts with `cargo`. To test another release on purpose:
 
 ```toml
 # .fastgate/boundaries/<name>.toml: one target on another release
@@ -1036,6 +1036,7 @@ pass-env = ["RUSTUP_TOOLCHAIN"]
 ```
 
 - Without that `pass-env` line, every job of such a matrix tests the pinned release and is green for that one alone.
+- Cargo that a script or a step calls, such as `command = ["sh", "-c", "cargo test"]`, uses the pinned release too. When no other selected target calls Cargo directly, nothing says that the shell chose another.
 - A pin is a release, such as `1.100` or `1.100.0`, or a channel of one day, such as `nightly-2026-12-01`. With `channel = "stable"` or no file, the shell chooses as before.
 - A repository whose Rust targets do not all pin the same release keeps the shell's choice. FG6045 then names each target that another release built.
 - Clippy and rustfmt always use the pinned release.

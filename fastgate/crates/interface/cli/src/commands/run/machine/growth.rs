@@ -11,10 +11,15 @@ use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Lease;
 use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
 use fastgate_run::machine::Allowance;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 
-/// Ends the thread that grows the run, however its targets end.
-struct Ends(mpsc::Sender<Told>);
+/// Ends the thread that grows the run, however its targets end. The run's result waits for that
+/// thread, so the flag ends a look that is under way, and the word wakes a thread that waits.
+struct Ends<'a> {
+    told: mpsc::Sender<Told>,
+    ended: &'a AtomicBool,
+}
 
 enum Told {
     /// Another run started, ended or changed what it holds.
@@ -23,9 +28,10 @@ enum Told {
     Ended,
 }
 
-impl Drop for Ends {
+impl Drop for Ends<'_> {
     fn drop(&mut self) {
-        let _ = self.0.send(Told::Ended);
+        self.ended.store(true, Ordering::Release);
+        let _ = self.told.send(Told::Ended);
     }
 }
 
@@ -62,13 +68,14 @@ impl Reserved {
             own: self.width,
             wanted,
         };
+        let ended = &AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let ends = Ends(send);
+            let ends = Ends { told: send, ended };
             // Without a thread for it the run only keeps the width it has.
             let _ = std::thread::Builder::new()
                 .name("fastgate growth".into())
                 .spawn_scoped(scope, move || {
-                    grows.until_ended(&receive, Spare::new(run.clone()));
+                    grows.until_ended(&receive, ended, Spare::new(run.clone()));
                 });
             let out = targets();
             drop(ends);
@@ -103,12 +110,15 @@ struct Grows<'a> {
 impl Grows<'_> {
     /// Takes what is free at each word of `told` and lends it to the target, until the run ends.
     /// The target gives back what `spare` lent it once that is dropped, so it lives as long.
-    fn until_ended(self, told: &mpsc::Receiver<Told>, mut spare: Spare) {
+    fn until_ended(self, told: &mpsc::Receiver<Told>, ended: &AtomicBool, mut spare: Spare) {
         let (mut width, mut allowance) = (self.own, self.allowance);
         let most = self.wanted.min(self.events.ceiling());
-        while next(told, width < most) {
+        let runs = || !ended.load(Ordering::Acquire);
+        while next(told, ended, width < most) {
             let before = self.lease.runner_memory();
-            width = self.events.grow(self.lease, width, self.wanted);
+            width = self
+                .events
+                .grow_while(self.lease, width, self.wanted, &runs);
             let more = self.lease.runner_memory().saturating_sub(before);
             let raised = allowance.raised(more, width);
             if more > 0 && self.turns.raise(raised).is_ok() {
@@ -119,12 +129,34 @@ impl Grows<'_> {
     }
 }
 
-/// Waits until it is worth another look, or gives `false` once the run ended. A run that is `short`
-/// of threads looks again without a word too.
-fn next(told: &mpsc::Receiver<Told>, short: bool) -> bool {
+/// Waits until it is worth another look, or gives `false` once the run's targets `ended`: a change
+/// that was told before their end and not looked at yet gets no look. A run that is `short` of
+/// threads looks again without a word too.
+fn next(told: &mpsc::Receiver<Told>, ended: &AtomicBool, short: bool) -> bool {
     let word = match short {
         true => told.recv_timeout(LOOKS_AGAIN),
         false => told.recv().map_err(RecvTimeoutError::from),
     };
-    matches!(word, Ok(Told::Capacity) | Err(RecvTimeoutError::Timeout))
+    let look = matches!(word, Ok(Told::Capacity) | Err(RecvTimeoutError::Timeout));
+    look && !ended.load(Ordering::Acquire)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_told_before_the_end_and_not_looked_at_yet_gets_no_look() {
+        let (told, receive) = mpsc::channel();
+        let ended = &AtomicBool::new(false);
+        let ends = Ends {
+            told: told.clone(),
+            ended,
+        };
+        told.send(Told::Capacity).unwrap();
+        assert!(next(&receive, ended, true));
+        told.send(Told::Capacity).unwrap();
+        drop(ends);
+        assert!(!next(&receive, ended, true));
+    }
 }

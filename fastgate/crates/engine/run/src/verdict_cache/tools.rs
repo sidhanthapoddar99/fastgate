@@ -39,7 +39,7 @@ const MAX_BYTES: u64 = 32 << 20;
 
 /// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
 /// starts nothing here. Every other reason says the question itself failed.
-pub(super) const NO_ANSWER: &str = "did not succeed";
+pub(crate) const NO_ANSWER: &str = "did not succeed";
 
 /// Asks a version manager through `ask` which file it starts for `name` in `cwd`: `None` when it
 /// ran to its end and starts none there, an error when the question itself failed.
@@ -64,7 +64,16 @@ pub fn ask_managers<'a>(
     cwd: &'a Path,
     env: &'a BTreeMap<String, String>,
 ) -> impl Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a {
-    move |manager, name| manager_choice((manager, name), cwd, |query| run(query, env, LIMIT))
+    ask_managers_within(cwd, env, LIMIT)
+}
+
+/// As [`ask_managers`], with at most `limit` for each manager.
+pub(crate) fn ask_managers_within<'a>(
+    cwd: &'a Path,
+    env: &'a BTreeMap<String, String>,
+    limit: Duration,
+) -> impl Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a {
+    move |manager, name| manager_choice((manager, name), cwd, |query| run(query, env, limit))
 }
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);

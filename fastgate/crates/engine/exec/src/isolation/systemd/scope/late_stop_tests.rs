@@ -19,7 +19,7 @@ fn stops(folder: &Path, limit: Duration) -> [Result<(), String>; 2] {
     let run = RunSlice::start_until(&id, None, start, |_| Ok(())).expect("a run's slice");
     std::fs::write(folder.join("unit"), &run.name).expect("name the slice");
     let target = run.target(0);
-    target.prepare(None).expect("the target's slice");
+    target.prepare(start).expect("the target's slice");
     let ended = target.kill_until(Instant::now() + limit);
     [
         ended.map(drop).map_err(|e| e.to_string()),

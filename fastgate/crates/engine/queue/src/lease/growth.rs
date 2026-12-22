@@ -18,7 +18,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A run that could use more threads looks again after this long without an event. A program that
 /// is no run ends or goes idle without a word to the queue, and what it leaves is free as well.
@@ -145,11 +145,29 @@ impl CapacityEvents {
     /// release event or the initial subscription. A queue that cannot be read or told now only
     /// keeps the run on that width.
     pub fn grow(&self, lease: &Lease, width: u32, wanted: u32) -> u32 {
-        self.grown(lease, width, wanted).unwrap_or(width)
+        self.grow_while(lease, width, wanted, &|| true)
+    }
+
+    /// As [`CapacityEvents::grow`], but the wait for the lock ends as soon as `runs` says that the
+    /// work has ended.
+    pub fn grow_while(
+        &self,
+        lease: &Lease,
+        width: u32,
+        wanted: u32,
+        runs: &dyn Fn() -> bool,
+    ) -> u32 {
+        self.grown(lease, width, wanted, runs).unwrap_or(width)
     }
 
     /// Existing waiters go first. Every check and the new width commit share one lock.
-    fn grown(&self, lease: &Lease, width: u32, wanted: u32) -> Result<u32> {
+    fn grown(
+        &self,
+        lease: &Lease,
+        width: u32,
+        wanted: u32,
+        runs: &dyn Fn() -> bool,
+    ) -> Result<u32> {
         self.pending.store(false, Ordering::Release);
         let ceiling = wanted.min(self.ceiling);
         if width >= ceiling || self.registration != lease.registration() {
@@ -157,7 +175,12 @@ impl CapacityEvents {
         }
         self.ask_again(lease);
         let store = &lease.store;
-        let admission = store.admission()?;
+        let check = || match runs() {
+            true => Ok(()),
+            false => Err(crate::store::unknown(lease.run(), "its work has ended")),
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        let admission = store.admission_until_checked(end, &check)?;
         let registration = lease.registration();
         let mut record = store.registered_launch(&registration)?;
         if record.registered != Some(registration.seq)
