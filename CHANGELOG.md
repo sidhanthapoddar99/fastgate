@@ -5,7 +5,7 @@
 Gate
 
 - **Two agent sessions with different private folders on `PATH` share the passes of lint, format and typecheck units.** Such a folder is one fastgate never opens, for example one under `.cswap`. The tools of these units now get the `PATH` that tests already get: without such folders, and without missing, empty and repeated ones. Before, the first gate of a second session ran them all again: 3.3 s instead of 0.4 s on vite. Each of these units runs once more after the update.
-- When only such a folder holds the program that one of these units starts first, the unit ends with exit 3 and names the folder. Before, it ended with "the native launch inputs could not be verified", or ran without keeping a pass.
+- **A lint, format or typecheck unit whose program lies in such a folder now runs.** It starts the same program as your shell, keeps no pass, and one warning (FG9002) names the folder. Before, it ended with exit 3 and "the native launch inputs could not be verified".
 
 Speed
 

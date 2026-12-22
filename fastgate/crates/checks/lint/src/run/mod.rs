@@ -18,6 +18,7 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,7 @@ pub use build_dir::{BuildDirFault, build_dir};
 pub(crate) use build_dir::{located, unique, unit_folder};
 pub use build_reads::BuildReads;
 use fastgate_exec::process::capture::WorkCheck;
+pub use launch::Unseen;
 pub use report_budget::{ReportBudget, ReportLimits};
 
 /// The launcher and the tool of one launch, by the files they were found at.
@@ -48,6 +50,8 @@ pub use report_budget::{ReportBudget, ReportLimits};
 pub struct Bound<'a> {
     pub launcher: Option<&'a Path>,
     pub tool: &'a Path,
+    /// The search path every call gets instead of the one other tools get.
+    pub search: Option<&'a OsStr>,
 }
 
 /// Containment and the live machine check from an enclosing lease.

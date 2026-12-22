@@ -378,7 +378,8 @@ fn asked((root, bun): (&Path, &Path), dir: &Path, words: &[&str]) -> Result<Stri
         .chain(words.iter().copied())
         .map(str::to_owned)
         .collect();
-    let command = crate::process::command(&argv, (root, dir), |_| {})
+    let search = fastgate_base::search_path::own(root).map_err(str::to_owned)?;
+    let command = crate::process::command(&argv, (search.as_deref(), dir), |_| {})
         .map_err(|_| "Bun did not start".to_owned())?;
     let out = crate::process::run(&command, 1, PATIENCE, crate::run::Control::default()).map_err(
         |failed| match failed {

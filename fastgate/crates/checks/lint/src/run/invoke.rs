@@ -124,7 +124,16 @@ fn command(
     }
     argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, ctx, env, toolchain);
-    process::command(&argv, (ctx.root, &cwd), configure).map_err(|f| failed(unit, f))
+    let own;
+    let search = match ctx.control.bound.and_then(|bound| bound.search) {
+        Some(search) => Some(search),
+        None => {
+            own = fastgate_base::search_path::own(ctx.root)
+                .map_err(|why| failed(unit, Failed::Start(why.into())))?;
+            own.as_deref()
+        }
+    };
+    process::command(&argv, (search, &cwd), configure).map_err(|f| failed(unit, f))
 }
 
 /// Names in `argv` the files that the unit's launch was bound to, so no call looks its program up
@@ -144,6 +153,7 @@ fn name_files(unit: &Unit, ctx: &Ctx<'_>, cwd: &Path, argv: &mut [String]) -> Re
             Bound {
                 launcher: found.0.as_deref(),
                 tool: &found.1,
+                search: None,
             }
         }
     };
@@ -451,6 +461,7 @@ mod tests {
                 bound: Some(Bound {
                     launcher: None,
                     tool: &bound,
+                    search: None,
                 }),
                 ..Control::default()
             },
@@ -511,6 +522,7 @@ mod tests {
                 bound: Some(Bound {
                     launcher: None,
                     tool: Path::new("/bin/sh"),
+                    search: None,
                 }),
                 ..Control::default()
             },

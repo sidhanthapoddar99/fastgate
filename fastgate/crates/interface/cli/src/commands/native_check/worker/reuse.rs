@@ -7,11 +7,13 @@ use crate::commands::run::{cap_clear, refusal};
 use fastgate_base::RunId;
 use fastgate_base::env::{LAUNCHER_STRIPPED_NAMES, fold_name};
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::search_path;
 use fastgate_cache::declared::Opens;
 use fastgate_diag::Diagnostic;
+use fastgate_diag::codes::lint::TOOL_MISSING;
 use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_lint::inputs::snapshot::Snapshot;
-use fastgate_lint::run::{Basis, basis};
+use fastgate_lint::run::{Basis, Unseen, basis};
 use fastgate_lint::{Job, Scope};
 use fastgate_queue::Lease;
 use fastgate_queue::launch::OWN_TMPDIR;
@@ -49,6 +51,8 @@ pub(super) struct Ground<'a> {
     checks: BTreeMap<String, Check>,
     /// Those of `checks` that are a build, whose passes need what the build says it read.
     builds: BTreeSet<String>,
+    /// The checks that keep no pass, because fastgate never opens a program they start.
+    unseen: BTreeMap<String, Unseen>,
     environment: BTreeMap<String, String>,
     languages: Languages<'a>,
     dir: Folder,
@@ -140,7 +144,7 @@ impl<'a> Ground<'a> {
         match loaded.config.reuse {
             Reuse::Nothing => None,
             _ => Self::over(loaded, jobs, observed, scope, repo)
-                .filter(|ground| !ground.checks.is_empty()),
+                .filter(|ground| !(ground.checks.is_empty() && ground.unseen.is_empty())),
         }
     }
 
@@ -159,6 +163,7 @@ impl<'a> Ground<'a> {
             loaded: loaded.clone(),
             checks: BTreeMap::new(),
             builds: BTreeSet::new(),
+            unseen: BTreeMap::new(),
             environment: environment.unwrap_or_default(),
             languages: Languages::new(),
             dir: Folder::open_private(&scope.home.project_dir(Area::Logs, scope.project).ok()?.0)
@@ -171,9 +176,11 @@ impl<'a> Ground<'a> {
             exclude: repo.common_dir().ok()?.join("info/exclude"),
             repo: repo.clone(),
         };
-        let whole = |job: &&Job<'_>| keyable && matches!(job.scope, Scope::Full);
+        let whole = |job: &&Job<'_>| matches!(job.scope, Scope::Full);
         for job in jobs.iter().filter(whole) {
-            ground.add(job, observed);
+            if let Some(basis) = ground.basis(job, observed).filter(|_| keyable) {
+                ground.add(job, observed, basis);
+            }
         }
         Some(ground)
     }
@@ -229,38 +236,72 @@ impl<'a> Ground<'a> {
         }
     }
 
-    fn add(&mut self, job: &Job<'_>, observed: &Observation) {
+    /// What a pass of `job` rests on, when it may keep one.
+    fn basis(&mut self, job: &Job<'_>, observed: &Observation) -> Option<Basis> {
         let name = &job.unit.name;
         let definition = self.loaded.project.target.get(name);
         if definition.is_some_and(|unit| unit.value.cache_inputs == CacheInputs::Never) {
-            return;
+            return None;
         }
+        let configs = observed.baseline().configs.get(name)?;
+        match basis(job.unit, &self.loaded.root, configs) {
+            Ok(basis) => basis,
+            Err(unseen) => {
+                self.unseen.insert(name.clone(), unseen);
+                None
+            }
+        }
+    }
+
+    /// One warning for each folder that costs checks their passes.
+    pub(super) fn warnings(&self) -> impl Iterator<Item = Diagnostic> {
+        let mut folders = BTreeMap::<&Path, (BTreeSet<String>, BTreeSet<String>)>::new();
+        for (unit, Unseen { folder, program }) in &self.unseen {
+            let (units, programs) = folders.entry(folder).or_default();
+            units.insert(format!("`{unit}`"));
+            programs.extend(program.as_ref().map(|program| format!("`{program}`")));
+        }
+        let joined = |names: BTreeSet<String>| names.into_iter().collect::<Vec<_>>().join(", ");
+        folders.into_iter().map(move |(folder, (units, programs))| {
+            let programs = match programs.is_empty() {
+                true => "programs".to_owned(),
+                false => joined(programs),
+            };
+            let what = format!(
+                "{}: no pass is kept, so each run checks again. {programs} started from `{}`, and {}. {}",
+                joined(units),
+                folder.display(),
+                search_path::never_opened(folder),
+                search_path::RENAME,
+            );
+            Diagnostic::warning(&TOOL_MISSING, what)
+        })
+    }
+
+    fn add(&mut self, job: &Job<'_>, observed: &Observation, mut basis: Basis) {
+        let name = &job.unit.name;
         let root = &self.loaded.root;
-        let configs = observed.baseline().configs.get(name);
-        let basis = configs.and_then(|configs| basis(job.unit, root, configs));
-        if let Some(mut basis) = basis {
-            if basis.reads.git_ignores {
-                // Its absence counts too, so one that appears during the check keeps no pass.
-                basis.files.push(self.exclude.clone());
-            }
-            let own_files = basis.reads.own_files.then(|| {
-                let prefix = Path::new(&self.repo.prefix);
-                let files = observed.baseline().units.get(name).into_iter().flatten();
-                let files = files.map(|file| prefix.join(file));
-                let endings = std::mem::take(&mut basis.reads.endings);
-                let counts = |file: &PathBuf| {
-                    let ending = file.extension().and_then(|ending| ending.to_str());
-                    endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
-                };
-                files.filter(counts).collect()
-            });
-            if basis.reads.builds {
-                self.builds.insert(name.clone());
-            }
-            let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
-            self.loaded.config.runs.insert(name.clone(), run);
-            self.checks.insert(name.clone(), check);
+        if basis.reads.git_ignores {
+            // Its absence counts too, so one that appears during the check keeps no pass.
+            basis.files.push(self.exclude.clone());
         }
+        let own_files = basis.reads.own_files.then(|| {
+            let prefix = Path::new(&self.repo.prefix);
+            let files = observed.baseline().units.get(name).into_iter().flatten();
+            let files = files.map(|file| prefix.join(file));
+            let endings = std::mem::take(&mut basis.reads.endings);
+            let counts = |file: &PathBuf| {
+                let ending = file.extension().and_then(|ending| ending.to_str());
+                endings.is_empty() || ending.is_some_and(|ending| endings.contains(&ending))
+            };
+            files.filter(counts).collect()
+        });
+        if basis.reads.builds {
+            self.builds.insert(name.clone());
+        }
+        let (run, check) = keyed(basis, job.unit.cwd(root), own_files);
+        self.loaded.config.runs.insert(name.clone(), run);
+        self.checks.insert(name.clone(), check);
     }
 
     fn verdicts(&self) -> Option<verdict_cache::Run<'_>> {

@@ -68,6 +68,12 @@ pub(crate) fn stamp(
 ) -> invoke::Result<String> {
     let mut all = Sha256::new();
     all.update(format!("{unit:?}\0{extra}"));
+    // Another copy of the tool must not build on what one that fastgate never opens has left.
+    let private = ctx
+        .control
+        .bound
+        .is_some_and(|bound| bound.search.is_some());
+    all.update(if private { "\0private" } else { "" });
     for config in &watch.configs {
         let text = regular::read(&ctx.root.join(config), crate::tools::chains::MAX_CONFIG)
             .map_err(|_| invoke::unreadable(unit, &format!("could not read `{config}`")))?;

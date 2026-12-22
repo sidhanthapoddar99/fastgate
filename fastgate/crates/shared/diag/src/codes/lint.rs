@@ -23,7 +23,9 @@ pub const TOOL_MISSING: Code = Code {
     title: "a tool's program could not be started",
     explain: "fastgate runs each unit's tool from the unit's `tool` launcher, in the unit's root \
 folder. The program was not found or could not start, so the unit was not checked. Install the \
-project's tools, such as with its own setup command, and run again.",
+project's tools, such as with its own setup command, and run again. As a warning it names a folder \
+that fastgate never opens, since its path holds a name such as `.env`. The unit ran a program from \
+there, but fastgate keeps no pass of it, so each run checks again. Rename the folder.",
     next: Some("fastgate config show"),
 };
 
