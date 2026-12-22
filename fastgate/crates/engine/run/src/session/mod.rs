@@ -36,7 +36,7 @@ use crate::contract::{BuilderCompiler, CasePriority, Filter, ToolReplay};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::skips::SkipList;
-use crate::verdict::{Judged, TargetStatus};
+use crate::verdict::{CaseStatus, Judged, TargetStatus};
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Code, Diagnostic, codes::run as code};
@@ -770,10 +770,19 @@ fn launch(
     };
     mark(cache.as_deref_mut(), verdict_cache::Mark::Start);
     let leaf = start(req, t, stage, cache.as_deref_mut());
-    if leaf.report.ran_red() {
+    if ended_red(&leaf.report) {
         mark(cache, verdict_cache::Mark::Red);
     }
     leaf
+}
+
+/// Whether a target that was launched ended red: it did not end green, whatever the fault. Two ends
+/// say nothing of its tests: a filter that matched none of them, and a stop of the whole run. A
+/// failed case counts in both.
+fn ended_red(report: &TargetReport) -> bool {
+    let failed = |case: &Judged| case.status == CaseStatus::Failed;
+    let green = report.status == TargetStatus::Passed;
+    report.cases.iter().any(failed) || !(green || report.filter_missed || owned::stopping())
 }
 
 /// Starts `t` fresh in the environment its key holds.

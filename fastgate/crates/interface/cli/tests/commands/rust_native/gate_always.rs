@@ -26,6 +26,11 @@ impl Always {
     /// The same project, whose units first run `ask`, where `{at}` is the folder outside, and a
     /// script of `lines`.
     fn asking(ask: &str, lines: &str) -> Self {
+        Self::needing("", "", (ask, lines))
+    }
+
+    /// The same project again, with the lines `needs` in each unit and `steps` after them.
+    fn needing(needs: &str, steps: &str, (ask, lines): (&str, &str)) -> Self {
         let outside = tempfile::tempdir().unwrap();
         let at = outside.path().display();
         let unit = |name: &str, more: &str| {
@@ -33,10 +38,11 @@ impl Always {
                 "\n[target.{name}]\nboundary = 'lane-style'\nrunner = 'command'\n{more}command = ['/bin/sh', '-c', 'echo ran >> {at}/{name}; test ! -e {at}/red']\ncache-inputs = 'never'\n"
             )
         };
-        let units = unit("scan", "rung = 'check'\n") + &unit("probe", "");
+        let units = unit("scan", &format!("rung = 'check'\n{needs}")) + &unit("probe", needs);
         let ask = ask.replace("{at}", &at.to_string());
         let units = units.replace("'echo ran", &format!("'{ask}echo ran"));
-        let sample = stored(&units);
+        let steps = steps.replace("{at}", &at.to_string());
+        let sample = stored(&(units + &steps));
         sample.write(".gitignore", "target/\nprivate/\n");
         sample.write("private/list.txt", "one\n");
         sample.write("ask.sh", lines);

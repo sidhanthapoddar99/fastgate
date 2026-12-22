@@ -9,12 +9,15 @@
 //! first process, its build included, and that ends the older passes of this checkout. Only a green
 //! end stores a new one, and only while that mark is still the last. So a run that is stopped,
 //! killed or never reports leaves no pass, whatever the cause. A target that never started, as in a
-//! run that waits for its turn, keeps its pass. A red end is marked by the target's name alone and
-//! ends the passes of every checkout.
+//! run that waits for its turn, keeps its pass. Any other end than a green one is marked by the
+//! target's name alone and ends the passes of every checkout, and so is a step it needs that
+//! failed.
 //!
-//! Two limits are accepted. A mark is not flushed to the disk, so a power cut in the second after a
+//! Three limits are accepted. A mark is not flushed to the disk, so a power cut in the second after a
 //! start can lose it. And a run that is stopped after a failed case, but before its target ended,
 //! ends only the pass of its own checkout: that of another one stands on a green run of its own.
+//! Where the store can be read but not written, a mark is lost and the old pass still answers,
+//! because a full disk must not stop every run.
 
 use super::snapshot::{Snapshot, until};
 use super::{Run, VerdictKey};
@@ -43,7 +46,7 @@ pub enum Always {
 pub enum Mark {
     /// Its first process is about to start.
     Start,
-    /// It ended red.
+    /// It ended, and not green.
     Red,
 }
 

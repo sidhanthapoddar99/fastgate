@@ -424,7 +424,7 @@ Any of these makes the target run again:
 
 - a change of any file in the checkout, also one that no target names, and of any ignored file, by its size, time or mode. Only what `.fastignore` leaves out does not count;
 - a change in Git's own state: a commit, a branch or a tag, also one made in another worktree, a setting, an attributes file, a new Git version;
-- a red run of the target, in any worktree and by any command;
+- a red run of the target or of a step it needs, in any worktree and by any command;
 - any other start of the target in this checkout, also one that was stopped or killed, or a green `fastgate run`. The old result goes before the target's first process starts, and only a green gate keeps a new one. A run stopped while it still waits in the queue started nothing, so the result stays;
 - another fastgate program, or 24 hours. A reuse does not start the 24 hours again.
 

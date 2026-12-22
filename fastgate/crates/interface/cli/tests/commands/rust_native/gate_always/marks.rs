@@ -4,7 +4,7 @@ use super::{Always, fs, kept};
 use crate::common::busy::{Busy, piped, tickets, until};
 use crate::common::interrupt::{interrupt_when, output_within};
 use crate::common::{assert_json_exit, git};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
@@ -23,7 +23,7 @@ impl Held {
         Self(Always::asking("sh ask.sh {at}; ", LINES))
     }
 
-    fn mark(&self, name: &str) -> std::path::PathBuf {
+    fn mark(&self, name: &str) -> PathBuf {
         self.0.outside.path().join(name)
     }
 
@@ -35,6 +35,15 @@ impl Held {
         fs::remove_file(held).unwrap();
         out
     }
+}
+
+/// A second worktree of the project at `root`, and the folder that holds it.
+fn worktree(root: &Path) -> (tempfile::TempDir, PathBuf) {
+    let beside = tempfile::tempdir().unwrap();
+    let other = beside.path().join("other");
+    let add = ["worktree", "add", "-q", "--detach", other.to_str().unwrap()];
+    git(root, &add);
+    (beside, other)
 }
 
 const RUNS: [&[&str]; 3] = [
@@ -54,18 +63,30 @@ fn a_run_stopped_after_a_unit_started_leaves_it_no_pass() {
     }
 }
 
-/// The unit ends green, and its target ends as not run.
+/// The target ends as not run, whether its unit was green or red, and in another worktree too.
 #[test]
-fn a_unit_that_leaves_a_process_behind_has_no_pass() {
+fn a_unit_that_leaves_a_process_behind_has_no_pass_in_any_worktree() {
     let held = Held::new();
-    for args in RUNS {
-        held.0.at_once("before the run with a leftover");
-        fs::write(held.mark("left"), "").unwrap();
-        let mut run = kept(&held.0.sample, args);
-        run.env("FG_TEST_SHORT_RETIREMENT", "1");
-        assert_json_exit(&run.output().unwrap(), 3);
-        fs::remove_file(held.mark("left")).unwrap();
-        held.0.runs_again("a unit left a process");
+    let root = held.0.sample.dir.path();
+    let (_beside, other) = worktree(root);
+    for (at, args) in [root, &other]
+        .into_iter()
+        .flat_map(|at| RUNS.map(|run| (at, run)))
+    {
+        for red in [false, true] {
+            held.0.at_once("before the run with a leftover");
+            fs::write(held.mark("left"), "").unwrap();
+            if red {
+                fs::write(held.0.red(), "").unwrap();
+            }
+            let mut run = kept(&held.0.sample, args);
+            let run = run.env("FG_TEST_SHORT_RETIREMENT", "1").current_dir(at);
+            assert_json_exit(&run.output().unwrap(), 3);
+            fs::remove_file(held.mark("left")).unwrap();
+            let _ = fs::remove_file(held.0.red());
+            held.0
+                .runs_again(&format!("a unit left a process, red {red}, {args:?}"));
+        }
     }
 }
 
@@ -89,10 +110,7 @@ fn a_run_stopped_while_it_waits_for_the_queue_keeps_every_pass() {
 fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
     let held = Held::new();
     let root = held.0.sample.dir.path();
-    let beside = tempfile::tempdir().unwrap();
-    let other = beside.path().join("other");
-    let add = ["worktree", "add", "-q", "--detach", other.to_str().unwrap()];
-    git(root, &add);
+    let (_beside, other) = worktree(root);
     // The first run holds the queue, so the other one gets a queue of its own.
     let queue = tempfile::tempdir().unwrap();
     // What a gate starts for its units.
@@ -123,4 +141,39 @@ fn a_green_unit_keeps_no_pass_when_another_run_ended_it_meanwhile() {
             Some(_) => held.0.runs_again("another run of the unit came between"),
         }
     }
+}
+
+/// A step belongs to every target that needs it, also to one that the run did not select.
+#[test]
+fn a_step_that_failed_ends_the_pass_of_every_unit_that_needs_it() {
+    let step = "\n[step.made]\ncommand = ['/bin/sh', '-c', 'test ! -e {at}/broken']\ninputs = []\n";
+    let always = Always::needing("needs = ['made']\n", step, ("", ""));
+    let broken = always.outside.path().join("broken");
+    let one: &[&str] = &["run", "probe", "--json"];
+    for args in RUNS.into_iter().chain([one]) {
+        let before = always.runs();
+        always.gate(0);
+        assert_eq!(always.runs(), before, "the passes answer before {args:?}");
+        fs::write(&broken, "").unwrap();
+        always.json(args, 3);
+        fs::remove_file(&broken).unwrap();
+        assert_eq!(
+            always.runs(),
+            before,
+            "the step keeps the units from starting"
+        );
+        always.runs_again("the step had failed");
+    }
+}
+
+#[test]
+fn a_read_audit_of_a_red_unit_leaves_every_pass() {
+    let always = Always::new();
+    fs::write(always.red(), "").unwrap();
+    let audit = ["check", "--reads", "probe", "--json"];
+    let before = always.runs();
+    kept(&always.sample, &audit).output().unwrap();
+    assert_ne!(always.runs(), before, "the audit ran the unit");
+    fs::remove_file(always.red()).unwrap();
+    always.at_once("an audit says nothing of the passes");
 }
