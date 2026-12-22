@@ -229,10 +229,10 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     if std::env::var("FASTGATE_GUARD").as_deref() == Ok("off") {
         return;
     }
-    let uid = manager::uid().expect("the UID");
+    let uid = manager::account().expect("the user");
     let root = Path::new(CGROUP_ROOT);
     let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
-    let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
+    let dir = manager::find_manager(root, Some(&session), uid).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
     let claim = SliceClaim::new(&name, &name).expect("claim");
     start_transient(&claim, None, client::default_deadline())

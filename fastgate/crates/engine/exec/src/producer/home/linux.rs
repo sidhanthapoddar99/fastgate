@@ -7,6 +7,7 @@ use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, start_fault};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
+use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
@@ -157,6 +158,9 @@ impl LinuxHome {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        if self.slice.is_some() {
+            manager::start_scope(&mut cmd);
+        }
         let Gate {
             deadline,
             check,

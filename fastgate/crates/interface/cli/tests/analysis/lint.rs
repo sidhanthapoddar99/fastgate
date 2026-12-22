@@ -6,6 +6,7 @@ mod sizing;
 
 use crate::common;
 use crate::common::{Sample, code, commit, git, write, write_script};
+use fastgate_fake_systemd::{FakeSystemd, Rule};
 use std::fs;
 
 const RUFF: &str = r#"
@@ -592,35 +593,26 @@ fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
     for raced in ["a.py", "b.py"] {
         let sample = fixture();
         let root = sample.dir.path();
-        let helpers = root.join(".git-fixture-home/bin");
-        let busctl = helpers.join("busctl");
-        fs::create_dir_all(&helpers).unwrap();
-        write_script(
-            &busctl,
-            r#"#!/bin/sh
-set -eu
-case "$*" in
-  *StartTransientUnit*"fast-gate runner "*\ tool_*)
-    printf 'changed during capture setup\n' > "$FG_LINT_RACE_FILE"
-    ;;
-esac
-exec /usr/bin/busctl "$@"
-"#,
-        );
+        let source = root.join("app").join(raced);
+        let edited = source.clone();
+        // The edit lands while the manager makes a tool capture's slice.
+        let bus = FakeSystemd::start_in(
+            &sample.runtime(),
+            vec![
+                Rule::on("StartTransientUnit")
+                    .and(|call| {
+                        call.args.contains("fast-gate runner ") && call.args.contains(" tool_")
+                    })
+                    .before(move |_| fs::write(&edited, "changed during capture setup\n").unwrap()),
+            ],
+        )
+        .expect("fake systemd bus");
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
         // A project configuration edit exercises the separately scoped capture path.
         let config = root.join("fastgate.toml");
         let source_config = crate::common::project_text(&config).unwrap();
         crate::common::write_project(config, format!("{source_config}\n")).unwrap();
-        let path = format!("{}:{}", helpers.display(), std::env::var("PATH").unwrap());
-        let source = root.join("app").join(raced);
-        let output = sample.run_env(
-            &["lint", "--json"],
-            &[
-                ("PATH", &path),
-                ("FG_LINT_RACE_FILE", source.to_str().unwrap()),
-            ],
-        );
+        let output = sample.run_env(&["lint", "--json"], &bus.env());
         let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(
             fs::read_to_string(source).unwrap(),

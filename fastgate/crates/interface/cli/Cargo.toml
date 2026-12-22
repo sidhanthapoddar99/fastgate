@@ -64,6 +64,10 @@ zip.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
+# A stand-in for the user's systemd bus, for the tests that change one call to the manager.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+fastgate-fake-systemd.workspace = true
+
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-git"] }
 fastgate-workspace = { workspace = true, features = ["test-project"] }

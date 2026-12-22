@@ -1,6 +1,6 @@
 //! The startup checks share one final exec, after the launcher has recorded the producer.
 
-use super::{SliceClaim, StartFailure, manager_command};
+use super::{SliceClaim, StartFailure, manager, manager_command};
 use crate::isolation::systemd::client::{self, Capture};
 use std::process::Command;
 use std::time::Instant;
@@ -117,7 +117,8 @@ pub(crate) struct Environment<'a> {
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
-    exec_script(CHECK, names, environment)
+    let check = format!("{CHECK}{}\n", manager::RESTORE_RUNTIME);
+    exec_script(&check, names, environment)
 }
 
 pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -126,19 +127,13 @@ pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Resul
 
 /// Clears `command`'s environment for an isolated start so foreign names (including names that are
 /// not shell identifiers) never reach the startup shell. When starting inside a slice, keeps only
-/// the minimal host names `systemd-run` and `check_scope` need; the shell unexports them before
-/// `exec`.
+/// the `PATH` that `systemd-run` and `check_scope` need; the shell unexports it before `exec`.
 pub(crate) fn clear_isolated_command(command: &mut Command, in_slice: bool) {
     command.env_clear();
-    if in_slice {
-        if let Some(path) = std::env::var_os("PATH").or_else(fastgate_base::env::default_path) {
-            command.env("PATH", path);
-        }
-        for name in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+    if in_slice
+        && let Some(path) = std::env::var_os("PATH").or_else(fastgate_base::env::default_path)
+    {
+        command.env("PATH", path);
     }
 }
 

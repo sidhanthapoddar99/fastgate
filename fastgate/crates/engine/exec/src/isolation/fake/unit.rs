@@ -164,7 +164,12 @@ impl FakeUnit {
         } else {
             command
         };
-        let child = held::launch(prefix, command, &[(TAG.into(), self.tag.clone())], true)?;
+        let child = held::launch(
+            prefix,
+            command,
+            &[(TAG.into(), self.tag.clone())],
+            held::Place::OwnGroup,
+        )?;
         let held = held::hold(child, Some(self.then()))?;
         if let fastgate_base::process::Birth::LinuxTicks { ticks, .. } = held.identity().birth {
             let started = [(held.identity().pid, ticks)];

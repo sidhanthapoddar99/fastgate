@@ -5,6 +5,7 @@ members = [
   "crates/engine/cache",
   "crates/shared/base",
   "crates/shared/diag",
+  "crates/shared/fake-systemd",
   "crates/checks/slop",
   "crates/checks/review",
   "crates/checks/vulnerabilities",
@@ -64,6 +65,7 @@ oxc_parser = { version = "=0.163.0", default-features = false }
 oxc_span = { version = "=0.163.0", default-features = false }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
+futures-core = "0.3.34"
 cvss = { version = "3.0.0", default-features = false, features = ["std", "v2", "v3", "v4"] }
 dirs-sys = "=0.5.0"
 fastgate-analytics = { path = "crates/data/analytics", default-features = false }
@@ -72,6 +74,7 @@ fastgate-cache = { path = "crates/engine/cache" }
 fastgate-resources = { path = "crates/services/resources" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
+fastgate-fake-systemd = { path = "crates/shared/fake-systemd" }
 fastgate-exec = { path = "crates/engine/exec" }
 fastgate-link = { path = "crates/engine/link" }
 fastgate-store = { path = "crates/data/store" }
@@ -127,6 +130,7 @@ sysinfo = { version = "=0.40.5", default-features = false, features = ["system",
 # Lint only parses Rust files and reads their module attributes; it never prints or derives.
 syn = { version = "2.0.119", default-features = false, features = ["full", "parsing"] }
 tempfile = "3.27.0"
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt", "p2p"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 winapi-util = "=0.1.11"
