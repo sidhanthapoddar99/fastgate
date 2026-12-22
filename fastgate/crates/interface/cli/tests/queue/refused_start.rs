@@ -20,18 +20,23 @@ fn lost_answer() -> Answer {
     Answer::error("org.freedesktop.DBus.Error.NoReply", "Connection timed out")
 }
 
-/// A bus in the sample's runtime folder on which every call gets `answer`.
-fn every_call(s: &Sample, answer: Answer) -> FakeSystemd {
-    bus(s, vec![Rule::any().answer(answer)])
+/// Every call but a read of a unit's properties, which the real manager answers.
+fn requests() -> Rule {
+    Rule::when(|call| call.member != "GetAll")
+}
+
+/// A bus in the sample's runtime folder on which every request gets `answer`.
+fn every_request(s: &Sample, answer: Answer) -> FakeSystemd {
+    bus(s, vec![requests().answer(answer)])
 }
 
 fn bus(s: &Sample, rules: Vec<Rule>) -> FakeSystemd {
     FakeSystemd::start_in(&s.runtime(), rules).expect("fake systemd bus")
 }
 
-/// Any call the fixture does not expect fails as no manager would refuse it.
+/// Any request the fixture does not expect fails as no manager would refuse it.
 fn unexpected() -> Rule {
-    Rule::any().answer(Answer::error(
+    requests().answer(Answer::error(
         "org.freedesktop.DBus.Error.AccessDenied",
         "the fixture does not expect this call",
     ))
@@ -133,7 +138,7 @@ fn a_refused_slice_launch_frees_threads_and_reports_systemds_reason() {
     }
     let s = sample();
     let reason = "Value specified in CPUWeight is out of range";
-    let bus = every_call(
+    let bus = every_request(
         &s,
         Answer::error("org.freedesktop.DBus.Error.InvalidArgs", reason),
     );
@@ -152,7 +157,7 @@ fn a_lost_answer_is_explained_in_queue_status_and_settled_by_cancel() {
         return;
     }
     let s = sample();
-    let bus = every_call(&s, lost_answer());
+    let bus = every_request(&s, lost_answer());
     let lost = exec_on(&s, "lost-answer", &bus).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
 
@@ -186,10 +191,10 @@ fn a_starter_killed_between_claim_and_request_frees_threads() {
         return;
     }
     let s = sample();
-    let bus = every_call(&s, Answer::Hang);
+    let bus = every_request(&s, Answer::Hang);
     let mut starter = start(&mut exec_on(&s, "killed-mid-submit", &bus));
     let client = eventually("busctl never asked", || {
-        bus.calls().first().and_then(|call| call.client)
+        first_call(&bus, "StartTransientUnit").and_then(|call| call.client)
     });
 
     // Kill the owner, and the waiting busctl, so no request ever reaches systemd.
@@ -217,7 +222,7 @@ fn a_request_sent_after_its_starter_died_still_counts_and_leaves_no_slice() {
     // Each request reaches the manager only once the test lets it go.
     let release = Gate::new();
     let held = release.clone();
-    let bus = bus(&s, vec![Rule::any().before(move |_| held.wait())]);
+    let bus = bus(&s, vec![requests().before(move |_| held.wait())]);
     let mut starter = start(&mut exec_on(&s, "late", &bus));
     let unit = eventually("busctl never asked", || {
         first_call(&bus, "StartTransientUnit").and_then(|call| call.first)
@@ -308,7 +313,7 @@ fn a_project_cancel_settles_its_lost_answers() {
         return;
     }
     let s = sample();
-    let bus = every_call(&s, lost_answer());
+    let bus = every_request(&s, lost_answer());
     let lost = exec_on(&s, "lost-answer", &bus).output();
     assert_json_exit(&lost.expect("lost-answer run"), 3);
     let (doc, _) = s.json(&["queue"]);
@@ -359,11 +364,9 @@ fn a_login_with_another_manager_settles_an_accepted_start_through_the_accounts_o
         format!("Unit {unit} not loaded."),
     ))])
     .expect("another manager's bus");
-    // The switch sends `systemctl` to the inherited bus address instead of the manager's socket.
     let mut next = exec(&s, "after-accepted");
     next.args(["--", "true"])
         .envs(other.env())
-        .env("SYSTEMCTL_FORCE_BUS", "1")
         .env_remove(fastgate_fake_systemd::MANAGER_ENV);
     threads_are_free(&mut next);
     assert!(other.calls().is_empty(), "{:?}", other.calls());
@@ -384,7 +387,7 @@ unset FASTGATE_LEASE
 FG_TEST_MANAGER=$FG_BUS_RUNTIME "$FG_BIN" queue exec --run child --edit --threads 1 --memory 16MiB -- true
 echo "$?" > "$FG_NESTED"
 exec sleep 60"#;
-    let lost = every_call(&s, lost_answer());
+    let lost = every_request(&s, lost_answer());
     let mut parent = exec(&s, "parent");
     parent
         .args(["--", "/bin/sh", "-c", script])

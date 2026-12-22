@@ -3,7 +3,6 @@
 use super::{Slice, SliceOwnership, client};
 
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::cgroup::manager::user_command;
 use crate::isolation::systemd::client::{property, valid_invocation};
 use crate::isolation::systemd::scope_kills::{self, ScopeKills, oomd_marked};
 use fastgate_base::kernel_files;
@@ -570,12 +569,7 @@ fn scope_identity(
 }
 
 pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
-    crate::isolation::systemd::client::properties(
-        &mut user_command("systemctl"),
-        unit,
-        names,
-        client::deadline(),
-    )
+    crate::isolation::systemd::bus::properties(unit, names, client::deadline())
 }
 
 pub(super) fn verify_monitor(unit: &str, output: &str) -> Result<(), String> {
@@ -652,7 +646,7 @@ mod reset_tests;
 mod tests {
     use super::*;
     use crate::rerun;
-    use std::fs;
+    use fastgate_fake_systemd::{Answer, FakeSystemd, Rule};
 
     #[test]
     fn a_memory_sample_reads_only_local_events() {
@@ -788,39 +782,22 @@ mod tests {
             return;
         }
         let fixture = tempfile::tempdir().expect("fixture");
-        let dir = fixture.path();
-        fs::write(
-            dir.join("scope"),
-            format!(
-                "LoadState=loaded\nActiveState=failed\nResult=oom-kill\nInvocationID={ORIGINAL}\n"
-            ),
-        )
-        .expect("original scope");
-        rerun::client(dir, "systemctl", REPLACE_FAILED_SCOPE);
+        let bus = FakeSystemd::start(vec![
+            Rule::on("GetAll").answer(Answer::Properties(reset_tests::failed_scope(ORIGINAL))),
+            Rule::any().answer(Answer::Empty),
+        ])
+        .expect("fake systemd bus");
         let name = "reading_a_failed_scope_preserves_its_replacements_failure";
-        let output = rerun::scripted(module_path!(), name, dir)
+        let output = bus
+            .point(&mut rerun::scripted(module_path!(), name, fixture.path()))
             .env(MODE, "1")
             .output()
             .expect("read the scope through the scripted manager");
         rerun::passed(&output, "the replaced scope");
-        assert_eq!(
-            fs::read_to_string(dir.join("scope")).expect("scope state"),
-            SUCCESSOR
-        );
+        // Between the read and any later call, another activation can take the unit's name.
+        let asked: Vec<_> = bus.calls().into_iter().map(|call| call.member).collect();
+        assert_eq!(asked, ["GetAll"], "the read resets nothing");
     }
-
-    const SUCCESSOR: &str = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nInvocationID=11111111111111111111111111111111\n";
-    const REPLACE_FAILED_SCOPE: &str = r#"set -eu
-case "$2" in
-    show)
-        /bin/cat scope
-        printf '%s\n' LoadState=loaded ActiveState=failed Result=exit-code InvocationID=11111111111111111111111111111111 > scope
-        ;;
-    reset-failed)
-        printf '%s\n' LoadState=loaded ActiveState=inactive Result=success InvocationID=11111111111111111111111111111111 > scope
-        ;;
-    *) exit 2 ;;
-esac"#;
 
     #[test]
     fn a_verified_slice_cap_explains_an_oom_also_recorded_for_its_launcher_scope() {

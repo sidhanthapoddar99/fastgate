@@ -1,6 +1,6 @@
 use super::*;
 use crate::rerun;
-use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule};
+use fastgate_fake_systemd::{Answer, Call, FakeSystemd, Rule, Value};
 use std::fs;
 use std::path::Path;
 
@@ -34,8 +34,6 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
         ("named", "original failed\n", 0),
     ] {
         let fixture = tempfile::tempdir().unwrap();
-        rerun::client(fixture.path(), "systemctl", SHOW);
-        rerun::host_client(fixture.path(), "busctl");
         let state = fixture.path().join("state");
         fs::write(&state, "original failed\n").unwrap();
         let bus = FakeSystemd::start(manager(mode, &state)).unwrap();
@@ -56,14 +54,6 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
     }
 }
 
-const SHOW: &str = r#"set -eu
-[ "$2" = show ]
-invocation=a123456789abcdef0123456789abcdef
-if [ "$FGQ_TEST_INVOCATION_RESET" = digit ]; then
-    invocation=3123456789abcdef0123456789abcdef
-fi
-printf '%s\n' LoadState=loaded ActiveState=failed Result=oom-kill "InvocationID=$invocation""#;
-
 /// The manager's answers for `mode`: the object of the invocation, and its reset, which each
 /// write the scope's new state to `state`.
 fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
@@ -80,8 +70,14 @@ fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
         .and(move |call| call.args.starts_with(&format!("([byte {first},")))
         .answer(Answer::Path(found.into()));
     let reset = Rule::on("ResetFailed").and(move |call| call.path == object);
+    let shown = if mode == "digit" {
+        DIGIT_INVOCATION
+    } else {
+        INVOCATION
+    };
     let refused = Answer::error("org.freedesktop.DBus.Error.Failed", "fixture: no reset");
     vec![
+        Rule::on("GetAll").answer(Answer::Properties(failed_scope(shown))),
         match mode {
             "replaced" => lookup.before(write("successor failed\n")),
             _ => lookup,
@@ -100,6 +96,16 @@ fn manager(mode: &'static str, state: &Path) -> Vec<Rule> {
             "org.freedesktop.DBus.Error.AccessDenied",
             "the fixture does not expect this call",
         )),
+    ]
+}
+
+/// A scope that systemd recorded as killed for memory.
+pub(super) fn failed_scope(invocation: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("LoadState", Value::Text("loaded".into())),
+        ("ActiveState", Value::Text("failed".into())),
+        ("Result", Value::Text("oom-kill".into())),
+        ("InvocationID", Value::Invocation(invocation.into())),
     ]
 }
 

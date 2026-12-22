@@ -1,10 +1,10 @@
 //! `queue exec`: the width it passes down, what it reports, and the run's slice.
 
 use super::*;
-use crate::common::interrupt::RefusedStop;
-use crate::common::{assert_json_exit, code, conforms, stderr, stdout, write, write_script};
+use crate::common::interrupt::{RefusedStop, scope_reads};
+use crate::common::{assert_json_exit, code, conforms, stderr, stdout, write};
 use fastgate_base::RunId;
-use fastgate_fake_systemd::{FakeSystemd, Gate, Rule};
+use fastgate_fake_systemd::{Answer, FakeSystemd, Gate, Rule, Value as Property};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -125,26 +125,16 @@ fn pending_scope_args(wait: &[&'static str]) -> Vec<&'static str> {
     .concat()
 }
 
-fn pending_scope() -> RefusedStop {
-    let fx = RefusedStop::new(sample());
-    let shim = fx.sample.dir.path().join("systemctl");
-    write_script(
-        &shim,
-        r#"#!/bin/sh
-case " $* " in
-  *' -p ControlGroup -p ControlGroupId -p InvocationID -- '*.scope' ')
-    if [ ! -f scope-probed ]; then
-        printf '%s\n' "$SYSTEMD_BUS_TIMEOUT" > scope-first-budget
-        touch scope-probed
-    fi
-    reply=$(PATH="$FG_REAL_PATH" systemctl "$@") || exit "$?"
-    printf '%s\n' "$reply" | sed 's/^InvocationID=.*/InvocationID=/'
-    exit $? ;;
-esac
-PATH="$FG_REAL_PATH" exec systemctl "$@"
-"#,
-    );
-    fx
+/// A manager that answers reads of the launcher's scope with `answer`, and without an invocation
+/// ID when it answers at all.
+fn pending_scope(answer: Answer) -> RefusedStop {
+    let sample = sample();
+    let probed = sample.dir.path().join("scope-probed");
+    let probes = scope_reads()
+        .before(move |_| std::fs::write(&probed, "").expect("mark the probe"))
+        .answer(answer)
+        .edit(|_, scope| scope.set("InvocationID", &Property::Invocation(String::new())));
+    RefusedStop::with_rules(sample, Answer::Drop, vec![probes])
 }
 
 fn start_pending_scope(fx: &RefusedStop, wait: &[&'static str], extra: &[(&str, &str)]) -> Bg {
@@ -217,27 +207,21 @@ fn the_opening_watchdog_stops_missing_scope_invocation_probes() {
     if crate::common::guard_off() {
         return;
     }
-    let fx = pending_scope();
-    let mut starter = start_pending_scope(&fx, &["--no-wait"], &[("FG_TEST_SHORT_OPENING", "1")]);
-    await_scope_probe(&fx);
-    let limit = std::fs::read_to_string(fx.sample.dir.path().join("scope-first-budget"))
-        .expect("first manager call's deadline");
-    let micros = limit
-        .trim()
-        .strip_suffix("us")
-        .and_then(|value| value.parse::<u64>().ok());
-    assert!(
-        micros.is_some_and(|value| (1..=3_000_000).contains(&value)),
-        "{limit}"
-    );
-    assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));
-    let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
-    let terminal = scope_probe_ack(&fx, &run);
-    assert!(
-        terminal == "cancelled" || terminal.contains("start deadline expired"),
-        "{terminal}"
-    );
-    assert_scope_probe_retired(&fx, &run);
+    // A probe that is never answered ends with the opening, so it had no longer limit of its own.
+    for answer in [Answer::Forward, Answer::Hang] {
+        let fx = pending_scope(answer);
+        let short = [("FG_TEST_SHORT_OPENING", "1")];
+        let mut starter = start_pending_scope(&fx, &["--no-wait"], &short);
+        await_scope_probe(&fx);
+        assert_eq!(starter.ends(Duration::from_secs(12)), Some(3));
+        let run = RunId::new(PENDING_SCOPE_RUN).expect("run ID");
+        let terminal = scope_probe_ack(&fx, &run);
+        assert!(
+            terminal == "cancelled" || terminal.contains("start deadline expired"),
+            "{terminal}"
+        );
+        assert_scope_probe_retired(&fx, &run);
+    }
 }
 
 #[test]
@@ -245,7 +229,7 @@ fn a_cancel_mark_stops_missing_scope_invocation_probes() {
     if crate::common::guard_off() {
         return;
     }
-    let fx = pending_scope();
+    let fx = pending_scope(Answer::Forward);
     let mut starter = start_pending_scope(&fx, &[], &[]);
     await_scope_probe(&fx);
     let cancel = fx.sample.run(&["queue", "cancel", PENDING_SCOPE_RUN]);
@@ -263,7 +247,7 @@ fn foreground_interrupt_stops_missing_scope_invocation_probes() {
     if crate::common::guard_off() {
         return;
     }
-    let fx = pending_scope();
+    let fx = pending_scope(Answer::Forward);
     let out = interrupt_when_ready(
         fx.sample
             .command()

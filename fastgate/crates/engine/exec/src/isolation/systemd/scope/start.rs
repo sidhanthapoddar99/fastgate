@@ -1,77 +1,64 @@
 //! The startup checks share one final exec, after the launcher has recorded the producer.
 
-use super::{SliceClaim, StartFailure, manager, manager_command};
-use crate::isolation::systemd::client::{self, Capture};
+use super::{SliceClaim, StartFailure, manager};
+use crate::isolation::systemd::bus::{self, Method};
 use std::process::Command;
 use std::time::Instant;
+use zbus::Variant;
 
-/// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
-/// file behind and goes away when the slice stops.
+/// The arguments of StartTransientUnit: the unit, how it treats a queued job, the unit's
+/// properties, and the units to make beside it.
+type Submission<'a> = (
+    &'a str,
+    &'static str,
+    Vec<(&'static str, Variant<'a>)>,
+    Vec<(&'a str, Vec<(&'static str, Variant<'a>)>)>,
+);
+
+/// Starts the transient slice of `claim` with swap off, in one call, which leaves no drop-in file
+/// behind and goes away when the slice stops.
 pub(super) fn start_transient(
     claim: &SliceClaim,
     bind_scope: Option<&str>,
     deadline: Instant,
 ) -> Result<(), StartFailure> {
-    let mut cmd = transient_command(claim, bind_scope, deadline);
-    start_with(&mut cmd, claim.name(), deadline)
+    let method = Method {
+        object: bus::ROOT,
+        interface: bus::MANAGER,
+        name: "StartTransientUnit",
+    };
+    let description = claim.description();
+    let body = submission(claim.name(), &description, bind_scope);
+    bus::call(method, &body, deadline).map(drop).map_err(|why| {
+        StartFailure::Uncertain(format!(
+            "systemd did not confirm the start of slice {}: {why}",
+            claim.name()
+        ))
+    })
 }
 
-/// The `busctl` call that starts the run's slice for `claim`, swap off.
-pub(super) fn transient_command(
-    claim: &SliceClaim,
-    bind_scope: Option<&str>,
-    deadline: Instant,
-) -> Command {
-    let mut cmd = manager_command("busctl");
-    let description = claim.description();
-    let properties = [
-        ["Description", "s", &description],
-        ["MemorySwapMax", "t", "0"],
+/// What starts the slice `name`: swap off, and a call that fails rather than replace a unit.
+pub(super) fn submission<'a>(
+    name: &'a str,
+    description: &'a str,
+    bind_scope: Option<&'a str>,
+) -> Submission<'a> {
+    let mut properties = vec![
+        ("Description", Variant::from(description)),
+        ("MemorySwapMax", Variant::from(0_u64)),
         // A slice asks for I/O accounting itself, so the manager keeps the `io` controller on
         // for it until the slice stops. Otherwise it turns `io` off when the last scope that
         // asked for it ends, which deletes the slice's `io.stat` before its writes are read
         // and makes a new one, with a new counter, when the next scope starts. A manager that
         // does not delegate `io` accepts the setting and counts nothing.
-        ["IOAccounting", "b", "true"],
+        ("IOAccounting", Variant::from(true)),
     ];
     if let Some(scope) = bind_scope {
-        let scopes = [scope];
-        crate::isolation::systemd::cgroup::transient::call_with_lists(
-            &mut cmd,
-            deadline,
-            claim.name(),
-            &properties,
-            &[("BindsTo", &scopes), ("After", &scopes)],
-        );
-    } else {
-        crate::isolation::systemd::cgroup::transient::call(
-            &mut cmd,
-            deadline,
-            claim.name(),
-            &properties,
-        );
+        for relation in ["BindsTo", "After"] {
+            properties.push((relation, Variant::from(vec![scope])));
+        }
     }
-    cmd
-}
-
-pub(super) fn start_with(
-    cmd: &mut Command,
-    name: &str,
-    deadline: Instant,
-) -> Result<(), StartFailure> {
-    let (status, stderr) = client::run_until(cmd, Capture::Stderr, deadline).map_err(|why| {
-        StartFailure::Uncertain(format!(
-            "could not read the slice {name} start result: {why}"
-        ))
-    })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(StartFailure::Uncertain(format!(
-            "`busctl --user` could not start slice {name}: {}",
-            String::from_utf8_lossy(&stderr).trim()
-        )))
-    }
+    (name, "fail", properties, Vec::new())
 }
 
 /// The guard's checks run before the workload environment is installed. Bash reads both files

@@ -13,26 +13,11 @@ pub(crate) fn again(module: &str, name: &str) -> Command {
 }
 
 /// As [`again`], in the folder `dir`, which is also the only place it looks for programs, so it
-/// finds the [`client`]s there and none of the host's.
+/// finds none of the host's.
 pub(crate) fn scripted(module: &str, name: &str, dir: &Path) -> Command {
     let mut command = again(module, name);
     command.current_dir(dir).env("PATH", dir);
     command
-}
-
-/// Writes the shell script `body` as the system client `name` in `dir`.
-pub(crate) fn client(dir: &Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("scripted client");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("executable");
-}
-
-/// Links the host's own client `name` into `dir`, for a child that finds programs only there.
-pub(crate) fn host_client(dir: &Path, name: &str) {
-    let host = fastgate_base::executable::program(name);
-    std::os::unix::fs::symlink(host, dir.join(name)).expect("host client");
 }
 
 /// Fails unless the one test ran and passed, because a wrong name runs no test and still exits 0.

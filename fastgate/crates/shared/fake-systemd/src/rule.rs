@@ -1,7 +1,9 @@
 //! What a test changes: which calls a rule takes, and how the fake answers them.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+use zbus::{OwnedVariant, Variant};
 
 /// One method call that reached the fake.
 #[derive(Clone, Debug)]
@@ -18,6 +20,51 @@ pub struct Call {
 }
 
 type Hook = Box<dyn Fn(&Call) + Send + Sync>;
+type Edit = Box<dyn Fn(&Call, &mut Properties) + Send + Sync>;
+
+/// A property's value, for the types tests set.
+pub enum Value {
+    Text(String),
+    Number(u64),
+    /// An invocation ID as hex digits, or empty for a unit that never ran.
+    Invocation(String),
+}
+
+/// The properties in the answer to a `GetAll` call.
+#[derive(Default)]
+pub struct Properties(pub(crate) HashMap<String, OwnedVariant>);
+
+impl Properties {
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match &**self.0.get(name)? {
+            Variant::Str(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Whether the unit has an invocation ID.
+    pub fn invoked(&self) -> bool {
+        match self.0.get("InvocationID").map(|id| &**id) {
+            Some(Variant::Array(id)) => id.iter().any(|byte| *byte != Variant::U8(0)),
+            _ => false,
+        }
+    }
+
+    pub fn set(&mut self, name: &str, value: &Value) {
+        let value = match value {
+            Value::Text(text) => Variant::from(text.clone()),
+            Value::Number(number) => Variant::from(*number),
+            Value::Invocation(id) => Variant::from(
+                (0..id.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(&id[at..at + 2], 16).expect("hex digits"))
+                    .collect::<Vec<u8>>(),
+            ),
+        };
+        let value = value.try_into_owned().expect("a value without descriptors");
+        self.0.insert(name.to_owned(), value);
+    }
+}
 
 /// How the fake answers a call.
 pub enum Answer {
@@ -27,11 +74,13 @@ pub enum Answer {
     Empty,
     /// A reply that holds one object path.
     Path(String),
+    /// A reply that holds these properties, to a `GetAll` call.
+    Properties(Vec<(&'static str, Value)>),
     /// An error reply. busctl prints it as `Call failed: <message>`.
     Error { name: String, message: String },
     /// Close the connection without a reply, as a lost answer does.
     Drop,
-    /// Never reply, and keep the connection open until the client closes it.
+    /// Never reply to this call, and keep serving the client's other calls.
     Hang,
 }
 
@@ -50,6 +99,7 @@ pub struct Rule {
     when: Box<dyn Fn(&Call) -> bool + Send + Sync>,
     pub(crate) before: Option<Hook>,
     pub(crate) answer: Answer,
+    pub(crate) edit: Option<Edit>,
     pub(crate) after: Option<Hook>,
 }
 
@@ -69,6 +119,7 @@ impl Rule {
             when: Box::new(take),
             before: None,
             answer: Answer::Forward,
+            edit: None,
             after: None,
         }
     }
@@ -84,6 +135,14 @@ impl Rule {
 
     pub fn answer(self, answer: Answer) -> Self {
         Self { answer, ..self }
+    }
+
+    /// Changes the real manager's answer to a forwarded `GetAll` call.
+    pub fn edit(self, edit: impl Fn(&Call, &mut Properties) + Send + Sync + 'static) -> Self {
+        Self {
+            edit: Some(Box::new(edit)),
+            ..self
+        }
     }
 
     /// Runs before the answer, and can block to hold the call.

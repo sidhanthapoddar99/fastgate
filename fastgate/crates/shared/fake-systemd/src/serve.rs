@@ -1,6 +1,6 @@
 //! One thread per client: the fake plays the bus for it and answers or forwards each call.
 
-use crate::rule::{Answer, Call, Rule};
+use crate::rule::{Answer, Call, Properties, Rule};
 use futures_core::Stream;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use zbus::message::{Body, Builder, Message, Type};
-use zbus::{Connection, MessageStream, ObjectPath, OwnedStructure, Variant};
+use zbus::{Connection, DBusError, MessageStream, ObjectPath, OwnedStructure, Variant};
 
 const BUS: &str = "org.freedesktop.DBus";
 
@@ -34,6 +34,11 @@ impl Shared {
     /// Ends the accept loop at its next client, which the caller then makes.
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Relaxed);
+    }
+
+    /// How many clients have greeted the bus.
+    pub(crate) fn greeted(&self) -> u32 {
+        self.names.load(Ordering::Relaxed) - 1
     }
 
     pub(crate) fn calls(&self) -> Vec<Call> {
@@ -86,11 +91,18 @@ async fn serve(stream: UnixStream, client: Option<i32>, shared: &Shared) -> zbus
         }
         let reply = match rule.map_or(&Answer::Forward, |rule| &rule.answer) {
             Answer::Drop => return Ok(()),
-            Answer::Hang => {
-                while let Some(Ok(_)) = next(&mut incoming).await {}
-                return Ok(());
+            Answer::Hang => continue,
+            Answer::Forward => {
+                let reply = forward(real_bus(&mut real, shared).await?, &msg).await?;
+                match rule.and_then(|rule| rule.edit.as_ref()) {
+                    Some(edit) if reply.message_type() == Type::MethodReturn => {
+                        let mut properties = Properties(reply.body().deserialize()?);
+                        edit(&call, &mut properties);
+                        Message::method_return(&msg.header()).build(&(properties.0,))?
+                    }
+                    _ => reply,
+                }
             }
-            Answer::Forward => forward(real_bus(&mut real, shared).await?, &msg).await?,
             canned => canned_reply(&msg, canned)?,
         };
         if let Some(hook) = rule.and_then(|rule| rule.after.as_ref()) {
@@ -188,6 +200,10 @@ async fn forward(real: &Connection, msg: &Message) -> zbus::Result<Message> {
             Message::error(&header, name).build(&(message,))
         }
         Err(zbus::Error::MethodError(name, None, _)) => Message::error(&header, name).build(&()),
+        // The errors that D-Bus itself defines have a type of their own.
+        Err(zbus::Error::FDO(error)) if !matches!(*error, zbus::fdo::Error::ZBus(_)) => {
+            Message::error(&header, error.name()).build(&(error.description().unwrap_or_default(),))
+        }
         Err(error) => Err(error),
     }
 }
@@ -198,6 +214,13 @@ fn canned_reply(msg: &Message, answer: &Answer) -> zbus::Result<Message> {
         Answer::Empty => Message::method_return(&header).build(&()),
         Answer::Path(path) => {
             Message::method_return(&header).build(&(ObjectPath::try_from(path.as_str())?,))
+        }
+        Answer::Properties(values) => {
+            let mut properties = Properties::default();
+            for (name, value) in values {
+                properties.set(name, value);
+            }
+            Message::method_return(&header).build(&(properties.0,))
         }
         Answer::Error { name, message } => {
             Message::error(&header, name.as_str()).build(&(message.as_str(),))
