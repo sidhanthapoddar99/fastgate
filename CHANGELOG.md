@@ -11,7 +11,7 @@ Gate
 
 Runs
 
-- **A gate, a commit of exactly that tree, and a second gate: the second reuses the passes of the first**, also when the commit holds `fastgate.toml`, a boundary file or `.fastignore`. Before, a run with such a file uncommitted stored no pass, so every test target ran again after the commit. While the file is uncommitted, no pass is reused, as before.
+- **A gate, a commit of exactly that tree, and a second gate: the second reuses the passes of the first**, also when the commit holds `fastgate.toml`, a boundary file or `.fastignore`. Before, a run with such a file uncommitted stored no pass, so every test target ran again after the commit. While the file is uncommitted, no pass is reused, as before. A target that needs a shared step still runs again after the commit.
 - A CMake project whose checkout lies in `/dev/shm` is configured again when a file changes that only its configure step reads. Before, its tests ran on the old value and could pass. The same holds for a file in `/dev/shm` that the configure step of any project reads.
 - With a Git older than 2.51, an edit to the `resources` of a boundary now selects only the targets it changes. Before, it selected every target.
 

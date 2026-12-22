@@ -301,6 +301,18 @@ impl Reader<'_> {
         )))
     }
 
+    /// Why no pass of the target may be reused yet, because its declarations are not committed.
+    ///
+    /// Behind a shared step such a target has no key: its steps would owe it a proof that they
+    /// left its inputs alone, and a step that writes a file which only the draft counts would then
+    /// stop the run. A draft may cost a pass, never a run.
+    fn draft(&self, asked: (&str, bool), stepped: bool) -> Result<Option<String>, Unkeyable> {
+        match self.contracts.draft(self.loaded, self.repo, asked) {
+            Some(why) if stepped => Err(Unkeyable::keyless(why)),
+            draft => Ok(draft),
+        }
+    }
+
     /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
     /// across threads.
     pub(super) fn snapshot(
@@ -320,6 +332,7 @@ impl Reader<'_> {
         let asked = asked_from(cwd, &loaded.root, !steps.is_empty())?;
         let from = (cwd, asked);
         let check = self.checked.get(target);
+        let draft = self.draft((target, check.is_some()), !steps.is_empty())?;
         let definition = loaded.project.target.get(target);
         // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
         let declares = check.is_none()
@@ -494,8 +507,7 @@ impl Reader<'_> {
         };
         let mut snapshot = Snapshot::new(warning, moment, inputs, facts, outputs);
         snapshot.data_note = data_note;
-        let asked = (target, check.is_some());
-        snapshot.draft = self.contracts.draft(loaded, self.repo, asked);
+        snapshot.draft = draft;
         snapshot.computed = reach.computed;
         snapshot.test_files = test_files;
         snapshot.unbuilt = super::build_folders::absent(&build_outputs, listing.files().root());
