@@ -221,7 +221,8 @@ fn describe(name: &str, target: &explain::Target) -> String {
     text
 }
 
-/// The last decision about a stored pass, and what changed since the one before.
+/// The last decision about a stored pass, and what changed since the one before, or since the last
+/// one in another worktree when this checkout had none.
 fn describe_cache(text: &mut String, cache: &serde_json::Value) {
     let _ = writeln!(
         text,
@@ -273,11 +274,11 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
             })
             .collect();
         if !names.is_empty() {
-            let _ = writeln!(
-                text,
-                "  changed since the previous cache decision: {}",
-                names.join(", ")
-            );
+            let since = match cache["compared_with"].as_str() {
+                Some(other) => format!("differs from the last run in {}", other.escape_debug()),
+                None => "changed since the previous cache decision".to_owned(),
+            };
+            let _ = writeln!(text, "  {since}: {}", names.join(", "));
         }
     }
 }
