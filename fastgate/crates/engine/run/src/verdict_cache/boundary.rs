@@ -70,18 +70,29 @@ impl Contracts {
         Ok(verified)
     }
 
-    pub(super) fn rules(
+    /// Why no pass of `target` may be reused yet: a file that declares what its key counts is not
+    /// the one at `HEAD`, so nobody reviewed that promise. The key holds the counted files and the
+    /// settings themselves, so the run still stores its pass, and the commit of the same files
+    /// finds it. A `check` declares nothing in a boundary, so only the ignore rules concern it.
+    pub(super) fn draft(
         &self,
         loaded: &Loaded,
         repo: &Repo,
-    ) -> Result<Option<(String, String)>, Unkeyable> {
+        (target, check): (&str, bool),
+    ) -> Option<String> {
+        let rules = self.rules(loaded, repo);
+        let declared = rules.and_then(|()| match check {
+            true => Ok(()),
+            false => self.check(loaded, repo, target),
+        });
+        declared.err().map(|why| why.0)
+    }
+
+    fn rules(&self, loaded: &Loaded, repo: &Repo) -> Result<(), Unkeyable> {
         if let Some(path) = &loaded.missing_rule {
             return Err(Unkeyable::new(format!(
                 "commit the removal of `{path}` before reusing a pass"
             )));
-        }
-        if loaded.project.fastignore.is_empty() {
-            return Ok(None);
         }
         for file in loaded.project.fastignore.files() {
             if !self
@@ -96,24 +107,10 @@ impl Contracts {
                 )));
             }
         }
-        Ok(Some((
-            ".fastignore".to_owned(),
-            fastgate_base::hex::encode(loaded.project.fastignore.digest()),
-        )))
+        Ok(())
     }
 
-    /// Only a successful Git comparison can establish that the user is
-    /// running with an uncommitted boundary. A failed lookup proves nothing.
-    pub(super) fn uncommitted(&self, loaded: &Loaded, repo: &Repo, target: &str) -> bool {
-        self.check(loaded, repo, target).is_err() && matches!(self.0.get(), Some(Ok(_)))
-    }
-
-    pub(super) fn check(
-        &self,
-        loaded: &Loaded,
-        repo: &Repo,
-        target: &str,
-    ) -> Result<(), Unkeyable> {
+    fn check(&self, loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
         for layer in &loaded.layers {
             let scopes = ["boundaries", "boundary", "include", "ignore"]
                 .iter()

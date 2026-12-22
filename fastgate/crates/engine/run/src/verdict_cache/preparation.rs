@@ -182,11 +182,7 @@ impl Run<'_> {
     /// listing never reaches the per-target snapshot callbacks. A target
     /// with no key by nature stores nothing, so the steps owe it no proof.
     pub fn requires_preparation(&self, target: &str) -> bool {
-        self.permits(target)
-            && !self.keyless.contains(target)
-            && !self
-                .contracts
-                .uncommitted(self.loaded, &self.place.repo, target)
+        self.permits(target) && !self.keyless.contains(target)
     }
 
     pub(super) fn observe_preparation(
@@ -207,15 +203,6 @@ impl Run<'_> {
         let config = &self.loaded.config;
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         if around::steps(config, above, &config.runs[target]).is_empty() {
-            return;
-        }
-        // An uncommitted boundary disables caching from the outset. It
-        // cannot supply a reusable verdict or require a snapshot handoff.
-        if before.is_err()
-            && self
-                .contracts
-                .uncommitted(self.loaded, &self.place.repo, target)
-        {
             return;
         }
         let row = before.map_err(|why| why.0.clone()).and_then(|before| {
