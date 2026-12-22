@@ -85,10 +85,11 @@ fn pinned_with(
                     if !wait || (failed && stopped()) || remaining() <= MIN_PROBE_WINDOW {
                         return false;
                     }
+                    // Half, so there is time for a look after the wait.
                     match failed {
                         // Nothing tells this wait that its caller was interrupted.
-                        true => removal.wait_and_look(remaining()),
-                        false => removal.wait(remaining()),
+                        true => removal.wait_and_look(remaining() / 2),
+                        false => removal.wait(remaining() / 2),
                     }
                     !remaining().is_zero()
                 },

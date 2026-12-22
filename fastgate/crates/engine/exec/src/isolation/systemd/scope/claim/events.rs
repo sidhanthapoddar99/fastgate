@@ -68,7 +68,13 @@ mod tests {
         std::fs::write(dir.path().join("cgroup.events"), "populated 0\n").unwrap();
         let pin = Arc::new(File::open(dir.path()).unwrap().into());
         let deadline = Instant::now() + LOOK;
-        assert!(!wait_for_unlink(&pin, deadline, || cgroup::unlinked(&pin).unwrap()));
+        let mut looks = 0;
+        assert!(!wait_for_unlink(&pin, deadline, || {
+            looks += 1;
+            cgroup::unlinked(&pin).unwrap()
+        }));
         assert!(Instant::now() >= deadline);
+        // Before the watch, after it, and at the deadline.
+        assert_eq!(looks, 3);
     }
 }

@@ -37,16 +37,15 @@ impl Removal {
         Self(watch(group).ok())
     }
 
-    /// Waits until the group's directory is removed, for one step and at most half of `remaining`,
-    /// so there is time to look at the group after it.
-    pub fn wait(&self, remaining: Duration) {
+    /// Waits until the group's directory is removed, for one step and at most `limit`.
+    pub fn wait(&self, limit: Duration) {
         let step = self.0.as_ref().map_or(LOOK, |_| LOOK_BESIDE_WATCH);
-        self.wait_at_most(step.min(remaining / 2));
+        self.wait_at_most(step.min(limit));
     }
 
     /// As [`Removal::wait`], for a caller that must also look at something no event tells.
-    pub fn wait_and_look(&self, remaining: Duration) {
-        self.wait_at_most(LOOK.min(remaining / 2));
+    pub fn wait_and_look(&self, limit: Duration) {
+        self.wait_at_most(LOOK.min(limit));
     }
 
     fn wait_at_most(&self, limit: Duration) {
@@ -62,6 +61,9 @@ impl Watched {
     fn until(&self, end: Instant) -> rustix::io::Result<()> {
         loop {
             let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
             let left = Timespec::try_from(left).map_err(|_| Errno::INVAL)?;
             let mut waited = [PollFd::new(&self.events, PollFlags::IN)];
             match poll(&mut waited, Some(&left)) {
@@ -73,7 +75,8 @@ impl Watched {
         }
     }
 
-    /// Reads every event that is there. Lost events could have named the group.
+    /// Reads one buffer of events, so neighbours that keep ending cannot hold it. Lost events could
+    /// have named the group.
     fn names_the_group(&self) -> rustix::io::Result<bool> {
         let mut buffer = [MaybeUninit::uninit(); 4096];
         let mut events = inotify::Reader::new(&self.events, &mut buffer);
@@ -84,6 +87,9 @@ impl Watched {
                     let ours = |name: &CStr| name.to_bytes() == self.name.as_bytes();
                     named |= event.file_name().is_some_and(ours)
                         || event.events().contains(ReadFlags::QUEUE_OVERFLOW);
+                    if events.is_buffer_empty() {
+                        return Ok(named);
+                    }
                 }
                 Err(Errno::AGAIN) => return Ok(named),
                 Err(Errno::INTR) => {}
@@ -136,6 +142,23 @@ mod tests {
         fs::remove_dir(own).expect("the group ends");
         let long = Duration::from_secs(20);
         assert!(timed(&watch, long) < long / 2);
+    }
+
+    /// Neighbours that end faster than their events are read must not hold the wait, so it reads
+    /// none once its time is over.
+    #[test]
+    fn a_wait_whose_time_is_over_leaves_the_events_of_neighbours() {
+        let root = tempfile::tempdir().expect("parent");
+        let (_own, pin) = group(root.path(), "own");
+        let watch = Removal::of(&pin);
+        for n in 0..500 {
+            let (neighbour, _) = group(root.path(), &format!("neighbour-{n}"));
+            fs::remove_dir(neighbour).expect("a neighbour ends");
+        }
+        let watched = watch.0.as_ref().expect("a watch");
+        watched.until(Instant::now()).expect("a wait");
+        let mut left = [PollFd::new(&watched.events, PollFlags::IN)];
+        assert_eq!(poll(&mut left, Some(&Timespec::default())), Ok(1));
     }
 
     #[test]
