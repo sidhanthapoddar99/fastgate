@@ -122,7 +122,7 @@ impl Driver<'_, '_> {
         let mut verified_exec = false;
         fastgate_base::trace::record_worker_process();
         let mut bound = None;
-        let mut observe = |pid| {
+        let mut observe = |pid, read: &mut dyn FnMut(u32, u64)| {
             if let Some(pid) = pid {
                 verified_exec = true;
                 if birth.is_none() {
@@ -130,7 +130,7 @@ impl Driver<'_, '_> {
                     self.probe(leaf, birth, pid, watch.send);
                 }
                 if let Some(tick) = birth {
-                    channel.read(pid, tick);
+                    read(pid, tick);
                     if let Some((demand, serve)) = &watch.demand {
                         let mut pending = fastgate_base::sync::lock(demand);
                         if let Some(reply) =
@@ -162,16 +162,15 @@ impl Driver<'_, '_> {
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let run = self.capture.run_redirected_observed(
-            &command,
-            limit,
-            Sink::Report {
-                file: out,
-                seal: fastgate_link::report::SEAL,
-            },
-            &check,
-            &mut observe,
-        );
+        let sink = Sink::Report {
+            file: out,
+            seal: fastgate_link::report::SEAL,
+        };
+        let run = channel.follow(|read| {
+            let mut look = |pid| observe(pid, read);
+            self.capture
+                .run_redirected_observed(&command, limit, sink, &check, &mut look)
+        });
         watch.unretired.set(strand_reason(&run));
         Ok(Launched {
             exit: run.exit,

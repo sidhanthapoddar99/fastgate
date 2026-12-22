@@ -3,6 +3,7 @@ use crate::frame::events::seen::{CaseSeen, Outcome};
 use crate::frame::events::{Mode, Plan, Stream};
 use crate::runview::failures::Failure;
 use crate::runview::model::Planned;
+use fastgate_base::progress::State;
 use fastgate_link::events::{LINE_LIMIT, write_raw};
 
 fn failed_case(target: &str) -> Seen {
@@ -188,6 +189,35 @@ fn a_fail_fast_forward_acts_only_on_the_leafs_own_stream() {
         assert_eq!(failed[0].load(Ordering::SeqCst), 1, "{link:?}");
         assert_eq!(failed[1].load(Ordering::SeqCst), 0, "{link:?}");
     }
+}
+
+/// A worker tells of its target's end just before it ends itself, so no look comes after that.
+#[test]
+fn what_a_worker_sent_after_the_last_look_is_read_once_it_ended() {
+    for &link in Link::every() {
+        let stream = planned();
+        let (pid, birth) = me();
+        let mut channel = channel_on(link, &stream, None);
+        let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+        channel.follow(|look| {
+            client.send(start("target", None));
+            look(pid, birth);
+            assert_eq!(state(&stream), State::Building, "{link:?}");
+            client.send(Seen::End {
+                target: "target".into(),
+                status: super::super::seen::Ended::Passed,
+            });
+            drop(client);
+        });
+        assert_eq!(state(&stream), State::Passed, "{link:?}");
+    }
+}
+
+/// What the presentation says of the first target.
+fn state(stream: &Stream) -> State {
+    let state = stream.live.state.lock().unwrap();
+    let model = state.progress.model().expect("a planned run");
+    model.snapshot(std::time::Instant::now()).targets[0].state
 }
 
 fn started(stream: &Stream) -> bool {

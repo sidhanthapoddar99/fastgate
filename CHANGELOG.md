@@ -63,6 +63,7 @@ Fixes
 
 - **A slow disk no longer ends a run** with "lock deadline elapsed". fastgate waits until the disk is done, and gives Docker 30 seconds to answer instead of 5.
 - **On macOS and Windows, a run no longer starts on too few threads by chance.** fastgate's clock counted whole seconds there, so its look at the CPU, which takes a quarter of a second, often measured nothing.
+- **A target that has ended is shown as ended at once.** Before, `fastgate queue` and the live view could show it as still building or running until the whole run ended, and the run's log could miss its last test and its end.
 - A target that reaches its time limit is now always red. Before, it could end as "could not run" on a full machine.
 - When systemd does not make a command's scope, the command ends as "could not run" after at most 20 seconds, with the reason. The wait never counts as the command's own time.
 - A resource with `stop` or `release` can start its programs through the shims of mise, asdf or pyenv, or from an activated virtualenv. Before, it stopped with FG6024.
