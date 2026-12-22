@@ -1,12 +1,12 @@
 //! Which reports prove that a run did its whole work, which runs share a history, and what a run
 //! says of it.
 
-use super::{Judged, asks_because, key};
+use super::{Judged, after_stop, asks_because, key};
 use crate::commands::queue::project::Checkout;
 use fastgate_base::RunId;
 use fastgate_queue::history::{Measured, MeasuredRun};
 use fastgate_queue::{Ended, Finished, Probe, Queue, Store};
-use fastgate_schedule::{Ask, Limits, Machine, Request};
+use fastgate_schedule::{Ask, Limits, Machine, Request, Wait};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use serde_json::{Value, json};
@@ -117,7 +117,9 @@ fn a_new_thread_limit_starts_a_history_of_its_own() {
     const PYTEST: &str = "runner = 'pytest'";
     const GO: &str = "runner = 'go'\npackages = ['./...']";
     const COMMAND: &str = "runner = 'command'\ncommand = ['true']";
-    for runner in [RUST, PYTEST, GO, COMMAND] {
+    const PARTS: &str = "runner = 'parts'\nparts = ['leaf']\n[target.leaf]\nboundary = 'b'\n\
+        selection = 'opt-in'\nrunner = 'command'\ncommand = ['true']";
+    for runner in [RUST, PYTEST, GO, COMMAND, PARTS] {
         for targets in [&["one"][..], &["one", "two"]] {
             let four = format!("{runner}\nthreads = 4");
             let two = format!("{runner}\nthreads = 2");
@@ -204,4 +206,68 @@ fn a_run_says_which_earlier_run_set_the_memory_it_waits_for() {
         }
         assert_eq!(sized().0, says, "{stopped:?} {uses:?}");
     }
+}
+
+/// Stops a run that starts on 9.5 GiB of a machine with 16, after a stop at `kept` bytes. Returns
+/// what it is told, and what the next run then waits for a while.
+fn stopped_again(kept: Option<u64>) -> (String, u64) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut queue = queue(dir.path());
+    let floor = 3 * GIB / 2;
+    queue.limits.memory_floor = fastgate_base::amount::Amount::Count(floor);
+    queue.probe = Probe::Fixed(Machine::fixed(16, 16 * GIB, 19 * GIB / 2 + floor));
+    let sized = || {
+        let mut request = Request::fixture("next", 1, GIB);
+        request.ask = Ask::resources(1, 1);
+        queue.size_first(&mut request, u64::MAX).unwrap();
+        let history = queue.size_from_history(&mut request, "work").unwrap();
+        (request, history)
+    };
+    if let Some(cap) = kept {
+        sized().1.record_stop(cap).unwrap();
+    }
+    let (mut asked, history) = sized();
+    // Without a stop the run asks for what it is to start on.
+    asked.ask.memory = asked.ask.memory.max(19 * GIB / 2);
+    let lease = queue.admit(asked.clone(), Wait::No, &mut |_| {}).unwrap();
+    assert_eq!(lease.runner_memory(), 19 * GIB / 2);
+    let finished = Finished {
+        ended: Ended::Retired("its limit".into()),
+        wall_ms: 1,
+        left: 0,
+        measured: None,
+        cap_at_peak: None,
+        hard_memory_limit: true,
+        memory_max_events: 1,
+        kernel_memory_peak: None,
+        write_cap: None,
+        handoff_wait: None,
+        temp: None,
+        unmeasured: None,
+    };
+    let limit = std::time::Duration::from_secs(3600);
+    let told = after_stop(&queue, (&asked, limit), Some(&history), &finished, &lease);
+    lease.release().unwrap();
+    (told.unwrap(), sized().0.ask.grow.unwrap().known)
+}
+
+/// The next run goes by the largest stop, not by the last one.
+#[test]
+fn a_run_stopped_again_hears_what_the_next_one_really_does() {
+    let quarters = |n: u64| n * GIB / 4;
+    for (kept, waits) in [(None, 38), (Some(20), 38), (Some(41), 41)] {
+        let (told, known) = stopped_again(kept.map(quarters));
+        assert_eq!(known, quarters(waits), "{kept:?}");
+        let says = format!(
+            "waits up to 10m00s for {},",
+            fastgate_base::format::bytes(known)
+        );
+        assert!(told.contains(&says), "{kept:?}: {told}");
+    }
+    // Nearly all of the 12.8 GiB a run may get here, so the next one does not wait for that.
+    let (told, known) = stopped_again(Some(12 * GIB));
+    assert_eq!(known, 0);
+    let says = "an earlier run already had 12.0 GiB, about the most its limits allow";
+    assert!(told.contains(says), "{told}");
+    assert!(told.contains("fewer threads"), "{told}");
 }
