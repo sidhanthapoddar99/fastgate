@@ -244,7 +244,8 @@ impl Pools {
             controller = controller.saturating_add(pool.cost + PROCESS);
             each = each.saturating_add(pool.cost);
         }
-        ask.memory = ask.memory.saturating_add(base).min(ceiling).max(minimum);
+        ask.add_memory(base, ceiling);
+        ask.memory = ask.memory.max(minimum);
         if let Some(growth) = &mut ask.grow {
             growth.min_memory = floor;
             growth.base = controller.saturating_add(fixed);
@@ -281,10 +282,11 @@ pub(in crate::commands) fn require_room(
         // records can even count external servers as runner memory.
         if let Some(history) = history {
             pool.runner = history.observed().unwrap_or(0);
+            let wanted = request.ask.grow.map_or(0, |growth| growth.wanted);
             protected = history
-                .needs()
+                .wants()
                 .unwrap_or(0)
-                .min(request.ask.memory)
+                .min(request.ask.memory.max(wanted))
                 .max(pool.runner);
         }
         reserve = pool.ask(&mut request.ask, ceiling, budget.minimum())?;

@@ -20,6 +20,14 @@ impl Free {
         let memory = u128::try_from(self.memory).unwrap_or(0);
         u64::try_from(memory * threads / free).unwrap_or(u64::MAX)
     }
+
+    /// The most a run that asked for `asked` may get here: above its ask at most half of the free
+    /// memory. A run keeps its grant until it ends, also when it has lent its threads, so a run
+    /// that took all would leave the ones that borrow them nothing to start with.
+    fn most(&self, asked: u64) -> u64 {
+        let free = u64::try_from(self.memory).unwrap_or(0);
+        asked.saturating_add(free / 2).min(free)
+    }
 }
 
 impl Room {
@@ -51,8 +59,9 @@ impl Room {
 
     /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
     /// granted thread brings its own memory, but at every level no more than its equal part of
-    /// what is free there, so the threads that stay free keep memory for the next run. `bound` is
-    /// the least room a cgroup above the run leaves, and `kept` what the runs that start with it need
+    /// what is free there, so the threads that stay free keep memory for the next run. An ask that
+    /// says what it is worth giving gets that on any number of threads. Neither takes more than
+    /// `Free::most`. `bound` is the least room a cgroup above the run leaves, and `kept` what the runs that start with it need
     /// at least. A child keeps what it asked for, because its
     /// enclosing grant is what its peers share.
     pub(in crate::schedule) fn grown(
@@ -78,7 +87,10 @@ impl Room {
             (project.map(|p| &p.total), t.cap),
             (checkout, t.checkout_cap),
         ];
-        shares
+        let by_threads = growth
+            .base
+            .saturating_add(growth.per_thread.saturating_mul(u64::from(threads)));
+        let (part, most) = shares
             .into_iter()
             .map(|(share, cap)| share.unwrap_or(&empty).free(cap, &self.budget, t))
             .map(|(free, memory)| Free {
@@ -86,14 +98,11 @@ impl Room {
                 threads: free.min(self.threads),
             })
             .chain([machine])
-            .map(|free| free.part(threads))
-            .fold(
-                growth
-                    .base
-                    .saturating_add(growth.per_thread.saturating_mul(u64::from(threads))),
-                u64::min,
-            )
-            .min(growth.most)
+            .fold((by_threads, growth.most), |(part, most), free| {
+                (part.min(free.part(threads)), most.min(free.most(asked)))
+            });
+        part.max(growth.wanted)
+            .min(most)
             .min(u64::try_from(memory).unwrap_or(0).saturating_sub(kept))
             .max(asked)
     }

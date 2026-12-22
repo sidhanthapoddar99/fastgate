@@ -28,6 +28,15 @@ impl Ask {
         }
     }
 
+    /// Adds `bytes` for what runs beside the runner, to what the run waits for and to what it is
+    /// worth giving, each at most `ceiling`.
+    pub fn add_memory(&mut self, bytes: u64, ceiling: u64) {
+        self.memory = self.memory.saturating_add(bytes).min(ceiling);
+        if let Some(growth) = self.grow.as_mut().filter(|growth| growth.wanted > 0) {
+            growth.wanted = growth.wanted.saturating_add(bytes).min(ceiling);
+        }
+    }
+
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
     /// asked now, plus 256 MiB, and never more than `room`. An ask that may grow still waits only
     /// for what one leaf needs, because the whole of `room` is rarely free at once.

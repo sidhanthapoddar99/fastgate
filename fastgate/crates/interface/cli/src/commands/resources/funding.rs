@@ -249,7 +249,7 @@ impl Budget {
         } else {
             self.runner(ceiling)?;
         }
-        request.ask.memory = request.ask.memory.saturating_add(self.bytes).min(ceiling);
+        request.ask.add_memory(self.bytes, ceiling);
         Ok(())
     }
 }
