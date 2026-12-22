@@ -10,7 +10,7 @@ use crate::driver::{self, Driven, Event};
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::judge::said::{self, Folders, Reached};
-use crate::language::Languages;
+use crate::language::{CaseMemory, Languages};
 use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::skips::SkipList;
@@ -46,6 +46,13 @@ impl In<'_> {
         memory
             .zip(self.share.allowance())
             .map_or(width, |(each, all)| all.width(width, each.bytes))
+    }
+
+    /// Why `needed` of the target's processes cannot run at once in the run's memory, when they
+    /// cannot. The caller has checked the threads.
+    pub(super) fn unfunded(&self, req: &Request<'_>, needed: u32) -> Option<String> {
+        let funded = self.case_width(req);
+        (funded < needed).then(|| unfunded(needed, funded, req.languages.unfunded_case(self.run)))
     }
 
     pub(super) fn lease_value(&self, name: &str) -> Option<String> {
@@ -103,6 +110,41 @@ impl In<'_> {
         }
         Ok(env)
     }
+}
+
+/// The words for a run's memory that holds `funded` processes of `each` size where `needed` must
+/// run at once.
+fn unfunded(needed: u32, funded: u32, each: Option<CaseMemory>) -> String {
+    let one = each.map_or("one case".to_owned(), |each| {
+        format!("one {} ({} MiB)", each.what, each.bytes >> 20)
+    });
+    if needed == 1 {
+        return format!("the run's memory cannot fund {one}");
+    }
+    format!(
+        "{needed} processes must run at once, and the run's memory funds {funded}, counting {one} for each"
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn a_lack_of_memory_is_said_as_one() {
+    let each = CaseMemory {
+        bytes: 3 << 29,
+        what: "Rust case",
+    };
+    assert_eq!(
+        unfunded(1, 0, Some(each)),
+        "the run's memory cannot fund one Rust case (1536 MiB)"
+    );
+    assert_eq!(
+        unfunded(1, 0, None),
+        "the run's memory cannot fund one case"
+    );
+    assert_eq!(
+        unfunded(4, 2, Some(each)),
+        "4 processes must run at once, and the run's memory funds 2, counting one Rust case (1536 MiB) for each"
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -224,16 +266,8 @@ pub(super) fn run(
         );
     }
     let width = t.case_width(req);
-    if width == 0 {
-        let why = match req.languages.unfunded_case(t.run) {
-            Some(memory) => format!(
-                "target `{}`: the run's memory cannot fund one {} ({} MiB)",
-                t.name,
-                memory.what,
-                memory.bytes >> 20,
-            ),
-            None => format!("target `{}`: the run's memory cannot fund one case", t.name),
-        };
+    if let Some(why) = t.unfunded(req, 1) {
+        let why = format!("target `{}`: {why}", t.name);
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = req.languages.placement(req.root, t.run, req.build_cache);
