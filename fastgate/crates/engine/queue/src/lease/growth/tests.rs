@@ -42,7 +42,9 @@ fn a_waiter_goes_first_and_its_departure_wakes_growth_without_a_timer() {
     receive
         .recv_timeout(Duration::from_secs(30))
         .expect("release notification");
+    assert!(!lease.borrowed());
     assert_eq!(events.grow(&lease, 1, 6).unwrap(), 6);
+    assert!(lease.borrowed(), "it has more threads than its grant");
     let scan = store.scan().unwrap();
     let live = scan.registered(&lease.registration()).unwrap();
     assert_eq!(live.charged_threads(), 6);

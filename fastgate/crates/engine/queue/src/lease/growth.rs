@@ -155,6 +155,7 @@ impl CapacityEvents {
             .unwrap_or(width);
         if next > width {
             record.expanded_threads = Some(next);
+            record.borrowed |= next > lease.threads();
             store.write_launch(&admission, lease.run(), &record)?;
         }
         Ok(next)
