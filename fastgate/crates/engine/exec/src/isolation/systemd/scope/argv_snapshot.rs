@@ -1,7 +1,5 @@
-//! The exact words a target's scope start hands to `systemd-run`, and the startup shell a child
-//! runs without a slice, pinned for a fixed run in `argv_snapshot/<io>.txt`: one file per answer
-//! of "does the manager delegate `io`", because that answer adds a property.
-//! The arguments of the call that makes a run's slice are pinned in `argv_snapshot/run-slice.txt`,
+//! The exact words of the startup shell a child runs, in a slice and without one, pinned for a
+//! fixed run in `argv_snapshot/words.txt`. The arguments of the call that makes a run's slice are pinned in `argv_snapshot/run-slice.txt`,
 //! with the claim's random nonce masked. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
@@ -66,12 +64,10 @@ fn snapshot() -> String {
 }
 
 #[test]
-fn a_target_scope_starts_with_the_pinned_words() {
-    let io = if io_available() { "io" } else { "no-io" };
+fn a_command_starts_with_the_pinned_words() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/isolation/systemd/scope/argv_snapshot")
-        .join(format!("{io}.txt"));
-    crate::snapshot::check(path, &snapshot(), "the words a target scope starts with");
+        .join("src/isolation/systemd/scope/argv_snapshot/words.txt");
+    crate::snapshot::check(path, &snapshot(), "the words a command starts with");
 }
 
 /// The arguments of the run slice's start call in GVariant text form, one property a line.
@@ -82,7 +78,8 @@ fn run_slice_snapshot(bind_scope: Option<&str>) -> String {
         .strip_prefix("fast-gate runner ")
         .and_then(|rest| rest.split_once(' '))
         .map_or("", |(nonce, _)| nonce);
-    let body = super::start::submission(claim.name(), &description, bind_scope);
+    let properties = super::start::slice_properties(&description, bind_scope);
+    let body = bus::submission(claim.name(), properties);
     let text = zbus::Variant::from(zbus::Structure::from(body)).to_string();
     format!(
         "{}\n",

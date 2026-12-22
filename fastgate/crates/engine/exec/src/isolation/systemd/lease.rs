@@ -8,10 +8,8 @@ use super::cgroup::manager;
 use super::scope::name as units;
 use super::scope_kills;
 use fastgate_base::RunId;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub use crate::isolation::types::{EDIT_WEIGHT, SUITE_WEIGHT, weight};
 
@@ -27,6 +25,9 @@ pub use read_back::{Asked, applied, read_back};
 #[cfg(any(test, feature = "test-lease"))]
 pub mod testing;
 pub use ownership::{SliceOwnership, description};
+
+/// How long systemd waits between SIGTERM and SIGKILL when it stops the launcher's scope.
+const STOP_GRACE_US: u64 = 10_000_000;
 
 /// A run's slice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,71 +82,64 @@ impl Slice {
         })
     }
 
-    /// `launcher` as a command that runs in a scope in this slice, with swap off, so a run that
-    /// outgrows its memory is stopped rather than slowing the whole machine, and a stop that gives
-    /// up on a process that ignores SIGTERM after ten seconds. `memory_max`, when given, is the
-    /// scope's memory limit.
-    #[cfg(any(test, feature = "test-lease"))]
-    pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
-        self.command_with(launcher, memory_max, None, false)
-    }
-
-    pub fn command_owned(
+    /// Puts this process in the slice's scope, by one call that also sets the scope's limits: swap
+    /// off, so a run that outgrows its memory is stopped rather than slowing the whole machine,
+    /// `memory_max` when given, and a stop that gives up on a process that ignores SIGTERM after
+    /// ten seconds. The launcher calls it before anything else, so its command never runs without
+    /// them; after an error it must start nothing.
+    pub fn enter_scope(
         &self,
-        launcher: &[OsString],
-        memory_max: Option<u64>,
         ack: &str,
-        write_cap: bool,
-    ) -> Command {
-        self.command_with(launcher, memory_max, Some(description(ack)), write_cap)
+        memory_max: Option<u64>,
+        count_io: bool,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        self.start_scope(std::process::id(), ack, memory_max, count_io, deadline)
     }
 
-    fn command_with(
+    fn start_scope(
         &self,
-        launcher: &[OsString],
+        pid: u32,
+        ack: &str,
         memory_max: Option<u64>,
-        description: Option<String>,
-        write_cap: bool,
-    ) -> Command {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = Command::new(fastgate_base::executable::program("systemd-run"));
-        // Keep the launcher in its own process group so a process-group SIGKILL of the caller's
-        // shell hits the starter without killing the launcher before it can retire target scopes.
-        cmd.process_group(0);
-        cmd.args(["--user", "--scope", "--quiet"])
-            .arg("--expand-environment=no")
-            .arg(format!("--slice={}", self.name))
-            .arg(format!("--unit={}", self.scope))
-            .args([
-                "-p",
-                "MemorySwapMax=0",
-                "-p",
-                "TimeoutStopSec=10s",
-                "-p",
-                "OOMPolicy=continue",
-            ]);
-        if write_cap && super::scope::io_available() {
-            cmd.args(["-p", "IOAccounting=yes"]);
-        }
+        count_io: bool,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let description = description(ack);
+        let count_io = count_io && super::scope::io_available();
+        let properties = self.scope_properties(&description, pid, memory_max, count_io);
+        super::bus::start_unit(&self.scope, properties, deadline).map_err(|why| {
+            format!(
+                "systemd did not start the run's scope {}: {why}",
+                self.scope
+            )
+        })?;
+        let scope = self.dir.join(&self.scope);
+        let placed = crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
+            cgroup::of_process(pid).is_ok_and(|dir| dir == scope)
+        });
+        placed.then_some(()).ok_or_else(|| {
+            format!(
+                "process {pid} did not enter the run's scope {}",
+                scope.display()
+            )
+        })
+    }
+
+    fn scope_properties<'a>(
+        &'a self,
+        description: &'a str,
+        pid: u32,
+        memory_max: Option<u64>,
+        count_io: bool,
+    ) -> super::bus::Properties<'a> {
+        let mut properties = super::scope::scope_properties(&self.name, description, pid, count_io);
+        properties.push(("MemorySwapMax", 0_u64.into()));
+        properties.push(("TimeoutStopUSec", STOP_GRACE_US.into()));
         if let Some(bytes) = memory_max {
-            cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
+            properties.push(("MemoryMax", bytes.into()));
         }
-        if let Some(description) = description {
-            cmd.arg(format!("--description={description}"));
-        }
-        manager::start_scope(&mut cmd);
-        // `systemd-run --scope` injects a fresh `INVOCATION_ID` after fastgate cleaned its
-        // environment. Remove it through bash (`exec -- "$@"`) before the launcher starts so
-        // binary paths containing `=` or spaces never get parsed as assignments and bash does not
-        // re-export `SHLVL`.
-        let script = format!(
-            "{}; unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- \"$@\"",
-            manager::RESTORE_RUNTIME
-        );
-        cmd.arg("--")
-            .args(["/bin/bash", "-p", "-c", &script, "fastgate-launch"])
-            .args(launcher);
-        cmd
+        properties
     }
 
     /// The slice's cgroup folder.
@@ -257,8 +251,6 @@ fn scope_unit(slice: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-    use std::time::Instant;
 
     #[test]
     fn a_slice_name_never_nests() {
@@ -323,11 +315,7 @@ mod tests {
                       cat $d/memory.swap.max $d/memory.max > \"$0\"; \
                       head -c 50000000 /dev/zero | tail -c 1 >/dev/null; read -r _";
         let argv = ["sh".into(), "-c".into(), script.into(), file.clone().into()];
-        let mut child = slice
-            .command(&argv, Some(64 << 20))
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("systemd-run starts");
+        let mut child = testing::start_in_scope(&slice, &argv, Some(64 << 20));
         let bound = testing::bind_live(&slice, &created);
         let policy = slice.bind_launcher_monitor(&created);
         let scope = slice.dir().join(&slice.scope);

@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 
 pub(super) const GATE_MEMORY_HIGH: &str = "--gate-memory-high";
 pub(super) const WRITE_CAP: &str = "--write-cap";
+pub(super) const SCOPE_MEMORY: &str = "--scope-memory";
 /// The command, and all it starts, gives way to the other programs of the machine.
 pub(super) const LOW: &str = "--low";
 
@@ -206,10 +207,33 @@ impl Call {
     }
 }
 
+impl Call {
+    /// Enters the scope of a run that has a slice of its own.
+    fn enter_scope(&self) -> Result<(), String> {
+        let Tree::Slice(dir) = &self.tree else {
+            return Ok(());
+        };
+        let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
+        let end = self
+            .startup
+            .opening
+            .advisory(|| {})
+            .ok_or("the launch had no time left")?;
+        slice.enter_scope(
+            ack_name(&self.ack),
+            self.options.scope_memory,
+            self.options.write_cap.is_some(),
+            end,
+        )
+    }
+}
+
 #[derive(Clone)]
 struct Options {
     foreground: Option<String>,
     memory_high: MemoryHigh,
+    /// The memory limit of the launcher's scope.
+    scope_memory: Option<u64>,
     write_cap: Option<u64>,
     low: bool,
 }
@@ -226,12 +250,8 @@ impl Options {
             [flag, rest @ ..] if flag == GATE_MEMORY_HIGH => (MemoryHigh::Gate, rest),
             _ => (MemoryHigh::Unlimited, args),
         };
-        let (write_cap, args) = match args {
-            [flag, bytes, rest @ ..] if flag == WRITE_CAP => {
-                (Some(bytes.to_str()?.parse().ok()?), rest)
-            }
-            _ => (None, args),
-        };
+        let (scope_memory, args) = Self::bytes(args, SCOPE_MEMORY)?;
+        let (write_cap, args) = Self::bytes(args, WRITE_CAP)?;
         let (low, args) = match args {
             [flag, rest @ ..] if flag == LOW => (true, rest),
             _ => (false, args),
@@ -240,11 +260,20 @@ impl Options {
             Self {
                 foreground,
                 memory_high,
+                scope_memory,
                 write_cap,
                 low,
             },
             args,
         ))
+    }
+
+    /// The amount after `flag` when `args` start with it, and the arguments after both.
+    fn bytes<'a>(args: &'a [OsString], flag: &str) -> Option<(Option<u64>, &'a [OsString])> {
+        Some(match args {
+            [name, bytes, rest @ ..] if name == flag => (Some(bytes.to_str()?.parse().ok()?), rest),
+            _ => (None, args),
+        })
     }
 }
 
@@ -285,6 +314,8 @@ pub fn launcher(args: &[OsString]) -> i32 {
     let Some(call) = Call::parse(args) else {
         return 2;
     };
+    // Before anything else, so whatever this process starts or allocates is the run's.
+    let placed = call.enter_scope();
     // Caught, so a SIGTERM sent to the run's tree reaches the launcher as a request to end it. The
     // command starts with every signal at its default, because a caught signal is reset by exec.
     let asked = Arc::new(AtomicBool::new(false));
@@ -297,6 +328,10 @@ pub fn launcher(args: &[OsString]) -> i32 {
     }) else {
         return 3;
     };
+    if let Err(why) = placed {
+        let _ = ack.line(&format!("failed {why}"));
+        return 3;
+    }
     let Some(root) = call.ack.parent().and_then(Path::parent) else {
         return 3;
     };

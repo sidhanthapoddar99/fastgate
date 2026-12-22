@@ -1,36 +1,21 @@
 //! The startup checks share one final exec, after the launcher has recorded the producer.
 
-use super::{SliceClaim, StartFailure, manager};
-use crate::isolation::systemd::bus::{self, Method};
+use super::{SliceClaim, StartFailure};
+use crate::isolation::systemd::bus::{self, Properties};
 use fastgate_base::env::LAUNCHER_STRIPPED_NAMES;
 use std::process::Command;
 use std::time::Instant;
 use zbus::Variant;
 
-/// The arguments of StartTransientUnit: the unit, how it treats a queued job, the unit's
-/// properties, and the units to make beside it.
-type Submission<'a> = (
-    &'a str,
-    &'static str,
-    Vec<(&'static str, Variant<'a>)>,
-    Vec<(&'a str, Vec<(&'static str, Variant<'a>)>)>,
-);
-
-/// Starts the transient slice of `claim` with swap off, in one call, which leaves no drop-in file
-/// behind and goes away when the slice stops.
+/// Starts the transient slice of `claim` with swap off.
 pub(super) fn start_transient(
     claim: &SliceClaim,
     bind_scope: Option<&str>,
     deadline: Instant,
 ) -> Result<(), StartFailure> {
-    let method = Method {
-        object: bus::ROOT,
-        interface: bus::MANAGER,
-        name: "StartTransientUnit",
-    };
     let description = claim.description();
-    let body = submission(claim.name(), &description, bind_scope);
-    bus::call(method, &body, deadline).map(drop).map_err(|why| {
+    let properties = slice_properties(&description, bind_scope);
+    bus::start_unit(claim.name(), properties, deadline).map_err(|why| {
         StartFailure::Uncertain(format!(
             "systemd did not confirm the start of slice {}: {why}",
             claim.name()
@@ -38,12 +23,10 @@ pub(super) fn start_transient(
     })
 }
 
-/// What starts the slice `name`: swap off, and a call that fails rather than replace a unit.
-pub(super) fn submission<'a>(
-    name: &'a str,
+pub(super) fn slice_properties<'a>(
     description: &'a str,
     bind_scope: Option<&'a str>,
-) -> Submission<'a> {
+) -> Properties<'a> {
     let mut properties = vec![
         ("Description", Variant::from(description)),
         ("MemorySwapMax", Variant::from(0_u64)),
@@ -59,11 +42,11 @@ pub(super) fn submission<'a>(
             properties.push((relation, Variant::from(vec![scope])));
         }
     }
-    (name, "fail", properties, Vec::new())
+    properties
 }
 
-/// The guard's checks run before the workload environment is installed. Bash reads both files
-/// itself. `mapfile -t` keeps a final unterminated row and strips only the newline of each row.
+/// The guard's checks run once the parent let the shell go, and before the workload environment is
+/// installed. Bash reads both files itself. `mapfile -t` keeps a final unterminated row and strips only the newline of each row.
 const CHECK: &str = r#"check_scope() {
   local root=$1 want=$2 cg= line= limit= IFS=$'\n'
   local -a rows=()
@@ -88,7 +71,8 @@ check_scope "$2" "$3" || exit 125
 set -- "$1" "${@:4}"
 "#;
 
-/// The parent opens execution by recording the unguarded group, then writing the acknowledgement.
+/// The parent opens execution once it placed and recorded the shell, by writing the
+/// acknowledgement.
 const WAIT: &str = r#"acknowledge() {
   local reply
   IFS= read -r reply
@@ -105,8 +89,7 @@ pub(crate) struct Environment<'a> {
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
-    let check = format!("{CHECK}{}\n", manager::RESTORE_RUNTIME);
-    exec_script(&check, names, environment)
+    exec_script(CHECK, names, environment)
 }
 
 pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -115,7 +98,7 @@ pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Resul
 
 /// Clears `command`'s environment for an isolated start so foreign names (including names that are
 /// not shell identifiers) never reach the startup shell. When starting inside a slice, keeps only
-/// the `PATH` that `systemd-run` and `check_scope` need; the shell unexports it before `exec`.
+/// the `PATH` the shell finds the command on; the shell unexports it before `exec`.
 pub(crate) fn clear_isolated_command(command: &mut Command, in_slice: bool) {
     command.env_clear();
     if in_slice
@@ -130,8 +113,7 @@ fn exec_script(
     names: &[&str],
     environment: Environment<'_>,
 ) -> Result<String, String> {
-    let mut text = check.to_owned();
-    text.push_str(WAIT);
+    let mut text = format!("{WAIT}{check}");
     for i in 0..names.len() {
         text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
     }
@@ -156,7 +138,7 @@ shopt -s execfail || exit 125
         text.push_str("names=$(compgen -e || true)\n");
         text.push_str("for name in $names; do export -n \"$name\"; done\n");
     }
-    // The scope launcher can set a new invocation ID and bash can set PWD or OLDPWD. Remove them
+    // An invocation ID names the unit fastgate runs in, and bash can set PWD or OLDPWD. Remove them
     // here; any explicit workload value is installed from its carrier below.
     text.push_str("unset -v INVOCATION_ID PWD OLDPWD || exit 125\n");
     if !names.contains(&"SHLVL") {

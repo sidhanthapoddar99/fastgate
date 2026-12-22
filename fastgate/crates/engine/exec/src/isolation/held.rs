@@ -3,7 +3,6 @@
 //! starts before its maker lets it, and a process that could not be placed is killed before it
 //! ran anything.
 
-use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client::signal_child;
 use fastgate_base::process::Identity;
 use std::ffi::OsString;
@@ -63,10 +62,8 @@ fn abandon(mut child: Child) {
     let _ = child.wait();
 }
 
-/// Where a held command starts: through `systemd-run` in a scope of its own, in a process group of
-/// its own, or in this process's.
+/// Where a held command starts: in a process group of its own, or in this process's.
 pub(crate) enum Place {
-    Scope,
     #[cfg(any(test, feature = "test-isolation"))]
     OwnGroup,
     Beside,
@@ -81,7 +78,6 @@ pub(crate) fn launch(
     extra: &[(String, String)],
     place: Place,
 ) -> io::Result<Child> {
-    use std::os::unix::process::CommandExt;
     let mut argv: Vec<OsString> = prefix.into_iter().map(OsString::from).collect();
     argv.push(command.get_program().to_owned());
     argv.extend(command.get_args().map(ToOwned::to_owned));
@@ -98,10 +94,9 @@ pub(crate) fn launch(
         start.current_dir(dir);
     }
     match place {
-        Place::Scope => manager::start_scope(&mut start),
         #[cfg(any(test, feature = "test-isolation"))]
         Place::OwnGroup => {
-            start.process_group(0);
+            std::os::unix::process::CommandExt::process_group(&mut start, 0);
         }
         Place::Beside => {}
     }

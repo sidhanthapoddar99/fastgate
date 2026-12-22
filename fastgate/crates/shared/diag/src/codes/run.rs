@@ -189,8 +189,8 @@ pub const NO_GUARD: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the memory guard is required but cannot start here",
     explain: "fastgate runs every target's children in a systemd user scope of their own, with swap off \
-and memory read from its cgroup, so a build cannot exhaust the machine. Here `systemd-run --user --scope` \
-does not work, so no target ran. On a machine with no user systemd, such as a CI container, set \
+and memory read from its cgroup, so a build cannot exhaust the machine. Here no user \
+systemd runs, or its `busctl` is not on PATH, so no target ran. On a machine with no user systemd, such as a CI container, set \
 `FASTGATE_GUARD=off`; children then run with no guard, and the output says so.",
     next: Some("fastgate help run"),
 };

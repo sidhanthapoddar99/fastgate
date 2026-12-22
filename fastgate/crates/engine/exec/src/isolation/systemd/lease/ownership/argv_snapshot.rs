@@ -1,16 +1,13 @@
-//! The exact words and environment a run's slice and launcher scope send to the user manager:
-//! the `busctl` StartTransientUnit call that makes the run slice, and the `systemd-run` scope the
-//! launcher runs in. Each is pinned for a fixed set of inputs in `argv_snapshot/<io>.txt`, one
-//! file per answer of "does the manager delegate `io`", because that answer adds a property.
-//! Live values (the call's remaining timeout and the manager's runtime folder) are masked. The
-//! caller's own `XDG_RUNTIME_DIR`, which a scope carries past `systemd-run`, depends on the test's environment and is left out. `FASTGATE_WRITE_GOLDEN=1`
-//! writes the file again after a deliberate change.
+//! What a run's slice and launcher scope send to the user manager: the words and environment of
+//! the `busctl` call that makes the run slice, and the arguments of the call that makes the scope.
+//! Each is pinned for a fixed set of inputs in `argv_snapshot/words.txt`. Live values (the call's
+//! remaining timeout and the manager's runtime folder) are masked. `FASTGATE_WRITE_GOLDEN=1` writes
+//! the file again after a deliberate change.
 
 use super::*;
 use crate::isolation::systemd::cgroup::manager::manager_runtime;
 use crate::isolation::systemd::lease::MemoryHigh;
 use crate::isolation::systemd::scope::name as units;
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -118,35 +115,13 @@ fn create_call(slice: &Slice, bytes: u64, weight: u32, high: MemoryHigh) -> Stri
         .collect()
 }
 
-fn scope_call(command: &Command) -> String {
-    let mut text = format!(
-        "program: {}\n",
-        crate::snapshot::manager_program(command.get_program())
-    );
-    for word in command.get_args() {
-        let _ = writeln!(text, "word: {}", mask(&word.to_string_lossy()));
-    }
-    let mut envs: Vec<_> = command.get_envs().collect();
-    envs.sort();
-    for (name, value) in envs {
-        let name = name.to_string_lossy();
-        if name == "FASTGATE_GUARD_RUNTIME" {
-            continue;
-        }
-        match value {
-            Some(value) => {
-                let _ = writeln!(
-                    text,
-                    "env: {}",
-                    mask(&format!("{name}={}", value.to_string_lossy()))
-                );
-            }
-            None => {
-                let _ = writeln!(text, "env: {name} removed");
-            }
-        }
-    }
-    text
+/// The arguments of the launcher scope's start call in GVariant text form, one property a line.
+fn scope_call(slice: &Slice, memory_max: Option<u64>, count_io: bool) -> String {
+    let description = description("fixture+1.ack");
+    let properties = slice.scope_properties(&description, 4242, memory_max, count_io);
+    let body = crate::isolation::systemd::bus::submission(&slice.scope, properties);
+    let text = zbus::Variant::from(zbus::Structure::from(body)).to_string();
+    format!("{}\n", text.replace("), (", "),\n("))
 }
 
 fn snapshot() -> String {
@@ -176,22 +151,13 @@ fn snapshot() -> String {
         out.push_str(&create_call(&slice, bytes, weight, high));
         out.push('\n');
     }
-    let launcher: Vec<OsString> = ["/fixture/fastgate", "__launch", "--fixture"]
-        .into_iter()
-        .map(OsString::from)
-        .collect();
-    for (title, cap, write_cap) in [
-        ("scope, memory cap, no write cap", Some(1 << 30), false),
-        ("scope, memory cap, write cap", Some(1 << 30), true),
-        ("scope, no memory cap", None, false),
+    for (title, cap, count_io) in [
+        ("memory cap", Some(1 << 30), false),
+        ("memory cap, writes counted", Some(1 << 30), true),
+        ("no memory cap", None, false),
     ] {
-        let _ = writeln!(out, "== systemd-run: {title}");
-        out.push_str(&scope_call(&slice.command_owned(
-            &launcher,
-            cap,
-            "fixture+1.ack",
-            write_cap,
-        )));
+        let _ = writeln!(out, "== scope: {title}");
+        out.push_str(&scope_call(&slice, cap, count_io));
         out.push('\n');
     }
     out
@@ -199,13 +165,7 @@ fn snapshot() -> String {
 
 #[test]
 fn the_run_slice_and_launcher_scope_send_the_pinned_words() {
-    let io = if crate::isolation::systemd::scope::io_available() {
-        "io"
-    } else {
-        "no-io"
-    };
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/isolation/systemd/lease/ownership/argv_snapshot")
-        .join(format!("{io}.txt"));
+        .join("src/isolation/systemd/lease/ownership/argv_snapshot/words.txt");
     crate::snapshot::check(path, &snapshot(), "the words sent to the user manager");
 }

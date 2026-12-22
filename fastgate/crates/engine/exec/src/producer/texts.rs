@@ -25,6 +25,13 @@ pub(crate) fn start_fault(program: &str, e: &io::Error) -> Box<Diagnostic> {
     }
 }
 
+/// The fault of a command that systemd gave no slice or scope, so it never ran.
+#[cfg(target_os = "linux")]
+pub(crate) fn not_placed(why: impl Display) -> Box<Diagnostic> {
+    let why = format!("the command was not started: {why}");
+    Diagnostic::error(&code::CANNOT_START, why).boxed()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,7 +40,7 @@ mod tests {
     fn only_a_program_that_is_not_there_is_to_be_installed() {
         let gone = start_fault("tool", &io::ErrorKind::NotFound.into());
         assert_eq!(gone.next.as_deref(), Some(INSTALL));
-        let slow = start_fault("systemd-run", &io::Error::other("deadline elapsed"));
+        let slow = start_fault("tool", &io::Error::other("deadline elapsed"));
         assert_ne!(slow.next.as_deref(), Some(INSTALL), "{slow:?}");
     }
 }
