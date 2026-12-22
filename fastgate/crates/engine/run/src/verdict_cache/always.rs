@@ -5,9 +5,9 @@
 //! state with it. What lies outside, such as a service or a list on the network, no key can hold,
 //! so the pass says only that the target was green a short while ago over these very files.
 
-use super::snapshot::Snapshot;
+use super::snapshot::{Snapshot, until};
 use super::{Run, VerdictKey};
-use fastgate_cache::ordinary::KeyedRun;
+use fastgate_cache::{Unkeyable, declared::Listing, ordinary::KeyedRun};
 use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
 use std::ffi::OsString;
 use std::time::{Duration, SystemTime};
@@ -31,6 +31,18 @@ pub enum Always {
 pub fn always_runs(loaded: &Loaded, target: &str) -> bool {
     let defined = loaded.project.target.get(target);
     defined.is_some_and(|target| target.value.cache_inputs == CacheInputs::Never)
+}
+
+/// What the key of a target holds beside its own inputs: for one that always runs, `everything` of
+/// the checkout.
+pub(super) fn facts(
+    everything: bool,
+    listing: &Listing<'_>,
+) -> Result<Vec<(String, String)>, Unkeyable> {
+    match everything {
+        true => listing.everything(until()),
+        false => Ok(Vec::new()),
+    }
 }
 
 /// Whether a pass stored at `saved` still answers at `now`. One from the future says that a clock

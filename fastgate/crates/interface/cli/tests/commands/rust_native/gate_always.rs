@@ -153,6 +153,26 @@ fn a_red_run_ends_the_pass_of_a_unit_that_always_runs() {
     }
 }
 
+/// The red run is in another worktree of the project, where every file has other times.
+#[test]
+fn a_red_run_in_another_worktree_ends_the_pass_too() {
+    let always = Always::new();
+    let beside = tempfile::tempdir().unwrap();
+    let other = beside.path().join("other");
+    let root = always.sample.dir.path();
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    always.at_once("a new worktree changes nothing here");
+    fs::write(always.red(), "").unwrap();
+    let args = ["run", "scan", "probe", "--json"];
+    let red = kept(&always.sample, &args).current_dir(&other).output();
+    assert_json_exit(&red.unwrap(), 1);
+    fs::remove_file(always.red()).unwrap();
+    always.runs_again("a red run in another worktree");
+}
+
 /// Something else has to run, so the units that always run do too.
 #[test]
 fn a_gate_with_work_left_runs_the_units_that_always_run() {

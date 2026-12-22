@@ -395,17 +395,10 @@ impl Reader<'_> {
         let computed = !reach.computed.is_empty();
         beside.include_routes(loaded, target, computed);
         let everything = check.is_none() && super::always_runs(loaded, target);
-        let wide = if computed || reach.needs_checkout || everything {
-            listing.checkout(until())?
-        } else if whole_reach {
-            listing.reaching_all(&loaded.project, target, until())?
-        } else {
-            None
-        };
+        let all = computed || reach.needs_checkout || everything;
+        let wide = widened(listing, loaded, target, (all, whole_reach))?;
         let listing = wide.as_deref().unwrap_or(listing);
-        if everything {
-            facts.extend(listing.everything(until())?);
-        }
+        facts.extend(super::always::facts(everything, listing)?);
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (run, &ignored, promised.as_slice());
@@ -845,4 +838,21 @@ fn asked_from<'a>(cwd: &'a Path, root: &Path, prepared: bool) -> Result<&'a Path
         )));
     }
     Ok(super::tools::asked_from(cwd, prepared))
+}
+
+/// The listing with every file of the checkout for a target that may read `all` of them, or with
+/// those its whole reach holds. `None` when `listing` serves as it is.
+fn widened<'a>(
+    listing: &Listing<'a>,
+    loaded: &Loaded,
+    target: &str,
+    (all, whole_reach): (bool, bool),
+) -> Result<Option<Arc<Listing<'a>>>, Unkeyable> {
+    if all {
+        listing.checkout(until())
+    } else if whole_reach {
+        listing.reaching_all(&loaded.project, target, until())
+    } else {
+        Ok(None)
+    }
 }
