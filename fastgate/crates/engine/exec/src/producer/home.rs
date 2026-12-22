@@ -4,8 +4,8 @@
 //! each arm lives in its own file and offers the same calls.
 
 #[cfg(not(target_os = "linux"))]
-use super::{Exited, Gate, Producer, Retired, Sharing, Spec};
-use super::{Placement, Sample};
+use super::{Exited, Retired, Sharing};
+use super::{Gate, Placement, Producer, Sample, Spec};
 use crate::isolation::Unit;
 use crate::process::Retire;
 use std::time::{Duration, Instant};
@@ -44,15 +44,6 @@ pub struct Composed {
     pub isolated: bool,
     /// As [`Spec::low`] says.
     pub low: bool,
-}
-
-/// Why a producer's start could not be composed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ComposeFault {
-    /// An isolated start names a variable a shell cannot set.
-    InvalidIsolatedName,
-    /// The startup prefix could not be made.
-    Prefix(String),
 }
 
 /// How a home's producers retired, before their units' kill evidence is read: every fault
@@ -157,10 +148,9 @@ impl Home {
     }
 
     /// Starts one producer, placed in this home before its workload runs.
-    #[cfg(not(target_os = "linux"))]
     pub fn start(&self, spec: &Spec<'_>, gate: &mut Gate<'_>) -> fastgate_diag::Result<Producer> {
         fastgate_base::trace::observe_words(spec.argv);
-        each_arm!(&self.os, arm => arm.start(spec, gate))
+        self.start_composed(&self.compose(spec)?, spec.cwd, gate, None)
     }
 
     /// Ends every process of this home: at the cap, or when leftovers hold output past the grace.

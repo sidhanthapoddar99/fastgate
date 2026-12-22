@@ -1,7 +1,7 @@
 //! Starting one producer in a Job home: the queue's first check, the producer created suspended
 //! inside the home's Job, then the gate, which resumes it only from the final check's release.
 
-use super::super::super::{Gate, Producer, Stream, texts::start_fault};
+use super::super::super::{Composed, Gate, Producer, Stream, texts::start_fault};
 use crate::isolation::Unit;
 use crate::isolation::job::producer::gate::{self, Suspended};
 use crate::isolation::job::producer::telemetry::Watch;
@@ -34,16 +34,17 @@ impl Suspended for Held {
     }
 }
 
-/// Starts `spec` in `unit`'s Job, nested in `outer`'s when given. Every variable of the spec
-/// reaches the tool through its environment block, so no name needs a shell to export it.
+/// Starts `composed` in `unit`'s Job, nested in `outer`'s when given. Every variable reaches the
+/// tool through its environment block, so no name needs a shell to export it.
 pub(super) fn start(
     unit: &Unit,
     outer: Option<&Unit>,
-    spec: &crate::producer::Spec<'_>,
+    composed: &Composed,
+    cwd: &Path,
     gate: &mut Gate<'_>,
     watch: Option<Arc<Watch>>,
 ) -> fastgate_diag::Result<Producer> {
-    let (program, args) = spec.argv.split_first().ok_or_else(|| {
+    let (program, args) = composed.words.split_first().ok_or_else(|| {
         Diagnostic::error(&code::CANNOT_START, "the producer has no executable").boxed()
     })?;
     let fault = |e: &io::Error| start_fault(program, e);
@@ -55,13 +56,13 @@ pub(super) fn start(
     let plan = Plan {
         program: Path::new(program),
         args,
-        env: &spec.env,
-        cwd: Some(spec.cwd),
+        env: &composed.environment,
+        cwd: Some(cwd),
         shares_output: false,
-        low: spec.low,
+        low: composed.low,
     };
     let mut child = unit
-        .start_job(outer, &plan, !spec.isolated, spec.removed)
+        .start_job(outer, &plan, !composed.isolated, &composed.removed)
         .map_err(|e| fault(&e))?;
     let out = child.stdout.take().map(|s| Box::new(s) as Stream);
     let err = child.stderr.take().map(|s| Box::new(s) as Stream);

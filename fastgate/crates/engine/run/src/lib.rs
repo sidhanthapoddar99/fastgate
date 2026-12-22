@@ -20,7 +20,7 @@ pub mod process;
 mod resource_command;
 pub mod session;
 pub mod skips;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod test_process;
 pub mod verdict_cache;
 pub mod width;

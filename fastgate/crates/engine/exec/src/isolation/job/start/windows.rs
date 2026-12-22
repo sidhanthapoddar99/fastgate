@@ -96,7 +96,7 @@ impl JobChild {
 const DISCARD_WAIT_MS: u32 = 5_000;
 
 /// This process's variables, as UTF-16, excluding `removed`.
-fn inherited(removed: &[&str]) -> Vec<Var> {
+fn inherited(removed: &[String]) -> Vec<Var> {
     std::env::vars_os()
         .filter(|(name, _)| {
             name.to_str()
@@ -166,7 +166,7 @@ pub(crate) fn spawn_env(
     jobs: &[&Job],
     plan: &Plan<'_>,
     inherit: bool,
-    removed: &[&str],
+    removed: &[String],
 ) -> io::Result<JobChild> {
     let job = jobs
         .first()

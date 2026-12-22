@@ -4,7 +4,7 @@
 //! platform offers the same calls.
 
 use super::super::{Cpu, Exited, Gate, Producer, Sharing, Spec};
-use super::{ComposeFault, Composed, Home, HomeOs, Settled};
+use super::{Composed, Home, HomeOs, Settled};
 use crate::capabilities::Kind;
 use crate::isolation::HoldEvidence;
 use crate::process::{Retire, owned, writes::Window};
@@ -92,7 +92,7 @@ impl Home {
 
     /// The producer's own words and settings: nothing starts before it, because its home places
     /// it before its first instruction.
-    pub fn compose(&self, spec: &Spec<'_>) -> Result<Composed, ComposeFault> {
+    pub fn compose(&self, spec: &Spec<'_>) -> fastgate_diag::Result<Composed> {
         Ok(Composed {
             words: spec.argv.to_vec(),
             environment: spec.env.clone(),
@@ -102,6 +102,7 @@ impl Home {
         })
     }
 
+    /// Starts a producer from words already composed for it. Its caller counts the start.
     pub fn start_composed(
         &self,
         composed: &Composed,
@@ -109,18 +110,12 @@ impl Home {
         gate: &mut Gate<'_>,
         _hold: Option<HoldEvidence>,
     ) -> fastgate_diag::Result<Producer> {
-        let removed: Vec<&str> = composed.removed.iter().map(String::as_str).collect();
-        let spec = Spec {
-            argv: &composed.words,
-            env: composed.environment.clone(),
-            unexported: &[],
-            removed: &removed,
-            isolated: composed.isolated,
-            low: composed.low,
-            cwd,
-            marker: PathBuf::new(),
-        };
-        self.start(&spec, gate)
+        match &self.os {
+            #[cfg(windows)]
+            HomeOs::Job(home) => home.start(composed, cwd, gate),
+            #[cfg(target_os = "macos")]
+            HomeOs::Darwin(home) => home.start(composed, cwd, gate),
+        }
     }
 
     /// Reaps `exited` and proves the home empty by the arm's own proof; no charge window bounds it.

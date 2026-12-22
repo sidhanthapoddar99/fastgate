@@ -56,9 +56,9 @@ fn render(out: &mut String, title: &str, launcher: &Launcher) {
     let env = launcher.child_env(&extra);
     match launcher.command_line(&argv, env, &launcher.removed_env, false) {
         Ok(args) => {
-            fastgate_exec::snapshot::startup_words(out, &args.words);
+            fastgate_exec::snapshot::startup_words(out, &args.composed.words);
             let _ = writeln!(out, "marker {}", args.marker.display());
-            for (name, value) in &args.environment {
+            for (name, value) in &args.composed.environment {
                 let _ = writeln!(out, "env {name}={value}");
             }
         }
@@ -108,7 +108,7 @@ fn texts_snapshot() -> String {
         home_texts::TREE_OUTLIVED_KILL.to_owned(),
         texts::LEFT_BEHIND.to_owned(),
         texts::STARTUP_CAP.to_owned(),
-        texts::BAD_ISOLATED_NAME.to_owned(),
+        home_texts::BAD_ISOLATED_NAME.to_owned(),
         texts::NO_TMPDIR.to_owned(),
         texts::NATIVE_NEEDS_ALLOCATION.to_owned(),
         texts::CASES_UNPROVEN.to_owned(),

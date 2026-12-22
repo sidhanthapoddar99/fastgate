@@ -3,11 +3,12 @@
 //! until the group is shown empty; a kill freezes every member before it kills them; the peak is
 //! the largest footprint sampled, a lower bound; no CPU time or writes are counted.
 
-use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
-use super::HomeOs;
+use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing};
+use super::{Composed, HomeOs};
 use crate::capabilities::Kind;
 use crate::isolation::Unit;
 use crate::isolation::darwin::producer::Groups;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 pub(crate) struct DarwinHome {
@@ -51,10 +52,11 @@ impl DarwinHome {
 
     pub(super) fn start(
         &self,
-        spec: &Spec<'_>,
+        composed: &Composed,
+        cwd: &Path,
         gate: &mut Gate<'_>,
     ) -> fastgate_diag::Result<Producer> {
-        let started = self.groups.start(spec, gate)?;
+        let started = self.groups.start(composed, cwd, gate)?;
         Ok(Producer {
             leader: started.leader.into(),
             out: started

@@ -3,18 +3,15 @@
 use super::Launcher;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::producer::{ComposeFault, Composed, Gate, Producer, Spec, yielding};
+use fastgate_exec::producer::{Composed, Gate, Producer, Spec, yielding};
 use std::{sync::atomic::Ordering, time::Instant};
 
+/// One command line, ready to start.
 pub(super) struct ChildArgs {
-    pub(super) raw_argv: Vec<String>,
-    /// The command yields the CPU to the run's others.
-    pub(super) low: bool,
-    pub(super) words: Vec<String>,
+    /// The wrap words, then the runner's argv, as the trace counts them.
+    raw_argv: Vec<String>,
     pub(super) marker: std::path::PathBuf,
-    pub(super) environment: Vec<(String, String)>,
-    /// The inherited variables the child must not see.
-    pub(super) removed: Vec<String>,
+    pub(super) composed: Composed,
 }
 
 impl Launcher {
@@ -114,23 +111,12 @@ impl Launcher {
             cwd: &self.root,
             marker,
         };
-        let composed = self.home.compose(&spec).map_err(|fault| match fault {
-            ComposeFault::InvalidIsolatedName => {
-                Diagnostic::error(&code::CANNOT_START, super::texts::BAD_ISOLATED_NAME).boxed()
-            }
-            ComposeFault::Prefix(why) if self.home.scoped() => {
-                fastgate_exec::process::guard::unavailable(&why)
-            }
-            ComposeFault::Prefix(why) => Diagnostic::error(&code::CANNOT_START, why).boxed(),
-        })?;
+        let composed = self.home.compose(&spec)?;
         let marker = spec.marker;
         Ok(ChildArgs {
             raw_argv: argv,
-            low,
-            words: composed.words,
             marker,
-            environment: composed.environment,
-            removed: removed.iter().map(|&name| name.to_owned()).collect(),
+            composed,
         })
     }
 
@@ -142,13 +128,6 @@ impl Launcher {
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<Producer> {
         fastgate_base::trace::observe_words(&args.raw_argv);
-        let composed = Composed {
-            words: args.words.clone(),
-            environment: args.environment.clone(),
-            removed: args.removed.clone(),
-            isolated: self.isolated_environment,
-            low: args.low,
-        };
         let mut placed = |_pid: u32| {
             lock(&self.charges).starting(self.home.locate().as_deref());
             Ok(())
@@ -159,7 +138,7 @@ impl Launcher {
             placed: &mut placed,
         };
         self.home
-            .start_composed(&composed, &self.root, &mut gate, self.hold_unit)
+            .start_composed(&args.composed, &self.root, &mut gate, self.hold_unit)
     }
 
     /// Retires the target invocation, or the owned descendants of an unguarded run.
@@ -167,5 +146,43 @@ impl Launcher {
         if let Err(why) = self.home.kill() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_store::logs::TextLog;
+    use std::collections::BTreeMap;
+
+    /// Every system starts a command through the same two calls, and only one of them counts it.
+    #[test]
+    fn the_trace_counts_one_child_for_each_command_a_launcher_starts() {
+        if crate::test_process::reran() {
+            return;
+        }
+        fastgate_base::trace::init_starter();
+        let _adopting = fastgate_exec::process::owned::adopt_orphans().expect("the reaper");
+        let folder = tempfile::tempdir().expect("a folder");
+        fastgate_exec::process::owned::own_scratch(folder.path());
+        let log = folder.path().join("target.log");
+        let launcher = Launcher::with_log(
+            folder.path(),
+            &[],
+            &BTreeMap::new(),
+            log.clone(),
+            TextLog::new(std::fs::File::create(&log).expect("the log")),
+            None,
+        );
+        // This test program, asked for a test it does not have, runs on every system.
+        let program = std::env::current_exe().expect("the test program");
+        let argv = [program.to_str().expect("its path"), "--exact", "none"].map(str::to_owned);
+        let count = || fastgate_base::trace::snapshot().counts.child_processes;
+        for started in 1..=2 {
+            let ended = launcher.run(&argv, &[], None, &mut |_| false);
+            assert_eq!(ended.expect("the command runs").exit, Some(0));
+            assert_eq!(count(), started);
+        }
+        assert!(launcher.finish().faults.is_empty());
     }
 }

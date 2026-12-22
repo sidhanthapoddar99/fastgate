@@ -3,25 +3,22 @@
 
 use crate::isolation::darwin::producer::{Groups, unreaped};
 use crate::process::drain::{self, Limits};
-use crate::producer::{Gate, Producer, Spec, Stream, reap};
+use crate::producer::{Composed, Gate, Producer, Stream, reap};
 use std::time::{Duration, Instant};
 
 fn started(groups: &Groups, script: &str, cwd: &std::path::Path) -> Producer {
-    let argv = ["/bin/sh".to_string(), "-c".into(), script.into()];
-    let spec = Spec {
-        argv: &argv,
-        env: Vec::new(),
-        unexported: &[],
-        removed: &[],
+    let composed = Composed {
+        words: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        environment: Vec::new(),
+        removed: Vec::new(),
         isolated: false,
         low: false,
-        cwd,
-        marker: cwd.join("unused-marker"),
     };
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec,
+            &composed,
+            cwd,
             &mut Gate {
                 deadline: None,
                 check: None,

@@ -5,16 +5,13 @@ use std::sync::Mutex as StdMutex;
 
 type Calls = Arc<StdMutex<Vec<String>>>;
 
-fn spec<'a>(argv: &'a [String], cwd: &'a std::path::Path) -> Spec<'a> {
-    Spec {
-        argv,
-        env: Vec::new(),
-        unexported: &[],
-        removed: &[],
+fn composed(words: &[String]) -> Composed {
+    Composed {
+        words: words.to_vec(),
+        environment: Vec::new(),
+        removed: Vec::new(),
         isolated: false,
         low: false,
-        cwd,
-        marker: cwd.join("unused-marker"),
     }
 }
 
@@ -58,7 +55,8 @@ fn a_refused_handoff_starts_nothing_because_the_spawn_is_its_authorization() {
     let groups = Groups::new(None, Duration::from_secs(1));
     let mut placed = |_: u32| -> std::io::Result<()> { panic!("nothing was placed") };
     let refused = groups.start(
-        &spec(&argv, root.path()),
+        &composed(&argv),
+        root.path(),
         &mut Gate {
             deadline: None,
             check: Some(&check),
@@ -85,7 +83,8 @@ fn an_authorized_start_spawns_inside_the_final_check_and_places_before_returning
     };
     let started = groups
         .start(
-            &spec(&argv, root.path()),
+            &composed(&argv),
+            root.path(),
             &mut Gate {
                 deadline: None,
                 check: Some(&check),
@@ -121,7 +120,8 @@ fn the_leader_stays_unreaped_after_its_exit_until_its_group_is_shown_empty() {
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec(&argv, root.path()),
+            &composed(&argv),
+            root.path(),
             &mut Gate {
                 deadline: None,
                 check: None,
@@ -152,7 +152,8 @@ fn a_tree_that_outlives_its_leader_past_the_grace_is_killed_and_reported() {
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec(&argv, root.path()),
+            &composed(&argv),
+            root.path(),
             &mut Gate {
                 deadline: None,
                 check: None,
@@ -173,7 +174,8 @@ fn a_kill_ends_a_running_group_and_its_retirement_follows() {
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec(&argv, root.path()),
+            &composed(&argv),
+            root.path(),
             &mut Gate {
                 deadline: None,
                 check: None,
@@ -210,7 +212,8 @@ fn start_ready(groups: &Groups, script: &str, root: &std::path::Path) -> Started
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec(&argv, root),
+            &composed(&argv),
+            root,
             &mut Gate {
                 deadline: None,
                 check: None,
@@ -356,7 +359,8 @@ fn retire_within_zero_kills_a_surviving_helper_without_a_fresh_normal_grace() {
     let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
     let started = groups
         .start(
-            &spec(&argv, root.path()),
+            &composed(&argv),
+            root.path(),
             &mut Gate {
                 deadline: None,
                 check: None,
