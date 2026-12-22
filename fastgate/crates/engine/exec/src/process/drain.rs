@@ -271,7 +271,9 @@ fn monitor(
         leader,
         out: stdout,
         err: stderr,
+        placing,
     } = child;
+    let started = later(started, placing);
     let open = usize::from(stdout.is_some()) + usize::from(stderr.is_some());
     let pipes = Arc::new(Mutex::new(Pipes::open(open)));
     if let Err(why) = readers([stdout, stderr], &tx, &pipes, spawn, bytes) {

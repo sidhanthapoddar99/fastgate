@@ -239,7 +239,7 @@ impl FakeHome {
                 .boxed());
             }
         }
-        let child = owned::launch(
+        let started = owned::launch(
             &mut cmd,
             deadline,
             |pid| {
@@ -247,7 +247,7 @@ impl FakeHome {
                     .and_then(|()| placed(pid))
                     .map_err(|e| fault(&e))
             },
-            |open| {
+            |deadline, open| {
                 let opened = if atomic {
                     open()
                 } else {
@@ -262,7 +262,7 @@ impl FakeHome {
             },
             fault,
         )?;
-        Ok(Producer::from_child(child))
+        Ok(Producer::opened(started))
     }
 
     pub(super) fn kill(&self) -> Result<(), String> {

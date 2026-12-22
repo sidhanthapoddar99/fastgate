@@ -72,6 +72,44 @@ fn assert_observed_capture_stops() {
     );
 }
 
+/// systemd takes longer to make each command's scope than the command may run. A quick command still
+/// runs, and one that hangs still ends at its limit.
+#[test]
+fn a_command_waits_for_its_scope_on_no_time_of_its_own() {
+    const FIXTURE: &str = "FG_TEST_SLOW_SCOPE";
+    const NAME: &str = "a_command_waits_for_its_scope_on_no_time_of_its_own";
+    let limit = Duration::from_secs(2);
+    if std::env::var_os(FIXTURE).is_some() {
+        let session = Session::new().expect("a session");
+        let run = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            session.run(&command, limit, 1024)
+        };
+        let quick = run("echo ran").expect("the scope's time is not the command's");
+        assert_eq!(quick.stdout.trim(), "ran");
+        let hung = run("sleep 30");
+        assert!(
+            matches!(hung, Err(Failed::Timeout(at)) if at == limit),
+            "{hung:?}"
+        );
+        return;
+    }
+    if !crate::isolation::systemd::cgroup::manager::available() {
+        return;
+    }
+    let slow = Rule::on("StartTransientUnit")
+        .and(|call| call.first.as_deref().is_some_and(|n| n.ends_with(".scope")))
+        .before(move |_| std::thread::sleep(limit + Duration::from_millis(500)));
+    let bus = FakeSystemd::start(vec![slow]).expect("fake bus");
+    let output = bus
+        .point(&mut rerun::again(module_path!(), NAME))
+        .env(FIXTURE, "1")
+        .output()
+        .expect("run the child");
+    rerun::passed(&output, NAME);
+}
+
 /// A capture's own scope ends as a whole on an OOM kill even after systemd reset its group bit,
 /// and the capture is no pass. Its shell would otherwise outlive the killed subshell and exit 0.
 #[test]
