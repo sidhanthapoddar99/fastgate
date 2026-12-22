@@ -80,7 +80,8 @@ pub fn of_tests<'a>(
 }
 
 /// Whether every Clippy unit in `workspace` calls Cargo from the same surroundings as the test build
-/// of `run`. `None` when no unit is there. What cannot be read is not the same.
+/// of `run`. `None` when no unit is there. What cannot be read is not the same, and neither is a
+/// test build under a `wrap`, which can set anything.
 fn clippy_builds_alike(
     units: &BTreeMap<&PathBuf, Option<Surroundings>>,
     workspace: &Path,
@@ -91,6 +92,9 @@ fn clippy_builds_alike(
         .filter(|(place, _)| place.starts_with(workspace));
     let mut inside = inside.map(|(_, around)| around).peekable();
     inside.peek()?;
+    if !run.wrap.is_empty() {
+        return Some(false);
+    }
     let tests = canonical(run.cwd.as_deref().unwrap_or(root)).ok();
     let tests = tests.and_then(|cwd| Surroundings::of(&cwd, &run.env).ok());
     Some(inside.all(|unit| matches!((unit, &tests), (Some(unit), Some(tests)) if unit.same(tests))))

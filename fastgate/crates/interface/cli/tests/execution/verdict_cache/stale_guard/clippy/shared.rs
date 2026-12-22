@@ -259,6 +259,7 @@ fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
     let one = at("unit", "target/one");
     let two = format!("{one}{}", at("other", "target/two"));
     let set = format!("{RUST}env = {{ WATCHED = \"1\" }}\n");
+    let under = format!("{RUST}wrap = [\"env\", \"WATCHED=1\"]\n");
     // Clippy never runs through the project's wrapper, so one that fails does no harm.
     let wrapper = Some((".cargo", "[build]\nrustc-wrapper = \"false\"\n"));
     // Cargo reads the configs above the folder that it starts in: Clippy's `leaf`, the tests' root.
@@ -282,6 +283,7 @@ fn clippy_leaves_a_tests_folder_that_does_not_suit_it() {
             None,
             false,
         ),
+        ("a wrap of the tests", &under, "/target\n", None, false),
         ("the same variable for both", &set, "/target\n", above, true),
         ("a config for Clippy alone", RUST, "/target\n", below, false),
         ("a config for both", RUST, "/target\n", above, true),

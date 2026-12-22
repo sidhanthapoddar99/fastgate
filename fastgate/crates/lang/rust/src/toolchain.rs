@@ -151,7 +151,7 @@ pub fn launch(unit: &Unit, root: &Path) -> invoke::Result<Launch> {
 /// The channel the toolchain file that counts for `cwd` names, read as rustup reads it: the file is
 /// the first of [`crate::pass::TOOLCHAIN_FILES`] in the nearest folder that holds one, and the one
 /// without `.toml` holds either a single line, which is the channel alone, or TOML.
-fn pin(cwd: &Path) -> Option<String> {
+pub(crate) fn pin(cwd: &Path) -> Option<String> {
     let path = cwd
         .ancestors()
         .flat_map(|folder| crate::pass::TOOLCHAIN_FILES.map(|name| folder.join(name)))

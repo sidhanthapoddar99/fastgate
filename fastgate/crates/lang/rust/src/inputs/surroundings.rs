@@ -1,13 +1,20 @@
 //! What a Cargo call takes from outside its own words: the configs above the folder it starts in,
-//! and its variables.
+//! the toolchain pinned there, and its variables.
 
 use super::runtime::additions;
+use fastgate_base::env::fold_name;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The programs that Cargo starts the compiler through. A Clippy unit keeps the project's out.
+const WRAPPERS: [&str; 2] = ["rustc-wrapper", "rustc-workspace-wrapper"];
+
 pub(crate) struct Surroundings {
     configs: Vec<PathBuf>,
+    toolchain: Option<String>,
+    /// Whether a config or a variable names one of [`WRAPPERS`].
+    wrapped: bool,
     /// What the caller and the configs set. Every other variable is as in this process.
     set: BTreeMap<String, String>,
 }
@@ -16,20 +23,42 @@ impl Surroundings {
     /// Those of a Cargo that starts in `cwd` with the variables in `set` over this process's own.
     pub(crate) fn of(cwd: &Path, set: &BTreeMap<String, String>) -> Result<Self, String> {
         let mut configs = Vec::new();
-        let given = |name: &str| value(set, name);
-        let added = additions(cwd, given, |config, _| {
-            configs.push(config.to_owned());
-            Ok(())
-        })?;
-        let mut set = set.clone();
+        let set = set
+            .iter()
+            .map(|(name, text)| (fold_name(name.clone()), text.clone()));
+        let mut set: BTreeMap<_, _> = set.collect();
+        let mut wrapped = false;
+        let added = additions(
+            cwd,
+            |name| value(&set, name),
+            |config, document| {
+                configs.push(config.to_owned());
+                let build = document.get("build");
+                wrapped |= build.is_some_and(|it| WRAPPERS.iter().any(|key| it.get(key).is_some()));
+                Ok(())
+            },
+        )?;
         set.extend(added);
-        Ok(Self { configs, set })
+        wrapped |= WRAPPERS.iter().any(|key| {
+            let name = key.to_uppercase().replace('-', "_");
+            [format!("CARGO_BUILD_{name}"), name]
+                .iter()
+                .any(|name| value(&set, name).is_some_and(|text| !text.is_empty()))
+        });
+        Ok(Self {
+            configs,
+            toolchain: crate::toolchain::pin(cwd),
+            wrapped,
+            set,
+        })
     }
 
     /// Whether a build script and the compiler get the same from both calls. In one build folder,
     /// two calls that differ would each run the build scripts again that the other one ran.
     pub(crate) fn same(&self, other: &Self) -> bool {
-        self.configs == other.configs
+        !(self.wrapped || other.wrapped)
+            && self.configs == other.configs
+            && self.toolchain == other.toolchain
             && self
                 .set
                 .keys()
@@ -78,5 +107,18 @@ mod tests {
             assert!(!plain.same(&of("one", &[other])), "{other:?}");
             assert!(!of("one", &[other]).same(&plain), "{other:?}");
         }
+        for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"] {
+            let wrapped = || of("one", &[(name, "sccache")]);
+            assert!(!wrapped().same(&wrapped()), "{name}: Clippy keeps it out");
+            assert!(of("one", &[(name, "")]).same(&of("one", &[(name, "")])));
+        }
+        std::fs::write(root.join("one/rust-toolchain"), "1.100.1\n").unwrap();
+        assert!(!of("one", &[]).same(&of("", &[])), "another toolchain");
+        let config = "[build]\nrustc-workspace-wrapper = \"wrap\"\n";
+        std::fs::write(root.join("one/.cargo/config.toml"), config).unwrap();
+        assert!(
+            !of("one", &[]).same(&of("one", &[])),
+            "a wrapper in a config"
+        );
     }
 }
