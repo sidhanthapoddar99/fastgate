@@ -87,11 +87,7 @@ fn words(text: &str, names: &[String], with: &str, fold: bool) -> (String, usize
     sorted.dedup();
     let (mut text, mut count) = (text.to_owned(), 0);
     for name in sorted {
-        let (out, n) = if fold {
-            replace_folded(&text, name, with)
-        } else {
-            replace_bounded(&text, name, with, boundary, boundary)
-        };
+        let (out, n) = replace_bounded(&text, name, with, fold, boundary);
         (text, count) = (out, count + n);
     }
     (text, count)
@@ -104,51 +100,33 @@ fn boundary(c: char) -> bool {
     !c.is_alphanumeric()
 }
 
-/// `from` where the character before it passes `left` and the one after passes `right`, or the
-/// text starts or ends there.
+/// `from` where the characters before and after it pass `edge`, or the text starts or ends there.
+/// `fold` finds it in any ASCII case.
 pub(super) fn replace_bounded(
     text: &str,
     from: &str,
     with: &str,
-    left: impl Fn(char) -> bool,
-    right: impl Fn(char) -> bool,
+    fold: bool,
+    edge: impl Fn(char) -> bool,
 ) -> (String, usize) {
     if from.is_empty() {
         return (text.to_owned(), 0);
     }
+    // ASCII lower case keeps every byte in its place, so a match found there is cut from `text`.
+    let cased = |text: &str| match fold {
+        true => text.to_ascii_lowercase(),
+        false => text.to_owned(),
+    };
+    let (searched, from) = (cased(text), cased(from));
     let (mut out, mut count, mut at) = (String::with_capacity(text.len()), 0, 0);
-    while let Some(found) = text[at..].find(from) {
+    while let Some(found) = searched[at..].find(&from) {
         let start = at + found;
         let end = start + from.len();
-        let before = text[..start].chars().next_back().is_none_or(&left)
+        let before = text[..start].chars().next_back().is_none_or(&edge)
             || paths::escaped_space(&text[..start]);
-        let after = text[end..].chars().next().is_none_or(&right);
+        let after = text[end..].chars().next().is_none_or(&edge);
         out.push_str(&text[at..start]);
         if before && after {
-            out.push_str(with);
-            count += 1;
-        } else {
-            out.push_str(from);
-        }
-        at = end;
-    }
-    out.push_str(&text[at..]);
-    (out, count)
-}
-
-/// [`replace_bounded`] ignoring ASCII case, because host names are not case-sensitive.
-fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
-    let lower = text.to_ascii_lowercase();
-    let needle = from.to_ascii_lowercase();
-    let (mut out, mut count, mut at) = (String::with_capacity(text.len()), 0, 0);
-    while let Some(found) = lower[at..].find(&needle) {
-        let start = at + found;
-        let end = start + needle.len();
-        let left = text[..start].chars().next_back().is_none_or(boundary)
-            || paths::escaped_space(&text[..start]);
-        let right = text[end..].chars().next().is_none_or(boundary);
-        out.push_str(&text[at..start]);
-        if left && right {
             out.push_str(with);
             count += 1;
         } else {

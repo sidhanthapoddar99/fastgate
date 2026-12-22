@@ -69,28 +69,17 @@ pub(super) fn selected<'a>(
 fn includes_all_units(kind: Kind, loaded: &Loaded, picks: &[UnitPick]) -> bool {
     // Cargo can add consumers. Its unavailable-graph reason can only widen
     // Clippy, whose scope is already full, so all units here means the same work.
-    let count = loaded
+    let native = loaded
         .compiled
         .model()
         .targets
-        .values()
-        .filter(|target| {
-            kind.rungs().contains(&target.rung) && target.selection != SelectionKind::OptIn
-        })
-        .count();
-    picks.len()
-        == count
-            - loaded
-                .compiled
-                .model()
-                .targets
-                .iter()
-                .filter(|(name, target)| {
-                    kind.rungs().contains(&target.rung)
-                        && target.selection != SelectionKind::OptIn
-                        && !loaded.config.checks.contains_key(*name)
-                })
-                .count()
+        .iter()
+        .filter(|(name, target)| {
+            kind.rungs().contains(&target.rung)
+                && target.selection != SelectionKind::OptIn
+                && loaded.config.checks.contains_key(*name)
+        });
+    picks.len() == native.count()
 }
 
 fn select_rungs(
