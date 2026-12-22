@@ -8,6 +8,7 @@ mod keys;
 mod links;
 mod outside;
 mod search_path;
+mod told;
 mod top;
 mod window;
 
