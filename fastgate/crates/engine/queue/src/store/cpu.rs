@@ -64,6 +64,29 @@ struct Ring {
     boot_id: String,
 }
 
+impl Ring {
+    /// Takes out the readings from before the youngest run, when a later one can begin a window. A
+    /// window that a run was not there for all of charges that run all its threads. A run in its
+    /// first second is charged them on any window, so it does not count.
+    fn take_early(&mut self, boot_ms: u64, leases: &[Live]) -> Vec<Reading> {
+        let youngest = leases
+            .iter()
+            .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
+            .map(|l| l.age_ms)
+            .min();
+        let age = |r: &Reading| boot_ms.saturating_sub(r.boot_ms);
+        let early = |r: &Reading| youngest.is_some_and(|youngest| age(r) > youngest);
+        if !(self.readings.iter()).any(|r| !early(r) && age(r) >= MIN_MS) {
+            return Vec::new();
+        }
+        let (early, later) = std::mem::take(&mut self.readings)
+            .into_iter()
+            .partition(early);
+        self.readings = later;
+        early
+    }
+}
+
 impl Store {
     /// Measures the CPU for admission over the last stored window: sets each lease's
     /// `cpu_threads`, and returns the busy threads and the window length in ms. Readings older
@@ -81,6 +104,25 @@ impl Store {
         unmeasured_cap: Option<(u32, u32)>,
     ) -> fastgate_diag::Result<(f64, Option<u64>)> {
         self.with_stored(|ring| measure(ring, leases, load1, unmeasured_cap))
+    }
+
+    /// As [`Store::sample_cpu`], for a run that has waited for a window of its own: it measures from
+    /// a reading that every other run was there for. Only this run does, because such a window is
+    /// short, and one that waits for its turn can wait for a longer one.
+    pub(crate) fn sample_own_window(
+        &self,
+        _: &Admission,
+        leases: &mut [Live],
+        load1: f64,
+        unmeasured_cap: Option<(u32, u32)>,
+    ) -> fastgate_diag::Result<(f64, Option<u64>)> {
+        self.with_stored(|ring| {
+            let early = ring.take_early(boot_ms(), leases);
+            let measured = measure(ring, leases, load1, unmeasured_cap);
+            // The other runs measure from them.
+            ring.readings.splice(0..0, early);
+            measured
+        })
     }
 
     /// As [`Store::sample_cpu`], for a reader such as `fastgate queue`: one reading against the
@@ -194,31 +236,22 @@ fn lease_counters(leases: &[Live]) -> BTreeMap<String, u64> {
 
 /// The newest reading at least a window old within `KEEP_MS`, else the oldest at least `MIN_MS`
 /// within `KEEP_MS`. Readings older than `KEEP_MS` are never used, because averaging across a long
-/// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting. One
-/// that every lease in `leases` was there for goes first, because a lease younger than its window is
-/// charged all its threads.
-fn pick<'a>(readings: &'a [Reading], boot_ms: u64, leases: &[Live]) -> Option<&'a Reading> {
+/// idle gap hides recent load. Readings younger than `MIN_MS` are skipped rather than waiting.
+fn pick(readings: &[Reading], boot_ms: u64) -> Option<&Reading> {
     let age = |r: &Reading| boot_ms.checked_sub(r.boot_ms).unwrap_or(u64::MAX);
-    let within = |most: u64| {
-        let fresh = || readings.iter().filter(|r| age(r) <= most);
-        fresh()
-            .filter(|r| age(r) >= WINDOW_MS)
-            .max_by_key(|r| r.boot_ms)
-            .or_else(|| {
-                fresh()
-                    .filter(|r| age(r) >= MIN_MS)
-                    .min_by_key(|r| r.boot_ms)
-            })
-    };
-    // A lease in its first second is charged all its threads on any window.
-    let youngest = leases
+    let fresh = |r: &&Reading| age(r) <= KEEP_MS;
+    readings
         .iter()
-        .filter(|l| l.lease.ticket.parent.is_none() && l.can_share_cpu(0))
-        .map(|l| l.age_ms)
-        .min();
-    youngest
-        .and_then(|age| within(age.min(KEEP_MS)))
-        .or_else(|| within(KEEP_MS))
+        .filter(fresh)
+        .filter(|r| age(r) >= WINDOW_MS)
+        .max_by_key(|r| r.boot_ms)
+        .or_else(|| {
+            readings
+                .iter()
+                .filter(fresh)
+                .filter(|r| age(r) >= MIN_MS)
+                .min_by_key(|r| r.boot_ms)
+        })
 }
 
 /// A lease's delta is taken over the time that holds the machine's window. A missing baseline contributes
@@ -394,8 +427,7 @@ fn measure_from(
     // taken off a second time as the process's own use.
     let start = start.filter(|_| !holds_a_lease(leases));
     let (mut now, mut running) = read(leases)?;
-    let base =
-        pick(&ring.readings, now.boot_ms, leases).is_some_and(|r| is_base(r, now.boot_ms, running));
+    let base = pick(&ring.readings, now.boot_ms).is_some_and(|r| is_base(r, now.boot_ms, running));
     if !base && guess_would_lower(&now, load1, running, leases, unmeasured_cap) {
         // The load average trails the machine by a minute, so it still carries a run that just
         // ended, and a platform without a runnable count gives half its threads. Such a guess must
@@ -431,7 +463,7 @@ fn measure_with(
     unmeasured_cap: Option<(u32, u32)>,
     start: Option<&Reading>,
 ) -> (f64, Option<u64>) {
-    let busy = match pick(&ring.readings, now.boot_ms, leases) {
+    let busy = match pick(&ring.readings, now.boot_ms) {
         Some(reference) => {
             let (measured, window) = rates(reference, &now, leases);
             // This command's own start is no work outside fastgate. Counters that did not run on say

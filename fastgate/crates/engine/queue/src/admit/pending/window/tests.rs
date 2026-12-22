@@ -10,7 +10,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::queue as code;
 use fastgate_schedule::model::{self, Limits, Machine, Pace, Ticket};
 use fastgate_schedule::{Request, Wait};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -55,18 +55,31 @@ impl Desk {
         }
     }
 
-    /// The run `peer` has held `threads` threads for `age_ms`. At 0 it has just started, however
-    /// long the test takes.
+    /// The run `peer` has held `threads` threads for `age_ms`.
     fn beside(mut self, threads: u32, age_ms: u64) -> Self {
-        let mut lease = model::Lease::fixture(Ticket::fixture("peer", threads, GIB), threads);
+        let held = self.holds("peer", threads, age_ms);
+        self.held.push(held);
+        self
+    }
+
+    /// The lease of a run that has held `threads` threads for `age_ms`. At 0 it has just started,
+    /// however long the test takes.
+    fn holds(&self, run: &str, threads: u32, age_ms: u64) -> LeaseFile {
+        let mut lease = model::Lease::fixture(Ticket::fixture(run, threads, GIB), threads);
         lease.grant.at_ms = match age_ms {
             0 => u64::MAX,
             age_ms => now_ms() - age_ms,
         };
         let admission = self.queue.store.admission().expect("admission");
         let held = self.queue.store.write_lease(&admission, &lease);
-        self.held.push(held.expect("the peer's lease"));
-        self
+        held.expect("the lease")
+    }
+
+    /// Ends one of `ending` in each window that this thread waits for.
+    fn end_in_each_window(&self, ending: &[&str]) {
+        let leases = ending.iter().map(|run| self.holds(run, 1, 60_000));
+        let leases = RefCell::new(leases.collect::<Vec<_>>());
+        while_waiting(move || drop(leases.borrow_mut().pop()));
     }
 
     /// Keeps one reading, taken `age_ms` ago.
@@ -115,11 +128,41 @@ fn a_reading_from_before_the_other_run_is_no_recent_one() {
     assert_eq!((desk.width(24), reads_and_waits()), (22, ONE_WINDOW));
 }
 
+/// A run that will not wait for its turn measures before it leaves. One that is offered a thread
+/// takes it, because another run could have it after the window.
 #[test]
-fn a_run_that_will_not_wait_for_its_turn_measures_before_it_leaves() {
-    let desk = Desk::new(&peer_uses(2)).beside(24, 60_000);
-    let lease = desk.admit(run("new", 24), Wait::No).expect("a lease");
+fn a_run_that_will_not_wait_for_its_turn_measures_only_before_it_leaves() {
+    let refused = Desk::new(&peer_uses(2)).beside(24, 60_000);
+    let lease = refused.admit(run("new", 24), Wait::No).expect("a lease");
     assert_eq!((lease.threads(), reads_and_waits()), (22, ONE_WINDOW));
+    let offered = Desk::new(&peer_uses(2)).beside(23, 60_000);
+    let lease = offered.admit(run("new", 24), Wait::No).expect("a lease");
+    assert_eq!((lease.threads(), reads_and_waits()), (1, AT_ONCE));
+}
+
+/// A run that waits for its turn has a window of a second soon, so it needs no short one. The run
+/// beside it may only pause for a moment.
+#[test]
+fn a_run_that_waits_for_its_turn_borrows_on_a_whole_window_only() {
+    let idle = peer_uses(2);
+    let desk = Desk::new(&idle).beside(24, 5_000).read(&idle, 5_100);
+    let started = Instant::now();
+    assert_eq!(desk.width(24), 22);
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_secs(1), "{waited:?}");
+    assert_eq!(reads_and_waits().1, 0);
+}
+
+/// The end of another run takes the reading that the window began with, so the run waits for one
+/// more window. It never waits for a third.
+#[test]
+fn a_run_that_ends_in_the_window_costs_one_window_more() {
+    let desk = Desk::new(&peer_uses(2)).beside(22, 60_000);
+    desk.end_in_each_window(&["one"]);
+    assert_eq!((desk.width(24), reads_and_waits()), (22, (3, 2)));
+    let desk = Desk::new(&peer_uses(2)).beside(20, 60_000);
+    desk.end_in_each_window(&["one", "two", "three"]);
+    assert_eq!((desk.width(24), reads_and_waits()), (3, (3, 2)));
 }
 
 #[test]
@@ -156,12 +199,15 @@ fn no_window_is_taken_when_it_could_not_widen_the_run() {
     let lease = capped.admit(request, hour()).expect("a lease");
     assert_eq!((lease.threads(), reads_and_waits()), (4, AT_ONCE));
 
-    // On one thread it takes a tenth of a second longer.
-    let short = Desk::new(&idle).beside(23, 60_000);
-    let mut request = run("new", 24);
-    request.pace = Pace::new(100, 200_000);
-    let lease = short.admit(request, hour()).expect("a lease");
-    assert_eq!((lease.threads(), reads_and_waits()), (1, AT_ONCE));
+    // On one thread it takes a tenth of a second longer, however long it could wait for its turn.
+    for patience in [300, 3_600] {
+        let short = Desk::new(&idle).beside(23, 60_000);
+        let mut request = run("new", 24);
+        request.pace = Pace::new(100, 200_000);
+        let wait = Wait::Until(Instant::now() + Duration::from_secs(patience));
+        let lease = short.admit(request, wait).expect("a lease");
+        assert_eq!((lease.threads(), reads_and_waits()), (1, AT_ONCE));
+    }
 }
 
 #[test]
@@ -176,29 +222,29 @@ fn no_other_run_waits_for_the_window() {
     assert_eq!((desk.width(24), free.get()), (22, true));
 }
 
-/// Four runs that each take and use eight threads start together, with 22 threads idle.
+/// Three runs that each take and use eight threads start together, with 22 threads idle.
 #[test]
 fn runs_that_start_together_share_the_idle_threads() {
     let mut idle = peer_uses(2);
-    (idle.runs).extend(["a", "b", "c", "d"].map(|run| (run, 8)));
+    (idle.runs).extend(["a", "b", "c"].map(|run| (run, 8)));
     let desk = Desk::new(&idle).beside(23, 60_000);
-    let ready = std::sync::Barrier::new(4);
-    let mut widths: Vec<u32> = std::thread::scope(|scope| {
-        let runs = ["a", "b", "c", "d"].map(|name| {
+    let ready = std::sync::Barrier::new(3);
+    let leases = std::thread::scope(|scope| {
+        let runs = ["a", "b", "c"].map(|name| {
             let (queue, idle, ready) = (&desk.queue, idle.clone(), &ready);
             scope.spawn(move || {
                 idle.set();
                 ready.wait();
-                queue.admit(run(name, 8), Wait::No, &mut |_| {})
+                queue.admit(run(name, 8), hour(), &mut |_| {})
             })
         });
-        let leases = runs.map(|run| run.join().expect("no panic"));
-        let refused = leases.iter().filter_map(|lease| lease.as_ref().err());
-        assert!(refused.clone().all(|e| e.code.id == code::WOULD_WAIT.id));
-        leases.iter().flatten().map(Lease::threads).collect()
+        runs.map(|run| run.join().expect("no panic").expect("a lease"))
     });
+    let mut widths = leases.each_ref().map(Lease::threads);
     widths.sort_unstable();
     assert_eq!(widths, [6, 8, 8]);
+    let refused = desk.admit(run("late", 8), Wait::No).expect_err("no room");
+    assert_eq!(refused.code.id, code::WOULD_WAIT.id);
 }
 
 /// A run that must have started by a deadline does not spend the time it has left on a window.

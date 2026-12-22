@@ -3,11 +3,11 @@
 //! the new run would start on the few that are left, although most of the machine may be idle. So it
 //! waits for one window, with the admission lock released, and plans again. The first plan has
 //! stored the reading that the window begins with. A run waits only when the window could start it
-//! on more threads.
+//! on more threads, and for a second window only when the end of another run took that reading.
 
 use super::super::plan::{Caller, plan_for};
 use super::super::waiting_with;
-use super::Queue;
+use super::{Pending, Queue};
 use crate::store::{SHORT_WINDOW, Scan};
 use fastgate_diag::Result;
 use fastgate_schedule::Wait;
@@ -16,18 +16,24 @@ use fastgate_schedule::schedule::{Live, Plan, Verdict};
 use std::time::Instant;
 
 impl Queue {
-    /// Whether one more window of CPU readings could start `own` on more threads than `plan` does.
+    /// Whether a run that has waited for `windows` of CPU readings waits for one more, because that
+    /// could start it on more threads than `plan` does.
     pub(super) fn window_could_widen(
         &self,
-        own: &Ticket,
-        wait: Wait,
+        pending: &Pending,
+        (wait, windows): (Wait, u32),
         (scan, plan, machine): (&Scan, &Plan, &Machine),
         disk: &crate::disk::ProbeSet,
     ) -> Result<bool> {
+        let own = &pending.ticket;
         let now = threads(plan, own);
-        // A run that waits for its turn looks again after a moment, which gives it a window.
-        let looks_again = now.is_none() && wait.poll().is_some();
-        if looks_again
+        let lost = windows == 1 && machine.cpu_window_ms.is_none();
+        // A refused run that waits for its turn looks again after a moment, which gives it a window.
+        // A run that does not wait takes what it is offered, because another run could have it
+        // after the window.
+        let settled = now.is_some() != wait.poll().is_some();
+        if (windows > 0 && !lost)
+            || settled
             || now >= Some(own.ask.threads_max)
             || own.allocation_parent().is_some()
             || !self.counts_cpu()
@@ -49,7 +55,7 @@ impl Queue {
         let tickets = waiting_with(own, &scan);
         let plan = plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
         let best = threads(&plan, own);
-        Ok(best > now && pays(own.pace, now, best))
+        Ok(best > now && pays(pending.pace, now, best))
     }
 }
 

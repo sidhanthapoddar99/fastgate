@@ -18,33 +18,23 @@ fn at(ms: u64, busy: u64, total: u64) -> Reading {
 #[test]
 fn the_newest_reading_a_window_old_is_the_reference() {
     let ring = [at(1_000, 0, 0), at(9_000, 0, 0), at(9_800, 0, 0)];
-    assert_eq!(pick(&ring, 10_000, &[]).map(|r| r.boot_ms), Some(9_000));
-    assert_eq!(
-        pick(&ring[2..], 10_000, &[]).map(|r| r.boot_ms),
-        Some(9_800)
-    );
+    assert_eq!(pick(&ring, 10_000).map(|r| r.boot_ms), Some(9_000));
+    assert_eq!(pick(&ring[2..], 10_000).map(|r| r.boot_ms), Some(9_800));
     // A reading younger than MIN_MS is skipped in favour of an older stored reading rather than waiting.
     let young_and_old = [at(1_000, 0, 0), at(9_950, 0, 0)];
-    assert_eq!(
-        pick(&young_and_old, 10_000, &[]).map(|r| r.boot_ms),
-        Some(1_000)
-    );
-    assert!(
-        pick(&ring[2..], 9_900, &[]).is_none(),
-        "100 ms is too short"
-    );
+    assert_eq!(pick(&young_and_old, 10_000).map(|r| r.boot_ms), Some(1_000));
+    assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
     // Older than KEEP_MS must be dropped rather than averaged over an arbitrarily long gap.
     assert!(
-        pick(&ring[..1], 20_000, &[]).is_none(),
+        pick(&ring[..1], 20_000).is_none(),
         "reading older than KEEP_MS must not be picked"
     );
 }
 
-/// A window that a lease was not there for all of says nothing about that lease, so a shorter one
-/// inside the life of every lease goes first. A lease in its first second shortens no window.
+/// A run that has waited for its own window sets the readings aside that another run was not there
+/// for, unless no later one can begin a window. A run in its first second sets none aside.
 #[test]
-fn a_reading_inside_the_life_of_every_lease_goes_first() {
-    let ring = [at(5_000, 0, 0), at(9_500, 0, 0), at(9_700, 0, 0)];
+fn a_run_with_its_own_window_measures_from_inside_the_life_of_every_run() {
     let aged = |age_ms: u64| Live {
         lease: fixture_lease("peer", 4),
         memory_now: None,
@@ -53,13 +43,20 @@ fn a_reading_inside_the_life_of_every_lease_goes_first() {
         age_ms,
         slice: None,
     };
-    let picked = |ages: &[u64]| {
+    let kept = |ages: &[u64], readings: &[u64]| {
+        let mut ring = Ring {
+            readings: readings.iter().map(|ms| at(*ms, 0, 0)).collect(),
+            ..Ring::default()
+        };
         let leases: Vec<Live> = ages.iter().copied().map(aged).collect();
-        pick(&ring, 10_000, &leases).map(|r| r.boot_ms)
+        let early = ring.take_early(10_000, &leases);
+        assert_eq!(early.len() + ring.readings.len(), readings.len());
+        let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
+        kept
     };
-    assert_eq!(picked(&[60_000]), Some(5_000));
-    assert_eq!(picked(&[60_000, 4_900]), Some(9_500));
-    assert_eq!(picked(&[60_000, 900]), Some(5_000));
+    assert_eq!(kept(&[60_000, 4_900], &[5_000, 9_500]), [9_500]);
+    assert_eq!(kept(&[60_000, 900], &[5_000, 9_500]), [5_000, 9_500]);
+    assert_eq!(kept(&[4_900], &[5_000, 9_900]), [5_000, 9_900]);
 }
 
 pub(super) fn sample_at(ms: u64, busy: u64, total: u64) -> Reading {
@@ -748,7 +745,7 @@ fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
 fn wall_clock_cache_entries_cannot_be_used_as_boot_time_readings() {
     let legacy = r#"{"format":1,"readings":[{"at_ms":1234,"ticks":{"busy":4,"total":8,"cpus":2},"runs":{}}]}"#;
     assert!(serde_json::from_str::<Ring>(legacy).is_err());
-    assert!(pick(&[at(2_000, 0, 0)], 1_000, &[]).is_none());
+    assert!(pick(&[at(2_000, 0, 0)], 1_000).is_none());
 }
 
 #[test]

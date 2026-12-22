@@ -181,6 +181,17 @@ impl Queue {
         })
     }
 
+    /// As [`Queue::measured`], for a run that has waited for a window of its own.
+    fn measured_after_window(
+        &self,
+        a: &Admission,
+        scan: &mut Scan,
+    ) -> fastgate_diag::Result<Machine> {
+        self.machine_with(scan, |leases, load1, cap| {
+            self.store.sample_own_window(a, leases, load1, cap)
+        })
+    }
+
     /// As [`Queue::measured`], for a reader that shows the queue: one reading against the stored
     /// ring, never admission's short window, so it holds up no admission.
     pub(crate) fn looked(&self, a: &Admission, scan: &mut Scan) -> fastgate_diag::Result<Machine> {
@@ -399,13 +410,13 @@ impl Queue {
     }
 
     /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
-    /// `waits` for its turn or not. Gives the machine it planned on too, so a grant records the
-    /// reserve of the reading that admitted it.
+    /// `waits` for its turn or not, and may have `measured` a window of its own. Gives the machine it
+    /// planned on too, so a grant records the reserve of the reading that admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
-        waits: bool,
+        (waits, measured): (bool, bool),
         disk: &crate::disk::ProbeSet,
     ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
@@ -431,6 +442,7 @@ impl Queue {
         // nothing for it, and a look at that can take a quarter second.
         let machine = match own.allocation_parent() {
             Some(_) => self.machine()?,
+            None if measured => self.measured_after_window(a, &mut scan)?,
             None => {
                 let spare = tickets.iter().map(|t| t.policy.kept.threads).min();
                 self.measured(a, &mut scan, spare)?

@@ -20,6 +20,8 @@ const REGISTER: Duration = Duration::from_millis(80);
 
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
+    /// How fast it runs, also when the planner is not told.
+    pace: Option<model::Pace>,
     file: TicketFile,
     slice: Option<crate::scope::Slice>,
     disk_reader: crate::disk::ProbeReader,
@@ -135,6 +137,7 @@ impl Queue {
         // starved. A run that has to start before that, or leave, takes the width it is offered.
         let patience = deadline.map(|end| end.saturating_duration_since(started));
         let starves = Duration::from_millis(own.policy.starve_after_ms);
+        let pace = own.pace;
         own.pace = own
             .pace
             .filter(|_| patience.is_some_and(|patience| patience > starves));
@@ -182,6 +185,7 @@ impl Queue {
             .map_err(|error| internal(&error.to_string()))?;
         Ok(Pending {
             ticket: own,
+            pace,
             file,
             slice,
             disk_reader,
@@ -272,15 +276,15 @@ impl Queue {
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
         let mut tried_ram_cache = false;
-        let mut measured = false;
+        let mut windows = 0;
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
-            let offer = match self.plan_step(&a, pending, waiting_for, disk, measured)? {
+            let offer = match self.plan_step(&a, pending, waiting_for, disk, windows)? {
                 Planned::Grant(offer) => offer,
                 Planned::Measure => {
                     a.release().map_err(|error| internal(&error.to_string()))?;
                     crate::store::wait_for_window();
-                    measured = true;
+                    windows += 1;
                     continue;
                 }
                 Planned::Wait(reason) => {
@@ -353,7 +357,7 @@ impl Queue {
         pending: &Pending,
         waiting_for: WaitFor<'_>,
         disk: &crate::disk::ProbeSet,
-        measured: bool,
+        windows: u32,
     ) -> Result<Planned> {
         let t = &pending.ticket;
         self.verify_child_ticket(t)?;
@@ -365,7 +369,7 @@ impl Queue {
             )));
         }
         let waits = waiting_for.mode().deadline().is_some();
-        let (scan, plan, machine) = self.plan_with(a, t, waits, disk)?;
+        let (scan, plan, machine) = self.plan_with(a, t, (waits, windows > 0), disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
             self.store.clear_cancel(&t.run)?;
@@ -374,7 +378,7 @@ impl Queue {
         waiting_for.check(&t.run)?;
         self.store.check_child_waiter(&scan, t)?;
         let seen = (&scan, &plan, &machine);
-        if !measured && self.window_could_widen(t, waiting_for.mode(), seen, disk)? {
+        if self.window_could_widen(pending, (waiting_for.mode(), windows), seen, disk)? {
             return Ok(Planned::Measure);
         }
         match plan.verdict(&t.run).cloned() {
