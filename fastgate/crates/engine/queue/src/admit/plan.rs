@@ -46,6 +46,12 @@ fn read_bounds(tickets: &[Ticket]) -> BTreeMap<PathBuf, Option<Bound>> {
     read
 }
 
+/// The cgroups above `ticket`'s run that limit its memory, as they are now.
+pub(crate) fn bounds_above(ticket: &Ticket) -> Vec<Bound> {
+    let read = read_bounds(std::slice::from_ref(ticket));
+    read.into_values().flatten().collect()
+}
+
 /// The budget this admitter plans with: its own, kept to the strictest reserve of every live lease.
 pub(crate) fn budget(
     limits: &Limits,

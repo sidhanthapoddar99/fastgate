@@ -65,6 +65,10 @@ Most test tools keep the number of threads they start with. So a whole test run 
 - a run that fastgate knows to be short;
 - a run whose own deadline is less than 10 s away.
 
+Of two such runs the older one starts first. A run with `--filter` still goes ahead of both.
+
+A run of Rust tests does not keep its first width. When other runs or programs leave threads free, its cases spread over them, and its memory limit grows along, to at most what a run that starts at that moment would get. On Linux without a user systemd manager, on macOS and on Windows the limit stays, and so does the width it pays for.
+
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 
 By default fastgate sets aside a quarter of the threads and the smaller of 8 GiB and a fifth of memory, subject to the memory floor. The reserve reduces the total budget once. Available memory must also cover outstanding grants, the new job and the live memory floor. `[reserve]` in the global `fastgate.toml` sets it. Change it only on the user's word, because it changes every project's runs. A project file cannot set `[reserve]`: it stops with FG2038.

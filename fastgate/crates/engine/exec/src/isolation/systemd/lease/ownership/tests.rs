@@ -110,6 +110,33 @@ fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
     assert!(stop(&owner, &fields).is_err());
 }
 
+/// The limit of a live slice goes up in the kernel, and the manager keeps the new number: it would
+/// write its own again at its next reload.
+#[test]
+fn a_live_slice_gets_a_higher_memory_limit() {
+    if !cgroup::manager::available() {
+        return;
+    }
+    let slice = Slice::for_run(&fastgate_base::RunId::new("raised-limit").expect("run ID"));
+    let owner = slice.create("raised", 256 << 20, 100).expect("a slice");
+    let owner = bind_live(&slice, &owner);
+    let raised = slice.raise_memory(512 << 20, client::deadline());
+    let kernel = std::fs::read_to_string(slice.dir.join("memory.max"));
+    let mut show = user_command("systemctl");
+    show.args([
+        "--user",
+        "show",
+        "--property=MemoryMax",
+        "--value",
+        &slice.name,
+    ]);
+    let manager = show.output().expect("ask the manager").stdout;
+    slice.stop_owned(&owner, false).expect("retire the slice");
+    raised.expect("the limit goes up");
+    assert_eq!(kernel.expect("a limit").trim(), (512 << 20).to_string());
+    assert_eq!(String::from_utf8_lossy(&manager).trim(), "536870912");
+}
+
 #[test]
 fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     if !cgroup::manager::available() {

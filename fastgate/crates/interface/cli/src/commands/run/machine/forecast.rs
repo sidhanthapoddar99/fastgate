@@ -94,7 +94,7 @@ pub(super) fn after_stop(
         return None;
     }
     let most = queue.most_memory(asked).ok()?;
-    let cap = lease.runner_memory();
+    let cap = lease.most_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
     // A run starts with a little less than the most when other programs hold the rest.
     if cap >= most - most / 8 {

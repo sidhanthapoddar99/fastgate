@@ -111,6 +111,10 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
+            pub(crate) fn raise_memory(&self, _: u64, _: Instant) -> Result<(), String> {
+                match self.never {}
+            }
+
             pub(crate) fn settle_submission(
                 &self,
                 _: &str,

@@ -77,6 +77,40 @@ fn an_expansion_cannot_follow_a_reused_name_or_exceed_its_funded_limit() {
     assert_eq!(lease.grant.threads, 1);
 }
 
+/// The memory a run has now is charged like a grant, and a number it was never funded for is refused.
+#[test]
+fn a_grown_run_is_charged_for_the_memory_it_has_now() {
+    let mut ticket = Ticket::fixture("run", 8, 4 * GIB);
+    ticket.ask.threads_min = 1;
+    ticket.ask.grow = Some(model::Growth {
+        per_thread: 2 * GIB,
+        most: 16 * GIB,
+        ..Default::default()
+    });
+    let fixed = ticket.clone();
+    ticket.ask = ticket.ask.granted(4 * GIB);
+    let read = |ticket: &Ticket, threads, memory| {
+        let mut launch = LaunchRecord::for_ticket(ticket);
+        (launch.expanded_threads, launch.expanded_memory) = (Some(threads), Some(memory * GIB));
+        let mut lease = model::Lease::fixture(ticket.clone(), 1);
+        launch.apply_width(&mut lease).ok()?;
+        Some((lease.grant.threads, lease.grant.memory / GIB))
+    };
+    assert_eq!(read(&ticket, 6, 12), Some((6, 12)));
+    assert_eq!(read(&ticket, 8, 16), Some((8, 16)));
+    assert_eq!(read(&ticket, 7, 12), None, "more threads than its memory");
+    assert_eq!(read(&ticket, 8, 17), None, "more than it may grow to");
+    assert_eq!(read(&ticket, 1, 3), None, "less than its grant");
+    assert_eq!(
+        read(&fixed, 6, 12),
+        None,
+        "its lease says nothing of growth"
+    );
+    // A program of 0.6.1 knows no such memory, and accepts the width all the same.
+    let lease = model::Lease::fixture(ticket, 1);
+    assert_eq!(accepted_by_0_6_1(&lease, 4 * GIB), 8);
+}
+
 /// The width a program of 0.6.1 accepts for `lease`, by its own rule: as many threads as the memory
 /// pays for, until that memory is `growth.most`.
 fn accepted_by_0_6_1(lease: &model::Lease, runner_memory: u64) -> u32 {
@@ -111,9 +145,9 @@ fn an_older_program_accepts_every_width_this_one_borrows() {
         let peer = q.admit(peer, Wait::No, &mut |_| {}).unwrap();
         let mut lease = q.admit(own, Wait::No, &mut |_| {}).unwrap();
         // The memory for its own work, whatever the grant added to its ask.
-        lease.runner_memory = memory * GIB;
+        lease.runner_memory = (memory * GIB).into();
         let start = lease.threads();
-        let ceiling = lease.record.width_limit(lease.runner_memory);
+        let ceiling = lease.record.width_limit(lease.runner_memory());
         peer.release().unwrap();
         assert_eq!(
             ceiling,
@@ -125,7 +159,7 @@ fn an_older_program_accepts_every_width_this_one_borrows() {
             .read_lease(&store.lease_path(lease.run()))
             .unwrap()
             .unwrap();
-        let accepted = accepted_by_0_6_1(&written, lease.runner_memory);
+        let accepted = accepted_by_0_6_1(&written, lease.runner_memory());
         assert!(
             ceiling <= accepted,
             "{memory} GiB: borrows {ceiling}, accepted {accepted}"
@@ -275,6 +309,7 @@ fn populated_parent() -> LaunchRecord {
         }),
         reservation: Some(Reservation::Returned),
         expanded_threads: Some(8),
+        expanded_memory: None,
         remaining_threads: Some(4),
         external_memory: NonZeroU64::new(GIB),
         external_services: ["pg-1".into()].into_iter().collect(),
@@ -299,6 +334,7 @@ fn supplemental_claim_launch_keeps_tree_identity_and_clears_parent_accounting() 
         unit: parent.unit.clone(),
         reservation: None,
         expanded_threads: None,
+        expanded_memory: None,
         remaining_threads: None,
         external_memory: None,
         external_services: Default::default(),

@@ -84,6 +84,10 @@ pub struct LaunchRecord {
     /// Width published under admission, without replacing the locked original lease.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expanded_threads: Option<u32>,
+    /// The memory the run has now, published with the width it pays for. A reader that does not know
+    /// it charges the original grant, or what the run uses when that is more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) expanded_memory: Option<u64>,
     /// The coordinator has permanently released the rest of its CPU grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remaining_threads: Option<u32>,
@@ -120,6 +124,7 @@ impl LaunchRecord {
             unit: None,
             reservation: None,
             expanded_threads: None,
+            expanded_memory: None,
             remaining_threads: None,
             external_memory: None,
             external_services: Default::default(),
@@ -152,6 +157,7 @@ impl LaunchRecord {
             unit,
             reservation: _,
             expanded_threads: _,
+            expanded_memory: _,
             remaining_threads: _,
             external_memory: _,
             external_services: _,
@@ -171,6 +177,7 @@ impl LaunchRecord {
             unit,
             reservation: None,
             expanded_threads: None,
+            expanded_memory: None,
             remaining_threads: None,
             external_memory: None,
             external_services: Default::default(),

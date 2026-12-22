@@ -1,7 +1,8 @@
 //! How far a grant grows past its ask, from the room as it is before the grant is taken.
 
 use super::{Room, as_i64};
-use crate::model::Ticket;
+use crate::model::{CgroupMemory, Growth, Ticket};
+use crate::schedule::{Bound, Live};
 
 /// Memory and threads that are free at one level: the machine, a project's share or a checkout's.
 struct Free {
@@ -134,4 +135,55 @@ pub fn live_width(
     extra.ask = crate::model::Ask::resources(ceiling - current, 0);
     let offer = room.fits(&extra, None).unwrap_or_default();
     current.saturating_add(offer.min(budget.threads.saturating_sub(held)))
+}
+
+/// The width of a live run and the memory for it, when other runs released threads. The memory is
+/// what the run would get if it started now on that width, so growing takes no more than starting
+/// late does: at every level at most half of what is free above its first ask. `bounds` are the
+/// cgroups above the run. Without the memory for a thread the run does not take it.
+pub fn live_growth(
+    machine: &crate::model::Machine,
+    leases: &[Live],
+    own: &Live,
+    bounds: &[Bound],
+    ceiling: u32,
+) -> (u32, u64) {
+    let (current, held) = (own.charged_threads(), own.lease.grant.memory);
+    let width = live_width(machine, leases, own, ceiling);
+    let mut ticket = own.lease.ticket.clone();
+    let growth = ticket.ask.grow;
+    let Some((growth, most)) = growth.and_then(|growth| Some((growth, growth.live?))) else {
+        return (width.min(own.lease.width_limit(held)).max(current), held);
+    };
+    ticket.ask.grow = Some(Growth { most, ..growth });
+    let others: Vec<_> = leases
+        .iter()
+        .filter(|live| live.lease.run() != own.lease.run())
+        .cloned()
+        .collect();
+    // What the run itself uses now is no load beside it.
+    let used = own.memory_now.unwrap_or(0);
+    let mut machine = machine.clone();
+    machine.memory_available = machine.memory_available.saturating_add(used);
+    machine.busy_threads = (machine.busy_threads - own.cpu_threads.unwrap_or(0.0)).max(0.0);
+    let kept = leases.iter().filter_map(|live| live.lease.kept.as_ref());
+    let budget = ticket.policy.budget(&machine).strictest(kept);
+    let waiter = crate::schedule::Waiter {
+        ticket,
+        bounds: bounds.to_vec(),
+        patience: crate::schedule::Patience::None,
+    };
+    let spent = crate::schedule::spent_under(&others, std::slice::from_ref(&waiter));
+    let bound = bounds.iter().map(|bound| {
+        let taken = spent.get(&bound.dir).map_or(0, |s| s.other(&waiter.ticket));
+        let room = bound.read.as_ref().map_or(0, CgroupMemory::room);
+        room.saturating_add(used).saturating_sub(taken)
+    });
+    let room = Room::new(&budget, &machine, &others);
+    let memory = room.grown(&waiter.ticket, width, bound.min(), 0).max(held);
+    let next = width.min(own.lease.width_limit(memory)).max(current);
+    let needed = growth
+        .base
+        .saturating_add(growth.per_thread.saturating_mul(next.into()));
+    (next, memory.min(needed.max(growth.wanted)).max(held))
 }

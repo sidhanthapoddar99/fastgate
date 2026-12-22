@@ -285,7 +285,7 @@ fn growth_charges_only_the_new_cpu_and_keeps_every_memory_limit() {
         growth.most = 100 * GIB;
         growth.base = 4 * GIB;
     }
-    own.lease.ticket.ask = own.lease.ticket.ask.granted();
+    own.lease.ticket.ask = own.lease.ticket.ask.granted(own.lease.grant.memory);
     assert_eq!(limit(&own, &[]), 24);
     own.lease.grant.memory = 30 * GIB;
     assert_eq!(limit(&own, &[]), 15);
@@ -314,4 +314,42 @@ fn growth_respects_floor_controller_base_and_external_ceiling() {
     assert!(grants(&run(&tight, &[], vec![request.clone()])).is_empty());
     let large = Machine::fixed(32, 192 * GIB, 192 * GIB);
     assert_eq!(grants(&run(&large, &[], vec![request])), [(8, 36)]);
+}
+
+/// A run that started on the one free thread gets the memory for each thread it takes later, by the
+/// rule its start follows: at most half of what is free above its first ask.
+#[test]
+fn a_live_run_gets_the_memory_for_the_threads_it_takes() {
+    let mut own = live(growing("small", (1, 32), 1), 1);
+    own.memory_now = Some(0);
+    own.lease.ticket.ask = own.lease.ticket.ask.granted(4 * GIB);
+    let gets = |m: &Machine, own: &Live, peers: &[Live], bounds: &[Bound]| {
+        let mut leases = peers.to_vec();
+        leases.push(own.clone());
+        let (threads, memory) = live_growth(m, &leases, own, bounds, 32);
+        (threads, memory / GIB)
+    };
+    let m = machine();
+    assert_eq!(gets(&m, &own, &[], &[]), (24, 32));
+    let peer = live(ticket("peer", "q", Class::Suite, (20, 20), 4, 2), 20);
+    assert_eq!(gets(&m, &own, &[peer], &[]), (4, 8));
+    let tight = Machine::fixed(32, 128 * GIB, budget(&m).floor + 10 * GIB);
+    assert_eq!(gets(&tight, &own, &[], &[]), (4, 8));
+    let capped = Bound {
+        dir: PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice"),
+        read: Ok(CgroupMemory {
+            max: 12 * GIB,
+            used: 2 * GIB,
+        }),
+    };
+    assert_eq!(gets(&m, &own, &[], &[capped]), (4, 8));
+    // What it uses itself is no load beside it.
+    let mut busy = own.clone();
+    (busy.memory_now, busy.cpu_threads) = (Some(4 * GIB), Some(1.0));
+    let mut used = Machine::fixed(32, 128 * GIB, budget(&m).floor + 6 * GIB);
+    used.busy_threads = 1.0;
+    assert_eq!(gets(&used, &busy, &[], &[]), (4, 8));
+    // A record of a program that raises no limit keeps the memory it has.
+    own.lease.ticket.ask = growing("small", (1, 32), 1).ask;
+    assert_eq!(gets(&m, &own, &[], &[]), (2, 4));
 }

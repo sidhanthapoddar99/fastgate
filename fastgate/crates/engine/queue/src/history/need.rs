@@ -33,7 +33,7 @@ impl WorkloadHistory {
     /// The cap that stopped the processes excludes any independently
     /// funded servers. The next request will charge those servers again.
     pub fn record_runner_stop(&self, lease: &crate::Lease) -> fastgate_diag::Result<()> {
-        self.record_stop(lease.runner_memory())
+        self.record_stop(lease.most_memory())
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,

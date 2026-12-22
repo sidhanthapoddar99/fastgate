@@ -6,16 +6,30 @@ use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_exec::isolation::host::COPIES_SHARE_GRANT;
 use fastgate_schedule::model;
 use std::num::NonZeroU64;
+use std::sync::atomic::Ordering;
 
 impl Lease {
     /// The hard ceiling for the runner and all its children, in bytes.
     pub fn runner_memory(&self) -> u64 {
-        self.runner_memory
+        self.runner_memory.load(Ordering::Acquire)
+    }
+
+    /// The same as the run's record says now: another process of the run may have grown it since
+    /// this one started.
+    pub(crate) fn recorded_memory(&self) -> Result<u64> {
+        let record = self.store.registered_launch(&self.registration())?;
+        record.runner_memory(self.record())
+    }
+
+    /// The memory the run had at its end, for a process that did not grow it itself.
+    pub fn most_memory(&self) -> u64 {
+        self.recorded_memory()
+            .unwrap_or_else(|_| self.runner_memory())
     }
 
     /// Bytes of the original grant that the launcher kept outside the runner's slice.
     pub fn external_memory(&self) -> u64 {
-        self.memory() - self.runner_memory
+        self.memory().saturating_sub(self.runner_memory())
     }
 
     pub(crate) fn require_reservation(&self) -> Result<()> {
@@ -37,7 +51,7 @@ impl Lease {
                 "external memory can be reserved only once before launch",
             ));
         }
-        self.runner_memory = split(self.record(), bytes)?;
+        self.runner_memory = split(self.record(), bytes)?.into();
         Ok(())
     }
 
@@ -68,12 +82,32 @@ impl LaunchRecord {
     pub(crate) fn runner_memory(&self, lease: &model::Lease) -> Result<u64> {
         let Some(bytes) = self.external_memory else {
             minimum(lease, 0)?;
-            return Ok(lease.grant.memory);
+            return self.held_memory(lease);
         };
         if self.registered != Some(lease.ticket.seq) || self.slice_dir.is_none() {
             return Err(refused("external memory has no matching launch slice"));
         }
         split(lease, bytes)
+    }
+
+    /// The grant, or what the run has once it grew: never less than the grant, and never more than
+    /// its lease says it may grow to.
+    fn held_memory(&self, lease: &model::Lease) -> Result<u64> {
+        let grant = lease.grant.memory;
+        let Some(memory) = self.expanded_memory else {
+            return Ok(grant);
+        };
+        let most = lease.ticket.ask.grow.and_then(|growth| growth.live);
+        if self.registered != Some(lease.ticket.seq)
+            || memory < grant
+            || most.is_none_or(|most| memory > most)
+        {
+            return Err(crate::store::unknown(
+                lease.run(),
+                "invalid expanded memory",
+            ));
+        }
+        Ok(memory)
     }
 }
 

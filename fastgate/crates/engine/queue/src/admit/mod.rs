@@ -13,9 +13,9 @@ mod within;
 
 use plan::above_bound;
 // The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
-pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{Caller, plan_budget, plan_observed};
+pub(crate) use plan::{bounds_above, budget};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
 

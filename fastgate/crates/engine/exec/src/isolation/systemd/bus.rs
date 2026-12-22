@@ -172,6 +172,20 @@ pub(crate) fn start_unit(
     call(method, &submission(name, properties), end).map(drop)
 }
 
+/// Changes `properties` of the live unit `name`, for as long as the unit lives.
+pub(crate) fn set_properties(
+    name: &str,
+    properties: Properties<'_>,
+    end: Instant,
+) -> Result<(), CallError> {
+    let method = Method {
+        object: ROOT,
+        interface: MANAGER,
+        name: "SetUnitProperties",
+    };
+    call(method, &(name, true, properties), end).map(drop)
+}
+
 /// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
 /// of its own, which closes with the answer, as one from a new client process does. That the
 /// answer counts what a client that is now gone had sent rests on the bus serving the older client

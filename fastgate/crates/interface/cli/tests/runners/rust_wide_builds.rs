@@ -696,3 +696,23 @@ fn a_run_of_one_target_takes_the_threads_a_peer_gives_back() {
         "12 GiB hold 8 cases of 1.5: {cases:?}"
     );
 }
+
+/// Nothing measured it, so it starts with the memory for its one thread. Each thread it takes later
+/// brings its memory along, or its cases would stay as narrow as the run started.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_threads_a_run_takes_later_bring_their_memory() {
+    if guard_off() {
+        return;
+    }
+    let (cases, ended) = beside_a_peer_that_ends(&[
+        ("FG_TEST_COLD_MEMORY_MIB", "2048"),
+        ("FG_TEST_THREAD_MEMORY_MIB", "1536"),
+    ]);
+    assert_eq!(cases.len(), 60);
+    let before: Vec<_> = cases.iter().filter(|c| c.to < ended).cloned().collect();
+    assert_eq!(most(&before, 0.0), 1, "beside the peer: {cases:?}");
+    // On twelve threads the rest takes little more than a second.
+    let after = most(&cases, ended);
+    assert!(after >= 4, "{after} at once: {cases:?}");
+}

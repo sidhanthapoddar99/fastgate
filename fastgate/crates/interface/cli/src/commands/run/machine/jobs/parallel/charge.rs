@@ -1,13 +1,16 @@
 //! Reconsider CPU funding when a peer releases work or a worker settles.
 
 use super::{Batch, Driver, Failure, State, WorkerEvent, mpsc};
-use fastgate_queue::lease::CapacityEvents;
+use fastgate_queue::lease::{CapacityEvents, LOOKS_AGAIN};
+use std::time::Instant;
 
 pub(super) struct Charge {
     events: Option<CapacityEvents>,
     /// What the last look saw: how many leaves had settled, and whether the shared steps ran. Either
     /// changing ends a charge, so the demand is counted again.
     settled: Option<(usize, bool)>,
+    /// When it last looked for more threads.
+    looked: Instant,
 }
 
 impl Charge {
@@ -26,6 +29,7 @@ impl Charge {
         Self {
             events,
             settled: None,
+            looked: Instant::now(),
         }
     }
 
@@ -34,7 +38,8 @@ impl Charge {
         driver: &Driver<'_, '_>,
         batch: &mut Batch,
     ) -> Result<(), Failure> {
-        let released = std::mem::take(&mut batch.capacity_changed);
+        let due = self.events.is_some() && self.looked.elapsed() >= LOOKS_AGAIN;
+        let released = std::mem::take(&mut batch.capacity_changed) || due;
         let settled = (batch.results.len(), batch.preparing.is_some());
         if !owns_grant(driver) || !released && self.settled == Some(settled) {
             return Ok(());
@@ -49,7 +54,14 @@ impl Charge {
             self.events = None;
             batch.width = needed;
         } else if released && let Some(events) = &self.events {
+            self.looked = Instant::now();
+            let before = driver.lease.runner_memory();
             batch.width = events.grow(driver.lease, batch.width, needed)?;
+            let more = driver.lease.runner_memory().saturating_sub(before);
+            if let Some(allowance) = batch.allowance.as_mut().filter(|_| more > 0) {
+                *allowance = allowance.raised(more, batch.width);
+                batch.suites.raise(*allowance).map_err(super::fault)?;
+            }
             batch.peak_width = batch.peak_width.max(batch.width);
             if batch.width >= events.ceiling() {
                 self.events = None;

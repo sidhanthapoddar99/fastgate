@@ -187,9 +187,8 @@ impl Lease {
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
         let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
-        if memory.is_none_or(|m| m.max == 0 || m.max > self.runner_memory())
-            || !cgroup::swap_off(&slice)
-        {
+        let granted = self.recorded_memory().map_err(|d| d.cause)?;
+        if memory.is_none_or(|m| m.max == 0 || m.max > granted) || !cgroup::swap_off(&slice) {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
         if !never_swapped(Path::new("/proc/swaps"), &slice) {
