@@ -124,7 +124,8 @@ fn command(
 }
 
 /// Names in `argv` the files that the unit's launch was bound to, so no call looks its program up
-/// again and finds another one.
+/// again and finds another one. A first word that is a whole path names its file already, and it
+/// may be another program than the bound one: a toolchain can start its tool through a front end.
 fn name_files(unit: &Unit, ctx: &Ctx<'_>, cwd: &Path, argv: &mut [String]) -> Result<()> {
     let found;
     let bound = match ctx.control.bound {
@@ -143,8 +144,10 @@ fn name_files(unit: &Unit, ctx: &Ctx<'_>, cwd: &Path, argv: &mut [String]) -> Re
         }
     };
     let unusable = || unreadable(unit, "the resolved tool has no usable path");
-    let first = bound.launcher.unwrap_or(bound.tool);
-    argv[0] = first.to_str().ok_or_else(unusable)?.to_owned();
+    if !Path::new(&argv[0]).is_absolute() {
+        let first = bound.launcher.unwrap_or(bound.tool);
+        argv[0] = first.to_str().ok_or_else(unusable)?.to_owned();
+    }
     if runs_tasks(&unit.launcher) {
         // Bun runs a package task of the tool's name before any file, so the tool goes by its
         // path, spelled so that Bun reads it as a file.
@@ -460,6 +463,57 @@ mod tests {
             called().expect("a command").get_program(),
             bound.as_os_str()
         );
+    }
+
+    /// Clippy starts through its front end, while its launch is bound to Cargo.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_a_toolchain_names_by_its_path_keeps_it() {
+        use super::super::{Bound, Control, Ctx};
+        use fastgate_workspace::check::{Tool, Unit};
+        use std::path::{Path, PathBuf};
+        struct Front(PathBuf);
+        impl crate::language::Toolchain for Front {
+            fn program(&self, _: Tool) -> PathBuf {
+                self.0.clone()
+            }
+            fn files(&self, _: Tool) -> Vec<PathBuf> {
+                Vec::new()
+            }
+            fn apply(&self, _: &mut std::process::Command) {}
+        }
+        let root = tempfile::tempdir().expect("a project");
+        let front = Front(root.path().join("front"));
+        std::os::unix::fs::symlink("/bin/sh", &front.0).expect("a front end");
+        let unit = Unit {
+            name: "lint".into(),
+            tool: Tool::Clippy,
+            root: ".".into(),
+            paths: Vec::new(),
+            launcher: Vec::new(),
+            executable: None,
+            version: "1".into(),
+            project_file: None,
+            args: Vec::new(),
+            clippy: Default::default(),
+            incremental: false,
+        };
+        let ctx = Ctx {
+            root: root.path(),
+            project_files: &[],
+            threads: 1,
+            limit: std::time::Duration::ZERO,
+            control: Control {
+                bound: Some(Bound {
+                    launcher: None,
+                    tool: Path::new("/bin/sh"),
+                }),
+                ..Control::default()
+            },
+        };
+        let command = super::command(&unit, &ctx, Some(&front), None, &[], &[]);
+        let command = command.expect("a command");
+        assert_eq!(command.get_program(), front.0.as_os_str());
     }
 
     #[test]
