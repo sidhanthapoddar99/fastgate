@@ -4,7 +4,7 @@
 //! `--reads-audit` makes the run a read audit for `fastgate check --reads`: it reuses nothing,
 //! keeps nothing, and leaves what it found in the folder it names.
 
-use super::{Checkout, Folder, Home, ProjectId};
+use super::{Checkout, Folder, Home, ProjectId, Started};
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_lang_rust::cargo::{Scopes, scoped_runs};
@@ -144,14 +144,30 @@ impl<'a> Keyed<'a> {
         Some(verdict_cache::Run::new(scope, reload)?.with_always(always(args)))
     }
 
-    /// Remembers a mark of `target`. Only one that always runs has marks, so a run that reuses
-    /// nothing opens the passes for no other, and a read audit leaves the store as it is.
-    pub(super) fn mark(&self, args: &ArgMatches, target: &str, mark: verdict_cache::Mark) {
-        if audit(args).is_none()
-            && verdict_cache::always_runs(&self.planned, target)
-            && let Some(mut verdicts) = self.verdicts(args)
-        {
-            verdicts.mark(target, mark);
+    /// Remembers `mark` of `targets`, which the run did not look up. The start of one says
+    /// nothing against its pass, unless it always runs, so such a run opens the passes only for a
+    /// red end. A read audit leaves the store as it is.
+    pub(super) fn mark(&self, run: &Started<'_>, targets: &[&str], mark: verdict_cache::Mark) {
+        let marked = |target: &&&str| {
+            mark == verdict_cache::Mark::Red || verdict_cache::always_runs(&self.planned, target)
+        };
+        let targets: Vec<&str> = targets.iter().filter(marked).copied().collect();
+        if targets.is_empty() || audit(run.args).is_some() {
+            return;
+        }
+        let Some(mut verdicts) = self.verdicts(run.args) else {
+            return;
+        };
+        let unknown = targets.into_iter();
+        let unknown: Vec<&str> = unknown.filter(|name| !verdicts.mark(name, mark)).collect();
+        if !unknown.is_empty() {
+            let root = self.planned.root.as_path();
+            super::machine::again::failed(
+                &unknown,
+                &run.machine.lease().env(),
+                (root, &self.planned.config, self.languages),
+                (verdicts, run.work.started),
+            );
         }
     }
 }

@@ -185,10 +185,10 @@ impl<'a> Ground<'a> {
             });
             let ground = Self::over(loaded, &jobs.collect::<Vec<_>>(), observed, scope, repo);
             let Some(ground) = ground else { continue };
-            if let Some(verdicts) = ground.verdicts() {
+            if let Some(mut verdicts) = ground.verdicts() {
                 let names = ground.checks.keys().cloned();
                 let asked = names.map(|name| (name, ground.environment.clone(), Vec::new()));
-                verdicts.failed(asked.collect());
+                verdicts.failed(asked.collect(), None);
             }
         }
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+Runs
+
+- **A stored pass no longer outlives a run that went wrong without a plain failure.** A target that left a process running, lost its server, ran into its time cap on an over-full machine or needed a step that failed kept its older pass, so the next run could answer green from it. That was so in a run that checks a stored pass (`--cache-shadow`, and the one run in a hundred that does it by itself), and in a run that looked for none. A test that failed and changed one of its own input files under `--no-cache` kept the pass of the old files too.
+- A green run stores no pass when another run over the same files was red while it ran.
+
 ## 0.6.0
 
 Gate

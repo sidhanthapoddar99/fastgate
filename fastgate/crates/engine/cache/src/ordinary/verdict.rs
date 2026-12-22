@@ -204,12 +204,6 @@ impl Results {
         .unwrap_or(false)
     }
 
-    /// Whether a run stored the pass that `key` finds at or after the time `when`.
-    pub fn stored_since(&self, key: &VerdictKey, when: SystemTime) -> bool {
-        let pass = self.receipt(&key.selector);
-        pass.is_some_and(|row| row.saved >= when)
-    }
-
     /// When the pass that `key` finds was stored.
     pub fn saved(&self, key: &VerdictKey) -> Option<SystemTime> {
         self.receipt(&key.selector).map(|row| row.saved)

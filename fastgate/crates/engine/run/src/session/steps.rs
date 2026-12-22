@@ -13,6 +13,7 @@ use crate::verdict_cache::Mark;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::{Run, RunKind};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -224,15 +225,12 @@ fn mark_needing(req: &Request<'_>, step: &str) {
     let needing = runs
         .iter()
         .filter(|(_, run)| run.needs.iter().any(|need| need == step));
-    for (name, run) in needing {
-        let leaves = match &run.kind {
-            RunKind::Parts(names) => names.as_slice(),
-            _ => std::slice::from_ref(name),
-        };
-        for leaf in leaves {
-            (req.mark)(leaf, Mark::Red);
-        }
-    }
+    let leaves = needing.flat_map(|(name, run)| match &run.kind {
+        RunKind::Parts(names) => names.as_slice(),
+        _ => std::slice::from_ref(name),
+    });
+    let leaves: BTreeSet<&str> = leaves.map(String::as_str).collect();
+    (req.mark)(&Vec::from_iter(leaves), Mark::Red);
 }
 
 fn run_one(

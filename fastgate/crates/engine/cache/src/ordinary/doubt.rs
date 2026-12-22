@@ -55,12 +55,34 @@ impl Results {
         (failed, root): (&VerdictKey, &Path),
         id: &str,
     ) {
+        self.renew(keys, (STARTED, &self.start(failed, root)), id);
+    }
+
+    /// Does the same for a target whose passes every checkout with the same files shares: no
+    /// earlier pass that `failed` can end answers in any of them.
+    pub fn remember_shared_start<'k>(
+        &self,
+        keys: impl IntoIterator<Item = &'k mut VerdictKey>,
+        failed: &VerdictKey,
+        id: &str,
+    ) {
+        self.renew(keys, (SINCE, &self.failure(failed)), id);
+    }
+
+    /// Writes a fresh mark at `path`, and makes `keys` those of a pass made after it. `word` is what
+    /// stands before such a mark in a key.
+    fn renew<'k>(
+        &self,
+        keys: impl IntoIterator<Item = &'k mut VerdictKey>,
+        (word, path): (&str, &Path),
+        id: &str,
+    ) {
         let id = unique(id);
-        self.mark(&self.start(failed, root), &id);
+        self.mark(path, &id);
         for key in keys {
-            let known = key.selector.find(STARTED).unwrap_or(key.selector.len());
+            let known = key.selector.find(word).unwrap_or(key.selector.len());
             key.selector.truncate(known);
-            key.selector.push_str(STARTED);
+            key.selector.push_str(word);
             key.selector.push_str(&id);
         }
     }
