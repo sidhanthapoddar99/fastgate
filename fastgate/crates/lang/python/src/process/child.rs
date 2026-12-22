@@ -84,6 +84,7 @@ impl Ready {
                 folder: &launcher.native_case_folder(folder, "pytest")?,
                 argv: &self.argv,
                 extra_env: &self.env,
+                own_values: false,
                 copy,
                 cap,
                 bytes: MAX_OUTPUT,

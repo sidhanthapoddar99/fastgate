@@ -13,10 +13,13 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 /// Serves cases until the parent closes its end of the control socket, which is this process's
-/// standard input.
-pub(super) fn serve() -> io::Result<()> {
-    let control = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+/// standard input, or the socket `name` for a supervisor that a wrap started.
+pub(super) fn serve(name: Option<&str>) -> io::Result<()> {
     let mut watch = Watch::install()?;
+    let control = match name {
+        Some(name) => super::pooled::wrapped::connect(name)?,
+        None => UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?),
+    };
     loop {
         watch.idle(control.as_fd())?;
         let Some(case) = wire::receive_case(&control)? else {
@@ -55,11 +58,13 @@ fn command(case: Case) -> io::Result<Command> {
     let mut command = Command::new(program);
     command
         .args(arguments)
-        .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr))
         .process_group(0);
+    if !cwd.is_empty() {
+        command.current_dir(cwd);
+    }
     if isolated {
         command.env_clear();
     } else {

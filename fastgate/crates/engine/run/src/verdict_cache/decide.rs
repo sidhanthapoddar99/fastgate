@@ -554,7 +554,8 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
+        let (grouped, whole) = (keys.grouped.clone(), keys.whole.clone());
+        let failed = keys.failed.clone();
         let looked = SystemTime::now();
         self.note_start(&target, &before, snapshots);
         let sample = match self.always_runs(&target) {
@@ -574,30 +575,22 @@ impl<'a> Run<'a> {
         let of = self.part(&target).map(|part| format!(" of {part}"));
         let of = of.unwrap_or_default();
         let kept = self.only_keeps(&target) && matches!(decision, Lookup::Hit(_));
-        let mut note = fresh(&match decision.refused() {
+        let refused = decision.refused();
+        let mut note = fresh(&match refused {
             _ if kept => before.draft.clone().unwrap_or_else(|| ONLY_KEPT.to_owned()),
             Some(why) => format!("the matching pass{of} was not used: {why}"),
             None => format!("there is no matching verified pass{of}"),
         });
-        let diff = if self.selecting {
-            fastgate_cache::ordinary::VerdictDiff::default()
-        } else {
-            self.store.verdict_changes(&self.loaded.root, &target, &key)
-        };
-        note.changed = diff.parts;
-        note.ignored_pass = diff.ignored_pass;
+        let missed = matches!(decision, Lookup::Miss(_)) && refused.is_none();
+        let tried = [Some(&key), grouped.as_ref(), whole.as_ref()];
+        let tried: Vec<_> = tried.into_iter().flatten().collect();
+        self.note_changes(&mut note, &target, &tried, missed);
         let unwatched = before.inputs().whole().map_or(&[][..], Whole::unwatched);
         for path in unwatched.iter().take(UNWATCHED) {
             match self.visible_ignored(path) {
                 Some(name) => note.unwatched.push(name),
                 None => note.protected_unwatched += 1,
             }
-        }
-        note.changed_environment = diff.environment;
-        if let Some(detail) = note.changed_environment.describe() {
-            note.why.push_str(" (");
-            note.why.push_str(&detail);
-            note.why.push(')');
         }
         let looked = Looked {
             target,
