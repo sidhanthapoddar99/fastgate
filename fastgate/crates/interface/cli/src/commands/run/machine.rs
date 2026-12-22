@@ -403,6 +403,19 @@ pub(super) struct Work<'a> {
 }
 
 impl Work<'_> {
+    /// The command that runs `targets` to their end with this run's options and filter.
+    pub(super) fn again(&self, targets: &[String]) -> String {
+        let kept = |f| fastgate_run::session::kept_filter(&self.loaded.config, f);
+        let filter = self.filter.map(kept);
+        crate::runview::stopped::again(
+            &crate::frame::folder::command(self.rerun),
+            filter.as_ref(),
+            targets,
+        )
+    }
+}
+
+impl Work<'_> {
     fn worker_args(
         &self,
         lease: &Lease,

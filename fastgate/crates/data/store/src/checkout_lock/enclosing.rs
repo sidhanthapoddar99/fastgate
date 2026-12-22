@@ -9,8 +9,7 @@
 //! device a lock line prints is the file system's own, which on btrfs differs from the
 //! subvolume's device that `stat` reports, so that field is never compared.
 
-use fastgate_base::proc;
-use rustix::process::{Pid, test_kill_process};
+use fastgate_base::proc::{self, Seen};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -20,52 +19,27 @@ use std::path::Path;
 pub(super) fn holds(lock: &Path) -> io::Result<bool> {
     let meta = std::fs::metadata(lock)?;
     let file = (meta.dev(), meta.ino());
-    held_from(std::process::id(), above, |pid| holds_in(pid, file), hidden)
-        .map_err(io::Error::other)
+    held_from(std::process::id(), look, |pid| holds_in(pid, file)).map_err(io::Error::other)
 }
 
-/// Whether process `me`, or one above it as `read` gives each, is one that `holds` the lock. An
-/// error when the processes above cannot be told, because a no waits for a lock that this process's
-/// own ancestor may hold.
+/// Whether process `me`, or one above it as `look` shows each parent and start, is one that `holds`
+/// the lock. An error when the processes above cannot be told, because a no waits for a lock that
+/// this process's own ancestor may hold.
 fn held_from(
     me: u32,
-    read: impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
+    look: impl FnMut(u32) -> Result<Seen<(u32, u64)>, String>,
     holds: impl Fn(u32) -> bool,
-    hidden: impl Fn(u32) -> bool,
 ) -> Result<bool, String> {
-    let found = |pid, &(parent, _): &(u32, u64)| {
-        // The climb ends below process 1, which holds the lock when a container starts with it.
-        if holds(pid) || parent == 1 && holds(1) {
-            return Some(true);
-        }
-        // Nothing says who runs above a hidden process, and asking again would not change that.
-        hidden(parent).then_some(false)
-    };
-    proc::climb(me, read, |&link| link, found)
+    proc::climb(me, look, |&link| link, |pid, _| holds(pid).then_some(true))
         .map_err(|why| format!("whether its holder started this run cannot be told: {why}"))
 }
 
-/// The parent and the start of process `pid`. `None` once it has ended.
-fn above(pid: u32) -> Result<Option<(u32, u64)>, String> {
-    let path = proc::stat_path(pid);
-    match std::fs::read(&path) {
-        Ok(stat) => proc::Stat::parse_bytes(&stat)
-            .and_then(|stat| Some((stat.parent()?, stat.start_time()?)))
-            .map(Some)
-            .ok_or_else(|| format!("{} has no parent or no start", path.display())),
-        Err(why) if proc::vanished(&why) => Ok(None),
-        Err(why) => Err(format!("{}: {why}", path.display())),
-    }
-}
-
-/// Whether `pid` runs but `/proc` does not show it, which is so for another user's process where
-/// `/proc` is mounted with `hidepid`. A process that ended after the first look is not hidden.
-fn hidden(pid: u32) -> bool {
-    use io::ErrorKind::{NotFound, PermissionDenied};
-    std::fs::metadata(proc::stat_path(pid))
-        .is_err_and(|why| matches!(why.kind(), NotFound | PermissionDenied))
-        && Pid::from_raw(pid as i32)
-            .is_some_and(|pid| test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
+fn look(pid: u32) -> Result<Seen<(u32, u64)>, String> {
+    let link = |stat: proc::Stat<'_>| Some((stat.parent()?, stat.start_time()?));
+    let read = |path: &Path| std::fs::read(path);
+    proc::look(pid, read, |stat| {
+        proc::Stat::parse_bytes(stat).and_then(link)
+    })
 }
 
 /// Whether one of `pid`'s descriptors is open on `file`, a device and inode pair, and holds an
@@ -210,60 +184,66 @@ mod tests {
             "this process holds nothing"
         );
         assert!(!beside, "the holder is no ancestor");
-        assert_eq!(
-            above(std::process::id())
-                .expect("read")
-                .map(|(parent, _)| parent),
-            rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32)
+        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+        assert!(
+            matches!(look(std::process::id()), Ok(Seen::Here((pid, _))) if Some(pid) == parent)
         );
     }
 
-    /// Whether process 30 runs inside `holder`, when each read finds the next of `reads`.
-    fn inside(holder: u32, reads: &[(u32, Option<(u32, u64)>)]) -> Result<bool, String> {
-        let mut reads = reads.iter();
-        let read = |pid| {
-            let &(expected, found) = reads.next().expect("a read too many");
-            assert_eq!(pid, expected);
-            Ok(found)
+    /// Whether process 30 runs inside `holder`, when each process stands as `processes` gives its
+    /// parent, until the first look at process 20. From then on they stand as in `after`.
+    fn inside(holder: u32, processes: &[(u32, u32)], after: &[(u32, u32)]) -> Result<bool, String> {
+        let mut now = processes;
+        let look = |pid| {
+            if pid == 20 {
+                now = after;
+            }
+            let found = now.iter().find(|(at, _)| *at == pid);
+            Ok(found.map_or(Seen::Gone, |&(_, parent)| Seen::Here((parent, 5))))
         };
-        held_from(30, read, |pid| pid == holder, |_| false)
+        held_from(30, look, |pid| pid == holder)
     }
 
     #[test]
     fn a_parent_that_ends_during_the_walk_leaves_this_run_inside_the_holder() {
+        let before = [(30, 20), (20, 10), (10, 1), (1, 0)];
+        assert_eq!(inside(10, &before, &before), Ok(true));
         // It ended, or a later process took its ID, or the kernel was taking it off the table.
-        for parent in [None, Some((1, 8)), Some((0, 4))] {
-            let reads = [
-                (30, Some((20, 5))),
-                (20, parent),
-                (30, Some((10, 5))),
-                (10, Some((1, 2))),
-            ];
-            assert_eq!(inside(10, &reads), Ok(true), "{parent:?}");
+        for parent in [None, Some((20, 1)), Some((20, 0))] {
+            let after = [(30, 10), (10, 1), (1, 0)];
+            let after: Vec<_> = after.into_iter().chain(parent).collect();
+            assert_eq!(inside(10, &before, &after), Ok(true), "{parent:?}");
         }
+    }
+
+    // The look at a process and the look at its descriptors are two, and its ID can change hands
+    // between them.
+    #[test]
+    fn a_holder_that_took_the_id_of_a_parent_that_ended_is_no_holder_above() {
+        let before = [(30, 20), (20, 1), (1, 0)];
+        let after = [(30, 1), (20, 1), (1, 0)];
+        assert_eq!(inside(20, &before, &after), Ok(false));
     }
 
     #[test]
     fn a_holder_is_found_at_any_depth_and_as_process_1() {
-        let deep = |pid| Ok(Some((pid - 1, 5)));
-        assert_eq!(held_from(300, deep, |pid| pid == 2, |_| false), Ok(true));
-        let child = (30, Some((20, 5)));
-        let top = (20, Some((1, 2)));
-        assert_eq!(inside(1, &[child, top]), Ok(true));
-        assert_eq!(inside(40, &[child, top, top]), Ok(false));
+        let deep = |pid| Ok(Seen::Here((pid - 1, 5)));
+        for (holder, held) in [(300, true), (2, true), (1, true), (301, false)] {
+            assert_eq!(held_from(300, deep, |pid| pid == holder), Ok(held));
+        }
     }
 
     #[test]
     fn parents_that_keep_ending_are_an_error_and_never_a_no() {
-        let ending = |pid| Ok((pid == 30).then_some((20, 5)));
-        let answer = held_from(30, ending, |_| false, |_| false);
+        let above = |parent| {
+            move |pid| match pid {
+                30 => Ok(Seen::Here((20, 5))),
+                _ => Ok(parent),
+            }
+        };
+        let answer = held_from(30, above(Seen::Gone), |_| false);
         assert!(answer.is_err_and(|why| why.contains("kept ending")));
         // Nothing tells who runs above a process that `/proc` hides, so the run waits.
-        let answer = held_from(30, ending, |_| false, |pid| pid == 20);
-        assert_eq!(answer, Ok(false));
-        assert!(!hidden(std::process::id()));
-        let mut ended = Command::new("true").spawn().expect("true");
-        ended.wait().expect("reaped");
-        assert!(!hidden(ended.id()));
+        assert_eq!(held_from(30, above(Seen::Hidden), |_| false), Ok(false));
     }
 }

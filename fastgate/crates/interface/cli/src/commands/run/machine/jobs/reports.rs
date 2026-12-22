@@ -4,7 +4,7 @@ use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::folder;
 use crate::runview::overlap;
-use crate::runview::stopped::{again, with_targets};
+use crate::runview::stopped::with_targets;
 use fastgate_analytics::timings::CaseRow;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
@@ -492,7 +492,7 @@ impl<'a> Reports<'a> {
                     "first_case": worker.map(|p| p.worker.document["failures"][0]["case"].clone()),
                     "not_run": null,
                     "neighbourhood": [],
-                    "rerun": self.rerun_stopped(&[target.to_owned()]),
+                    "rerun": self.work.again(&[target.to_owned()]),
                 });
             }
             let pending = self
@@ -505,7 +505,7 @@ impl<'a> Reports<'a> {
             if let Some(rerun) = stopped["rerun"].as_str() {
                 stopped["rerun"] = json!(with_targets(rerun.to_owned(), &pending));
             } else if !pending.is_empty() {
-                stopped["rerun"] = json!(self.rerun_stopped(&pending));
+                stopped["rerun"] = json!(self.work.again(&pending));
             }
             stopped["untouched_targets"] = json!(self.untouched);
             if !self.stopped.is_empty() {
@@ -546,13 +546,6 @@ impl<'a> Reports<'a> {
         {
             doc["next"] = json!([rerun]);
         }
-    }
-
-    fn rerun_stopped(&self, targets: &[String]) -> String {
-        let filter = self.work.filter;
-        let filter =
-            filter.map(|f| fastgate_run::session::kept_filter(&self.work.loaded.config, f));
-        again(&folder::command(self.work.rerun), filter.as_ref(), targets)
     }
 }
 
