@@ -119,7 +119,7 @@ impl Report {
             document["vulnerabilities"] = packages.clone();
         }
         if let Some(day_old) = &self.day_old {
-            document["always_run_reused"] = json!(day_old);
+            document["always_run_reused"] = day_old.document();
         }
         let without_unit = self.without_unit();
         if !without_unit.is_empty() {

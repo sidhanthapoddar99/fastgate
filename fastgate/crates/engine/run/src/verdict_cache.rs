@@ -822,6 +822,14 @@ impl<'a> Run<'a> {
             (Some(grouped), Some("group")) => grouped,
             _ => &pending.key,
         };
+        // Another checkout may have been red since this target began. A pass from before that must
+        // not stay behind, because the store can drop the older mark of the failure first.
+        if pass.is_some()
+            && self.always_runs(&target.name)
+            && !self.store.same_failure(key, &pending.failed)
+        {
+            return Ok("the target was red elsewhere while it ran, so its pass is not stored");
+        }
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let learned = std::mem::take(&mut pending.learned);

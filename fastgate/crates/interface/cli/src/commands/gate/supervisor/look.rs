@@ -3,7 +3,8 @@
 //! It runs the worker's own rungs without a grant, so nothing starts. It can say that the whole gate
 //! is green, or nothing at all: a unit that is left, a finding, a fault or a doubt goes to the worker,
 //! which reports it as ever. Only a gate that has nothing else to run may answer from the day-old
-//! pass of a unit that always runs, so only the look here does. It tells and records nothing before it is sure of every rung.
+//! pass of a unit that always runs, so only the look here does. It tells and records nothing before
+//! it is sure of every rung.
 
 use super::work::{Left, NATIVE, Work};
 use super::{Coordinator, fault};
@@ -19,7 +20,7 @@ use crate::frame::spec::Failure;
 use crate::runview::{EmptyPlan, Picked, nothing_to_run};
 use fastgate_base::RunId;
 use fastgate_cache::ordinary::Results;
-use fastgate_queue::launch::Interrupt;
+use fastgate_queue::{Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::{Answered, always_runs};
 use fastgate_workspace::config::Reuse;
 use fastgate_workspace::select::Rung;
@@ -179,28 +180,41 @@ impl Work<'_, '_> {
 /// The rows of the rungs that the look answered, by their index, or the units it drew.
 type Answer = Result<Vec<(usize, Row)>, BTreeSet<String>>;
 
-impl Coordinator<'_, '_> {
-    /// What answers every test target of the gate: `answered`, or a second look with the day-old
-    /// passes when only targets that always run are left. `None` when something has to run.
-    pub(super) fn answered_whole<'c>(
-        &self,
-        tests: &Tests<'_>,
-        answered: &'c Answered,
-    ) -> Option<Cow<'c, Answered>> {
-        let left = tests.left(answered).targets;
-        if left.is_empty() {
-            return Some(Cow::Borrowed(answered));
-        }
-        let always = |name: &String| always_runs(tests.loaded, name);
-        if !tests.whole || !left.iter().all(always) {
-            return None;
-        }
-        let all = tests.look_at_all(&self.queue, &BTreeSet::new());
-        let whole = tests.left(&all).targets.is_empty();
-        whole.then_some(Cow::Owned(all))
-    }
+/// Whether passes may answer every test target of the gate: `answered` leaves at most targets that
+/// always run.
+pub(super) fn may_be_whole(tests: &Tests<'_>, answered: &Answered) -> bool {
+    let left = tests.left(answered).targets;
+    let always = |name: &String| tests.whole && always_runs(tests.loaded, name);
+    left.iter().all(always)
+}
 
-    /// The rows of a gate whose test rung `answered` settles whole, when stored passes answer
+/// What answers every test target of the gate: `answered`, with the day-old passes of the targets
+/// that it leaves. `None` when one of those has to run.
+fn answered_whole<'c>(
+    tests: &Tests<'_>,
+    answered: &'c Answered,
+    queue: &Queue,
+) -> Option<Cow<'c, Answered>> {
+    let left = tests.left(answered);
+    if left.targets.is_empty() {
+        return Some(Cow::Borrowed(answered));
+    }
+    let beside = Tests {
+        picked: &left,
+        ..*tests
+    };
+    let old = beside.look_at_all(queue, &BTreeSet::new());
+    if !beside.left(&old).targets.is_empty() {
+        return None;
+    }
+    let mut all = answered.clone();
+    all.passes.extend(old.passes);
+    all.warnings.extend(old.warnings);
+    Some(Cow::Owned(all))
+}
+
+impl Coordinator<'_, '_> {
+    /// The rows of a gate whose test rung `answered` may settle whole, when stored passes answer
     /// every other rung too. Otherwise the units that the look drew for a verification sample.
     /// An interrupted look has no rows.
     pub(super) fn look(
@@ -217,6 +231,10 @@ impl Coordinator<'_, '_> {
             Some(selected) => selected,
             None => return Ok(Err(none)),
         };
+        let Some(answered) = answered_whole(tests, answered, &self.queue) else {
+            return Ok(Err(none));
+        };
+        let answered = &*answered;
         let work = Work {
             ctx: self.ctx,
             args: self.args,

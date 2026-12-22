@@ -58,7 +58,8 @@ impl Run<'_> {
         self
     }
 
-    pub(super) fn always_runs(&self, target: &str) -> bool {
+    /// Whether nothing vouches for what `target` reads, so that it runs each time.
+    pub fn always_runs(&self, target: &str) -> bool {
         always_runs(self.loaded, target)
     }
 
@@ -83,7 +84,7 @@ impl Run<'_> {
     }
 
     /// Remembers that `target`, which always runs, was red.
-    pub(super) fn remember_always_failed(&self, target: &str) {
+    pub fn remember_always_failed(&self, target: &str) {
         self.store
             .remember_failure(&self.always_failed(target), self.run_id);
     }

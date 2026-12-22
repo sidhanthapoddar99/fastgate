@@ -300,8 +300,8 @@ impl Coordinator<'_, '_> {
         let answered = tests.look(queue, &BTreeSet::new());
         let left = tests.left(&answered);
         let mut drawn = BTreeSet::new();
-        if selected && let Some(all) = self.answered_whole(&tests, &answered) {
-            match self.look(&tests, &all, (&id, &binding), interrupt, report)? {
+        if selected && look::may_be_whole(&tests, &answered) {
+            match self.look(&tests, &answered, (&id, &binding), interrupt, report)? {
                 Ok(_) if interrupt.requested() => {
                     report.interrupt_worker();
                     return Ok(());
