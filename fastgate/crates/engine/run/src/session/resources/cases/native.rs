@@ -37,6 +37,7 @@ impl RunCtx<'_> {
         let exports = std::mem::take(&mut workers.exports);
         let (outputs, connections) = self.launcher.resource_env(exports);
         let mut extra = case.extra_env.to_vec();
+        let own_values = case.own_values || !outputs.is_empty();
         extra.extend(outputs);
         let stop = || {
             case.stop.is_some_and(|f| f())
@@ -47,6 +48,7 @@ impl RunCtx<'_> {
             .min(until.saturating_duration_since(Instant::now()));
         let ran = self.launcher.native_case(NativeCase {
             extra_env: &extra,
+            own_values,
             copy: case.copy.or(connections.as_ref()),
             cap,
             stop: Some(&stop),
