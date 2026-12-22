@@ -14,22 +14,27 @@ impl WorkloadHistory {
         self.peaks.stopped_at.max(peak)
     }
 
-    /// What the next run never starts below, when it may get `most`: the cap a stopped run hit, and
-    /// what a complete run used. The queue may start an ask it sized itself on less than the ask, and
-    /// less than these were too little already. A number that is all of `most` is left out, because
-    /// other programs may hold some of that for good, and waiting for it could bring no more.
+    /// What the next run waits a while for rather than start below, when it may get `most`: the cap
+    /// a stopped run hit, and what a complete run used. The queue may start an ask it sized itself on
+    /// less than the ask, and less than these were too little already.
     pub fn least(&self, most: u64) -> u64 {
         [self.peaks.stopped_at, self.observed()]
             .into_iter()
             .flatten()
-            .filter(|known| *known < most)
+            .filter(|known| crate::sizing::worth_waiting(*known, most))
             .max()
             .unwrap_or(0)
     }
 
-    /// The largest cap a run was stopped at, until a complete run shows what the workload needs.
-    pub fn stopped_at(&self) -> Option<u64> {
-        self.peaks.stopped_at
+    /// What sets [`Self::needs`] and [`Self::least`]: the cap a stopped run hit, the use of a
+    /// complete run, or both when each of them sets one.
+    pub fn shown(&self) -> (Option<u64>, Option<u64>) {
+        let (stopped, used) = (self.peaks.stopped_at, self.observed());
+        let padded = used.map(with_headroom);
+        (
+            stopped.filter(|cap| Some(*cap) > used),
+            used.filter(|_| padded > stopped),
+        )
     }
 
     /// What the next run is worth giving when it is free. A stopped run needed more than its cap,

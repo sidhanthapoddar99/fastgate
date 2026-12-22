@@ -247,8 +247,8 @@ impl Pools {
         ask.add_memory(base, ceiling);
         ask.memory = ask.memory.max(minimum);
         if let Some(growth) = &mut ask.grow {
-            let known = known_least(growth.min_memory, base.saturating_add(fixed), ceiling);
-            growth.min_memory = known.max(floor);
+            growth.min_memory = floor;
+            growth.known = known_least(growth.known, base.saturating_add(fixed), ceiling);
             growth.base = controller.saturating_add(fixed);
             growth.per_thread = growth
                 .per_thread

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 const GIB: u64 = 1 << 30;
 const FLOOR: u64 = 3 * GIB / 2;
 const RUST: &str = "runner='rust'\nlib=true";
+const PYTEST: &str = "runner='pytest'";
 const COMMAND: &str = "runner='command'\ncommand=['true']";
 const OWN: &str = "";
 const SHARED: &str = "share: run\n";
@@ -44,6 +45,7 @@ impl Fixture {
         let loaded = fastgate_workspace::config::load(&options).unwrap();
         let store = Store::at(&root.join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::test_defaults());
+        queue.limits.starve_after = Duration::from_millis(50);
         queue.scopes = false;
         queue.cgroups.clear();
         queue.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
@@ -86,29 +88,27 @@ impl Fixture {
         (request, history)
     }
 
-    /// The memory the run gets with `free` bytes above the floor of a machine with `total`, or
-    /// the memory it waits for.
-    fn offered(&mut self, total: u64, free: u64) -> Result<u64, u64> {
+    /// With `free` bytes above the floor of a machine with `total`: the memory the run waits for at
+    /// first, if it waits, and the memory it then starts with, or `None` when its time ends first.
+    fn offered(&mut self, total: u64, free: u64) -> (Option<u64>, Option<u64>) {
         self.queue.probe = Probe::Fixed(Machine::fixed(16, total, free + FLOOR));
-        let mut waits = None;
-        let short = Wait::Until(Instant::now() + Duration::from_millis(150));
+        let mut first = None;
+        let limit = Wait::Until(Instant::now() + Duration::from_millis(700));
         let lease = self
             .queue
-            .admit(self.sized().0, short, &mut |verdict| match verdict {
+            .admit(self.sized().0, limit, &mut |verdict| match verdict {
                 Verdict::Waits {
                     reason: Reason::Floor { need, .. },
                     ..
-                } => waits = Some(*need),
+                } => first = first.or(Some(*need)),
                 other => panic!("{other:?}"),
             });
-        match lease {
-            Ok(lease) => {
-                let memory = lease.memory();
-                lease.release().unwrap();
-                Ok(memory)
-            }
-            Err(_) => Err(waits.expect("it waits for memory")),
-        }
+        let memory = lease.ok().map(|lease| {
+            let memory = lease.memory();
+            lease.release().unwrap();
+            memory
+        });
+        (first, memory)
     }
 }
 
@@ -143,15 +143,30 @@ fn a_run_with_a_container_waits_until_its_runner_can_do_something() {
     for share in [OWN, SHARED] {
         let mut run = Fixture::new(RUST, share, 8);
         for (free, answer) in [
-            (9 * GIB, Err(10 * GIB)),
-            (10 * GIB - 1, Err(10 * GIB)),
-            (10 * GIB, Ok(10 * GIB)),
+            (9 * GIB, (Some(10 * GIB), None)),
+            (10 * GIB - 1, (Some(10 * GIB), None)),
+            (10 * GIB, (None, Some(10 * GIB))),
         ] {
             assert_eq!(run.offered(64 * GIB, free), answer, "{share:?} {free}");
         }
         // Nothing says what a command takes.
         let mut run = Fixture::new(COMMAND, share, 8);
-        assert_eq!(run.offered(64 * GIB, 9 * GIB), Ok(9 * GIB));
+        let answer = (None, Some(9 * GIB));
+        assert_eq!(run.offered(64 * GIB, 9 * GIB), answer);
+    }
+}
+
+/// Only a Rust target compiles. One pytest process takes 1 GiB.
+#[test]
+fn a_pytest_run_waits_beside_its_container_for_one_process_only() {
+    for share in [OWN, SHARED] {
+        let mut run = Fixture::new(PYTEST, share, 12);
+        let (starts, waits) = ((None, Some(13 * GIB)), (Some(13 * GIB), None));
+        assert_eq!(run.offered(64 * GIB, 13 * GIB), starts, "{share:?}");
+        assert_eq!(run.offered(64 * GIB, 13 * GIB - 1), waits, "{share:?}");
+        let mut run = Fixture::new(RUST, share, 12);
+        let waits = (Some(14 * GIB), None);
+        assert_eq!(run.offered(64 * GIB, 13 * GIB), waits, "{share:?}");
     }
 }
 
@@ -161,11 +176,11 @@ fn a_run_with_a_container_waits_until_its_runner_can_do_something() {
 fn a_run_does_not_wait_for_a_runner_the_machine_can_never_fund() {
     let mut run = Fixture::new(RUST, OWN, 8);
     let total = 12 * GIB;
-    assert!(run.offered(total, 9 * GIB).is_ok());
+    assert!(run.offered(total, 9 * GIB).1.is_some());
 }
 
 /// What a run used, and the cap that stopped one, are the runner's alone, so the container comes on
-/// top.
+/// top. Only the container's own part outlasts the wait for them.
 #[test]
 fn what_earlier_runs_show_is_kept_beside_the_container() {
     // There a container shares the run's own cap, so the cap of a stopped run counted it already.
@@ -180,12 +195,12 @@ fn what_earlier_runs_show_is_kept_beside_the_container() {
         } else {
             history.record_whole(used(8 * GIB)).unwrap();
         }
-        for (free, answer) in [
-            (11 * GIB, Err(12 * GIB)),
-            (12 * GIB - 1, Err(12 * GIB)),
-            (12 * GIB, Ok(12 * GIB)),
-        ] {
+        for free in [11 * GIB, 12 * GIB - 1, 12 * GIB] {
+            let waits = (free < 12 * GIB).then_some(12 * GIB);
+            // An ask with a kept service gets no less than it asks for.
+            let starts = share != KEPT || waits.is_none();
             let offered = run.offered(64 * GIB, free);
+            let answer = (waits, starts.then_some(free));
             assert_eq!(offered, answer, "{share:?} {stops} {free}");
         }
     }

@@ -406,18 +406,21 @@ fn forecast_headroom_and_old_whole_grant_stops_cannot_make_retry_impossible() {
         ask.grow = Some(fastgate_schedule::model::Growth {
             most: ceiling * PROCESS,
             wanted: record.wants().unwrap(),
-            min_memory: record.least(ceiling * PROCESS),
+            known: record.least(ceiling * PROCESS),
             ..Default::default()
         });
         pool.ask(&mut ask, ceiling * PROCESS, 0).unwrap();
-        let hard = match key {
-            "pass" => 19 * PROCESS / 2,
-            "retry" => (4 * PROCESS + copies).max(8 * PROCESS),
-            "large" => 10 * PROCESS + copies,
-            // The copies on top would be all that the run may ever get.
-            _ => 8 * PROCESS,
+        let (hard, known) = match key {
+            // What it used is nearly all that this run may ever get.
+            "pass" => (19 * PROCESS / 2, 0),
+            "retry" => (8 * PROCESS, 4 * PROCESS + copies),
+            "large" => (8 * PROCESS, 10 * PROCESS + copies),
+            // So is the old stop with the copies on top.
+            _ if copies > 0 => (8 * PROCESS, 0),
+            _ => (8 * PROCESS, 10 * PROCESS),
         };
-        assert_eq!(ask.grow.unwrap().min_memory, hard);
+        let growth = ask.grow.unwrap();
+        assert_eq!((growth.min_memory, growth.known), (hard, known), "{key}");
         let granted = admitted(ask, ceiling * PROCESS, free);
         assert_eq!(granted, expected);
         pool.runner = record.wants().unwrap();

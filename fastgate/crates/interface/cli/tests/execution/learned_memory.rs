@@ -37,7 +37,7 @@ fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
     assert_eq!(code(&out), 3, "{stopped}");
     let notes = stop_notes(&stopped);
     assert!(
-        notes.contains("the next run waits for at least 512.0 MiB, and gets 1.0 GiB when"),
+        notes.contains(" for 512.0 MiB, and gets 1.0 GiB when that much is free"),
         "{notes}"
     );
     let (passed, out) = sample.json(&["run", "work"]);

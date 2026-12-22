@@ -3,6 +3,7 @@
 use super::emit::Printed;
 use fastgate_base::RunId;
 use fastgate_base::sync::lock;
+use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::schedule::{Reason, Verdict};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -89,6 +90,21 @@ impl Waits {
             Some(why) => format!("{text}; {why}"),
             None => text,
         }
+    }
+
+    /// `fault`, which ended the wait of `run`. When the time ended while it waited for memory, it
+    /// also says why the run asks for so much.
+    pub(crate) fn not_admitted(&self, run: &RunId, mut fault: Box<Diagnostic>) -> Box<Diagnostic> {
+        let last = lock(&self.tickets)
+            .get(run.as_str())
+            .map(|ticket| ticket.last.reason.clone());
+        if fault.code.id == code::COMMAND_NOT_RUN.id
+            && let Some(reason) = last
+        {
+            let cause = std::mem::take(&mut fault.cause);
+            fault.cause = self.told(run.as_str(), &reason, cause);
+        }
+        fault
     }
 
     /// As [`Waits::observe`], and a run's own view also learns its place in `queue`.
@@ -289,6 +305,12 @@ mod tests {
             let evidence = waits.evidence();
             let detail = evidence["next"]["last"]["detail"].as_str().unwrap();
             assert_eq!(detail.contains("; an earlier run was stopped"), told);
+            // So does the error when its time ends in that wait, and no other error.
+            for (code, says) in [(&code::COMMAND_NOT_RUN, told), (&code::CANCELLED, false)] {
+                let end = waits.not_admitted(&run, Diagnostic::error(code, "it ended").boxed());
+                let why = "it ended; an earlier run was stopped";
+                assert_eq!(end.cause, if says { why } else { "it ended" });
+            }
         }
     }
 }

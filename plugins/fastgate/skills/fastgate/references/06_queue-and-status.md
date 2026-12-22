@@ -31,16 +31,17 @@ fastgate decides by itself how much memory a run gets:
 
 1. The first run asks for 4 GiB. With many threads it gets more, 2 GiB for each thread, as far as the machine's budget and the project's `[share] memory` allow. Above what it asks for it gets at most half of what is free, so another run can still start beside it.
 2. Later runs ask for what earlier runs used.
-3. After a run was stopped at its limit, the next one waits until at least that much is free and gets twice as much when that is free. Only a run that already had all it may ever get starts on less.
-4. A run with containers waits until they fit beside what earlier runs used, or beside one compiler job (2 GiB) in a Rust or pytest run.
+3. After a run was stopped at its limit, the next one asks for that much and gets twice as much when that is free.
+4. A run with containers waits until they fit beside one compiler job (2 GiB) in a Rust run, or one process (1 GiB) in a pytest run. Beside a kept service it waits for all it asks for.
+5. A new `threads` on a target or a new `[share] cpu` starts a history of its own, so such a run asks as a first run does.
 
-A run waits for memory until the target's `timeout` at most. Each line of the wait names the amount as `job <size>`, and the limit an earlier run was stopped at.
+A run waits up to ten minutes (`[reserve] starve-after`), or half the target's `timeout` when that is less, for the limit an earlier run was stopped at or for what one used. Then it starts on what is free, from three quarters of what it asks for. It does not wait at all for a limit or a use within a tenth of the most it may get. For less than those three quarters it waits until the target's `timeout`. Each line of the wait names the amount as `job <size>`, and what an earlier run used or was stopped at.
 
 So when a run stops for memory (FG8024, FG8027), read the message and do what it says:
 
 | The message says | Do this |
 |---|---|
-| the next run waits for at least `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
+| the next run waits up to `<time>` for `<size>`, and gets `<more>` when that much is free | run the same command again. If it waits long, `fastgate queue` shows what holds the memory |
 | the run already had about the most its limits allow | set `threads` on the target to a smaller number, or raise `[share] memory` in `fastgate.toml` |
 | the machine was short of memory | wait until `fastgate queue` shows free memory, then run again |
 
