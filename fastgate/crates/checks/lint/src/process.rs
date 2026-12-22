@@ -1,6 +1,7 @@
 //! Launch native checkers with the current capture budget and granted CPU lanes.
 
 use crate::run::Control;
+use fastgate_base::executable::which;
 use fastgate_exec::affinity;
 use fastgate_exec::process::capture::{ByteBudget, Failed, MAX_OUTPUT, Output, Session};
 use std::path::Path;
@@ -47,13 +48,17 @@ pub(crate) fn command(
     let (program, args) = argv
         .split_first()
         .ok_or_else(|| Failed::Start("the launcher is empty".into()))?;
-    let mut command = Command::new(program);
+    let search = fastgate_base::search_path::own(root);
+    let search = search.map_err(|why| Failed::Start(why.into()))?;
+    // The start gets the file itself, because a system's own search for a bare name may use
+    // fastgate's `PATH` or folder. A name found nowhere stays, so the start says so.
+    let found = (search.as_deref()).and_then(|search| which(cwd, search, program));
+    let mut command = Command::new(found.unwrap_or_else(|| program.into()));
     command.args(args).current_dir(cwd);
     for name in crate::tools::removed_env() {
         command.env_remove(name);
     }
-    let search = fastgate_base::search_path::own(root);
-    if let Some(search) = search.map_err(|why| Failed::Start(why.into()))? {
+    if let Some(search) = search {
         command.env("PATH", search);
     }
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
@@ -94,6 +99,25 @@ mod tests {
             let stripped = fastgate_base::env::LAUNCHER_STRIPPED_NAMES.contains(&name);
             assert!(!stripped, "{name}: {shown}");
         }
+    }
+
+    /// macOS looks a bare name up on fastgate's own `PATH`, which may name another copy than the
+    /// tool's `PATH` and its pass do.
+    #[test]
+    fn a_tool_starts_by_the_file_its_search_path_finds() {
+        let root = tempfile::tempdir().expect("a project");
+        let started = |name: &str| {
+            let command = command(&[name.to_owned()], (root.path(), root.path()), |_| {});
+            Path::new(command.expect("a command").get_program()).to_owned()
+        };
+        let search = fastgate_base::search_path::own(root.path()).expect("a PATH");
+        let sh = which(root.path(), &search.expect("a PATH"), "sh").expect("sh");
+        assert_eq!(started("sh"), sh);
+        assert!(sh.is_absolute(), "{}", sh.display());
+        std::fs::create_dir(root.path().join("bin")).expect("a folder");
+        std::os::unix::fs::symlink(&sh, root.path().join("bin/sh")).expect("a program");
+        assert_eq!(started("bin/sh"), root.path().join("bin/sh"));
+        assert_eq!(started("no-such-tool"), Path::new("no-such-tool"));
     }
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
