@@ -1,12 +1,17 @@
-//! Dispatch one checker at a time while keeping the report in selection order.
+//! Dispatch the checkers, longest first, while keeping the report in selection order.
+
+pub(super) mod lanes;
 
 use super::retained::Retained;
 use fastgate_analytics::Store;
+use fastgate_base::sync::lock;
 use fastgate_diag::Diagnostic;
 use fastgate_diag::findings::UnitResult;
 use fastgate_lint::Job;
 use fastgate_store::{Home, ProjectId};
 use std::cmp::Reverse;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub(in super::super) struct Scheduled {
@@ -16,12 +21,19 @@ pub(in super::super) struct Scheduled {
     pub fresh_work: bool,
 }
 
-/// Each result is charged to `retained` before the run keeps it.
+/// Where each job builds, and whether a job may run beside another one.
+pub(super) struct Lanes {
+    pub places: Vec<Option<PathBuf>>,
+    pub beside: bool,
+}
+
+/// Each result is charged to `retained` before the run keeps it. `check` gets a job and its lane.
 pub(super) fn run(
     jobs: &[Job<'_>],
     (home, project): (&Home, &ProjectId),
     retained: &mut Retained,
-    mut check: impl FnMut(&Job<'_>) -> Option<UnitResult>,
+    lanes: &Lanes,
+    check: impl Fn(&Job<'_>, usize) -> Option<UnitResult> + Sync,
 ) -> Scheduled {
     let mut warnings = Vec::new();
     let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
@@ -31,18 +43,25 @@ pub(super) fn run(
         );
         vec![None; jobs.len()]
     });
-    let mut outcomes = vec![None; jobs.len()];
-    let mut timings = Vec::new();
-    for index in order(&history) {
-        let job = &jobs[index];
-        let result = check(job).map(|unit| retained.keep(unit));
-        if let Some(unit) = &result
-            && unit.status() != fastgate_diag::findings::Status::NotRun
-        {
-            timings.push((job.unit.name.as_str(), unit.millis));
-        }
-        outcomes[index] = result;
-    }
+    let kept = Mutex::new((retained, vec![None; jobs.len()], Vec::new()));
+    lanes::run(
+        order(&history),
+        &lanes.places,
+        lanes.beside,
+        |index, lane| {
+            let job = &jobs[index];
+            let result = check(job, lane);
+            let (retained, outcomes, timings) = &mut *lock(&kept);
+            let result = result.map(|unit| retained.keep(unit));
+            if let Some(unit) = &result
+                && unit.status() != fastgate_diag::findings::Status::NotRun
+            {
+                timings.push((job.unit.name.as_str(), unit.millis));
+            }
+            outcomes[index] = result;
+        },
+    );
+    let (_, outcomes, timings) = kept.into_inner().unwrap_or_else(|p| p.into_inner());
     let fresh_work = !jobs.is_empty() && timings.len() == jobs.len();
     if !timings.is_empty()
         && let Err(why) = record(home, project.as_str(), timings)
@@ -164,7 +183,11 @@ mod tests {
             })
             .collect();
         let mut retained = Retained::new();
-        let scheduled = run(&jobs, (&home, &project), &mut retained, |job| {
+        let lanes = Lanes {
+            places: vec![None; jobs.len()],
+            beside: true,
+        };
+        let scheduled = run(&jobs, (&home, &project), &mut retained, &lanes, |job, _| {
             Some(failed(job, 10_000))
         });
         let kept: usize = scheduled

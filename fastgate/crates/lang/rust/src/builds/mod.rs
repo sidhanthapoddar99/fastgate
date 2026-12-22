@@ -8,7 +8,7 @@ pub mod notes;
 pub mod old;
 pub mod outside;
 pub mod turn;
-mod workspace;
+pub(crate) mod workspace;
 
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::placement::Placement;

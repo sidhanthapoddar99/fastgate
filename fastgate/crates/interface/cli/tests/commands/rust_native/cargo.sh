@@ -113,6 +113,16 @@ case "$1" in
     if grep -q 'another-build-first' src/lib.rs; then
       printf '%s\n' '    Blocking waiting for file lock on build directory' >&2
     fi
+    if [ -n "${FG_FIXTURE_MEET:-}" ]; then
+      : > "$FG_FIXTURE_MEET/$(package_name) $(nice)"
+      wanted=$(sed -n 's|^// fixture-meets: ||p' src/lib.rs)
+      tries=0
+      while [ "$(ls "$FG_FIXTURE_MEET" | wc -l)" -lt "$wanted" ]; do
+        tries=$((tries + 1))
+        if [ "$tries" -gt 200 ]; then exit 3; fi
+        sleep 0.05
+      done
+    fi
     # Before any failure, so a check can both fail and move its source.
     if grep -q 'change-during-check' src/lib.rs; then
       printf '// modified by fixture compiler\n' >> src/lib.rs

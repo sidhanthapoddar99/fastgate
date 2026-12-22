@@ -126,6 +126,7 @@ fn command(
         argv[unit.launcher.len()] = explicit(&cwd, &tool)
             .ok_or_else(|| unreadable(unit, "the resolved tool has no usable path"))?;
     }
+    argv.splice(0..0, ctx.control.front.iter().cloned());
     let configure = environment(unit, ctx, env, toolchain);
     process::command(&argv, &cwd, configure).map_err(|f| failed(unit, f))
 }

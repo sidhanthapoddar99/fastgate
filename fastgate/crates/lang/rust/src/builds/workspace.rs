@@ -8,7 +8,7 @@ use toml::Value;
 /// manifest's own folder when it declares `[workspace]`, the folder its `package.workspace` names,
 /// else the nearest folder above with a `Cargo.toml` that declares `[workspace]` and does not
 /// exclude it, else the manifest's own folder.
-pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
+pub(crate) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
     let manifest = lexical(&root.join(manifest));
     let own = manifest
         .parent()
