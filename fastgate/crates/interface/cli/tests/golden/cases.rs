@@ -120,7 +120,7 @@ fn gate() {
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
     r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
-    // A PATH without `systemd-run` is a host with no user systemd: the gate refuses.
+    // A PATH without `busctl` is a host with no user systemd: the gate refuses.
     let tools = sample.home.path().join("plain-tools");
     fs::create_dir(&tools).expect("a folder of plain tools");
     for tool in ["git", "sh"] {

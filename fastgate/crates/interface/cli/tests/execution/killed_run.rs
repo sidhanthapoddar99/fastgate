@@ -291,7 +291,7 @@ fn sigkilling_private_queue_test_owner_stops_fastgate_and_its_child_within_a_sec
 fn sigkilling_starter_without_systemd_stops_sleeping_test_child_within_a_second() {
     let sample = sleeper_sample();
     let mut guard = Cleanup::new(sample.runtime().join("fastgate/queue"));
-    // Provide a minimal PATH without `systemd-run`/`busctl` so fastgate selects the Linux
+    // Provide a minimal PATH without `busctl` so fastgate selects the Linux
     // process-group fallback (Tree::Group) instead of user systemd scopes.
     let bin = tempfile::tempdir().expect("minimal PATH without systemd");
     for tool in ["sh", "bash", "git", "mv", "sleep"] {

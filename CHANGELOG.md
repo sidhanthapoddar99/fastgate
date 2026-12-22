@@ -12,6 +12,8 @@ Runs
 
 - **A run or gate that starts soon after another one no longer waits 250 ms before it starts**, on a Linux machine where nothing else works. It still gets every thread. On an 8-core server, a gate of a small Rust crate after an edit of its source went from 1.28 s to 1.04 s. Work of other programs lowers the threads of a run as before.
 - What fastgate does before a run starts no longer counts as work of another program, which could cost the run a thread.
+- **Tests start with less work for systemd.** On Linux, fastgate runs each command in a systemd scope of its own, which holds its memory limit. It started a `systemd-run` program for each one; it now asks systemd itself, with one call. This counts most on a machine with many cores, where hundreds of tests start each second. A scope that systemd refuses still ends the run with the reason, and the command never starts without its limits.
+- fastgate needs `busctl` on `PATH` instead of `systemd-run`. Both come with systemd.
 
 Reuse
 

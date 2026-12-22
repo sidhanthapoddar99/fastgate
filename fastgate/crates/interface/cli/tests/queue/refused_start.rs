@@ -131,6 +131,48 @@ fn threads_are_free(next: &mut Command) {
     assert_json_exit(&next.output().expect("next run"), 0);
 }
 
+fn is_scope(call: &Call) -> bool {
+    call.member == "StartTransientUnit"
+        && call
+            .first
+            .as_deref()
+            .is_some_and(|name| name.ends_with(".scope"))
+}
+
+/// The launcher is in its scope, with every limit, by one call, and a scope that was not made is
+/// an error: nothing ever runs without the run's limits.
+#[test]
+fn a_launcher_starts_its_command_only_in_a_scope_one_call_made() {
+    if guard_off() {
+        return;
+    }
+    let s = sample();
+    let seen = bus(&s, vec![]);
+    let doc = assert_json_exit(&exec_on(&s, "placed", &seen).output().expect("runs"), 0);
+    let calls: Vec<_> = seen.calls().into_iter().filter(is_scope).collect();
+    assert_eq!(calls.len(), 1, "one call makes the scope: {calls:?} {doc}");
+    for part in [
+        "\"PIDs\"",
+        "\"MemoryMax\"",
+        "(\"MemorySwapMax\", <uint64 0>)",
+    ] {
+        assert!(calls[0].args.contains(part), "{part}: {}", calls[0].args);
+    }
+    drop(seen);
+
+    let ran = s.home.path().join("ran");
+    let refused = Answer::error("org.freedesktop.DBus.Error.Failed", "fixture refusal");
+    let refusing = bus(&s, vec![Rule::when(is_scope).answer(refused)]);
+    let mut cmd = exec(&s, "refused-scope");
+    refusing.point(&mut cmd).arg("--").arg("touch").arg(&ran);
+    let out = cmd.output().expect("runs");
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(stdout(&out).contains("fixture refusal"), "{}", stdout(&out));
+    assert!(!ran.exists(), "the command ran without its scope");
+    drop(refusing);
+    threads_are_free(exec(&s, "after").args(["--", "true"]));
+}
+
 #[test]
 fn a_refused_slice_launch_frees_threads_and_reports_systemds_reason() {
     if guard_off() {

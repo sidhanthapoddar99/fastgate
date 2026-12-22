@@ -17,14 +17,14 @@ use std::process::Command;
 impl Unit {
     /// Starts `command` in this unit, held behind the startup shell, which writes `marker` just
     /// before the workload's exec. A systemd unit takes work only in a target's slice, in a scope
-    /// of its own that is seen under that slice before the process is returned.
+    /// of its own that holds the process before it is returned.
     pub(in crate::isolation) fn spawn(&self, command: &Command, marker: &Path) -> io::Result<Held> {
         match &self.os {
             Os::Target { slice } => {
                 let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
                     .map_err(io::Error::other)?;
-                let child = held::launch(prefix, command, &[], held::Place::Scope)?;
-                if let Err(why) = slice.producer_scope(child.id(), None) {
+                let child = held::launch(prefix, command, &[], held::Place::Beside)?;
+                if let Err(why) = slice.start_scope(child.id(), None) {
                     return Err(held::refuse(child, why));
                 }
                 held::hold(child, None)

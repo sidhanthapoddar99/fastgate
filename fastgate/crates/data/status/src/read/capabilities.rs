@@ -36,7 +36,7 @@ fn containment(declared: &Declared) -> Capability {
         ),
         Probed::Known(_) => (
             Switch::Off,
-            "no systemd user manager or `systemd-run`: runs live in process groups, and their \
+            "no systemd user manager or `busctl`: runs live in process groups, and their \
              CPU and memory are not measured"
                 .to_owned(),
         ),
@@ -230,7 +230,7 @@ mod tests {
             rows,
             [
                 "systemd-scopes | Runs in systemd user scopes | On | each run's processes live in a scope of their own, measured by its cgroup | -",
-                "systemd-scopes | Runs in systemd user scopes | Off | no systemd user manager or `systemd-run`: runs live in process groups, and their CPU and memory are not measured | -",
+                "systemd-scopes | Runs in systemd user scopes | Off | no systemd user manager or `busctl`: runs live in process groups, and their CPU and memory are not measured | -",
                 "systemd-scopes | Runs in systemd user scopes | Unknown | the socket could not be checked | -",
                 "io-accounting | Bytes written, from the cgroup | On | measured from the cgroup's `io.stat` | -",
                 "io-accounting | Bytes written, from the cgroup | Off | the user manager does not expose `io`: measured with the per-tree counter | fastgate doctor --fix io-accounting",

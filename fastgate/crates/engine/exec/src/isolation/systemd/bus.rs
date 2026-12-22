@@ -129,6 +129,38 @@ fn error_message(reply: &Message) -> String {
     )
 }
 
+/// A unit's properties, as a start call takes them.
+pub(crate) type Properties<'a> = Vec<(&'static str, Variant<'a>)>;
+
+/// The arguments of StartTransientUnit: the unit, how it treats a queued job, the unit's
+/// properties, and the units to make beside it.
+type Submission<'a> = (
+    &'a str,
+    &'static str,
+    Properties<'a>,
+    Vec<(&'a str, Properties<'a>)>,
+);
+
+/// What starts the transient unit `name` with all of its properties at once. It fails rather than
+/// replace a unit, leaves no drop-in file behind, and the unit goes away when it stops.
+pub(crate) fn submission<'a>(name: &'a str, properties: Properties<'a>) -> Submission<'a> {
+    (name, "fail", properties, Vec::new())
+}
+
+/// Starts the transient unit `name` with `properties`, in one call.
+pub(crate) fn start_unit(
+    name: &str,
+    properties: Properties<'_>,
+    end: Instant,
+) -> Result<(), CallError> {
+    let method = Method {
+        object: ROOT,
+        interface: MANAGER,
+        name: "StartTransientUnit",
+    };
+    call(method, &submission(name, properties), end).map(drop)
+}
+
 /// Whether the manager holds a unit named `name`, in any state. The question goes on a connection
 /// of its own, which closes with the answer, as one from a new client process does. That the
 /// answer counts what a client that is now gone had sent rests on the bus serving the older client

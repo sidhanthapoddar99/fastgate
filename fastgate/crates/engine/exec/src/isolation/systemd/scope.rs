@@ -7,6 +7,7 @@
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
+use crate::isolation::systemd::bus;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::client;
@@ -274,8 +275,8 @@ pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// The guarded startup in `slice`, or the startup shell alone without one, with the environment
-/// and descriptor policy of `environment`. A command that starts in a slice also takes
-/// [`manager::start_scope`], once its environment is set.
+/// and descriptor policy of `environment`. The shell of a command in a slice must be given its
+/// scope by [`Slice::start_scope`] before it is let go.
 pub(crate) fn startup_prefix(
     slice: Option<&Slice>,
     marker: &Path,
@@ -315,8 +316,8 @@ impl Slice {
         &self.dir
     }
 
-    /// The prefix that starts a command in a new scope of this slice, behind the check that
-    /// leaves `marker` only once the scope is seen under this slice with swap off. The prefix
+    /// The startup shell of a command in a scope of this slice. It waits until its parent lets it
+    /// go, then leaves `marker` only once it is seen under this slice with swap off. The shell
     /// runs with fastgate's own environment, so no setting of the target's can change what the
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
@@ -327,27 +328,11 @@ impl Slice {
         environment: Environment<'_>,
     ) -> Result<Vec<String>, String> {
         name::check(&self.name, &self.logical)?;
-        let n = self.scopes.fetch_add(1, Ordering::Relaxed);
-        let unit = name::component('w', &format!("{}/{n}", self.name));
         let want = self.dir.strip_prefix(CGROUP_ROOT).map_or_else(
             |_| self.dir.to_string_lossy().into_owned(),
             |p| format!("/{}", p.to_string_lossy()),
         );
-        let mut args = vec![
-            fastgate_base::executable::program("systemd-run")
-                .into_string()
-                .unwrap_or_else(|_| "systemd-run".into()),
-            "--user".into(),
-            "--scope".into(),
-            "--quiet".into(),
-            "--collect".into(),
-            "-p".into(),
-            "OOMPolicy=continue".into(),
-            "--expand-environment=no".into(),
-            format!("--unit={unit}"),
-            format!("--description=fastgate {}", self.logical),
-            format!("--slice={}", self.name),
-            "--".into(),
+        Ok(vec![
             "bash".into(),
             "-p".into(),
             "-c".into(),
@@ -356,42 +341,75 @@ impl Slice {
             marker.to_string_lossy().into_owned(),
             CGROUP_ROOT.into(),
             want,
-        ];
-        if io_available() {
-            args.insert(4, "--property=IOAccounting=yes".into());
-        }
-        Ok(args)
+        ])
     }
 
-    /// The startup shell is still gated while the parent pins its direct scope and slice. The
-    /// scope is set to end as a whole when the kernel kills one of its processes for memory, before
-    /// the gate opens, because it starts with `OOMPolicy=continue`, and this process watches it.
-    /// A start that systemd refused has ended by then, so it is an error at once.
-    pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
-        // A cgroup that cannot be read is only not placed yet, until the deadline.
-        let read = || {
-            let dir = cgroup::of_process(pid).ok()?;
-            (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
-                .then_some(dir)
-        };
-        let (mut placed, mut over) = (None, false);
+    /// The name of a scope that no other command of this slice has.
+    fn next_scope(&self) -> String {
+        let n = self.scopes.fetch_add(1, Ordering::Relaxed);
+        name::component('w', &format!("{}/{n}", self.name)) + ".scope"
+    }
+
+    /// Puts this process's child `pid`, a startup shell that nobody let go yet, in a new scope of
+    /// this slice, and returns the scope's folder once the shell is in it. The scope is set to end
+    /// as a whole when the kernel kills one of its processes for memory, before the gate opens,
+    /// because it starts with `OOMPolicy=continue`, and this process watches it. After an error
+    /// the child must be killed, because it has no scope.
+    pub fn start_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
+        let early = || format!("producer {pid} ended before it entered a scope");
+        if ended(pid) {
+            return Err(early());
+        }
         let deadline = deadline.unwrap_or_else(client::default_deadline);
-        crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
-            placed = read();
-            over = placed.is_none() && ended(pid);
-            placed.is_some() || over
-        });
-        let scope = placed.ok_or_else(|| {
-            let how = if over {
-                "ended before it entered"
-            } else {
-                "did not enter"
-            };
-            format!("producer {pid} {how} a scope under {}", self.dir.display())
+        let unit = self.next_scope();
+        let description = format!("fastgate {}", self.logical);
+        let mut properties = scope_properties(&self.name, &description, pid, io_available());
+        // The unit goes away when it ends, also after a failure, which this process reports.
+        properties.push(("CollectMode", "inactive-or-failed".into()));
+        bus::start_unit(&unit, properties, deadline).map_err(|why| match ended(pid) {
+            true => format!("{}: {why}", early()),
+            false => format!("systemd did not start a scope for producer {pid}: {why}"),
         })?;
+        let scope = self.dir.join(&unit);
+        let mut over = false;
+        // A cgroup that cannot be read is only not placed yet, until the deadline.
+        let placed = crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
+            let placed = cgroup::of_process(pid).is_ok_and(|dir| dir == scope);
+            over = !placed && ended(pid);
+            placed || over
+        });
+        if over {
+            return Err(early());
+        }
+        if !placed {
+            return Err(format!(
+                "producer {pid} did not enter its scope {}",
+                scope.display()
+            ));
+        }
         super::scope_kills::end_whole(&scope, deadline)?;
         Ok(scope)
     }
+}
+
+/// What every scope of fastgate's starts with, around the process `pid`: its slice, and a memory
+/// kill that systemd leaves to fastgate.
+pub(super) fn scope_properties<'a>(
+    slice: &'a str,
+    description: &'a str,
+    pid: u32,
+    count_io: bool,
+) -> bus::Properties<'a> {
+    let mut properties = vec![
+        ("Description", description.into()),
+        ("Slice", slice.into()),
+        ("PIDs", vec![pid].into()),
+        ("OOMPolicy", "continue".into()),
+    ];
+    if count_io {
+        properties.push(("IOAccounting", true.into()));
+    }
+    properties
 }
 
 /// Whether this process's child `pid` has ended, also while nobody has reaped it.

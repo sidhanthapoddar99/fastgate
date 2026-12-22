@@ -72,8 +72,6 @@ pub(crate) mod systemd {
 
         use crate::machine::units::Pin;
         use fastgate_exec::isolation::outcome::{RetirementError, RunError};
-        use std::ffi::OsString;
-        use std::process::Command;
         use std::time::Instant;
 
         /// A lease slice. None can be made here, so every method is unreachable.
@@ -104,13 +102,13 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn command_owned(
+            pub(crate) fn enter_scope(
                 &self,
-                _: &[OsString],
-                _: Option<u64>,
                 _: &str,
+                _: Option<u64>,
                 _: bool,
-            ) -> Command {
+                _: Instant,
+            ) -> Result<(), String> {
                 match self.never {}
             }
 

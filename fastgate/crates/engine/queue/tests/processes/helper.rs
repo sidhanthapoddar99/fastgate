@@ -421,7 +421,7 @@ pub(super) fn run_helper() {
         "ManagerAppears" => {
             use std::os::unix::fs::PermissionsExt;
             let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
-            let fake = root.join("systemd-run");
+            let fake = root.join("busctl");
             std::fs::write(&fake, "#!/bin/sh\nexit 99\n").expect("manager client restored");
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
                 .expect("client");

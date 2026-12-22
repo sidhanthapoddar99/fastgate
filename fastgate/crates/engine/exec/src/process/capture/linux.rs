@@ -423,7 +423,7 @@ impl Session {
                 return Ok(());
             };
             let held = slice
-                .producer_scope(pid, Some(deadline))
+                .start_scope(pid, Some(deadline))
                 .and_then(|scope| ScopeKills::pinned(&scope, true));
             kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
             Ok(())
