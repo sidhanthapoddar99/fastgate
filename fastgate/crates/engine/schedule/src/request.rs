@@ -47,8 +47,6 @@ pub struct Request {
     pub cap: Cap,
     /// A duration learned from this workload's completed runs.
     pub expected_ms: Option<u64>,
-    /// Expected live memory demand, separate from the declared hard cap in ask.
-    pub memory_estimate: Option<u64>,
     /// How fast its busiest recent run went, to choose a width beside other suites.
     pub pace: Option<crate::model::Pace>,
     pub checkout_cap: Cap,

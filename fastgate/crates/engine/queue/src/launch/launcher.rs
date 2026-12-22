@@ -811,11 +811,7 @@ impl Call {
             }
             _ => runner,
         };
-        let limits = lease
-            .ticket
-            .ask
-            .temp
-            .unwrap_or_else(|| TempLimits::for_memory(runner));
+        let limits = TempLimits::for_memory(runner);
         Ok(Some((
             owner,
             TempLimits {

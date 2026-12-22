@@ -452,7 +452,6 @@ fn explicit_exec_cutoff_child() {
             threads_min: 1,
             threads_max: 1,
             memory: 32 << 20,
-            temp: None,
             locks: Default::default(),
             slots: Default::default(),
             shared_memory: Default::default(),
@@ -462,7 +461,6 @@ fn explicit_exec_cutoff_child() {
         },
         cap: parent.record().ticket.cap,
         expected_ms: None,
-        memory_estimate: None,
         pace: None,
         checkout_cap: parent.record().ticket.checkout_cap,
     };

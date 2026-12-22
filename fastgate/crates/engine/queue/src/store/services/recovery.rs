@@ -28,7 +28,6 @@ impl crate::Queue {
             cap: service.ticket.cap,
             checkout_cap: service.ticket.checkout_cap,
             expected_ms: None,
-            memory_estimate: None,
             pace: None,
         };
         let lease = self.grant_cleanup(request, area, parent)?;

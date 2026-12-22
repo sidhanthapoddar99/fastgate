@@ -186,9 +186,6 @@ pub struct Ask {
     pub threads_max: u32,
     /// Bytes: the run's whole process tree at its peak.
     pub memory: u64,
-    /// Independent limits for the two RAM-backed temporary areas.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub temp: Option<TempLimits>,
     #[serde(default)]
     pub slots: BTreeMap<String, Slot>,
     /// Named external allowances included in memory. Each root borrower
@@ -248,21 +245,15 @@ pub struct Growth {
     pub live: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Independent limits for the two RAM-backed temporary areas of a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TempLimits {
     pub tmpdir: u64,
     pub scratch: u64,
 }
 
 impl TempLimits {
-    pub fn max(self, other: Self) -> Self {
-        Self {
-            tmpdir: self.tmpdir.max(other.tmpdir),
-            scratch: self.scratch.max(other.scratch),
-        }
-    }
-
-    /// Explicit and older requests without learned temporary limits.
+    /// The limits of a run that may use `memory` bytes.
     pub fn for_memory(memory: u64) -> Self {
         Self {
             tmpdir: (memory / 4).max(1),
@@ -366,10 +357,6 @@ pub struct Ticket {
     /// Expected wall time from completed runs of the same workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_ms: Option<u64>,
-    /// Expected live use, retained for readers of older tickets. Admission must cover the
-    /// entire hard grant even when a previous run used less.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_estimate: Option<u64>,
     /// How fast its busiest recent run went, to choose a width beside other suites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<super::Pace>,

@@ -713,7 +713,6 @@ pub(super) fn request(
         ask: Ask::resources(u32::MAX, 0),
         cap,
         expected_ms: None,
-        memory_estimate: None,
         pace: None,
         checkout_cap,
     };

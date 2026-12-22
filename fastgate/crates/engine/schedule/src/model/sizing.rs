@@ -11,7 +11,6 @@ impl Ask {
             threads_min: 1,
             threads_max,
             memory,
-            temp: None,
             slots: Default::default(),
             shared_memory: Default::default(),
             locks: Default::default(),

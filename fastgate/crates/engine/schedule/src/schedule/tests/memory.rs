@@ -228,30 +228,3 @@ fn two_warm_peers_cannot_spend_the_room_a_cold_job_needs() {
     let p = plan_at(&peers[..1], &[cold], 1_000);
     assert_eq!(granted(&p), vec![("cold".into(), 1)]);
 }
-
-#[test]
-fn an_admission_forecast_cannot_change_the_granted_memory_limit() {
-    let m = Machine::fixed(32, 128 * GIB, 5 * GIB);
-    let mut ticket = super::ticket("run", "p", Class::Suite, (1, 1), 8, 0);
-    let cold = run(&m, &[], vec![ticket.clone()]);
-    assert!(matches!(reason(&cold, "run"), Reason::Floor { .. }));
-    ticket.memory_estimate = Some(GIB);
-    let warm = run(&m, &[], vec![ticket.clone()]);
-    assert!(matches!(
-        reason(&warm, "run"),
-        Reason::Floor { need, .. } if need == 8 * GIB
-    ));
-
-    let m = Machine::fixed(32, 128 * GIB, budget(&m).floor + 8 * GIB);
-    let p = run(&m, &[], vec![ticket.clone()]);
-    assert_eq!(
-        p.verdict(&ticket.run),
-        Some(&Verdict::Granted {
-            reserve: ticket.policy.budget(&m).kept(),
-            threads: 1,
-            memory: 8 * GIB
-        })
-    );
-    ticket.cap.memory = Some(4 * GIB);
-    assert!(never_fits(&budget(&m), &m, &ticket).is_some());
-}

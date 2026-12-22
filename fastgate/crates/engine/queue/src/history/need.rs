@@ -62,7 +62,7 @@ impl WorkloadHistory {
         self.peaks.stopped_on_loan
     }
 
-    /// Highest measured process use, before forecast padding and stop estimates.
+    /// Highest measured process use, before headroom and what a stop teaches.
     pub fn observed(&self) -> Option<u64> {
         self.peaks
             .runs
@@ -84,7 +84,7 @@ impl WorkloadHistory {
     }
 
     /// Records a run that was stopped at its own hard cap of `cap` bytes. It is no measured run,
-    /// so it never enters the estimate.
+    /// so it changes neither the usual time nor the pace.
     pub fn record_stop(&self, cap: u64) -> fastgate_diag::Result<()> {
         self.stopped(cap, false)
     }

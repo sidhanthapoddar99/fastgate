@@ -1,7 +1,7 @@
-//! A real job can outgrow its admission forecast without being throttled or rerun.
+//! A real job can use more than its earlier runs did without being throttled or rerun.
 
 use crate::common::{LIGHT_JOBS, Sample, code, stdout};
-use fastgate_queue::history::{Measured, estimate};
+use fastgate_queue::history::Measured;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -280,16 +280,14 @@ fn granted_memory(sample: &Sample) -> u64 {
 }
 
 #[test]
-fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
+fn a_warm_job_can_use_more_than_its_earlier_run_in_one_execution() {
     if crate::common::guard_off() {
         return;
     }
     let sample = warm_sample();
     let history = workload_history(&sample, "run_targets_");
-    let cold = measurements(&history);
-    assert_eq!(cold.len(), 1);
-    let forecast = estimate(&cold).unwrap().bounded_memory(COLD);
-    // Cross the forecast while leaving room for the peer, interpreter and tmpfs marker.
+    assert_eq!(measurements(&history).len(), 1);
+    // Use more than the earlier run while leaving room for the peer, interpreter and tmpfs marker.
     fs::write(sample.dir.path().join("asked"), "272").unwrap();
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
@@ -303,10 +301,6 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
     let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
     let current: u64 = allocated.lines().last().unwrap().parse().unwrap();
     assert!(current > 256 * MIB, "{allocated}");
-    assert!(
-        current > forecast,
-        "forecast {forecast}, allocated {allocated}"
-    );
 }
 
 #[test]

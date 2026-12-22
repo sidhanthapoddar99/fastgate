@@ -332,10 +332,9 @@ impl Queue {
                 let who = &l.lease.ticket.who;
                 let expected = l.lease.ticket.expected_ms.or_else(|| {
                     self.store
-                        .estimate(&who.project, &who.target, who.class)
-                        .ok()
-                        .flatten()
-                        .map(|e| e.wall_ms)
+                        .workload_history(&who.project, &who.target, who.class)
+                        .ok()?
+                        .usual_ms()
                 });
                 let left = expected.map(|wall_ms| wall_ms.saturating_sub(l.age_ms));
                 (left, l.charged_threads(), l.charged())

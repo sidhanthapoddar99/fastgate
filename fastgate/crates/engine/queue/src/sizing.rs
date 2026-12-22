@@ -79,7 +79,7 @@ impl crate::Queue {
 
     /// Sizes `request` from the recent runs of its workload `key`: it asks for at least what they
     /// show it needs, waits a while rather than start with less than was too little or was used, may
-    /// get what they show it wants, and forecasts its live use from their peaks. All of it is the
+    /// get what they show it wants, and is expected to take as long as they did. All of it is the
     /// runner's own. The caller adds the services beside it, and records how the run ended in the
     /// history it gets back.
     pub fn size_from_history(
@@ -90,13 +90,11 @@ impl crate::Queue {
         let history = self
             .store
             .workload_history(&request.project, key, request.class)?;
-        let mut least = 0;
         if let Some(need) = history.needs()
             && self.child_memory_budget().is_none()
         {
             let most = self.most_memory(request)?;
-            least = need.min(most);
-            request.ask.memory = request.ask.memory.max(least);
+            request.ask.memory = request.ask.memory.max(need.min(most));
             let growth = request.ask.grow.get_or_insert(Growth {
                 most,
                 ..Default::default()
@@ -105,9 +103,7 @@ impl crate::Queue {
             growth.known = history.least(most);
         }
         self.allow_loan(request, &history);
-        if let Some(estimate) = history.estimate() {
-            estimate.apply(request, least);
-        }
+        request.expected_ms = history.usual_ms();
         request.pace = history.pace();
         Ok(history)
     }
@@ -140,8 +136,8 @@ impl crate::Queue {
 }
 
 impl Store {
-    /// Reads the measured runs of the workload `key` in `request`'s project and class and, once
-    /// there is one, sizes `request` from their estimate. The caller records the run's pass in the
+    /// Reads the measured runs of the workload `key` in `request`'s project and class, and tells
+    /// `request` how long they took and how fast they went. The caller records the run's pass in the
     /// history it gets back.
     pub fn workload_for(
         &self,
@@ -149,9 +145,7 @@ impl Store {
         key: &str,
     ) -> fastgate_diag::Result<WorkloadHistory> {
         let history = self.workload_history(&request.project, key, request.class)?;
-        if let Some(estimate) = history.estimate() {
-            estimate.apply(request, 0);
-        }
+        request.expected_ms = history.usual_ms();
         request.pace = history.pace();
         Ok(history)
     }

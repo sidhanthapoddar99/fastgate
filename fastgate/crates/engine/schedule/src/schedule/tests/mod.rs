@@ -139,8 +139,7 @@ fn grants_not_yet_used_fill_fastgates_own_ledger() {
     let mut held = live(suite("x", "q", 0), 4);
     held.lease.grant.memory = 96 * GIB;
     held.memory_now = Some(10 * GIB);
-    let mut next = ticket("a", "p", Class::Suite, (1, 1), 8, 0);
-    next.memory_estimate = Some(GIB);
+    let next = ticket("a", "p", Class::Suite, (1, 1), 8, 0);
     let p = run(&m, &[held], vec![next]);
     assert!(matches!(reason(&p, "a"), Reason::Memory { need, .. } if need == 8 * GIB));
 }

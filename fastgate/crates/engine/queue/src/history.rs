@@ -8,12 +8,11 @@
 //! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
-use crate::launch::{Ended, Finished, TempUsage};
+use crate::launch::{Ended, Finished};
 use crate::store::{Store, io, make_dir, read_small};
 use fastgate_base::bounded_io::MAX_BYTES;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::Request;
-use fastgate_schedule::model::{Class, FORMAT, Pace, TempLimits};
+use fastgate_schedule::model::{Class, FORMAT, Pace};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -52,9 +51,6 @@ impl Measured {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Peaks {
     format: u32,
-    /// The largest complete measurements of the two temporary roots.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    temp_peak: Option<TempLimits>,
     /// The largest hard cap a run was stopped at, until a complete run shows what it needs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_at: Option<u64>,
@@ -65,15 +61,6 @@ struct Peaks {
     runs: Vec<Sample>,
     #[serde(flatten)]
     rest: Map<String, Value>,
-}
-
-impl Peaks {
-    fn temp_peak(&self) -> Option<TempLimits> {
-        self.temp_peak
-            .into_iter()
-            .chain(self.runs.iter().filter_map(|sample| sample.temp_peaks))
-            .reduce(TempLimits::max)
-    }
 }
 
 /// Observation awaiting verification of the worker's complete result.
@@ -106,7 +93,6 @@ impl MeasuredRun {
         Some(Self(Sample {
             measured: measured.filter(|sample| sample.peak != 0)?,
             used: finished.measured.map(|sample| sample.peak),
-            temp_peaks: finished.temp.as_ref().map(TempUsage::peaks),
             threads: None,
             rest: Map::new(),
         }))
@@ -120,21 +106,12 @@ pub struct WorkloadHistory {
 }
 
 impl WorkloadHistory {
-    pub fn estimate(&self) -> Option<Estimate> {
-        let samples: Vec<_> = self
-            .peaks
-            .runs
-            .iter()
-            .map(|sample| sample.measured)
-            .collect();
-        let mut projection = estimate(&samples)?;
-        let temp = self.peaks.temp_peak();
-        if let Some(peak) = temp {
-            // The independent file sample can see a burst between cgroup polls.
-            let memory_floor = with_headroom(peak.tmpdir.max(peak.scratch));
-            projection.memory = projection.memory.max(round_mib(memory_floor));
-        }
-        Some(projection)
+    /// The median recent wall time, or `None` before the first measured run.
+    pub fn usual_ms(&self) -> Option<u64> {
+        let runs = self.peaks.runs.iter().map(|sample| sample.measured);
+        let mut walls: Vec<u64> = runs.map(|run| run.wall_ms).collect();
+        walls.sort_unstable();
+        walls.get(walls.len() / 2).copied()
     }
 
     /// How fast the recent run went that kept the most threads busy. A run on few threads says
@@ -166,42 +143,12 @@ struct Sample {
     /// The peak without the file cache the kernel can drop, when the run's use was sampled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     used: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    temp_peaks: Option<TempLimits>,
     /// The threads the run was granted, when it did all of its work fresh. It may have used more
     /// for a time, which only makes the memory for each of them look larger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     threads: Option<u32>,
     #[serde(flatten)]
     rest: Map<String, Value>,
-}
-
-/// What the history says about a target's next run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Estimate {
-    /// The highest recent peak, plus its spread or a quarter, rounded up to a MiB.
-    pub memory: u64,
-    /// The median recent wall time.
-    pub wall_ms: u64,
-    /// How many runs it is drawn from.
-    pub runs: usize,
-}
-
-impl Estimate {
-    /// Apply headroom without exceeding the declared cap or dropping below the small-job floor.
-    pub fn bounded_memory(self, declared: u64) -> u64 {
-        self.memory.max(256 << 20).min(declared)
-    }
-
-    /// Supply admission and duration forecasts without changing the declared limits.
-    pub fn apply(self, request: &mut Request, minimum_memory: u64) {
-        let declared = request.ask.memory;
-        request.memory_estimate = Some(
-            self.bounded_memory(declared)
-                .max(minimum_memory.min(declared)),
-        );
-        request.expected_ms = Some(self.wall_ms);
-    }
 }
 
 impl Store {
@@ -214,17 +161,6 @@ impl Store {
         let path = self.peaks_file(project, target, class);
         let peaks = read(&path)?.unwrap_or_default();
         Ok(WorkloadHistory { path, peaks })
-    }
-
-    /// The estimate for the next run of `target` of `class`, or `None` before its first measured
-    /// run. A history that cannot be read is an error, never "no runs yet".
-    pub fn estimate(
-        &self,
-        project: &str,
-        target: &str,
-        class: Class,
-    ) -> fastgate_diag::Result<Option<Estimate>> {
-        Ok(self.workload_history(project, target, class)?.estimate())
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
@@ -240,11 +176,6 @@ impl Store {
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
-    peaks.temp_peak = peaks
-        .temp_peak()
-        .into_iter()
-        .chain(sample.temp_peaks)
-        .reduce(TempLimits::max);
     peaks.runs.push(sample);
     let excess = peaks.runs.len().saturating_sub(KEEP);
     peaks.runs.drain(..excess);
@@ -321,20 +252,6 @@ fn read(path: &Path) -> fastgate_diag::Result<Option<Peaks>> {
     Ok(Some(peaks))
 }
 
-/// The estimate from these runs, or `None` for none.
-pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
-    let top = runs.iter().map(|m| m.peak).max()?;
-    let low = runs.iter().map(|m| m.peak).min()?;
-    let memory = round_mib(top.saturating_add((top - low).max(top / 4)));
-    let mut walls: Vec<u64> = runs.iter().map(|m| m.wall_ms).collect();
-    walls.sort_unstable();
-    Some(Estimate {
-        memory,
-        wall_ms: walls[walls.len() / 2],
-        runs: runs.len(),
-    })
-}
-
 fn round_mib(bytes: u64) -> u64 {
     let mib = 1u64 << 20;
     bytes.div_ceil(mib).saturating_mul(mib)
@@ -385,10 +302,16 @@ mod tests {
             .record_pass(MeasuredRun(Sample {
                 measured,
                 used: None,
-                temp_peaks: None,
                 threads: None,
                 rest: Map::new(),
             }))
+        }
+
+        /// The peaks of the runs that the history holds, oldest first.
+        pub(crate) fn recorded_peaks(&self, project: &str, target: &str, class: Class) -> Vec<u64> {
+            let history = self.workload_history(project, target, class);
+            let runs = history.expect("reads").peaks.runs;
+            runs.iter().map(|run| run.measured.peak).collect()
         }
     }
 
@@ -418,63 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn unmeasured_temporary_peaks_still_preserve_the_memory_forecast() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path()).unwrap();
-        let finished = Finished {
-            ended: Ended::Exited(crate::machine::procs::status_from_raw(0)),
-            wall_ms: 2,
-            measured: Some(m(64 << 20, 2)),
-            left: 0,
-            cap_at_peak: None,
-            hard_memory_limit: false,
-            memory_max_events: 0,
-            kernel_memory_peak: None,
-            write_cap: None,
-            handoff_wait: None,
-            temp: None,
-            unmeasured: None,
-        };
-        let history = || store.workload_history("p", "part", Class::Suite).unwrap();
-        let pass = MeasuredRun::exited(&finished).unwrap();
-        history().record_pass(pass).unwrap();
-        let history = history();
-        assert_eq!(history.peaks.runs.len(), 1);
-        assert_eq!(history.peaks.runs[0].measured, finished.measured.unwrap());
-        assert!(history.peaks.runs[0].temp_peaks.is_none());
-        assert_eq!(history.estimate().unwrap().memory, 80 << 20);
-    }
-
-    #[test]
-    fn a_complete_temporary_peak_stays_in_the_admission_forecast() {
-        let peak = TempLimits {
-            tmpdir: 384 << 20,
-            scratch: 2 << 20,
-        };
-        let warm = TempLimits {
-            tmpdir: 2 << 20,
-            scratch: 1 << 20,
-        };
-        let sample = |temp| Sample {
-            measured: m(120 << 20, 100),
-            used: None,
-            temp_peaks: Some(temp),
-            threads: None,
-            rest: Map::new(),
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path()).unwrap();
-        let history = || store.workload_history("p", "part", Class::Suite).unwrap();
-        // Older history files have per-run peaks without the retained field.
-        update_peaks(&history().path, |peaks| peaks.runs.push(sample(peak))).unwrap();
-        for _ in 0..KEEP {
-            history().record_pass(MeasuredRun(sample(warm))).unwrap();
-        }
-        let estimate = history().estimate().unwrap();
-        assert_eq!(estimate.bounded_memory(1 << 30), 480 << 20);
-    }
-
-    #[test]
     fn an_invalid_sample_is_neither_skipped_nor_overwritten() {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
@@ -482,28 +348,28 @@ mod tests {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("history dir");
         let text = br#"{"format":1,"runs":[{"at_ms":1,"peak":"bad","wall_ms":3}]}"#;
         std::fs::write(&path, text).expect("damaged sample");
-        let d = store
-            .estimate("p", "t", Class::Edit)
-            .expect_err("invalid v1 sample");
+        let opened = store.workload_history("p", "t", Class::Edit);
+        let d = opened.err().expect("invalid v1 sample");
         assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
         assert!(store.record_run("p", "t", Class::Edit, m(2, 3)).is_err());
         assert_eq!(std::fs::read(path).expect("history"), text);
     }
 
     #[test]
-    fn the_estimate_funds_the_observed_spread_and_keeps_the_median_time() {
-        let mib = 1 << 20;
-        let e = estimate(&[m(100 * mib, 10), m(400 * mib, 30), m(200 * mib, 20)]).expect("some");
-        assert_eq!(e.memory, 700 * mib);
-        assert_eq!(e.wall_ms, 20);
-        assert_eq!(estimate(&[]), None);
-        assert_eq!(estimate(&[m(400 * mib, 30)]).unwrap().memory, 500 * mib);
-        assert_eq!(
-            estimate(&[m(400 * mib, 30), m(396 * mib, 10)])
-                .unwrap()
-                .memory,
-            500 * mib
-        );
+    fn the_usual_time_is_the_median_of_the_recent_runs() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(dir.path()).expect("store");
+        let usual = || {
+            let history = store.workload_history("p", "t", Class::Suite);
+            history.expect("reads").usual_ms()
+        };
+        assert_eq!(usual(), None);
+        for (wall_ms, median) in [(10, 10), (30, 30), (20, 20)] {
+            store
+                .record_run("p", "t", Class::Suite, m(1, wall_ms))
+                .expect("record");
+            assert_eq!(usual(), Some(median), "after {wall_ms}");
+        }
     }
 
     #[test]
@@ -515,22 +381,12 @@ mod tests {
                 .record_run("p", "a/b c", Class::Suite, m(i + 1, i))
                 .expect("record");
         }
-        let e = store
-            .estimate("p", "a/b c", Class::Suite)
-            .expect("reads")
-            .expect("estimate");
-        assert_eq!(e.runs, KEEP);
-        assert!(
-            store
-                .estimate("p", "other", Class::Suite)
-                .expect("reads")
-                .is_none()
-        );
-        assert!(
-            store
-                .estimate("p", "a/b c", Class::Edit)
-                .expect("reads")
-                .is_none(),
+        let runs = |target, class| store.recorded_peaks("p", target, class).len();
+        assert_eq!(runs("a/b c", Class::Suite), KEEP);
+        assert_eq!(runs("other", Class::Suite), 0);
+        assert_eq!(
+            runs("a/b c", Class::Edit),
+            0,
             "a one-test run does not inherit its suite's peak"
         );
         assert_ne!(safe("a/b"), safe("a_b"));
@@ -576,14 +432,7 @@ mod tests {
             text.contains(r#""rss":9"#) && text.contains(r#""note":"x""#),
             "{text}"
         );
-        assert_eq!(
-            store
-                .estimate("p", "t", Class::Edit)
-                .expect("reads")
-                .expect("estimate")
-                .runs,
-            2
-        );
+        assert_eq!(store.recorded_peaks("p", "t", Class::Edit), [7, 8]);
     }
 
     #[test]
