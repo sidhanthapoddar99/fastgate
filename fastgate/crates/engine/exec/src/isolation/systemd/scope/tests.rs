@@ -89,19 +89,30 @@ fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
     ));
 }
 
+/// The slice of a target of run `fixture` in `lease`, in the run's own slice or directly there.
+fn target_dir(lease: &Path, own: bool, suffix: &str) -> PathBuf {
+    let run = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
+    if own {
+        return lease.join(&run).join(target_unit(&run, suffix));
+    }
+    lease.join(home::target_in_lease("lease.slice", "fixture", suffix))
+}
+
 #[test]
 fn a_leased_composite_target_reports_the_highest_peak_of_its_parts() {
-    let dir = tempfile::tempdir().expect("fixture");
-    let lease = dir.path().join("lease.slice");
-    let name = name::slice_unit(Some("lease.slice"), &name::component('r', "fixture"));
-    let run = lease.join(&name);
-    for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
-        let path = run.join(target_unit(&name, suffix));
-        std::fs::create_dir_all(&path).expect("part slice");
-        std::fs::write(path.join("memory.peak"), peak).expect("peak");
+    for own in [true, false] {
+        let dir = tempfile::tempdir().expect("fixture");
+        let lease = dir.path().join("lease.slice");
+        for (suffix, peak) in [("1p0", "30"), ("1p1", "50"), ("2p0", "90")] {
+            let path = target_dir(&lease, own, suffix);
+            std::fs::create_dir_all(&path).expect("part slice");
+            std::fs::write(path.join("memory.peak"), peak).expect("peak");
+        }
+        let peak = |parts| leased_target_peak(&lease, "fixture", 1, parts);
+        assert_eq!((peak(2), peak(0)), (Some(50), None), "own slice: {own}");
+        let other = leased_target_peak(&lease, "another", 1, 2);
+        assert_eq!(other, None, "another run's target is not this one's");
     }
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 2), Some(50));
-    assert_eq!(leased_target_peak(&lease, "fixture", 1, 0), None);
 }
 
 /// Runs the check as a child's scope does, with `root` for the cgroup root and `want` for the
