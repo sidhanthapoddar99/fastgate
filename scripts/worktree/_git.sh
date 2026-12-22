@@ -4,8 +4,16 @@
 # place: it adds a worktree, switches or detaches one, and reads state. Nothing here removes a
 # worktree, deletes a branch or rewrites history, because those stay a person's call.
 
-# wt_git <dir> <args…> — git in <dir>, never paging and never prompting
-wt_git() { local dir=$1; shift; GIT_TERMINAL_PROMPT=0 git -C "$dir" --no-pager "$@"; }
+# wt_git <dir> <args…> — git in <dir>, never paging and never prompting. It gets none of the locks
+# this command holds, because git hands its open files to the hooks and daemons it starts, and one
+# that lives on would keep the locks.
+wt_git() {
+  local dir=$1 fd; shift
+  (
+    for fd in ${WT_LOCK_FD:-} ${SLOT_HELD_FDS[@]+"${SLOT_HELD_FDS[@]}"}; do exec {fd}>&-; done
+    GIT_TERMINAL_PROMPT=0 exec git -C "$dir" --no-pager "$@"
+  )
+}
 
 # wt_worktrees <dir> — every worktree of the repository <dir> belongs to, as `git worktree list`
 # reports it: WT_LIST_PATH, WT_LIST_BRANCH (the short branch name, empty when detached) and
