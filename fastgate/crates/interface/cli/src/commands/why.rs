@@ -275,7 +275,11 @@ fn describe_cache(text: &mut String, cache: &serde_json::Value) {
             .collect();
         if !names.is_empty() {
             let since = match cache["compared_with"].as_str() {
-                Some(other) => format!("differs from the last run in {}", other.escape_debug()),
+                Some(other) => {
+                    // Control characters stay escaped; a Windows path keeps its single backslashes.
+                    let shown = other.escape_debug().to_string().replace(r"\\", r"\");
+                    format!("differs from the last run in {shown}")
+                }
                 None => "changed since the previous cache decision".to_owned(),
             };
             let _ = writeln!(text, "  {since}: {}", names.join(", "));

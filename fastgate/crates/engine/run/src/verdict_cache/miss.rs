@@ -56,7 +56,7 @@ impl Run<'_> {
             words.push_str(&format!(", and the last run in {} ", other.name));
             words.push_str(&match differences(&diff) {
                 Some(differences) => format!("differs in {differences}"),
-                None => "had the same inputs but left no pass to reuse".to_owned(),
+                None => "had the same inputs, but no pass of it counts here".to_owned(),
             });
             note.changed = diff.parts;
             note.changed_environment = diff.environment;
