@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3
+
+Databases
+
+- A run that comes in the moment an idle `[database]` server stops itself now waits and starts the server again. It could end with FG7003, "the broker cannot verify the contents of" the server's container.
+
 ## 0.5.2
 
 Known vulnerabilities
