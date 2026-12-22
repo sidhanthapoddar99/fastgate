@@ -55,14 +55,21 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
 }
 
 /// The files that count for tsc. `extends` can name a config of any kind, which the config watch finds.
+/// A config of oxlint or oxfmt can be code and load plugins, which may read any file. Both are
+/// quick, so an edit of any file may run them again.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
+    if matches!(tool, Tool::Oxlint | Tool::Oxfmt) {
+        return Some(PassReads {
+            every: true,
+            node: true,
+            git_ignores: true,
+            ..PassReads::default()
+        });
+    }
     tool.checks_typescript().then_some(PassReads {
         endings: inventory::COUNTED,
-        names: &[],
         node: true,
-        python: false,
-        own_files: false,
-        builds: false,
+        ..PassReads::default()
     })
 }
 

@@ -319,7 +319,8 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     }
     let sample = crate::analysis::gate::fixture();
     for _ in 0..2 {
-        let (doc, out) = sample.json(&["gate", "--all", "--json"]);
+        // Without it the second gate answers from passes and asks for no share of the machine.
+        let (doc, out) = sample.json(&["gate", "--all", "--no-cache", "--json"]);
         assert_eq!(code(&out), 0, "{doc}");
     }
     let commands = rows(
@@ -344,7 +345,7 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
             &sample,
             "SELECT DISTINCT args || '|' || (grant_bytes > 0 AND grant_threads > 0) FROM command_run"
         ),
-        [r#"["--all","--json","--json"]|1"#],
+        [r#"["--all","--no-cache","--json","--json"]|1"#],
         "as they were given, and the fixture adds one of its own"
     );
     let timed = "SELECT kind FROM command_target WHERE start_ns IS NULL OR end_ns < start_ns";

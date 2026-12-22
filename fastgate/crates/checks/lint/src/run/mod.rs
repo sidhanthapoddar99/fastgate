@@ -212,7 +212,10 @@ fn checked(
     };
     let measured = launch.finish(unit, ctx).and(measured);
     let checked = match measured {
-        Ok(evidence) => evidence.map(fastgate_diag::findings::result::Evidence::finish),
+        Ok(evidence) => evidence.map(|mut evidence| {
+            evidence.witness(crate::tools::led_to(unit, ctx.root, &watched.configs));
+            evidence.finish()
+        }),
         Err(d) => Some(result.clone().not_run(*d)),
     };
     let checked = match unchanged(unit, ctx, &paths, watched) {

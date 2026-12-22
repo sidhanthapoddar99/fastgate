@@ -3,6 +3,7 @@
 //! JavaScript file is checked.
 
 mod inheritance;
+pub(crate) mod leads;
 
 use crate::inputs::configs::shown;
 use crate::inputs::snapshot::Snapshot;
@@ -25,6 +26,8 @@ pub(crate) fn names(tool: Tool) -> Option<&'static [&'static str]> {
             ".oxlintrc.json",
             ".oxlintrc.jsonc",
             "oxlint.config.ts",
+            // Its type-aware rules and its import resolution take the nearest one.
+            "tsconfig.json",
             "package.json",
             ".eslintignore",
             ".gitignore",
@@ -88,8 +91,9 @@ pub(crate) fn ignore_names(
 
 /// Whether the tool follows `extends` from this config.
 pub(crate) fn follows(tool: Tool, config: &Path, explicit: bool) -> bool {
-    (matches!(tool, Tool::Oxlint | Tool::Tsc | Tool::BunCheck) && is_json(config))
-        || (tool.checks_typescript() && explicit)
+    // oxlint does not extend a project of TypeScript, and a broken one does not stop it.
+    let own = tool == Tool::Oxlint && !leads::is_project(config);
+    (own || tool.checks_typescript()) && is_json(config) || (tool.checks_typescript() && explicit)
 }
 
 /// The configs this one extends, for a tool that follows them.
@@ -100,7 +104,9 @@ pub(crate) fn extends(
     chain: &mut chains::Chain,
 ) -> Option<Result<Vec<PathBuf>, String>> {
     match tool {
-        Tool::Oxlint if is_json(path) => Some(oxlint_extends(path, text)),
+        Tool::Oxlint if is_json(path) && !leads::is_project(path) => {
+            Some(oxlint_extends(path, text))
+        }
         Tool::Tsc | Tool::BunCheck => Some(inheritance::read(path, text, chain)),
         _ => None,
     }
