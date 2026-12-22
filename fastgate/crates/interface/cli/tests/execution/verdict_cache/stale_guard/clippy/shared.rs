@@ -215,6 +215,33 @@ fn every_finding_shows_whichever_of_clippy_and_the_tests_builds_first() {
     }
 }
 
+/// Cargo lets one build at a time into a folder, so a unit that names its system has one for itself,
+/// inside the folder of the tests.
+#[test]
+fn a_unit_for_a_named_system_builds_beside_the_others_and_misses_nothing() {
+    let host = super::host_triple(&clippy_workspace("", ""));
+    let named = format!("'--target={host}'");
+    for (clean, units) in [(false, &["", &named][..]), (true, &[&named])] {
+        let sample = workspace(clean, RUST, units);
+        let root = sample.dir.path();
+        let (rc, doc) = run(&sample, &LINT);
+        assert_eq!(rc, i32::from(!clean), "{doc}");
+        for unit in doc["units"].as_array().unwrap() {
+            let wanted = if clean { BTreeSet::new() } else { ALL.into() };
+            assert_eq!(found(unit), wanted, "{doc}");
+        }
+        assert_eq!(outside_checked(&sample), (units.len(), 0));
+        assert!(root.join(format!("target/for-{host}/{host}")).is_dir());
+        assert!(!root.join("target").join(&host).exists());
+        // An unchanged tree answers from its pass, so the folder counts as no input.
+        if clean {
+            let (rc, doc) = run(&sample, &LINT);
+            assert_eq!(rc, 0, "{doc}");
+            assert!(doc["units"][0]["reused"].is_object(), "{doc}");
+        }
+    }
+}
+
 /// Clippy with `--no-deps` skips a crate that nobody asked for, and Cargo keeps that build.
 #[test]
 fn a_clippy_call_that_a_person_typed_hides_no_finding() {

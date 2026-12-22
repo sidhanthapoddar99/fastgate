@@ -45,6 +45,14 @@ impl Fixture {
         }
     }
 
+    /// The profile of a Clippy unit for another system, which builds in a folder of its own.
+    fn own_folder_of_a_clippy_unit(&self) -> &'static str {
+        self.write("target/for-aarch64-apple-darwin/CACHEDIR.TAG", TAG_TEXT);
+        let profile = "for-aarch64-apple-darwin/aarch64-apple-darwin/debug";
+        self.profile(profile, &CARGO_LOCKS);
+        profile
+    }
+
     /// A version of `krate` that a build last wrote `hours` ago.
     fn version(&self, profile: &str, krate: &str, number: usize, hours: u64) -> PathBuf {
         let version = format!("target/{profile}/incremental/{krate}-{number:013}");
@@ -95,25 +103,28 @@ fn only_versions_that_no_build_wrote_for_two_days_go_and_the_newest_of_each_crat
     let fixture = Fixture::new();
     let other = "x86_64-pc-windows-msvc/debug";
     fixture.profile(other, &CARGO_LOCKS);
+    let own = fixture.own_folder_of_a_clippy_unit();
     // A day apart, so twelve days. The newest eight stay.
     fixture.versions("debug", "many", 12, 24);
     // Twenty in the last day stay, however many newer ones there are.
     fixture.versions("debug", "fresh", 20, 1);
     fixture.versions("debug", "few", 8, 24 * 30);
-    // Another system counts for itself.
+    // Another system counts for itself, also in a folder of its own.
     fixture.versions(other, "many", 9, 24);
+    fixture.versions(own, "many", 10, 24);
     let size = fixture.folder().size(RULE);
-    assert_eq!((size.versions, size.old_versions), (49, 5), "{size:?}");
-    assert_eq!((size.bytes, size.old_bytes), (49_000, 5_000));
+    assert_eq!((size.versions, size.old_versions), (59, 7), "{size:?}");
+    assert_eq!((size.bytes, size.old_bytes), (59_000, 7_000));
     let cleaned = fixture.clean();
-    assert_eq!((cleaned.versions, cleaned.bytes), (5, 5_000), "{cleaned:?}");
+    assert_eq!((cleaned.versions, cleaned.bytes), (7, 7_000), "{cleaned:?}");
     assert!(!cleaned.busy && !cleaned.unfinished);
     assert_eq!(fixture.there("debug", "many"), (0..8).collect());
     assert_eq!(fixture.there("debug", "fresh").len(), 20);
     assert_eq!(fixture.there("debug", "few").len(), 8);
     assert_eq!(fixture.there(other, "many"), (0..8).collect());
+    assert_eq!(fixture.there(own, "many"), (0..8).collect());
     let size = fixture.folder().size(RULE);
-    assert_eq!((size.versions, size.old_versions), (44, 0), "{size:?}");
+    assert_eq!((size.versions, size.old_versions), (52, 0), "{size:?}");
 }
 
 #[test]
@@ -216,6 +227,18 @@ fn a_folder_that_fastgate_made_for_cargo_needs_no_mark_of_cargos() {
     assert_eq!(fixture.clean().versions, 0);
     fs::create_dir(fixture.path("target/.fastgate-build-guard")).expect("fastgate's records");
     assert_eq!(fixture.clean().versions, 4);
+}
+
+#[test]
+fn a_clippy_unit_for_another_system_counts_where_nothing_else_was_built() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.path("target/CACHEDIR.TAG")).expect("the tag");
+    fixture.versions("debug", "app", 12, 24);
+    let own = fixture.own_folder_of_a_clippy_unit();
+    fixture.versions(own, "app", 12, 24);
+    assert_eq!(fixture.clean().versions, 4);
+    assert_eq!(fixture.there(own, "app"), (0..8).collect());
+    assert_eq!(fixture.there("debug", "app").len(), 12, "nobody marked it");
 }
 
 #[test]
