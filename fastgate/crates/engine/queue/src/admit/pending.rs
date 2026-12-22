@@ -141,6 +141,10 @@ impl Queue {
         own.pace = own
             .pace
             .filter(|_| patience.is_some_and(|patience| patience > starves));
+        if let Some(growth) = &mut own.ask.grow {
+            let known = crate::sizing::known_for(starves, patience.unwrap_or_default());
+            growth.known_ms = u64::try_from(known.as_millis()).unwrap_or(u64::MAX);
+        }
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
             {

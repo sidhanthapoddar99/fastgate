@@ -214,6 +214,12 @@ pub struct Growth {
     /// The indivisible part of the request, even when a forecast may settle lower.
     #[serde(default)]
     pub min_memory: u64,
+    /// What earlier runs showed to be too little: the run starts with no less at first. Others may
+    /// hold that much for good, so it lapses once the run has waited `known_ms`.
+    #[serde(default)]
+    pub known: u64,
+    #[serde(default)]
+    pub known_ms: u64,
     /// Fixed overhead in addition to the per-thread allowance.
     #[serde(default)]
     pub base: u64,
@@ -412,6 +418,14 @@ pub struct Registration {
 }
 
 impl Ticket {
+    /// Drops what the run waits for only at first, when that time is over at `boot_ms`.
+    pub fn lapse(&mut self, boot_ms: u64) {
+        let waited = boot_ms.saturating_sub(self.registered_tick);
+        if let Some(growth) = self.ask.grow.as_mut().filter(|g| waited >= g.known_ms) {
+            growth.known = 0;
+        }
+    }
+
     pub fn registration(&self) -> Registration {
         Registration {
             run: self.run.clone(),

@@ -122,7 +122,9 @@ pub(crate) fn plan_budget(
     }
     let mut refused = Vec::new();
     let mut waiters = Vec::new();
+    let boot_ms = crate::clock::boot_ms();
     for mut ticket in tickets {
+        ticket.lapse(boot_ms);
         let own = caller == Some(&ticket.run);
         let run = ticket.run.clone();
         ticket = match super::within::project_claim(ticket, scan) {
@@ -163,7 +165,7 @@ pub(crate) fn plan_budget(
         machine,
         &charged,
         &waiters,
-        crate::clock::boot_ms(),
+        boot_ms,
         &scan.child_rooms,
     );
     plan.entries.extend(refused);

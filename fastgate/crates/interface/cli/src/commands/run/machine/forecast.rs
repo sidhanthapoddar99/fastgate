@@ -1,31 +1,52 @@
 //! The queue forecasts the whole run from complete results for the same selection.
 
-use super::{Failure, Queue, Request, RunKind, Work};
+use super::{Failure, Queue, Request, RunKind, Work, selected_leaves};
 use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
 use fastgate_base::format::bytes;
 use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 
 pub(super) fn load(
     queue: &Queue,
     work: &Work<'_>,
     request: &mut Request,
-) -> Result<Option<WorkloadHistory>, Failure> {
-    let Some(workload) = workload(work) else {
-        return Ok(None);
+) -> Result<(Option<WorkloadHistory>, Option<String>), Failure> {
+    let Some(key) = key(work, request) else {
+        return Ok((None, None));
     };
-    let key = format!("{}:{workload}", request.target);
-    Ok(Some(queue.size_from_history(request, &key)?))
+    let first = request.ask.memory;
+    let history = queue.size_from_history(request, &key)?;
+    let why = asks_because(&history, first, request);
+    Ok((Some(history), why))
+}
+
+/// Why `request` asks or waits for more memory than the `first` run of its kind, or `None` when
+/// the earlier runs changed neither.
+fn asks_because(history: &WorkloadHistory, first: u64, request: &Request) -> Option<String> {
+    let known = request.ask.grow.map_or(0, |growth| growth.known);
+    // The queue starts an ask it sized itself from three quarters of it.
+    if request.ask.memory <= first && known <= first - first / 4 {
+        return None;
+    }
+    let (stopped, used) = history.shown();
+    let stopped = stopped.map(|cap| {
+        let cap = bytes(cap);
+        format!("an earlier run was stopped at its limit of {cap}")
+    });
+    let used = used.map(|peak| format!("an earlier run used {}", bytes(peak)));
+    let shown: Vec<_> = stopped.into_iter().chain(used).collect();
+    (!shown.is_empty()).then(|| shown.join(", and "))
 }
 
 /// A run whose report judged every selected case, so its peak is the peak of the whole work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Judged {
     exit: u8,
-    /// No target reused an earlier pass, so this run did all of the work itself.
-    fresh: bool,
+    /// The targets that reused an earlier pass, for all of their parts or for some.
+    reused: Vec<String>,
 }
 
 impl Judged {
@@ -38,10 +59,24 @@ impl Judged {
             1 => nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran),
             _ => false,
         };
-        let fresh = !targets
+        let origin = |row: &serde_json::Value| row["reused"]["origin"].is_string();
+        let part = |row: &serde_json::Value| {
+            let parts = row["parts"].as_array();
+            parts.is_some_and(|parts| parts.iter().any(origin))
+        };
+        let reused = targets
             .iter()
-            .any(|target| target["reused"]["origin"].is_string());
-        whole.then_some(Self { exit, fresh })
+            .filter(|target| origin(target) || part(target))
+            .filter_map(|target| Some(target["name"].as_str()?.to_owned()))
+            .collect();
+        whole.then_some(Self { exit, reused })
+    }
+
+    /// Whether the run did all the work of the targets `picked` itself. The report also holds the
+    /// targets that stored passes answered before the run asked the queue. They are no part of the
+    /// work its history is kept for.
+    fn fresh(&self, picked: &[String]) -> bool {
+        !picked.iter().any(|name| self.reused.contains(name))
     }
 }
 
@@ -64,16 +99,17 @@ fn every_case_ran(target: &serde_json::Value) -> bool {
     }
 }
 
-/// Teaches the workload's next run what this one used.
+/// Teaches the next run of the targets `picked` what this one used.
 pub(super) fn record(
     history: Option<WorkloadHistory>,
     finished: &Finished,
     judged: Option<Judged>,
+    picked: &[String],
 ) {
     if let (Some(history), Some(judged)) = (history, judged)
         && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
     {
-        let _ = if judged.fresh {
+        let _ = if judged.fresh(picked) {
             history.record_whole(sample)
         } else {
             history.record_pass(sample)
@@ -83,9 +119,10 @@ pub(super) fn record(
 
 /// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
 /// `None` when the run was not stopped there, or nothing would make the next run ask for more.
+/// `limit` is how long a run of these targets may wait in all.
 pub(super) fn after_stop(
     queue: &Queue,
-    asked: &Request,
+    (asked, limit): (&Request, Duration),
     history: Option<&WorkloadHistory>,
     finished: &Finished,
     lease: &fastgate_queue::Lease,
@@ -96,8 +133,8 @@ pub(super) fn after_stop(
     let most = queue.most_memory(asked).ok()?;
     let cap = lease.runner_memory();
     let recorded = history.and_then(|history| history.record_runner_stop(lease).ok());
-    // A run starts with a little less than the most when other programs hold the rest.
-    if cap >= most - most / 8 {
+    // Services beside the runner take their part of what the run may get.
+    if !fastgate_queue::worth_waiting(lease.memory(), most) {
         return Some(format!(
             "the run already had {}, about the most its limits allow. Run it on fewer threads \
              (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
@@ -106,12 +143,37 @@ pub(super) fn after_stop(
         ));
     }
     recorded.map(|()| {
-        let next = cap.saturating_mul(2).min(most);
+        let most = most.saturating_sub(lease.external_memory());
+        let waits = fastgate_queue::known_for(queue.limits.starve_after, limit);
+        let waits = u64::try_from(waits.as_millis()).unwrap_or(u64::MAX);
         format!(
-            "the next run gets {}, or less when that much is not free",
-            bytes(next)
+            "the next run waits up to {} for {}, and gets {} when that much is free",
+            fastgate_base::format::duration(waits),
+            bytes(cap),
+            bytes(cap.saturating_mul(2).min(most))
         )
     })
+}
+
+/// What the history of this run is kept under: its work, and the thread limits the user set. What a
+/// run on more threads took says little about the next one, so a new limit starts a new history.
+fn key(work: &Work<'_>, request: &Request) -> Option<String> {
+    let targets = &work.picked.targets;
+    let one = targets.len() == 1;
+    let own: Vec<_> = selected_leaves(&work.loaded.config, targets)
+        .filter_map(|(name, kind)| match kind {
+            // The work of one command names its width already.
+            RunKind::Command { .. } if one => None,
+            kind => Some((name, kind.thread_cap().or(kind.most_threads())?)),
+        })
+        .collect();
+    let shares = [request.cap, request.checkout_cap].map(|cap| (cap.threads, cap.threads_percent));
+    let mut key = format!("{}:{}", request.target, workload(work)?);
+    if !own.is_empty() || shares != [(None, None); 2] {
+        key.push(':');
+        key.push_str(&digest(work, &("threads-v1", own, shares))?);
+    }
+    Some(key)
 }
 
 fn workload(work: &Work<'_>) -> Option<String> {

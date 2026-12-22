@@ -210,7 +210,7 @@ pub(in crate::commands::native_check) fn check(
     // The first lane's compiler jobs have their memory. A second one gets what is left, and only
     // cores the first leaves free: its tools yield to the others.
     let front = fastgate_exec::producer::yielding();
-    let spare = fastgate_lang_rust::jobs::beside(threads, lease.memory());
+    let spare = schedule::lanes::jobs_beside(lease);
     let beside = jobs.len() > 1 && spare > 0 && !front.is_empty() && session.can_overlap();
     let place = |job: &Job<'_>| {
         beside.then(|| clippy::builds_in(&loaded.root, job.unit, &build_folders))?
