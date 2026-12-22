@@ -168,9 +168,11 @@ impl Report {
             verdict::single_line(&named)
         });
         let checkout = checkout.unwrap_or_default();
+        let compilers = self.other_rust.iter().map(|words| format!(" · {words}"));
+        let compilers: String = compilers.collect();
         let _ = writeln!(
             text,
-            "fastgate gate {verdict}{missing}{why} (exit {exit}){checkout}"
+            "fastgate gate {verdict}{missing}{why} (exit {exit}){compilers}{checkout}"
         );
         if untested.is_some() {
             let _ = writeln!(

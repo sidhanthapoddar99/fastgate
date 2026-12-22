@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.2
+
+Rust
+
+- **Changed: the Rust release that `rust-toolchain.toml` pins now wins over the shell's.** Before, `RUSTUP_TOOLCHAIN`, a `rustup override` or a version manager's shim could choose another one, and a gate could be green on a Rust that the project does not use. mise sets the variable in every shell when its global config names a Rust. The tests, the steps and every other Cargo call now use the pinned release, as Clippy and rustfmt already did. A run and a gate say once, with FG6045, which release they set aside, and the gate's last line names both.
+  - **A CI matrix that sets `RUSTUP_TOOLCHAIN=beta` needs one line** in `fastgate.toml`, or every job tests the pinned release:
+
+    ```toml
+    [cache]
+    pass-env = ["RUSTUP_TOOLCHAIN"]
+    ```
+  - For one target, name the release there: `env = { RUSTUP_TOOLCHAIN = "1.99.1" }`.
+  - A pinned release that is not installed now stops the run, and rustup names the command that installs it.
+  - Nothing changes for a project that pins no release, such as one with `channel = "stable"`.
+- Clippy shares the folder of the tests only when both build with the same compiler. Before, a shell that chose another one made both build in one folder, which compiled every outside crate twice.
+
 ## 0.6.1
 
 Gate

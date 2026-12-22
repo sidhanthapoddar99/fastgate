@@ -23,6 +23,10 @@ pub struct Answered {
     /// Already rendered by the starter, never sent to a worker.
     #[serde(skip)]
     pub warnings: Vec<fastgate_diag::Diagnostic>,
+    /// What the compiler said of itself for the key of each target that has one. Only the starter
+    /// reads it.
+    #[serde(skip)]
+    pub compilers: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub passes: BTreeMap<String, Answer>,
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
@@ -104,6 +108,10 @@ impl Run<'_> {
             inspected(files);
         }
         let warnings = std::mem::take(&mut self.wrong);
+        let compilers = self.pending.iter().filter_map(|(name, pending)| {
+            Some((name.clone(), pending.before.compiler()?.to_owned()))
+        });
+        let compilers = compilers.collect();
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -119,6 +127,7 @@ impl Run<'_> {
         });
         Answered {
             warnings,
+            compilers,
             passes: passes.collect(),
             sampled: decided.sampled,
             at,
@@ -304,6 +313,7 @@ mod tests {
         };
         Answered {
             warnings: Vec::new(),
+            compilers: BTreeMap::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
             at: None,

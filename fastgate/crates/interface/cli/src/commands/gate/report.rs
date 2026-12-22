@@ -129,6 +129,9 @@ pub(super) struct Report {
     pub(super) day_old: Option<DayOld>,
     #[serde(skip)]
     judged: Option<crate::commands::vulnerabilities::Judged>,
+    /// What the verdict line says of a Rust other than the pinned one.
+    #[serde(skip)]
+    pub(super) other_rust: Vec<String>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -351,6 +354,7 @@ impl Report {
             packages: None,
             day_old: None,
             judged: None,
+            other_rust: Vec::new(),
             show_insights: false,
             measured_insight_work: false,
         }
