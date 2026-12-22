@@ -277,6 +277,55 @@ fn a_cache_folder_marked_by_its_tag_is_never_watched() {
     }
 }
 
+/// Another Cargo of the run writes its mark into the build folder of a used boundary after the look
+/// at the ignored files and before the target starts, here in a step, so the watch covers the
+/// folder. Until then only fastgate's own guard is there. What Cargo keeps there for itself decides
+/// no test, and a change of it costs no pass. A program there can decide one, so the same change of
+/// a program stores no pass.
+#[test]
+fn only_what_cargo_keeps_for_itself_may_change_in_a_build_folder() {
+    let uses = LANE.replacen("\n", "\nuses = ['kit']\n", 1);
+    let config = format!(
+        "{uses}needs = ['s']\n[boundary.kit]\npaths = ['kit/**']\n\
+         [step.s]\ncommand = ['sh', 'note', 'build']\n"
+    );
+    let build = "if [ \"$1\" = build ]; then mkdir -p kit/target/debug; \
+                 echo A > kit/target/.rustc_info.json; echo A > kit/target/debug/app; exit; fi\n";
+    for (file, keeps) in [(".rustc_info.json", true), ("debug/app", false)] {
+        let file = format!("kit/target/{file}");
+        let project = lane("");
+        project.write(".gitignore", "/target\n/kit/target/\n");
+        project.write("kit/code.txt", "code");
+        project.write("kit/target/.fastgate-build-guard/u-1.rec", "{}");
+        project.write(
+            "note",
+            &format!(
+                "{build}{HOLD}cat {file}\nhold ready release\ncat {file}\nhold read restored\n"
+            ),
+        );
+        commit(project.root(), "a used boundary with its own build folder");
+        project.configure(&config);
+        let report = project.run_held(|project| {
+            project.write(&file, "B");
+            project.write(".git/release", "");
+            mark(project, "read");
+            project.write(&file, "A");
+            project.write(".git/restored", "");
+        });
+        clear(&project, &["read", "restored"]);
+        assert_eq!(
+            why(&report).contains("was stored"),
+            keeps,
+            "{file}: {report}"
+        );
+        assert_eq!(
+            said(&report, "FG6038").is_empty(),
+            keeps,
+            "{file}: {report}"
+        );
+    }
+}
+
 #[test]
 fn protected_ignored_reads_and_writes_have_no_path_or_config_suggestion() {
     let token = "private-watch-7642";

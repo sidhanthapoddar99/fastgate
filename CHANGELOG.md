@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+Runs
+
+- **A cold run keeps the pass of a target beside which another Cargo builds.** Before, a target could store no pass (FG6038) because Cargo wrote its own `.rustc_info.json` again in the build folder of another workspace, so the next run started it once more. On one project that made the first unchanged gate after a cold one take 177 s instead of about 2 s. A program in such a folder still counts.
+
 ## 0.6.0
 
 Gate
