@@ -194,7 +194,7 @@ fn listed(
         .collect();
     let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
         let (binary, ignored) = calls[index];
-        let result = match member.asker().wait(crate::jobs::CASE_BYTES, stop) {
+        let result = match member.asker().list(crate::jobs::CASE_BYTES, stop) {
             Ok(Some(launch)) => {
                 let mut ended = Ended::NotStarted;
                 let result = list(ctx, binary, (ignored, deadline), stop, &mut ended);

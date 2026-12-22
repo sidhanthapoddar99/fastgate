@@ -157,12 +157,14 @@ impl Feed<'_> {
         self.queue.stopped()
     }
 
-    /// Whether the doctest call runs beside `cases` on one slot: when the target may have another,
-    /// and the cases alone, by the times their history records, last at least as long as the call
-    /// does on one thread. A target whose times are unknown runs its doctests after its cases.
+    /// Whether the doctest call runs on one slot beside `cases` and those that already wait or run:
+    /// when the target may have another slot, and these cases alone, by the times their history
+    /// records, last at least as long as the call does on one thread. A target whose times are
+    /// unknown runs its doctests after its cases.
     fn outlast_doctests(&self, cases: &[Arc<Case>]) -> bool {
         let width = self.pool.member.cap();
-        let times = cases.iter().filter_map(|c| self.queue.recorded(&c.id));
+        let new = cases.iter().map(|case| self.queue.recorded(&case.id));
+        let times = self.queue.times_left().into_iter().chain(new).flatten();
         let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
             (sum.saturating_add(one), longest.max(one))
         });

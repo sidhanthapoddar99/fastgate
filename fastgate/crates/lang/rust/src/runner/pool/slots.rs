@@ -7,7 +7,7 @@
 use crate::builds::turn::{Grant, Turns};
 use crate::runner::clock;
 use fastgate_base::sync::lock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,8 @@ pub(in crate::runner) struct Member {
     /// The most launches of the target at once.
     cap: u32,
     launches: Arc<AtomicU32>,
+    /// The listings that wait for a slot.
+    listings: AtomicUsize,
     /// The lock also keeps two asks of the target apart.
     line: Mutex<Line>,
     deadline: Instant,
@@ -41,6 +43,22 @@ struct Line {
 pub(in crate::runner) struct Asker<'m> {
     member: &'m Member,
     waits: AtomicBool,
+}
+
+/// One listing that waits for a slot, until this is dropped.
+struct Listing<'m>(&'m AtomicUsize);
+
+impl<'m> Listing<'m> {
+    fn waits(listings: &'m AtomicUsize) -> Self {
+        listings.fetch_add(1, Ordering::AcqRel);
+        Self(listings)
+    }
+}
+
+impl Drop for Listing<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// The slot and the memory of one launch. They go back only through [`Launch::end`], with what
@@ -149,6 +167,7 @@ impl Member {
             run,
             cap: cap.max(1),
             launches: Arc::default(),
+            listings: AtomicUsize::new(0),
             line: Mutex::default(),
             deadline,
         }
@@ -188,12 +207,19 @@ impl Asker<'_> {
     /// A slot with `each` bytes, if both are free for this target now, or with `job` bytes for a
     /// compiler job when those are free too. If not, the target stands in line for them until its
     /// next ask, or until [`Asker::rest`]. At its cap it stands in no line, because it could not
-    /// use a slot.
+    /// use a slot. While a listing of the target waits, the next slot is the listing's.
     pub(in crate::runner) fn launch(
         &self,
         each: u64,
         job: Option<u64>,
     ) -> Result<Option<Launch>, String> {
+        if self.member.listings.load(Ordering::Acquire) > 0 {
+            return Ok(None);
+        }
+        self.ask(each, job)
+    }
+
+    fn ask(&self, each: u64, job: Option<u64>) -> Result<Option<Launch>, String> {
         let target = self.member;
         let mut line = lock(&target.line);
         if target.launches.load(Ordering::Acquire) >= target.cap {
@@ -239,19 +265,24 @@ impl Asker<'_> {
         line.waiting += usize::from(waits);
     }
 
-    /// Waits for a slot with `each` bytes. `None` when the target's deadline came first or `stop`
-    /// says so. Whatever holds them is the run's other work, or work of this target that runs.
-    pub(in crate::runner) fn wait(
+    /// Waits for the slot of a listing, with `each` bytes. `None` when the target's deadline came
+    /// first or `stop` says so. Whatever holds them is the run's other work, or work of this target
+    /// that runs.
+    ///
+    /// A listing goes before the target's cases. It is short, and the order of the cases, the
+    /// results of those that started early and the doctests wait for it.
+    pub(in crate::runner) fn list(
         &self,
         each: u64,
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<Launch>, String> {
+        let _waits = Listing::waits(&self.member.listings);
         loop {
             if stop() || clock::now() >= self.member.deadline {
                 self.rest()?;
                 return Ok(None);
             }
-            if let Some(launch) = self.launch(each, None)? {
+            if let Some(launch) = self.ask(each, None)? {
                 return Ok(Some(launch));
             }
             fastgate_base::trace::record_poll_wakeup();

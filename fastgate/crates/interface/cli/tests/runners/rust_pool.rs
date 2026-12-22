@@ -225,6 +225,48 @@ fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
     assert!(!quick_log.contains("runs again"), "{quick_log}");
 }
 
+/// The first package's cases start while Cargo still builds the second one. Once Cargo ends, the
+/// list that its end is judged by goes before the cases that still wait, so the results, a first
+/// failure and the second package's cases do not wait until all of them ran.
+#[test]
+fn a_target_lists_its_programs_before_its_waiting_cases() {
+    let cases: String = (0..80)
+        .map(|n| {
+            format!(
+                "#[test] fn case_{n}() {{ marks::mark_and_wait(\"{n}\", 1); \
+                 std::thread::sleep(std::time::Duration::from_millis(100)); }}\n"
+            )
+        })
+        .collect();
+    let sample = workspace(
+        "[share]\ncpu = '4'\n[target.all]\nrunner = 'rust'\npackages = ['first', 'second']\nthreads = 2\n",
+        &[("first", &cases), ("second", "#[test] fn second() {}\n")],
+    );
+    let waits = r#"fn main() {
+    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while !marks.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+"#;
+    fs::write(sample.dir.path().join("second/build.rs"), waits).expect("build script");
+    let (doc, exit) = run(&sample, &["all"]);
+    let all = target(&doc, "all");
+    let log = log(all);
+    assert_eq!(exit, 0, "{doc}\n{log}");
+    assert_eq!(all["cases"]["passed"], 81, "{doc}");
+    let early = log.lines().find_map(|line| {
+        let count = line.strip_prefix("native pool: ")?;
+        count.strip_suffix(" of the cases started before the target's build ended")
+    });
+    let early: usize = early.expect(&log).parse().expect("a count");
+    assert!(
+        early <= 40,
+        "{early} of 81 cases went before the list\n{log}"
+    );
+}
+
 /// Each target of a group starts its own case as soon as Cargo links it, and both cases end
 /// while the group's build still waits for their marks. So whichever target builds has run a case
 /// of its own on a supervisor that is idle when Cargo exits, and the proof that Cargo's whole tree

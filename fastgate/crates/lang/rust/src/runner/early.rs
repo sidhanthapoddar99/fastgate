@@ -205,7 +205,7 @@ impl Early<'_, '_> {
     ) -> Option<Started> {
         let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
         let ended = || done.load(Ordering::Acquire);
-        let launch = self.member.asker().wait(crate::jobs::CASE_BYTES, &ended);
+        let launch = self.member.asker().list(crate::jobs::CASE_BYTES, &ended);
         let launch = launch.ok()??;
         let Some(_active) = self.quiet.enter() else {
             // A failed return stops the run inside `end`, and an early start only steps aside.

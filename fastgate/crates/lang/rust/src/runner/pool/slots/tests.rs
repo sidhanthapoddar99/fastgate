@@ -86,13 +86,13 @@ fn a_wait_ends_when_it_is_stopped_or_the_time_is_up() {
     let (_dir, [mut first, second]) = members(1, [8, 8]);
     let (a, b) = (first.asker(), second.asker());
     let busy = got(&b).expect("free");
-    assert!(a.wait(GIB, &|| true).expect("an answer").is_none());
+    assert!(a.list(GIB, &|| true).expect("an answer").is_none());
     end(busy);
     end(got(&b).expect("nobody waits before it"));
-    end(a.wait(GIB, &|| false).expect("an answer").expect("free"));
+    end(a.list(GIB, &|| false).expect("an answer").expect("free"));
     drop(a);
     first.deadline = clock::now();
-    let late = first.asker().wait(GIB, &|| false);
+    let late = first.asker().list(GIB, &|| false);
     assert!(late.expect("an answer").is_none());
 }
 
@@ -152,6 +152,30 @@ fn many_threads_of_a_target_never_pass_its_cap() {
         }
     });
     assert!(most.load(Ordering::SeqCst) <= 2);
+}
+
+/// A target at its cap gives its next slot to a listing that waits, not to the case that asks first.
+#[test]
+fn a_listing_goes_before_the_cases_of_its_target() {
+    let (_dir, members) = members(3, [1]);
+    let [target] = &members;
+    let cases = target.asker();
+    let running = got(&cases).expect("a free slot");
+    std::thread::scope(|scope| {
+        let listing = scope.spawn(|| {
+            let launch = target.asker().list(GIB, &|| false);
+            end(launch.expect("an answer").expect("a slot"));
+        });
+        while target.listings.load(Ordering::Acquire) == 0 {
+            std::thread::yield_now();
+        }
+        end(running);
+        let first = got(&cases);
+        assert!(first.is_none() || target.listings.load(Ordering::Acquire) == 0);
+        first.into_iter().for_each(end);
+        listing.join().expect("the listing got its slot");
+    });
+    end(got(&cases).expect("the slot is free again"));
 }
 
 #[test]

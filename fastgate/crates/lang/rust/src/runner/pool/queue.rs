@@ -47,6 +47,8 @@ pub(in crate::runner) struct Queue<'q, T> {
 
 struct State<T> {
     waiting: BinaryHeap<Waiting<T>>,
+    /// The cases that were claimed and have not ended.
+    running: Vec<CaseId>,
     /// Cases added per `(binary, rank)` so each binary gets `first_rounds` interleaved turns even
     /// if its cases arrive across multiple `add` calls or link late.
     seen: BTreeMap<(String, Rank), usize>,
@@ -92,6 +94,7 @@ impl<'q, T: Named> Queue<'q, T> {
         Self {
             state: Mutex::new(State {
                 waiting: BinaryHeap::new(),
+                running: Vec::new(),
                 seen: BTreeMap::new(),
                 first_rounds: first_rounds.max(1),
                 open: true,
@@ -161,10 +164,37 @@ impl<'q, T: Named> Queue<'q, T> {
         !std::mem::replace(&mut self.state().stopped, true)
     }
 
-    /// The next case, when one waits now.
+    /// The next case, when one waits now. It runs until [`Queue::ended`].
     pub(in crate::runner) fn claim(&self) -> Option<T> {
         let mut state = self.state();
-        self.take(&mut state)
+        if state.stopped {
+            return None;
+        }
+        let case = state.waiting.pop()?.case;
+        state.running.push(case.id().clone());
+        Some(case)
+    }
+
+    /// The claimed `case` runs no more.
+    pub(in crate::runner) fn ended(&self, case: &CaseId) {
+        let mut state = self.state();
+        if let Some(at) = state.running.iter().position(|id| id == case) {
+            state.running.swap_remove(at);
+        }
+    }
+
+    /// The long time of each case that waits or runs, when its history records one.
+    pub(in crate::runner) fn times_left(&self) -> Vec<Option<Duration>> {
+        let state = self.state();
+        let waiting = state.waiting.iter().map(|waiting| waiting.case.id());
+        let left = waiting.chain(&state.running);
+        left.map(|id| self.recorded(id)).collect()
+    }
+
+    /// Whether a case waits or runs, and nothing stopped the queue.
+    pub(in crate::runner) fn has_cases(&self) -> bool {
+        let state = self.state();
+        !state.stopped && !(state.waiting.is_empty() && state.running.is_empty())
     }
 
     /// Drops the waiting cases `keep` refuses and resets round counters for any `reset_binaries`
@@ -194,13 +224,6 @@ impl<'q, T: Named> Queue<'q, T> {
     pub(in crate::runner) fn finished(&self) -> bool {
         let state = self.state();
         state.stopped || !state.open && state.waiting.is_empty()
-    }
-
-    fn take(&self, state: &mut State<T>) -> Option<T> {
-        if state.stopped {
-            return None;
-        }
-        state.waiting.pop().map(|waiting| waiting.case)
     }
 
     fn state(&self) -> MutexGuard<'_, State<T>> {
@@ -423,5 +446,29 @@ mod tests {
             drained(&q)
         };
         assert_eq!(run_once(), run_once());
+    }
+
+    /// The doctests may run beside a case as long as it waits or runs.
+    #[test]
+    fn a_case_is_left_until_it_ended() {
+        let cases = bin_cases("a", 2);
+        let known = Duration::from_secs(3);
+        let history = [CasePriority {
+            case: cases[0].clone(),
+            last_failed: false,
+            p95: Some(known),
+        }];
+        let queue = Queue::open(&history, 1);
+        assert!(!queue.has_cases());
+        queue.add(&cases);
+        let first = queue.claim().expect("the case with a known time");
+        assert_eq!(first, &cases[0]);
+        assert_eq!(queue.times_left(), [None, Some(known)]);
+        let second = queue.claim().expect("the other case");
+        assert!(!queue.has_waiting() && queue.has_cases());
+        queue.ended(first);
+        assert_eq!(queue.times_left(), [None]);
+        queue.ended(second);
+        assert!(!queue.has_cases());
     }
 }

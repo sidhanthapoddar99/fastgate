@@ -45,15 +45,14 @@ pub(super) struct Desk<'e> {
     pub asker: &'e Asker<'e>,
 }
 
-/// Asks for slots while the target has a case waiting, until the queue is done or the target's time
-/// is up. A target that could not use a slot, at its cap or behind its closed gate, stands in no
+/// Asks for slots while the target has work waiting, until none can come or the target's time is up. A target that could not use a slot, at its cap or behind its closed gate, stands in no
 /// line, so it holds back no other.
 pub(super) fn dispatch<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     desk: Desk<'e>,
     send: mpsc::SyncSender<Msg>,
 ) {
-    while !desk.queue.finished() {
+    while !desk.finished() {
         if let Err(why) = crate::runner::remaining(desk.pool.ctx, desk.pool.deadline) {
             desk.fault(*why);
             break;
@@ -74,9 +73,20 @@ pub(super) fn dispatch<'s, 'e: 's>(
 }
 
 impl<'e> Desk<'e> {
-    /// Whether a case could start now, were a slot free for it.
+    /// Whether a case or the doctest call could start now, were a slot free for it.
     fn wants(&self) -> bool {
-        self.queue.has_waiting() && !self.pool.quiet.paused()
+        (self.queue.has_waiting() || self.doctests_wait()) && !self.pool.quiet.paused()
+    }
+
+    /// Whether the doctest call waits for a slot. Once the last case ended there is nothing to run
+    /// it beside, and it goes faster after the cases, on all of the target's threads.
+    fn doctests_wait(&self) -> bool {
+        self.counts.doctests.load(Ordering::Acquire) && self.queue.has_cases()
+    }
+
+    /// Whether nothing waits for a slot and nothing more can come.
+    fn finished(&self) -> bool {
+        self.queue.finished() && !self.doctests_wait()
     }
 
     /// The next piece of work with the slot it runs on, if there is both now.
@@ -94,10 +104,13 @@ impl<'e> Desk<'e> {
     /// The doctest call goes first, once it may run beside the cases. It takes more memory than a
     /// case, so a case still starts where the call does not fit.
     fn ask(&self) -> Result<Option<Work>, String> {
-        let doctests = &self.counts.doctests;
-        let job = doctests.load(Ordering::Acquire).then_some(JOB_BYTES);
-        Ok(self.asker.launch(CASE_BYTES, job)?.map(|launch| {
-            if launch.is_job() && doctests.swap(false, Ordering::AcqRel) {
+        let job = self.doctests_wait().then_some(JOB_BYTES);
+        let each = match job {
+            Some(job) if !self.queue.has_waiting() => job,
+            _ => CASE_BYTES,
+        };
+        Ok(self.asker.launch(each, job)?.map(|launch| {
+            if launch.is_job() && self.counts.doctests.swap(false, Ordering::AcqRel) {
                 Work::Doctests(launch)
             } else {
                 Work::Case(launch)
@@ -153,7 +166,7 @@ impl<'e> Desk<'e> {
             next = if goes_on { self.next() } else { None };
         }
         // The dispatcher may have left before this worker's last ask put the target in line.
-        if self.queue.finished() {
+        if self.finished() {
             self.rest();
         }
     }
@@ -187,7 +200,9 @@ impl<'e> Desk<'e> {
         if lock(&self.counts.started).is_none() {
             self.counts.early.fetch_add(1, Ordering::Relaxed);
         }
-        self.one(&case, launch, send)
+        let goes_on = self.one(&case, launch, send);
+        self.queue.ended(&case.id);
+        goes_on
     }
 
     /// Gives back a slot nothing started on. A return that fails stops the run.
